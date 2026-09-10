@@ -1,4 +1,6 @@
 import { Project } from './models/Project'
+import { canTransitionWorkItem, kanbanColumns, type KanbanColumnId } from './models/kanban'
+import { WorkItem } from './models/WorkItem'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
 import { useState } from 'react'
@@ -6,11 +8,26 @@ import { useState } from 'react'
 function App(): React.JSX.Element {
   const [projects, setProjects] = useState<Project[]>([])
   const [selectedProject, setSelectedProject] = useState<Project | null>(null)
+  const [workItems, setWorkItems] = useState<WorkItem[]>([])
 
   const createProject = (name: string, description: string): void => {
-    setProjects((currentProjects) => [
-      ...currentProjects,
-      new Project(currentProjects.length + 1, name, description)
+    const project = new Project(projects.length + 1, name, description)
+    setProjects((currentProjects) => [...currentProjects, project])
+    setWorkItems((currentWorkItems) => [
+      ...currentWorkItems,
+      WorkItem.create(project.id, 'Define the first milestone', '', false, 'draft', 0),
+      WorkItem.create(project.id, 'Plan the implementation', '', false, 'planning', 1),
+      WorkItem.create(project.id, 'Build the project workspace', '', true, 'implementing', 2),
+      WorkItem.create(
+        project.id,
+        'Approve the release',
+        '',
+        false,
+        'awaiting_publication_approval',
+        3
+      ),
+      WorkItem.create(project.id, 'Set up the repository', '', false, 'completed', 4),
+      WorkItem.create(project.id, 'Investigate failed run', '', true, 'failed', 5)
     ])
   }
 
@@ -21,7 +38,25 @@ function App(): React.JSX.Element {
 
   const deleteProject = (project: Project): void => {
     setProjects((currentProjects) => currentProjects.filter(({ id }) => id !== project.id))
+    setWorkItems((currentWorkItems) =>
+      currentWorkItems.filter((workItem) => workItem.projectId !== project.id)
+    )
     setSelectedProject(null)
+  }
+
+  const moveWorkItem = (workItemId: string, columnId: KanbanColumnId): void => {
+    const lifecycleState = kanbanColumns.find((column) => column.id === columnId)
+      ?.lifecycleStates[0]
+    const workItem = workItems.find(({ id }) => id === workItemId)
+    if (
+      !workItem ||
+      !lifecycleState ||
+      !canTransitionWorkItem(workItem.lifecycleState, lifecycleState)
+    )
+      return
+
+    workItem.setLifecycleState(lifecycleState)
+    setWorkItems((currentWorkItems) => [...currentWorkItems])
   }
 
   if (selectedProject) {
@@ -29,8 +64,10 @@ function App(): React.JSX.Element {
       <KanbanView
         onDeleteProject={() => deleteProject(selectedProject)}
         onEditProject={(name, description) => editProject(selectedProject, name, description)}
+        onMoveWorkItem={moveWorkItem}
         onReturnToProjects={() => setSelectedProject(null)}
         project={selectedProject}
+        workItems={workItems.filter((workItem) => workItem.projectId === selectedProject.id)}
       />
     )
   }

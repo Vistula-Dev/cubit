@@ -1,4 +1,5 @@
-export type WorkItemLifecycle = string
+export type WorkItemLifecycle =
+  'draft' | 'planning' | 'implementing' | 'awaiting_publication_approval' | 'completed' | 'failed'
 
 export class WorkItem {
   public readonly id = crypto.randomUUID()

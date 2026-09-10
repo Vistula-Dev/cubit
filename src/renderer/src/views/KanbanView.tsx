@@ -1,15 +1,20 @@
 import { ActionIcon, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
 import { ArrowLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import KanbanBoard from '@renderer/components/KanbanBoard'
+import { type KanbanColumnId } from '@renderer/models/kanban'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
+import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 import { useState, type FormEvent } from 'react'
 
 interface KanbanViewProps {
   onDeleteProject: () => void
   onEditProject: (name: string, description: string) => void
+  onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId) => void
   onReturnToProjects: () => void
   project: Project
+  workItems: WorkItem[]
 }
 
 interface EditProjectModalProps {
@@ -115,14 +120,16 @@ function EditProjectModal({
 function KanbanView({
   onDeleteProject,
   onEditProject,
+  onMoveWorkItem,
   onReturnToProjects,
-  project
+  project,
+  workItems
 }: KanbanViewProps): React.JSX.Element {
   const [descriptionExpanded, setDescriptionExpanded] = useState(false)
   const [editingProject, setEditingProject] = useState(false)
 
   return (
-    <main className="mx-auto w-full max-w-4xl">
+    <main className="mx-auto w-full max-w-7xl">
       <Stack gap="xs">
         <Button
           className="w-fit self-start hover:!bg-background-secondary"
@@ -167,6 +174,7 @@ function KanbanView({
           )}
         </header>
       </Stack>
+      <KanbanBoard onMoveWorkItem={onMoveWorkItem} workItems={workItems} />
       <EditProjectModal
         onClose={() => setEditingProject(false)}
         onDeleteProject={onDeleteProject}
