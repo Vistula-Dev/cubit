@@ -11,7 +11,7 @@ import { useState, type FormEvent } from 'react'
 interface KanbanViewProps {
   onDeleteProject: () => void
   onEditProject: (name: string, description: string) => void
-  onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId) => void
+  onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, index: number) => void
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]

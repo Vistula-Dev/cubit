@@ -1,5 +1,11 @@
 import { Project } from './models/Project'
-import { canTransitionWorkItem, kanbanColumns, type KanbanColumnId } from './models/kanban'
+import {
+  canTransitionWorkItem,
+  getColumnWorkItems,
+  getKanbanColumn,
+  kanbanColumns,
+  type KanbanColumnId
+} from './models/kanban'
 import { WorkItem } from './models/WorkItem'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
@@ -44,7 +50,7 @@ function App(): React.JSX.Element {
     setSelectedProject(null)
   }
 
-  const moveWorkItem = (workItemId: string, columnId: KanbanColumnId): void => {
+  const moveWorkItem = (workItemId: string, columnId: KanbanColumnId, index: number): void => {
     const lifecycleState = kanbanColumns.find((column) => column.id === columnId)
       ?.lifecycleStates[0]
     const workItem = workItems.find(({ id }) => id === workItemId)
@@ -55,7 +61,15 @@ function App(): React.JSX.Element {
     )
       return
 
+    const sourceColumnId = getKanbanColumn(workItem.lifecycleState).id
     workItem.setLifecycleState(lifecycleState)
+    new Set([sourceColumnId, columnId]).forEach((affectedColumnId) => {
+      const items = getColumnWorkItems(workItems, affectedColumnId).filter(
+        ({ id }) => id !== workItemId
+      )
+      if (affectedColumnId === columnId) items.splice(index, 0, workItem)
+      items.forEach((item, ordering) => item.setOrdering(ordering))
+    })
     setWorkItems((currentWorkItems) => [...currentWorkItems])
   }
 
