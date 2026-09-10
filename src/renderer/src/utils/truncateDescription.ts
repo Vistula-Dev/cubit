@@ -1,3 +1,5 @@
+export const projectDescriptionLimit = 150
+
 export function truncateDescription(description: string, limit: number): string {
   if (description.length <= limit) return description
 

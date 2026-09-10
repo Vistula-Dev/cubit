@@ -2,12 +2,11 @@ import { Button, Card, Modal, Stack, Text, Textarea, TextInput, Title } from '@m
 import { useDisclosure } from '@mantine/hooks'
 import { useState, type FormEvent } from 'react'
 import { Project } from '@renderer/models/Project'
-import { truncateDescription } from '@renderer/utils/truncateDescription'
-
-const descriptionLimit = 150
+import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 
 interface ProjectsViewProps {
   onCreateProject: (name: string, description: string) => void
+  onOpenProject: (project: Project) => void
   projects: Project[]
 }
 
@@ -17,16 +16,23 @@ interface NewProjectModalProps {
   opened: boolean
 }
 
-function ProjectCard({ project }: { project: Project }): React.JSX.Element {
+interface ProjectCardProps {
+  onOpenProject: (project: Project) => void
+  project: Project
+}
+
+function ProjectCard({ onOpenProject, project }: ProjectCardProps): React.JSX.Element {
   return (
     <Card
       className="relative w-full cursor-pointer transition-transform hover:-translate-y-0.5 hover:shadow-lg"
+      component="button"
+      onClick={() => onOpenProject(project)}
       padding="md"
       style={{ backgroundColor: 'var(--color-background-secondary)' }}
     >
       <Text fw={700}>{project.name}</Text>
       {project.description && (
-        <Text mt="xs">{truncateDescription(project.description, descriptionLimit)}</Text>
+        <Text mt="xs">{truncateDescription(project.description, projectDescriptionLimit)}</Text>
       )}
       <span aria-hidden className="absolute top-4 right-4">
         →
@@ -84,7 +90,11 @@ function NewProjectModal({
   )
 }
 
-function ProjectsView({ onCreateProject, projects }: ProjectsViewProps): React.JSX.Element {
+function ProjectsView({
+  onCreateProject,
+  onOpenProject,
+  projects
+}: ProjectsViewProps): React.JSX.Element {
   const [opened, { close, open }] = useDisclosure(false)
 
   return (
@@ -92,7 +102,7 @@ function ProjectsView({ onCreateProject, projects }: ProjectsViewProps): React.J
       <Stack>
         <Title order={1}>My projects</Title>
         {projects.map((project) => (
-          <ProjectCard key={project.id} project={project} />
+          <ProjectCard key={project.id} onOpenProject={onOpenProject} project={project} />
         ))}
         <Button
           className="hover:!bg-background-secondary"
