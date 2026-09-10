@@ -28,17 +28,27 @@ function EditProjectModal({
   project
 }: EditProjectModalProps): React.JSX.Element {
   const [name, setName] = useState(project.name)
+  const [nameError, setNameError] = useState<string>()
   const [description, setDescription] = useState(project.description)
   const [deletingProject, setDeletingProject] = useState(false)
 
   const close = (): void => {
-    onEditProject(name, description)
+    const nextName = name.trim() ? name : project.name
+    setName(nextName)
+    setNameError(undefined)
+    onEditProject(nextName, description)
     onClose()
   }
 
   const updateProject = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
-    close()
+    if (!name.trim()) {
+      setNameError('Project name is required')
+      return
+    }
+
+    onEditProject(name, description)
+    onClose()
   }
 
   return (
@@ -55,8 +65,12 @@ function EditProjectModal({
             description={description}
             descriptionMinRows={6}
             name={name}
+            nameError={nameError}
             onDescriptionChange={setDescription}
-            onNameChange={setName}
+            onNameChange={(nextName) => {
+              setName(nextName)
+              setNameError(undefined)
+            }}
           />
           <Button type="submit">Update Project</Button>
           {deletingProject ? (
