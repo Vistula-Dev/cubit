@@ -18,22 +18,6 @@ function App(): React.JSX.Element {
   const createProject = (name: string, description: string): void => {
     const project = new Project(projects.length + 1, name, description)
     setProjects((currentProjects) => [...currentProjects, project])
-    setWorkItems((currentWorkItems) => [
-      ...currentWorkItems,
-      WorkItem.create(project.id, 'Define the first milestone', '', false, 'draft', 0),
-      WorkItem.create(project.id, 'Plan the implementation', '', false, 'planning', 1),
-      WorkItem.create(project.id, 'Build the project workspace', '', true, 'implementing', 2),
-      WorkItem.create(
-        project.id,
-        'Approve the release',
-        '',
-        false,
-        'awaiting_publication_approval',
-        3
-      ),
-      WorkItem.create(project.id, 'Set up the repository', '', false, 'completed', 4),
-      WorkItem.create(project.id, 'Investigate failed run', '', true, 'failed', 5)
-    ])
   }
 
   const editProject = (project: Project, name: string, description: string): void => {
