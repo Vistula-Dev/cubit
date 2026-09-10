@@ -14,6 +14,9 @@ This list may be updated as the project develops, but the foundations will stay 
 ## General coding standards
 - You **MUST** use best practices for TypeScript and every framework and package used.
 - Every logical entity that needs data **MUST** be defined as a class, interface, or type, as appropriate.
+    - Each major class **MUST** be in its own file.
+    - Simple types, especially props, **SHOULD** be defined alongside other entities they relate to.
+    - In other cases, exercise judgment.
 - Every piece of information **MUST ONLY** be stored authoritatively in one place. All derivative information **MUST** be computed by reading from that place.
 
 ## Frontend rules
@@ -26,3 +29,6 @@ This list may be updated as the project develops, but the foundations will stay 
     - You **MUST NOT** hardcode colors.
     - You **MUST NOT** directly apply default Tailwind colors unless specifically prompted.
     - Discuss adding a theme color if the existing theme is insufficient.
+
+## Workplace rules
+- Ask questions liberally. Make sure to ask whenever the prompt is ambiguous, or when creative decisions need to be made.
