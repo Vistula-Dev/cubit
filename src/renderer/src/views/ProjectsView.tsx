@@ -30,9 +30,13 @@ function ProjectCard({ onOpenProject, project }: ProjectCardProps): React.JSX.El
       padding="md"
       style={{ backgroundColor: 'var(--color-background-secondary)' }}
     >
-      <Text fw={700}>{project.name}</Text>
+      <Text fw={700} ta="left">
+        {project.name}
+      </Text>
       {project.description && (
-        <Text mt="xs">{truncateDescription(project.description, projectDescriptionLimit)}</Text>
+        <Text mt="xs" ta="justify">
+          {truncateDescription(project.description, projectDescriptionLimit)}
+        </Text>
       )}
       <span aria-hidden className="absolute top-4 right-4">
         →
