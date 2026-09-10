@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
+import { ActionIcon, Box, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
 import { ArrowLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import KanbanBoard from '@renderer/components/KanbanBoard'
 import { type KanbanColumnId } from '@renderer/models/kanban'
@@ -174,7 +174,9 @@ function KanbanView({
           )}
         </header>
       </Stack>
-      <KanbanBoard onMoveWorkItem={onMoveWorkItem} workItems={workItems} />
+      <Box mt="md">
+        <KanbanBoard onMoveWorkItem={onMoveWorkItem} workItems={workItems} />
+      </Box>
       <EditProjectModal
         onClose={() => setEditingProject(false)}
         onDeleteProject={onDeleteProject}

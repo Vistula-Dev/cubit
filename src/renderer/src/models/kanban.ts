@@ -6,44 +6,44 @@ export interface KanbanColumn {
   id: KanbanColumnId
   lifecycleStates: WorkItemLifecycle[]
   name: string
-  headerClassName: string
+  color: string
 }
 
 export const kanbanColumns: KanbanColumn[] = [
   {
     id: 'backlog',
     name: 'Backlog',
-    headerClassName: 'bg-background-secondary',
+    color: 'var(--color-background-secondary)',
     lifecycleStates: ['draft']
   },
   {
     id: 'planning',
     name: 'Planning',
-    headerClassName: 'bg-kanban-planning',
+    color: 'var(--color-kanban-planning)',
     lifecycleStates: ['planning']
   },
   {
     id: 'running',
     name: 'Running',
-    headerClassName: 'bg-kanban-running',
+    color: 'var(--color-kanban-running)',
     lifecycleStates: ['implementing']
   },
   {
     id: 'review',
     name: 'Review',
-    headerClassName: 'bg-kanban-review',
+    color: 'var(--color-kanban-review)',
     lifecycleStates: ['awaiting_publication_approval']
   },
   {
     id: 'done',
     name: 'Done',
-    headerClassName: 'bg-kanban-done',
+    color: 'var(--color-kanban-done)',
     lifecycleStates: ['completed']
   },
   {
     id: 'attention',
     name: 'Attention',
-    headerClassName: 'bg-kanban-attention',
+    color: 'var(--color-kanban-attention)',
     lifecycleStates: ['failed']
   }
 ]

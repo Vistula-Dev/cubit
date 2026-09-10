@@ -1,5 +1,12 @@
-import { DndContext, type DragEndEvent, useDraggable, useDroppable } from '@dnd-kit/core'
-import { Card, Stack, Text } from '@mantine/core'
+import {
+  DndContext,
+  DragOverlay,
+  type DragEndEvent,
+  type DragStartEvent,
+  useDraggable,
+  useDroppable
+} from '@dnd-kit/core'
+import { Badge, Card, Stack, Text } from '@mantine/core'
 import {
   kanbanColumns,
   type KanbanColumn,
@@ -7,6 +14,7 @@ import {
   getKanbanColumn
 } from '@renderer/models/kanban'
 import { WorkItem } from '@renderer/models/WorkItem'
+import { useState } from 'react'
 
 interface KanbanBoardProps {
   onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId) => void
@@ -22,8 +30,21 @@ interface KanbanColumnProps {
   workItems: WorkItem[]
 }
 
+function WorkItemDetails({ workItem }: KanbanCardProps): React.JSX.Element {
+  const column = getKanbanColumn(workItem.lifecycleState)
+
+  return (
+    <Stack gap="xs">
+      <Text fw={700}>{workItem.name}</Text>
+      <Badge style={{ backgroundColor: column.color, color: 'var(--color-foreground)' }}>
+        {workItem.lifecycleState}
+      </Badge>
+    </Stack>
+  )
+}
+
 function KanbanCard({ workItem }: KanbanCardProps): React.JSX.Element {
-  const { attributes, listeners, setNodeRef, transform } = useDraggable({ id: workItem.id })
+  const { attributes, isDragging, listeners, setNodeRef } = useDraggable({ id: workItem.id })
 
   return (
     <Card
@@ -31,10 +52,10 @@ function KanbanCard({ workItem }: KanbanCardProps): React.JSX.Element {
       {...listeners}
       className="cursor-grab bg-background-secondary active:cursor-grabbing"
       ref={setNodeRef}
-      style={{ transform: transform ? `translate(${transform.x}px, ${transform.y}px)` : undefined }}
+      style={{ opacity: isDragging ? 0 : undefined }}
       withBorder
     >
-      <Text>{workItem.name}</Text>
+      <WorkItemDetails workItem={workItem} />
     </Card>
   )
 }
@@ -47,7 +68,7 @@ function KanbanColumn({ column, workItems }: KanbanColumnProps): React.JSX.Eleme
       className={`min-h-48 rounded-md ${isOver ? 'bg-background-secondary' : ''}`}
       ref={setNodeRef}
     >
-      <Text className={`rounded-t-md font-bold ${column.headerClassName}`} p="md">
+      <Text className="rounded-t-md font-bold" p="md" style={{ backgroundColor: column.color }}>
         {column.name}
       </Text>
       <Stack gap="xs" p="xs">
@@ -60,12 +81,24 @@ function KanbanColumn({ column, workItems }: KanbanColumnProps): React.JSX.Eleme
 }
 
 function KanbanBoard({ onMoveWorkItem, workItems }: KanbanBoardProps): React.JSX.Element {
+  const [activeWorkItemId, setActiveWorkItemId] = useState<string>()
+
+  const activeWorkItem = workItems.find(({ id }) => id === activeWorkItemId)
+
+  const handleDragStart = ({ active }: DragStartEvent): void =>
+    setActiveWorkItemId(String(active.id))
+
   const handleDragEnd = ({ active, over }: DragEndEvent): void => {
     if (over) onMoveWorkItem(String(active.id), over.id as KanbanColumnId)
+    setActiveWorkItemId(undefined)
   }
 
   return (
-    <DndContext onDragEnd={handleDragEnd}>
+    <DndContext
+      onDragCancel={() => setActiveWorkItemId(undefined)}
+      onDragEnd={handleDragEnd}
+      onDragStart={handleDragStart}
+    >
       <div className="grid gap-3 xl:grid-cols-6">
         {kanbanColumns.map((column) => (
           <KanbanColumn
@@ -77,6 +110,13 @@ function KanbanBoard({ onMoveWorkItem, workItems }: KanbanBoardProps): React.JSX
           />
         ))}
       </div>
+      <DragOverlay zIndex={1000}>
+        {activeWorkItem && (
+          <Card className="bg-background-secondary" withBorder>
+            <WorkItemDetails workItem={activeWorkItem} />
+          </Card>
+        )}
+      </DragOverlay>
     </DndContext>
   )
 }
