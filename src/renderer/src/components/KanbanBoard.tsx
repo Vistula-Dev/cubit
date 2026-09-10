@@ -12,7 +12,8 @@ import {
   useDroppable
 } from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { Badge, Button, Card, Stack, Text } from '@mantine/core'
+import { GearSixIcon } from '@phosphor-icons/react'
+import { Badge, Button, Card, Group, Stack, Text } from '@mantine/core'
 import {
   kanbanColumns,
   type KanbanColumn,
@@ -45,18 +46,19 @@ interface KanbanColumnProps {
 
 function WorkItemDetails({ workItem }: KanbanCardProps): React.JSX.Element {
   const column = getKanbanColumn(workItem.lifecycleState)
+  const badgeColor = column.badgeColor ?? column.color
 
   return (
     <Stack gap="xs">
       <Text fw={700}>{workItem.name}</Text>
-      <Badge
-        style={{
-          backgroundColor: column.badgeColor ?? column.color,
-          color: 'var(--color-foreground)'
-        }}
-      >
-        {workItem.lifecycleState}
-      </Badge>
+      <Group gap="xs">
+        <Badge style={{ backgroundColor: badgeColor, color: 'var(--color-foreground)' }}>
+          {workItem.lifecycleState}
+        </Badge>
+        {workItem.assistanceMode && (
+          <GearSixIcon aria-hidden size={16} style={{ color: badgeColor }} weight="bold" />
+        )}
+      </Group>
     </Stack>
   )
 }
