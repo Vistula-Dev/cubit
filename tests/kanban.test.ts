@@ -12,6 +12,8 @@ import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 test('maps lifecycle state to a column and currently permits transitions', () => {
   assert.equal(getKanbanColumn('awaiting_publication_approval').id, 'review')
   assert.equal(canTransitionWorkItem('draft', 'completed'), true)
+  assert.equal(canTransitionWorkItem('draft', 'failed'), false)
+  assert.equal(canTransitionWorkItem('failed', 'failed'), true)
 })
 
 test('targets the bottom of a column when hovering its drop zone', () => {

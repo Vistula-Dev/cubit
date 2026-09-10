@@ -57,12 +57,10 @@ export const kanbanColumns: KanbanColumn[] = [
 ]
 
 export function canTransitionWorkItem(
-  _current: WorkItemLifecycle,
-  _next: WorkItemLifecycle
+  current: WorkItemLifecycle,
+  next: WorkItemLifecycle
 ): boolean {
-  void _current
-  void _next
-  return true
+  return getKanbanColumn(next).id !== 'attention' || getKanbanColumn(current).id === 'attention'
 }
 
 export function getKanbanColumn(lifecycleState: WorkItemLifecycle): KanbanColumn {
