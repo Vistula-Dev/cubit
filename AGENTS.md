@@ -29,6 +29,8 @@ This list may be updated as the project develops, but the foundations will stay 
     - You **MUST NOT** hardcode colors.
     - You **MUST NOT** directly apply default Tailwind colors unless specifically prompted.
     - Discuss adding a theme color if the existing theme is insufficient.
+- Use Phosphor for icons. Never hardcode SVG tags.
+- Use Mantine styling, but always override Mantine colors with theme colors.
 
 ## Workplace rules
 - Ask questions liberally. Make sure to ask whenever the prompt is ambiguous, or when creative decisions need to be made.
