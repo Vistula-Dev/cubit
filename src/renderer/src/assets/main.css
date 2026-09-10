@@ -1,10 +1,29 @@
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&display=swap');
 @import 'tailwindcss';
+@import '@mantine/core/styles.css';
 
 @theme {
   --color-background: #1b1b1f;
+  --color-background-secondary: #28282d;
   --color-foreground: #eee;
+  --font-sans: 'JetBrains Mono', monospace;
 }
 
 body {
-  @apply min-h-screen bg-background text-foreground;
+  @apply min-h-screen bg-background p-6 font-sans text-foreground;
+}
+
+:root[data-mantine-color-scheme='dark'] {
+  --mantine-color-bright: var(--color-foreground);
+  --mantine-color-text: var(--color-foreground);
+  --mantine-color-body: var(--color-background);
+  --mantine-color-default: var(--color-background-secondary);
+  --mantine-color-default-hover: var(--color-background-secondary);
+  --mantine-color-default-color: var(--color-foreground);
+  --mantine-color-default-border: var(--color-background-secondary);
+  --mantine-color-dimmed: var(--color-foreground);
+  --mantine-color-placeholder: var(--color-foreground);
+  --mantine-color-anchor: var(--color-foreground);
+  --mantine-color-error: var(--color-foreground);
+  --mantine-color-success: var(--color-foreground);
 }
