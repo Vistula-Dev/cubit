@@ -1,6 +1,7 @@
-import { Button, Card, Modal, Stack, Text, Textarea, TextInput, Title } from '@mantine/core'
+import { Button, Card, Modal, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { useState, type FormEvent } from 'react'
+import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 
@@ -75,17 +76,11 @@ function NewProjectModal({
     >
       <form onSubmit={createProject}>
         <Stack>
-          <TextInput
-            label="Name"
-            onChange={(event) => setName(event.currentTarget.value)}
-            required
-            value={name}
-          />
-          <Textarea
-            label="Description"
-            minRows={4}
-            onChange={(event) => setDescription(event.currentTarget.value)}
-            value={description}
+          <ProjectFormFields
+            description={description}
+            name={name}
+            onDescriptionChange={setDescription}
+            onNameChange={setName}
           />
           <Button type="submit">Create</Button>
         </Stack>
@@ -111,7 +106,7 @@ function ProjectsView({
         <Button
           className="hover:!bg-background-secondary"
           onClick={open}
-          style={{ color: 'var(--color-foreground)' }}
+          style={{ color: 'var(--color-foreground-secondary)' }}
           variant="transparent"
         >
           + New Project

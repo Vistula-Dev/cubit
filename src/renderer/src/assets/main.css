@@ -5,7 +5,9 @@
 @theme {
   --color-background: #1b1b1f;
   --color-background-secondary: #28282d;
+  --color-danger: #b42318;
   --color-foreground: #eee;
+  --color-foreground-secondary: #b8b8c0;
   --font-sans: 'JetBrains Mono', monospace;
 }
 

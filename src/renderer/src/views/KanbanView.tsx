@@ -1,16 +1,111 @@
-import { Button, Stack, Text, Title } from '@mantine/core'
-import { ArrowLeftIcon } from '@phosphor-icons/react'
+import { ActionIcon, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
+import { ArrowLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 
 interface KanbanViewProps {
+  onDeleteProject: () => void
+  onEditProject: (name: string, description: string) => void
   onReturnToProjects: () => void
   project: Project
 }
 
-function KanbanView({ onReturnToProjects, project }: KanbanViewProps): React.JSX.Element {
+interface EditProjectModalProps {
+  onClose: () => void
+  onDeleteProject: () => void
+  onEditProject: (name: string, description: string) => void
+  opened: boolean
+  project: Project
+}
+
+function EditProjectModal({
+  onClose,
+  onDeleteProject,
+  onEditProject,
+  opened,
+  project
+}: EditProjectModalProps): React.JSX.Element {
+  const [name, setName] = useState(project.name)
+  const [description, setDescription] = useState(project.description)
+  const [deletingProject, setDeletingProject] = useState(false)
+
+  const close = (): void => {
+    onEditProject(name, description)
+    onClose()
+  }
+
+  const updateProject = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault()
+    close()
+  }
+
+  return (
+    <Modal
+      centered
+      onClose={close}
+      opened={opened}
+      removeScrollProps={{ removeScrollBar: false }}
+      title="Edit Project"
+    >
+      <form onSubmit={updateProject}>
+        <Stack>
+          <ProjectFormFields
+            description={description}
+            descriptionMinRows={6}
+            name={name}
+            onDescriptionChange={setDescription}
+            onNameChange={setName}
+          />
+          <Button type="submit">Update Project</Button>
+          {deletingProject ? (
+            <Stack gap="xs">
+              <Text>
+                Delete this project permanently? This will also discard all associated work items
+                and runs.
+              </Text>
+              <Group>
+                <Button
+                  className="bg-danger text-foreground hover:!bg-danger"
+                  onClick={onDeleteProject}
+                  type="button"
+                >
+                  Confirm Delete
+                </Button>
+                <Button
+                  onClick={() => setDeletingProject(false)}
+                  style={{ color: 'var(--color-foreground-secondary)' }}
+                  type="button"
+                  variant="outline"
+                >
+                  Cancel
+                </Button>
+              </Group>
+            </Stack>
+          ) : (
+            <Button
+              className="bg-danger text-foreground hover:!bg-danger"
+              onClick={() => setDeletingProject(true)}
+              type="button"
+            >
+              Delete Project
+            </Button>
+          )}
+        </Stack>
+      </form>
+    </Modal>
+  )
+}
+
+function KanbanView({
+  onDeleteProject,
+  onEditProject,
+  onReturnToProjects,
+  project
+}: KanbanViewProps): React.JSX.Element {
   const [descriptionExpanded, setDescriptionExpanded] = useState(false)
+  const [editingProject, setEditingProject] = useState(false)
 
   return (
     <main className="mx-auto w-full max-w-4xl">
@@ -25,7 +120,17 @@ function KanbanView({ onReturnToProjects, project }: KanbanViewProps): React.JSX
           Return to My Projects
         </Button>
         <header>
-          <Title order={1}>{project.name}</Title>
+          <Group gap="xs">
+            <Title order={1}>{project.name}</Title>
+            <ActionIcon
+              aria-label="Edit project"
+              onClick={() => setEditingProject(true)}
+              style={{ color: 'var(--color-foreground-secondary)' }}
+              variant="transparent"
+            >
+              <PencilSimpleIcon size={20} weight="bold" />
+            </ActionIcon>
+          </Group>
           {project.description && (
             <>
               <Text mt="xs" ta="justify">
@@ -48,6 +153,13 @@ function KanbanView({ onReturnToProjects, project }: KanbanViewProps): React.JSX
           )}
         </header>
       </Stack>
+      <EditProjectModal
+        onClose={() => setEditingProject(false)}
+        onDeleteProject={onDeleteProject}
+        onEditProject={onEditProject}
+        opened={editingProject}
+        project={project}
+      />
     </main>
   )
 }

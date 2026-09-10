@@ -14,9 +14,24 @@ function App(): React.JSX.Element {
     ])
   }
 
+  const editProject = (project: Project, name: string, description: string): void => {
+    project.edit(name, description)
+    setProjects((currentProjects) => [...currentProjects])
+  }
+
+  const deleteProject = (project: Project): void => {
+    setProjects((currentProjects) => currentProjects.filter(({ id }) => id !== project.id))
+    setSelectedProject(null)
+  }
+
   if (selectedProject) {
     return (
-      <KanbanView onReturnToProjects={() => setSelectedProject(null)} project={selectedProject} />
+      <KanbanView
+        onDeleteProject={() => deleteProject(selectedProject)}
+        onEditProject={(name, description) => editProject(selectedProject, name, description)}
+        onReturnToProjects={() => setSelectedProject(null)}
+        project={selectedProject}
+      />
     )
   }
 
