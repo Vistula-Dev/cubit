@@ -53,5 +53,10 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
     "vite": "^7.2.6"
+  },
+  "pnpm": {
+    "overrides": {
+      "react-remove-scroll": "2.6.3"
+    }
   }
 }
