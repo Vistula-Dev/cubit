@@ -8,6 +8,7 @@ export interface KanbanColumn {
   lifecycleStates: WorkItemLifecycle[]
   name: string
   color: string
+  badgeColor?: string
 }
 
 export interface KanbanDropTarget {
@@ -22,6 +23,7 @@ export const kanbanColumns: KanbanColumn[] = [
     id: 'backlog',
     name: 'Backlog',
     color: 'var(--color-background-secondary)',
+    badgeColor: 'var(--color-foreground-secondary)',
     lifecycleStates: ['draft']
   },
   {

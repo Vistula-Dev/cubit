@@ -49,6 +49,30 @@ function App(): React.JSX.Element {
     setSelectedProject(null)
   }
 
+  const createWorkItem = (
+    project: Project,
+    name: string,
+    description: string,
+    assistanceMode: boolean
+  ): void => {
+    setWorkItems((currentWorkItems) => {
+      const ordering =
+        Math.max(
+          -1,
+          ...currentWorkItems
+            .filter(
+              ({ lifecycleState, projectId }) =>
+                lifecycleState === 'draft' && projectId === project.id
+            )
+            .map(({ ordering }) => ordering)
+        ) + 1
+      return [
+        ...currentWorkItems,
+        WorkItem.create(project.id, name, description, assistanceMode, 'draft', ordering)
+      ]
+    })
+  }
+
   const moveWorkItem = (
     workItemId: string,
     columnId: KanbanColumnId,
@@ -79,6 +103,9 @@ function App(): React.JSX.Element {
   if (selectedProject) {
     return (
       <KanbanView
+        onCreateWorkItem={(name, description, assistanceMode) =>
+          createWorkItem(selectedProject, name, description, assistanceMode)
+        }
         onDeleteProject={() => deleteProject(selectedProject)}
         onEditProject={(name, description) => editProject(selectedProject, name, description)}
         onMoveWorkItem={moveWorkItem}

@@ -1,5 +1,6 @@
 import { ActionIcon, Box, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
 import { ArrowLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import KanbanBoard from '@renderer/components/KanbanBoard'
 import { type KanbanColumnId, type KanbanItemOrder } from '@renderer/models/kanban'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
@@ -9,6 +10,7 @@ import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/tr
 import { useState, type FormEvent } from 'react'
 
 interface KanbanViewProps {
+  onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => void
   onDeleteProject: () => void
   onEditProject: (name: string, description: string) => void
   onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
@@ -118,6 +120,7 @@ function EditProjectModal({
 }
 
 function KanbanView({
+  onCreateWorkItem,
   onDeleteProject,
   onEditProject,
   onMoveWorkItem,
@@ -126,6 +129,7 @@ function KanbanView({
   workItems
 }: KanbanViewProps): React.JSX.Element {
   const [descriptionExpanded, setDescriptionExpanded] = useState(false)
+  const [creatingWorkItem, setCreatingWorkItem] = useState(false)
   const [editingProject, setEditingProject] = useState(false)
 
   return (
@@ -175,7 +179,11 @@ function KanbanView({
         </header>
       </Stack>
       <Box mt="md">
-        <KanbanBoard onMoveWorkItem={onMoveWorkItem} workItems={workItems} />
+        <KanbanBoard
+          onCreateWorkItem={() => setCreatingWorkItem(true)}
+          onMoveWorkItem={onMoveWorkItem}
+          workItems={workItems}
+        />
       </Box>
       <EditProjectModal
         onClose={() => setEditingProject(false)}
@@ -183,6 +191,11 @@ function KanbanView({
         onEditProject={onEditProject}
         opened={editingProject}
         project={project}
+      />
+      <CreateWorkItemModal
+        onClose={() => setCreatingWorkItem(false)}
+        onCreate={onCreateWorkItem}
+        opened={creatingWorkItem}
       />
     </main>
   )

@@ -12,7 +12,7 @@ import {
   useDroppable
 } from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { Badge, Card, Stack, Text } from '@mantine/core'
+import { Badge, Button, Card, Stack, Text } from '@mantine/core'
 import {
   kanbanColumns,
   type KanbanColumn,
@@ -28,6 +28,7 @@ import { WorkItem } from '@renderer/models/WorkItem'
 import { useRef, useState } from 'react'
 
 interface KanbanBoardProps {
+  onCreateWorkItem: () => void
   onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
   workItems: WorkItem[]
 }
@@ -38,6 +39,7 @@ interface KanbanCardProps {
 
 interface KanbanColumnProps {
   column: KanbanColumn
+  footer?: React.ReactNode
   workItems: WorkItem[]
 }
 
@@ -47,7 +49,12 @@ function WorkItemDetails({ workItem }: KanbanCardProps): React.JSX.Element {
   return (
     <Stack gap="xs">
       <Text fw={700}>{workItem.name}</Text>
-      <Badge style={{ backgroundColor: column.color, color: 'var(--color-foreground)' }}>
+      <Badge
+        style={{
+          backgroundColor: column.badgeColor ?? column.color,
+          color: 'var(--color-foreground)'
+        }}
+      >
         {workItem.lifecycleState}
       </Badge>
     </Stack>
@@ -77,7 +84,7 @@ function KanbanCard({ workItem }: KanbanCardProps): React.JSX.Element {
   )
 }
 
-function KanbanColumn({ column, workItems }: KanbanColumnProps): React.JSX.Element {
+function KanbanColumn({ column, footer, workItems }: KanbanColumnProps): React.JSX.Element {
   const { isOver, setNodeRef } = useDroppable({ id: column.id })
 
   return (
@@ -93,12 +100,13 @@ function KanbanColumn({ column, workItems }: KanbanColumnProps): React.JSX.Eleme
         items={workItems.map(({ id }) => id)}
         strategy={verticalListSortingStrategy}
       >
-        <Stack gap="xs" p="xs" pb="xl">
+        <Stack gap="xs" p="xs" pb={footer ? 'xs' : 'xl'}>
           {workItems.map((workItem) => (
             <KanbanCard key={workItem.id} workItem={workItem} />
           ))}
         </Stack>
       </SortableContext>
+      {footer}
     </section>
   )
 }
@@ -135,7 +143,11 @@ const collisionDetection: CollisionDetection = (args) => {
       : closestCorners(args)
 }
 
-function KanbanBoard({ onMoveWorkItem, workItems }: KanbanBoardProps): React.JSX.Element {
+function KanbanBoard({
+  onCreateWorkItem,
+  onMoveWorkItem,
+  workItems
+}: KanbanBoardProps): React.JSX.Element {
   const [activeWorkItemId, setActiveWorkItemId] = useState<string>()
   const [itemOrder, setItemOrder] = useState<KanbanItemOrder | undefined>(undefined)
   const itemOrderRef = useRef<KanbanItemOrder | undefined>(undefined)
@@ -203,7 +215,24 @@ function KanbanBoard({ onMoveWorkItem, workItems }: KanbanBoardProps): React.JSX
     >
       <div className="grid gap-3 xl:grid-cols-6">
         {kanbanColumns.map((column) => (
-          <KanbanColumn column={column} key={column.id} workItems={getColumnItems(column.id)} />
+          <KanbanColumn
+            column={column}
+            footer={
+              column.id === 'backlog' ? (
+                <Button
+                  className="hover:!bg-background-secondary"
+                  fullWidth
+                  onClick={onCreateWorkItem}
+                  style={{ color: 'var(--color-foreground-secondary)' }}
+                  variant="transparent"
+                >
+                  + New Work Item
+                </Button>
+              ) : undefined
+            }
+            key={column.id}
+            workItems={getColumnItems(column.id)}
+          />
         ))}
       </div>
       <DragOverlay zIndex={1000}>
