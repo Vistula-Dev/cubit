@@ -32,7 +32,7 @@ export const kanbanColumns: KanbanColumn[] = [
   },
   {
     id: 'running',
-    name: 'Running',
+    name: 'In progress',
     color: 'var(--color-kanban-running)',
     lifecycleStates: ['implementing']
   },
