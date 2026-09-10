@@ -2,6 +2,7 @@ import { Button, Card, Modal, Stack, Text, Textarea, TextInput, Title } from '@m
 import { useDisclosure } from '@mantine/hooks'
 import { useState, type FormEvent } from 'react'
 import { Project } from '@renderer/models/Project'
+import { truncateDescription } from '@renderer/utils/truncateDescription'
 
 const descriptionLimit = 150
 
@@ -16,12 +17,6 @@ interface NewProjectModalProps {
   opened: boolean
 }
 
-function truncateDescription(description: string): string {
-  return description.length > descriptionLimit
-    ? `${description.slice(0, descriptionLimit)}…`
-    : description
-}
-
 function ProjectCard({ project }: { project: Project }): React.JSX.Element {
   return (
     <Card
@@ -30,7 +25,9 @@ function ProjectCard({ project }: { project: Project }): React.JSX.Element {
       style={{ backgroundColor: 'var(--color-background-secondary)' }}
     >
       <Text fw={700}>{project.name}</Text>
-      {project.description && <Text mt="xs">{truncateDescription(project.description)}</Text>}
+      {project.description && (
+        <Text mt="xs">{truncateDescription(project.description, descriptionLimit)}</Text>
+      )}
       <span aria-hidden className="absolute top-4 right-4">
         →
       </span>
