@@ -1,7 +1,7 @@
 import { ActionIcon, Box, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
 import { ArrowLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import KanbanBoard from '@renderer/components/KanbanBoard'
-import { type KanbanColumnId } from '@renderer/models/kanban'
+import { type KanbanColumnId, type KanbanItemOrder } from '@renderer/models/kanban'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
 import { WorkItem } from '@renderer/models/WorkItem'
@@ -11,7 +11,7 @@ import { useState, type FormEvent } from 'react'
 interface KanbanViewProps {
   onDeleteProject: () => void
   onEditProject: (name: string, description: string) => void
-  onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, index: number) => void
+  onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]

@@ -1,9 +1,14 @@
 import {
   DndContext,
   DragOverlay,
+  closestCorners,
+  pointerWithin,
+  type CollisionDetection,
+  type Active,
   type DragEndEvent,
   type DragOverEvent,
   type DragStartEvent,
+  type Over,
   useDroppable
 } from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
@@ -12,16 +17,18 @@ import {
   kanbanColumns,
   type KanbanColumn,
   type KanbanColumnId,
-  type KanbanDropTarget,
+  type KanbanItemOrder,
+  getColumnWorkItems,
   getKanbanColumn,
   getDropTarget,
-  getProjectedColumnWorkItems
+  getKanbanItemOrder,
+  moveKanbanItem
 } from '@renderer/models/kanban'
 import { WorkItem } from '@renderer/models/WorkItem'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 interface KanbanBoardProps {
-  onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, index: number) => void
+  onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
   workItems: WorkItem[]
 }
 
@@ -81,7 +88,11 @@ function KanbanColumn({ column, workItems }: KanbanColumnProps): React.JSX.Eleme
       <Text className="rounded-t-md font-bold" p="md" style={{ backgroundColor: column.color }}>
         {column.name}
       </Text>
-      <SortableContext items={workItems.map(({ id }) => id)} strategy={verticalListSortingStrategy}>
+      <SortableContext
+        id={column.id}
+        items={workItems.map(({ id }) => id)}
+        strategy={verticalListSortingStrategy}
+      >
         <Stack gap="xs" p="xs" pb="xl">
           {workItems.map((workItem) => (
             <KanbanCard key={workItem.id} workItem={workItem} />
@@ -92,36 +103,99 @@ function KanbanColumn({ column, workItems }: KanbanColumnProps): React.JSX.Eleme
   )
 }
 
+function isAfterOverItem(active: Active, over: Over): boolean {
+  const translated = active.rect.current.translated
+  return Boolean(
+    translated && translated.top + translated.height / 2 > over.rect.top + over.rect.height / 2
+  )
+}
+
+const collisionDetection: CollisionDetection = (args) => {
+  const pointerCollisions = pointerWithin(args)
+  const pointerColumn = pointerCollisions.find(({ id }) =>
+    kanbanColumns.some((column) => column.id === id)
+  )
+  const cardCollision = pointerCollisions.find(
+    ({ id }) => !kanbanColumns.some((column) => column.id === id)
+  )
+  if (cardCollision) return [cardCollision]
+
+  const closestCard = closestCorners(args).find(({ id }) => {
+    if (kanbanColumns.some((column) => column.id === id)) return false
+    return (
+      !pointerColumn ||
+      args.droppableContainers.find((container) => container.id === id)?.data.current?.sortable
+        ?.containerId === pointerColumn.id
+    )
+  })
+  return closestCard
+    ? [closestCard]
+    : pointerCollisions.length
+      ? pointerCollisions
+      : closestCorners(args)
+}
+
 function KanbanBoard({ onMoveWorkItem, workItems }: KanbanBoardProps): React.JSX.Element {
   const [activeWorkItemId, setActiveWorkItemId] = useState<string>()
-  const [dropTarget, setDropTarget] = useState<KanbanDropTarget>()
+  const [itemOrder, setItemOrder] = useState<KanbanItemOrder | undefined>(undefined)
+  const itemOrderRef = useRef<KanbanItemOrder | undefined>(undefined)
 
   const activeWorkItem = workItems.find(({ id }) => id === activeWorkItemId)
 
+  const getColumnItems = (columnId: KanbanColumnId): WorkItem[] => {
+    const itemIds = itemOrder?.[columnId]
+    if (!itemIds) return getColumnWorkItems(workItems, columnId)
+    return itemIds
+      .map((id) => workItems.find((workItem) => workItem.id === id))
+      .filter((workItem): workItem is WorkItem => Boolean(workItem))
+  }
+
+  const updateItemOrder = ({ active, over }: DragOverEvent): void => {
+    const currentOrder = itemOrderRef.current
+    if (!over || !currentOrder) return
+
+    const target = getDropTarget(workItems, String(active.id), String(over.id), currentOrder)
+    if (!target) return
+
+    if (workItems.some(({ id }) => id === over.id) && isAfterOverItem(active, over)) {
+      target.index += 1
+    }
+    const nextOrder = moveKanbanItem(currentOrder, String(active.id), target)
+    if (nextOrder === currentOrder) return
+    itemOrderRef.current = nextOrder
+    setItemOrder(nextOrder)
+  }
+
   const handleDragStart = ({ active }: DragStartEvent): void => {
     const activeWorkItemId = String(active.id)
+    const initialOrder = getKanbanItemOrder(workItems)
     setActiveWorkItemId(activeWorkItemId)
-    setDropTarget(getDropTarget(workItems, activeWorkItemId, activeWorkItemId))
+    setItemOrder(initialOrder)
+    itemOrderRef.current = initialOrder
   }
 
-  const handleDragOver = ({ active, over }: DragOverEvent): void => {
-    if (over) setDropTarget(getDropTarget(workItems, String(active.id), String(over.id)))
-  }
+  const handleDragOver = (event: DragOverEvent): void => updateItemOrder(event)
 
   const handleDragEnd = ({ active, over }: DragEndEvent): void => {
-    if (over) {
-      const target = getDropTarget(workItems, String(active.id), String(over.id))
-      if (target) onMoveWorkItem(String(active.id), target.columnId, target.index)
+    const currentOrder = itemOrderRef.current
+    if (over && currentOrder) {
+      const columnId = kanbanColumns.find(({ id }) =>
+        currentOrder[id].includes(String(active.id))
+      )?.id
+      if (columnId) onMoveWorkItem(String(active.id), columnId, currentOrder)
     }
     setActiveWorkItemId(undefined)
-    setDropTarget(undefined)
+    setItemOrder(undefined)
+    itemOrderRef.current = undefined
   }
 
   return (
     <DndContext
+      collisionDetection={collisionDetection}
       onDragCancel={() => {
         setActiveWorkItemId(undefined)
-        setDropTarget(undefined)
+        setItemOrder(undefined)
+        itemOrderRef.current = undefined
       }}
       onDragEnd={handleDragEnd}
       onDragOver={handleDragOver}
@@ -129,16 +203,7 @@ function KanbanBoard({ onMoveWorkItem, workItems }: KanbanBoardProps): React.JSX
     >
       <div className="grid gap-3 xl:grid-cols-6">
         {kanbanColumns.map((column) => (
-          <KanbanColumn
-            column={column}
-            key={column.id}
-            workItems={getProjectedColumnWorkItems(
-              workItems,
-              column.id,
-              activeWorkItemId,
-              dropTarget
-            )}
-          />
+          <KanbanColumn column={column} key={column.id} workItems={getColumnItems(column.id)} />
         ))}
       </div>
       <DragOverlay zIndex={1000}>

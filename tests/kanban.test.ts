@@ -3,8 +3,9 @@ import test from 'node:test'
 import {
   canTransitionWorkItem,
   getDropTarget,
+  getKanbanItemOrder,
   getKanbanColumn,
-  getProjectedColumnWorkItems
+  moveKanbanItem
 } from '../src/renderer/src/models/kanban.ts'
 import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 
@@ -13,16 +14,33 @@ test('maps lifecycle state to a column and currently permits transitions', () =>
   assert.equal(canTransitionWorkItem('draft', 'completed'), true)
 })
 
-test('projects a dragged item at the bottom of its column', () => {
+test('targets the bottom of a column when hovering its drop zone', () => {
   const first = WorkItem.create(1, 'First', '', false, 'draft', 0)
   const second = WorkItem.create(1, 'Second', '', false, 'draft', 1)
   const target = getDropTarget([first, second], first.id, 'backlog')
 
-  assert.deepEqual(target, { columnId: 'backlog', index: 1 })
-  assert.deepEqual(
-    getProjectedColumnWorkItems([first, second], 'backlog', first.id, target).map(
-      ({ name }) => name
-    ),
-    ['Second', 'First']
-  )
+  assert.deepEqual(target, { columnId: 'backlog', index: 2 })
+  assert.deepEqual(moveKanbanItem(getKanbanItemOrder([first, second]), first.id, target).backlog, [
+    second.id,
+    first.id
+  ])
+})
+
+test('reorders adjacent items and moves items between columns', () => {
+  const first = WorkItem.create(1, 'First', '', false, 'draft', 0)
+  const second = WorkItem.create(1, 'Second', '', false, 'draft', 1)
+  const third = WorkItem.create(1, 'Third', '', false, 'draft', 2)
+  const itemOrder = getKanbanItemOrder([first, second, third])
+
+  const reordered = moveKanbanItem(itemOrder, first.id, { columnId: 'backlog', index: 2 })
+  assert.deepEqual(reordered.backlog, [second.id, first.id, third.id])
+
+  const moved = moveKanbanItem(reordered, first.id, { columnId: 'planning', index: 0 })
+  assert.deepEqual(moved.backlog, [second.id, third.id])
+  assert.deepEqual(moved.planning, [first.id])
+
+  assert.deepEqual(getDropTarget([first, second, third], first.id, first.id, moved), {
+    columnId: 'planning',
+    index: 0
+  })
 })
