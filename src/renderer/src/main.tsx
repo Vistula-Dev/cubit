@@ -1,11 +1,22 @@
 import './assets/main.css'
 
+import { colorsTuple, createTheme, MantineProvider } from '@mantine/core'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 
+const theme = createTheme({
+  black: 'var(--color-background)',
+  white: 'var(--color-foreground)',
+  colors: { dark: colorsTuple('var(--color-background-secondary)') },
+  fontFamily: 'var(--font-sans)',
+  primaryColor: 'dark'
+})
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <MantineProvider forceColorScheme="dark" theme={theme}>
+      <App />
+    </MantineProvider>
   </StrictMode>
 )

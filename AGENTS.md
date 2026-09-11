@@ -1,0 +1,42 @@
+# ai-agile
+
+In this project we are developing an application to unify task management with agentic coding workflows.
+
+## Project stack
+
+This list may be updated as the project develops, but the foundations will stay fixed.
+
+- This project uses Electron with React and TypeScript.
+- Packages are managed with pnpm and compilation is done with Vite.
+- The project uses Mantine components and Tailwind styles.
+
+## Dependencies
+
+- You **MAY ONLY** add new packages with the user's permission, or if directly prompted. If you believe a new package is necessary, ask for permission first.
+
+## General coding standards
+
+- You **MUST** use best practices for TypeScript and every framework and package used.
+- Every logical entity that needs data **MUST** be defined as a class, interface, or type, as appropriate.
+  - Each major class **MUST** be in its own file.
+  - Simple types, especially props, **SHOULD** be defined alongside other entities they relate to.
+  - In other cases, exercise judgment.
+- Every piece of information **MUST ONLY** be stored authoritatively in one place. All derivative information **MUST** be computed by reading from that place.
+
+## Frontend rules
+
+- Use React function components to organize the interface.
+  - Any repeated pattern **MUST** be abstracted into a component.
+  - If a non-repeated component grows past 50 lines, separate out a logical inside section.
+  - Always define components in a logical order, from innermost to outermost. Define the default component in a file, if any, last.
+- Prefer Mantine components over custom ones where possible.
+- You **MUST** use Tailwind theme colors.
+  - You **MUST NOT** hardcode colors.
+  - You **MUST NOT** directly apply default Tailwind colors unless specifically prompted.
+  - Discuss adding a theme color if the existing theme is insufficient.
+- Use Phosphor for icons. Never hardcode SVG tags.
+- Use Mantine styling, but always override Mantine colors with theme colors.
+
+## Workplace rules
+
+- Ask questions liberally. Make sure to ask whenever the prompt is ambiguous, or when creative decisions need to be made.
