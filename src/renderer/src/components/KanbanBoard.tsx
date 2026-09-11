@@ -3,6 +3,9 @@ import {
   DragOverlay,
   closestCorners,
   pointerWithin,
+  PointerSensor,
+  useSensor,
+  useSensors,
   type CollisionDetection,
   type Active,
   type DragEndEvent,
@@ -31,20 +34,27 @@ import { useRef, useState } from 'react'
 interface KanbanBoardProps {
   onCreateWorkItem: () => void
   onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
+  onOpenWorkItem: (workItem: WorkItem) => void
   workItems: WorkItem[]
 }
 
 interface KanbanCardProps {
+  onOpenWorkItem: (workItem: WorkItem) => void
+  workItem: WorkItem
+}
+
+interface WorkItemDetailsProps {
   workItem: WorkItem
 }
 
 interface KanbanColumnProps {
   column: KanbanColumn
   footer?: React.ReactNode
+  onOpenWorkItem: (workItem: WorkItem) => void
   workItems: WorkItem[]
 }
 
-function WorkItemDetails({ workItem }: KanbanCardProps): React.JSX.Element {
+function WorkItemDetails({ workItem }: WorkItemDetailsProps): React.JSX.Element {
   const column = getKanbanColumn(workItem.lifecycleState)
   const badgeColor = column.badgeColor ?? column.color
 
@@ -63,16 +73,27 @@ function WorkItemDetails({ workItem }: KanbanCardProps): React.JSX.Element {
   )
 }
 
-function KanbanCard({ workItem }: KanbanCardProps): React.JSX.Element {
+function KanbanCard({ onOpenWorkItem, workItem }: KanbanCardProps): React.JSX.Element {
   const { attributes, isDragging, listeners, setNodeRef, transform, transition } = useSortable({
     id: workItem.id
   })
+  const pointerDownAt = useRef<number | undefined>(undefined)
 
   return (
     <Card
       {...attributes}
       {...listeners}
-      className="cursor-grab bg-background-secondary active:cursor-grabbing"
+      className={`${isDragging ? 'cursor-grabbing' : 'cursor-pointer'} bg-background-secondary`}
+      onClick={() => {
+        if (!pointerDownAt.current || Date.now() - pointerDownAt.current < 300) {
+          onOpenWorkItem(workItem)
+        }
+        pointerDownAt.current = undefined
+      }}
+      onPointerDown={(event) => {
+        pointerDownAt.current = Date.now()
+        listeners?.onPointerDown?.(event)
+      }}
       ref={setNodeRef}
       style={{
         opacity: isDragging ? 0 : undefined,
@@ -86,7 +107,12 @@ function KanbanCard({ workItem }: KanbanCardProps): React.JSX.Element {
   )
 }
 
-function KanbanColumn({ column, footer, workItems }: KanbanColumnProps): React.JSX.Element {
+function KanbanColumn({
+  column,
+  footer,
+  onOpenWorkItem,
+  workItems
+}: KanbanColumnProps): React.JSX.Element {
   const { isOver, setNodeRef } = useDroppable({ id: column.id })
 
   return (
@@ -104,7 +130,7 @@ function KanbanColumn({ column, footer, workItems }: KanbanColumnProps): React.J
       >
         <Stack gap="xs" p="xs" pb={footer ? 'xs' : 'xl'}>
           {workItems.map((workItem) => (
-            <KanbanCard key={workItem.id} workItem={workItem} />
+            <KanbanCard key={workItem.id} onOpenWorkItem={onOpenWorkItem} workItem={workItem} />
           ))}
         </Stack>
       </SortableContext>
@@ -148,11 +174,14 @@ const collisionDetection: CollisionDetection = (args) => {
 function KanbanBoard({
   onCreateWorkItem,
   onMoveWorkItem,
+  onOpenWorkItem,
   workItems
 }: KanbanBoardProps): React.JSX.Element {
   const [activeWorkItemId, setActiveWorkItemId] = useState<string>()
   const [itemOrder, setItemOrder] = useState<KanbanItemOrder | undefined>(undefined)
   const itemOrderRef = useRef<KanbanItemOrder | undefined>(undefined)
+  const draggedWorkItemIdRef = useRef<string | undefined>(undefined)
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }))
 
   const activeWorkItem = workItems.find(({ id }) => id === activeWorkItemId)
 
@@ -184,6 +213,7 @@ function KanbanBoard({
     const activeWorkItemId = String(active.id)
     const initialOrder = getKanbanItemOrder(workItems)
     setActiveWorkItemId(activeWorkItemId)
+    draggedWorkItemIdRef.current = activeWorkItemId
     setItemOrder(initialOrder)
     itemOrderRef.current = initialOrder
   }
@@ -201,6 +231,9 @@ function KanbanBoard({
     setActiveWorkItemId(undefined)
     setItemOrder(undefined)
     itemOrderRef.current = undefined
+    window.setTimeout(() => {
+      draggedWorkItemIdRef.current = undefined
+    }, 0)
   }
 
   return (
@@ -210,10 +243,14 @@ function KanbanBoard({
         setActiveWorkItemId(undefined)
         setItemOrder(undefined)
         itemOrderRef.current = undefined
+        window.setTimeout(() => {
+          draggedWorkItemIdRef.current = undefined
+        }, 0)
       }}
       onDragEnd={handleDragEnd}
       onDragOver={handleDragOver}
       onDragStart={handleDragStart}
+      sensors={sensors}
     >
       <div className="grid gap-3 xl:grid-cols-6">
         {kanbanColumns.map((column) => (
@@ -233,13 +270,16 @@ function KanbanBoard({
               ) : undefined
             }
             key={column.id}
+            onOpenWorkItem={(workItem) => {
+              if (draggedWorkItemIdRef.current !== workItem.id) onOpenWorkItem(workItem)
+            }}
             workItems={getColumnItems(column.id)}
           />
         ))}
       </div>
       <DragOverlay zIndex={1000}>
         {activeWorkItem && (
-          <Card className="bg-background-secondary" withBorder>
+          <Card className="cursor-grabbing bg-background-secondary" withBorder>
             <WorkItemDetails workItem={activeWorkItem} />
           </Card>
         )}

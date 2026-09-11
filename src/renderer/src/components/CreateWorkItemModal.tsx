@@ -1,4 +1,5 @@
-import { Button, Modal, Stack, Switch, Textarea, TextInput } from '@mantine/core'
+import { Button, Modal, Stack } from '@mantine/core'
+import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
 import { useState, type FormEvent } from 'react'
 
 interface CreateWorkItemModalProps {
@@ -47,31 +48,16 @@ export function CreateWorkItemModal({
     >
       <form onSubmit={createWorkItem}>
         <Stack>
-          <TextInput
-            error={nameError}
-            label="Name"
-            onChange={(event) => {
-              setName(event.currentTarget.value)
+          <WorkItemFormFields
+            assistanceMode={assistanceMode}
+            description={description}
+            name={name}
+            nameError={nameError}
+            onAssistanceModeChange={setAssistanceMode}
+            onDescriptionChange={setDescription}
+            onNameChange={(nextName) => {
+              setName(nextName)
               setNameError(undefined)
-            }}
-            required
-            value={name}
-          />
-          <Textarea
-            autosize
-            label="Description"
-            minRows={4}
-            onChange={(event) => setDescription(event.currentTarget.value)}
-            value={description}
-          />
-          <Switch
-            checked={assistanceMode}
-            label="Assistance mode"
-            onChange={(event) => setAssistanceMode(event.currentTarget.checked)}
-            styles={{
-              track: {
-                backgroundColor: assistanceMode ? 'var(--color-kanban-running)' : undefined
-              }
             }}
           />
           <Button type="submit">Create Work Item</Button>

@@ -1,6 +1,7 @@
 import { ActionIcon, Box, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
 import { ArrowLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
+import { EditWorkItemModal } from '@renderer/components/EditWorkItemModal'
 import KanbanBoard from '@renderer/components/KanbanBoard'
 import { type KanbanColumnId, type KanbanItemOrder } from '@renderer/models/kanban'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
@@ -13,6 +14,12 @@ interface KanbanViewProps {
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => void
   onDeleteProject: () => void
   onEditProject: (name: string, description: string) => void
+  onEditWorkItem: (
+    workItem: WorkItem,
+    name: string,
+    description: string,
+    assistanceMode: boolean
+  ) => void
   onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
   onReturnToProjects: () => void
   project: Project
@@ -123,6 +130,7 @@ function KanbanView({
   onCreateWorkItem,
   onDeleteProject,
   onEditProject,
+  onEditWorkItem,
   onMoveWorkItem,
   onReturnToProjects,
   project,
@@ -131,6 +139,7 @@ function KanbanView({
   const [descriptionExpanded, setDescriptionExpanded] = useState(false)
   const [creatingWorkItem, setCreatingWorkItem] = useState(false)
   const [editingProject, setEditingProject] = useState(false)
+  const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
 
   return (
     <main className="mx-auto w-full max-w-7xl">
@@ -182,6 +191,7 @@ function KanbanView({
         <KanbanBoard
           onCreateWorkItem={() => setCreatingWorkItem(true)}
           onMoveWorkItem={onMoveWorkItem}
+          onOpenWorkItem={setEditingWorkItem}
           workItems={workItems}
         />
       </Box>
@@ -197,6 +207,17 @@ function KanbanView({
         onCreate={onCreateWorkItem}
         opened={creatingWorkItem}
       />
+      {editingWorkItem && (
+        <EditWorkItemModal
+          key={editingWorkItem.id}
+          onClose={() => setEditingWorkItem(null)}
+          onEdit={(name, description, assistanceMode) =>
+            onEditWorkItem(editingWorkItem, name, description, assistanceMode)
+          }
+          opened
+          workItem={editingWorkItem}
+        />
+      )}
     </main>
   )
 }

@@ -40,7 +40,7 @@ export class WorkItem {
   edit(name: string, description: string, assistanceMode: boolean): void {
     this.name = name
     this.description = description
-    this.assistanceMode = assistanceMode
+    if (this.lifecycleState === 'draft') this.assistanceMode = assistanceMode
   }
 
   setLifecycleState(lifecycleState: WorkItemLifecycle): void {

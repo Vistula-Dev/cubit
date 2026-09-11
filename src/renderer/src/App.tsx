@@ -57,6 +57,16 @@ function App(): React.JSX.Element {
     })
   }
 
+  const editWorkItem = (
+    workItem: WorkItem,
+    name: string,
+    description: string,
+    assistanceMode: boolean
+  ): void => {
+    workItem.edit(name, description, assistanceMode)
+    setWorkItems((currentWorkItems) => [...currentWorkItems])
+  }
+
   const moveWorkItem = (
     workItemId: string,
     columnId: KanbanColumnId,
@@ -92,6 +102,7 @@ function App(): React.JSX.Element {
         }
         onDeleteProject={() => deleteProject(selectedProject)}
         onEditProject={(name, description) => editProject(selectedProject, name, description)}
+        onEditWorkItem={editWorkItem}
         onMoveWorkItem={moveWorkItem}
         onReturnToProjects={() => setSelectedProject(null)}
         project={selectedProject}

@@ -18,3 +18,13 @@ test('edits content and changes lifecycle and ordering independently', () => {
   assert.equal(item.lifecycleState, 'implementing')
   assert.equal(item.ordering, 2)
 })
+
+test('only changes assistance mode while in draft', () => {
+  const item = WorkItem.create(1, 'Draft', '', true, 'planning', 0)
+
+  item.edit('Planned', 'Updated description', false)
+
+  assert.equal(item.name, 'Planned')
+  assert.equal(item.description, 'Updated description')
+  assert.equal(item.assistanceMode, true)
+})
