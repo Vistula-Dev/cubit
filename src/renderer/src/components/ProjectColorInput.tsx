@@ -9,7 +9,7 @@ import {
 } from '@mantine/core'
 import { useEyeDropper } from '@mantine/hooks'
 import { EyedropperIcon } from '@phosphor-icons/react'
-import { projectColorSwatches } from '@renderer/models/Project'
+import { getProjectColorSwatches } from '@renderer/utils/getProjectColorSwatches'
 import { useState } from 'react'
 
 interface ProjectColorInputProps {
@@ -20,6 +20,7 @@ interface ProjectColorInputProps {
 export function ProjectColorInput({ color, onChange }: ProjectColorInputProps): React.JSX.Element {
   const [opened, setOpened] = useState(false)
   const { open, supported } = useEyeDropper()
+  const swatches = getProjectColorSwatches()
 
   const pickColor = (): void => {
     open()
@@ -42,7 +43,7 @@ export function ProjectColorInput({ color, onChange }: ProjectColorInputProps): 
       </Popover.Target>
       <Popover.Dropdown>
         <Stack gap="xs">
-          <ColorPicker onChange={onChange} swatches={projectColorSwatches} value={color} />
+          <ColorPicker onChange={onChange} swatches={swatches} value={color} />
           <Group gap="xs" wrap="nowrap">
             <TextInput className="flex-1" readOnly value={color} />
             <ActionIcon

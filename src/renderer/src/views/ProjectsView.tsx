@@ -1,8 +1,10 @@
 import { Button, Card, Modal, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
+import { ArrowRightIcon, PlusIcon } from '@phosphor-icons/react'
 import { useState, type SubmitEvent } from 'react'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
-import { projectColorSwatches, Project } from '@renderer/models/Project'
+import { Project } from '@renderer/models/Project'
+import { getProjectColorSwatches } from '@renderer/utils/getProjectColorSwatches'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 
 interface ProjectsViewProps {
@@ -40,9 +42,7 @@ function ProjectCard({ onOpenProject, project }: ProjectCardProps): React.JSX.El
           {truncateDescription(project.description, projectDescriptionLimit)}
         </Text>
       )}
-      <span aria-hidden className="absolute top-4 right-4">
-        →
-      </span>
+      <ArrowRightIcon aria-hidden className="absolute top-4 right-4" />
     </Card>
   )
 }
@@ -54,6 +54,7 @@ function NewProjectModal({
 }: NewProjectModalProps): React.JSX.Element {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const projectColorSwatches = getProjectColorSwatches()
   const [color, setColor] = useState(projectColorSwatches[0])
 
   const close = (): void => {
@@ -110,11 +111,12 @@ function ProjectsView({
         ))}
         <Button
           className="hover:!bg-background-secondary"
+          leftSection={<PlusIcon aria-hidden size={16} />}
           onClick={open}
           style={{ color: 'var(--color-foreground-secondary)' }}
           variant="transparent"
         >
-          + New Project
+          New Project
         </Button>
       </Stack>
       <NewProjectModal onClose={close} onCreateProject={onCreateProject} opened={opened} />

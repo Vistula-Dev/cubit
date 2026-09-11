@@ -3,7 +3,7 @@ export type WorkItemLifecycle =
 
 export class WorkItem {
   public readonly id = crypto.randomUUID()
-  public readonly projectId: number
+  public readonly projectId: string
   public name: string
   public description: string
   public assistanceMode: boolean
@@ -11,7 +11,7 @@ export class WorkItem {
   public ordering: number
 
   constructor(
-    projectId: number,
+    projectId: string,
     name: string,
     description: string,
     assistanceMode: boolean,
@@ -27,7 +27,7 @@ export class WorkItem {
   }
 
   static create(
-    projectId: number,
+    projectId: string,
     name: string,
     description: string,
     assistanceMode: boolean,

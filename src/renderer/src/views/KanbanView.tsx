@@ -34,6 +34,53 @@ interface EditProjectModalProps {
   project: Project
 }
 
+interface ProjectHeaderProps {
+  onEdit: () => void
+  onReturn: () => void
+  project: Project
+}
+
+function DeleteProjectControl({ onDelete }: { onDelete: () => void }): React.JSX.Element {
+  const [confirming, setConfirming] = useState(false)
+
+  if (!confirming) {
+    return (
+      <Button
+        className="bg-danger text-foreground hover:!bg-danger"
+        onClick={() => setConfirming(true)}
+        type="button"
+      >
+        Delete Project
+      </Button>
+    )
+  }
+
+  return (
+    <Stack gap="xs">
+      <Text>
+        Delete this project permanently? This will also discard all associated work items and runs.
+      </Text>
+      <Group>
+        <Button
+          className="bg-danger text-foreground hover:!bg-danger"
+          onClick={onDelete}
+          type="button"
+        >
+          Confirm Delete
+        </Button>
+        <Button
+          onClick={() => setConfirming(false)}
+          style={{ color: 'var(--color-foreground-secondary)' }}
+          type="button"
+          variant="outline"
+        >
+          Cancel
+        </Button>
+      </Group>
+    </Stack>
+  )
+}
+
 function EditProjectModal({
   onClose,
   onDeleteProject,
@@ -45,7 +92,6 @@ function EditProjectModal({
   const [nameError, setNameError] = useState<string>()
   const [description, setDescription] = useState(project.description)
   const [color, setColor] = useState(project.color)
-  const [deletingProject, setDeletingProject] = useState(false)
 
   const close = (): void => {
     const nextName = name.trim() ? name : project.name
@@ -90,42 +136,65 @@ function EditProjectModal({
             }}
           />
           <Button type="submit">Update Project</Button>
-          {deletingProject ? (
-            <Stack gap="xs">
-              <Text>
-                Delete this project permanently? This will also discard all associated work items
-                and runs.
-              </Text>
-              <Group>
-                <Button
-                  className="bg-danger text-foreground hover:!bg-danger"
-                  onClick={onDeleteProject}
-                  type="button"
-                >
-                  Confirm Delete
-                </Button>
-                <Button
-                  onClick={() => setDeletingProject(false)}
-                  style={{ color: 'var(--color-foreground-secondary)' }}
-                  type="button"
-                  variant="outline"
-                >
-                  Cancel
-                </Button>
-              </Group>
-            </Stack>
-          ) : (
-            <Button
-              className="bg-danger text-foreground hover:!bg-danger"
-              onClick={() => setDeletingProject(true)}
-              type="button"
-            >
-              Delete Project
-            </Button>
-          )}
+          <DeleteProjectControl onDelete={onDeleteProject} />
         </Stack>
       </form>
     </Modal>
+  )
+}
+
+function ProjectDescription({ description }: { description: string }): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+
+  return (
+    <>
+      <Text mt="xs" ta="justify">
+        {expanded ? description : truncateDescription(description, projectDescriptionLimit)}
+      </Text>
+      {description.length > projectDescriptionLimit && (
+        <Button
+          className="hover:!bg-background-secondary"
+          onClick={() => setExpanded((current) => !current)}
+          size="compact-sm"
+          style={{ color: 'var(--color-foreground)' }}
+          variant="transparent"
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </Button>
+      )}
+    </>
+  )
+}
+
+function ProjectHeader({ onEdit, onReturn, project }: ProjectHeaderProps): React.JSX.Element {
+  return (
+    <Stack gap="xs">
+      <Button
+        className="w-fit self-start hover:!bg-background-secondary"
+        leftSection={<ArrowLeftIcon aria-hidden size={16} />}
+        onClick={onReturn}
+        style={{ color: 'var(--color-foreground)' }}
+        variant="transparent"
+      >
+        Return to My Projects
+      </Button>
+      <header>
+        <Group gap="xs">
+          <Title order={1} style={{ color: project.color }}>
+            {project.name}
+          </Title>
+          <ActionIcon
+            aria-label="Edit project"
+            onClick={onEdit}
+            style={{ color: 'var(--color-foreground-secondary)' }}
+            variant="transparent"
+          >
+            <PencilSimpleIcon size={20} weight="bold" />
+          </ActionIcon>
+        </Group>
+        {project.description && <ProjectDescription description={project.description} />}
+      </header>
+    </Stack>
   )
 }
 
@@ -139,59 +208,17 @@ function KanbanView({
   project,
   workItems
 }: KanbanViewProps): React.JSX.Element {
-  const [descriptionExpanded, setDescriptionExpanded] = useState(false)
   const [creatingWorkItem, setCreatingWorkItem] = useState(false)
   const [editingProject, setEditingProject] = useState(false)
   const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
 
   return (
     <main className="mx-auto w-full max-w-7xl">
-      <Stack gap="xs">
-        <Button
-          className="w-fit self-start hover:!bg-background-secondary"
-          leftSection={<ArrowLeftIcon aria-hidden size={16} />}
-          onClick={onReturnToProjects}
-          style={{ color: 'var(--color-foreground)' }}
-          variant="transparent"
-        >
-          Return to My Projects
-        </Button>
-        <header>
-          <Group gap="xs">
-            <Title order={1} style={{ color: project.color }}>
-              {project.name}
-            </Title>
-            <ActionIcon
-              aria-label="Edit project"
-              onClick={() => setEditingProject(true)}
-              style={{ color: 'var(--color-foreground-secondary)' }}
-              variant="transparent"
-            >
-              <PencilSimpleIcon size={20} weight="bold" />
-            </ActionIcon>
-          </Group>
-          {project.description && (
-            <>
-              <Text mt="xs" ta="justify">
-                {descriptionExpanded
-                  ? project.description
-                  : truncateDescription(project.description, projectDescriptionLimit)}
-              </Text>
-              {project.description.length > projectDescriptionLimit && (
-                <Button
-                  className="hover:!bg-background-secondary"
-                  onClick={() => setDescriptionExpanded((expanded) => !expanded)}
-                  size="compact-sm"
-                  style={{ color: 'var(--color-foreground)' }}
-                  variant="transparent"
-                >
-                  {descriptionExpanded ? 'Show less' : 'Show more'}
-                </Button>
-              )}
-            </>
-          )}
-        </header>
-      </Stack>
+      <ProjectHeader
+        onEdit={() => setEditingProject(true)}
+        onReturn={onReturnToProjects}
+        project={project}
+      />
       <Box mt="md" pt="xs" style={{ borderTop: `2px solid ${project.color}` }}>
         <KanbanBoard
           onCreateWorkItem={() => setCreatingWorkItem(true)}

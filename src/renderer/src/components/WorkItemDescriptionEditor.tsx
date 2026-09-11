@@ -174,8 +174,8 @@ function HeadingMenu({ editor }: { editor: Editor }): React.JSX.Element {
   )
 }
 
-function EditorToolbar({ editor }: { editor: Editor }): React.JSX.Element {
-  const decorations = [
+function getDecorationActions(editor: Editor): EditorToolbarAction[] {
+  return [
     {
       active: editor.isActive('bold'),
       icon: TextBIcon,
@@ -211,7 +211,10 @@ function EditorToolbar({ editor }: { editor: Editor }): React.JSX.Element {
       shortcut: shortcut('E')
     }
   ]
-  const lists = [
+}
+
+function getListActions(editor: Editor): EditorToolbarAction[] {
+  return [
     {
       active: editor.isActive('bulletList'),
       icon: ListBulletsIcon,
@@ -227,7 +230,10 @@ function EditorToolbar({ editor }: { editor: Editor }): React.JSX.Element {
       shortcut: shortcut('Shift + 7')
     }
   ]
-  const blocks = [
+}
+
+function getBlockActions(editor: Editor): EditorToolbarAction[] {
+  return [
     {
       active: editor.isActive('blockquote'),
       icon: QuotesIcon,
@@ -242,16 +248,18 @@ function EditorToolbar({ editor }: { editor: Editor }): React.JSX.Element {
       shortcut: shortcut('Alt + C')
     }
   ]
+}
 
+function EditorToolbar({ editor }: { editor: Editor }): React.JSX.Element {
   return (
     <Group gap={4} wrap="nowrap">
       <HeadingMenu editor={editor} />
       <Divider orientation="vertical" />
-      <EditorToolbarActions actions={decorations} />
+      <EditorToolbarActions actions={getDecorationActions(editor)} />
       <Divider orientation="vertical" />
-      <EditorToolbarActions actions={lists} />
+      <EditorToolbarActions actions={getListActions(editor)} />
       <Divider orientation="vertical" />
-      <EditorToolbarActions actions={blocks} />
+      <EditorToolbarActions actions={getBlockActions(editor)} />
       <Divider orientation="vertical" />
       <EditorToolbarActions
         actions={[
@@ -267,12 +275,62 @@ function EditorToolbar({ editor }: { editor: Editor }): React.JSX.Element {
   )
 }
 
+function MarkdownCopy({ editor }: { editor: Editor | null }): React.JSX.Element {
+  const [copiedAt, setCopiedAt] = useState<number>()
+
+  useEffect(() => {
+    if (!copiedAt) return
+    const timeout = window.setTimeout(() => setCopiedAt(undefined), 3000)
+    return () => window.clearTimeout(timeout)
+  }, [copiedAt])
+
+  const copy = async (): Promise<void> => {
+    await navigator.clipboard.writeText(await convertHtmlToMarkdown(editor?.getHTML() ?? ''))
+    setCopiedAt(Date.now())
+  }
+
+  return (
+    <>
+      <Button
+        c="dimmed"
+        className="hover:!bg-background-secondary"
+        leftSection={<CopyIcon size={14} />}
+        onClick={() => void copy()}
+        size="compact-xs"
+        variant="subtle"
+      >
+        Copy as Markdown
+      </Button>
+      <Portal>
+        <Transition duration={200} mounted={Boolean(copiedAt)} transition="slide-up">
+          {(styles) => (
+            <Notification
+              className="w-80 !bg-background-secondary !text-foreground"
+              icon={<CheckIcon size={16} />}
+              style={{
+                ...styles,
+                bottom: 'var(--mantine-spacing-xl)',
+                position: 'fixed',
+                right: 'var(--mantine-spacing-xl)',
+                zIndex: 1000
+              }}
+              styles={{ description: { color: 'var(--color-foreground)' } }}
+              withCloseButton={false}
+            >
+              Copied to clipboard
+            </Notification>
+          )}
+        </Transition>
+      </Portal>
+    </>
+  )
+}
+
 export function WorkItemDescriptionEditor({
   description,
   onDescriptionChange
 }: WorkItemDescriptionEditorProps): React.JSX.Element {
   const editorContent = useRef(description)
-  const [copiedAt, setCopiedAt] = useState<number>()
   const editor = useEditor({
     content: description,
     editorProps: {
@@ -297,88 +355,45 @@ export function WorkItemDescriptionEditor({
     }
   }, [description, editor])
 
-  useEffect(() => {
-    if (!copiedAt) return
-    const timeout = window.setTimeout(() => setCopiedAt(undefined), 3000)
-    return () => window.clearTimeout(timeout)
-  }, [copiedAt])
-
-  const copyAsMarkdown = async (): Promise<void> => {
-    await navigator.clipboard.writeText(await convertHtmlToMarkdown(editor?.getHTML() ?? ''))
-    setCopiedAt(Date.now())
-  }
-
   return (
-    <>
-      <Stack gap={4}>
-        <Text fw={500} size="sm">
-          Description
-        </Text>
-        {editor && <EditorToolbar editor={editor} />}
-        <Box className="work-item-description-editor rounded-md bg-background-secondary" p="xs">
-          <EditorContent editor={editor} />
-        </Box>
-        <Group justify="space-between">
-          <Group gap={2}>
-            <Text c="dimmed" size="xs">
-              Markdown is supported
-            </Text>
-            <Tooltip
-              label={
-                <Stack gap={2}>
-                  <Text size="sm">Markdown shortcuts</Text>
-                  <Text size="xs"># heading · - list · 1. ordered list · &gt; quote</Text>
-                  <Text size="xs">**bold** · *italic* · ~~strikethrough~~ · `code`</Text>
-                  <Text size="xs">``` code block</Text>
-                </Stack>
-              }
-              multiline
-              styles={tooltipStyles}
-              w={360}
-            >
-              <ActionIcon
-                aria-label="Show Markdown shortcuts"
-                color="dimmed"
-                size="xs"
-                variant="subtle"
-              >
-                <InfoIcon size={14} />
-              </ActionIcon>
-            </Tooltip>
-          </Group>
-          <Button
-            c="dimmed"
-            className="hover:!bg-background-secondary"
-            leftSection={<CopyIcon size={14} />}
-            onClick={() => void copyAsMarkdown()}
-            size="compact-xs"
-            variant="subtle"
+    <Stack gap={4}>
+      <Text fw={500} size="sm">
+        Description
+      </Text>
+      {editor && <EditorToolbar editor={editor} />}
+      <Box className="work-item-description-editor rounded-md bg-background-secondary" p="xs">
+        <EditorContent editor={editor} />
+      </Box>
+      <Group justify="space-between">
+        <Group gap={2}>
+          <Text c="dimmed" size="xs">
+            Markdown is supported
+          </Text>
+          <Tooltip
+            label={
+              <Stack gap={2}>
+                <Text size="sm">Markdown shortcuts</Text>
+                <Text size="xs"># heading · - list · 1. ordered list · &gt; quote</Text>
+                <Text size="xs">**bold** · *italic* · ~~strikethrough~~ · `code`</Text>
+                <Text size="xs">``` code block</Text>
+              </Stack>
+            }
+            multiline
+            styles={tooltipStyles}
+            w={360}
           >
-            Copy as Markdown
-          </Button>
-        </Group>
-      </Stack>
-      <Portal>
-        <Transition duration={200} mounted={Boolean(copiedAt)} transition="slide-up">
-          {(styles) => (
-            <Notification
-              className="w-80 !bg-background-secondary !text-foreground"
-              icon={<CheckIcon size={16} />}
-              style={{
-                ...styles,
-                bottom: 'var(--mantine-spacing-xl)',
-                position: 'fixed',
-                right: 'var(--mantine-spacing-xl)',
-                zIndex: 1000
-              }}
-              styles={{ description: { color: 'var(--color-foreground)' } }}
-              withCloseButton={false}
+            <ActionIcon
+              aria-label="Show Markdown shortcuts"
+              color="dimmed"
+              size="xs"
+              variant="subtle"
             >
-              Copied to clipboard
-            </Notification>
-          )}
-        </Transition>
-      </Portal>
-    </>
+              <InfoIcon size={14} />
+            </ActionIcon>
+          </Tooltip>
+        </Group>
+        <MarkdownCopy editor={editor} />
+      </Group>
+    </Stack>
   )
 }

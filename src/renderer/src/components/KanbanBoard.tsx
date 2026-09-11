@@ -3,6 +3,7 @@ import {
   DragOverlay,
   closestCorners,
   pointerWithin,
+  KeyboardSensor,
   PointerSensor,
   useSensor,
   useSensors,
@@ -14,8 +15,13 @@ import {
   type Over,
   useDroppable
 } from '@dnd-kit/core'
-import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
-import { GearSixIcon } from '@phosphor-icons/react'
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy
+} from '@dnd-kit/sortable'
+import { GearSixIcon, PlusIcon } from '@phosphor-icons/react'
 import { Badge, Button, Card, Group, Stack, Text } from '@mantine/core'
 import {
   kanbanColumns,
@@ -52,6 +58,17 @@ interface KanbanColumnProps {
   footer?: React.ReactNode
   onOpenWorkItem: (workItem: WorkItem) => void
   workItems: WorkItem[]
+}
+
+interface KanbanDragState {
+  activeWorkItem?: WorkItem
+  draggedWorkItemIdRef: React.RefObject<string | undefined>
+  getColumnItems: (columnId: KanbanColumnId) => WorkItem[]
+  handleDragEnd: (event: DragEndEvent) => void
+  handleDragOver: (event: DragOverEvent) => void
+  handleDragStart: (event: DragStartEvent) => void
+  resetDrag: () => void
+  sensors: ReturnType<typeof useSensors>
 }
 
 function WorkItemDetails({ workItem }: WorkItemDetailsProps): React.JSX.Element {
@@ -171,19 +188,18 @@ const collisionDetection: CollisionDetection = (args) => {
       : closestCorners(args)
 }
 
-function KanbanBoard({
-  onCreateWorkItem,
-  onMoveWorkItem,
-  onOpenWorkItem,
-  workItems
-}: KanbanBoardProps): React.JSX.Element {
+function useKanbanDrag(
+  workItems: WorkItem[],
+  onMoveWorkItem: KanbanBoardProps['onMoveWorkItem']
+): KanbanDragState {
   const [activeWorkItemId, setActiveWorkItemId] = useState<string>()
-  const [itemOrder, setItemOrder] = useState<KanbanItemOrder | undefined>(undefined)
+  const [itemOrder, setItemOrder] = useState<KanbanItemOrder>()
   const itemOrderRef = useRef<KanbanItemOrder | undefined>(undefined)
   const draggedWorkItemIdRef = useRef<string | undefined>(undefined)
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }))
-
-  const activeWorkItem = workItems.find(({ id }) => id === activeWorkItemId)
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 8 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+  )
 
   const getColumnItems = (columnId: KanbanColumnId): WorkItem[] => {
     const itemIds = itemOrder?.[columnId]
@@ -193,16 +209,13 @@ function KanbanBoard({
       .filter((workItem): workItem is WorkItem => Boolean(workItem))
   }
 
-  const updateItemOrder = ({ active, over }: DragOverEvent): void => {
+  const handleDragOver = ({ active, over }: DragOverEvent): void => {
     const currentOrder = itemOrderRef.current
     if (!over || !currentOrder) return
-
     const target = getDropTarget(workItems, String(active.id), String(over.id), currentOrder)
     if (!target) return
+    if (workItems.some(({ id }) => id === over.id) && isAfterOverItem(active, over)) target.index++
 
-    if (workItems.some(({ id }) => id === over.id) && isAfterOverItem(active, over)) {
-      target.index += 1
-    }
     const nextOrder = moveKanbanItem(currentOrder, String(active.id), target)
     if (nextOrder === currentOrder) return
     itemOrderRef.current = nextOrder
@@ -210,77 +223,109 @@ function KanbanBoard({
   }
 
   const handleDragStart = ({ active }: DragStartEvent): void => {
-    const activeWorkItemId = String(active.id)
+    const activeId = String(active.id)
     const initialOrder = getKanbanItemOrder(workItems)
-    setActiveWorkItemId(activeWorkItemId)
-    draggedWorkItemIdRef.current = activeWorkItemId
+    setActiveWorkItemId(activeId)
+    draggedWorkItemIdRef.current = activeId
     setItemOrder(initialOrder)
     itemOrderRef.current = initialOrder
   }
 
-  const handleDragOver = (event: DragOverEvent): void => updateItemOrder(event)
-
-  const handleDragEnd = ({ active, over }: DragEndEvent): void => {
-    const currentOrder = itemOrderRef.current
-    if (over && currentOrder) {
-      const columnId = kanbanColumns.find(({ id }) =>
-        currentOrder[id].includes(String(active.id))
-      )?.id
-      if (columnId) onMoveWorkItem(String(active.id), columnId, currentOrder)
-    }
+  const resetDrag = (): void => {
     setActiveWorkItemId(undefined)
     setItemOrder(undefined)
     itemOrderRef.current = undefined
-    window.setTimeout(() => {
-      draggedWorkItemIdRef.current = undefined
-    }, 0)
+    window.setTimeout(() => (draggedWorkItemIdRef.current = undefined), 0)
   }
+
+  const handleDragEnd = ({ active, over }: DragEndEvent): void => {
+    const currentOrder = itemOrderRef.current
+    const columnId = currentOrder
+      ? kanbanColumns.find(({ id }) => currentOrder[id].includes(String(active.id)))?.id
+      : undefined
+    if (over && currentOrder && columnId) onMoveWorkItem(String(active.id), columnId, currentOrder)
+    resetDrag()
+  }
+
+  return {
+    activeWorkItem: workItems.find(({ id }) => id === activeWorkItemId),
+    draggedWorkItemIdRef,
+    getColumnItems,
+    handleDragEnd,
+    handleDragOver,
+    handleDragStart,
+    resetDrag,
+    sensors
+  }
+}
+
+interface KanbanColumnsProps {
+  getColumnItems: (columnId: KanbanColumnId) => WorkItem[]
+  onCreateWorkItem: () => void
+  onOpenWorkItem: (workItem: WorkItem) => void
+}
+
+function KanbanColumns({
+  getColumnItems,
+  onCreateWorkItem,
+  onOpenWorkItem
+}: KanbanColumnsProps): React.JSX.Element {
+  return (
+    <div className="grid gap-3 xl:grid-cols-6">
+      {kanbanColumns.map((column) => (
+        <KanbanColumn
+          column={column}
+          footer={
+            column.id === 'backlog' ? (
+              <Button
+                className="hover:!bg-background-secondary"
+                c="dimmed"
+                fullWidth
+                leftSection={<PlusIcon aria-hidden size={16} />}
+                onClick={onCreateWorkItem}
+                variant="transparent"
+              >
+                New Work Item
+              </Button>
+            ) : undefined
+          }
+          key={column.id}
+          onOpenWorkItem={onOpenWorkItem}
+          workItems={getColumnItems(column.id)}
+        />
+      ))}
+    </div>
+  )
+}
+
+function KanbanBoard({
+  onCreateWorkItem,
+  onMoveWorkItem,
+  onOpenWorkItem,
+  workItems
+}: KanbanBoardProps): React.JSX.Element {
+  const drag = useKanbanDrag(workItems, onMoveWorkItem)
 
   return (
     <DndContext
       collisionDetection={collisionDetection}
-      onDragCancel={() => {
-        setActiveWorkItemId(undefined)
-        setItemOrder(undefined)
-        itemOrderRef.current = undefined
-        window.setTimeout(() => {
-          draggedWorkItemIdRef.current = undefined
-        }, 0)
-      }}
-      onDragEnd={handleDragEnd}
-      onDragOver={handleDragOver}
-      onDragStart={handleDragStart}
-      sensors={sensors}
+      onDragCancel={drag.resetDrag}
+      onDragEnd={drag.handleDragEnd}
+      onDragOver={drag.handleDragOver}
+      onDragStart={drag.handleDragStart}
+      sensors={drag.sensors}
     >
-      <div className="grid gap-3 xl:grid-cols-6">
-        {kanbanColumns.map((column) => (
-          <KanbanColumn
-            column={column}
-            footer={
-              column.id === 'backlog' ? (
-                <Button
-                  className="hover:!bg-background-secondary"
-                  c="dimmed"
-                  fullWidth
-                  onClick={onCreateWorkItem}
-                  variant="transparent"
-                >
-                  + New Work Item
-                </Button>
-              ) : undefined
-            }
-            key={column.id}
-            onOpenWorkItem={(workItem) => {
-              if (draggedWorkItemIdRef.current !== workItem.id) onOpenWorkItem(workItem)
-            }}
-            workItems={getColumnItems(column.id)}
-          />
-        ))}
-      </div>
+      <KanbanColumns
+        getColumnItems={drag.getColumnItems}
+        onCreateWorkItem={onCreateWorkItem}
+        onOpenWorkItem={(workItem) => {
+          if (drag.draggedWorkItemIdRef.current !== workItem.id) onOpenWorkItem(workItem)
+        }}
+      />
       <DragOverlay zIndex={1000}>
-        {activeWorkItem && (
+        {drag.activeWorkItem && (
           <Card className="cursor-grabbing bg-background-secondary" withBorder>
-            <WorkItemDetails workItem={activeWorkItem} />
+            <WorkItemDetails workItem={drag.activeWorkItem} />
           </Card>
         )}
       </DragOverlay>

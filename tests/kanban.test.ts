@@ -17,8 +17,8 @@ test('maps lifecycle state to a column and currently permits transitions', () =>
 })
 
 test('targets the bottom of a column when hovering its drop zone', () => {
-  const first = WorkItem.create(1, 'First', '', false, 'draft', 0)
-  const second = WorkItem.create(1, 'Second', '', false, 'draft', 1)
+  const first = WorkItem.create('project', 'First', '', false, 'draft', 0)
+  const second = WorkItem.create('project', 'Second', '', false, 'draft', 1)
   const target = getDropTarget([first, second], first.id, 'backlog')
 
   assert.deepEqual(target, { columnId: 'backlog', index: 2 })
@@ -29,9 +29,9 @@ test('targets the bottom of a column when hovering its drop zone', () => {
 })
 
 test('reorders adjacent items and moves items between columns', () => {
-  const first = WorkItem.create(1, 'First', '', false, 'draft', 0)
-  const second = WorkItem.create(1, 'Second', '', false, 'draft', 1)
-  const third = WorkItem.create(1, 'Third', '', false, 'draft', 2)
+  const first = WorkItem.create('project', 'First', '', false, 'draft', 0)
+  const second = WorkItem.create('project', 'Second', '', false, 'draft', 1)
+  const third = WorkItem.create('project', 'Third', '', false, 'draft', 2)
   const itemOrder = getKanbanItemOrder([first, second, third])
 
   const reordered = moveKanbanItem(itemOrder, first.id, { columnId: 'backlog', index: 2 })

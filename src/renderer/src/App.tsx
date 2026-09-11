@@ -10,13 +10,36 @@ import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
 import { useState } from 'react'
 
-function App(): React.JSX.Element {
+interface AppState {
+  createProject: (name: string, description: string, color: string) => void
+  createWorkItem: (
+    project: Project,
+    name: string,
+    description: string,
+    assistanceMode: boolean
+  ) => void
+  deleteProject: (project: Project) => void
+  editProject: (project: Project, name: string, description: string, color: string) => void
+  editWorkItem: (
+    workItem: WorkItem,
+    name: string,
+    description: string,
+    assistanceMode: boolean
+  ) => void
+  moveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
+  projects: Project[]
+  selectedProject: Project | null
+  setSelectedProject: React.Dispatch<React.SetStateAction<Project | null>>
+  workItems: WorkItem[]
+}
+
+function useAppState(): AppState {
   const [projects, setProjects] = useState<Project[]>([])
   const [selectedProject, setSelectedProject] = useState<Project | null>(null)
   const [workItems, setWorkItems] = useState<WorkItem[]>([])
 
   const createProject = (name: string, description: string, color: string): void => {
-    const project = new Project(projects.length + 1, name, description, color)
+    const project = new Project(name, description, color)
     setProjects((currentProjects) => [...currentProjects, project])
   }
 
@@ -99,30 +122,48 @@ function App(): React.JSX.Element {
     setWorkItems((currentWorkItems) => [...currentWorkItems])
   }
 
-  if (selectedProject) {
+  return {
+    createProject,
+    createWorkItem,
+    deleteProject,
+    editProject,
+    editWorkItem,
+    moveWorkItem,
+    projects,
+    selectedProject,
+    setSelectedProject,
+    workItems
+  }
+}
+
+function App(): React.JSX.Element {
+  const state = useAppState()
+  const project = state.selectedProject
+
+  if (project) {
     return (
       <KanbanView
         onCreateWorkItem={(name, description, assistanceMode) =>
-          createWorkItem(selectedProject, name, description, assistanceMode)
+          state.createWorkItem(project, name, description, assistanceMode)
         }
-        onDeleteProject={() => deleteProject(selectedProject)}
+        onDeleteProject={() => state.deleteProject(project)}
         onEditProject={(name, description, color) =>
-          editProject(selectedProject, name, description, color)
+          state.editProject(project, name, description, color)
         }
-        onEditWorkItem={editWorkItem}
-        onMoveWorkItem={moveWorkItem}
-        onReturnToProjects={() => setSelectedProject(null)}
-        project={selectedProject}
-        workItems={workItems.filter((workItem) => workItem.projectId === selectedProject.id)}
+        onEditWorkItem={state.editWorkItem}
+        onMoveWorkItem={state.moveWorkItem}
+        onReturnToProjects={() => state.setSelectedProject(null)}
+        project={project}
+        workItems={state.workItems.filter((workItem) => workItem.projectId === project.id)}
       />
     )
   }
 
   return (
     <ProjectsView
-      onCreateProject={createProject}
-      onOpenProject={setSelectedProject}
-      projects={projects}
+      onCreateProject={state.createProject}
+      onOpenProject={state.setSelectedProject}
+      projects={state.projects}
     />
   )
 }

@@ -3,7 +3,7 @@ import test from 'node:test'
 import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 
 test('edits content and changes lifecycle and ordering independently', () => {
-  const item = WorkItem.create(1, 'Draft', 'Initial description', false, 'draft', 0)
+  const item = WorkItem.create('project', 'Draft', 'Initial description', false, 'draft', 0)
   const { id, projectId } = item
 
   item.edit('Ready', 'Updated description', true)
@@ -20,7 +20,7 @@ test('edits content and changes lifecycle and ordering independently', () => {
 })
 
 test('only changes assistance mode while in draft', () => {
-  const item = WorkItem.create(1, 'Draft', '', true, 'planning', 0)
+  const item = WorkItem.create('project', 'Draft', '', true, 'planning', 0)
 
   item.edit('Planned', 'Updated description', false)
 
