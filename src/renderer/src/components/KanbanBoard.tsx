@@ -260,9 +260,9 @@ function KanbanBoard({
               column.id === 'backlog' ? (
                 <Button
                   className="hover:!bg-background-secondary"
+                  c="dimmed"
                   fullWidth
                   onClick={onCreateWorkItem}
-                  style={{ color: 'var(--color-foreground-secondary)' }}
                   variant="transparent"
                 >
                   + New Work Item

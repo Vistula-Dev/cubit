@@ -66,7 +66,7 @@ function EditorAction({
         <Stack gap={0}>
           <Text size="sm">{label}</Text>
           {shortcut && (
-            <Text size="xs" style={{ color: 'var(--color-foreground-secondary)' }}>
+            <Text c="dimmed" size="xs">
               {shortcut}
             </Text>
           )}
@@ -134,7 +134,7 @@ function HeadingMenu({ editor }: { editor: Editor }): React.JSX.Element {
             key={level}
             onClick={() => editor.chain().focus().toggleHeading({ level }).run()}
             rightSection={
-              <Text size="xs" style={{ color: 'var(--color-foreground-secondary)' }}>
+              <Text c="dimmed" size="xs">
                 {shortcut(`Alt + ${level}`)}
               </Text>
             }
@@ -144,7 +144,7 @@ function HeadingMenu({ editor }: { editor: Editor }): React.JSX.Element {
                 : undefined,
               color: editor.isActive('heading', { level })
                 ? 'var(--color-foreground)'
-                : 'var(--color-foreground-secondary)'
+                : 'var(--mantine-color-dimmed)'
             }}
           >
             Heading {level}
