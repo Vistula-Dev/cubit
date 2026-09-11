@@ -15,13 +15,18 @@ function App(): React.JSX.Element {
   const [selectedProject, setSelectedProject] = useState<Project | null>(null)
   const [workItems, setWorkItems] = useState<WorkItem[]>([])
 
-  const createProject = (name: string, description: string): void => {
-    const project = new Project(projects.length + 1, name, description)
+  const createProject = (name: string, description: string, color: string): void => {
+    const project = new Project(projects.length + 1, name, description, color)
     setProjects((currentProjects) => [...currentProjects, project])
   }
 
-  const editProject = (project: Project, name: string, description: string): void => {
-    project.edit(name, description)
+  const editProject = (
+    project: Project,
+    name: string,
+    description: string,
+    color: string
+  ): void => {
+    project.edit(name, description, color)
     setProjects((currentProjects) => [...currentProjects])
   }
 
@@ -101,7 +106,9 @@ function App(): React.JSX.Element {
           createWorkItem(selectedProject, name, description, assistanceMode)
         }
         onDeleteProject={() => deleteProject(selectedProject)}
-        onEditProject={(name, description) => editProject(selectedProject, name, description)}
+        onEditProject={(name, description, color) =>
+          editProject(selectedProject, name, description, color)
+        }
         onEditWorkItem={editWorkItem}
         onMoveWorkItem={moveWorkItem}
         onReturnToProjects={() => setSelectedProject(null)}

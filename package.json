@@ -13,6 +13,7 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "start": "electron-vite preview",
     "test:description": "node --test tests/truncateDescription.test.ts",
+    "test:project": "node --test tests/Project.test.ts",
     "test:work-item": "node --test tests/WorkItem.test.ts",
     "dev": "electron-vite dev",
     "build": "npm run typecheck && electron-vite build",

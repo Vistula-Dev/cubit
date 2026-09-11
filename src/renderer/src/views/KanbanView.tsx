@@ -13,7 +13,7 @@ import { useState, type FormEvent } from 'react'
 interface KanbanViewProps {
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => void
   onDeleteProject: () => void
-  onEditProject: (name: string, description: string) => void
+  onEditProject: (name: string, description: string, color: string) => void
   onEditWorkItem: (
     workItem: WorkItem,
     name: string,
@@ -29,7 +29,7 @@ interface KanbanViewProps {
 interface EditProjectModalProps {
   onClose: () => void
   onDeleteProject: () => void
-  onEditProject: (name: string, description: string) => void
+  onEditProject: (name: string, description: string, color: string) => void
   opened: boolean
   project: Project
 }
@@ -44,13 +44,14 @@ function EditProjectModal({
   const [name, setName] = useState(project.name)
   const [nameError, setNameError] = useState<string>()
   const [description, setDescription] = useState(project.description)
+  const [color, setColor] = useState(project.color)
   const [deletingProject, setDeletingProject] = useState(false)
 
   const close = (): void => {
     const nextName = name.trim() ? name : project.name
     setName(nextName)
     setNameError(undefined)
-    onEditProject(nextName, description)
+    onEditProject(nextName, description, color)
     onClose()
   }
 
@@ -61,7 +62,7 @@ function EditProjectModal({
       return
     }
 
-    onEditProject(name, description)
+    onEditProject(name, description, color)
     onClose()
   }
 
@@ -76,11 +77,13 @@ function EditProjectModal({
       <form onSubmit={updateProject}>
         <Stack>
           <ProjectFormFields
+            color={color}
             description={description}
             descriptionMinRows={6}
             name={name}
             nameError={nameError}
             onDescriptionChange={setDescription}
+            onColorChange={setColor}
             onNameChange={(nextName) => {
               setName(nextName)
               setNameError(undefined)
@@ -155,7 +158,9 @@ function KanbanView({
         </Button>
         <header>
           <Group gap="xs">
-            <Title order={1}>{project.name}</Title>
+            <Title order={1} style={{ color: project.color }}>
+              {project.name}
+            </Title>
             <ActionIcon
               aria-label="Edit project"
               onClick={() => setEditingProject(true)}
@@ -187,7 +192,7 @@ function KanbanView({
           )}
         </header>
       </Stack>
-      <Box mt="md">
+      <Box mt="md" pt="xs" style={{ borderTop: `2px solid ${project.color}` }}>
         <KanbanBoard
           onCreateWorkItem={() => setCreatingWorkItem(true)}
           onMoveWorkItem={onMoveWorkItem}

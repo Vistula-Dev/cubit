@@ -2,18 +2,18 @@ import { Button, Card, Modal, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { useState, type FormEvent } from 'react'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
-import { Project } from '@renderer/models/Project'
+import { projectColorSwatches, Project } from '@renderer/models/Project'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 
 interface ProjectsViewProps {
-  onCreateProject: (name: string, description: string) => void
+  onCreateProject: (name: string, description: string, color: string) => void
   onOpenProject: (project: Project) => void
   projects: Project[]
 }
 
 interface NewProjectModalProps {
   onClose: () => void
-  onCreateProject: (name: string, description: string) => void
+  onCreateProject: (name: string, description: string, color: string) => void
   opened: boolean
 }
 
@@ -29,9 +29,10 @@ function ProjectCard({ onOpenProject, project }: ProjectCardProps): React.JSX.El
       component="button"
       onClick={() => onOpenProject(project)}
       padding="md"
-      style={{ backgroundColor: 'var(--color-background-secondary)' }}
+      style={{ backgroundColor: 'var(--color-background-secondary)', borderColor: project.color }}
+      withBorder
     >
-      <Text fw={700} ta="left">
+      <Text fw={700} style={{ color: project.color }} ta="left">
         {project.name}
       </Text>
       {project.description && (
@@ -53,16 +54,18 @@ function NewProjectModal({
 }: NewProjectModalProps): React.JSX.Element {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [color, setColor] = useState(projectColorSwatches[0])
 
   const close = (): void => {
     setName('')
     setDescription('')
+    setColor(projectColorSwatches[0])
     onClose()
   }
 
   const createProject = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
-    onCreateProject(name, description)
+    onCreateProject(name, description, color)
     close()
   }
 
@@ -77,8 +80,10 @@ function NewProjectModal({
       <form onSubmit={createProject}>
         <Stack>
           <ProjectFormFields
+            color={color}
             description={description}
             name={name}
+            onColorChange={setColor}
             onDescriptionChange={setDescription}
             onNameChange={setName}
           />
