@@ -54,8 +54,8 @@ run `pnpm format`. TypeScript reports type errors that must be corrected in the
 listed files. Tests report the failing test and assertion. Run `pnpm check`
 again before pushing; success means all checks passed.
 
-GitHub Actions runs the same `pnpm check` when a pull request targets `main`
-or code is pushed to `main`.
+GitHub Actions runs the same `pnpm check` for every pull request and when code
+is pushed to `main`.
 
 ### Build
 
