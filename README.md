@@ -20,6 +20,40 @@ $ pnpm install
 $ pnpm dev
 ```
 
+### Code quality before pushing
+
+Every `git push` automatically runs `pnpm check` through Husky. The push is
+stopped if formatting, linting, or TypeScript validation fails.
+
+```bash
+# Run every check that must pass before pushing
+$ pnpm check
+
+# Check ESLint only
+$ pnpm lint
+
+# Fix ESLint issues that can be fixed automatically
+$ pnpm lint --fix
+
+# Check Prettier formatting only
+$ pnpm format:check
+
+# Fix Prettier formatting
+$ pnpm format
+
+# Check TypeScript only
+$ pnpm typecheck
+```
+
+ESLint reports the file, line, rule, and problem to fix. Run `pnpm lint --fix`,
+then fix any remaining errors manually. Prettier reports unformatted files;
+run `pnpm format`. TypeScript reports type errors that must be corrected in the
+listed files. Run `pnpm check` again before pushing; success means all checks
+passed.
+
+GitHub Actions runs the same `pnpm check` when a pull request targets `main`
+or code is pushed to `main`.
+
 ### Build
 
 ```bash
