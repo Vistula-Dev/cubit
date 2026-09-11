@@ -8,7 +8,7 @@ import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 
 interface KanbanViewProps {
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => void
@@ -55,7 +55,7 @@ function EditProjectModal({
     onClose()
   }
 
-  const updateProject = (event: FormEvent<HTMLFormElement>): void => {
+  const updateProject = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
     if (!name.trim()) {
       setNameError('Project name is required')

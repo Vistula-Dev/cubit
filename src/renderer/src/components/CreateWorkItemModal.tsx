@@ -1,6 +1,6 @@
 import { Button, Modal, Stack } from '@mantine/core'
 import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 
 interface CreateWorkItemModalProps {
   onClose: () => void
@@ -26,7 +26,7 @@ export function CreateWorkItemModal({
     onClose()
   }
 
-  const createWorkItem = (event: FormEvent<HTMLFormElement>): void => {
+  const createWorkItem = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
     const trimmedName = name.trim()
     if (!trimmedName) {

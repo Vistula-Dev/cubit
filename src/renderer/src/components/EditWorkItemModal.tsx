@@ -1,7 +1,7 @@
 import { Button, Modal, Stack, Text } from '@mantine/core'
 import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
 import { WorkItem } from '@renderer/models/WorkItem'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 
 interface EditWorkItemModalProps {
   onClose: () => void
@@ -28,7 +28,7 @@ export function EditWorkItemModal({
     onClose()
   }
 
-  const updateWorkItem = (event: FormEvent<HTMLFormElement>): void => {
+  const updateWorkItem = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
     if (!name.trim()) {
       setNameError('Work item name is required')

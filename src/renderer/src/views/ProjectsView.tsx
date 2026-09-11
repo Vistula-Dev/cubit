@@ -1,6 +1,6 @@
 import { Button, Card, Modal, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { useState, type FormEvent } from 'react'
+import { useState, type SubmitEvent } from 'react'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { projectColorSwatches, Project } from '@renderer/models/Project'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
@@ -63,7 +63,7 @@ function NewProjectModal({
     onClose()
   }
 
-  const createProject = (event: FormEvent<HTMLFormElement>): void => {
+  const createProject = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
     onCreateProject(name, description, color)
     close()
