@@ -30,6 +30,8 @@
     "@mantine/core": "^9.6.1",
     "@mantine/hooks": "^9.6.1",
     "@phosphor-icons/react": "^2.1.10",
+    "@tiptap/react": "^3.31.3",
+    "@tiptap/starter-kit": "^3.31.3",
     "electron-updater": "^6.3.9"
   },
   "devDependencies": {

@@ -28,9 +28,111 @@ body {
   --mantine-color-default-hover: var(--color-background-secondary);
   --mantine-color-default-color: var(--color-foreground);
   --mantine-color-default-border: var(--color-background-secondary);
-  --mantine-color-dimmed: var(--color-foreground);
+  --mantine-color-dimmed: var(--color-foreground-secondary);
   --mantine-color-placeholder: var(--color-foreground);
   --mantine-color-anchor: var(--color-foreground);
   --mantine-color-error: var(--color-foreground);
   --mantine-color-success: var(--color-foreground);
+}
+
+.work-item-description-editor .tiptap h1,
+.work-item-description-editor .tiptap h2,
+.work-item-description-editor .tiptap h3,
+.work-item-description-editor .tiptap h4,
+.work-item-description-editor .tiptap h5,
+.work-item-description-editor .tiptap h6,
+.work-item-description-editor .tiptap strong {
+  font-weight: 700;
+}
+
+.work-item-description-editor .tiptap h1 {
+  font-size: calc(var(--mantine-font-size-xl) * 1.1);
+}
+
+.work-item-description-editor .tiptap h2 {
+  font-size: var(--mantine-font-size-xl);
+}
+
+.work-item-description-editor .tiptap h3 {
+  font-size: var(--mantine-font-size-lg);
+}
+
+.work-item-description-editor .tiptap h4 {
+  font-size: var(--mantine-font-size-md);
+}
+
+.work-item-description-editor .tiptap h5 {
+  font-size: var(--mantine-font-size-sm);
+}
+
+.work-item-description-editor .tiptap h6 {
+  font-size: var(--mantine-font-size-xs);
+}
+
+.work-item-description-editor .tiptap em {
+  font-style: italic;
+}
+
+.work-item-description-editor .tiptap s {
+  text-decoration: line-through;
+}
+
+.work-item-description-editor .tiptap p + p,
+.work-item-description-editor .tiptap h1,
+.work-item-description-editor .tiptap h2,
+.work-item-description-editor .tiptap h3,
+.work-item-description-editor .tiptap h4,
+.work-item-description-editor .tiptap h5,
+.work-item-description-editor .tiptap h6,
+.work-item-description-editor .tiptap ul,
+.work-item-description-editor .tiptap ol {
+  margin-top: var(--mantine-spacing-xs);
+}
+
+.work-item-description-editor .tiptap ul,
+.work-item-description-editor .tiptap ol {
+  list-style-position: outside;
+  padding-left: var(--mantine-spacing-xl);
+}
+
+.work-item-description-editor .tiptap ul {
+  list-style-type: disc;
+}
+
+.work-item-description-editor .tiptap ol {
+  list-style-type: decimal;
+}
+
+.work-item-description-editor .tiptap blockquote {
+  border-left: 2px solid var(--color-foreground-secondary);
+  color: var(--color-foreground-secondary);
+  font-style: italic;
+  margin-top: var(--mantine-spacing-xs);
+  padding-left: var(--mantine-spacing-xs);
+}
+
+.work-item-description-editor .tiptap code {
+  background-color: var(--color-background);
+  border-radius: var(--mantine-radius-sm);
+  padding: 0 var(--mantine-spacing-xs);
+}
+
+.work-item-description-editor .tiptap pre {
+  background-color: var(--color-background);
+  border-radius: var(--mantine-radius-sm);
+  margin-top: var(--mantine-spacing-xs);
+  overflow-x: auto;
+  padding: var(--mantine-spacing-sm);
+  white-space: pre-wrap;
+}
+
+.work-item-description-editor .tiptap pre code {
+  background-color: transparent;
+  padding: 0;
+}
+
+.work-item-description-editor .tiptap hr {
+  border: 0;
+  border-top: 1px solid var(--color-foreground-secondary);
+  margin: var(--mantine-spacing-lg) 0;
 }

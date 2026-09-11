@@ -1,4 +1,5 @@
-import { Switch, Textarea, TextInput } from '@mantine/core'
+import { Switch, TextInput } from '@mantine/core'
+import { WorkItemDescriptionEditor } from '@renderer/components/WorkItemDescriptionEditor'
 
 interface WorkItemFormFieldsProps {
   assistanceMode: boolean
@@ -30,12 +31,9 @@ export function WorkItemFormFields({
         required
         value={name}
       />
-      <Textarea
-        autosize
-        label="Description"
-        minRows={4}
-        onChange={(event) => onDescriptionChange(event.currentTarget.value)}
-        value={description}
+      <WorkItemDescriptionEditor
+        description={description}
+        onDescriptionChange={onDescriptionChange}
       />
       <Switch
         checked={assistanceMode}
