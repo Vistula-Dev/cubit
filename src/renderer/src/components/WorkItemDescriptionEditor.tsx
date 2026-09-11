@@ -1,10 +1,25 @@
 import type { Editor } from '@tiptap/core'
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { ActionIcon, Box, Divider, Group, Menu, Stack, Text, Tooltip } from '@mantine/core'
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Divider,
+  Group,
+  Menu,
+  Notification,
+  Portal,
+  Stack,
+  Text,
+  Tooltip,
+  Transition
+} from '@mantine/core'
 import {
   CodeBlockIcon,
   CodeIcon,
+  CheckIcon,
+  CopyIcon,
   InfoIcon,
   ListBulletsIcon,
   ListNumbersIcon,
@@ -17,7 +32,8 @@ import {
   TextUnderlineIcon
 } from '@phosphor-icons/react'
 import { handleMarkdownTextInput } from '@renderer/components/MarkdownTextInput'
-import { useEffect, useRef, type ElementType, type ReactNode } from 'react'
+import { convertHtmlToMarkdown } from '@renderer/utils/convertHtmlToMarkdown'
+import { useEffect, useRef, useState, type ElementType, type ReactNode } from 'react'
 
 interface WorkItemDescriptionEditorProps {
   description: string
@@ -76,6 +92,7 @@ function EditorAction({
     >
       <ActionIcon
         aria-label={label}
+        className="hover:!bg-background-secondary"
         onClick={onClick}
         onMouseDown={(event) => event.preventDefault()}
         style={{
@@ -117,6 +134,7 @@ function HeadingMenu({ editor }: { editor: Editor }): React.JSX.Element {
         <Tooltip label="Heading" styles={tooltipStyles}>
           <ActionIcon
             aria-label="Heading"
+            className="hover:!bg-background-secondary"
             onMouseDown={(event) => event.preventDefault()}
             style={{
               backgroundColor: active ? 'var(--color-background-secondary)' : undefined,
@@ -131,6 +149,7 @@ function HeadingMenu({ editor }: { editor: Editor }): React.JSX.Element {
       <Menu.Dropdown>
         {([1, 2, 3, 4, 5, 6] as const).map((level) => (
           <Menu.Item
+            className="hover:!bg-background-secondary"
             key={level}
             onClick={() => editor.chain().focus().toggleHeading({ level }).run()}
             rightSection={
@@ -253,6 +272,7 @@ export function WorkItemDescriptionEditor({
   onDescriptionChange
 }: WorkItemDescriptionEditorProps): React.JSX.Element {
   const editorContent = useRef(description)
+  const [copiedAt, setCopiedAt] = useState<number>()
   const editor = useEditor({
     content: description,
     editorProps: {
@@ -277,42 +297,88 @@ export function WorkItemDescriptionEditor({
     }
   }, [description, editor])
 
+  useEffect(() => {
+    if (!copiedAt) return
+    const timeout = window.setTimeout(() => setCopiedAt(undefined), 3000)
+    return () => window.clearTimeout(timeout)
+  }, [copiedAt])
+
+  const copyAsMarkdown = async (): Promise<void> => {
+    await navigator.clipboard.writeText(await convertHtmlToMarkdown(editor?.getHTML() ?? ''))
+    setCopiedAt(Date.now())
+  }
+
   return (
-    <Stack gap={4}>
-      <Text fw={500} size="sm">
-        Description
-      </Text>
-      {editor && <EditorToolbar editor={editor} />}
-      <Box className="work-item-description-editor rounded-md bg-background-secondary" p="xs">
-        <EditorContent editor={editor} />
-      </Box>
-      <Group gap={2}>
-        <Text c="dimmed" size="xs">
-          Markdown is supported
+    <>
+      <Stack gap={4}>
+        <Text fw={500} size="sm">
+          Description
         </Text>
-        <Tooltip
-          label={
-            <Stack gap={2}>
-              <Text size="sm">Markdown shortcuts</Text>
-              <Text size="xs"># heading · - list · 1. ordered list · &gt; quote</Text>
-              <Text size="xs">**bold** · *italic* · ~~strikethrough~~ · `code`</Text>
-              <Text size="xs">``` code block</Text>
-            </Stack>
-          }
-          multiline
-          styles={tooltipStyles}
-          w={360}
-        >
-          <ActionIcon
-            aria-label="Show Markdown shortcuts"
-            color="dimmed"
-            size="xs"
+        {editor && <EditorToolbar editor={editor} />}
+        <Box className="work-item-description-editor rounded-md bg-background-secondary" p="xs">
+          <EditorContent editor={editor} />
+        </Box>
+        <Group justify="space-between">
+          <Group gap={2}>
+            <Text c="dimmed" size="xs">
+              Markdown is supported
+            </Text>
+            <Tooltip
+              label={
+                <Stack gap={2}>
+                  <Text size="sm">Markdown shortcuts</Text>
+                  <Text size="xs"># heading · - list · 1. ordered list · &gt; quote</Text>
+                  <Text size="xs">**bold** · *italic* · ~~strikethrough~~ · `code`</Text>
+                  <Text size="xs">``` code block</Text>
+                </Stack>
+              }
+              multiline
+              styles={tooltipStyles}
+              w={360}
+            >
+              <ActionIcon
+                aria-label="Show Markdown shortcuts"
+                color="dimmed"
+                size="xs"
+                variant="subtle"
+              >
+                <InfoIcon size={14} />
+              </ActionIcon>
+            </Tooltip>
+          </Group>
+          <Button
+            c="dimmed"
+            className="hover:!bg-background-secondary"
+            leftSection={<CopyIcon size={14} />}
+            onClick={() => void copyAsMarkdown()}
+            size="compact-xs"
             variant="subtle"
           >
-            <InfoIcon size={14} />
-          </ActionIcon>
-        </Tooltip>
-      </Group>
-    </Stack>
+            Copy as Markdown
+          </Button>
+        </Group>
+      </Stack>
+      <Portal>
+        <Transition duration={200} mounted={Boolean(copiedAt)} transition="slide-up">
+          {(styles) => (
+            <Notification
+              className="w-80 !bg-background-secondary !text-foreground"
+              icon={<CheckIcon size={16} />}
+              style={{
+                ...styles,
+                bottom: 'var(--mantine-spacing-xl)',
+                position: 'fixed',
+                right: 'var(--mantine-spacing-xl)',
+                zIndex: 1000
+              }}
+              styles={{ description: { color: 'var(--color-foreground)' } }}
+              withCloseButton={false}
+            >
+              Copied to clipboard
+            </Notification>
+          )}
+        </Transition>
+      </Portal>
+    </>
   )
 }

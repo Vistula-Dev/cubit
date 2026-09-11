@@ -29,6 +29,9 @@ importers:
       '@mantine/hooks':
         specifier: ^9.6.1
         version: 9.6.1(react@19.2.8)
+      '@mdgate/html':
+        specifier: ^0.6.25
+        version: 0.6.25
       '@phosphor-icons/react':
         specifier: ^2.1.10
         version: 2.1.10(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
@@ -719,6 +722,30 @@ packages:
     resolution: {integrity: sha512-pfxM95WozngB0ZALw6h99QV1TQ0qniOkFhzi0+dmSnKpxkVSR0xeNsvPpGDj9Teu+M69fRoE4IkzyMnu5Xld3w==}
     peerDependencies:
       react: ^19.2.0
+
+  '@mdgate/containers@0.6.25':
+    resolution: {integrity: sha512-j0lQ3sk4mq0R5ACty2ciQJJ0DUtuZ+yZKvjxQJhlc+vwzZBVj7YCIabgnGUAxr4RU/yd2Sp+rRyBbRmysUhSsw==}
+    engines: {node: '>=20'}
+
+  '@mdgate/core@0.6.25':
+    resolution: {integrity: sha512-ssMIe6RJN7zvl1uY8Mnh394e9xnZotnPOFhy1DJIG2oHJLrqdatZfN8xCVik1Ipo6c9zj8Rwa3d228u80JZ4Ow==}
+    engines: {node: '>=20'}
+
+  '@mdgate/document@0.6.25':
+    resolution: {integrity: sha512-ZuBjUgFdT4Rtx8UzNm9Dy342NvE8jTtT6y/C+zGstn94DI21tIlsS9fhVmfomEfiWUDMTvlHl9wZJ2X2CjVimg==}
+    engines: {node: '>=20'}
+
+  '@mdgate/html@0.6.25':
+    resolution: {integrity: sha512-rlXevnb3CQu0KI8FGBEGHPT4Xg+LbdcKrlprnLbniuSz961KoDlrhQ4f1XMYSQrIdozPfDVw2N+c/SW622uo4g==}
+    engines: {node: '>=20'}
+
+  '@mdgate/office-common@0.6.25':
+    resolution: {integrity: sha512-BcNKvh65ynMumwscmwPBsETIod8+aBtIKzLZa3US+n+dtRCDk20QMYk2H9yK/+icNqF620TSup1AKk1x0jbvTQ==}
+    engines: {node: '>=20'}
+
+  '@mdgate/utils@0.6.25':
+    resolution: {integrity: sha512-8mnDBcrxvZH1GBuGDuR16ZelAigik0mRxq8+UjOkPLKmqRzCkIONgC0bp6wvfnqdVV7LAw0wn49CdiOXiHxNXA==}
+    engines: {node: '>=20'}
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     resolution: {integrity: sha512-oTXEIha4SsuXdTA4Iyskj0kpdx2yVXdhd75c2v3xGrHFfVMsbhTPZU/nMPL4sWKo4pBHm3aucLaqGlF696dTyQ==}
@@ -3783,6 +3810,35 @@ snapshots:
   '@mantine/hooks@9.6.1(react@19.2.8)':
     dependencies:
       react: 19.2.8
+
+  '@mdgate/containers@0.6.25':
+    dependencies:
+      '@mdgate/core': 0.6.25
+      '@mdgate/utils': 0.6.25
+
+  '@mdgate/core@0.6.25': {}
+
+  '@mdgate/document@0.6.25':
+    dependencies:
+      '@mdgate/core': 0.6.25
+      '@mdgate/utils': 0.6.25
+
+  '@mdgate/html@0.6.25':
+    dependencies:
+      '@mdgate/containers': 0.6.25
+      '@mdgate/core': 0.6.25
+      '@mdgate/document': 0.6.25
+      '@mdgate/office-common': 0.6.25
+      '@mdgate/utils': 0.6.25
+
+  '@mdgate/office-common@0.6.25':
+    dependencies:
+      '@mdgate/containers': 0.6.25
+      '@mdgate/core': 0.6.25
+      '@mdgate/document': 0.6.25
+      '@mdgate/utils': 0.6.25
+
+  '@mdgate/utils@0.6.25': {}
 
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
