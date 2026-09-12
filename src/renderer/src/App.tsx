@@ -9,6 +9,7 @@ import { WorkItem } from './models/WorkItem'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
 import { useState } from 'react'
+import ProviderSettings from './components/ProviderSettings'
 
 interface AppState {
   createProject: (name: string, description: string, color: string) => void
@@ -136,7 +137,7 @@ function useAppState(): AppState {
   }
 }
 
-function App(): React.JSX.Element {
+function Workspace(): React.JSX.Element {
   const state = useAppState()
   const project = state.selectedProject
 
@@ -168,4 +169,11 @@ function App(): React.JSX.Element {
   )
 }
 
-export default App
+export default function App(): React.JSX.Element {
+  return (
+    <>
+      <ProviderSettings />
+      <Workspace />
+    </>
+  )
+}

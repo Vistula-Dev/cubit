@@ -5,7 +5,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   main: {},
-  preload: {},
+  preload: { build: { externalizeDeps: false } },
   renderer: {
     resolve: {
       alias: {

@@ -1,7 +1,19 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, shell, BrowserWindow } from 'electron'
 import { join } from 'path'
+import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { registerProviders } from './providers/ipc'
+import type { ProviderManager } from './providers/ProviderManager'
+
+const rendererUrl = new URL(
+  is.dev && process.env['ELECTRON_RENDERER_URL']
+    ? process.env['ELECTRON_RENDERER_URL']
+    : pathToFileURL(join(__dirname, '../renderer/index.html')).href
+).href
+let providers: ProviderManager | undefined
+let quitting = false
+let shutdownStarted = false
 
 function createWindow(): void {
   // Create the browser window.
@@ -13,7 +25,9 @@ function createWindow(): void {
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
     }
   })
 
@@ -22,8 +36,16 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (/^https?:\/\//.test(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
+  })
+
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (url !== rendererUrl) event.preventDefault()
+  })
+  mainWindow.webContents.on('render-process-gone', () => {
+    void providers?.stop('codex')
+    void providers?.stop('ollama')
   })
 
   // HMR for renderer base on electron-vite cli.
@@ -38,7 +60,7 @@ function createWindow(): void {
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
 
@@ -49,8 +71,10 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // IPC test
-  ipcMain.on('ping', () => console.log('pong'))
+  providers = await registerProviders(
+    app.getPath('userData'),
+    (_window, url) => url === rendererUrl
+  )
 
   createWindow()
 
@@ -65,9 +89,22 @@ app.whenReady().then(() => {
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
+  void providers?.stop('codex')
+  void providers?.stop('ollama')
   if (process.platform !== 'darwin') {
     app.quit()
   }
+})
+
+app.on('before-quit', (event) => {
+  if (quitting || !providers) return
+  event.preventDefault()
+  if (shutdownStarted) return
+  shutdownStarted = true
+  void providers.shutdown().then(() => {
+    quitting = true
+    app.quit()
+  })
 })
 
 // In this file you can include the rest of your app's specific main process

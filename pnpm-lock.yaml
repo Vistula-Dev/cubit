@@ -41,6 +41,9 @@ importers:
       electron-updater:
         specifier: ^6.3.9
         version: 6.8.9(supports-color@7.2.0)
+      zod:
+        specifier: 4.5.4
+        version: 4.5.4
     devDependencies:
       '@electron-toolkit/eslint-config-prettier':
         specifier: ^3.0.0

@@ -1,8 +1,8 @@
-import { ElectronAPI } from '@electron-toolkit/preload'
+import type { ProviderAPI } from '../shared/providers'
 
 declare global {
   interface Window {
-    electron: ElectronAPI
-    api: unknown
+    electron: { process: { versions: NodeJS.ProcessVersions } }
+    api: { providers: ProviderAPI }
   }
 }

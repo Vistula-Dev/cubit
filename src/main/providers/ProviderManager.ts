@@ -1,0 +1,389 @@
+import { stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { isAbsolute } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { z } from 'zod'
+import {
+  type ProviderConfig,
+  type ProviderId,
+  type ProviderStatus
+} from '../../shared/providers.ts'
+import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
+import { OwnedProcess } from './OwnedProcess.ts'
+import { ProviderStore } from './ProviderStore.ts'
+import {
+  accountSchema,
+  allowanceSchema,
+  initializeSchema,
+  modelsPageSchema,
+  ollamaModelsSchema,
+  ollamaShowSchema,
+  ollamaVersionSchema
+} from './protocol.ts'
+
+interface Runtime {
+  status: Omit<
+    ProviderStatus,
+    'config' | 'running' | 'busy' | 'available' | 'hasCredential' | 'secureStorage'
+  >
+  process?: OwnedProcess
+  controller?: AbortController
+  operation?: Promise<void>
+}
+
+function runtime(id: ProviderId): Runtime {
+  return {
+    status: {
+      id,
+      executable: null,
+      health: 'unchecked',
+      connection: 'stopped',
+      version: null,
+      authenticated: null,
+      models: [],
+      allowance: null,
+      allowanceFailure: null,
+      lastFailure: null,
+      checkedAt: null
+    }
+  }
+}
+
+export class ProviderManager {
+  private runtimes: Record<ProviderId, Runtime> = {
+    codex: runtime('codex'),
+    ollama: runtime('ollama')
+  }
+  private store: ProviderStore
+  private shuttingDown = false
+
+  constructor(store: ProviderStore) {
+    this.store = store
+  }
+
+  statuses(): ProviderStatus[] {
+    return this.store.redact(
+      (['codex', 'ollama'] as const).map((id) => {
+        const runtime = this.runtimes[id]
+        const config = this.store.config(id)
+        return {
+          ...runtime.status,
+          config,
+          health: config.enabled ? runtime.status.health : 'disabled',
+          running: (runtime.process?.running ?? false) || runtime.status.connection === 'external',
+          busy: !!runtime.operation,
+          available: config.enabled && runtime.status.health === 'healthy',
+          hasCredential: id === 'codex' && this.store.hasCredential,
+          secureStorage: this.store.secure
+        }
+      })
+    )
+  }
+
+  private failure(runtime: Runtime, message: string): void {
+    runtime.status.lastFailure = { message, at: new Date().toISOString() }
+  }
+
+  async configure(id: ProviderId, config: ProviderConfig): Promise<void> {
+    const runtime = this.runtimes[id]
+    if (this.shuttingDown || runtime.operation)
+      throw new Error('Provider is busy. Stop it before changing settings.')
+    if (
+      config.home &&
+      (!isAbsolute(expandPath(config.home)) || !(await stat(expandPath(config.home))).isDirectory())
+    )
+      throw new Error('Choose an existing absolute Codex home directory.')
+    if (config.executable && !(await discoverExecutable(id, config.executable)))
+      throw new Error(
+        'Executable was not found. Choose a native executable or the Codex npm launcher.'
+      )
+    const model = runtime.status.models.find((model) => model.id === config.model)
+    if (config.model && !model && config.model !== this.store.config(id).model)
+      throw new Error('Refresh models before selecting one.')
+    if (
+      config.effort &&
+      !model?.efforts?.includes(config.effort) &&
+      (config.effort !== this.store.config(id).effort ||
+        config.model !== this.store.config(id).model)
+    )
+      throw new Error('Choose a reasoning effort supported by the selected model.')
+    const previous = this.store.config(id)
+    const reconnect =
+      config.enabled !== previous.enabled ||
+      config.executable !== previous.executable ||
+      config.home !== previous.home ||
+      config.port !== previous.port
+    if (reconnect) await this.stop(id)
+    await this.store.configure(id, config)
+    if (reconnect) runtime.status.models = []
+    await this.discover(id)
+  }
+
+  async discover(id: ProviderId): Promise<void> {
+    const runtime = this.runtimes[id]
+    runtime.status.executable = await discoverExecutable(id, this.store.config(id).executable)
+    if (!runtime.status.executable) {
+      runtime.status.health = 'unavailable'
+      this.failure(runtime, 'Executable not found. Install the provider or select its executable.')
+    }
+  }
+
+  async check(id: ProviderId, start: boolean): Promise<void> {
+    const runtime = this.runtimes[id]
+    if (this.shuttingDown) throw new Error('Application is shutting down.')
+    if (runtime.operation) return runtime.operation
+    if (!this.store.config(id).enabled) return
+    runtime.controller = new AbortController()
+    const signal = runtime.controller.signal
+    const operation = (async () => {
+      try {
+        await this.discover(id)
+        signal.throwIfAborted()
+        if (id === 'codex') await this.codex(runtime, signal)
+        else await this.ollama(runtime, signal, start)
+        signal.throwIfAborted()
+        runtime.status.health = 'healthy'
+      } catch (error) {
+        if (!signal.aborted) {
+          runtime.status.health = 'unavailable'
+          runtime.status.allowance = null
+          // All messages created here or in OwnedProcess are fixed, never provider output.
+          this.failure(
+            runtime,
+            error instanceof Error && error.name === 'Error'
+              ? error.message
+              : 'Provider check failed. Verify its executable and local configuration.'
+          )
+          const child = runtime.process
+          runtime.process = undefined
+          await child?.stop()
+          runtime.status.connection = 'stopped'
+        }
+      } finally {
+        runtime.status.checkedAt = new Date().toISOString()
+      }
+    })()
+    runtime.operation = operation
+    try {
+      await operation
+    } finally {
+      runtime.operation = undefined
+      runtime.controller = undefined
+    }
+  }
+
+  private launch(
+    id: ProviderId,
+    runtime: Runtime,
+    args: string[],
+    env: NodeJS.ProcessEnv
+  ): OwnedProcess {
+    if (!runtime.status.executable)
+      throw new Error('Executable not found. Install the provider or select its executable.')
+    const child = new OwnedProcess(
+      runtime.status.executable,
+      args,
+      env,
+      homedir(),
+      id === 'codex',
+      () => {
+        if (runtime.process !== child) return
+        runtime.status.connection = 'stopped'
+        if (!runtime.controller?.signal.aborted && !this.shuttingDown) {
+          runtime.status.health = 'unavailable'
+          this.failure(runtime, 'Provider process exited. Refresh to reconnect.')
+        }
+      }
+    )
+    runtime.process = child
+    runtime.status.connection = 'owned'
+    return child
+  }
+
+  private async codex(runtime: Runtime, signal: AbortSignal): Promise<void> {
+    const config = this.store.config('codex')
+    let child = runtime.process
+    if (!child?.running) {
+      const credential = this.store.credential()
+      const args = ['app-server', '--listen', 'stdio://']
+      // An imported API key is never written into Codex's own auth.json.
+      if (credential) args.push('-c', 'cli_auth_credentials_store="ephemeral"')
+      child = this.launch('codex', runtime, args, {
+        ...providerEnvironment(),
+        ...(config.home ? { CODEX_HOME: expandPath(config.home) } : {})
+      })
+      const initialized = await child.request(
+        'initialize',
+        { clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' } },
+        initializeSchema
+      )
+      runtime.status.version = initialized.userAgent.match(/\/([^\s]+)/)?.[1]?.slice(0, 200) ?? null
+      child.initialized()
+      if (credential)
+        await child.request(
+          'account/login/start',
+          { type: 'apiKey', apiKey: credential },
+          z.object({ type: z.literal('apiKey') })
+        )
+    }
+    signal.throwIfAborted()
+    const account = await child.request('account/read', {}, accountSchema)
+    runtime.status.authenticated = !!account.account || !account.requiresOpenaiAuth
+    if (!runtime.status.authenticated)
+      throw new Error(
+        'Codex is not signed in. Run codex login for this Codex home, then refresh, or import an API key.'
+      )
+    const models: ProviderStatus['models'] = []
+    const cursors = new Set<string>()
+    let cursor: string | null | undefined
+    do {
+      signal.throwIfAborted()
+      const page = await child.request(
+        'model/list',
+        { limit: 100, ...(cursor ? { cursor } : {}) },
+        modelsPageSchema
+      )
+      models.push(
+        ...page.data.map((model) => ({
+          id: model.model,
+          name: model.displayName,
+          efforts: model.supportedReasoningEfforts.map((effort) => effort.reasoningEffort),
+          defaultEffort: model.defaultReasoningEffort ?? null,
+          thinking: null
+        }))
+      )
+      cursor = page.nextCursor
+      if (models.length > 10000 || (cursor && cursors.has(cursor)))
+        throw new Error('Provider model pagination exceeded its limit.')
+      if (cursor) cursors.add(cursor)
+    } while (cursor)
+    runtime.status.models = [...new Map(models.map((model) => [model.id, model])).values()]
+    runtime.status.allowance = null
+    runtime.status.allowanceFailure = null
+    try {
+      runtime.status.allowance = await child.request(
+        'account/rateLimits/read',
+        {},
+        allowanceSchema,
+        5000
+      )
+    } catch {
+      runtime.status.allowanceFailure =
+        'Allowance information is unavailable for this account or provider version.'
+    }
+  }
+
+  private async fetch<T>(
+    port: number,
+    endpoint: string,
+    schema: z.ZodType<T>,
+    signal: AbortSignal,
+    body?: object
+  ): Promise<T> {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/api/${endpoint}`, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+        redirect: 'error',
+        ...(body
+          ? {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body)
+            }
+          : {})
+      })
+      if (!response.ok || !response.body) throw new Error()
+      const reader = response.body.getReader()
+      const chunks: Uint8Array[] = []
+      let size = 0
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          size += value.byteLength
+          if (size > 4 * 1024 * 1024) throw new Error()
+          chunks.push(value)
+        }
+      } finally {
+        await reader.cancel()
+      }
+      return schema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+    } catch {
+      throw new Error(
+        'Ollama did not return a valid response. Check the local port and server version.'
+      )
+    }
+  }
+
+  private async ollama(runtime: Runtime, signal: AbortSignal, start: boolean): Promise<void> {
+    const { port } = this.store.config('ollama')
+    let version: z.infer<typeof ollamaVersionSchema>
+    try {
+      version = await this.fetch(port, 'version', ollamaVersionSchema, signal)
+    } catch {
+      signal.throwIfAborted()
+      if (!start)
+        throw new Error(
+          'Ollama is not responding. Start its local server or check the configured port.'
+        )
+      if (!runtime.process?.running)
+        this.launch('ollama', runtime, ['serve'], {
+          ...providerEnvironment(),
+          OLLAMA_HOST: `127.0.0.1:${port}`,
+          OLLAMA_NO_CLOUD: '1'
+        })
+      const deadline = Date.now() + 15000
+      for (;;) {
+        signal.throwIfAborted()
+        if (!runtime.process?.running)
+          throw new Error('Ollama exited during startup. Check that its port is free.')
+        try {
+          version = await this.fetch(port, 'version', ollamaVersionSchema, signal)
+          break
+        } catch {
+          if (Date.now() >= deadline)
+            throw new Error('Ollama startup timed out. Check that its port is free.')
+        }
+        await delay(250, undefined, { signal })
+      }
+    }
+    runtime.status.version = version.version
+    runtime.status.connection = runtime.process?.running ? 'owned' : 'external'
+    const result = await this.fetch(port, 'tags', ollamaModelsSchema, signal)
+    const models: ProviderStatus['models'] = []
+    for (const model of result.models) {
+      signal.throwIfAborted()
+      const details = await this.fetch(port, 'show', ollamaShowSchema, signal, {
+        model: model.name
+      })
+      // Ollama exposes thinking capability, but no catalog of supported effort levels.
+      models.push({
+        id: model.name,
+        name: model.name,
+        efforts: null,
+        defaultEffort: null,
+        thinking: details.capabilities ? details.capabilities.includes('thinking') : null
+      })
+    }
+    runtime.status.models = models
+    runtime.status.allowance = null
+    runtime.status.allowanceFailure = 'Local Ollama does not expose an account allowance.'
+  }
+
+  async stop(id: ProviderId): Promise<void> {
+    const runtime = this.runtimes[id]
+    runtime.controller?.abort()
+    const child = runtime.process
+    runtime.process = undefined
+    await child?.stop()
+    await runtime.operation
+    runtime.status.connection = 'stopped'
+    runtime.status.health = 'unchecked'
+    runtime.status.allowance = null
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true
+    await Promise.all((['codex', 'ollama'] as const).map((id) => this.stop(id)))
+  }
+}
