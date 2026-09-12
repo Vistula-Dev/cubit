@@ -2,6 +2,14 @@
 
 An Electron application with React and TypeScript
 
+## Architecture and domain context
+
+Before changing Projects, Work Items, agent execution, or provider integration, read the shared
+[domain language](CONTEXT.md) and the accepted
+[agentic execution design](docs/agentic-execution-design.md). The design also contains the proposed
+Jira replanning order and identifies which parts of the current Run prototype should be preserved or
+replaced.
+
 ## Local providers
 
 Open **Provider Settings** to configure Codex, Ollama, and LM Studio independently. Leave the
