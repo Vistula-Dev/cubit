@@ -46,26 +46,39 @@ function useAppState(): AppState {
 
   useEffect(() => {
     let isCurrent = true
-    void window.api.persistence.load().then((result) => {
-      if (!isCurrent) return
-      if (!result.ok) {
-        setPersistenceError(result.error.message)
-        return
-      }
-      setProjects(
-        result.value.projects.map(
-          ({ id, name, description, color, repositoryLocation }) =>
-            new Project(name, description, color, repositoryLocation, id)
+    void window.api.persistence
+      .load()
+      .then((result) => {
+        if (!isCurrent) return
+        if (!result.ok) {
+          setPersistenceError(result.error.message)
+          return
+        }
+        setProjects(
+          result.value.projects.map(
+            ({ id, name, description, color, repositoryLocation }) =>
+              new Project(name, description, color, repositoryLocation, id)
+          )
         )
-      )
-      setWorkItems(
-        result.value.workItems.map(
-          ({ id, projectId, name, description, assistanceMode, lifecycleState, ordering }) =>
-            new WorkItem(projectId, name, description, assistanceMode, lifecycleState, ordering, id)
+        setWorkItems(
+          result.value.workItems.map(
+            ({ id, projectId, name, description, assistanceMode, lifecycleState, ordering }) =>
+              new WorkItem(
+                projectId,
+                name,
+                description,
+                assistanceMode,
+                lifecycleState,
+                ordering,
+                id
+              )
+          )
         )
-      )
-      setIsLoaded(true)
-    })
+        setIsLoaded(true)
+      })
+      .catch(() => {
+        if (isCurrent) setPersistenceError('Could not load persisted data.')
+      })
     return () => {
       isCurrent = false
     }
@@ -92,9 +105,12 @@ function useAppState(): AppState {
         })
       )
     }
-    void window.api.persistence.save(state).then((result) => {
-      if (!result.ok) setPersistenceError(result.error.message)
-    })
+    void window.api.persistence
+      .save(state)
+      .then((result) => {
+        if (!result.ok) setPersistenceError(result.error.message)
+      })
+      .catch(() => setPersistenceError('Could not save application state.'))
   }
 
   const createProject = (name: string, description: string, color: string): void => {
