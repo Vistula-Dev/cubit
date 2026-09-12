@@ -1,6 +1,8 @@
 shamefullyHoist: true
 
 allowBuilds:
+  '@parcel/watcher': set this to true or false
   electron: true
   electron-winstaller: false
   esbuild: true
+  unrs-resolver: set this to true or false
