@@ -20,6 +20,7 @@ interface AppState {
     assistanceMode: boolean
   ) => void
   deleteProject: (project: Project) => void
+  deleteWorkItem: (workItem: WorkItem) => void
   editProject: (project: Project, name: string, description: string, color: string) => void
   editWorkItem: (
     workItem: WorkItem,
@@ -124,6 +125,12 @@ function useAppState(): AppState {
     persist(nextProjects, nextWorkItems)
   }
 
+  const deleteWorkItem = (workItem: WorkItem): void => {
+    const nextWorkItems = workItems.filter(({ id }) => id !== workItem.id)
+    setWorkItems(nextWorkItems)
+    persist(projects, nextWorkItems)
+  }
+
   const createWorkItem = (
     project: Project,
     name: string,
@@ -193,6 +200,7 @@ function useAppState(): AppState {
     createProject,
     createWorkItem,
     deleteProject,
+    deleteWorkItem,
     editProject,
     editWorkItem,
     moveWorkItem,
@@ -219,6 +227,7 @@ function App(): React.JSX.Element {
           state.createWorkItem(project, name, description, assistanceMode)
         }
         onDeleteProject={() => state.deleteProject(project)}
+        onDeleteWorkItem={state.deleteWorkItem}
         onEditProject={(name, description, color) =>
           state.editProject(project, name, description, color)
         }
