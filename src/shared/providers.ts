@@ -1,6 +1,7 @@
 import { z } from 'zod'
 
-export const providerIdSchema = z.enum(['codex', 'ollama'])
+export const providerIds = ['codex', 'ollama', 'lmstudio'] as const
+export const providerIdSchema = z.enum(providerIds)
 export type ProviderId = z.infer<typeof providerIdSchema>
 const label = z.string().min(1).max(200)
 const path = z
@@ -18,11 +19,11 @@ export const providerConfigSchema = z
   })
   .strict()
 export type ProviderConfig = z.infer<typeof providerConfigSchema>
-export const defaultProviderConfig = (): ProviderConfig => ({
+export const defaultProviderConfig = (id: ProviderId): ProviderConfig => ({
   enabled: true,
   executable: '',
   home: '',
-  port: 11434,
+  port: id === 'lmstudio' ? 1234 : 11434,
   model: '',
   effort: ''
 })
@@ -99,7 +100,7 @@ export const providerRequestSchema = z.discriminatedUnion('action', [
 export type ProviderRequest = z.infer<typeof providerRequestSchema>
 export const providerReplySchema = z
   .object({
-    statuses: z.array(providerStatusSchema).length(2),
+    statuses: z.array(providerStatusSchema).length(providerIds.length),
     error: z.string().max(300).nullable()
   })
   .strict()

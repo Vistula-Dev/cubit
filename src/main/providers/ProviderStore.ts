@@ -4,6 +4,7 @@ import { z } from 'zod'
 import {
   defaultProviderConfig,
   providerConfigSchema,
+  providerIds,
   type ProviderConfig,
   type ProviderId
 } from '../../shared/providers.ts'
@@ -14,19 +15,19 @@ interface CredentialStorage {
   encryptString: (value: string) => Buffer
   decryptString: (value: Buffer) => string
 }
+const providerShape = Object.fromEntries(
+  providerIds.map((id) => [id, providerConfigSchema])
+) as Record<ProviderId, typeof providerConfigSchema>
 const savedSchema = z
-  .object({
-    codex: providerConfigSchema,
-    ollama: providerConfigSchema,
-    credential: z.string().max(32768).nullable()
-  })
+  .object({ ...providerShape, credential: z.string().max(32768).nullable() })
   .strict()
 type SavedProviders = z.infer<typeof savedSchema>
 
 export class ProviderStore {
   private data: SavedProviders = {
-    codex: defaultProviderConfig(),
-    ollama: defaultProviderConfig(),
+    codex: defaultProviderConfig('codex'),
+    ollama: defaultProviderConfig('ollama'),
+    lmstudio: defaultProviderConfig('lmstudio'),
     credential: null
   }
   private writes: Promise<void> = Promise.resolve()
@@ -41,9 +42,8 @@ export class ProviderStore {
 
   async load(): Promise<void> {
     try {
-      this.data = savedSchema.parse(
-        JSON.parse(await readFile(join(this.directory, 'providers.json'), 'utf8'))
-      )
+      const saved = JSON.parse(await readFile(join(this.directory, 'providers.json'), 'utf8'))
+      this.data = savedSchema.parse({ lmstudio: defaultProviderConfig('lmstudio'), ...saved })
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
         throw new Error(

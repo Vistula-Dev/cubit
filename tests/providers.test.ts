@@ -37,7 +37,7 @@ test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; mi
     providerRequestSchema.safeParse({
       action: 'configure',
       id: 'ollama',
-      config: { ...defaultProviderConfig(), port: 65536 }
+      config: { ...defaultProviderConfig('ollama'), port: 65536 }
     }).success,
     false
   )
@@ -45,7 +45,7 @@ test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; mi
     providerRequestSchema.safeParse({
       action: 'configure',
       id: 'codex',
-      config: { ...defaultProviderConfig(), executable: 'bad\0path' }
+      config: { ...defaultProviderConfig('codex'), executable: 'bad\0path' }
     }).success,
     false
   )
@@ -78,8 +78,9 @@ test('provider settings persist independently; credentials are encrypted and red
     const store = new ProviderStore(directory, storage)
     await store.load()
     await Promise.all([
-      store.configure('codex', { ...defaultProviderConfig(), enabled: false }),
-      store.configure('ollama', { ...defaultProviderConfig(), port: 11435 }),
+      store.configure('codex', { ...defaultProviderConfig('codex'), enabled: false }),
+      store.configure('ollama', { ...defaultProviderConfig('ollama'), port: 11435 }),
+      store.configure('lmstudio', { ...defaultProviderConfig('lmstudio'), port: 1235 }),
       store.setCredential('secret-api-key')
     ])
     assert.equal(
@@ -90,6 +91,7 @@ test('provider settings persist independently; credentials are encrypted and red
     await restored.load()
     assert.equal(restored.config('codex').enabled, false)
     assert.equal(restored.config('ollama').port, 11435)
+    assert.equal(restored.config('lmstudio').port, 1235)
     assert.equal(restored.credential(), 'secret-api-key')
     assert.deepEqual(restored.redact({ output: 'echo secret-api-key' }), {
       output: 'echo [redacted]'
@@ -99,6 +101,12 @@ test('provider settings persist independently; credentials are encrypted and red
       getSelectedStorageBackend: () => 'basic_text'
     })
     await assert.rejects(insecure.setCredential('secret'), /unavailable/)
+    const legacy = JSON.parse(await readFile(join(directory, 'providers.json'), 'utf8'))
+    delete legacy.lmstudio
+    await writeFile(join(directory, 'providers.json'), JSON.stringify(legacy))
+    const migrated = new ProviderStore(directory, storage)
+    await migrated.load()
+    assert.equal(migrated.config('lmstudio').port, 1234)
     await writeFile(join(directory, 'providers.json'), 'corrupt')
     await assert.rejects(restored.load(), /could not be loaded/)
     assert.equal(await readFile(join(directory, 'providers.json'), 'utf8'), 'corrupt')
@@ -245,7 +253,7 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
   const store = new ProviderStore(directory, storage)
-  await store.configure('ollama', { ...defaultProviderConfig(), port: address.port })
+  await store.configure('ollama', { ...defaultProviderConfig('ollama'), port: address.port })
   const manager = new ProviderManager(store)
   try {
     await manager.check('ollama', false)
@@ -277,6 +285,48 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
     assert.equal(manager.statuses()[1].running, false)
     await manager.shutdown()
     await assert.rejects(manager.check('ollama', true), /shutting down/)
+  } finally {
+    await manager.shutdown()
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('LM Studio loads dynamic models from localhost and leaves an external server running', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-lmstudio-'))
+  const server = createServer((_, response) => {
+    response.setHeader('Content-Type', 'application/json')
+    response.end(JSON.stringify({ data: [{ id: 'local/future-model' }], object: 'list' }))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const store = new ProviderStore(directory, storage)
+  await store.configure('lmstudio', {
+    ...defaultProviderConfig('lmstudio'),
+    port: address.port
+  })
+  const manager = new ProviderManager(store)
+  try {
+    await manager.check('lmstudio', false)
+    const status = manager.statuses().find(({ id }) => id === 'lmstudio')
+    assert.ok(status)
+    assert.equal(status.available, true)
+    assert.equal(status.connection, 'external')
+    assert.deepEqual(status.models, [
+      {
+        id: 'local/future-model',
+        name: 'local/future-model',
+        efforts: null,
+        defaultEffort: null,
+        thinking: null
+      }
+    ])
+    providerReplySchema.parse({ statuses: manager.statuses(), error: null })
+    await manager.stop('lmstudio')
+    assert.equal((await fetch(`http://127.0.0.1:${address.port}/v1/models`)).ok, true)
   } finally {
     await manager.shutdown()
     server.closeAllConnections()

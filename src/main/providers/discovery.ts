@@ -43,12 +43,20 @@ export async function discoverExecutable(
 ): Promise<string | null> {
   const windows = process.platform === 'win32'
   const candidate = expandPath(configured)
+  const executable = id === 'lmstudio' ? 'lms' : id
   const directories = (process.env.PATH ?? '').split(delimiter).filter((path) => isAbsolute(path))
   if (windows) {
     if (process.env.APPDATA) directories.push(join(process.env.APPDATA, 'npm'))
     if (process.env.LOCALAPPDATA)
       directories.push(join(process.env.LOCALAPPDATA, 'Programs', 'Ollama'))
-  } else directories.push(join(homedir(), '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin')
+    directories.push(join(homedir(), '.lmstudio', 'bin'))
+  } else
+    directories.push(
+      join(homedir(), '.local', 'bin'),
+      join(homedir(), '.lmstudio', 'bin'),
+      '/usr/local/bin',
+      '/opt/homebrew/bin'
+    )
   const candidates = configured
     ? [
         candidate,
@@ -57,7 +65,7 @@ export async function discoverExecutable(
           : [])
       ]
     : directories.flatMap((directory) => [
-        join(directory, windows ? `${id}.exe` : id),
+        join(directory, windows ? `${executable}.exe` : executable),
         ...(windows && id === 'codex' ? codexNpmBinaries(directory) : [])
       ])
   for (const file of candidates) {

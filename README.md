@@ -4,11 +4,13 @@ An Electron application with React and TypeScript
 
 ## Local providers
 
-Open **Provider Settings** to configure Codex and Ollama independently. Leave the
+Open **Provider Settings** to configure Codex, Ollama, and LM Studio independently. Leave the
 executable blank for PATH/common-install discovery, or choose a native executable.
 Windows Codex npm launchers are resolved to their native binary without a shell.
 Save configuration changes, then **Refresh status and models** or **Start / connect**.
-Model and reasoning selections are saved as provider defaults for future Runs.
+Model and reasoning selections are saved as provider defaults. Provider-backed Runs
+are not connected yet; see [Provider Settings](docs/provider-settings.md) for the
+implemented boundary, test procedure, and remaining work.
 
 Codex uses your normal CLI login and optional Codex home. Sign in with `codex login`
 for that home, or import a text file containing only an API key. Imported keys are
@@ -21,14 +23,19 @@ an existing server or starts an app-owned server. **Stop / Cancel** and applicat
 shutdown terminate owned process trees; disconnecting never kills an external server.
 Configuration is stored in `providers.json` in Electron's user-data directory.
 
-Models and Codex reasoning efforts come from the runtime. Ollama reports thinking
-capability but does not expose an effort-level catalog, so the UI labels that
+LM Studio uses its local `/api/v1/models` endpoint on `127.0.0.1:1234`
+by default. It discovers the `lms` CLI and can start or stop a server that ai-agile
+started. Existing servers remain running when disconnected.
+
+Models and Codex reasoning efforts come from the runtime. Ollama and LM Studio do not
+expose an effort-level catalog through the endpoints used here, so the UI labels that
 information unavailable. Missing Codex allowance is shown as unavailable, not zero.
 Diagnostics retain bounded failure messages, never raw subprocess output or secrets.
 
 The settings flow follows T3 Code's provider configuration and status probe pattern,
-using the [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server)
-and [Ollama local API](https://docs.ollama.com/api/introduction).
+using the [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server),
+the [Ollama local API](https://docs.ollama.com/api/introduction), and the
+[LM Studio OpenAI-compatible API](https://lmstudio.ai/docs/developer/openai-compat).
 
 ## Recommended IDE Setup
 

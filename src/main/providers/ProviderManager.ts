@@ -4,6 +4,7 @@ import { isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import {
+  providerIds,
   type ProviderConfig,
   type ProviderId,
   type ProviderStatus
@@ -15,6 +16,7 @@ import {
   accountSchema,
   allowanceSchema,
   initializeSchema,
+  lmStudioModelsSchema,
   modelsPageSchema,
   ollamaModelsSchema,
   ollamaShowSchema,
@@ -50,10 +52,10 @@ function runtime(id: ProviderId): Runtime {
 }
 
 export class ProviderManager {
-  private runtimes: Record<ProviderId, Runtime> = {
-    codex: runtime('codex'),
-    ollama: runtime('ollama')
-  }
+  private runtimes = Object.fromEntries(providerIds.map((id) => [id, runtime(id)])) as Record<
+    ProviderId,
+    Runtime
+  >
   private store: ProviderStore
   private shuttingDown = false
 
@@ -63,14 +65,14 @@ export class ProviderManager {
 
   statuses(): ProviderStatus[] {
     return this.store.redact(
-      (['codex', 'ollama'] as const).map((id) => {
+      providerIds.map((id) => {
         const runtime = this.runtimes[id]
         const config = this.store.config(id)
         return {
           ...runtime.status,
           config,
           health: config.enabled ? runtime.status.health : 'disabled',
-          running: (runtime.process?.running ?? false) || runtime.status.connection === 'external',
+          running: (runtime.process?.running ?? false) || runtime.status.connection !== 'stopped',
           busy: !!runtime.operation,
           available: config.enabled && runtime.status.health === 'healthy',
           hasCredential: id === 'codex' && this.store.hasCredential,
@@ -89,6 +91,7 @@ export class ProviderManager {
     if (this.shuttingDown || runtime.operation)
       throw new Error('Provider is busy. Stop it before changing settings.')
     if (
+      id === 'codex' &&
       config.home &&
       (!isAbsolute(expandPath(config.home)) || !(await stat(expandPath(config.home))).isDirectory())
     )
@@ -125,7 +128,7 @@ export class ProviderManager {
     if (!runtime.status.executable) {
       runtime.status.health = 'unavailable'
       this.failure(runtime, 'Executable not found. Install the provider or select its executable.')
-    }
+    } else if (runtime.status.health === 'unavailable') runtime.status.health = 'unchecked'
   }
 
   async check(id: ProviderId, start: boolean): Promise<void> {
@@ -140,7 +143,8 @@ export class ProviderManager {
         await this.discover(id)
         signal.throwIfAborted()
         if (id === 'codex') await this.codex(runtime, signal)
-        else await this.ollama(runtime, signal, start)
+        else if (id === 'ollama') await this.ollama(runtime, signal, start)
+        else await this.lmStudio(runtime, signal, start)
         signal.throwIfAborted()
         runtime.status.health = 'healthy'
       } catch (error) {
@@ -281,7 +285,8 @@ export class ProviderManager {
     body?: object
   ): Promise<T> {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/api/${endpoint}`, {
+      const path = endpoint.startsWith('/') ? endpoint : `/api/${endpoint}`
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
         redirect: 'error',
         ...(body
@@ -309,9 +314,7 @@ export class ProviderManager {
       }
       return schema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
     } catch {
-      throw new Error(
-        'Ollama did not return a valid response. Check the local port and server version.'
-      )
+      throw new Error('Provider did not return a valid local response. Check its port and version.')
     }
   }
 
@@ -370,6 +373,82 @@ export class ProviderManager {
     runtime.status.allowanceFailure = 'Local Ollama does not expose an account allowance.'
   }
 
+  private async command(runtime: Runtime, args: string[], signal: AbortSignal): Promise<void> {
+    if (!runtime.status.executable)
+      throw new Error('Executable not found. Install the provider or select its executable.')
+    const child = new OwnedProcess(
+      runtime.status.executable,
+      args,
+      providerEnvironment(),
+      homedir(),
+      false,
+      () => {}
+    )
+    const cancel = (): void => void child.stop()
+    signal.addEventListener('abort', cancel, { once: true })
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        child.wait(),
+        new Promise<void>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('LM Studio command timed out.')), 15000)
+        })
+      ])
+      signal.throwIfAborted()
+    } catch {
+      await child.stop()
+      signal.throwIfAborted()
+      throw new Error('LM Studio command failed. Check the selected lms executable.')
+    } finally {
+      if (timer) clearTimeout(timer)
+      signal.removeEventListener('abort', cancel)
+    }
+  }
+
+  private async lmStudio(runtime: Runtime, signal: AbortSignal, start: boolean): Promise<void> {
+    const { port } = this.store.config('lmstudio')
+    let result: z.infer<typeof lmStudioModelsSchema>
+    try {
+      result = await this.fetch(port, '/v1/models', lmStudioModelsSchema, signal)
+      runtime.status.connection = 'external'
+    } catch {
+      signal.throwIfAborted()
+      if (!start)
+        throw new Error(
+          'LM Studio is not responding. Start its local server or check the configured port.'
+        )
+      await this.command(
+        runtime,
+        ['server', 'start', '--port', String(port), '--bind', '127.0.0.1'],
+        signal
+      )
+      const deadline = Date.now() + 15000
+      for (;;) {
+        signal.throwIfAborted()
+        try {
+          result = await this.fetch(port, '/v1/models', lmStudioModelsSchema, signal)
+          break
+        } catch {
+          if (Date.now() >= deadline)
+            throw new Error('LM Studio startup timed out. Check that its port is free.')
+        }
+        await delay(250, undefined, { signal })
+      }
+      runtime.status.connection = 'owned'
+    }
+    runtime.status.version = null
+    runtime.status.authenticated = null
+    runtime.status.models = result.data.map((model) => ({
+      id: model.id,
+      name: model.id,
+      efforts: null,
+      defaultEffort: null,
+      thinking: null
+    }))
+    runtime.status.allowance = null
+    runtime.status.allowanceFailure = 'Local LM Studio does not expose an account allowance.'
+  }
+
   async stop(id: ProviderId): Promise<void> {
     const runtime = this.runtimes[id]
     runtime.controller?.abort()
@@ -377,13 +456,22 @@ export class ProviderManager {
     runtime.process = undefined
     await child?.stop()
     await runtime.operation
+    const stopLmStudio = id === 'lmstudio' && runtime.status.connection === 'owned'
     runtime.status.connection = 'stopped'
+    if (stopLmStudio)
+      await this.command(runtime, ['server', 'stop'], new AbortController().signal).catch(() =>
+        this.failure(runtime, 'LM Studio server could not be stopped. Run lms server stop.')
+      )
     runtime.status.health = 'unchecked'
     runtime.status.allowance = null
   }
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true
-    await Promise.all((['codex', 'ollama'] as const).map((id) => this.stop(id)))
+    await this.stopAll()
+  }
+
+  async stopAll(): Promise<void> {
+    await Promise.all(providerIds.map((id) => this.stop(id)))
   }
 }

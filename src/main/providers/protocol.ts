@@ -40,4 +40,7 @@ export const ollamaModelsSchema = z.object({
   models: z.array(z.object({ name: z.string().min(1).max(200) })).max(1000)
 })
 export const ollamaShowSchema = z.object({ capabilities: z.array(z.string()).optional() })
+export const lmStudioModelsSchema = z.object({
+  data: z.array(z.object({ id: z.string().min(1).max(200) })).max(10000)
+})
 export { allowanceSchema }

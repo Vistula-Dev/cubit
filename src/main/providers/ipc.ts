@@ -4,6 +4,7 @@ import { z } from 'zod'
 import {
   providerReplySchema,
   providerRequestSchema,
+  providerIds,
   type ProviderId
 } from '../../shared/providers.ts'
 import { ProviderManager } from './ProviderManager.ts'
@@ -22,7 +23,7 @@ export async function registerProviders(
     loadFailure =
       'Provider settings could not be loaded. Check providers.json in the application data directory.'
   }
-  await Promise.all((['codex', 'ollama'] as const).map((id) => manager.discover(id)))
+  await Promise.all(providerIds.map((id) => manager.discover(id)))
   const active = new Set<ProviderId>()
   ipcMain.handle('providers:request', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)

@@ -102,11 +102,12 @@ function ProviderDiagnostics({ status }: Pick<StatusProps, 'status'>): React.JSX
 }
 
 function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React.JSX.Element {
-  if (status.id === 'ollama')
+  if (status.id !== 'codex') {
+    const name = status.id === 'ollama' ? 'Ollama' : 'LM Studio'
     return (
       <NumberInput
-        label="Local Ollama port"
-        description="Uses 127.0.0.1. Start connects to an existing server or launches Ollama."
+        label={`Local ${name} port`}
+        description={`Uses 127.0.0.1. Start connects to an existing server or launches ${name}.`}
         min={1024}
         max={65535}
         allowDecimal={false}
@@ -114,6 +115,7 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
         onChange={(value) => setDraft({ ...draft, port: Number(value) })}
       />
     )
+  }
   return (
     <>
       <TextInput
@@ -258,10 +260,11 @@ function CredentialControls({ status, send }: StatusProps): React.JSX.Element {
 }
 
 function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
+  const name = { codex: 'Codex', ollama: 'Ollama', lmstudio: 'LM Studio' }[status.id]
   return (
     <Card withBorder padding="lg">
       <Stack>
-        <Title order={3}>{status.id === 'codex' ? 'Codex' : 'Ollama'}</Title>
+        <Title order={3}>{name}</Title>
         <ProviderDiagnostics status={status} />
         <Group>
           <Button
@@ -316,7 +319,7 @@ function ProviderSettingsContent(): React.JSX.Element {
     <Stack>
       <Text size="sm" c="dimmed">
         Configure each runtime independently. Refresh connects to inspect models and health.
-        Existing Ollama servers remain running when disconnected.
+        Existing Ollama and LM Studio servers remain running when disconnected.
       </Text>
       {error && <Text role="alert">{error}</Text>}
       {statuses.map((status) => (

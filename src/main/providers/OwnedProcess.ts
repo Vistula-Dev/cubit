@@ -20,6 +20,7 @@ export class OwnedProcess {
   private stopping: Promise<void> | undefined
   private closed: Promise<void>
   private ended = false
+  private exitCode: number | null | undefined
 
   constructor(
     executable: string,
@@ -38,8 +39,9 @@ export class OwnedProcess {
       stdio: 'pipe'
     })
     this.closed = new Promise((resolve) => {
-      this.child.once('close', () => {
+      this.child.once('close', (code) => {
         this.ended = true
+        this.exitCode = code
         this.fail('Provider process exited. Refresh to reconnect.')
         onExit()
         resolve()
@@ -82,6 +84,11 @@ export class OwnedProcess {
 
   get running(): boolean {
     return !this.ended && this.child.pid !== undefined
+  }
+
+  async wait(): Promise<void> {
+    await this.closed
+    if (this.exitCode !== 0) throw new Error('Provider command failed.')
   }
 
   private fail(message: string): void {

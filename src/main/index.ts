@@ -44,8 +44,7 @@ function createWindow(): void {
     if (url !== rendererUrl) event.preventDefault()
   })
   mainWindow.webContents.on('render-process-gone', () => {
-    void providers?.stop('codex')
-    void providers?.stop('ollama')
+    void providers?.stopAll()
   })
 
   // HMR for renderer base on electron-vite cli.
@@ -89,8 +88,7 @@ app.whenReady().then(async () => {
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
-  void providers?.stop('codex')
-  void providers?.stop('ollama')
+  void providers?.stopAll()
   if (process.platform !== 'darwin') {
     app.quit()
   }
