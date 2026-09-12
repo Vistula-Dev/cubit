@@ -9,6 +9,8 @@ import {
   type ProviderId,
   type ProviderStatus
 } from '../../shared/providers.ts'
+import type { RunEvent, RunStartRequest } from '../../shared/runs.ts'
+import { CodexRun } from './CodexRun.ts'
 import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
 import { ProviderStore } from './ProviderStore.ts'
@@ -58,6 +60,7 @@ export class ProviderManager {
   >
   private store: ProviderStore
   private shuttingDown = false
+  private run: CodexRun | undefined
 
   constructor(store: ProviderStore) {
     this.store = store
@@ -120,6 +123,35 @@ export class ProviderManager {
     await this.store.configure(id, config)
     if (reconnect) runtime.status.models = []
     await this.discover(id)
+  }
+
+  async startRun(selection: RunStartRequest, emit: (event: RunEvent) => void): Promise<void> {
+    if (this.shuttingDown) throw new Error('Application is shutting down.')
+    if (this.run) throw new Error('A Run is already active.')
+    if (!isAbsolute(selection.cwd) || !(await stat(selection.cwd)).isDirectory())
+      throw new Error('Choose an existing absolute project directory.')
+    await this.check(selection.provider, true)
+    const provider = this.statuses().find(({ id }) => id === selection.provider)
+    if (!provider?.available || !provider.models.some(({ id }) => id === selection.model))
+      throw new Error('The selected local model is unavailable.')
+    await this.discover('codex')
+    const process = await this.codexProcess(this.runtimes.codex)
+    const run = new CodexRun(process, selection, emit, () => {
+      if (this.run === run) this.run = undefined
+    })
+    this.run = run
+    try {
+      await run.start()
+    } catch (error) {
+      run.dispose()
+      if (this.run === run) this.run = undefined
+      throw error
+    }
+  }
+
+  async cancelRun(runId: string): Promise<void> {
+    if (!this.run || this.run.id !== runId) return
+    await this.run.cancel()
   }
 
   async discover(id: ProviderId): Promise<void> {
@@ -193,6 +225,7 @@ export class ProviderManager {
       () => {
         if (runtime.process !== child) return
         runtime.status.connection = 'stopped'
+        if (id === 'codex') this.run?.processStopped()
         if (!runtime.controller?.signal.aborted && !this.shuttingDown) {
           runtime.status.health = 'unavailable'
           this.failure(runtime, 'Provider process exited. Refresh to reconnect.')
@@ -205,31 +238,7 @@ export class ProviderManager {
   }
 
   private async codex(runtime: Runtime, signal: AbortSignal): Promise<void> {
-    const config = this.store.config('codex')
-    let child = runtime.process
-    if (!child?.running) {
-      const credential = this.store.credential()
-      const args = ['app-server', '--listen', 'stdio://']
-      // An imported API key is never written into Codex's own auth.json.
-      if (credential) args.push('-c', 'cli_auth_credentials_store="ephemeral"')
-      child = this.launch('codex', runtime, args, {
-        ...providerEnvironment(),
-        ...(config.home ? { CODEX_HOME: expandPath(config.home) } : {})
-      })
-      const initialized = await child.request(
-        'initialize',
-        { clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' } },
-        initializeSchema
-      )
-      runtime.status.version = initialized.userAgent.match(/\/([^\s]+)/)?.[1]?.slice(0, 200) ?? null
-      child.initialized()
-      if (credential)
-        await child.request(
-          'account/login/start',
-          { type: 'apiKey', apiKey: credential },
-          z.object({ type: z.literal('apiKey') })
-        )
-    }
+    const child = await this.codexProcess(runtime)
     signal.throwIfAborted()
     const account = await child.request('account/read', {}, accountSchema)
     runtime.status.authenticated = !!account.account || !account.requiresOpenaiAuth
@@ -275,6 +284,33 @@ export class ProviderManager {
       runtime.status.allowanceFailure =
         'Allowance information is unavailable for this account or provider version.'
     }
+  }
+
+  private async codexProcess(runtime: Runtime): Promise<OwnedProcess> {
+    if (runtime.process?.running) return runtime.process
+    const config = this.store.config('codex')
+    const credential = this.store.credential()
+    const args = ['app-server', '--listen', 'stdio://']
+    // An imported API key is never written into Codex's own auth.json.
+    if (credential) args.push('-c', 'cli_auth_credentials_store="ephemeral"')
+    const child = this.launch('codex', runtime, args, {
+      ...providerEnvironment(),
+      ...(config.home ? { CODEX_HOME: expandPath(config.home) } : {})
+    })
+    const initialized = await child.request(
+      'initialize',
+      { clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' } },
+      initializeSchema
+    )
+    runtime.status.version = initialized.userAgent.match(/\/([^\s]+)/)?.[1]?.slice(0, 200) ?? null
+    child.initialized()
+    if (credential)
+      await child.request(
+        'account/login/start',
+        { type: 'apiKey', apiKey: credential },
+        z.object({ type: z.literal('apiKey') })
+      )
+    return child
   }
 
   private async fetch<T>(
@@ -454,6 +490,12 @@ export class ProviderManager {
 
   async stop(id: ProviderId): Promise<void> {
     const runtime = this.runtimes[id]
+    if (id === 'codex' && this.run) {
+      const run = this.run
+      this.run = undefined
+      await run.cancel()
+      run.dispose()
+    }
     runtime.controller?.abort()
     const child = runtime.process
     runtime.process = undefined

@@ -1,8 +1,8 @@
 # Provider Settings
 
 Provider Settings configures and inspects local Codex, Ollama, and LM Studio
-installations. It also owns the runtime processes it starts. It does not yet send
-prompts or connect a provider to ai-agile Runs.
+installations. It also owns the runtime processes it starts and connects local
+models to ai-agile Runs through Codex.
 
 ## What is implemented
 
@@ -107,6 +107,12 @@ The provider servers and the Codex harness have different jobs: Ollama or LM Stu
 samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
 and turn lifecycle. No translation proxy is required for these two built-in providers.
 
+Open a work item and use **Run with a local model** to choose its provider, model, absolute
+project directory, sandbox, and approval policy. The main process checks the local provider,
+starts a Codex thread and turn, and streams validated agent-message text and terminal state back
+to that work item. Approval requests are declined until an approval UI is implemented. Cancel
+uses `turn/interrupt` and terminates the Codex process if the turn does not stop promptly.
+
 Model discovery cannot guarantee harness compatibility. A completion model must also accept
 Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
 completed a read-only smoke turn with Ollama `qwen3:8b` and LM Studio
@@ -124,8 +130,10 @@ provider connection.
 | `src/main/providers/ProviderStore.ts`              | Independent settings and encrypted credential persistence          |
 | `src/main/providers/ProviderManager.ts`            | Discovery, health, model, allowance, and provider coordination     |
 | `src/main/providers/OwnedProcess.ts`               | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
+| `src/main/providers/CodexRun.ts`                   | One validated Codex thread/turn lifecycle for an ai-agile Run      |
 | `src/main/providers/protocol.ts`                   | Codex, Ollama, and LM Studio message schemas                       |
 | `src/renderer/src/components/ProviderSettings.tsx` | Settings and diagnostics UI                                        |
+| `src/renderer/src/components/RunPanel.tsx`         | Local-provider Run selection, output, and cancellation             |
 | `tests/providers.test.ts`                          | Security-boundary and process-lifecycle tests                      |
 
 ## How to test it
@@ -169,11 +177,9 @@ host; the automated checks and production build still passed.
 
 ## Known gaps and review findings
 
-The settings feature does not yet implement Codex `thread/start` and `turn/start`,
-Ollama generation, streaming output, or Run evidence. The original objective's
-“use local runtimes” requirement remains incomplete until one of those paths is
-connected to ai-agile Runs. Secret removal from persisted Run evidence also cannot
-be tested before Run integration exists.
+Runs are currently ephemeral and support one active turn at a time. Persisted Run history and
+interactive approval decisions should be added only when the product has a durable Run model and
+approval UI; until then approvals fail closed and only validated agent text reaches the renderer.
 
 The review also found these smaller issues:
 

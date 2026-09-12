@@ -1,12 +1,27 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
+import { runEventSchema, runReplySchema, runRequestSchema, type RunAPI } from '../shared/runs'
 
 // Custom APIs for renderer
-const api: { providers: ProviderAPI } = {
+const api: { providers: ProviderAPI; runs: RunAPI } = {
   providers: {
     request: async (request) => {
       const input = providerRequestSchema.parse(request)
       return providerReplySchema.parse(await ipcRenderer.invoke('providers:request', input))
+    }
+  },
+  runs: {
+    request: async (request) => {
+      const input = runRequestSchema.parse(request)
+      return runReplySchema.parse(await ipcRenderer.invoke('runs:request', input))
+    },
+    onEvent: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const result = runEventSchema.safeParse(value)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('runs:event', receive)
+      return () => ipcRenderer.removeListener('runs:event', receive)
     }
   }
 }

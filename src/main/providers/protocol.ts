@@ -16,6 +16,47 @@ export const rpcMessageSchema = z.union([
   })
 ])
 export const initializeSchema = z.object({ userAgent: z.string().max(1000) })
+export const threadStartSchema = z.object({ thread: z.object({ id: z.string().min(1).max(200) }) })
+export const turnStartSchema = z.object({
+  turn: z.object({
+    id: z.string().min(1).max(200),
+    status: z.enum(['completed', 'interrupted', 'failed', 'inProgress'])
+  })
+})
+export const emptyResultSchema = z.object({}).strict()
+const runIdsSchema = z.object({
+  threadId: z.string().min(1).max(200),
+  turnId: z.string().min(1).max(200)
+})
+export const codexRunMessageSchema = z.discriminatedUnion('method', [
+  z.object({
+    method: z.literal('item/agentMessage/delta'),
+    params: runIdsSchema.extend({
+      itemId: z.string().min(1).max(200),
+      delta: z.string().min(1).max(100_000)
+    })
+  }),
+  z.object({
+    method: z.literal('turn/completed'),
+    params: z.object({
+      threadId: z.string().min(1).max(200),
+      turn: z.object({
+        id: z.string().min(1).max(200),
+        status: z.enum(['completed', 'interrupted', 'failed', 'inProgress']),
+        error: z.unknown().nullable().optional()
+      })
+    })
+  }),
+  z.object({
+    method: z.enum([
+      'item/commandExecution/requestApproval',
+      'item/fileChange/requestApproval',
+      'item/permissions/requestApproval'
+    ]),
+    id: z.union([z.number().int(), z.string()]),
+    params: runIdsSchema.extend({ itemId: z.string().min(1).max(200) })
+  })
+])
 export const accountSchema = z.object({
   account: z.object({ type: z.string() }).nullable(),
   requiresOpenaiAuth: z.boolean()
