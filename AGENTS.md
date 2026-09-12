@@ -16,6 +16,8 @@ This list may be updated as the project develops, but the foundations will stay 
 
 ## General coding standards
 
+- After editing files, you **MUST** run Prettier explicitly on every file you changed. Do not rely on editor format-on-save.
+
 - You **MUST** use best practices for TypeScript and every framework and package used.
 - Every logical entity that needs data **MUST** be defined as a class, interface, or type, as appropriate.
   - Each major class **MUST** be in its own file.
