@@ -1,8 +1,9 @@
-export type WorkItemLifecycle =
-  'draft' | 'planning' | 'implementing' | 'awaiting_publication_approval' | 'completed' | 'failed'
+import type { WorkItemLifecycle } from '../../../shared/workItemLifecycle'
+
+export type { WorkItemLifecycle }
 
 export class WorkItem {
-  public readonly id = crypto.randomUUID()
+  public readonly id: string
   public readonly projectId: string
   public name: string
   public description: string
@@ -16,8 +17,10 @@ export class WorkItem {
     description: string,
     assistanceMode: boolean,
     lifecycleState: WorkItemLifecycle,
-    ordering: number
+    ordering: number,
+    id: string = crypto.randomUUID()
   ) {
+    this.id = id
     this.projectId = projectId
     this.name = name
     this.description = description

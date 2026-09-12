@@ -1,8 +1,16 @@
-import { contextBridge } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
+import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
 
 // Custom APIs for renderer
-const api = {}
+const api = {
+  persistence: {
+    load: (): Promise<PersistenceResult<PersistedAppState>> =>
+      ipcRenderer.invoke('persistence:load'),
+    save: (state: PersistedAppState): Promise<PersistenceResult<void>> =>
+      ipcRenderer.invoke('persistence:save', state)
+  }
+}
 
 // Use `contextBridge` APIs to expose Electron APIs to
 // renderer only if context isolation is enabled, otherwise
