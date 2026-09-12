@@ -35,6 +35,11 @@ interface Runtime {
   operation?: Promise<void>
 }
 
+interface StartingRun {
+  id: string
+  done: Promise<void>
+}
+
 function runtime(id: ProviderId): Runtime {
   return {
     status: {
@@ -61,6 +66,7 @@ export class ProviderManager {
   private store: ProviderStore
   private shuttingDown = false
   private run: CodexRun | undefined
+  private startingRun: StartingRun | undefined
 
   constructor(store: ProviderStore) {
     this.store = store
@@ -127,29 +133,41 @@ export class ProviderManager {
 
   async startRun(selection: RunStartRequest, emit: (event: RunEvent) => void): Promise<void> {
     if (this.shuttingDown) throw new Error('Application is shutting down.')
-    if (this.run) throw new Error('A Run is already active.')
-    if (!isAbsolute(selection.cwd) || !(await stat(selection.cwd)).isDirectory())
-      throw new Error('Choose an existing absolute project directory.')
-    await this.check(selection.provider, true)
-    const provider = this.statuses().find(({ id }) => id === selection.provider)
-    if (!provider?.available || !provider.models.some(({ id }) => id === selection.model))
-      throw new Error('The selected local model is unavailable.')
-    await this.discover('codex')
-    const process = await this.codexProcess(this.runtimes.codex)
-    const run = new CodexRun(process, selection, emit, () => {
-      if (this.run === run) this.run = undefined
+    if (this.run || this.startingRun) throw new Error('A Run is already active.')
+    let started!: () => void
+    const done = new Promise<void>((resolve) => {
+      started = resolve
     })
-    this.run = run
+    this.startingRun = { id: selection.runId, done }
     try {
-      await run.start()
-    } catch (error) {
-      run.dispose()
-      if (this.run === run) this.run = undefined
-      throw error
+      if (!isAbsolute(selection.cwd) || !(await stat(selection.cwd)).isDirectory())
+        throw new Error('Choose an existing absolute project directory.')
+      await this.check(selection.provider, true)
+      const provider = this.statuses().find(({ id }) => id === selection.provider)
+      if (!provider?.available || !provider.models.some(({ id }) => id === selection.model))
+        throw new Error('The selected local model is unavailable.')
+      await this.discover('codex')
+      const process = await this.codexProcess(this.runtimes.codex)
+      const run = new CodexRun(process, selection, emit, () => {
+        if (this.run === run) this.run = undefined
+      })
+      this.run = run
+      try {
+        await run.start()
+      } catch (error) {
+        run.dispose()
+        if (this.run === run) this.run = undefined
+        throw error
+      }
+    } finally {
+      this.startingRun = undefined
+      started()
     }
   }
 
   async cancelRun(runId: string): Promise<void> {
+    const starting = this.startingRun
+    if (starting?.id === runId) await starting.done
     if (!this.run || this.run.id !== runId) return
     await this.run.cancel()
   }

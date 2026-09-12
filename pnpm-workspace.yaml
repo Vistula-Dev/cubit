@@ -1,8 +1,11 @@
 shamefullyHoist: true
 
+overrides:
+  react-remove-scroll: 2.6.3
+
 allowBuilds:
-  '@parcel/watcher': set this to true or false
+  '@parcel/watcher': true
   electron: true
   electron-winstaller: false
   esbuild: true
-  unrs-resolver: set this to true or false
+  unrs-resolver: true

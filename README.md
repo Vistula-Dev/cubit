@@ -8,9 +8,9 @@ Open **Provider Settings** to configure Codex, Ollama, and LM Studio independent
 executable blank for PATH/common-install discovery, or choose a native executable.
 Windows Codex npm launchers are resolved to their native binary without a shell.
 Save configuration changes, then **Refresh status and models** or **Start / connect**.
-Model and reasoning selections are saved as provider defaults. Provider-backed Runs
-are not connected yet; see [Provider Settings](docs/provider-settings.md) for the
-implemented boundary, test procedure, and remaining work.
+Model and reasoning selections are saved as provider defaults. Work items can run
+through Codex with a selected Ollama or LM Studio model; see
+[Provider Settings](docs/provider-settings.md) for the boundary and manual procedure.
 
 Codex uses your normal CLI login and optional Codex home. Sign in with `codex login`
 for that home, or import a text file containing only an API key. Imported keys are
@@ -89,8 +89,45 @@ run `pnpm format`. TypeScript reports type errors that must be corrected in the
 listed files. Tests report the failing test and assertion. Run `pnpm check`
 again before pushing; success means all checks passed.
 
-GitHub Actions runs the same `pnpm check` for every pull request and when code
-is pushed to `main`.
+GitHub Actions runs the same `pnpm check`, a production build, and the CI-safe
+Electron test for every pull request and when code is pushed to `dev`.
+
+### Testing
+
+```bash
+# Existing Node test suites plus the Jest Run lifecycle suite
+$ pnpm test
+
+# Run either unit-test lane independently
+$ pnpm test:node
+$ pnpm test:jest
+
+# Build and run model-independent Electron E2E tests
+$ pnpm test:e2e
+
+# Build and manually run tests against installed local models
+$ pnpm test:e2e:local
+```
+
+Jest tests the public Run contract and lifecycle: strict IPC payloads, exact Codex
+parameters, ordered output, terminal states, fail-closed approvals, cancellation,
+forced cleanup, malformed provider data, and secret-safe errors.
+
+The CI-safe Playwright test launches the built Electron app, verifies the renderer
+sandbox, creates a project and work item, opens the Run UI, and confirms that app
+shutdown leaves no child processes. Tests tagged `@local-model` are excluded from
+CI and only run through `pnpm test:e2e:local`. They use Ollama `qwen3:8b` and LM
+Studio `qwen/qwen3-vl-8b` by default, skip unavailable runtimes/models, and can be
+overridden with `OLLAMA_TEST_MODEL` or `LMSTUDIO_TEST_MODEL`. Playwright output is
+kept under ignored `output/playwright/` and is not uploaded by CI.
+
+Husky blocks a local push when `pnpm check` fails. The GitHub Actions `required` job
+reports failures on pull requests, but this private repository cannot enforce that
+status as a merge requirement on GitHub Free for organizations; protected branches
+for private repositories require a paid plan. GitHub Free still includes 2,000
+private-repository Actions minutes per month. See GitHub's
+[protected-branch availability](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches)
+and [Actions allowances](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
 
 ### Build
 
