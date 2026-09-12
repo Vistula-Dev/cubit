@@ -243,8 +243,20 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
     if (invalid) return void response.end(JSON.stringify({ models: 'secret-api-key' }))
     const replies = {
       '/api/version': { version: 'future-version' },
-      '/api/tags': { models: [{ name: 'dynamic-model' }] },
-      '/api/show': { capabilities: ['completion', 'thinking'] }
+      '/api/tags': { models: [{ name: 'dynamic-model' }, { name: 'embedding-model' }] }
+    }
+    if (request.url === '/api/show') {
+      const chunks: Buffer[] = []
+      request.on('data', (chunk) => chunks.push(chunk))
+      request.on('end', () => {
+        const model = JSON.parse(Buffer.concat(chunks).toString()).model
+        response.end(
+          JSON.stringify({
+            capabilities: model === 'embedding-model' ? ['embedding'] : ['completion', 'thinking']
+          })
+        )
+      })
+      return
     }
     response.end(JSON.stringify(replies[request.url as keyof typeof replies]))
   })
@@ -297,7 +309,14 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
   const directory = await mkdtemp(join(tmpdir(), 'ai-agile-lmstudio-'))
   const server = createServer((_, response) => {
     response.setHeader('Content-Type', 'application/json')
-    response.end(JSON.stringify({ data: [{ id: 'local/future-model' }], object: 'list' }))
+    response.end(
+      JSON.stringify({
+        models: [
+          { key: 'local/future-model', display_name: 'Future model', type: 'llm' },
+          { key: 'local/embedding-model', display_name: 'Embedding model', type: 'embedding' }
+        ]
+      })
+    )
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -318,7 +337,7 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
     assert.deepEqual(status.models, [
       {
         id: 'local/future-model',
-        name: 'local/future-model',
+        name: 'Future model',
         efforts: null,
         defaultEffort: null,
         thinking: null
@@ -326,7 +345,7 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
     ])
     providerReplySchema.parse({ statuses: manager.statuses(), error: null })
     await manager.stop('lmstudio')
-    assert.equal((await fetch(`http://127.0.0.1:${address.port}/v1/models`)).ok, true)
+    assert.equal((await fetch(`http://127.0.0.1:${address.port}/api/v1/models`)).ok, true)
   } finally {
     await manager.shutdown()
     server.closeAllConnections()

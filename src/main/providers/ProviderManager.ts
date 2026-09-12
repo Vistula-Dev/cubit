@@ -359,6 +359,7 @@ export class ProviderManager {
       const details = await this.fetch(port, 'show', ollamaShowSchema, signal, {
         model: model.name
       })
+      if (details.capabilities && !details.capabilities.includes('completion')) continue
       // Ollama exposes thinking capability, but no catalog of supported effort levels.
       models.push({
         id: model.name,
@@ -409,7 +410,7 @@ export class ProviderManager {
     const { port } = this.store.config('lmstudio')
     let result: z.infer<typeof lmStudioModelsSchema>
     try {
-      result = await this.fetch(port, '/v1/models', lmStudioModelsSchema, signal)
+      result = await this.fetch(port, '/api/v1/models', lmStudioModelsSchema, signal)
       runtime.status.connection = 'external'
     } catch {
       signal.throwIfAborted()
@@ -426,7 +427,7 @@ export class ProviderManager {
       for (;;) {
         signal.throwIfAborted()
         try {
-          result = await this.fetch(port, '/v1/models', lmStudioModelsSchema, signal)
+          result = await this.fetch(port, '/api/v1/models', lmStudioModelsSchema, signal)
           break
         } catch {
           if (Date.now() >= deadline)
@@ -438,13 +439,15 @@ export class ProviderManager {
     }
     runtime.status.version = null
     runtime.status.authenticated = null
-    runtime.status.models = result.data.map((model) => ({
-      id: model.id,
-      name: model.id,
-      efforts: null,
-      defaultEffort: null,
-      thinking: null
-    }))
+    runtime.status.models = result.models
+      .filter((model) => model.type === 'llm')
+      .map((model) => ({
+        id: model.key,
+        name: model.display_name,
+        efforts: null,
+        defaultEffort: null,
+        thinking: null
+      }))
     runtime.status.allowance = null
     runtime.status.allowanceFailure = 'Local LM Studio does not expose an account allowance.'
   }

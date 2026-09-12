@@ -78,13 +78,41 @@ capability. No cloud Ollama endpoint or renderer-selected URL is accepted.
 
 ## LM Studio flow
 
-The main process checks `http://127.0.0.1:<port>/v1/models`, using port `1234` by
+The main process checks `http://127.0.0.1:<port>/api/v1/models`, using port `1234` by
 default. If that fails and Start was requested, it runs
 `lms server start --port <port> --bind 127.0.0.1`, then retries the validated model
 request. Stop runs `lms server stop` only when ai-agile started the server. The
 adapter does not send a renderer-selected URL and does not expose reasoning-effort
 or allowance values that this endpoint does not report. LM Studio servers configured
-to require an API token are not supported by this adapter yet.
+to require an API token are not supported by this adapter yet. Embedding-only models
+are excluded from both local provider model pickers because Codex needs a completion model.
+
+## Using local models through the Codex harness
+
+Codex has built-in `ollama` and `lmstudio` model providers. A direct CLI smoke test is:
+
+```powershell
+codex --oss --local-provider ollama -m qwen3:8b -s read-only -a never exec "Reply with OK"
+codex --oss --local-provider lmstudio -m qwen/qwen3-vl-8b -s read-only -a never exec "Reply with OK"
+```
+
+For the Electron integration, keep one Codex app-server subprocess in the main process.
+After `initialize`, start each Run with `thread/start`, passing the selected local provider
+as `modelProvider`, the selected model as `model`, the project directory as `cwd`, and the
+Run's approval and sandbox policy. Send prompts with `turn/start`; validate and forward only
+the specific notifications the Run UI needs. `turn/interrupt` cancels a turn, and app shutdown
+must terminate the app-server process tree through `OwnedProcess`.
+
+The provider servers and the Codex harness have different jobs: Ollama or LM Studio loads and
+samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
+and turn lifecycle. No translation proxy is required for these two built-in providers.
+
+Model discovery cannot guarantee harness compatibility. A completion model must also accept
+Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
+completed a read-only smoke turn with Ollama `qwen3:8b` and LM Studio
+`qwen/qwen3-vl-8b`; LM Studio `mistralai/ministral-3-3b` rejected the message sequence in its
+Jinja chat template. Treat that as a model/template compatibility failure rather than a failed
+provider connection.
 
 ## Where the code lives
 
