@@ -1,14 +1,42 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
+import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
+import { runEventSchema, runReplySchema, runRequestSchema, type RunAPI } from '../shared/runs'
 import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
 
-// Custom APIs for renderer
-const api = {
+interface AppApi {
   persistence: {
-    load: (): Promise<PersistenceResult<PersistedAppState>> =>
-      ipcRenderer.invoke('persistence:load'),
-    save: (state: PersistedAppState): Promise<PersistenceResult<void>> =>
-      ipcRenderer.invoke('persistence:save', state)
+    load: () => Promise<PersistenceResult<PersistedAppState>>
+    save: (state: PersistedAppState) => Promise<PersistenceResult<void>>
+  }
+  providers: ProviderAPI
+  runs: RunAPI
+}
+
+// Custom APIs for renderer
+const api: AppApi = {
+  persistence: {
+    load: () => ipcRenderer.invoke('persistence:load'),
+    save: (state) => ipcRenderer.invoke('persistence:save', state)
+  },
+  providers: {
+    request: async (request) => {
+      const input = providerRequestSchema.parse(request)
+      return providerReplySchema.parse(await ipcRenderer.invoke('providers:request', input))
+    }
+  },
+  runs: {
+    request: async (request) => {
+      const input = runRequestSchema.parse(request)
+      return runReplySchema.parse(await ipcRenderer.invoke('runs:request', input))
+    },
+    onEvent: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const result = runEventSchema.safeParse(value)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('runs:event', receive)
+      return () => ipcRenderer.removeListener('runs:event', receive)
+    }
   }
 }
 
@@ -17,14 +45,14 @@ const api = {
 // just add to the DOM global.
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
+    contextBridge.exposeInMainWorld('electron', { process: { versions: process.versions } })
     contextBridge.exposeInMainWorld('api', api)
   } catch (error) {
     console.error(error)
   }
 } else {
   // @ts-ignore (define in dts)
-  window.electron = electronAPI
+  window.electron = { process: { versions: process.versions } }
   // @ts-ignore (define in dts)
   window.api = api
 }

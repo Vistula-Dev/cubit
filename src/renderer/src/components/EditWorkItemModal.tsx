@@ -1,6 +1,7 @@
 import { Button, Modal, Stack, Text } from '@mantine/core'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
+import { RunPanel } from '@renderer/components/RunPanel'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { useState, type SubmitEvent } from 'react'
 
@@ -67,6 +68,7 @@ export function EditWorkItemModal({
           <Text c="dimmed" size="sm">
             Lifecycle state: {workItem.lifecycleState}
           </Text>
+          <RunPanel prompt={description.trim() || name.trim()} />
           <Button type="submit">Update Work Item</Button>
           <DeleteConfirmationControl
             confirmationText="Delete this work item permanently? This will also discard all associated automation runs."

@@ -1,4 +1,5 @@
-import { ElectronAPI } from '@electron-toolkit/preload'
+import type { ProviderAPI } from '../shared/providers'
+import type { RunAPI } from '../shared/runs'
 import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
 
 interface AppApi {
@@ -6,11 +7,13 @@ interface AppApi {
     load: () => Promise<PersistenceResult<PersistedAppState>>
     save: (state: PersistedAppState) => Promise<PersistenceResult<void>>
   }
+  providers: ProviderAPI
+  runs: RunAPI
 }
 
 declare global {
   interface Window {
-    electron: ElectronAPI
+    electron: { process: { versions: NodeJS.ProcessVersions } }
     api: AppApi
   }
 }

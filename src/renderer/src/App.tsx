@@ -8,6 +8,7 @@ import {
 import { WorkItem } from './models/WorkItem'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
+import ProviderSettings from './components/ProviderSettings'
 import type { PersistedAppState } from '../../main/persistence/PersistenceService'
 import { useEffect, useState } from 'react'
 
@@ -229,7 +230,7 @@ function useAppState(): AppState {
   }
 }
 
-function App(): React.JSX.Element {
+function Workspace(): React.JSX.Element {
   const state = useAppState()
   const project = state.selectedProject
 
@@ -265,4 +266,11 @@ function App(): React.JSX.Element {
   )
 }
 
-export default App
+export default function App(): React.JSX.Element {
+  return (
+    <>
+      <ProviderSettings />
+      <Workspace />
+    </>
+  )
+}
