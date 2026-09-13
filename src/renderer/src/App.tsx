@@ -13,7 +13,12 @@ import type { PersistedAppState } from '../../main/persistence/PersistenceServic
 import { useEffect, useState } from 'react'
 
 interface AppState {
-  createProject: (name: string, description: string, color: string) => void
+  createProject: (
+    name: string,
+    description: string,
+    color: string,
+    repositoryLocation: string
+  ) => void
   createWorkItem: (
     project: Project,
     name: string,
@@ -22,7 +27,13 @@ interface AppState {
   ) => void
   deleteProject: (project: Project) => void
   deleteWorkItem: (workItem: WorkItem) => void
-  editProject: (project: Project, name: string, description: string, color: string) => void
+  editProject: (
+    project: Project,
+    name: string,
+    description: string,
+    color: string,
+    repositoryLocation: string
+  ) => void
   editWorkItem: (
     workItem: WorkItem,
     name: string,
@@ -114,8 +125,13 @@ function useAppState(): AppState {
       .catch(() => setPersistenceError('Could not save application state.'))
   }
 
-  const createProject = (name: string, description: string, color: string): void => {
-    const project = new Project(name, description, color)
+  const createProject = (
+    name: string,
+    description: string,
+    color: string,
+    repositoryLocation: string
+  ): void => {
+    const project = new Project(name, description, color, repositoryLocation)
     const nextProjects = [...projects, project]
     setProjects(nextProjects)
     persist(nextProjects, workItems)
@@ -125,9 +141,10 @@ function useAppState(): AppState {
     project: Project,
     name: string,
     description: string,
-    color: string
+    color: string,
+    repositoryLocation: string
   ): void => {
-    project.edit(name, description, color)
+    project.edit(name, description, color, repositoryLocation)
     const nextProjects = [...projects]
     setProjects(nextProjects)
     persist(nextProjects, workItems)
@@ -245,8 +262,8 @@ function Workspace(): React.JSX.Element {
         }
         onDeleteProject={() => state.deleteProject(project)}
         onDeleteWorkItem={state.deleteWorkItem}
-        onEditProject={(name, description, color) =>
-          state.editProject(project, name, description, color)
+        onEditProject={(name, description, color, repositoryLocation) =>
+          state.editProject(project, name, description, color, repositoryLocation)
         }
         onEditWorkItem={state.editWorkItem}
         onMoveWorkItem={state.moveWorkItem}

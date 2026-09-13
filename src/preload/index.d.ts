@@ -7,6 +7,10 @@ interface AppApi {
     load: () => Promise<PersistenceResult<PersistedAppState>>
     save: (state: PersistedAppState) => Promise<PersistenceResult<void>>
   }
+  repository: {
+    select: () => Promise<string | null>
+    validate: (location: string) => Promise<string | null>
+  }
   providers: ProviderAPI
   runs: RunAPI
 }

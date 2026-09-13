@@ -8,6 +8,10 @@ interface AppApi {
     load: () => Promise<PersistenceResult<PersistedAppState>>
     save: (state: PersistedAppState) => Promise<PersistenceResult<void>>
   }
+  repository: {
+    select: () => Promise<string | null>
+    validate: (location: string) => Promise<string | null>
+  }
   providers: ProviderAPI
   runs: RunAPI
 }
@@ -17,6 +21,10 @@ const api: AppApi = {
   persistence: {
     load: () => ipcRenderer.invoke('persistence:load'),
     save: (state) => ipcRenderer.invoke('persistence:save', state)
+  },
+  repository: {
+    select: () => ipcRenderer.invoke('repository:select'),
+    validate: (location) => ipcRenderer.invoke('repository:validate', location)
   },
   providers: {
     request: async (request) => {

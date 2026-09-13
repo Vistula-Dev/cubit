@@ -19,9 +19,10 @@ export class Project {
     this.repositoryLocation = repositoryLocation
   }
 
-  edit(name: string, description: string, color: string): void {
+  edit(name: string, description: string, color: string, repositoryLocation: string): void {
     this.name = name
     this.description = description
     this.color = color
+    this.repositoryLocation = repositoryLocation
   }
 }

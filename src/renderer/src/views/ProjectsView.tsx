@@ -8,14 +8,24 @@ import { getProjectColorSwatches } from '@renderer/utils/getProjectColorSwatches
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 
 interface ProjectsViewProps {
-  onCreateProject: (name: string, description: string, color: string) => void
+  onCreateProject: (
+    name: string,
+    description: string,
+    color: string,
+    repositoryLocation: string
+  ) => void
   onOpenProject: (project: Project) => void
   projects: Project[]
 }
 
 interface NewProjectModalProps {
   onClose: () => void
-  onCreateProject: (name: string, description: string, color: string) => void
+  onCreateProject: (
+    name: string,
+    description: string,
+    color: string,
+    repositoryLocation: string
+  ) => void
   opened: boolean
 }
 
@@ -56,17 +66,26 @@ function NewProjectModal({
   const [description, setDescription] = useState('')
   const projectColorSwatches = getProjectColorSwatches()
   const [color, setColor] = useState(projectColorSwatches[0])
+  const [repositoryLocation, setRepositoryLocation] = useState('')
+  const [repositoryLocationError, setRepositoryLocationError] = useState<string>()
 
   const close = (): void => {
     setName('')
     setDescription('')
     setColor(projectColorSwatches[0])
+    setRepositoryLocation('')
+    setRepositoryLocationError(undefined)
     onClose()
   }
 
-  const createProject = (event: SubmitEvent<HTMLFormElement>): void => {
+  const createProject = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
-    onCreateProject(name, description, color)
+    const error = await window.api.repository.validate(repositoryLocation.trim())
+    if (error) {
+      setRepositoryLocationError(error)
+      return
+    }
+    onCreateProject(name, description, color, repositoryLocation.trim())
     close()
   }
 
@@ -87,6 +106,12 @@ function NewProjectModal({
             onColorChange={setColor}
             onDescriptionChange={setDescription}
             onNameChange={setName}
+            onRepositoryLocationChange={(location) => {
+              setRepositoryLocation(location)
+              setRepositoryLocationError(undefined)
+            }}
+            repositoryLocation={repositoryLocation}
+            repositoryLocationError={repositoryLocationError}
           />
           <Button type="submit">Create</Button>
         </Stack>

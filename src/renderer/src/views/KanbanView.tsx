@@ -15,7 +15,12 @@ interface KanbanViewProps {
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => void
   onDeleteProject: () => void
   onDeleteWorkItem: (workItem: WorkItem) => void
-  onEditProject: (name: string, description: string, color: string) => void
+  onEditProject: (
+    name: string,
+    description: string,
+    color: string,
+    repositoryLocation: string
+  ) => void
   onEditWorkItem: (
     workItem: WorkItem,
     name: string,
@@ -31,7 +36,12 @@ interface KanbanViewProps {
 interface EditProjectModalProps {
   onClose: () => void
   onDeleteProject: () => void
-  onEditProject: (name: string, description: string, color: string) => void
+  onEditProject: (
+    name: string,
+    description: string,
+    color: string,
+    repositoryLocation: string
+  ) => void
   opened: boolean
   project: Project
 }
@@ -53,23 +63,27 @@ function EditProjectModal({
   const [nameError, setNameError] = useState<string>()
   const [description, setDescription] = useState(project.description)
   const [color, setColor] = useState(project.color)
+  const [repositoryLocation, setRepositoryLocation] = useState(project.repositoryLocation ?? '')
+  const [repositoryLocationError, setRepositoryLocationError] = useState<string>()
 
   const close = (): void => {
-    const nextName = name.trim() ? name : project.name
-    setName(nextName)
     setNameError(undefined)
-    onEditProject(nextName, description, color)
     onClose()
   }
 
-  const updateProject = (event: SubmitEvent<HTMLFormElement>): void => {
+  const updateProject = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     if (!name.trim()) {
       setNameError('Project name is required')
       return
     }
 
-    onEditProject(name, description, color)
+    const error = await window.api.repository.validate(repositoryLocation.trim())
+    if (error) {
+      setRepositoryLocationError(error)
+      return
+    }
+    onEditProject(name, description, color, repositoryLocation.trim())
     onClose()
   }
 
@@ -95,6 +109,12 @@ function EditProjectModal({
               setName(nextName)
               setNameError(undefined)
             }}
+            onRepositoryLocationChange={(location) => {
+              setRepositoryLocation(location)
+              setRepositoryLocationError(undefined)
+            }}
+            repositoryLocation={repositoryLocation}
+            repositoryLocationError={repositoryLocationError}
           />
           <Button type="submit">Update Project</Button>
           <DeleteConfirmationControl

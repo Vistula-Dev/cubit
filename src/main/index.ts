@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, shell, BrowserWindow, dialog, ipcMain } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -6,6 +6,7 @@ import icon from '../../resources/icon.png?asset'
 import { registerProviders } from './providers/ipc'
 import type { ProviderManager } from './providers/ProviderManager'
 import { PersistenceService } from './persistence/PersistenceService'
+import { validateRepository } from './repository/validateRepository'
 
 const rendererUrl = new URL(
   is.dev && process.env['ELECTRON_RENDERER_URL']
@@ -78,6 +79,30 @@ app.whenReady().then(async () => {
   const persistence = new PersistenceService(app.getPath('userData'))
   ipcMain.handle('persistence:load', () => persistence.load())
   ipcMain.handle('persistence:save', (_, state) => persistence.save(state))
+  ipcMain.handle('repository:select', async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !window ||
+      event.senderFrame !== event.sender.mainFrame ||
+      event.senderFrame.url !== rendererUrl
+    )
+      throw new Error('Untrusted repository request.')
+    const selection = await dialog.showOpenDialog(window, {
+      title: 'Choose Git repository',
+      properties: ['openDirectory']
+    })
+    return selection.canceled ? null : (selection.filePaths[0] ?? null)
+  })
+  ipcMain.handle('repository:validate', async (event, location) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !window ||
+      event.senderFrame !== event.sender.mainFrame ||
+      event.senderFrame.url !== rendererUrl
+    )
+      throw new Error('Untrusted repository request.')
+    return validateRepository(location)
+  })
 
   createWindow()
 
