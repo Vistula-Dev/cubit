@@ -1,10 +1,11 @@
-import { app, shell, BrowserWindow } from 'electron'
+import { app, shell, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { registerProviders } from './providers/ipc'
 import type { ProviderManager } from './providers/ProviderManager'
+import { PersistenceService } from './persistence/PersistenceService'
 
 const rendererUrl = new URL(
   is.dev && process.env['ELECTRON_RENDERER_URL']
@@ -74,6 +75,9 @@ app.whenReady().then(async () => {
     app.getPath('userData'),
     (_window, url) => url === rendererUrl
   )
+  const persistence = new PersistenceService(app.getPath('userData'))
+  ipcMain.handle('persistence:load', () => persistence.load())
+  ipcMain.handle('persistence:save', (_, state) => persistence.save(state))
 
   createWindow()
 

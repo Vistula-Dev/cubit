@@ -1,9 +1,23 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
 import { runEventSchema, runReplySchema, runRequestSchema, type RunAPI } from '../shared/runs'
+import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
+
+interface AppApi {
+  persistence: {
+    load: () => Promise<PersistenceResult<PersistedAppState>>
+    save: (state: PersistedAppState) => Promise<PersistenceResult<void>>
+  }
+  providers: ProviderAPI
+  runs: RunAPI
+}
 
 // Custom APIs for renderer
-const api: { providers: ProviderAPI; runs: RunAPI } = {
+const api: AppApi = {
+  persistence: {
+    load: () => ipcRenderer.invoke('persistence:load'),
+    save: (state) => ipcRenderer.invoke('persistence:save', state)
+  },
   providers: {
     request: async (request) => {
       const input = providerRequestSchema.parse(request)

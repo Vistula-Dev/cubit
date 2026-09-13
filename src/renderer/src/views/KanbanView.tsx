@@ -1,6 +1,7 @@
 import { ActionIcon, Box, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
 import { ArrowLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
+import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { EditWorkItemModal } from '@renderer/components/EditWorkItemModal'
 import KanbanBoard from '@renderer/components/KanbanBoard'
 import { type KanbanColumnId, type KanbanItemOrder } from '@renderer/models/kanban'
@@ -13,6 +14,7 @@ import { useState, type SubmitEvent } from 'react'
 interface KanbanViewProps {
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => void
   onDeleteProject: () => void
+  onDeleteWorkItem: (workItem: WorkItem) => void
   onEditProject: (name: string, description: string, color: string) => void
   onEditWorkItem: (
     workItem: WorkItem,
@@ -38,47 +40,6 @@ interface ProjectHeaderProps {
   onEdit: () => void
   onReturn: () => void
   project: Project
-}
-
-function DeleteProjectControl({ onDelete }: { onDelete: () => void }): React.JSX.Element {
-  const [confirming, setConfirming] = useState(false)
-
-  if (!confirming) {
-    return (
-      <Button
-        className="bg-danger text-foreground hover:!bg-danger"
-        onClick={() => setConfirming(true)}
-        type="button"
-      >
-        Delete Project
-      </Button>
-    )
-  }
-
-  return (
-    <Stack gap="xs">
-      <Text>
-        Delete this project permanently? This will also discard all associated work items and runs.
-      </Text>
-      <Group>
-        <Button
-          className="bg-danger text-foreground hover:!bg-danger"
-          onClick={onDelete}
-          type="button"
-        >
-          Confirm Delete
-        </Button>
-        <Button
-          onClick={() => setConfirming(false)}
-          style={{ color: 'var(--color-foreground-secondary)' }}
-          type="button"
-          variant="outline"
-        >
-          Cancel
-        </Button>
-      </Group>
-    </Stack>
-  )
 }
 
 function EditProjectModal({
@@ -136,7 +97,11 @@ function EditProjectModal({
             }}
           />
           <Button type="submit">Update Project</Button>
-          <DeleteProjectControl onDelete={onDeleteProject} />
+          <DeleteConfirmationControl
+            confirmationText="Delete this project permanently? This will also discard all associated work items and runs."
+            label="Delete Project"
+            onDelete={onDeleteProject}
+          />
         </Stack>
       </form>
     </Modal>
@@ -201,6 +166,7 @@ function ProjectHeader({ onEdit, onReturn, project }: ProjectHeaderProps): React
 function KanbanView({
   onCreateWorkItem,
   onDeleteProject,
+  onDeleteWorkItem,
   onEditProject,
   onEditWorkItem,
   onMoveWorkItem,
@@ -243,6 +209,10 @@ function KanbanView({
         <EditWorkItemModal
           key={editingWorkItem.id}
           onClose={() => setEditingWorkItem(null)}
+          onDelete={() => {
+            onDeleteWorkItem(editingWorkItem)
+            setEditingWorkItem(null)
+          }}
           onEdit={(name, description, assistanceMode) =>
             onEditWorkItem(editingWorkItem, name, description, assistanceMode)
           }
