@@ -8,7 +8,8 @@ import {
 import { WorkItem } from './models/WorkItem'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
-import { useState } from 'react'
+import type { PersistedAppState } from '../../main/persistence/PersistenceService'
+import { useEffect, useState } from 'react'
 
 interface AppState {
   createProject: (name: string, description: string, color: string) => void
@@ -19,6 +20,7 @@ interface AppState {
     assistanceMode: boolean
   ) => void
   deleteProject: (project: Project) => void
+  deleteWorkItem: (workItem: WorkItem) => void
   editProject: (project: Project, name: string, description: string, color: string) => void
   editWorkItem: (
     workItem: WorkItem,
@@ -28,8 +30,10 @@ interface AppState {
   ) => void
   moveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
   projects: Project[]
+  persistenceError: string | null
   selectedProject: Project | null
   setSelectedProject: React.Dispatch<React.SetStateAction<Project | null>>
+  isLoaded: boolean
   workItems: WorkItem[]
 }
 
@@ -37,10 +41,83 @@ function useAppState(): AppState {
   const [projects, setProjects] = useState<Project[]>([])
   const [selectedProject, setSelectedProject] = useState<Project | null>(null)
   const [workItems, setWorkItems] = useState<WorkItem[]>([])
+  const [isLoaded, setIsLoaded] = useState(false)
+  const [persistenceError, setPersistenceError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let isCurrent = true
+    void window.api.persistence
+      .load()
+      .then((result) => {
+        if (!isCurrent) return
+        if (!result.ok) {
+          setPersistenceError(result.error.message)
+          return
+        }
+        setProjects(
+          result.value.projects.map(
+            ({ id, name, description, color, repositoryLocation }) =>
+              new Project(name, description, color, repositoryLocation, id)
+          )
+        )
+        setWorkItems(
+          result.value.workItems.map(
+            ({ id, projectId, name, description, assistanceMode, lifecycleState, ordering }) =>
+              new WorkItem(
+                projectId,
+                name,
+                description,
+                assistanceMode,
+                lifecycleState,
+                ordering,
+                id
+              )
+          )
+        )
+        setIsLoaded(true)
+      })
+      .catch(() => {
+        if (isCurrent) setPersistenceError('Could not load persisted data.')
+      })
+    return () => {
+      isCurrent = false
+    }
+  }, [])
+
+  const persist = (nextProjects: Project[], nextWorkItems: WorkItem[]): void => {
+    const state: PersistedAppState = {
+      projects: nextProjects.map(({ id, name, description, color, repositoryLocation }) => ({
+        id,
+        name,
+        description,
+        color,
+        repositoryLocation
+      })),
+      workItems: nextWorkItems.map(
+        ({ id, projectId, name, description, assistanceMode, lifecycleState, ordering }) => ({
+          id,
+          projectId,
+          name,
+          description,
+          assistanceMode,
+          lifecycleState,
+          ordering
+        })
+      )
+    }
+    void window.api.persistence
+      .save(state)
+      .then((result) => {
+        if (!result.ok) setPersistenceError(result.error.message)
+      })
+      .catch(() => setPersistenceError('Could not save application state.'))
+  }
 
   const createProject = (name: string, description: string, color: string): void => {
     const project = new Project(name, description, color)
-    setProjects((currentProjects) => [...currentProjects, project])
+    const nextProjects = [...projects, project]
+    setProjects(nextProjects)
+    persist(nextProjects, workItems)
   }
 
   const editProject = (
@@ -50,15 +127,24 @@ function useAppState(): AppState {
     color: string
   ): void => {
     project.edit(name, description, color)
-    setProjects((currentProjects) => [...currentProjects])
+    const nextProjects = [...projects]
+    setProjects(nextProjects)
+    persist(nextProjects, workItems)
   }
 
   const deleteProject = (project: Project): void => {
-    setProjects((currentProjects) => currentProjects.filter(({ id }) => id !== project.id))
-    setWorkItems((currentWorkItems) =>
-      currentWorkItems.filter((workItem) => workItem.projectId !== project.id)
-    )
+    const nextProjects = projects.filter(({ id }) => id !== project.id)
+    const nextWorkItems = workItems.filter((workItem) => workItem.projectId !== project.id)
+    setProjects(nextProjects)
+    setWorkItems(nextWorkItems)
     setSelectedProject(null)
+    persist(nextProjects, nextWorkItems)
+  }
+
+  const deleteWorkItem = (workItem: WorkItem): void => {
+    const nextWorkItems = workItems.filter(({ id }) => id !== workItem.id)
+    setWorkItems(nextWorkItems)
+    persist(projects, nextWorkItems)
   }
 
   const createWorkItem = (
@@ -67,22 +153,22 @@ function useAppState(): AppState {
     description: string,
     assistanceMode: boolean
   ): void => {
-    setWorkItems((currentWorkItems) => {
-      const ordering =
-        Math.max(
-          -1,
-          ...currentWorkItems
-            .filter(
-              ({ lifecycleState, projectId }) =>
-                lifecycleState === 'draft' && projectId === project.id
-            )
-            .map(({ ordering }) => ordering)
-        ) + 1
-      return [
-        ...currentWorkItems,
-        WorkItem.create(project.id, name, description, assistanceMode, 'draft', ordering)
-      ]
-    })
+    const ordering =
+      Math.max(
+        -1,
+        ...workItems
+          .filter(
+            ({ lifecycleState, projectId }) =>
+              lifecycleState === 'draft' && projectId === project.id
+          )
+          .map(({ ordering }) => ordering)
+      ) + 1
+    const nextWorkItems = [
+      ...workItems,
+      WorkItem.create(project.id, name, description, assistanceMode, 'draft', ordering)
+    ]
+    setWorkItems(nextWorkItems)
+    persist(projects, nextWorkItems)
   }
 
   const editWorkItem = (
@@ -92,7 +178,9 @@ function useAppState(): AppState {
     assistanceMode: boolean
   ): void => {
     workItem.edit(name, description, assistanceMode)
-    setWorkItems((currentWorkItems) => [...currentWorkItems])
+    const nextWorkItems = [...workItems]
+    setWorkItems(nextWorkItems)
+    persist(projects, nextWorkItems)
   }
 
   const moveWorkItem = (
@@ -119,19 +207,24 @@ function useAppState(): AppState {
         item?.setOrdering(ordering)
       })
     })
-    setWorkItems((currentWorkItems) => [...currentWorkItems])
+    const nextWorkItems = [...workItems]
+    setWorkItems(nextWorkItems)
+    persist(projects, nextWorkItems)
   }
 
   return {
     createProject,
     createWorkItem,
     deleteProject,
+    deleteWorkItem,
     editProject,
     editWorkItem,
     moveWorkItem,
     projects,
+    persistenceError,
     selectedProject,
     setSelectedProject,
+    isLoaded,
     workItems
   }
 }
@@ -140,6 +233,9 @@ function App(): React.JSX.Element {
   const state = useAppState()
   const project = state.selectedProject
 
+  if (state.persistenceError) return <main role="alert">{state.persistenceError}</main>
+  if (!state.isLoaded) return <main>Loading saved state…</main>
+
   if (project) {
     return (
       <KanbanView
@@ -147,6 +243,7 @@ function App(): React.JSX.Element {
           state.createWorkItem(project, name, description, assistanceMode)
         }
         onDeleteProject={() => state.deleteProject(project)}
+        onDeleteWorkItem={state.deleteWorkItem}
         onEditProject={(name, description, color) =>
           state.editProject(project, name, description, color)
         }

@@ -1,10 +1,12 @@
 import { Button, Modal, Stack, Text } from '@mantine/core'
+import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { useState, type SubmitEvent } from 'react'
 
 interface EditWorkItemModalProps {
   onClose: () => void
+  onDelete: () => void
   onEdit: (name: string, description: string, assistanceMode: boolean) => void
   opened: boolean
   workItem: WorkItem
@@ -12,6 +14,7 @@ interface EditWorkItemModalProps {
 
 export function EditWorkItemModal({
   onClose,
+  onDelete,
   onEdit,
   opened,
   workItem
@@ -65,6 +68,11 @@ export function EditWorkItemModal({
             Lifecycle state: {workItem.lifecycleState}
           </Text>
           <Button type="submit">Update Work Item</Button>
+          <DeleteConfirmationControl
+            confirmationText="Delete this work item permanently? This will also discard all associated automation runs."
+            label="Delete Work Item"
+            onDelete={onDelete}
+          />
         </Stack>
       </form>
     </Modal>
