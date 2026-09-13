@@ -13,6 +13,7 @@
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "pnpm typecheck:node && pnpm typecheck:web",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "check-fast": "pnpm format:check && pnpm lint && pnpm typecheck",
     "start": "electron-vite preview",
     "test:description": "node --test tests/truncateDescription.test.ts",
     "test:project": "node --test tests/Project.test.ts",
