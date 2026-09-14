@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
 import { projectRequestSchema } from '../src/shared/projects.ts'
-import { runRequestSchema } from '../src/shared/runs.ts'
+import { conversationRequestSchema } from '../src/shared/conversations.ts'
 
 const execute = promisify(execFile)
 
@@ -100,28 +100,18 @@ test('renderer contracts accept Project identity but reject arbitrary execution 
     false
   )
   assert.equal(
-    runRequestSchema.safeParse({
-      action: 'start',
-      runId: crypto.randomUUID(),
+    conversationRequestSchema.safeParse({
+      action: 'send',
       projectId,
-      provider: 'ollama',
-      model: 'model',
-      sandbox: 'read-only',
-      approvalPolicy: 'never',
       prompt: 'task',
       cwd: tmpdir()
     }).success,
     false
   )
   assert.equal(
-    runRequestSchema.safeParse({
-      action: 'start',
-      runId: crypto.randomUUID(),
+    conversationRequestSchema.safeParse({
+      action: 'send',
       projectId,
-      provider: 'ollama',
-      model: 'model',
-      sandbox: 'read-only',
-      approvalPolicy: 'never',
       prompt: 'task'
     }).success,
     true

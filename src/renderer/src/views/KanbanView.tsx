@@ -1,5 +1,5 @@
 import { ActionIcon, Box, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
-import { ArrowLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { ArrowLeftIcon, ChatCircleTextIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { EditWorkItemModal } from '@renderer/components/EditWorkItemModal'
@@ -10,6 +10,7 @@ import { Project } from '@renderer/models/Project'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 import { useState, type SubmitEvent } from 'react'
+import ConversationView from './ConversationView'
 
 interface KanbanViewProps {
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => void
@@ -37,6 +38,7 @@ interface EditProjectModalProps {
 }
 
 interface ProjectHeaderProps {
+  onChat: () => void
   onEdit: () => void
   onReturn: () => void
   project: Project
@@ -131,7 +133,12 @@ function ProjectDescription({ description }: { description: string }): React.JSX
   )
 }
 
-function ProjectHeader({ onEdit, onReturn, project }: ProjectHeaderProps): React.JSX.Element {
+function ProjectHeader({
+  onChat,
+  onEdit,
+  onReturn,
+  project
+}: ProjectHeaderProps): React.JSX.Element {
   return (
     <Stack gap="xs">
       <Button
@@ -158,6 +165,9 @@ function ProjectHeader({ onEdit, onReturn, project }: ProjectHeaderProps): React
           </ActionIcon>
         </Group>
         {project.description && <ProjectDescription description={project.description} />}
+        <Button leftSection={<ChatCircleTextIcon aria-hidden />} mt="md" onClick={onChat}>
+          Open Conversation
+        </Button>
       </header>
     </Stack>
   )
@@ -175,12 +185,16 @@ function KanbanView({
   workItems
 }: KanbanViewProps): React.JSX.Element {
   const [creatingWorkItem, setCreatingWorkItem] = useState(false)
+  const [chatting, setChatting] = useState(true)
   const [editingProject, setEditingProject] = useState(false)
   const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
+
+  if (chatting) return <ConversationView onBack={() => setChatting(false)} project={project} />
 
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader
+        onChat={() => setChatting(true)}
         onEdit={() => setEditingProject(true)}
         onReturn={onReturnToProjects}
         project={project}

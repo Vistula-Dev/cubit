@@ -1,5 +1,5 @@
 import type { ProviderAPI } from '../shared/providers'
-import type { RunAPI } from '../shared/runs'
+import type { ConversationAPI } from '../shared/conversations'
 import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
 import type { ProjectAPI } from '../shared/projects'
 
@@ -10,7 +10,7 @@ interface AppApi {
   }
   projects: ProjectAPI
   providers: ProviderAPI
-  runs: RunAPI
+  conversations: ConversationAPI
 }
 
 declare global {

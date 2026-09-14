@@ -28,7 +28,7 @@ const runIdsSchema = z.object({
   threadId: z.string().min(1).max(200),
   turnId: z.string().min(1).max(200)
 })
-export const codexRunMessageSchema = z.discriminatedUnion('method', [
+export const codexConversationMessageSchema = z.discriminatedUnion('method', [
   z.object({
     method: z.literal('item/agentMessage/delta'),
     params: runIdsSchema.extend({
