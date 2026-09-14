@@ -90,14 +90,16 @@ function createRun(model: string): RunFixture {
   const selection: RunStartRequest = {
     action: 'start',
     runId: crypto.randomUUID(),
+    projectId: crypto.randomUUID(),
     provider: 'ollama',
     model,
-    cwd: tmpdir(),
     sandbox: 'read-only',
     approvalPolicy: 'never',
     prompt: 'task'
   }
-  const run = new CodexRun(child, selection, (event) => events.push(runEventSchema.parse(event)))
+  const run = new CodexRun(child, selection, tmpdir(), (event) =>
+    events.push(runEventSchema.parse(event))
+  )
   processStopped = () => run.processStopped()
   return { child, events, run }
 }

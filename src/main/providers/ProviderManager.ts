@@ -131,7 +131,11 @@ export class ProviderManager {
     await this.discover(id)
   }
 
-  async startRun(selection: RunStartRequest, emit: (event: RunEvent) => void): Promise<void> {
+  async startRun(
+    selection: RunStartRequest,
+    cwd: string,
+    emit: (event: RunEvent) => void
+  ): Promise<void> {
     if (this.shuttingDown) throw new Error('Application is shutting down.')
     if (this.run || this.startingRun) throw new Error('A Run is already active.')
     let started!: () => void
@@ -140,15 +144,13 @@ export class ProviderManager {
     })
     this.startingRun = { id: selection.runId, done }
     try {
-      if (!isAbsolute(selection.cwd) || !(await stat(selection.cwd)).isDirectory())
-        throw new Error('Choose an existing absolute project directory.')
       await this.check(selection.provider, true)
       const provider = this.statuses().find(({ id }) => id === selection.provider)
       if (!provider?.available || !provider.models.some(({ id }) => id === selection.model))
         throw new Error('The selected local model is unavailable.')
       await this.discover('codex')
       const process = await this.codexProcess(this.runtimes.codex)
-      const run = new CodexRun(process, selection, emit, () => {
+      const run = new CodexRun(process, selection, cwd, emit, () => {
         if (this.run === run) this.run = undefined
       })
       this.run = run

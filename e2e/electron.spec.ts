@@ -20,7 +20,11 @@ let userData: string
 test.beforeEach(async () => {
   userData = await mkdtemp(join(tmpdir(), 'ai-agile-e2e-'))
   app = await electron.launch({
-    args: [join(process.cwd(), 'out/main/index.js'), '--disable-gpu'],
+    args: [
+      join(process.cwd(), 'out/main/index.js'),
+      '--disable-gpu',
+      `--user-data-dir=${userData}`
+    ],
     env: { ...process.env, APPDATA: userData, LOCALAPPDATA: userData, XDG_CONFIG_HOME: userData }
   })
   page = await app.firstWindow()
@@ -36,7 +40,14 @@ async function createWorkItem(prompt: string): Promise<void> {
   let dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: 'New Project' })).toBeVisible()
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('E2E project')
+  await dialog.getByRole('textbox', { name: 'Repository directory' }).fill(process.cwd())
   await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(page.getByRole('button', { name: /E2E project/ }).first()).toBeVisible()
+  const persisted = await page.evaluate(() => window.api.persistence.load())
+  expect({
+    persistedProjects: persisted.ok ? persisted.value.projects.length : -1,
+    renderedProjects: await page.getByRole('button', { name: /E2E project/ }).count()
+  }).toEqual({ persistedProjects: 1, renderedProjects: 1 })
   await page.getByRole('button', { name: /E2E project/ }).click()
   await page.getByRole('button', { name: 'New Work Item' }).click()
   dialog = page.getByRole('dialog')
@@ -107,7 +118,6 @@ async function prepareRun(
   const dialog = page.getByRole('dialog')
   await selectOption(dialog, 'Provider', provider === 'ollama' ? 'Ollama' : 'LM Studio')
   await selectOption(dialog, 'Model', modelName)
-  await dialog.getByRole('textbox', { name: 'Project directory' }).fill(process.cwd())
   await selectOption(dialog, 'Sandbox', 'Read only')
   return dialog
 }
@@ -170,6 +180,22 @@ async function closeAndCheckProcesses(): Promise<void> {
   }
   throw new Error('An Electron descendant survived application shutdown.')
 }
+
+test('Project creation keeps an actionable repository failure open for correction', async () => {
+  await page.getByRole('button', { name: 'New Project' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Validated project')
+  const repository = dialog.getByRole('textbox', { name: 'Repository directory' })
+  await repository.fill(join(userData, 'missing'))
+  await dialog.getByRole('button', { name: 'Create' }).click()
+
+  await expect(dialog.getByRole('alert')).toContainText('does not exist')
+  await expect(dialog).toBeVisible()
+
+  await repository.fill(process.cwd())
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(page.getByRole('button', { name: /Validated project/ })).toBeVisible()
+})
 
 test('built Electron app keeps the renderer sandboxed and opens the Run UI', async () => {
   expect(

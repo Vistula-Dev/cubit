@@ -8,12 +8,14 @@ import {
   type ProviderId
 } from '../../shared/providers.ts'
 import { runEventSchema, runReplySchema, runRequestSchema } from '../../shared/runs.ts'
+import type { ProjectService } from '../projects/ProjectService.ts'
 import { ProviderManager } from './ProviderManager.ts'
 import { ProviderStore } from './ProviderStore.ts'
 
 export async function registerProviders(
   directory: string,
-  trusted: (window: BrowserWindow, url: string) => boolean
+  trusted: (window: BrowserWindow, url: string) => boolean,
+  projects: ProjectService
 ): Promise<ProviderManager> {
   const store = new ProviderStore(directory, safeStorage)
   const manager = new ProviderManager(store)
@@ -133,17 +135,18 @@ export async function registerProviders(
     if (!request.success)
       return runReplySchema.parse({ accepted: false, error: 'Invalid Run request.' })
     try {
-      if (request.data.action === 'start')
-        await manager.startRun(request.data, (runEvent) => {
+      if (request.data.action === 'start') {
+        const cwd = await projects.executionDirectory(request.data.projectId)
+        await manager.startRun(request.data, cwd, (runEvent) => {
           if (!event.sender.isDestroyed())
             event.sender.send('runs:event', runEventSchema.parse(runEvent))
         })
-      else await manager.cancelRun(request.data.runId)
+      } else await manager.cancelRun(request.data.runId)
       return runReplySchema.parse({ accepted: true, error: null })
     } catch {
       return runReplySchema.parse({
         accepted: false,
-        error: 'Run could not start. Check Codex, the local model, and the project directory.'
+        error: 'Run could not start. Check Codex, the local model, and the Project repository.'
       })
     }
   })

@@ -10,6 +10,7 @@ import { OwnedProcess } from './OwnedProcess.ts'
 export class CodexRun {
   private process: OwnedProcess
   private selection: RunStartRequest
+  private cwd: string
   private emit: (event: RunEvent) => void
   private onTerminal: () => void
   private threadId: string | undefined
@@ -25,11 +26,13 @@ export class CodexRun {
   constructor(
     process: OwnedProcess,
     selection: RunStartRequest,
+    cwd: string,
     emit: (event: RunEvent) => void,
     onTerminal: () => void = () => {}
   ) {
     this.process = process
     this.selection = selection
+    this.cwd = cwd
     this.emit = emit
     this.onTerminal = onTerminal
     this.unsubscribe = process.onMessage((message) => this.receive(message))
@@ -41,7 +44,7 @@ export class CodexRun {
       {
         modelProvider: this.selection.provider,
         model: this.selection.model,
-        cwd: this.selection.cwd,
+        cwd: this.cwd,
         sandbox: this.selection.sandbox,
         approvalPolicy: this.selection.approvalPolicy,
         serviceName: 'ai_agile'

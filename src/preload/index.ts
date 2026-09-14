@@ -2,12 +2,14 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
 import { runEventSchema, runReplySchema, runRequestSchema, type RunAPI } from '../shared/runs'
 import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
+import { projectReplySchema, projectRequestSchema, type ProjectAPI } from '../shared/projects'
 
 interface AppApi {
   persistence: {
     load: () => Promise<PersistenceResult<PersistedAppState>>
     save: (state: PersistedAppState) => Promise<PersistenceResult<void>>
   }
+  projects: ProjectAPI
   providers: ProviderAPI
   runs: RunAPI
 }
@@ -17,6 +19,12 @@ const api: AppApi = {
   persistence: {
     load: () => ipcRenderer.invoke('persistence:load'),
     save: (state) => ipcRenderer.invoke('persistence:save', state)
+  },
+  projects: {
+    request: async (request) => {
+      const input = projectRequestSchema.parse(request)
+      return projectReplySchema.parse(await ipcRenderer.invoke('projects:request', input))
+    }
   },
   providers: {
     request: async (request) => {

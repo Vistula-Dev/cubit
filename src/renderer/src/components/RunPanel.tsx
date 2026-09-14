@@ -1,19 +1,19 @@
-import { Button, Group, Select, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Button, Group, Select, Stack, Text, Title } from '@mantine/core'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ProviderStatus } from '../../../shared/providers'
 import type { RunEvent, RunStartRequest } from '../../../shared/runs'
 
 interface RunPanelProps {
+  projectId: string
   prompt: string
 }
 
 type RunState = 'idle' | 'starting' | 'running' | 'completed' | 'interrupted' | 'failed'
 
-export function RunPanel({ prompt }: RunPanelProps): React.JSX.Element {
+export function RunPanel({ projectId, prompt }: RunPanelProps): React.JSX.Element {
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
   const [provider, setProvider] = useState<'ollama' | 'lmstudio' | null>(null)
   const [model, setModel] = useState<string | null>(null)
-  const [cwd, setCwd] = useState('')
   const [sandbox, setSandbox] = useState<RunStartRequest['sandbox']>('workspace-write')
   const [approvalPolicy, setApprovalPolicy] = useState<RunStartRequest['approvalPolicy']>('never')
   const [runId, setRunId] = useState<string | null>(null)
@@ -50,8 +50,8 @@ export function RunPanel({ prompt }: RunPanelProps): React.JSX.Element {
   )
 
   const start = async (): Promise<void> => {
-    if (!provider || !model || !cwd.trim() || !prompt.trim()) {
-      setError('Choose a provider, model, project directory, and provide a task description.')
+    if (!provider || !model || !prompt.trim()) {
+      setError('Choose a provider and model, and provide a task description.')
       return
     }
     const id = crypto.randomUUID()
@@ -64,9 +64,9 @@ export function RunPanel({ prompt }: RunPanelProps): React.JSX.Element {
       const reply = await window.api.runs.request({
         action: 'start',
         runId: id,
+        projectId,
         provider,
         model,
-        cwd: cwd.trim(),
         sandbox,
         approvalPolicy,
         prompt
@@ -100,12 +100,6 @@ export function RunPanel({ prompt }: RunPanelProps): React.JSX.Element {
         data={selectedProvider?.models.map(({ id, name }) => ({ value: id, label: name })) ?? []}
         value={model}
         onChange={setModel}
-      />
-      <TextInput
-        label="Project directory"
-        description="Absolute path used as the Codex working directory."
-        value={cwd}
-        onChange={(event) => setCwd(event.currentTarget.value)}
       />
       <Group grow>
         <Select

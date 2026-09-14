@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { workItemLifecycleStates } from '../../shared/workItemLifecycle'
+import { projectSchema } from '../../shared/projects'
 
-export const PERSISTENCE_SCHEMA_VERSION = { major: 1, minor: 0 } as const
+export const PERSISTENCE_SCHEMA_VERSION = { major: 2, minor: 0 } as const
 
 export const persistenceSchemaVersionSchema = z.object({
   major: z.number().int().positive(),
@@ -9,14 +10,6 @@ export const persistenceSchemaVersionSchema = z.object({
 })
 
 export type PersistenceSchemaVersion = z.infer<typeof persistenceSchemaVersionSchema>
-
-const projectSchema = z.object({
-  id: z.uuid(),
-  name: z.string(),
-  description: z.string(),
-  color: z.string(),
-  repositoryLocation: z.string().min(1).nullable()
-})
 
 const workItemLifecycleSchema = z.enum(workItemLifecycleStates)
 

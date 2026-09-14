@@ -8,9 +8,9 @@ export const runRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('start'),
       runId,
+      projectId: z.uuid(),
       provider: z.enum(['ollama', 'lmstudio']),
       model: z.string().min(1).max(200),
-      cwd: z.string().min(1).max(4096),
       sandbox: z.enum(['read-only', 'workspace-write']),
       approvalPolicy: z.enum(['never', 'on-request']),
       prompt: text

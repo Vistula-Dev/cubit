@@ -68,7 +68,7 @@ export function EditWorkItemModal({
           <Text c="dimmed" size="sm">
             Lifecycle state: {workItem.lifecycleState}
           </Text>
-          <RunPanel prompt={description.trim() || name.trim()} />
+          <RunPanel projectId={workItem.projectId} prompt={description.trim() || name.trim()} />
           <Button type="submit">Update Work Item</Button>
           <DeleteConfirmationControl
             confirmationText="Delete this work item permanently? This will also discard all associated automation runs."

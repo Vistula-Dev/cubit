@@ -32,7 +32,53 @@ export class PersistenceService {
   }
 
   async save(state: PersistedAppState): Promise<PersistenceResult<void>> {
-    const save = this.saveQueue.then(() => this.saveNow(state))
+    return this.enqueue(() => this.saveNow(state))
+  }
+
+  async update(
+    change: (state: PersistedAppState) => PersistenceResult<PersistedAppState>
+  ): Promise<PersistenceResult<void>> {
+    return this.enqueue(async () => {
+      const current = await this.load()
+      if (!current.ok) return current
+      const next = change(current.value)
+      return next.ok ? this.saveNow(next.value) : next
+    })
+  }
+
+  async saveRendererState(state: unknown): Promise<PersistenceResult<void>> {
+    const parsed = persistedAppStateSchema.safeParse(state)
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: { code: 'invalid', message: 'Refusing to save invalid application state.' }
+      }
+    }
+    return this.update((current) => {
+      const repositories = new Map(
+        current.projects.map(({ id, repositoryLocation }) => [id, repositoryLocation])
+      )
+      if (
+        parsed.data.projects.some(
+          ({ id, repositoryLocation }) => repositories.get(id) !== repositoryLocation
+        )
+      ) {
+        return {
+          ok: false,
+          error: {
+            code: 'invalid',
+            message: 'Project repositories can only be set during creation.'
+          }
+        }
+      }
+      return { ok: true, value: parsed.data }
+    })
+  }
+
+  private async enqueue(
+    operation: () => Promise<PersistenceResult<void>>
+  ): Promise<PersistenceResult<void>> {
+    const save = this.saveQueue.then(operation)
     this.saveQueue = save.then(
       () => undefined,
       () => undefined
