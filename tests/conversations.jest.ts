@@ -64,29 +64,40 @@ async function waitFor(check: () => boolean, timeout = 7_000): Promise<void> {
   expect(check()).toBe(true)
 }
 
+interface ConversationFixture {
+  child: OwnedProcess
+  events: ConversationEvent[]
+  service: ConversationService
+}
+
+function createFixture(repository: string, projectId?: string): ConversationFixture {
+  const events: ConversationEvent[] = []
+  let processStopped = (): void => {}
+  const child = new OwnedProcess(
+    process.execPath,
+    ['-e', fakeServer],
+    process.env,
+    repository,
+    true,
+    () => processStopped()
+  )
+  const service = new ConversationService(
+    async (requestedProjectId) => {
+      if (projectId) expect(requestedProjectId).toBe(projectId)
+      return repository
+    },
+    async () => ({ process: child, model: projectId ? 'configured-model' : undefined }),
+    (event) => events.push(event)
+  )
+  processStopped = () => service.processStopped()
+  return { child, events, service }
+}
+
 describe('public Conversation contract', () => {
   test('starts, resumes, streams, rejects overlap, and interrupts with partial output', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-'))
     const projectId = crypto.randomUUID()
-    const events: ConversationEvent[] = []
-    let processStopped = (): void => {}
-    const child = new OwnedProcess(
-      process.execPath,
-      ['-e', fakeServer],
-      process.env,
-      repository,
-      true,
-      () => processStopped()
-    )
-    const service = new ConversationService(
-      async (requestedProjectId) => {
-        expect(requestedProjectId).toBe(projectId)
-        return repository
-      },
-      async () => ({ process: child, model: 'configured-model', effort: 'high' }),
-      (event) => events.push(event)
-    )
-    processStopped = () => service.processStopped()
+    const { child, events, service } = createFixture(repository, projectId)
 
     try {
       const first = await service.request({ action: 'send', projectId, prompt: 'immediate' })
@@ -137,22 +148,7 @@ describe('public Conversation contract', () => {
     )
 
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-malformed-'))
-    const events: ConversationEvent[] = []
-    let processStopped = (): void => {}
-    const child = new OwnedProcess(
-      process.execPath,
-      ['-e', fakeServer],
-      process.env,
-      repository,
-      true,
-      () => processStopped()
-    )
-    const service = new ConversationService(
-      async () => repository,
-      async () => ({ process: child }),
-      (event) => events.push(event)
-    )
-    processStopped = () => service.processStopped()
+    const { child, events, service } = createFixture(repository)
     try {
       await service.request({ action: 'send', projectId, prompt: 'malformed' })
       await waitFor(() => !child.running)

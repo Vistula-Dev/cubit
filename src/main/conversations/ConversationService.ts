@@ -9,7 +9,6 @@ import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
 
 export class ConversationService {
   private readonly conversations = new Map<string, CodexConversation>()
-  private readonly conversationsByProject = new Map<string, string>()
 
   constructor(
     private readonly executionDirectory: (projectId: string) => Promise<string>,
@@ -24,8 +23,7 @@ export class ConversationService {
     const request = parsed.data
 
     if (request.action === 'read') {
-      const conversationId = this.conversationsByProject.get(request.projectId)
-      const conversation = conversationId ? this.conversations.get(conversationId) : undefined
+      const conversation = this.conversations.get(request.projectId)
       return conversationReplySchema.parse({
         ok: true,
         conversation: conversation?.projection() ?? null
@@ -36,17 +34,14 @@ export class ConversationService {
       let conversation: CodexConversation
       if ('projectId' in request) {
         const cwd = await this.executionDirectory(request.projectId)
-        const conversationId = this.conversationsByProject.get(request.projectId)
-        conversation =
-          (conversationId ? this.conversations.get(conversationId) : undefined) ??
-          this.create(request.projectId)
-        if (!conversationId) {
-          this.conversations.set(conversation.id, conversation)
-          this.conversationsByProject.set(request.projectId, conversation.id)
-        }
+        conversation = this.conversations.get(request.projectId) ?? this.create(request.projectId)
+        this.conversations.set(request.projectId, conversation)
         await conversation.send(request.prompt, cwd, this.connect)
       } else {
-        const existing = this.conversations.get(request.conversationId)
+        // ponytail: linear ID lookup; add an index when Projects can own many Conversations.
+        const existing = [...this.conversations.values()].find(
+          ({ id }) => id === request.conversationId
+        )
         if (!existing)
           return conversationReplySchema.parse({
             ok: false,
