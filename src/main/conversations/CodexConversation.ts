@@ -1,5 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { Conversation, ConversationTurn } from '../../shared/conversations.ts'
+import {
+  isConversationTurnActive,
+  type Conversation,
+  type ConversationTurn
+} from '../../shared/conversations.ts'
 import {
   codexConversationMessageSchema,
   emptyResultSchema,
@@ -34,7 +38,7 @@ export class CodexConversation {
   }
 
   get active(): boolean {
-    return ['starting', 'active'].includes(this.turns.at(-1)?.status ?? '')
+    return isConversationTurnActive(this.turns.at(-1))
   }
 
   projection(): Conversation {
@@ -54,6 +58,7 @@ export class CodexConversation {
       status: 'starting'
     }
     this.turns.push(turn)
+    this.providerTurnId = undefined
     this.stopping = false
     this.terminal = new Promise((resolve) => {
       this.resolveTerminal = resolve
@@ -65,7 +70,7 @@ export class CodexConversation {
 
     try {
       const connection = await connect()
-      this.use(connection.process)
+      this.attachProcess(connection.process)
       const policy = {
         cwd,
         sandbox: 'read-only' as const,
@@ -84,10 +89,14 @@ export class CodexConversation {
         { threadId: thread.id, input: [{ type: 'text', text: prompt }] },
         turnStartSchema
       )
+      if (this.providerTurnId && this.providerTurnId !== started.turn.id)
+        throw new Error('Provider Turn identity changed during startup.')
       this.providerTurnId = started.turn.id
       this.resolveReady?.()
-      turn.status = 'active'
-      this.changed()
+      if (turn.status === 'starting') {
+        turn.status = 'active'
+        this.changed()
+      }
     } catch (error) {
       this.resolveReady?.()
       this.finish(this.stopping ? 'interrupted' : 'failed')
@@ -129,7 +138,7 @@ export class CodexConversation {
     if (this.active) this.finish(this.stopping ? 'interrupted' : 'failed')
   }
 
-  private use(process: OwnedProcess): void {
+  private attachProcess(process: OwnedProcess): void {
     if (this.process === process) return
     this.unsubscribe?.()
     this.process = process
@@ -153,7 +162,7 @@ export class CodexConversation {
     const message = codexConversationMessageSchema.parse(value)
     if (message.params.threadId !== this.providerThreadId) return false
     if (message.method === 'item/agentMessage/delta') {
-      if (message.params.turnId !== this.providerTurnId) return false
+      if (!this.acceptsTurn(message.params.turnId)) return false
       const turn = this.turns.at(-1)
       if (turn && this.active) {
         turn.assistantText += message.params.delta
@@ -162,12 +171,12 @@ export class CodexConversation {
       return true
     }
     if (message.method === 'turn/completed') {
-      if (message.params.turn.id !== this.providerTurnId) return false
+      if (!this.acceptsTurn(message.params.turn.id)) return false
       const status = message.params.turn.status
       if (status !== 'inProgress') this.finish(status)
       return true
     }
-    if (message.params.turnId !== this.providerTurnId) return false
+    if (!this.acceptsTurn(message.params.turnId)) return false
     this.process?.decline(message.id)
     return true
   }
@@ -177,12 +186,17 @@ export class CodexConversation {
     if (!turn || !this.active) return
     turn.status = status
     this.stopping = false
-    this.providerTurnId = undefined
     this.resolveTerminal?.()
     this.changed()
   }
 
   private changed(): void {
     this.emit(this.projection())
+  }
+
+  private acceptsTurn(turnId: string): boolean {
+    if (!this.active || (this.providerTurnId && this.providerTurnId !== turnId)) return false
+    this.providerTurnId = turnId
+    return true
   }
 }

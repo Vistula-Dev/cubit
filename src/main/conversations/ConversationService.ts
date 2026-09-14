@@ -9,6 +9,7 @@ import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
 
 export class ConversationService {
   private readonly conversations = new Map<string, CodexConversation>()
+  private readonly conversationsByProject = new Map<string, string>()
 
   constructor(
     private readonly executionDirectory: (projectId: string) => Promise<string>,
@@ -23,9 +24,8 @@ export class ConversationService {
     const request = parsed.data
 
     if (request.action === 'read') {
-      const conversation = [...this.conversations.values()]
-        .reverse()
-        .find(({ projectId }) => projectId === request.projectId)
+      const conversationId = this.conversationsByProject.get(request.projectId)
+      const conversation = conversationId ? this.conversations.get(conversationId) : undefined
       return conversationReplySchema.parse({
         ok: true,
         conversation: conversation?.projection() ?? null
@@ -36,8 +36,14 @@ export class ConversationService {
       let conversation: CodexConversation
       if ('projectId' in request) {
         const cwd = await this.executionDirectory(request.projectId)
-        conversation = this.create(request.projectId)
-        this.conversations.set(conversation.id, conversation)
+        const conversationId = this.conversationsByProject.get(request.projectId)
+        conversation =
+          (conversationId ? this.conversations.get(conversationId) : undefined) ??
+          this.create(request.projectId)
+        if (!conversationId) {
+          this.conversations.set(conversation.id, conversation)
+          this.conversationsByProject.set(request.projectId, conversation.id)
+        }
         await conversation.send(request.prompt, cwd, this.connect)
       } else {
         const existing = this.conversations.get(request.conversationId)

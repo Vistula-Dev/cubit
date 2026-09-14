@@ -13,6 +13,10 @@ export const conversationTurnSchema = z
   .strict()
 export type ConversationTurn = z.infer<typeof conversationTurnSchema>
 
+export function isConversationTurnActive(turn?: ConversationTurn): boolean {
+  return turn?.status === 'starting' || turn?.status === 'active'
+}
+
 export const conversationSchema = z
   .object({ id, projectId: id, turns: z.array(conversationTurnSchema).max(10_000) })
   .strict()

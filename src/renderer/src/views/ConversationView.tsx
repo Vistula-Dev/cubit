@@ -1,12 +1,26 @@
 import { Button, Stack, Text, Textarea, Title } from '@mantine/core'
-import { ArrowLeftIcon, PaperPlaneTiltIcon, StopIcon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
-import type { Conversation, ConversationTurn } from '../../../shared/conversations'
+import { PaperPlaneTiltIcon, StopIcon } from '@phosphor-icons/react'
+import { useCallback, useEffect, useState } from 'react'
+import {
+  isConversationTurnActive,
+  type Conversation,
+  type ConversationRequest,
+  type ConversationTurn
+} from '../../../shared/conversations'
+import { BackButton } from '../components/BackButton'
 import type { Project } from '../models/Project'
 
 interface ConversationViewProps {
   onBack: () => void
   project: Project
+}
+
+interface ConversationController {
+  active: boolean
+  conversation: Conversation | null
+  error: string | null
+  send: (prompt: string) => Promise<void>
+  stop: () => Promise<void>
 }
 
 function Turn({ turn }: { turn: ConversationTurn }): React.JSX.Element {
@@ -76,71 +90,59 @@ function Composer({
   )
 }
 
+function useConversation(projectId: string): ConversationController {
+  const [conversation, setConversation] = useState<Conversation | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const request = useCallback(async (input: ConversationRequest): Promise<void> => {
+    setError(null)
+    try {
+      const reply = await window.api.conversations.request(input)
+      if (reply.ok) setConversation(reply.conversation)
+      else setError(reply.error)
+    } catch {
+      setError('Conversation controls are unavailable. Open this application in Electron.')
+    }
+  }, [])
+
+  useEffect(() => {
+    const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
+      if (next.projectId === projectId) setConversation(next)
+    })
+    const initial = setTimeout(() => void request({ action: 'read', projectId }), 0)
+    return () => {
+      clearTimeout(initial)
+      unsubscribe()
+    }
+  }, [projectId, request])
+
+  return {
+    active: isConversationTurnActive(conversation?.turns.at(-1)),
+    conversation,
+    error,
+    send: (prompt) =>
+      request(
+        conversation
+          ? { action: 'send', conversationId: conversation.id, prompt }
+          : { action: 'send', projectId, prompt }
+      ),
+    stop: () =>
+      conversation
+        ? request({ action: 'stop', conversationId: conversation.id })
+        : Promise.resolve()
+  }
+}
+
 export default function ConversationView({
   onBack,
   project
 }: ConversationViewProps): React.JSX.Element {
-  const [conversation, setConversation] = useState<Conversation | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const active = ['starting', 'active'].includes(conversation?.turns.at(-1)?.status ?? '')
-
-  useEffect(() => {
-    const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
-      if (next.projectId === project.id) setConversation(next)
-    })
-    void window.api.conversations
-      .request({ action: 'read', projectId: project.id })
-      .then((reply) => {
-        if (reply.ok) setConversation(reply.conversation)
-        else setError(reply.error)
-      })
-      .catch(() =>
-        setError('Conversation controls are unavailable. Open this application in Electron.')
-      )
-    return unsubscribe
-  }, [project.id])
-
-  const send = async (prompt: string): Promise<void> => {
-    setError(null)
-    try {
-      const reply = await window.api.conversations.request(
-        conversation
-          ? { action: 'send', conversationId: conversation.id, prompt }
-          : { action: 'send', projectId: project.id, prompt }
-      )
-      if (reply.ok) setConversation(reply.conversation)
-      else setError(reply.error)
-    } catch {
-      setError('Conversation controls are unavailable. Open this application in Electron.')
-    }
-  }
-
-  const stop = async (): Promise<void> => {
-    if (!conversation) return
-    try {
-      const reply = await window.api.conversations.request({
-        action: 'stop',
-        conversationId: conversation.id
-      })
-      if (reply.ok) setConversation(reply.conversation)
-      else setError(reply.error)
-    } catch {
-      setError('Conversation controls are unavailable. Open this application in Electron.')
-    }
-  }
+  const { active, conversation, error, send, stop } = useConversation(project.id)
 
   return (
     <main className="mx-auto w-full max-w-4xl">
       <Stack>
-        <Button
-          className="w-fit self-start hover:!bg-background-secondary"
-          leftSection={<ArrowLeftIcon aria-hidden />}
-          onClick={onBack}
-          style={{ color: 'var(--color-foreground)' }}
-          variant="transparent"
-        >
-          View Project Board
-        </Button>
+        <BackButton onClick={onBack}>View Project Board</BackButton>
         <Title order={1} style={{ color: project.color }}>
           {project.name} Conversation
         </Title>

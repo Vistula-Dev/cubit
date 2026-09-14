@@ -30,9 +30,17 @@ const fakeServer = String.raw`
     if (message.method === 'turn/start') {
       turn += 1;
       const id = 'provider-turn-' + turn;
+      const prompt = message.params.input[0].text;
+      if (prompt === 'immediate') {
+        return process.stdout.write([
+          { id: message.id, result: { turn: { id, status: 'inProgress' } } },
+          { method: 'item/agentMessage/delta', params: { threadId: 'provider-thread', turnId: id, itemId: 'item', delta: 'Hello ' } },
+          { method: 'item/agentMessage/delta', params: { threadId: 'provider-thread', turnId: id, itemId: 'item', delta: 'world' } },
+          { method: 'turn/completed', params: { threadId: 'provider-thread', turn: { id, status: 'completed' } } }
+        ].map(JSON.stringify).join('\n') + '\n');
+      }
       send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
       setTimeout(() => {
-        const prompt = message.params.input[0].text;
         if (prompt === 'malformed')
           return send({ method: 'item/agentMessage/delta', params: { threadId: 'provider-thread', turnId: id, itemId: 'item', delta: 42 } });
         send({ method: 'item/agentMessage/delta', params: { threadId: 'provider-thread', turnId: id, itemId: 'item', delta: prompt === 'stop' ? 'Partial' : 'Hello ' } });
@@ -81,7 +89,7 @@ describe('public Conversation contract', () => {
     processStopped = () => service.processStopped()
 
     try {
-      const first = await service.request({ action: 'send', projectId, prompt: 'first' })
+      const first = await service.request({ action: 'send', projectId, prompt: 'immediate' })
       expect(first.ok).toBe(true)
       if (!first.ok || !first.conversation) return
       const conversationId = first.conversation.id
@@ -92,6 +100,10 @@ describe('public Conversation contract', () => {
       await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.assistantText === 'Partial')
       const overlapping = await service.request({ action: 'send', conversationId, prompt: 'third' })
       expect(overlapping).toEqual({ ok: false, error: 'A Conversation Turn is already active.' })
+      expect(await service.request({ action: 'send', projectId, prompt: 'third' })).toEqual({
+        ok: false,
+        error: 'A Conversation Turn is already active.'
+      })
       await service.request({ action: 'stop', conversationId })
       await second
       expect(events.at(-1)?.conversation.turns.at(-1)).toMatchObject({

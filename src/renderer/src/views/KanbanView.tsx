@@ -1,5 +1,6 @@
 import { ActionIcon, Box, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
-import { ArrowLeftIcon, ChatCircleTextIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { ChatCircleTextIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { BackButton } from '@renderer/components/BackButton'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { EditWorkItemModal } from '@renderer/components/EditWorkItemModal'
@@ -38,7 +39,7 @@ interface EditProjectModalProps {
 }
 
 interface ProjectHeaderProps {
-  onChat: () => void
+  onConversation: () => void
   onEdit: () => void
   onReturn: () => void
   project: Project
@@ -134,22 +135,14 @@ function ProjectDescription({ description }: { description: string }): React.JSX
 }
 
 function ProjectHeader({
-  onChat,
+  onConversation,
   onEdit,
   onReturn,
   project
 }: ProjectHeaderProps): React.JSX.Element {
   return (
     <Stack gap="xs">
-      <Button
-        className="w-fit self-start hover:!bg-background-secondary"
-        leftSection={<ArrowLeftIcon aria-hidden size={16} />}
-        onClick={onReturn}
-        style={{ color: 'var(--color-foreground)' }}
-        variant="transparent"
-      >
-        Return to My Projects
-      </Button>
+      <BackButton onClick={onReturn}>Return to My Projects</BackButton>
       <header>
         <Group gap="xs">
           <Title order={1} style={{ color: project.color }}>
@@ -165,7 +158,7 @@ function ProjectHeader({
           </ActionIcon>
         </Group>
         {project.description && <ProjectDescription description={project.description} />}
-        <Button leftSection={<ChatCircleTextIcon aria-hidden />} mt="md" onClick={onChat}>
+        <Button leftSection={<ChatCircleTextIcon aria-hidden />} mt="md" onClick={onConversation}>
           Open Conversation
         </Button>
       </header>
@@ -185,16 +178,17 @@ function KanbanView({
   workItems
 }: KanbanViewProps): React.JSX.Element {
   const [creatingWorkItem, setCreatingWorkItem] = useState(false)
-  const [chatting, setChatting] = useState(true)
+  const [showingConversation, setShowingConversation] = useState(true)
   const [editingProject, setEditingProject] = useState(false)
   const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
 
-  if (chatting) return <ConversationView onBack={() => setChatting(false)} project={project} />
+  if (showingConversation)
+    return <ConversationView onBack={() => setShowingConversation(false)} project={project} />
 
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader
-        onChat={() => setChatting(true)}
+        onConversation={() => setShowingConversation(true)}
         onEdit={() => setEditingProject(true)}
         onReturn={onReturnToProjects}
         project={project}

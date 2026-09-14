@@ -19,7 +19,6 @@ test.beforeEach(async () => {
     args: [
       join(process.cwd(), 'out/main/index.js'),
       '--disable-gpu',
-      '--no-sandbox',
       `--user-data-dir=${userData}`
     ],
     env: { ...process.env, APPDATA: userData, LOCALAPPDATA: userData, XDG_CONFIG_HOME: userData }
