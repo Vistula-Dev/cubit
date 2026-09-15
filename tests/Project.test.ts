@@ -3,8 +3,8 @@ import test from 'node:test'
 import { Project } from '../src/renderer/src/models/Project.ts'
 
 test('edits a project color with its content', () => {
-  const project = new Project('First', 'Initial description', '#1d4ed8')
-  const otherProject = new Project('Second', '', '#15803d')
+  const project = new Project('First', 'Initial description', '#1d4ed8', '/first')
+  const otherProject = new Project('Second', '', '#15803d', '/second')
   const id = project.id
 
   project.edit('Renamed', 'Updated description', '#15803d')

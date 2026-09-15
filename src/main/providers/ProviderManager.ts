@@ -9,8 +9,7 @@ import {
   type ProviderId,
   type ProviderStatus
 } from '../../shared/providers.ts'
-import type { RunEvent, RunStartRequest } from '../../shared/runs.ts'
-import { CodexRun } from './CodexRun.ts'
+import type { CodexConnection } from '../conversations/CodexConversation.ts'
 import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
 import { ProviderStore } from './ProviderStore.ts'
@@ -33,11 +32,6 @@ interface Runtime {
   process?: OwnedProcess
   controller?: AbortController
   operation?: Promise<void>
-}
-
-interface StartingRun {
-  id: string
-  done: Promise<void>
 }
 
 function runtime(id: ProviderId): Runtime {
@@ -65,8 +59,7 @@ export class ProviderManager {
   >
   private store: ProviderStore
   private shuttingDown = false
-  private run: CodexRun | undefined
-  private startingRun: StartingRun | undefined
+  private codexExitListeners = new Set<() => void>()
 
   constructor(store: ProviderStore) {
     this.store = store
@@ -131,45 +124,22 @@ export class ProviderManager {
     await this.discover(id)
   }
 
-  async startRun(selection: RunStartRequest, emit: (event: RunEvent) => void): Promise<void> {
-    if (this.shuttingDown) throw new Error('Application is shutting down.')
-    if (this.run || this.startingRun) throw new Error('A Run is already active.')
-    let started!: () => void
-    const done = new Promise<void>((resolve) => {
-      started = resolve
-    })
-    this.startingRun = { id: selection.runId, done }
-    try {
-      if (!isAbsolute(selection.cwd) || !(await stat(selection.cwd)).isDirectory())
-        throw new Error('Choose an existing absolute project directory.')
-      await this.check(selection.provider, true)
-      const provider = this.statuses().find(({ id }) => id === selection.provider)
-      if (!provider?.available || !provider.models.some(({ id }) => id === selection.model))
-        throw new Error('The selected local model is unavailable.')
-      await this.discover('codex')
-      const process = await this.codexProcess(this.runtimes.codex)
-      const run = new CodexRun(process, selection, emit, () => {
-        if (this.run === run) this.run = undefined
-      })
-      this.run = run
-      try {
-        await run.start()
-      } catch (error) {
-        run.dispose()
-        if (this.run === run) this.run = undefined
-        throw error
-      }
-    } finally {
-      this.startingRun = undefined
-      started()
+  async connectConversation(): Promise<CodexConnection> {
+    await this.check('codex', true)
+    const status = this.statuses().find(({ id }) => id === 'codex')
+    if (!status?.available) throw new Error('Codex is unavailable.')
+    const config = this.store.config('codex')
+    if (config.model && !status.models.some(({ id }) => id === config.model))
+      throw new Error('The configured Codex model is unavailable.')
+    return {
+      process: await this.codexProcess(this.runtimes.codex),
+      ...(config.model ? { model: config.model } : {})
     }
   }
 
-  async cancelRun(runId: string): Promise<void> {
-    const starting = this.startingRun
-    if (starting?.id === runId) await starting.done
-    if (!this.run || this.run.id !== runId) return
-    await this.run.cancel()
+  onCodexExit(listener: () => void): () => void {
+    this.codexExitListeners.add(listener)
+    return () => this.codexExitListeners.delete(listener)
   }
 
   async discover(id: ProviderId): Promise<void> {
@@ -241,9 +211,9 @@ export class ProviderManager {
       homedir(),
       id === 'codex',
       () => {
+        if (id === 'codex') for (const listener of this.codexExitListeners) listener()
         if (runtime.process !== child) return
         runtime.status.connection = 'stopped'
-        if (id === 'codex') this.run?.processStopped()
         if (!runtime.controller?.signal.aborted && !this.shuttingDown) {
           runtime.status.health = 'unavailable'
           this.failure(runtime, 'Provider process exited. Refresh to reconnect.')
@@ -508,12 +478,6 @@ export class ProviderManager {
 
   async stop(id: ProviderId): Promise<void> {
     const runtime = this.runtimes[id]
-    if (id === 'codex' && this.run) {
-      const run = this.run
-      this.run = undefined
-      await run.cancel()
-      run.dispose()
-    }
     runtime.controller?.abort()
     const child = runtime.process
     runtime.process = undefined

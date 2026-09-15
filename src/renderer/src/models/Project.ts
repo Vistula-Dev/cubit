@@ -3,13 +3,13 @@ export class Project {
   public name: string
   public description: string
   public color: string
-  public repositoryLocation: string | null
+  public readonly repositoryLocation: string
 
   constructor(
     name: string,
     description: string,
     color: string,
-    repositoryLocation: string | null = null,
+    repositoryLocation: string,
     id: string = crypto.randomUUID()
   ) {
     this.id = id

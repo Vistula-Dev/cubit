@@ -1,4 +1,4 @@
-import { Button, Card, Modal, Stack, Text, Title } from '@mantine/core'
+import { Button, Card, Modal, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { ArrowRightIcon, PlusIcon } from '@phosphor-icons/react'
 import { useState, type SubmitEvent } from 'react'
@@ -6,22 +6,40 @@ import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
 import { getProjectColorSwatches } from '@renderer/utils/getProjectColorSwatches'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
+import type { ProjectRequest } from '../../../shared/projects'
 
 interface ProjectsViewProps {
-  onCreateProject: (name: string, description: string, color: string) => void
+  onCreateProject: (request: ProjectRequest) => Promise<string | null>
   onOpenProject: (project: Project) => void
   projects: Project[]
 }
 
 interface NewProjectModalProps {
   onClose: () => void
-  onCreateProject: (name: string, description: string, color: string) => void
+  onCreateProject: ProjectsViewProps['onCreateProject']
   opened: boolean
+}
+
+interface NewProjectFormProps {
+  onCreateProject: ProjectsViewProps['onCreateProject']
+  onCreated: () => void
 }
 
 interface ProjectCardProps {
   onOpenProject: (project: Project) => void
   project: Project
+}
+
+interface ProjectCreationFieldsProps {
+  color: string
+  description: string
+  error: string | null
+  name: string
+  onColorChange: (color: string) => void
+  onDescriptionChange: (description: string) => void
+  onNameChange: (name: string) => void
+  onRepositoryLocationChange: (repositoryLocation: string) => void
+  repositoryLocation: string
 }
 
 function ProjectCard({ onOpenProject, project }: ProjectCardProps): React.JSX.Element {
@@ -47,50 +65,104 @@ function ProjectCard({ onOpenProject, project }: ProjectCardProps): React.JSX.El
   )
 }
 
+function ProjectCreationFields({
+  color,
+  description,
+  error,
+  name,
+  onColorChange,
+  onDescriptionChange,
+  onNameChange,
+  onRepositoryLocationChange,
+  repositoryLocation
+}: ProjectCreationFieldsProps): React.JSX.Element {
+  return (
+    <>
+      <ProjectFormFields
+        color={color}
+        description={description}
+        name={name}
+        onColorChange={onColorChange}
+        onDescriptionChange={onDescriptionChange}
+        onNameChange={onNameChange}
+      />
+      <TextInput
+        description="The main process resolves this to the repository's canonical checkout."
+        error={Boolean(error)}
+        label="Repository directory"
+        onChange={(event) => onRepositoryLocationChange(event.currentTarget.value)}
+        required
+        value={repositoryLocation}
+      />
+      {error && <Text role="alert">{error}</Text>}
+    </>
+  )
+}
+
+function NewProjectForm({ onCreateProject, onCreated }: NewProjectFormProps): React.JSX.Element {
+  const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
+  const projectColorSwatches = getProjectColorSwatches()
+  const [color, setColor] = useState(projectColorSwatches[0])
+  const [repositoryLocation, setRepositoryLocation] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+
+  const createProject = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault()
+    setCreating(true)
+    setError(null)
+    const failure = await onCreateProject({
+      action: 'create',
+      name,
+      description,
+      color,
+      repositoryLocation
+    })
+    setCreating(false)
+    if (failure) setError(failure)
+    else onCreated()
+  }
+
+  return (
+    <form onSubmit={createProject}>
+      <Stack>
+        <ProjectCreationFields
+          color={color}
+          description={description}
+          error={error}
+          name={name}
+          onColorChange={setColor}
+          onDescriptionChange={setDescription}
+          onNameChange={setName}
+          onRepositoryLocationChange={(repositoryLocation) => {
+            setRepositoryLocation(repositoryLocation)
+            setError(null)
+          }}
+          repositoryLocation={repositoryLocation}
+        />
+        <Button loading={creating} type="submit">
+          Create
+        </Button>
+      </Stack>
+    </form>
+  )
+}
+
 function NewProjectModal({
   onClose,
   onCreateProject,
   opened
 }: NewProjectModalProps): React.JSX.Element {
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const projectColorSwatches = getProjectColorSwatches()
-  const [color, setColor] = useState(projectColorSwatches[0])
-
-  const close = (): void => {
-    setName('')
-    setDescription('')
-    setColor(projectColorSwatches[0])
-    onClose()
-  }
-
-  const createProject = (event: SubmitEvent<HTMLFormElement>): void => {
-    event.preventDefault()
-    onCreateProject(name, description, color)
-    close()
-  }
-
   return (
     <Modal
       centered
-      onClose={close}
+      onClose={onClose}
       opened={opened}
       removeScrollProps={{ removeScrollBar: false }}
       title="New Project"
     >
-      <form onSubmit={createProject}>
-        <Stack>
-          <ProjectFormFields
-            color={color}
-            description={description}
-            name={name}
-            onColorChange={setColor}
-            onDescriptionChange={setDescription}
-            onNameChange={setName}
-          />
-          <Button type="submit">Create</Button>
-        </Stack>
-      </form>
+      <NewProjectForm key={String(opened)} onCreateProject={onCreateProject} onCreated={onClose} />
     </Modal>
   )
 }

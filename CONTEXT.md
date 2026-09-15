@@ -9,6 +9,21 @@ canonical workspace.
 An executable body of work backed by one canonical Git repository and a collection of Work Items.
 _Avoid_: Board, arbitrary directory, non-Git workspace
 
+**Conversation**:
+A durable, Project-scoped exchange between a human and an Agent Runtime that may bind to one Work
+Item and its Runs.
+_Avoid_: Chat thread, Run, Agent Session
+
+**Conversation Turn**:
+One user request and the resulting Agent Runtime activity within a Conversation.
+_Avoid_: Run, Agent Session, message
+
+**Conversation Promotion**:
+The explicit creation of a draft Work Item from a Conversation's original objective and a selected
+plan or design, binding the Conversation to that Work Item and proposing the selection as its
+Planning Stage Result without starting a Run.
+_Avoid_: Automatic implementation, implicit Run start
+
 **Work Item**:
 A unit of project work that owns its Runs and moves through a human-guided lifecycle.
 _Avoid_: Detached prompt, card-only task

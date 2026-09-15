@@ -1,8 +1,8 @@
 # Provider Settings
 
 Provider Settings configures and inspects local Codex, Ollama, and LM Studio
-installations. It also owns the runtime processes it starts and connects local
-models to ai-agile Runs through Codex.
+installations. It also owns the runtime processes it starts and connects Codex to
+read-only Project Conversations.
 
 ## What is implemented
 
@@ -96,22 +96,19 @@ codex --oss --local-provider ollama -m qwen3:8b -s read-only -a never exec "Repl
 codex --oss --local-provider lmstudio -m qwen/qwen3-vl-8b -s read-only -a never exec "Reply with OK"
 ```
 
-For the Electron integration, keep one Codex app-server subprocess in the main process.
-After `initialize`, start each Run with `thread/start`, passing the selected local provider
-as `modelProvider`, the selected model as `model`, the project directory as `cwd`, and the
-Run's approval and sandbox policy. Send prompts with `turn/start`; validate and forward only
-the specific notifications the Run UI needs. `turn/interrupt` cancels a turn, and app shutdown
-must terminate the app-server process tree through `OwnedProcess`.
+For the Electron integration, one Codex app-server subprocess lives in the main process.
+Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts
+with `turn/start`. The main process derives the Project directory and fixes advisory authority to
+read-only with no approvals. `turn/interrupt` stops a turn, and app shutdown terminates the
+app-server process tree through `OwnedProcess`.
 
 The provider servers and the Codex harness have different jobs: Ollama or LM Studio loads and
 samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
 and turn lifecycle. No translation proxy is required for these two built-in providers.
 
-Open a work item and use **Run with a local model** to choose its provider, model, absolute
-project directory, sandbox, and approval policy. The main process checks the local provider,
-starts a Codex thread and turn, and streams validated agent-message text and terminal state back
-to that work item. Approval requests are declined until an approval UI is implemented. Cancel
-uses `turn/interrupt` and terminates the Codex process if the turn does not stop promptly.
+Open a Project to use its Conversation. The current Conversation slice uses the configured Codex
+model. Selecting Ollama or LM Studio as a Conversation target is deferred; their discovery and
+health controls remain available in Provider Settings.
 
 Model discovery cannot guarantee harness compatibility. A completion model must also accept
 Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
@@ -130,10 +127,11 @@ provider connection.
 | `src/main/providers/ProviderStore.ts`              | Independent settings and encrypted credential persistence          |
 | `src/main/providers/ProviderManager.ts`            | Discovery, health, model, allowance, and provider coordination     |
 | `src/main/providers/OwnedProcess.ts`               | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
-| `src/main/providers/CodexRun.ts`                   | One validated Codex thread/turn lifecycle for an ai-agile Run      |
+| `src/main/conversations/CodexConversation.ts`      | Validated resumable Codex thread and Turn lifecycle                |
+| `src/main/conversations/ConversationService.ts`    | Main-owned public Conversation command and projection boundary     |
 | `src/main/providers/protocol.ts`                   | Codex, Ollama, and LM Studio message schemas                       |
 | `src/renderer/src/components/ProviderSettings.tsx` | Settings and diagnostics UI                                        |
-| `src/renderer/src/components/RunPanel.tsx`         | Local-provider Run selection, output, and cancellation             |
+| `src/renderer/src/views/ConversationView.tsx`      | Project Conversation timeline, composer, Send, and Stop            |
 | `tests/providers.test.ts`                          | Security-boundary and process-lifecycle tests                      |
 
 ## How to test it
@@ -177,9 +175,9 @@ host; the automated checks and production build still passed.
 
 ## Known gaps and review findings
 
-Runs are currently ephemeral and support one active turn at a time. Persisted Run history and
-interactive approval decisions should be added only when the product has a durable Run model and
-approval UI; until then approvals fail closed and only validated agent text reaches the renderer.
+Conversations currently live for the main-process lifetime and allow one active Turn each.
+Persistence and interactive approval decisions belong to later Conversation slices; until then
+approvals fail closed and only validated agent text reaches the renderer.
 
 The review also found these smaller issues:
 

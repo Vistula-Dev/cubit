@@ -1,15 +1,22 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
-import { runEventSchema, runReplySchema, runRequestSchema, type RunAPI } from '../shared/runs'
+import {
+  conversationEventSchema,
+  conversationReplySchema,
+  conversationRequestSchema,
+  type ConversationAPI
+} from '../shared/conversations'
 import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
+import { projectReplySchema, projectRequestSchema, type ProjectAPI } from '../shared/projects'
 
 interface AppApi {
   persistence: {
     load: () => Promise<PersistenceResult<PersistedAppState>>
     save: (state: PersistedAppState) => Promise<PersistenceResult<void>>
   }
+  projects: ProjectAPI
   providers: ProviderAPI
-  runs: RunAPI
+  conversations: ConversationAPI
 }
 
 // Custom APIs for renderer
@@ -18,24 +25,30 @@ const api: AppApi = {
     load: () => ipcRenderer.invoke('persistence:load'),
     save: (state) => ipcRenderer.invoke('persistence:save', state)
   },
+  projects: {
+    request: async (request) => {
+      const input = projectRequestSchema.parse(request)
+      return projectReplySchema.parse(await ipcRenderer.invoke('projects:request', input))
+    }
+  },
   providers: {
     request: async (request) => {
       const input = providerRequestSchema.parse(request)
       return providerReplySchema.parse(await ipcRenderer.invoke('providers:request', input))
     }
   },
-  runs: {
+  conversations: {
     request: async (request) => {
-      const input = runRequestSchema.parse(request)
-      return runReplySchema.parse(await ipcRenderer.invoke('runs:request', input))
+      const input = conversationRequestSchema.parse(request)
+      return conversationReplySchema.parse(await ipcRenderer.invoke('conversations:request', input))
     },
     onEvent: (listener) => {
       const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
-        const result = runEventSchema.safeParse(value)
+        const result = conversationEventSchema.safeParse(value)
         if (result.success) listener(result.data)
       }
-      ipcRenderer.on('runs:event', receive)
-      return () => ipcRenderer.removeListener('runs:event', receive)
+      ipcRenderer.on('conversations:event', receive)
+      return () => ipcRenderer.removeListener('conversations:event', receive)
     }
   }
 }

@@ -7,16 +7,30 @@ import {
   providerIds,
   type ProviderId
 } from '../../shared/providers.ts'
-import { runEventSchema, runReplySchema, runRequestSchema } from '../../shared/runs.ts'
+import { conversationEventSchema, conversationReplySchema } from '../../shared/conversations.ts'
+import { ConversationService } from '../conversations/ConversationService.ts'
+import type { ProjectService } from '../projects/ProjectService.ts'
 import { ProviderManager } from './ProviderManager.ts'
 import { ProviderStore } from './ProviderStore.ts'
 
 export async function registerProviders(
   directory: string,
-  trusted: (window: BrowserWindow, url: string) => boolean
+  trusted: (window: BrowserWindow, url: string) => boolean,
+  projects: ProjectService
 ): Promise<ProviderManager> {
   const store = new ProviderStore(directory, safeStorage)
   const manager = new ProviderManager(store)
+  const conversations = new ConversationService(
+    (projectId) => projects.executionDirectory(projectId),
+    () => manager.connectConversation(),
+    (conversationEvent) => {
+      const safeEvent = conversationEventSchema.parse(conversationEvent)
+      for (const window of BrowserWindow.getAllWindows())
+        if (!window.webContents.isDestroyed())
+          window.webContents.send('conversations:event', safeEvent)
+    }
+  )
+  manager.onCodexExit(() => conversations.processStopped())
   let loadFailure: string | null = null
   try {
     await store.load()
@@ -121,31 +135,15 @@ export async function registerProviders(
     }
     return providerReplySchema.parse({ statuses: manager.statuses(), error })
   })
-  ipcMain.handle('runs:request', async (event, input: unknown) => {
+  ipcMain.handle('conversations:request', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (
       !window ||
       event.senderFrame !== event.sender.mainFrame ||
       !trusted(window, event.senderFrame.url)
     )
-      throw new Error('Untrusted Run request.')
-    const request = runRequestSchema.safeParse(input)
-    if (!request.success)
-      return runReplySchema.parse({ accepted: false, error: 'Invalid Run request.' })
-    try {
-      if (request.data.action === 'start')
-        await manager.startRun(request.data, (runEvent) => {
-          if (!event.sender.isDestroyed())
-            event.sender.send('runs:event', runEventSchema.parse(runEvent))
-        })
-      else await manager.cancelRun(request.data.runId)
-      return runReplySchema.parse({ accepted: true, error: null })
-    } catch {
-      return runReplySchema.parse({
-        accepted: false,
-        error: 'Run could not start. Check Codex, the local model, and the project directory.'
-      })
-    }
+      throw new Error('Untrusted Conversation request.')
+    return conversationReplySchema.parse(await conversations.request(input))
   })
   return manager
 }

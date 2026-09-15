@@ -10,10 +10,11 @@ import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
 import ProviderSettings from './components/ProviderSettings'
 import type { PersistedAppState } from '../../main/persistence/PersistenceService'
+import type { ProjectRequest } from '../../shared/projects'
 import { useEffect, useState } from 'react'
 
 interface AppState {
-  createProject: (name: string, description: string, color: string) => void
+  createProject: (request: ProjectRequest) => Promise<string | null>
   createWorkItem: (
     project: Project,
     name: string,
@@ -114,11 +115,22 @@ function useAppState(): AppState {
       .catch(() => setPersistenceError('Could not save application state.'))
   }
 
-  const createProject = (name: string, description: string, color: string): void => {
-    const project = new Project(name, description, color)
-    const nextProjects = [...projects, project]
-    setProjects(nextProjects)
-    persist(nextProjects, workItems)
+  const createProject = async (request: ProjectRequest): Promise<string | null> => {
+    try {
+      const reply = await window.api.projects.request(request)
+      if (!reply.ok) return reply.error
+      const project = new Project(
+        reply.project.name,
+        reply.project.description,
+        reply.project.color,
+        reply.project.repositoryLocation,
+        reply.project.id
+      )
+      setProjects((current) => [...current, project])
+      return null
+    } catch {
+      return 'Project creation is unavailable. Open this application in Electron.'
+    }
   }
 
   const editProject = (

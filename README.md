@@ -16,8 +16,8 @@ Open **Provider Settings** to configure Codex, Ollama, and LM Studio independent
 executable blank for PATH/common-install discovery, or choose a native executable.
 Windows Codex npm launchers are resolved to their native binary without a shell.
 Save configuration changes, then **Refresh status and models** or **Start / connect**.
-Model and reasoning selections are saved as provider defaults. Work items can run
-through Codex with a selected Ollama or LM Studio model; see
+Model and reasoning selections are saved as provider defaults. Project Conversations use
+the configured Codex model under enforced read-only repository access; see
 [Provider Settings](docs/provider-settings.md) for the boundary and manual procedure.
 
 Codex uses your normal CLI login and optional Codex home. Sign in with `codex login`
@@ -103,7 +103,7 @@ Electron test for every pull request and when code is pushed to `dev`.
 ### Testing
 
 ```bash
-# Existing Node test suites plus the Jest Run lifecycle suite
+# Existing Node test suites plus the Jest Conversation lifecycle suite
 $ pnpm test
 
 # Run either unit-test lane independently
@@ -113,21 +113,15 @@ $ pnpm test:jest
 # Build and run model-independent Electron E2E tests
 $ pnpm test:e2e
 
-# Build and manually run tests against installed local models
-$ pnpm test:e2e:local
 ```
 
-Jest tests the public Run contract and lifecycle: strict IPC payloads, exact Codex
-parameters, ordered output, terminal states, fail-closed approvals, cancellation,
-forced cleanup, malformed provider data, and secret-safe errors.
+Jest tests the public Conversation contract and lifecycle: strict IPC payloads, exact Codex
+parameters, thread resume, ordered output, terminal states, fail-closed approvals,
+interruption, malformed provider data, directory isolation, and secret-safe errors.
 
 The CI-safe Playwright test launches the built Electron app, verifies the renderer
-sandbox, creates a project and work item, opens the Run UI, and confirms that app
-shutdown leaves no child processes. Tests tagged `@local-model` are excluded from
-CI and only run through `pnpm test:e2e:local`. They use Ollama `qwen3:8b` and LM
-Studio `qwen/qwen3-vl-8b` by default, skip unavailable runtimes/models, and can be
-overridden with `OLLAMA_TEST_MODEL` or `LMSTUDIO_TEST_MODEL`. Playwright output is
-kept under ignored `output/playwright/` and is not uploaded by CI.
+sandbox, creates a Git-backed Project, and opens its Conversation composer. Playwright output
+is kept under ignored `output/playwright/` and is not uploaded by CI.
 
 Husky blocks a local push when `pnpm check` fails. The GitHub Actions `required` job
 reports failures on pull requests, but this private repository cannot enforce that
