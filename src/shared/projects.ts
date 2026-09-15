@@ -75,4 +75,5 @@ export type ProjectReply = z.infer<typeof projectReplySchema>
 
 export interface ProjectAPI {
   request: (request: ProjectRequest) => Promise<ProjectReply>
+  selectRepository: () => Promise<string | null>
 }

@@ -42,7 +42,10 @@ async function openProjectCreation(): Promise<void> {
 test('Project creation keeps an actionable repository failure open for correction', async () => {
   await openProjectCreation()
   const dialog = page.getByRole('dialog')
-  const repository = dialog.getByRole('textbox', { name: 'Repository directory' })
+  await expect(
+    dialog.getByRole('button', { name: 'Browse local repository folders' })
+  ).toBeVisible()
+  const repository = dialog.getByRole('textbox', { name: 'Local repository folder' })
   await repository.fill(join(userData, 'missing'))
   await dialog.getByRole('button', { name: 'Create' }).click()
   await expect(dialog.getByRole('alert')).toContainText('does not exist')
@@ -70,7 +73,7 @@ test('built app exposes the Project Conversation without renderer execution auth
 
   await openProjectCreation()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('textbox', { name: 'Repository directory' }).fill(process.cwd())
+  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
   await dialog.getByRole('button', { name: 'Create' }).click()
   await page.getByRole('button', { name: /E2E project/ }).click()
 
