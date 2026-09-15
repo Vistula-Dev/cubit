@@ -10,8 +10,6 @@ interface PendingRequest {
   timer: ReturnType<typeof setTimeout>
 }
 
-type MessageListener = (message: unknown) => boolean | void
-
 // Raw provider output never leaves this class and is never logged or persisted.
 export class OwnedProcess {
   private child: ChildProcessWithoutNullStreams
@@ -23,7 +21,6 @@ export class OwnedProcess {
   private closed: Promise<void>
   private ended = false
   private exitCode: number | null | undefined
-  private listeners = new Set<MessageListener>()
 
   constructor(
     executable: string,
@@ -105,10 +102,8 @@ export class OwnedProcess {
   private receive(value: unknown): void {
     const message = rpcMessageSchema.parse(value)
     if ('method' in message) {
-      let handled = false
-      for (const listener of this.listeners) handled = listener(message) === true || handled
       // Settings never authorizes provider-initiated tools or arbitrary requests.
-      if (message.id !== undefined && !handled)
+      if (message.id !== undefined)
         this.write({ id: message.id, error: { code: -32601, message: 'Unsupported request' } })
       return
     }
@@ -129,15 +124,6 @@ export class OwnedProcess {
 
   initialized(): void {
     this.write({ method: 'initialized' })
-  }
-
-  onMessage(listener: MessageListener): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
-
-  decline(id: number | string): void {
-    this.write({ id, result: { decision: 'decline' } })
   }
 
   async request<T>(

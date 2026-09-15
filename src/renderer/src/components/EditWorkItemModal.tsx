@@ -3,6 +3,7 @@ import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmati
 import { ExecutionProposalControl } from '@renderer/components/ExecutionProposalControl'
 import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
 import { WorkItemTimeline } from '@renderer/components/WorkItemTimeline'
+import { getLatestExecutionProposal } from '@renderer/models/agentRuns'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { useState, type SubmitEvent } from 'react'
 import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
@@ -41,6 +42,7 @@ export function EditWorkItemModal({
   const [description, setDescription] = useState(workItem.description)
   const [name, setName] = useState(workItem.name)
   const [nameError, setNameError] = useState<string>()
+  const hasExecutionProposal = Boolean(getLatestExecutionProposal(workItem))
 
   const save = (): void => onEdit(name.trim() || workItem.name, description, assistanceMode)
 
@@ -85,7 +87,7 @@ export function EditWorkItemModal({
           <Text c="dimmed" size="sm">
             Lifecycle state: {workItem.lifecycleState}
           </Text>
-          {assistanceMode && (
+          {assistanceMode && !hasExecutionProposal && (
             <ExecutionProposalControl
               activeRun={activeRun}
               anotherRunActive={anotherRunActive}

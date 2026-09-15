@@ -1,6 +1,5 @@
 import type { AgentRunAPI } from '../shared/agentRuns'
 import type { ProviderAPI } from '../shared/providers'
-import type { RunAPI } from '../shared/runs'
 import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
 
 interface AppApi {
@@ -14,7 +13,6 @@ interface AppApi {
   }
   providers: ProviderAPI
   agentRuns: AgentRunAPI
-  runs: RunAPI
 }
 
 declare global {

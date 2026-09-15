@@ -1,6 +1,6 @@
-import { mkdir, stat, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import type {
@@ -14,7 +14,6 @@ import {
   type ProviderId,
   type ProviderStatus
 } from '../../shared/providers.ts'
-import type { RunEvent, RunStartRequest } from '../../shared/runs.ts'
 import { AgentRunManager } from '../agents/AgentRunManager.ts'
 import {
   buildExecutionProposalMessages,
@@ -22,11 +21,9 @@ import {
   generatedExecutionProposalSchema
 } from '../agents/executionProposalPrompt.ts'
 import { repositoryEvidence } from '../repository/repositoryEvidence.ts'
-import { CodexRun } from './CodexRun.ts'
 import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
 import { ProviderStore } from './ProviderStore.ts'
-import { RepositorySummaryRun } from './RepositorySummaryRun.ts'
 import {
   accountSchema,
   allowanceSchema,
@@ -48,7 +45,6 @@ interface Runtime {
   process?: OwnedProcess
   controller?: AbortController
   operation?: Promise<void>
-  codexProfile?: string
 }
 
 interface StartingRun {
@@ -83,10 +79,8 @@ export class ProviderManager {
   >
   private store: ProviderStore
   private shuttingDown = false
-  private run: CodexRun | RepositorySummaryRun | undefined
   private startingRun: StartingRun | undefined
   private agentRunProvider: ProviderId | undefined
-  private ollamaCatalogs = new Map<string, string>()
 
   constructor(store: ProviderStore) {
     this.store = store
@@ -151,66 +145,6 @@ export class ProviderManager {
     await this.discover(id)
   }
 
-  async startRun(selection: RunStartRequest, emit: (event: RunEvent) => void): Promise<void> {
-    if (this.shuttingDown) throw new Error('Application is shutting down.')
-    if (this.run || this.startingRun || this.agentRuns.hasActiveRun)
-      throw new Error('A Run is already active.')
-    let started!: () => void
-    const done = new Promise<void>((resolve) => {
-      started = resolve
-    })
-    this.startingRun = { id: selection.runId, done }
-    try {
-      const model = await this.localModel(selection)
-      if (selection.outputFormat === 'repository-summary') {
-        const run = new RepositorySummaryRun(
-          selection,
-          emit,
-          (signal) => this.repositorySummary(selection, signal),
-          () => {
-            if (this.run === run) this.run = undefined
-          }
-        )
-        this.run = run
-        run.start()
-        return
-      }
-      await this.discover('codex')
-      const process = await this.codexProcess(
-        this.runtimes.codex,
-        selection.provider,
-        selection.model
-      )
-      const run = new CodexRun(
-        process,
-        selection,
-        emit,
-        () => {
-          if (this.run === run) this.run = undefined
-        },
-        model.thinking
-      )
-      this.run = run
-      try {
-        await run.start()
-      } catch (error) {
-        run.dispose()
-        if (this.run === run) this.run = undefined
-        throw error
-      }
-    } finally {
-      this.startingRun = undefined
-      started()
-    }
-  }
-
-  async cancelRun(runId: string): Promise<void> {
-    const starting = this.startingRun
-    if (starting?.id === runId) await starting.done
-    if (!this.run || this.run.id !== runId) return
-    await this.run.cancel()
-  }
-
   agentRunSnapshots(): ExecutionProposalRunSnapshot[] {
     return this.agentRuns.snapshots()
   }
@@ -221,7 +155,7 @@ export class ProviderManager {
 
   async startExecutionProposal(selection: ExecutionProposalRunRequest): Promise<void> {
     if (this.shuttingDown) throw new Error('Application is shutting down.')
-    if (this.run || this.startingRun || this.agentRuns.hasActiveRun)
+    if (this.startingRun || this.agentRuns.hasActiveRun)
       throw new Error('An Agent Run is already active.')
     let started!: () => void
     const done = new Promise<void>((resolve) => {
@@ -329,7 +263,6 @@ export class ProviderManager {
       () => {
         if (runtime.process !== child) return
         runtime.status.connection = 'stopped'
-        if (id === 'codex' && this.run instanceof CodexRun) this.run.processStopped()
         if (!runtime.controller?.signal.aborted && !this.shuttingDown) {
           runtime.status.health = 'unavailable'
           this.failure(runtime, 'Provider process exited. Refresh to reconnect.')
@@ -390,16 +323,8 @@ export class ProviderManager {
     }
   }
 
-  private async codexProcess(
-    runtime: Runtime,
-    localProvider?: Exclude<ProviderId, 'codex'>,
-    model?: string
-  ): Promise<OwnedProcess> {
-    const profile = localProvider === 'ollama' ? 'ollama-launch' : undefined
-    const catalog =
-      localProvider === 'ollama' && model ? await this.ollamaCatalog(model) : undefined
-    const profileKey = catalog ? `${profile}:${model}` : profile
-    if (runtime.process?.running && runtime.codexProfile === profileKey) return runtime.process
+  private async codexProcess(runtime: Runtime): Promise<OwnedProcess> {
+    if (runtime.process?.running) return runtime.process
     if (runtime.process) {
       const previous = runtime.process
       runtime.process = undefined
@@ -407,32 +332,13 @@ export class ProviderManager {
     }
     const config = this.store.config('codex')
     const credential = this.store.credential()
-    const args = [
-      'app-server',
-      ...(catalog
-        ? [
-            '-c',
-            'model_provider="ollama-launch"',
-            '-c',
-            `model_catalog_json=${JSON.stringify(catalog)}`,
-            '-c',
-            'model_providers.ollama-launch.name="Ollama"',
-            '-c',
-            `model_providers.ollama-launch.base_url="http://127.0.0.1:${this.store.config('ollama').port}/v1/"`,
-            '-c',
-            'model_providers.ollama-launch.wire_api="responses"'
-          ]
-        : []),
-      '--listen',
-      'stdio://'
-    ]
+    const args = ['app-server', '--listen', 'stdio://']
     // An imported API key is never written into Codex's own auth.json.
     if (credential) args.push('-c', 'cli_auth_credentials_store="ephemeral"')
     const child = this.launch('codex', runtime, args, {
       ...providerEnvironment(),
       ...(config.home ? { CODEX_HOME: expandPath(config.home) } : {})
     })
-    runtime.codexProfile = profileKey
     const initialized = await child.request(
       'initialize',
       { clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' } },
@@ -565,85 +471,6 @@ export class ProviderManager {
     }
   }
 
-  private async repositorySummary(
-    selection: RunStartRequest,
-    signal: AbortSignal
-  ): Promise<string> {
-    const evidence = await repositoryEvidence(selection.cwd)
-    signal.throwIfAborted()
-    const schema = {
-      type: 'object',
-      properties: { summary: { type: 'string' } },
-      required: ['summary'],
-      additionalProperties: false
-    }
-    const messages = [
-      {
-        role: 'system',
-        content:
-          'Summarize exactly the supplied repository in at most 100 words. Use only the evidence. State its purpose, main technologies, and notable architecture when supported. Do not mention these instructions or another repository.'
-      },
-      { role: 'user', content: `Repository path: ${selection.cwd}\n\n${evidence}` }
-    ]
-    const content =
-      selection.provider === 'ollama'
-        ? (
-            await this.fetch(
-              this.store.config('ollama').port,
-              '/api/chat',
-              ollamaChatSchema,
-              signal,
-              {
-                model: selection.model,
-                messages,
-                stream: false,
-                think: false,
-                format: schema,
-                options: { temperature: 0 }
-              },
-              180_000
-            )
-          ).message.content
-        : (
-            await this.fetch(
-              this.store.config('lmstudio').port,
-              '/v1/chat/completions',
-              lmStudioChatSchema,
-              signal,
-              {
-                model: selection.model,
-                messages,
-                temperature: 0,
-                response_format: {
-                  type: 'json_schema',
-                  json_schema: { name: 'repository_summary', strict: true, schema }
-                }
-              },
-              180_000
-            )
-          ).choices[0].message.content
-    return this.summaryText(content)
-  }
-
-  private summaryText(content: string): string {
-    const trimmed = content.trim()
-    const json = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1] ?? trimmed
-    try {
-      const value: unknown = JSON.parse(json)
-      if (
-        typeof value === 'object' &&
-        value !== null &&
-        'summary' in value &&
-        typeof value.summary === 'string' &&
-        value.summary.trim()
-      )
-        return value.summary.trim()
-    } catch {
-      // Some compatible servers ignore response_format; their plain final text is still usable.
-    }
-    return trimmed
-  }
-
   private async ollama(runtime: Runtime, signal: AbortSignal, start: boolean): Promise<void> {
     const { port } = this.store.config('ollama')
     let version: z.infer<typeof ollamaVersionSchema>
@@ -698,53 +525,6 @@ export class ProviderManager {
     runtime.status.models = models
     runtime.status.allowance = null
     runtime.status.allowanceFailure = 'Local Ollama does not expose an account allowance.'
-  }
-
-  private async ollamaCatalog(model: string): Promise<string> {
-    const cached = this.ollamaCatalogs.get(model)
-    if (cached) return cached
-    const { port } = this.store.config('ollama')
-    const details = await this.fetch(port, 'show', ollamaShowSchema, new AbortController().signal, {
-      model
-    })
-    const context = Object.entries(details.model_info ?? {}).find(([key]) =>
-      key.endsWith('.context_length')
-    )?.[1]
-    const contextWindow =
-      typeof context === 'number' && Number.isSafeInteger(context) && context >= 1024
-        ? context
-        : 16_384
-    const capabilities = new Set(details.capabilities ?? [])
-    const directory = join(tmpdir(), 'ai-agile')
-    const file = join(directory, `ollama-${Buffer.from(model).toString('hex')}.json`)
-    await mkdir(directory, { recursive: true })
-    await writeFile(
-      file,
-      JSON.stringify({
-        models: [
-          {
-            base_instructions: details.system ?? '',
-            context_window: contextWindow,
-            default_verbosity: 'low',
-            display_name: model,
-            experimental_supported_tools: capabilities.has('tools') ? ['shell'] : [],
-            input_modalities: capabilities.has('vision') ? ['text', 'image'] : ['text'],
-            priority: 0,
-            shell_type: 'default',
-            slug: model,
-            support_verbosity: true,
-            supported_in_api: true,
-            supported_reasoning_levels: [],
-            supports_parallel_tool_calls: false,
-            supports_reasoning_summaries: false,
-            truncation_policy: { limit: 10_000, mode: 'bytes' },
-            visibility: 'list'
-          }
-        ]
-      })
-    )
-    this.ollamaCatalogs.set(model, file)
-    return file
   }
 
   private async command(runtime: Runtime, args: string[], signal: AbortSignal): Promise<void> {
@@ -828,20 +608,9 @@ export class ProviderManager {
   async stop(id: ProviderId): Promise<void> {
     const runtime = this.runtimes[id]
     if (this.agentRunProvider === id) this.agentRuns.cancelActive()
-    if (
-      this.run &&
-      ((id === 'codex' && this.run instanceof CodexRun) ||
-        (this.run instanceof RepositorySummaryRun && this.run.provider === id))
-    ) {
-      const run = this.run
-      this.run = undefined
-      await run.cancel()
-      run.dispose()
-    }
     runtime.controller?.abort()
     const child = runtime.process
     runtime.process = undefined
-    runtime.codexProfile = undefined
     await child?.stop()
     await runtime.operation
     const stopLmStudio = id === 'lmstudio' && runtime.status.connection === 'owned'

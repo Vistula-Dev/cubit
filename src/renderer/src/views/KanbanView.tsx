@@ -1,15 +1,25 @@
-import { ActionIcon, Box, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Group,
+  Modal,
+  SegmentedControl,
+  Stack,
+  Text,
+  Title
+} from '@mantine/core'
 import { ArrowLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { EditWorkItemModal } from '@renderer/components/EditWorkItemModal'
 import KanbanBoard from '@renderer/components/KanbanBoard'
-import { RunPanel } from '@renderer/components/RunPanel'
 import { type KanbanColumnId, type KanbanItemOrder } from '@renderer/models/kanban'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
+import { AutomationView } from '@renderer/views/AutomationView'
 import { useState, type SubmitEvent } from 'react'
 import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
 
@@ -62,6 +72,8 @@ interface ProjectHeaderProps {
   onReturn: () => void
   project: Project
 }
+
+type ProjectViewMode = 'kanban' | 'automation'
 
 function EditProjectModal({
   onClose,
@@ -127,16 +139,6 @@ function EditProjectModal({
             repositoryLocation={repositoryLocation}
             repositoryLocationError={repositoryLocationError}
           />
-          {project.repositoryLocation && (
-            <RunPanel
-              cwd={project.repositoryLocation}
-              outputFormat="repository-summary"
-              prompt="Summarize this repository."
-              sandbox="read-only"
-              startLabel="Summarize repository"
-              title="Repository summary"
-            />
-          )}
           <Button type="submit">Update Project</Button>
           <DeleteConfirmationControl
             confirmationText="Delete this project permanently? This will also discard all associated work items and runs."
@@ -221,6 +223,7 @@ function KanbanView({
   const [creatingWorkItem, setCreatingWorkItem] = useState(false)
   const [editingProject, setEditingProject] = useState(false)
   const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
+  const [viewMode, setViewMode] = useState<ProjectViewMode>('kanban')
 
   return (
     <main className="mx-auto w-full max-w-7xl">
@@ -229,13 +232,47 @@ function KanbanView({
         onReturn={onReturnToProjects}
         project={project}
       />
-      <Box mt="md" pt="xs" style={{ borderTop: `2px solid ${project.color}` }}>
-        <KanbanBoard
-          onCreateWorkItem={() => setCreatingWorkItem(true)}
-          onMoveWorkItem={onMoveWorkItem}
-          onOpenWorkItem={setEditingWorkItem}
-          workItems={workItems}
+      <Group justify="flex-end" mt="md">
+        <SegmentedControl
+          aria-label="Project view"
+          data={[
+            { label: 'Kanban', value: 'kanban' },
+            { label: 'Automation', value: 'automation' }
+          ]}
+          onChange={(value) => setViewMode(value as ProjectViewMode)}
+          styles={{
+            indicator: { backgroundColor: 'var(--color-background)' },
+            label: { color: 'var(--color-foreground)' },
+            root: { backgroundColor: 'var(--color-background-secondary)' }
+          }}
+          value={viewMode}
         />
+      </Group>
+      <Box mt="md" pt="xs" style={{ borderTop: `2px solid ${project.color}` }}>
+        {viewMode === 'kanban' ? (
+          <KanbanBoard
+            onCreateWorkItem={() => setCreatingWorkItem(true)}
+            onMoveWorkItem={onMoveWorkItem}
+            onOpenWorkItem={setEditingWorkItem}
+            workItems={workItems}
+          />
+        ) : (
+          <AutomationView
+            agentRuns={agentRuns}
+            hasRepository={Boolean(project.repositoryLocation)}
+            onCancelAgentRun={onCancelAgentRun}
+            onGenerateExecutionProposal={(workItem, provider, model) =>
+              onGenerateExecutionProposal(
+                workItem,
+                workItem.name,
+                workItem.description,
+                provider,
+                model
+              )
+            }
+            workItems={workItems}
+          />
+        )}
       </Box>
       <EditProjectModal
         onClose={() => setEditingProject(false)}

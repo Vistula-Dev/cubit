@@ -6,7 +6,6 @@ import {
   type AgentRunAPI
 } from '../shared/agentRuns'
 import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
-import { runEventSchema, runReplySchema, runRequestSchema, type RunAPI } from '../shared/runs'
 import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
 
 interface AppApi {
@@ -20,7 +19,6 @@ interface AppApi {
   }
   providers: ProviderAPI
   agentRuns: AgentRunAPI
-  runs: RunAPI
 }
 
 // Custom APIs for renderer
@@ -51,20 +49,6 @@ const api: AppApi = {
       }
       ipcRenderer.on('agent-runs:event', receive)
       return () => ipcRenderer.removeListener('agent-runs:event', receive)
-    }
-  },
-  runs: {
-    request: async (request) => {
-      const input = runRequestSchema.parse(request)
-      return runReplySchema.parse(await ipcRenderer.invoke('runs:request', input))
-    },
-    onEvent: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
-        const result = runEventSchema.safeParse(value)
-        if (result.success) listener(result.data)
-      }
-      ipcRenderer.on('runs:event', receive)
-      return () => ipcRenderer.removeListener('runs:event', receive)
     }
   }
 }

@@ -50,7 +50,6 @@ export function ProjectColorInput({ color, onChange }: ProjectColorInputProps): 
               aria-label="Pick a color from the screen"
               disabled={!supported}
               onClick={pickColor}
-              style={{ color: 'var(--color-foreground)' }}
               variant="default"
             >
               <EyedropperIcon size={18} />

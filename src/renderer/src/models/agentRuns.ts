@@ -1,4 +1,5 @@
 import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns.ts'
+import type { ExecutionProposal } from '../../../shared/executionProposal.ts'
 import type { ProviderStatus } from '../../../shared/providers.ts'
 import type { WorkItem } from './WorkItem.ts'
 
@@ -19,6 +20,18 @@ export function getDefaultLocalModelSelection(
     localStatuses.find(({ available }) => available) ??
     localStatuses[0]
   return status ? { provider: status.id, model: status.config.model || null } : null
+}
+
+export function getLatestExecutionProposal(workItem: WorkItem): ExecutionProposal | null {
+  const entry = workItem.timeline
+    .toReversed()
+    .find(({ type }) => type === 'execution_proposal_ready')
+  return entry?.type === 'execution_proposal_ready' ? entry.payload : null
+}
+
+export function getCurrentExecutionProposalFailure(workItem: WorkItem): string | null {
+  const entry = workItem.timeline.at(-1)
+  return entry?.type === 'execution_proposal_failed' ? entry.payload.message : null
 }
 
 export function recordExecutionProposalRun(

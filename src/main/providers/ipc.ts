@@ -12,7 +12,6 @@ import {
   providerIds,
   type ProviderId
 } from '../../shared/providers.ts'
-import { runEventSchema, runReplySchema, runRequestSchema } from '../../shared/runs.ts'
 import { ProviderManager } from './ProviderManager.ts'
 import { ProviderStore } from './ProviderStore.ts'
 
@@ -133,37 +132,6 @@ export async function registerProviders(
       }
     }
     return providerReplySchema.parse({ statuses: manager.statuses(), error })
-  })
-  ipcMain.handle('runs:request', async (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted Run request.')
-    const request = runRequestSchema.safeParse(input)
-    if (!request.success)
-      return runReplySchema.parse({ accepted: false, error: 'Invalid Run request.' })
-    try {
-      if (request.data.action === 'start')
-        await manager.startRun(request.data, (runEvent) => {
-          if (!event.sender.isDestroyed())
-            event.sender.send('runs:event', runEventSchema.parse(runEvent))
-        })
-      else await manager.cancelRun(request.data.runId)
-      return runReplySchema.parse({ accepted: true, error: null })
-    } catch (error) {
-      // Temporary diagnostic logging; remove after investigating run failures.
-      console.error('Raw run startup error:', error)
-      return runReplySchema.parse({
-        accepted: false,
-        error:
-          error instanceof Error
-            ? error.message.slice(0, 300)
-            : 'Run could not start. Check Codex, the local model, and the project directory.'
-      })
-    }
   })
   ipcMain.handle('agent-runs:request', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)

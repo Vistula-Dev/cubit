@@ -6,7 +6,9 @@ import {
 } from '../src/main/agents/executionProposalPrompt.ts'
 import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 import {
+  getCurrentExecutionProposalFailure,
   getDefaultLocalModelSelection,
+  getLatestExecutionProposal,
   recordExecutionProposalRun
 } from '../src/renderer/src/models/agentRuns.ts'
 import { agentRunRequestSchema, agentRunSnapshotSchema } from '../src/shared/agentRuns.ts'
@@ -147,6 +149,26 @@ test('records each replayed Agent Run transition exactly once', () => {
     ['work_item_created', 'execution_proposal_requested', 'execution_proposal_ready']
   )
   assert.equal(workItem.timeline.at(-1)?.agentRunId, runId)
+})
+
+test('derives the latest proposal and current failure from the timeline', () => {
+  const workItem = WorkItem.create(crypto.randomUUID(), 'Assisted task', '', true, 0)
+  workItem.recordTimelineEntry({
+    type: 'execution_proposal_ready',
+    description: 'Execution proposal is ready.',
+    payload: proposal
+  })
+
+  assert.deepEqual(getLatestExecutionProposal(workItem), proposal)
+  assert.equal(getCurrentExecutionProposalFailure(workItem), null)
+
+  workItem.recordTimelineEntry({
+    type: 'execution_proposal_failed',
+    description: 'Execution proposal generation failed.',
+    payload: { message: 'Provider unavailable.' }
+  })
+  assert.deepEqual(getLatestExecutionProposal(workItem), proposal)
+  assert.equal(getCurrentExecutionProposalFailure(workItem), 'Provider unavailable.')
 })
 
 test('recovers a missed start before recording a retained failure', () => {

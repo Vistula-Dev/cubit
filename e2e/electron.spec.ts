@@ -196,6 +196,11 @@ test('built Electron app keeps the renderer sandboxed and opens the Work Item ti
   await expect(page.getByLabel('Provider', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Model', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Generate execution proposal' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Update Work Item' }).click()
+  await page.getByText('Automation', { exact: true }).click()
+  await expect(page.getByRole('navigation', { name: 'Assisted Work Items' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Execution proposal' })).toBeVisible()
+  await expect(page.getByText('No execution proposal has been generated yet.')).toBeVisible()
   await closeAndCheckProcesses()
 })
 
