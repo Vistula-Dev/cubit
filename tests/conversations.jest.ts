@@ -4,13 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
+import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { conversationRequestSchema, type ConversationEvent } from '../src/shared/conversations.ts'
 
 const fakeServer = String.raw`
   const rl = require('node:readline').createInterface({ input: process.stdin });
   const send = value => process.stdout.write(JSON.stringify(value) + '\n');
+  let thread = 0;
   let turn = 0;
-  let started = false;
+  const threads = new Set();
   rl.on('line', line => {
     const message = JSON.parse(line);
     const policyIsSafe = message.params?.cwd === process.cwd() &&
@@ -18,14 +20,15 @@ const fakeServer = String.raw`
       message.params?.approvalPolicy === 'never' &&
       message.params?.serviceName === 'ai_agile';
     if (message.method === 'thread/start') {
-      const valid = policyIsSafe && !started;
-      started = true;
+      const id = ++thread === 1 ? 'provider-thread' : 'provider-thread-' + thread;
+      const valid = policyIsSafe;
+      threads.add(id);
       return send(valid
-        ? { id: message.id, result: { thread: { id: 'provider-thread' } } }
-        : { id: message.id, error: { code: -1, message: 'unsafe or restarted' } });
+        ? { id: message.id, result: { thread: { id } } }
+        : { id: message.id, error: { code: -1, message: 'unsafe' } });
     }
-    if (message.method === 'thread/resume') return send(policyIsSafe && started && message.params.threadId === 'provider-thread'
-      ? { id: message.id, result: { thread: { id: 'provider-thread' } } }
+    if (message.method === 'thread/resume') return send(policyIsSafe && threads.has(message.params.threadId)
+      ? { id: message.id, result: { thread: { id: message.params.threadId } } }
       : { id: message.id, error: { code: -2, message: 'wrong thread' } });
     if (message.method === 'turn/start') {
       turn += 1;
@@ -34,26 +37,32 @@ const fakeServer = String.raw`
       if (prompt === 'immediate') {
         return process.stdout.write([
           { id: message.id, result: { turn: { id, status: 'inProgress' } } },
-          { method: 'item/agentMessage/delta', params: { threadId: 'provider-thread', turnId: id, itemId: 'item', delta: 'Hello ' } },
-          { method: 'item/agentMessage/delta', params: { threadId: 'provider-thread', turnId: id, itemId: 'item', delta: 'world' } },
-          { method: 'turn/completed', params: { threadId: 'provider-thread', turn: { id, status: 'completed' } } }
+          { method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'Hello ' } },
+          { method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'world' } },
+          { method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } }
         ].map(JSON.stringify).join('\n') + '\n');
       }
       send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
       setTimeout(() => {
         if (prompt === 'malformed')
           return send({ method: 'item/agentMessage/delta', params: { threadId: 'provider-thread', turnId: id, itemId: 'item', delta: 42 } });
-        send({ method: 'item/agentMessage/delta', params: { threadId: 'provider-thread', turnId: id, itemId: 'item', delta: prompt === 'stop' ? 'Partial' : 'Hello ' } });
+        if (prompt === 'oversized') {
+          for (let index = 0; index < 10; index++)
+            send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'x'.repeat(100000) } });
+          send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'x' } });
+          return;
+        }
+        send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: prompt === 'stop' ? 'Partial' : 'Hello ' } });
         if (prompt !== 'stop') {
-          send({ method: 'item/agentMessage/delta', params: { threadId: 'provider-thread', turnId: id, itemId: 'item', delta: 'world' } });
-          send({ method: 'turn/completed', params: { threadId: 'provider-thread', turn: { id, status: 'completed' } } });
+          send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'world' } });
+          send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } });
         }
       }, 5);
       return;
     }
     if (message.method === 'turn/interrupt') {
       send({ id: message.id, result: {} });
-      setTimeout(() => send({ method: 'turn/completed', params: { threadId: 'provider-thread', turn: { id: message.params.turnId, status: 'interrupted' } } }), 5);
+      setTimeout(() => send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id: message.params.turnId, status: 'interrupted' } } }), 5);
     }
   });
 `
@@ -111,10 +120,6 @@ describe('public Conversation contract', () => {
       await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.assistantText === 'Partial')
       const overlapping = await service.request({ action: 'send', conversationId, prompt: 'third' })
       expect(overlapping).toEqual({ ok: false, error: 'A Conversation Turn is already active.' })
-      expect(await service.request({ action: 'send', projectId, prompt: 'third' })).toEqual({
-        ok: false,
-        error: 'A Conversation Turn is already active.'
-      })
       await service.request({ action: 'stop', conversationId })
       await second
       expect(events.at(-1)?.conversation.turns.at(-1)).toMatchObject({
@@ -122,10 +127,163 @@ describe('public Conversation contract', () => {
         assistantText: 'Partial',
         status: 'interrupted'
       })
+
+      await service.request({ action: 'send', conversationId, prompt: 'oversized' })
+      await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.status === 'failed')
+      const oversized = events.at(-1)?.conversation.turns.at(-1)
+      expect(oversized).toMatchObject({
+        error: 'Assistant output exceeded the maximum length.',
+        status: 'failed'
+      })
+      expect(oversized?.assistantText).toHaveLength(1_000_000)
+      expect(child.running).toBe(true)
       expect((await service.request({ action: 'read', projectId })).ok).toBe(true)
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('persists history and restores projections, cursors, and deletion rules', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-repository-'))
+    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-state-'))
+    const projectId = crypto.randomUUID()
+    const persistence = new PersistenceService(userData)
+    const { child, events } = createFixture(repository, projectId)
+    const savedService = new ConversationService(
+      async () => repository,
+      async () => ({ process: child }),
+      (event) => events.push(event),
+      persistence
+    )
+
+    try {
+      expect((await savedService.load()).ok).toBe(true)
+      const sent = await savedService.request({
+        action: 'send',
+        projectId,
+        prompt: 'immediate'
+      })
+      expect(sent.ok).toBe(true)
+      if (!sent.ok || !sent.conversation) return
+      const conversationId = sent.conversation.id
+      await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.status === 'completed')
+      await savedService.request({ action: 'rename', conversationId, title: 'Renamed' })
+
+      const restartedEvents: ConversationEvent[] = []
+      const restarted = new ConversationService(
+        async () => repository,
+        async () => ({ process: child }),
+        (event) => restartedEvents.push(event),
+        persistence
+      )
+      expect((await restarted.load()).ok).toBe(true)
+      const restored = await restarted.request({ action: 'read', conversationId })
+      expect(restored).toMatchObject({
+        ok: true,
+        conversation: {
+          id: conversationId,
+          title: 'Renamed',
+          provider: { threadId: 'provider-thread', turnId: 'provider-turn-1' },
+          turns: [
+            {
+              prompt: 'immediate',
+              assistantText: 'Hello world',
+              status: 'completed',
+              messages: [
+                { role: 'user', content: 'immediate' },
+                { role: 'assistant', content: 'Hello world' }
+              ]
+            }
+          ]
+        }
+      })
+
+      const second = await restarted.request({ action: 'send', projectId, prompt: 'immediate' })
+      expect(second.ok).toBe(true)
+      if (!second.ok || !second.conversation) return
+      await waitFor(
+        () =>
+          restartedEvents.at(-1)?.conversation.id === second.conversation?.id &&
+          restartedEvents.at(-1)?.conversation.status === 'completed'
+      )
+      const history = await restarted.request({ action: 'list', projectId })
+      expect(history.ok && history.conversations?.map(({ id }) => id)).toEqual([
+        second.conversation.id,
+        conversationId
+      ])
+      expect(
+        await restarted.request({ action: 'delete', conversationId: second.conversation.id })
+      ).toMatchObject({ ok: true, conversation: null })
+      const activeSend = restarted.request({
+        action: 'send',
+        conversationId,
+        prompt: 'stop'
+      })
+      await waitFor(
+        () => restartedEvents.at(-1)?.conversation.turns.at(-1)?.assistantText === 'Partial'
+      )
+      expect(await restarted.request({ action: 'delete', conversationId })).toEqual({
+        ok: false,
+        error: 'Active Conversations cannot be deleted.'
+      })
+      await restarted.request({ action: 'stop', conversationId })
+      await activeSend
+      expect(await restarted.request({ action: 'delete', conversationId })).toMatchObject({
+        ok: true,
+        conversation: null
+      })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  test('recovers an active persisted turn as interrupted with its provider cursor', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-recovery-repository-'))
+    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-recovery-state-'))
+    const projectId = crypto.randomUUID()
+    const persistence = new PersistenceService(userData)
+    const { child, events } = createFixture(repository, projectId)
+    const savedService = new ConversationService(
+      async () => repository,
+      async () => ({ process: child }),
+      (event) => events.push(event),
+      persistence
+    )
+
+    try {
+      await savedService.load()
+      const created = await savedService.request({ action: 'send', projectId, prompt: 'stop' })
+      expect(created.ok).toBe(true)
+      if (!created.ok || !created.conversation) return
+      await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.assistantText === 'Partial')
+
+      const restarted = new ConversationService(
+        async () => repository,
+        async () => ({ process: child }),
+        () => {},
+        persistence
+      )
+      expect((await restarted.load()).ok).toBe(true)
+      expect(
+        await restarted.request({ action: 'read', conversationId: created.conversation.id })
+      ).toMatchObject({
+        ok: true,
+        conversation: {
+          provider: { threadId: 'provider-thread', turnId: 'provider-turn-1' },
+          status: 'interrupted',
+          error: 'Conversation Turn interrupted by application restart.',
+          turns: [{ status: 'interrupted' }]
+        }
+      })
+
+      await savedService.request({ action: 'stop', conversationId: created.conversation.id })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
     }
   })
 
@@ -146,6 +304,7 @@ describe('public Conversation contract', () => {
     expect(conversationRequestSchema.safeParse({ action: 'exec', command: 'whoami' }).success).toBe(
       false
     )
+    expect(conversationRequestSchema.safeParse({ action: 'new', projectId }).success).toBe(false)
 
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-malformed-'))
     const { child, events, service } = createFixture(repository)

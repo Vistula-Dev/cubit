@@ -60,6 +60,24 @@ test('public Project commands reject unusable repositories and retain the canoni
       await projects.executionDirectory(reply.project.id),
       await realpath(validRepository)
     )
+    const workItem = await projects.request({
+      action: 'createWorkItem',
+      projectId: reply.project.id,
+      name: 'Work item',
+      description: '',
+      assistanceMode: true
+    })
+    assert.equal(workItem.ok, true)
+    assert.equal(workItem.ok && workItem.workItems.length, 1)
+    const edited = await projects.request({
+      action: 'edit',
+      projectId: reply.project.id,
+      name: '  Trimmed project  ',
+      description: 'Updated',
+      color: 'var(--color-project-2)'
+    })
+    assert.equal(edited.ok, true)
+    assert.equal(edited.ok && edited.project?.name, 'Trimmed project')
     const concurrent = await Promise.all(
       Array.from({ length: 20 }, (_, index) =>
         projects.request({
@@ -76,6 +94,30 @@ test('public Project commands reject unusable repositories and retain the canoni
       true,
       JSON.stringify(concurrent)
     )
+    const otherProject = concurrent[0]
+    if (!workItem.ok || !otherProject.ok || !otherProject.project) return
+    const otherWorkItem = await projects.request({
+      action: 'createWorkItem',
+      projectId: otherProject.project.id,
+      name: 'Other Work Item',
+      description: '',
+      assistanceMode: false
+    })
+    if (!otherWorkItem.ok) return
+    const workItemId = workItem.workItems[0].id
+    const otherWorkItemId = otherWorkItem.workItems.find(
+      ({ projectId }) => projectId === otherProject.project?.id
+    )?.id
+    assert.ok(otherWorkItemId)
+    const crossProjectMove = await projects.request({
+      action: 'moveWorkItem',
+      workItemId,
+      lifecycleState: 'planning',
+      itemOrder: { planning: [workItemId], backlog: [otherWorkItemId] }
+    })
+    assert.equal(crossProjectMove.ok, false)
+    if (!crossProjectMove.ok) assert.equal(crossProjectMove.error, 'Invalid Work Item ordering.')
+
     const persisted = await persistence.load()
     assert.equal(persisted.ok && persisted.value.projects.length, 21)
     const injected = await persistence.saveRendererState({
@@ -97,6 +139,16 @@ test('renderer contracts accept Project identity but reject arbitrary execution 
   assert.equal(
     projectRequestSchema.safeParse({ action: 'deleteEverything', repositoryLocation: tmpdir() })
       .success,
+    false
+  )
+  assert.equal(
+    projectRequestSchema.safeParse({
+      action: 'create',
+      name: '   ',
+      description: '',
+      color: 'var(--color-project-1)',
+      repositoryLocation: tmpdir()
+    }).success,
     false
   )
   assert.equal(

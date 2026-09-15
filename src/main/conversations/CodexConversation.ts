@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import {
+  conversationTitleFromPrompt,
+  conversationTextMax,
   isConversationTurnActive,
   type Conversation,
-  type ConversationTurn
+  type ConversationMessage,
+  type ConversationRecord,
+  type ConversationTurnRecord
 } from '../../shared/conversations.ts'
 import {
   codexConversationMessageSchema,
@@ -15,50 +19,91 @@ import { OwnedProcess } from '../providers/OwnedProcess.ts'
 export interface CodexConnection {
   process: OwnedProcess
   model?: string
+  effort?: string
 }
 
+type ChangeListener = (conversation: Conversation) => Promise<void> | void
+type ConversationConnector = (signal: AbortSignal) => Promise<CodexConnection>
+
 export class CodexConversation {
-  readonly id = randomUUID()
+  readonly id: string
   readonly projectId: string
-  private readonly turns: ConversationTurn[] = []
-  private readonly emit: (conversation: Conversation) => void
+  private readonly record: ConversationRecord
+  private readonly emit: ChangeListener
   private process?: OwnedProcess
   private unsubscribe?: () => void
-  private providerThreadId?: string
-  private providerTurnId?: string
   private terminal?: Promise<void>
   private resolveTerminal?: () => void
   private ready?: Promise<void>
   private resolveReady?: () => void
+  private changeQueue: Promise<void> = Promise.resolve()
+  private pendingProcessStop?: Promise<void>
+  private startupController?: AbortController
+  private outputLimitExceeded = false
+  private stopError?: unknown
   private stopping = false
 
-  constructor(projectId: string, emit: (conversation: Conversation) => void) {
-    this.projectId = projectId
+  constructor(projectId: string, emit: ChangeListener, saved?: ConversationRecord) {
+    this.record = saved ?? {
+      id: randomUUID(),
+      projectId,
+      title: 'New Conversation',
+      titleIsCustom: false,
+      turns: [],
+      selectedTurnId: null,
+      status: 'idle',
+      error: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      provider: { threadId: null, turnId: null }
+    }
+    this.id = this.record.id
+    this.projectId = this.record.projectId
     this.emit = emit
   }
 
   get active(): boolean {
-    return isConversationTurnActive(this.turns.at(-1))
+    return isConversationTurnActive(this.record.turns.at(-1))
   }
 
   projection(): Conversation {
     return {
-      id: this.id,
-      projectId: this.projectId,
-      turns: this.turns.map((turn) => ({ ...turn }))
+      ...this.record,
+      turns: this.record.turns.map((turn) => ({
+        ...turn,
+        messages: turn.messages.map((message) => ({ ...message })),
+        prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
+        assistantText: turn.messages
+          .filter(({ role }) => role === 'assistant')
+          .map(({ content }) => content)
+          .join('')
+      }))
     }
   }
 
-  async send(prompt: string, cwd: string, connect: () => Promise<CodexConnection>): Promise<void> {
+  async send(prompt: string, cwd: string, connect: ConversationConnector): Promise<void> {
     if (this.active) throw new Error('A Conversation Turn is already active.')
-    const turn: ConversationTurn = {
+    await this.pendingProcessStop
+    this.pendingProcessStop = undefined
+    const now = new Date().toISOString()
+    const turn: ConversationTurnRecord = {
       id: randomUUID(),
-      prompt,
-      assistantText: '',
-      status: 'starting'
+      messages: [this.message('user', prompt, now)],
+      status: 'starting',
+      error: null,
+      createdAt: now,
+      updatedAt: now
     }
-    this.turns.push(turn)
-    this.providerTurnId = undefined
+    this.record.turns.push(turn)
+    if (this.record.turns.length === 1 && !this.record.titleIsCustom)
+      this.record.title = conversationTitleFromPrompt(prompt)
+    this.record.selectedTurnId = turn.id
+    this.record.status = 'starting'
+    this.record.error = null
+    this.record.provider.turnId = null
+    this.outputLimitExceeded = false
+    this.stopError = undefined
+    this.touch(now)
     this.stopping = false
     this.terminal = new Promise((resolve) => {
       this.resolveTerminal = resolve
@@ -66,10 +111,12 @@ export class CodexConversation {
     this.ready = new Promise((resolve) => {
       this.resolveReady = resolve
     })
-    this.changed()
+    const startupController = new AbortController()
+    this.startupController = startupController
 
     try {
-      const connection = await connect()
+      await this.changed()
+      const connection = await connect(startupController.signal)
       this.attachProcess(connection.process)
       const policy = {
         cwd,
@@ -79,40 +126,75 @@ export class CodexConversation {
         ...(connection.model ? { model: connection.model } : {})
       }
       const { thread } = await connection.process.request(
-        this.providerThreadId ? 'thread/resume' : 'thread/start',
-        this.providerThreadId ? { ...policy, threadId: this.providerThreadId } : policy,
-        threadStartSchema
+        this.record.provider.threadId ? 'thread/resume' : 'thread/start',
+        this.record.provider.threadId
+          ? { ...policy, threadId: this.record.provider.threadId }
+          : policy,
+        threadStartSchema,
+        15000,
+        startupController.signal
       )
-      this.providerThreadId = thread.id
+      this.record.provider.threadId = thread.id
+      await this.changed()
       const started = await connection.process.request(
         'turn/start',
-        { threadId: thread.id, input: [{ type: 'text', text: prompt }] },
-        turnStartSchema
+        {
+          threadId: thread.id,
+          input: [{ type: 'text', text: prompt }],
+          ...(connection.effort ? { effort: connection.effort } : {})
+        },
+        turnStartSchema,
+        15000,
+        startupController.signal
       )
-      if (this.providerTurnId && this.providerTurnId !== started.turn.id)
-        throw new Error('Provider Turn identity changed during startup.')
-      this.providerTurnId = started.turn.id
+      this.record.provider.turnId = started.turn.id
+      await this.changed()
       this.resolveReady?.()
-      if (turn.status === 'starting') {
-        turn.status = 'active'
-        this.changed()
-      }
+      if (started.turn.status === 'inProgress') {
+        if (turn.status === 'starting') {
+          turn.status = 'active'
+          this.record.status = 'active'
+          this.touch()
+          await this.changed()
+        }
+      } else
+        await this.finish(
+          started.turn.status,
+          started.turn.status === 'failed' ? 'Agent Runtime Turn failed.' : null
+        )
     } catch (error) {
       this.resolveReady?.()
-      this.finish(this.stopping ? 'interrupted' : 'failed')
+      await this.finish(
+        this.stopError === undefined ? (this.stopping ? 'interrupted' : 'failed') : 'failed',
+        this.stopError ?? error
+      )
       throw error
+    } finally {
+      if (this.startupController === startupController) this.startupController = undefined
     }
   }
 
-  async stop(): Promise<void> {
+  async rename(title: string): Promise<void> {
+    this.record.title = title
+    this.record.titleIsCustom = true
+    this.touch()
+    await this.changed()
+  }
+
+  async stop(error?: unknown): Promise<void> {
     if (!this.active) return
+    this.stopError = error
     this.stopping = true
+    this.startupController?.abort()
     try {
-      await Promise.race([this.ready, this.terminal])
-      if (!this.process || !this.providerThreadId || !this.providerTurnId || !this.active) return
+      if (this.ready) await Promise.race([this.ready, this.terminal])
+      if (!this.process || !this.record.provider.threadId || !this.record.provider.turnId) {
+        await this.finishStop()
+        return
+      }
       await this.process.request(
         'turn/interrupt',
-        { threadId: this.providerThreadId, turnId: this.providerTurnId },
+        { threadId: this.record.provider.threadId, turnId: this.record.provider.turnId },
         emptyResultSchema,
         5000
       )
@@ -126,16 +208,25 @@ export class CodexConversation {
       if (timer) clearTimeout(timer)
       if (this.active) {
         await this.process.stop()
-        this.finish('interrupted')
+        await this.finishStop()
       }
     } catch {
       await this.process?.stop()
-      this.finish('interrupted')
+      await this.finishStop()
     }
   }
 
-  processStopped(): void {
-    if (this.active) this.finish(this.stopping ? 'interrupted' : 'failed')
+  processStopped(): Promise<void> {
+    if (!this.active) return Promise.resolve()
+    this.pendingProcessStop ??= this.finish(this.stopping ? 'interrupted' : 'failed').catch(
+      () => {}
+    )
+    return this.pendingProcessStop
+  }
+
+  async flush(): Promise<void> {
+    await this.pendingProcessStop
+    await this.changeQueue
   }
 
   private attachProcess(process: OwnedProcess): void {
@@ -160,20 +251,33 @@ export class CodexConversation {
     )
       return false
     const message = codexConversationMessageSchema.parse(value)
-    if (message.params.threadId !== this.providerThreadId) return false
+    if (message.params.threadId !== this.record.provider.threadId) return false
     if (message.method === 'item/agentMessage/delta') {
       if (!this.acceptsTurn(message.params.turnId)) return false
-      const turn = this.turns.at(-1)
+      if (this.outputLimitExceeded) return true
+      const turn = this.record.turns.at(-1)
       if (turn && this.active) {
-        turn.assistantText += message.params.delta
-        this.changed()
+        const assistant = turn.messages.find(({ role }) => role === 'assistant')
+        if ((assistant?.content.length ?? 0) + message.params.delta.length > conversationTextMax) {
+          this.outputLimitExceeded = true
+          void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
+          return true
+        }
+        if (assistant) assistant.content += message.params.delta
+        else turn.messages.push(this.message('assistant', message.params.delta))
+        this.touch()
+        void this.changed().catch((error: unknown) => this.persistFailure(error))
       }
       return true
     }
     if (message.method === 'turn/completed') {
       if (!this.acceptsTurn(message.params.turn.id)) return false
       const status = message.params.turn.status
-      if (status !== 'inProgress') this.finish(status)
+      if (status !== 'inProgress')
+        void this.finish(
+          this.stopError === undefined ? status : 'failed',
+          this.stopError ?? (status === 'failed' ? 'Agent Runtime Turn failed.' : null)
+        ).catch(() => {})
       return true
     }
     if (!this.acceptsTurn(message.params.turnId)) return false
@@ -181,22 +285,68 @@ export class CodexConversation {
     return true
   }
 
-  private finish(status: 'completed' | 'interrupted' | 'failed'): void {
-    const turn = this.turns.at(-1)
+  private async finish(
+    status: 'completed' | 'interrupted' | 'failed',
+    error?: unknown
+  ): Promise<void> {
+    const turn = this.record.turns.at(-1)
     if (!turn || !this.active) return
+    await this.changeQueue
+    const message = status === 'failed' ? safeError(error) : null
     turn.status = status
+    turn.error = message
+    this.record.status = status
+    this.record.error = message
+    this.stopError = undefined
     this.stopping = false
     this.resolveTerminal?.()
-    this.changed()
+    this.touch()
+    await this.changed()
   }
 
-  private changed(): void {
-    this.emit(this.projection())
+  private finishStop(): Promise<void> {
+    return this.finish(this.stopError === undefined ? 'interrupted' : 'failed', this.stopError)
+  }
+
+  private persistFailure(error: unknown): void {
+    if (this.active) void this.finish('failed', error).catch(() => {})
+  }
+
+  private async changed(): Promise<void> {
+    const projection = this.projection()
+    const change = this.changeQueue.then(() => this.emit(projection))
+    this.changeQueue = change.catch(() => undefined)
+    await change
+  }
+
+  private touch(at = new Date().toISOString()): void {
+    this.record.updatedAt = at
+    const turn = this.record.turns.at(-1)
+    if (turn) turn.updatedAt = at
+  }
+
+  private message(
+    role: ConversationMessage['role'],
+    content: string,
+    createdAt = new Date().toISOString()
+  ): ConversationMessage {
+    return { id: randomUUID(), role, content, createdAt }
   }
 
   private acceptsTurn(turnId: string): boolean {
-    if (!this.active || (this.providerTurnId && this.providerTurnId !== turnId)) return false
-    this.providerTurnId = turnId
+    if (!this.active || (this.record.provider.turnId && this.record.provider.turnId !== turnId))
+      return false
+    this.record.provider.turnId = turnId
     return true
   }
+}
+
+function safeError(error: unknown): string {
+  return (
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : 'Conversation Turn failed.'
+  ).slice(0, 300)
 }

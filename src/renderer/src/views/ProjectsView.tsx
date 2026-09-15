@@ -1,6 +1,6 @@
-import { Button, Card, Modal, Stack, Text, TextInput, Title } from '@mantine/core'
+import { ActionIcon, Button, Card, Modal, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { ArrowRightIcon, PlusIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, FolderOpenIcon, PlusIcon } from '@phosphor-icons/react'
 import { useState, type SubmitEvent } from 'react'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
@@ -39,6 +39,7 @@ interface ProjectCreationFieldsProps {
   onDescriptionChange: (description: string) => void
   onNameChange: (name: string) => void
   onRepositoryLocationChange: (repositoryLocation: string) => void
+  onSelectRepository: () => void
   repositoryLocation: string
 }
 
@@ -74,6 +75,7 @@ function ProjectCreationFields({
   onDescriptionChange,
   onNameChange,
   onRepositoryLocationChange,
+  onSelectRepository,
   repositoryLocation
 }: ProjectCreationFieldsProps): React.JSX.Element {
   return (
@@ -87,11 +89,21 @@ function ProjectCreationFields({
         onNameChange={onNameChange}
       />
       <TextInput
-        description="The main process resolves this to the repository's canonical checkout."
+        description="Choose an existing local Git repository."
         error={Boolean(error)}
-        label="Repository directory"
+        label="Local repository folder"
         onChange={(event) => onRepositoryLocationChange(event.currentTarget.value)}
         required
+        rightSection={
+          <ActionIcon
+            aria-label="Browse local repository folders"
+            onClick={onSelectRepository}
+            style={{ color: 'var(--color-foreground-secondary)' }}
+            variant="transparent"
+          >
+            <FolderOpenIcon aria-hidden />
+          </ActionIcon>
+        }
         value={repositoryLocation}
       />
       {error && <Text role="alert">{error}</Text>}
@@ -107,6 +119,14 @@ function NewProjectForm({ onCreateProject, onCreated }: NewProjectFormProps): Re
   const [repositoryLocation, setRepositoryLocation] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+
+  const selectRepository = async (): Promise<void> => {
+    const location = await window.api.projects.selectRepository()
+    if (location) {
+      setRepositoryLocation(location)
+      setError(null)
+    }
+  }
 
   const createProject = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
@@ -139,6 +159,7 @@ function NewProjectForm({ onCreateProject, onCreated }: NewProjectFormProps): Re
             setRepositoryLocation(repositoryLocation)
             setError(null)
           }}
+          onSelectRepository={() => void selectRepository()}
           repositoryLocation={repositoryLocation}
         />
         <Button loading={creating} type="submit">

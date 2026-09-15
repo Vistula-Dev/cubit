@@ -4,12 +4,14 @@ import {
   appStateDocumentSchema,
   PERSISTENCE_SCHEMA_VERSION,
   persistedAppStateSchema,
+  rendererAppStateSchema,
   type AppStateDocument,
   type PersistedAppState
 } from './schemas'
 
 export type { PersistenceError, PersistenceResult } from './AtomicJsonFile'
 export type { PersistedAppState } from './schemas'
+export type { RendererAppState } from './schemas'
 
 export class PersistenceService {
   private readonly stateFile: AtomicJsonFile<AppStateDocument>
@@ -26,9 +28,7 @@ export class PersistenceService {
 
   async load(): Promise<PersistenceResult<PersistedAppState>> {
     const result = await this.stateFile.read(this.emptyDocument())
-    return result.ok
-      ? { ok: true, value: { projects: result.value.projects, workItems: result.value.workItems } }
-      : result
+    return result.ok ? { ok: true, value: result.value } : result
   }
 
   async save(state: PersistedAppState): Promise<PersistenceResult<void>> {
@@ -47,7 +47,7 @@ export class PersistenceService {
   }
 
   async saveRendererState(state: unknown): Promise<PersistenceResult<void>> {
-    const parsed = persistedAppStateSchema.safeParse(state)
+    const parsed = rendererAppStateSchema.safeParse(state)
     if (!parsed.success) {
       return {
         ok: false,
@@ -71,7 +71,14 @@ export class PersistenceService {
           }
         }
       }
-      return { ok: true, value: parsed.data }
+      const projectIds = new Set(parsed.data.projects.map(({ id }) => id))
+      return {
+        ok: true,
+        value: {
+          ...parsed.data,
+          conversations: current.conversations.filter(({ projectId }) => projectIds.has(projectId))
+        }
+      }
     })
   }
 
@@ -97,6 +104,11 @@ export class PersistenceService {
   }
 
   private emptyDocument(): AppStateDocument {
-    return { schemaVersion: PERSISTENCE_SCHEMA_VERSION, projects: [], workItems: [] }
+    return {
+      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      projects: [],
+      workItems: [],
+      conversations: []
+    }
   }
 }

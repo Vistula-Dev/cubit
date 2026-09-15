@@ -14,17 +14,21 @@ import { useState, type SubmitEvent } from 'react'
 import ConversationView from './ConversationView'
 
 interface KanbanViewProps {
-  onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => void
-  onDeleteProject: () => void
-  onDeleteWorkItem: (workItem: WorkItem) => void
-  onEditProject: (name: string, description: string, color: string) => void
+  onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => Promise<void>
+  onDeleteProject: () => Promise<void>
+  onDeleteWorkItem: (workItem: WorkItem) => Promise<void>
+  onEditProject: (name: string, description: string, color: string) => Promise<void>
   onEditWorkItem: (
     workItem: WorkItem,
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => void
-  onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
+  ) => Promise<void>
+  onMoveWorkItem: (
+    workItemId: string,
+    columnId: KanbanColumnId,
+    itemOrder: KanbanItemOrder
+  ) => Promise<void>
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]

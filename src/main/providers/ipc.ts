@@ -9,6 +9,7 @@ import {
 } from '../../shared/providers.ts'
 import { conversationEventSchema, conversationReplySchema } from '../../shared/conversations.ts'
 import { ConversationService } from '../conversations/ConversationService.ts'
+import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ProjectService } from '../projects/ProjectService.ts'
 import { ProviderManager } from './ProviderManager.ts'
 import { ProviderStore } from './ProviderStore.ts'
@@ -16,21 +17,28 @@ import { ProviderStore } from './ProviderStore.ts'
 export async function registerProviders(
   directory: string,
   trusted: (window: BrowserWindow, url: string) => boolean,
-  projects: ProjectService
+  projects: ProjectService,
+  persistence: PersistenceService
 ): Promise<ProviderManager> {
   const store = new ProviderStore(directory, safeStorage)
   const manager = new ProviderManager(store)
   const conversations = new ConversationService(
     (projectId) => projects.executionDirectory(projectId),
-    () => manager.connectConversation(),
+    (signal) => manager.connectConversation(signal),
     (conversationEvent) => {
       const safeEvent = conversationEventSchema.parse(conversationEvent)
       for (const window of BrowserWindow.getAllWindows())
         if (!window.webContents.isDestroyed())
           window.webContents.send('conversations:event', safeEvent)
-    }
+    },
+    persistence
   )
-  manager.onCodexExit(() => conversations.processStopped())
+  manager.setBeforeShutdown(() => conversations.flush())
+  manager.setConversationActivity(() => conversations.hasActiveTurn())
+  projects.setConversationActivity((projectId) => conversations.hasActiveTurn(projectId))
+  projects.setProjectDeleted((projectId) => conversations.deleteProject(projectId))
+  await conversations.load()
+  manager.onCodexExit(() => void conversations.processStopped())
   let loadFailure: string | null = null
   try {
     await store.load()

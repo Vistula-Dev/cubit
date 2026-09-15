@@ -9,8 +9,7 @@ import { WorkItem } from './models/WorkItem'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
 import ProviderSettings from './components/ProviderSettings'
-import type { PersistedAppState } from '../../main/persistence/PersistenceService'
-import type { ProjectRequest } from '../../shared/projects'
+import type { ProjectReply, ProjectRequest } from '../../shared/projects'
 import { useEffect, useState } from 'react'
 
 interface AppState {
@@ -20,17 +19,21 @@ interface AppState {
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => void
-  deleteProject: (project: Project) => void
-  deleteWorkItem: (workItem: WorkItem) => void
-  editProject: (project: Project, name: string, description: string, color: string) => void
+  ) => Promise<void>
+  deleteProject: (project: Project) => Promise<void>
+  deleteWorkItem: (workItem: WorkItem) => Promise<void>
+  editProject: (project: Project, name: string, description: string, color: string) => Promise<void>
   editWorkItem: (
     workItem: WorkItem,
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => void
-  moveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
+  ) => Promise<void>
+  moveWorkItem: (
+    workItemId: string,
+    columnId: KanbanColumnId,
+    itemOrder: KanbanItemOrder
+  ) => Promise<void>
   projects: Project[]
   persistenceError: string | null
   selectedProject: Project | null
@@ -46,36 +49,50 @@ function useAppState(): AppState {
   const [isLoaded, setIsLoaded] = useState(false)
   const [persistenceError, setPersistenceError] = useState<string | null>(null)
 
+  const applyReply = (reply: ProjectReply): boolean => {
+    if (!reply.ok) {
+      setPersistenceError(reply.error)
+      return false
+    }
+    const nextProjects = reply.projects.map(
+      ({ id, name, description, color, repositoryLocation }) =>
+        new Project(name, description, color, repositoryLocation, id)
+    )
+    setProjects(nextProjects)
+    setWorkItems(
+      reply.workItems.map(
+        ({ id, projectId, name, description, assistanceMode, lifecycleState, ordering }) =>
+          new WorkItem(projectId, name, description, assistanceMode, lifecycleState, ordering, id)
+      )
+    )
+    setSelectedProject((current) =>
+      current ? (nextProjects.find(({ id }) => id === current.id) ?? null) : null
+    )
+    return true
+  }
+
+  const sendRequest = async (input: ProjectRequest): Promise<ProjectReply | null> => {
+    try {
+      const reply = await window.api.projects.request(input)
+      if (reply.ok) applyReply(reply)
+      return reply
+    } catch {
+      setPersistenceError('Project controls are unavailable. Open this application in Electron.')
+      return null
+    }
+  }
+
+  const sendCommand = async (input: ProjectRequest): Promise<void> => {
+    await sendRequest(input)
+  }
+
   useEffect(() => {
     let isCurrent = true
-    void window.api.persistence
-      .load()
+    void window.api.projects
+      .request({ action: 'state' })
       .then((result) => {
         if (!isCurrent) return
-        if (!result.ok) {
-          setPersistenceError(result.error.message)
-          return
-        }
-        setProjects(
-          result.value.projects.map(
-            ({ id, name, description, color, repositoryLocation }) =>
-              new Project(name, description, color, repositoryLocation, id)
-          )
-        )
-        setWorkItems(
-          result.value.workItems.map(
-            ({ id, projectId, name, description, assistanceMode, lifecycleState, ordering }) =>
-              new WorkItem(
-                projectId,
-                name,
-                description,
-                assistanceMode,
-                lifecycleState,
-                ordering,
-                id
-              )
-          )
-        )
+        if (!applyReply(result)) return
         setIsLoaded(true)
       })
       .catch(() => {
@@ -86,51 +103,9 @@ function useAppState(): AppState {
     }
   }, [])
 
-  const persist = (nextProjects: Project[], nextWorkItems: WorkItem[]): void => {
-    const state: PersistedAppState = {
-      projects: nextProjects.map(({ id, name, description, color, repositoryLocation }) => ({
-        id,
-        name,
-        description,
-        color,
-        repositoryLocation
-      })),
-      workItems: nextWorkItems.map(
-        ({ id, projectId, name, description, assistanceMode, lifecycleState, ordering }) => ({
-          id,
-          projectId,
-          name,
-          description,
-          assistanceMode,
-          lifecycleState,
-          ordering
-        })
-      )
-    }
-    void window.api.persistence
-      .save(state)
-      .then((result) => {
-        if (!result.ok) setPersistenceError(result.error.message)
-      })
-      .catch(() => setPersistenceError('Could not save application state.'))
-  }
-
   const createProject = async (request: ProjectRequest): Promise<string | null> => {
-    try {
-      const reply = await window.api.projects.request(request)
-      if (!reply.ok) return reply.error
-      const project = new Project(
-        reply.project.name,
-        reply.project.description,
-        reply.project.color,
-        reply.project.repositoryLocation,
-        reply.project.id
-      )
-      setProjects((current) => [...current, project])
-      return null
-    } catch {
-      return 'Project creation is unavailable. Open this application in Electron.'
-    }
+    const reply = await sendRequest(request)
+    return reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
   }
 
   const editProject = (
@@ -138,69 +113,48 @@ function useAppState(): AppState {
     name: string,
     description: string,
     color: string
-  ): void => {
-    project.edit(name, description, color)
-    const nextProjects = [...projects]
-    setProjects(nextProjects)
-    persist(nextProjects, workItems)
-  }
+  ): Promise<void> =>
+    sendCommand({ action: 'edit', projectId: project.id, name, description, color })
 
-  const deleteProject = (project: Project): void => {
-    const nextProjects = projects.filter(({ id }) => id !== project.id)
-    const nextWorkItems = workItems.filter((workItem) => workItem.projectId !== project.id)
-    setProjects(nextProjects)
-    setWorkItems(nextWorkItems)
-    setSelectedProject(null)
-    persist(nextProjects, nextWorkItems)
-  }
+  const deleteProject = (project: Project): Promise<void> =>
+    sendCommand({ action: 'delete', projectId: project.id })
 
-  const deleteWorkItem = (workItem: WorkItem): void => {
-    const nextWorkItems = workItems.filter(({ id }) => id !== workItem.id)
-    setWorkItems(nextWorkItems)
-    persist(projects, nextWorkItems)
-  }
+  const deleteWorkItem = (workItem: WorkItem): Promise<void> =>
+    sendCommand({ action: 'deleteWorkItem', workItemId: workItem.id })
 
   const createWorkItem = (
     project: Project,
     name: string,
     description: string,
     assistanceMode: boolean
-  ): void => {
-    const ordering =
-      Math.max(
-        -1,
-        ...workItems
-          .filter(
-            ({ lifecycleState, projectId }) =>
-              lifecycleState === 'draft' && projectId === project.id
-          )
-          .map(({ ordering }) => ordering)
-      ) + 1
-    const nextWorkItems = [
-      ...workItems,
-      WorkItem.create(project.id, name, description, assistanceMode, 'draft', ordering)
-    ]
-    setWorkItems(nextWorkItems)
-    persist(projects, nextWorkItems)
-  }
+  ): Promise<void> =>
+    sendCommand({
+      action: 'createWorkItem',
+      projectId: project.id,
+      name,
+      description,
+      assistanceMode
+    })
 
   const editWorkItem = (
     workItem: WorkItem,
     name: string,
     description: string,
     assistanceMode: boolean
-  ): void => {
-    workItem.edit(name, description, assistanceMode)
-    const nextWorkItems = [...workItems]
-    setWorkItems(nextWorkItems)
-    persist(projects, nextWorkItems)
-  }
+  ): Promise<void> =>
+    sendCommand({
+      action: 'editWorkItem',
+      workItemId: workItem.id,
+      name,
+      description,
+      assistanceMode
+    })
 
   const moveWorkItem = (
     workItemId: string,
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
-  ): void => {
+  ): Promise<void> => {
     const lifecycleState = kanbanColumns.find((column) => column.id === columnId)
       ?.lifecycleStates[0]
     const workItem = workItems.find(({ id }) => id === workItemId)
@@ -209,20 +163,14 @@ function useAppState(): AppState {
       !lifecycleState ||
       !canTransitionWorkItem(workItem.lifecycleState, lifecycleState)
     )
-      return
+      return Promise.resolve()
 
-    workItem.setLifecycleState(lifecycleState)
-    kanbanColumns.forEach(({ id: columnId }) => {
-      itemOrder[columnId].forEach((id, ordering) => {
-        const item = workItems.find(
-          (candidate) => candidate.id === id && candidate.projectId === workItem.projectId
-        )
-        item?.setOrdering(ordering)
-      })
+    return sendCommand({
+      action: 'moveWorkItem',
+      workItemId,
+      lifecycleState,
+      itemOrder
     })
-    const nextWorkItems = [...workItems]
-    setWorkItems(nextWorkItems)
-    persist(projects, nextWorkItems)
   }
 
   return {
