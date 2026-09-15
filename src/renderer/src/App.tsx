@@ -74,7 +74,7 @@ function useAppState(): AppState {
   const sendRequest = async (input: ProjectRequest): Promise<ProjectReply | null> => {
     try {
       const reply = await window.api.projects.request(input)
-      applyReply(reply)
+      if (reply.ok) applyReply(reply)
       return reply
     } catch {
       setPersistenceError('Project controls are unavailable. Open this application in Electron.')
