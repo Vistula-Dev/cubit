@@ -208,9 +208,7 @@ Treat the existing Run implementation as a spike, not as the final public contra
 
 | Current shape                                                | Required shape                                                        |
 | ------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `RunPanel` owns Run identity, state, and output              | Renderer queries and subscribes to main-owned Run projections         |
 | Run request contains arbitrary `cwd`                         | Request identifies a Work Item; main derives its leased worktree      |
-| `CodexRun` equals one Codex thread and one turn              | Codex executes an Agent Session inside a longer-lived Run             |
 | `ProviderManager` owns provider checks and one transient Run | Run Coordinator owns Runs; runtime/provider services own integrations |
 | Codex, Ollama, and LM Studio share one Provider type         | Agent Runtime and Model Provider are separate concepts                |
 | Runtime and provider/model are freely selected               | Execution Profile selects an advertised compatible Model Target       |
@@ -221,7 +219,6 @@ Treat the existing Run implementation as a spike, not as the final public contra
 
 Known prototype behaviors that must not survive the redesign:
 
-- closing the modal can leave an invisible, uncontrollable active Run;
 - provider settings can invalidate dependencies during active execution;
 - startup cancellation can wait behind provider checks and sequential model enumeration;
 - custom local-provider ports may be checked without being used by Codex execution;

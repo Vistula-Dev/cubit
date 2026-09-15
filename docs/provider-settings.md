@@ -87,54 +87,30 @@ or allowance values that this endpoint does not report. LM Studio servers config
 to require an API token are not supported by this adapter yet. Embedding-only models
 are excluded from both local provider model pickers because Codex needs a completion model.
 
-## Using local models through the Codex harness
+## Execution proposal flow
 
-Codex has built-in `ollama` and `lmstudio` model providers. A direct CLI smoke test is:
-
-```powershell
-codex --oss --local-provider ollama -m qwen3:8b -s read-only -a never exec "Reply with OK"
-codex --oss --local-provider lmstudio -m qwen/qwen3-vl-8b -s read-only -a never exec "Reply with OK"
-```
-
-For the Electron integration, keep one Codex app-server subprocess in the main process.
-After `initialize`, start each Run with `thread/start`, passing the selected local provider
-as `modelProvider`, the selected model as `model`, the project directory as `cwd`, and the
-Run's approval and sandbox policy. Send prompts with `turn/start`; validate and forward only
-the specific notifications the Run UI needs. `turn/interrupt` cancels a turn, and app shutdown
-must terminate the app-server process tree through `OwnedProcess`.
-
-The provider servers and the Codex harness have different jobs: Ollama or LM Studio loads and
-samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
-and turn lifecycle. No translation proxy is required for these two built-in providers.
-
-Open a work item and use **Run with a local model** to choose its provider, model, absolute
-project directory, sandbox, and approval policy. The main process checks the local provider,
-starts a Codex thread and turn, and streams validated agent-message text and terminal state back
-to that work item. Approval requests are declined until an approval UI is implemented. Cancel
-uses `turn/interrupt` and terminates the Codex process if the turn does not stop promptly.
-
-Model discovery cannot guarantee harness compatibility. A completion model must also accept
-Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
-completed a read-only smoke turn with Ollama `qwen3:8b` and LM Studio
-`qwen/qwen3-vl-8b`; LM Studio `mistralai/ministral-3-3b` rejected the message sequence in its
-Jinja chat template. Treat that as a model/template compatibility failure rather than a failed
-provider connection.
+Execution proposals use Ollama's or LM Studio's local HTTP API directly. The main process
+collects bounded repository evidence, applies the execution-proposal prompt and schema, and
+records the detached Agent Run result through the Work Item timeline. The renderer can leave
+and revisit the Work Item without owning or interrupting the run.
 
 ## Where the code lives
 
-| File                                               | Responsibility                                                     |
-| -------------------------------------------------- | ------------------------------------------------------------------ |
-| `src/shared/providers.ts`                          | Zod-validated IPC contracts and renderer-safe provider state       |
-| `src/preload/index.ts`                             | The narrow, validated renderer bridge                              |
-| `src/main/providers/ipc.ts`                        | Trusted-frame checks and allowed action routing                    |
-| `src/main/providers/ProviderStore.ts`              | Independent settings and encrypted credential persistence          |
-| `src/main/providers/ProviderManager.ts`            | Discovery, health, model, allowance, and provider coordination     |
-| `src/main/providers/OwnedProcess.ts`               | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
-| `src/main/providers/CodexRun.ts`                   | One validated Codex thread/turn lifecycle for an ai-agile Run      |
-| `src/main/providers/protocol.ts`                   | Codex, Ollama, and LM Studio message schemas                       |
-| `src/renderer/src/components/ProviderSettings.tsx` | Settings and diagnostics UI                                        |
-| `src/renderer/src/components/RunPanel.tsx`         | Local-provider Run selection, output, and cancellation             |
-| `tests/providers.test.ts`                          | Security-boundary and process-lifecycle tests                      |
+| File                                                       | Responsibility                                                     |
+| ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| `src/shared/providers.ts`                                  | Zod-validated IPC contracts and renderer-safe provider state       |
+| `src/preload/index.ts`                                     | The narrow, validated renderer bridge                              |
+| `src/main/providers/ipc.ts`                                | Trusted-frame checks and allowed action routing                    |
+| `src/main/providers/ProviderStore.ts`                      | Independent settings and encrypted credential persistence          |
+| `src/main/providers/ProviderManager.ts`                    | Discovery, health, model, allowance, and provider coordination     |
+| `src/main/providers/OwnedProcess.ts`                       | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
+| `src/main/providers/protocol.ts`                           | Codex, Ollama, and LM Studio message schemas                       |
+| `src/main/agents/AgentRunManager.ts`                       | Detached Agent Run lifecycle and retained latest results           |
+| `src/main/agents/executionProposalPrompt.ts`               | Execution-proposal prompt, schema, and result finalization         |
+| `src/main/repository/repositoryEvidence.ts`                | Bounded repository context for execution proposals                 |
+| `src/renderer/src/components/ProviderSettings.tsx`         | Settings and diagnostics UI                                        |
+| `src/renderer/src/components/ExecutionProposalControl.tsx` | Local model selection and proposal run controls                    |
+| `tests/providers.test.ts`                                  | Security-boundary and process-lifecycle tests                      |
 
 ## How to test it
 
@@ -167,6 +143,8 @@ For a manual test:
 7. Import a disposable test API key file only when testing credentials. Confirm the
    UI shows that a key exists without displaying it, then clear it.
 8. Quit the app while an owned provider is running and confirm its process tree exits.
+9. Add a repository to a project, enable assistance on a Work Item, and generate an
+   execution proposal with Ollama or LM Studio.
 
 An earlier Electron smoke test also confirmed that the sandboxed renderer has the
 provider API while raw Electron IPC and Node `require` are unavailable. It exercised
@@ -177,9 +155,9 @@ host; the automated checks and production build still passed.
 
 ## Known gaps and review findings
 
-Runs are currently ephemeral and support one active turn at a time. Persisted Run history and
-interactive approval decisions should be added only when the product has a durable Run model and
-approval UI; until then approvals fail closed and only validated agent text reaches the renderer.
+Execution-proposal Agent Runs retain their latest main-process snapshot and support one active
+run application-wide. Their durable results and failures are recorded on Work Item timelines.
+Later automation stages will need their own validated Agent Run requests and results.
 
 The review also found these smaller issues:
 

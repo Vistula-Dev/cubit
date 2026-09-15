@@ -8,10 +8,8 @@ import {
   expect,
   test,
   type ElectronApplication,
-  type Locator,
   type Page
 } from '@playwright/test'
-import type { ProviderId, ProviderStatus } from '../src/shared/providers'
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -47,69 +45,6 @@ async function createWorkItem(prompt: string): Promise<void> {
   await expect(
     page.getByRole('dialog').getByRole('heading', { name: 'Edit Work Item' })
   ).toBeVisible()
-}
-
-async function refreshProvider(
-  id: Extract<ProviderId, 'ollama' | 'lmstudio'>
-): Promise<ProviderStatus> {
-  const name = id === 'ollama' ? 'Ollama' : 'LM Studio'
-  await page.getByRole('button', { name: 'Provider Settings' }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: 'Provider Settings' })).toBeVisible()
-  const card = dialog.getByRole('heading', { name, exact: true }).locator('xpath=../..')
-  const refresh = card.getByRole('button', { name: 'Refresh status and models' })
-  const previousCheck = await page.evaluate(
-    async (provider) =>
-      (await window.api.providers.request({ action: 'status' })).statuses.find(
-        ({ id: statusId }) => statusId === provider
-      )?.checkedAt,
-    id
-  )
-  await refresh.click()
-  await expect
-    .poll(
-      async () =>
-        page.evaluate(
-          async ({ provider, checkedAt }) => {
-            const status = (await window.api.providers.request({ action: 'status' })).statuses.find(
-              ({ id: statusId }) => statusId === provider
-            )
-            return Boolean(status && !status.busy && status.checkedAt !== checkedAt)
-          },
-          { provider: id, checkedAt: previousCheck }
-        ),
-      { timeout: 30_000 }
-    )
-    .toBe(true)
-  const status = await page.evaluate(
-    async (provider) =>
-      (await window.api.providers.request({ action: 'status' })).statuses.find(
-        ({ id: statusId }) => statusId === provider
-      ),
-    id
-  )
-  await page.keyboard.press('Escape')
-  expect(status).toBeDefined()
-  return status as ProviderStatus
-}
-
-async function selectOption(dialog: Locator, label: string, option: string): Promise<void> {
-  await dialog.getByLabel(label, { exact: true }).click()
-  await page.getByRole('option', { name: option, exact: true }).click()
-}
-
-async function prepareRun(
-  provider: 'ollama' | 'lmstudio',
-  modelName: string,
-  prompt: string
-): Promise<Locator> {
-  await createWorkItem(prompt)
-  const dialog = page.getByRole('dialog')
-  await selectOption(dialog, 'Provider', provider === 'ollama' ? 'Ollama' : 'LM Studio')
-  await selectOption(dialog, 'Model', modelName)
-  await dialog.getByRole('textbox', { name: 'Project directory' }).fill(process.cwd())
-  await selectOption(dialog, 'Sandbox', 'Read only')
-  return dialog
 }
 
 function processTree(rootPid: number): number[] {
@@ -178,15 +113,13 @@ test('built Electron app keeps the renderer sandboxed and opens the Work Item ti
         ?.ipcRenderer,
       process: typeof (window as unknown as { process?: unknown }).process,
       require: typeof (window as unknown as { require?: unknown }).require,
-      agentRuns: typeof window.api.agentRuns.request,
-      runs: typeof window.api.runs.request
+      agentRuns: typeof window.api.agentRuns.request
     }))
   ).toEqual({
     ipc: 'undefined',
     process: 'undefined',
     require: 'undefined',
-    agentRuns: 'function',
-    runs: 'function'
+    agentRuns: 'function'
   })
 
   await createWorkItem('Open the timeline')
@@ -201,58 +134,5 @@ test('built Electron app keeps the renderer sandboxed and opens the Work Item ti
   await expect(page.getByRole('navigation', { name: 'Assisted Work Items' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Execution proposal' })).toBeVisible()
   await expect(page.getByText('No execution proposal has been generated yet.')).toBeVisible()
-  await closeAndCheckProcesses()
-})
-
-for (const provider of [
-  { id: 'ollama' as const, model: process.env.OLLAMA_TEST_MODEL ?? 'qwen3:8b' },
-  { id: 'lmstudio' as const, model: process.env.LMSTUDIO_TEST_MODEL ?? 'qwen/qwen3-vl-8b' }
-]) {
-  test(`@local-model completes a Run with ${provider.id}`, async () => {
-    test.setTimeout(240_000)
-    const status = await refreshProvider(provider.id)
-    const model = status.models.find(({ id }) => id === provider.model)
-    test.skip(
-      !status.available || !model,
-      `${provider.id} with ${provider.model} is not available on this developer machine.`
-    )
-    const dialog = await prepareRun(
-      provider.id,
-      model!.name,
-      'Reply with E2E_OK only, without using tools'
-    )
-    await dialog.getByRole('button', { name: 'Run task' }).click()
-    await expect(dialog.getByText('completed', { exact: true })).toBeVisible({ timeout: 180_000 })
-    await expect(dialog.locator('pre')).toContainText('E2E_OK')
-    await closeAndCheckProcesses()
-  })
-}
-
-test('@local-model cancels a Run and cleans up every app-owned process', async () => {
-  test.setTimeout(90_000)
-  let selection: { id: 'ollama' | 'lmstudio'; model: ProviderStatus['models'][number] } | undefined
-  for (const candidate of [
-    { id: 'ollama' as const, model: process.env.OLLAMA_TEST_MODEL ?? 'qwen3:8b' },
-    { id: 'lmstudio' as const, model: process.env.LMSTUDIO_TEST_MODEL ?? 'qwen/qwen3-vl-8b' }
-  ]) {
-    const status = await refreshProvider(candidate.id)
-    const model = status.models.find(({ id }) => id === candidate.model)
-    if (status.available && model) {
-      selection = { id: candidate.id, model }
-      break
-    }
-  }
-  test.skip(!selection, 'No supported local provider/model is available on this developer machine.')
-  const dialog = await prepareRun(
-    selection!.id,
-    selection!.model.name,
-    'Count upward indefinitely until cancelled'
-  )
-  await dialog.getByRole('button', { name: 'Run task' }).click()
-  const cancel = dialog.getByRole('button', { name: 'Cancel' })
-  await expect(dialog.getByText('starting', { exact: true })).toBeVisible()
-  await expect(cancel).toBeEnabled({ timeout: 30_000 })
-  await cancel.click()
-  await expect(dialog.getByText('interrupted', { exact: true })).toBeVisible({ timeout: 15_000 })
   await closeAndCheckProcesses()
 })

@@ -103,31 +103,24 @@ Electron test for every pull request and when code is pushed to `dev`.
 ### Testing
 
 ```bash
-# Existing Node test suites plus the Jest Run lifecycle suite
+# Node test suites and the retained Jest lane
 $ pnpm test
 
-# Run either unit-test lane independently
+# Run either test lane directly
 $ pnpm test:node
 $ pnpm test:jest
 
-# Build and run model-independent Electron E2E tests
+# Build and run the Electron E2E test
 $ pnpm test:e2e
-
-# Build and manually run tests against installed local models
-$ pnpm test:e2e:local
 ```
 
-Jest tests the public Run contract and lifecycle: strict IPC payloads, exact Codex
-parameters, ordered output, terminal states, fail-closed approvals, cancellation,
-forced cleanup, malformed provider data, and secret-safe errors.
-
 The CI-safe Playwright test launches the built Electron app, verifies the renderer
-sandbox, creates a project and work item, opens the Run UI, and confirms that app
-shutdown leaves no child processes. Tests tagged `@local-model` are excluded from
-CI and only run through `pnpm test:e2e:local`. They use Ollama `qwen3:8b` and LM
-Studio `qwen/qwen3-vl-8b` by default, skip unavailable runtimes/models, and can be
-overridden with `OLLAMA_TEST_MODEL` or `LMSTUDIO_TEST_MODEL`. Playwright output is
-kept under ignored `output/playwright/` and is not uploaded by CI.
+sandbox, creates a project and assisted Work Item, checks its timeline and Automation
+view, and confirms that app shutdown leaves no child processes. Node tests cover the
+detached Agent Run lifecycle and both local-provider execution-proposal paths.
+The Jest lane is retained for future component or lifecycle suites and currently allows
+an empty test selection.
+Playwright output is kept under ignored `output/playwright/` and is not uploaded by CI.
 
 Husky blocks a local push when `pnpm check` fails. The GitHub Actions `required` job
 reports failures on pull requests, but this private repository cannot enforce that
