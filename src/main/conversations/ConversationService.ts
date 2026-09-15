@@ -2,6 +2,7 @@ import {
   conversationEventSchema,
   conversationReplySchema,
   conversationRequestSchema,
+  isConversationTurnActive,
   type Conversation,
   type ConversationEvent,
   type ConversationReply,
@@ -16,7 +17,7 @@ export class ConversationService {
 
   constructor(
     private readonly executionDirectory: (projectId: string) => Promise<string>,
-    private readonly connect: () => Promise<CodexConnection>,
+    private readonly connect: (signal: AbortSignal) => Promise<CodexConnection>,
     private readonly emit: (event: ConversationEvent) => void,
     private readonly persistence?: PersistenceService
   ) {}
@@ -25,8 +26,22 @@ export class ConversationService {
     if (!this.persistence) return { ok: true, value: undefined }
     const result = await this.persistence.load()
     if (!result.ok) return result
-    for (const record of result.value.conversations)
-      this.conversations.set(record.id, this.create(record.projectId, record))
+    const canRestoreOrphans = result.value.projects.length === 0
+    try {
+      for (const record of result.value.conversations) {
+        if (!canRestoreOrphans && !result.value.projects.some(({ id }) => id === record.projectId))
+          continue
+        const recovered = recover(record)
+        const conversation = this.create(recovered.projectId, recovered)
+        this.conversations.set(recovered.id, conversation)
+        if (recovered !== record) await this.persist(conversation.projection())
+      }
+    } catch {
+      return {
+        ok: false,
+        error: { code: 'write_failed', message: 'Could not restore persisted Conversations.' }
+      }
+    }
     return { ok: true, value: undefined }
   }
 
@@ -58,7 +73,6 @@ export class ConversationService {
         await this.executionDirectory(request.projectId)
         const conversation = this.create(request.projectId)
         this.conversations.set(conversation.id, conversation)
-        await this.persist(conversation.projection())
         return conversationReplySchema.parse({ ok: true, conversation: conversation.projection() })
       }
 
@@ -180,6 +194,24 @@ export class ConversationService {
       return { ok: true, value: { ...state, conversations: next } }
     })
     if (!result.ok) throw new Error(result.error.message)
+  }
+}
+
+function recover(record: ConversationRecord): ConversationRecord {
+  const turn = record.turns.at(-1)
+  if (!turn || !isConversationTurnActive(turn)) return record
+  const now = new Date().toISOString()
+  const error = 'Conversation Turn interrupted by application restart.'
+  return {
+    ...record,
+    turns: record.turns.map((candidate) =>
+      candidate.id === turn.id
+        ? { ...candidate, status: 'interrupted', error, updatedAt: now }
+        : candidate
+    ),
+    status: 'interrupted',
+    error,
+    updatedAt: now
   }
 }
 

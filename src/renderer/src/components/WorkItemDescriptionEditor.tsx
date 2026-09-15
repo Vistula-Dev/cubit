@@ -28,8 +28,7 @@ import {
   TextBIcon,
   TextHIcon,
   TextItalicIcon,
-  TextStrikethroughIcon,
-  TextUnderlineIcon
+  TextStrikethroughIcon
 } from '@phosphor-icons/react'
 import { handleMarkdownTextInput } from '@renderer/components/MarkdownTextInput'
 import { convertHtmlToMarkdown } from '@renderer/utils/convertHtmlToMarkdown'
@@ -189,13 +188,6 @@ function getDecorationActions(editor: Editor): EditorToolbarAction[] {
       label: 'Italic',
       onClick: () => editor.chain().focus().toggleItalic().run(),
       shortcut: shortcut('I')
-    },
-    {
-      active: editor.isActive('underline'),
-      icon: TextUnderlineIcon,
-      label: 'Underline',
-      onClick: () => editor.chain().focus().toggleUnderline().run(),
-      shortcut: shortcut('U')
     },
     {
       active: editor.isActive('strike'),

@@ -12,6 +12,7 @@ import {
   type ProjectReply,
   type ProjectRequest
 } from '../../shared/projects.ts'
+import { canTransitionWorkItem } from '../../shared/workItemLifecycle.ts'
 import {
   PersistenceService,
   type PersistedAppState,
@@ -214,7 +215,7 @@ export class ProjectService {
         ok: false as const,
         error: { code: 'invalid' as const, message: 'Work Item was not found.' }
       }
-    if (command.lifecycleState === 'failed' && workItem.lifecycleState !== 'failed')
+    if (!canTransitionWorkItem(workItem.lifecycleState, command.lifecycleState))
       return {
         ok: false as const,
         error: { code: 'invalid' as const, message: 'Invalid Work Item transition.' }

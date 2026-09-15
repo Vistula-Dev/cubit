@@ -24,7 +24,7 @@ export async function registerProviders(
   const manager = new ProviderManager(store)
   const conversations = new ConversationService(
     (projectId) => projects.executionDirectory(projectId),
-    () => manager.connectConversation(),
+    (signal) => manager.connectConversation(signal),
     (conversationEvent) => {
       const safeEvent = conversationEventSchema.parse(conversationEvent)
       for (const window of BrowserWindow.getAllWindows())

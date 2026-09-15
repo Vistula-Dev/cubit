@@ -47,8 +47,9 @@ The main process owns process creation, stdin, stdout, stderr, timeouts,
 cancellation, process-tree cleanup, and application-shutdown cleanup. Codex uses
 JSON-lines JSON-RPC over stdio. Ollama and LM Studio use HTTP bound to `127.0.0.1`.
 If no server is listening, the main process can start `ollama serve` or
-`lms server start`. Stopping a server started by ai-agile terminates it; a server
-that was already running is left alone.
+`lms server start`. Ollama's owned process can be stopped; LM Studio is treated as
+external after startup because the CLI does not provide a verifiable instance
+identity, so ai-agile never stops it without proof of ownership.
 
 Imported Codex API keys are encrypted by Electron `safeStorage` before they are
 written to `providers.json`. A key is decrypted only in the main process for the
@@ -81,8 +82,7 @@ capability. No cloud Ollama endpoint or renderer-selected URL is accepted.
 The main process checks `http://127.0.0.1:<port>/api/v1/models`, using port `1234` by
 default. If that fails and Start was requested, it runs
 `lms server start --port <port> --bind 127.0.0.1`, then retries the validated model
-request. Stop runs `lms server stop` only when ai-agile started the server. The
-adapter does not send a renderer-selected URL and does not expose reasoning-effort
+request. The adapter does not send a renderer-selected URL and does not expose reasoning-effort
 or allowance values that this endpoint does not report. LM Studio servers configured
 to require an API token are not supported by this adapter yet. Embedding-only models
 are excluded from both local provider model pickers because Codex needs a completion model.
@@ -160,8 +160,8 @@ For a manual test:
 4. With Ollama installed, select **Start / connect**. Confirm installed models load.
 5. Select **Stop / Cancel**. Confirm an app-owned server exits. Confirm a server that
    was running before the app stays running.
-6. With LM Studio installed, repeat steps 2–5. Its default port is `1234` and its
-   executable is the `lms` CLI.
+6. With LM Studio installed, repeat discovery and status checks. Its default port is
+   `1234` and its executable is the `lms` CLI; confirm Stop leaves its server running.
 7. Import a disposable test API key file only when testing credentials. Confirm the
    UI shows that a key exists without displaying it, then clear it.
 8. Quit the app while an owned provider is running and confirm its process tree exits.

@@ -141,7 +141,7 @@ function useConversation(projectId: string): ConversationController {
   useEffect(() => {
     const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
       if (next.projectId === projectId) {
-        setConversation(next)
+        setConversation((current) => (current?.id === next.id ? next : current))
         setConversations((current) => [next, ...current.filter(({ id }) => id !== next.id)])
       }
     })

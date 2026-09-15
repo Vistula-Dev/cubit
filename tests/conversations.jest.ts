@@ -149,6 +149,17 @@ describe('public Conversation contract', () => {
       expect(created.ok).toBe(true)
       if (!created.ok || !created.conversation) return
       const conversationId = created.conversation.id
+      const beforeRename = new ConversationService(
+        async () => repository,
+        async () => ({ process: child }),
+        () => {},
+        persistence
+      )
+      await beforeRename.load()
+      expect(await beforeRename.request({ action: 'read', conversationId })).toMatchObject({
+        ok: true,
+        conversation: null
+      })
       await savedService.request({ action: 'rename', conversationId, title: 'Renamed' })
       const sent = await savedService.request({
         action: 'send',
@@ -216,6 +227,59 @@ describe('public Conversation contract', () => {
         ok: true,
         conversation: null
       })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  test('recovers an active persisted turn as interrupted with its provider cursor', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-recovery-repository-'))
+    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-recovery-state-'))
+    const projectId = crypto.randomUUID()
+    const persistence = new PersistenceService(userData)
+    const { child, events } = createFixture(repository, projectId)
+    const savedService = new ConversationService(
+      async () => repository,
+      async () => ({ process: child }),
+      (event) => events.push(event),
+      persistence
+    )
+
+    try {
+      await savedService.load()
+      const created = await savedService.request({ action: 'new', projectId })
+      expect(created.ok).toBe(true)
+      if (!created.ok || !created.conversation) return
+      const activeSend = savedService.request({
+        action: 'send',
+        conversationId: created.conversation.id,
+        prompt: 'stop'
+      })
+      await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.assistantText === 'Partial')
+
+      const restarted = new ConversationService(
+        async () => repository,
+        async () => ({ process: child }),
+        () => {},
+        persistence
+      )
+      expect((await restarted.load()).ok).toBe(true)
+      expect(
+        await restarted.request({ action: 'read', conversationId: created.conversation.id })
+      ).toMatchObject({
+        ok: true,
+        conversation: {
+          provider: { threadId: 'provider-thread', turnId: 'provider-turn-1' },
+          status: 'interrupted',
+          error: 'Conversation Turn interrupted by application restart.',
+          turns: [{ status: 'interrupted' }]
+        }
+      })
+
+      await savedService.request({ action: 'stop', conversationId: created.conversation.id })
+      await activeSend
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })

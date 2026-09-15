@@ -136,15 +136,15 @@ export class ProviderManager {
     await this.discover(id)
   }
 
-  async connectConversation(): Promise<CodexConnection> {
-    await this.check('codex', true)
+  async connectConversation(signal: AbortSignal): Promise<CodexConnection> {
+    await this.check('codex', true, signal)
     const status = this.statuses().find(({ id }) => id === 'codex')
     if (!status?.available) throw new Error('Codex is unavailable.')
     const config = this.store.config('codex')
     if (config.model && !status.models.some(({ id }) => id === config.model))
       throw new Error('The configured Codex model is unavailable.')
     return {
-      process: await this.codexProcess(this.runtimes.codex),
+      process: await this.codexProcess(this.runtimes.codex, signal),
       ...(config.model ? { model: config.model } : {}),
       ...(config.effort ? { effort: config.effort } : {})
     }
@@ -164,13 +164,16 @@ export class ProviderManager {
     } else if (runtime.status.health === 'unavailable') runtime.status.health = 'unchecked'
   }
 
-  async check(id: ProviderId, start: boolean): Promise<void> {
+  async check(id: ProviderId, start: boolean, externalSignal?: AbortSignal): Promise<void> {
     const runtime = this.runtimes[id]
     if (this.shuttingDown) throw new Error('Application is shutting down.')
     if (runtime.operation) return runtime.operation
     if (!this.store.config(id).enabled) return
-    runtime.controller = new AbortController()
-    const signal = runtime.controller.signal
+    const controller = new AbortController()
+    runtime.controller = controller
+    const signal = externalSignal
+      ? AbortSignal.any([controller.signal, externalSignal])
+      : controller.signal
     const operation = (async () => {
       try {
         await this.discover(id)
@@ -194,12 +197,12 @@ export class ProviderManager {
           const child = runtime.process
           runtime.process = undefined
           await child?.stop()
-          const stopLmStudio = id === 'lmstudio' && runtime.status.connection === 'owned'
           runtime.status.connection = 'stopped'
-          if (stopLmStudio)
-            await this.command(runtime, ['server', 'stop'], new AbortController().signal).catch(
-              () => {}
-            )
+        } else if (externalSignal?.aborted && !controller.signal.aborted) {
+          const child = runtime.process
+          runtime.process = undefined
+          await child?.stop()
+          runtime.status.connection = 'stopped'
         }
       } finally {
         runtime.status.checkedAt = new Date().toISOString()
@@ -244,9 +247,9 @@ export class ProviderManager {
   }
 
   private async codex(runtime: Runtime, signal: AbortSignal): Promise<void> {
-    const child = await this.codexProcess(runtime)
+    const child = await this.codexProcess(runtime, signal)
     signal.throwIfAborted()
-    const account = await child.request('account/read', {}, accountSchema)
+    const account = await child.request('account/read', {}, accountSchema, 15000, signal)
     runtime.status.authenticated = !!account.account || !account.requiresOpenaiAuth
     if (!runtime.status.authenticated)
       throw new Error(
@@ -260,7 +263,9 @@ export class ProviderManager {
       const page = await child.request(
         'model/list',
         { limit: 100, ...(cursor ? { cursor } : {}) },
-        modelsPageSchema
+        modelsPageSchema,
+        15000,
+        signal
       )
       models.push(
         ...page.data.map((model) => ({
@@ -284,7 +289,8 @@ export class ProviderManager {
         'account/rateLimits/read',
         {},
         allowanceSchema,
-        5000
+        5000,
+        signal
       )
     } catch {
       runtime.status.allowanceFailure =
@@ -292,7 +298,7 @@ export class ProviderManager {
     }
   }
 
-  private async codexProcess(runtime: Runtime): Promise<OwnedProcess> {
+  private async codexProcess(runtime: Runtime, signal: AbortSignal): Promise<OwnedProcess> {
     if (runtime.process?.running) return runtime.process
     const config = this.store.config('codex')
     const credential = this.store.credential()
@@ -306,7 +312,9 @@ export class ProviderManager {
     const initialized = await child.request(
       'initialize',
       { clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' } },
-      initializeSchema
+      initializeSchema,
+      15000,
+      signal
     )
     runtime.status.version = initialized.userAgent.match(/\/([^\s]+)/)?.[1]?.slice(0, 200) ?? null
     child.initialized()
@@ -314,7 +322,9 @@ export class ProviderManager {
       await child.request(
         'account/login/start',
         { type: 'apiKey', apiKey: credential },
-        z.object({ type: z.literal('apiKey') })
+        z.object({ type: z.literal('apiKey') }),
+        15000,
+        signal
       )
     return child
   }
@@ -465,7 +475,6 @@ export class ProviderManager {
         ['server', 'start', '--port', String(port), '--bind', '127.0.0.1'],
         signal
       )
-      runtime.status.connection = 'owned'
       const deadline = Date.now() + 15000
       for (;;) {
         signal.throwIfAborted()
@@ -479,6 +488,7 @@ export class ProviderManager {
         await delay(250, undefined, { signal })
       }
     }
+    runtime.status.connection = 'external'
     runtime.status.version = null
     runtime.status.authenticated = null
     runtime.status.models = result.models
@@ -501,12 +511,7 @@ export class ProviderManager {
     runtime.process = undefined
     await child?.stop()
     await runtime.operation
-    const stopLmStudio = id === 'lmstudio' && runtime.status.connection === 'owned'
     runtime.status.connection = 'stopped'
-    if (stopLmStudio)
-      await this.command(runtime, ['server', 'stop'], new AbortController().signal).catch(() =>
-        this.failure(runtime, 'LM Studio server could not be stopped. Run lms server stop.')
-      )
     runtime.status.health = 'unchecked'
     runtime.status.allowance = null
   }

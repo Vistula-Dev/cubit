@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   conversationTitleFromPrompt,
+  conversationTextMax,
   isConversationTurnActive,
   type Conversation,
   type ConversationMessage,
@@ -22,6 +23,7 @@ export interface CodexConnection {
 }
 
 type ChangeListener = (conversation: Conversation) => Promise<void> | void
+type ConversationConnector = (signal: AbortSignal) => Promise<CodexConnection>
 
 export class CodexConversation {
   readonly id: string
@@ -36,6 +38,8 @@ export class CodexConversation {
   private resolveReady?: () => void
   private changeQueue: Promise<void> = Promise.resolve()
   private pendingProcessStop?: Promise<void>
+  private startupController?: AbortController
+  private outputLimitExceeded = false
   private stopping = false
 
   constructor(projectId: string, emit: ChangeListener, saved?: ConversationRecord) {
@@ -76,8 +80,10 @@ export class CodexConversation {
     }
   }
 
-  async send(prompt: string, cwd: string, connect: () => Promise<CodexConnection>): Promise<void> {
+  async send(prompt: string, cwd: string, connect: ConversationConnector): Promise<void> {
     if (this.active) throw new Error('A Conversation Turn is already active.')
+    await this.pendingProcessStop
+    this.pendingProcessStop = undefined
     const now = new Date().toISOString()
     const turn: ConversationTurnRecord = {
       id: randomUUID(),
@@ -94,6 +100,7 @@ export class CodexConversation {
     this.record.status = 'starting'
     this.record.error = null
     this.record.provider.turnId = null
+    this.outputLimitExceeded = false
     this.touch(now)
     this.stopping = false
     this.terminal = new Promise((resolve) => {
@@ -102,10 +109,12 @@ export class CodexConversation {
     this.ready = new Promise((resolve) => {
       this.resolveReady = resolve
     })
+    const startupController = new AbortController()
+    this.startupController = startupController
 
     try {
       await this.changed()
-      const connection = await connect()
+      const connection = await connect(startupController.signal)
       this.attachProcess(connection.process)
       const policy = {
         cwd,
@@ -119,7 +128,9 @@ export class CodexConversation {
         this.record.provider.threadId
           ? { ...policy, threadId: this.record.provider.threadId }
           : policy,
-        threadStartSchema
+        threadStartSchema,
+        15000,
+        startupController.signal
       )
       this.record.provider.threadId = thread.id
       await this.changed()
@@ -130,7 +141,9 @@ export class CodexConversation {
           input: [{ type: 'text', text: prompt }],
           ...(connection.effort ? { effort: connection.effort } : {})
         },
-        turnStartSchema
+        turnStartSchema,
+        15000,
+        startupController.signal
       )
       this.record.provider.turnId = started.turn.id
       await this.changed()
@@ -151,6 +164,8 @@ export class CodexConversation {
       this.resolveReady?.()
       await this.finish(this.stopping ? 'interrupted' : 'failed', error)
       throw error
+    } finally {
+      if (this.startupController === startupController) this.startupController = undefined
     }
   }
 
@@ -164,6 +179,7 @@ export class CodexConversation {
   async stop(): Promise<void> {
     if (!this.active) return
     this.stopping = true
+    this.startupController?.abort()
     try {
       if (this.ready) await Promise.race([this.ready, this.terminal])
       if (!this.process || !this.record.provider.threadId || !this.record.provider.turnId) {
@@ -232,9 +248,17 @@ export class CodexConversation {
     if (message.params.threadId !== this.record.provider.threadId) return false
     if (message.method === 'item/agentMessage/delta') {
       if (!this.acceptsTurn(message.params.turnId)) return false
+      if (this.outputLimitExceeded) return true
       const turn = this.record.turns.at(-1)
       if (turn && this.active) {
         const assistant = turn.messages.find(({ role }) => role === 'assistant')
+        if ((assistant?.content.length ?? 0) + message.params.delta.length > conversationTextMax) {
+          this.outputLimitExceeded = true
+          void this.finish('failed', 'Assistant output exceeded the maximum length.').catch(
+            () => {}
+          )
+          return true
+        }
         if (assistant) assistant.content += message.params.delta
         else turn.messages.push(this.message('assistant', message.params.delta))
         this.touch()

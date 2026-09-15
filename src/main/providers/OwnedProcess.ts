@@ -8,6 +8,7 @@ interface PendingRequest {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
+  cleanup: () => void
 }
 
 type MessageListener = (message: unknown) => boolean | void
@@ -96,7 +97,7 @@ export class OwnedProcess {
 
   private fail(message: string): void {
     for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer)
+      pending.cleanup()
       pending.reject(new Error(message))
     }
     this.pending.clear()
@@ -115,7 +116,7 @@ export class OwnedProcess {
     if (typeof message.id !== 'number') return
     const pending = this.pending.get(message.id)
     if (!pending) return
-    clearTimeout(pending.timer)
+    pending.cleanup()
     this.pending.delete(message.id)
     if ('error' in message)
       pending.reject(new Error(`Provider request failed (RPC ${message.error.code}).`))
@@ -144,19 +145,32 @@ export class OwnedProcess {
     method: string,
     params: object,
     schema: z.ZodType<T>,
-    timeout = 15000
+    timeout = 15000,
+    signal?: AbortSignal
   ): Promise<T> {
     const id = ++this.sequence
     const value = await new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
+        cleanup()
         reject(new Error('Provider request timed out.'))
       }, timeout)
-      this.pending.set(id, { resolve, reject, timer })
+      const abort = (): void => {
+        this.pending.delete(id)
+        cleanup()
+        reject(new Error('Provider operation cancelled.'))
+      }
+      const cleanup = (): void => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', abort)
+      }
+      this.pending.set(id, { resolve, reject, timer, cleanup })
+      if (signal?.aborted) return abort()
+      signal?.addEventListener('abort', abort, { once: true })
       try {
         this.write({ id, method, params })
       } catch {
-        clearTimeout(timer)
+        cleanup()
         this.pending.delete(id)
         reject(new Error('Provider is stopped.'))
       }

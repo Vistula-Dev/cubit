@@ -3,12 +3,13 @@ import { z } from 'zod'
 const id = z.uuid()
 const prompt = z.string().trim().min(1).max(100_000)
 const timestamp = z.iso.datetime()
+export const conversationTextMax = 1_000_000
 
 export const conversationMessageSchema = z
   .object({
     id,
     role: z.enum(['user', 'assistant']),
-    content: z.string().max(1_000_000),
+    content: z.string().max(conversationTextMax),
     createdAt: timestamp
   })
   .strict()
@@ -29,7 +30,7 @@ export type ConversationTurnRecord = z.infer<typeof conversationTurnRecordSchema
 export const conversationTurnSchema = conversationTurnRecordSchema
   .extend({
     prompt: z.string().max(100_000),
-    assistantText: z.string().max(1_000_000)
+    assistantText: z.string().max(conversationTextMax)
   })
   .strict()
 export type ConversationTurn = z.infer<typeof conversationTurnSchema>
