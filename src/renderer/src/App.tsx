@@ -9,6 +9,7 @@ import { WorkItem } from './models/WorkItem'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
 import ProviderSettings from './components/ProviderSettings'
+import ConversationView, { type ConversationSelection } from './views/ConversationView'
 import type { ProjectReply, ProjectRequest } from '../../shared/projects'
 import { useEffect, useState } from 'react'
 
@@ -190,29 +191,95 @@ function useAppState(): AppState {
   }
 }
 
+function ConversationWorkspace({
+  onBack,
+  onSelectionChange,
+  projects,
+  selection,
+  source
+}: {
+  onBack: () => void
+  onSelectionChange: (selection: ConversationSelection) => void
+  projects: Project[]
+  selection: ConversationSelection
+  source: 'chat' | 'project'
+}): React.JSX.Element {
+  return (
+    <ConversationView
+      conversationId={selection.conversationId}
+      onBack={onBack}
+      onConversationChange={onSelectionChange}
+      onProjectChange={(projectId) => onSelectionChange({ conversationId: null, projectId })}
+      project={projects.find(({ id }) => id === selection.projectId)}
+      projects={projects}
+      source={source}
+    />
+  )
+}
+
+function ProjectWorkspace({
+  onOpenConversation,
+  project,
+  state
+}: {
+  onOpenConversation: () => void
+  project: Project
+  state: AppState
+}): React.JSX.Element {
+  return (
+    <KanbanView
+      onCreateWorkItem={(name, description, assistanceMode) =>
+        state.createWorkItem(project, name, description, assistanceMode)
+      }
+      onDeleteProject={() => state.deleteProject(project)}
+      onDeleteWorkItem={state.deleteWorkItem}
+      onEditProject={(name, description, color) =>
+        state.editProject(project, name, description, color)
+      }
+      onEditWorkItem={state.editWorkItem}
+      onMoveWorkItem={state.moveWorkItem}
+      onOpenConversation={onOpenConversation}
+      onReturnToProjects={() => state.setSelectedProject(null)}
+      project={project}
+      workItems={state.workItems.filter((workItem) => workItem.projectId === project.id)}
+    />
+  )
+}
+
 function Workspace(): React.JSX.Element {
   const state = useAppState()
   const project = state.selectedProject
+  const [conversationSource, setConversationSource] = useState<'chat' | 'project' | null>(null)
+  const [conversationSelection, setConversationSelection] = useState<ConversationSelection>({
+    conversationId: null,
+    projectId: null
+  })
 
   if (state.persistenceError) return <main role="alert">{state.persistenceError}</main>
   if (!state.isLoaded) return <main>Loading saved state…</main>
 
+  if (conversationSource) {
+    return (
+      <ConversationWorkspace
+        onBack={() => setConversationSource(null)}
+        onSelectionChange={setConversationSelection}
+        projects={state.projects}
+        selection={conversationSelection}
+        source={conversationSource}
+      />
+    )
+  }
+
   if (project) {
     return (
-      <KanbanView
-        onCreateWorkItem={(name, description, assistanceMode) =>
-          state.createWorkItem(project, name, description, assistanceMode)
-        }
-        onDeleteProject={() => state.deleteProject(project)}
-        onDeleteWorkItem={state.deleteWorkItem}
-        onEditProject={(name, description, color) =>
-          state.editProject(project, name, description, color)
-        }
-        onEditWorkItem={state.editWorkItem}
-        onMoveWorkItem={state.moveWorkItem}
-        onReturnToProjects={() => state.setSelectedProject(null)}
+      <ProjectWorkspace
+        onOpenConversation={() => {
+          if (conversationSelection.projectId !== project.id)
+            setConversationSelection({ conversationId: null, projectId: project.id })
+          setConversationSource('project')
+        }}
         project={project}
-        workItems={state.workItems.filter((workItem) => workItem.projectId === project.id)}
+        state={state}
       />
     )
   }
@@ -220,6 +287,9 @@ function Workspace(): React.JSX.Element {
   return (
     <ProjectsView
       onCreateProject={state.createProject}
+      onOpenChat={() => {
+        setConversationSource('chat')
+      }}
       onOpenProject={state.setSelectedProject}
       projects={state.projects}
     />
