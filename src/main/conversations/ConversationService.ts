@@ -2,9 +2,13 @@ import {
   conversationEventSchema,
   conversationReplySchema,
   conversationRequestSchema,
+  type Conversation,
   type ConversationEvent,
-  type ConversationReply
+  type ConversationReply,
+  type ConversationRecord
 } from '../../shared/conversations.ts'
+import type { PersistenceResult } from '../persistence/AtomicJsonFile.ts'
+import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
 
 export class ConversationService {
@@ -13,8 +17,18 @@ export class ConversationService {
   constructor(
     private readonly executionDirectory: (projectId: string) => Promise<string>,
     private readonly connect: () => Promise<CodexConnection>,
-    private readonly emit: (event: ConversationEvent) => void
+    private readonly emit: (event: ConversationEvent) => void,
+    private readonly persistence?: PersistenceService
   ) {}
+
+  async load(): Promise<PersistenceResult<void>> {
+    if (!this.persistence) return { ok: true, value: undefined }
+    const result = await this.persistence.load()
+    if (!result.ok) return result
+    for (const record of result.value.conversations)
+      this.conversations.set(record.id, this.create(record.projectId, record))
+    return { ok: true, value: undefined }
+  }
 
   async request(input: unknown): Promise<ConversationReply> {
     const parsed = conversationRequestSchema.safeParse(input)
@@ -22,37 +36,56 @@ export class ConversationService {
       return conversationReplySchema.parse({ ok: false, error: 'Invalid Conversation request.' })
     const request = parsed.data
 
-    if (request.action === 'read') {
-      const conversation = this.conversations.get(request.projectId)
+    if (request.action === 'list') {
+      const conversations = this.recent(request.projectId)
       return conversationReplySchema.parse({
         ok: true,
-        conversation: conversation?.projection() ?? null
+        conversation: conversations[0] ?? null,
+        conversations
       })
     }
 
+    if (request.action === 'read') {
+      const conversation =
+        'projectId' in request
+          ? this.recent(request.projectId)[0]
+          : this.conversations.get(request.conversationId)?.projection()
+      return conversationReplySchema.parse({ ok: true, conversation: conversation ?? null })
+    }
+
     try {
-      let conversation: CodexConversation
-      if ('projectId' in request) {
-        const cwd = await this.executionDirectory(request.projectId)
-        conversation = this.conversations.get(request.projectId) ?? this.create(request.projectId)
-        this.conversations.set(request.projectId, conversation)
-        await conversation.send(request.prompt, cwd, this.connect)
-      } else {
-        // ponytail: linear ID lookup; add an index when Projects can own many Conversations.
-        const existing = [...this.conversations.values()].find(
-          ({ id }) => id === request.conversationId
-        )
-        if (!existing)
+      if (request.action === 'new') {
+        const conversation = this.create(request.projectId)
+        this.conversations.set(conversation.id, conversation)
+        await this.persist(conversation.projection())
+        return conversationReplySchema.parse({ ok: true, conversation: conversation.projection() })
+      }
+
+      const conversation: CodexConversation | undefined =
+        'conversationId' in request
+          ? this.conversations.get(request.conversationId)
+          : (this.recentConversations(request.projectId)[0] ?? this.create(request.projectId))
+      if (!conversation)
+        return conversationReplySchema.parse({
+          ok: false,
+          error: 'Conversation was not found.'
+        })
+      this.conversations.set(conversation.id, conversation)
+
+      if (request.action === 'rename') await conversation.rename(request.title)
+      else if (request.action === 'delete') {
+        if (conversation.active)
           return conversationReplySchema.parse({
             ok: false,
-            error: 'Conversation was not found.'
+            error: 'Active Conversations cannot be deleted.'
           })
-        conversation = existing
-        if (request.action === 'stop') await conversation.stop()
-        else {
-          const cwd = await this.executionDirectory(conversation.projectId)
-          await conversation.send(request.prompt, cwd, this.connect)
-        }
+        this.conversations.delete(conversation.id)
+        await this.persist()
+        return conversationReplySchema.parse({ ok: true, conversation: null })
+      } else if (request.action === 'stop') await conversation.stop()
+      else {
+        const cwd = await this.executionDirectory(conversation.projectId)
+        await conversation.send(request.prompt, cwd, this.connect)
       }
       return conversationReplySchema.parse({ ok: true, conversation: conversation.projection() })
     } catch (error) {
@@ -66,13 +99,73 @@ export class ConversationService {
     }
   }
 
-  processStopped(): void {
-    for (const conversation of this.conversations.values()) conversation.processStopped()
+  async processStopped(): Promise<void> {
+    await Promise.all(
+      [...this.conversations.values()].map((conversation) => conversation.processStopped())
+    )
   }
 
-  private create(projectId: string): CodexConversation {
-    return new CodexConversation(projectId, (conversation) =>
-      this.emit(conversationEventSchema.parse({ conversation }))
+  async flush(): Promise<void> {
+    await Promise.all([...this.conversations.values()].map((conversation) => conversation.flush()))
+  }
+
+  private recent(projectId: string): Conversation[] {
+    return this.recentConversations(projectId).map((conversation) => conversation.projection())
+  }
+
+  private recentConversations(projectId: string): CodexConversation[] {
+    return [...this.conversations.values()]
+      .filter((conversation) => conversation.projectId === projectId)
+      .sort((left, right) => {
+        const activity = right.projection().updatedAt.localeCompare(left.projection().updatedAt)
+        return activity || right.id.localeCompare(left.id)
+      })
+  }
+
+  private create(projectId: string, saved?: ConversationRecord): CodexConversation {
+    return new CodexConversation(
+      projectId,
+      async (conversation) => {
+        await this.persist(conversation)
+        this.emit(conversationEventSchema.parse({ conversation }))
+      },
+      saved
     )
+  }
+
+  private async persist(changed?: Conversation): Promise<void> {
+    if (!this.persistence) return
+    const result = await this.persistence.update((state) => {
+      const next = changed
+        ? replaceConversation(state.conversations, toRecord(changed))
+        : state.conversations.filter(({ id }) => this.conversations.has(id))
+      return { ok: true, value: { ...state, conversations: next } }
+    })
+    if (!result.ok) throw new Error(result.error.message)
+  }
+}
+
+function replaceConversation(
+  conversations: ConversationRecord[],
+  changed: ConversationRecord
+): ConversationRecord[] {
+  const index = conversations.findIndex(({ id }) => id === changed.id)
+  if (index === -1) return [...conversations, changed]
+  const next = [...conversations]
+  next[index] = changed
+  return next
+}
+
+function toRecord(conversation: Conversation): ConversationRecord {
+  return {
+    ...conversation,
+    turns: conversation.turns.map((turn) => ({
+      id: turn.id,
+      messages: turn.messages,
+      status: turn.status,
+      error: turn.error,
+      createdAt: turn.createdAt,
+      updatedAt: turn.updatedAt
+    }))
   }
 }

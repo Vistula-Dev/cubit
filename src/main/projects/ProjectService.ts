@@ -39,7 +39,11 @@ export class ProjectService {
     }
     const saved = await this.persistence.update((state) => ({
       ok: true,
-      value: { projects: [...state.projects, project], workItems: state.workItems }
+      value: {
+        projects: [...state.projects, project],
+        workItems: state.workItems,
+        conversations: state.conversations
+      }
     }))
     return saved.ok
       ? projectReplySchema.parse({ ok: true, project })

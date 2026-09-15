@@ -75,7 +75,7 @@ app.whenReady().then(async () => {
   const persistence = new PersistenceService(app.getPath('userData'))
   const projects = new ProjectService(persistence)
   const trusted = (_window: BrowserWindow, url: string): boolean => url === rendererUrl
-  providers = await registerProviders(app.getPath('userData'), trusted, projects)
+  providers = await registerProviders(app.getPath('userData'), trusted, projects, persistence)
   ipcMain.handle('projects:request', (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (

@@ -9,7 +9,7 @@ import { WorkItem } from './models/WorkItem'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
 import ProviderSettings from './components/ProviderSettings'
-import type { PersistedAppState } from '../../main/persistence/PersistenceService'
+import type { RendererAppState } from '../../main/persistence/PersistenceService'
 import type { ProjectRequest } from '../../shared/projects'
 import { useEffect, useState } from 'react'
 
@@ -87,7 +87,7 @@ function useAppState(): AppState {
   }, [])
 
   const persist = (nextProjects: Project[], nextWorkItems: WorkItem[]): void => {
-    const state: PersistedAppState = {
+    const state: RendererAppState = {
       projects: nextProjects.map(({ id, name, description, color, repositoryLocation }) => ({
         id,
         name,

@@ -58,11 +58,16 @@ export class ProviderManager {
     Runtime
   >
   private store: ProviderStore
+  private beforeShutdown: () => Promise<void> = async () => {}
   private shuttingDown = false
   private codexExitListeners = new Set<() => void>()
 
   constructor(store: ProviderStore) {
     this.store = store
+  }
+
+  setBeforeShutdown(callback: () => Promise<void>): void {
+    this.beforeShutdown = callback
   }
 
   statuses(): ProviderStatus[] {
@@ -496,6 +501,7 @@ export class ProviderManager {
   async shutdown(): Promise<void> {
     this.shuttingDown = true
     await this.stopAll()
+    await this.beforeShutdown()
   }
 
   async stopAll(): Promise<void> {
