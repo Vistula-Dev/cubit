@@ -7,7 +7,7 @@ import {
   StopIcon,
   TrashIcon
 } from '@phosphor-icons/react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   isConversationTurnActive,
   type Conversation,
@@ -37,6 +37,7 @@ interface ConversationController {
   conversation: Conversation | null
   conversations: Conversation[]
   error: string | null
+  projectLocked: boolean
   create: () => Promise<void>
   remove: (conversationId: string) => Promise<void>
   rename: (conversationId: string, title: string) => Promise<void>
@@ -127,6 +128,8 @@ function useConversation(
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const creatingRef = useRef(false)
 
   const request = useCallback(
     async (input: ConversationRequest): Promise<void> => {
@@ -153,25 +156,32 @@ function useConversation(
             setConversations((current) => upsertConversation(current, reply.conversation!))
           else if (input.action === 'delete')
             setConversations((current) => current.filter(({ id }) => id !== input.conversationId))
+          if (input.action === 'delete' && input.conversationId === conversationId)
+            onConversationChange({ conversationId: null, projectId: projectId ?? null })
         } else setError(reply.error)
       } catch {
         setError('Conversation controls are unavailable. Open this application in Electron.')
       }
     },
-    [onConversationChange]
+    [conversationId, onConversationChange, projectId]
   )
 
   useEffect(() => {
     const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
       if (next.projectId === projectId) {
-        setConversation((current) => (current === null || current.id === next.id ? next : current))
-        if (conversationId === null)
+        if (next.id === conversationId || (conversationId === null && creatingRef.current))
+          setConversation(next)
+        if (conversationId === null && creatingRef.current)
           onConversationChange({ conversationId: next.id, projectId: next.projectId })
         setConversations((current) => upsertConversation(current, next))
       }
     })
     const initial = setTimeout(() => {
-      if (conversationId) void request({ action: 'read', conversationId })
+      if (conversationId && projectId)
+        void Promise.all([
+          request({ action: 'list', projectId }),
+          request({ action: 'read', conversationId })
+        ])
       else if (projectId) void request({ action: 'list', projectId })
       else {
         setConversation(null)
@@ -189,6 +199,7 @@ function useConversation(
     conversation,
     conversations,
     error,
+    projectLocked: creating || Boolean(conversationId || conversation),
     create: () => {
       setConversation(null)
       setError(null)
@@ -198,14 +209,24 @@ function useConversation(
     remove: (conversationId) => request({ action: 'delete', conversationId }),
     rename: (conversationId, title) => request({ action: 'rename', conversationId, title }),
     select: (conversationId) => request({ action: 'read', conversationId }),
-    send: (prompt) =>
-      projectId
-        ? request(
-            conversation
-              ? { action: 'send', conversationId: conversation.id, prompt }
-              : { action: 'send', projectId, prompt }
-          )
-        : Promise.resolve(),
+    send: async (prompt) => {
+      if (!projectId) return
+      const selectedId = conversationId ?? conversation?.id
+      if (!selectedId) {
+        creatingRef.current = true
+        setCreating(true)
+      }
+      try {
+        await request(
+          selectedId
+            ? { action: 'send', conversationId: selectedId, prompt }
+            : { action: 'send', projectId, prompt }
+        )
+      } finally {
+        creatingRef.current = false
+        setCreating(false)
+      }
+    },
     stop: () =>
       conversation
         ? request({ action: 'stop', conversationId: conversation.id })
@@ -346,13 +367,24 @@ function ConversationHeader({
 
 export default function ConversationView(props: ConversationViewProps): React.JSX.Element {
   const { conversationId, onConversationChange, project } = props
-  const { active, conversation, conversations, create, error, remove, rename, select, send, stop } =
-    useConversation(project?.id, conversationId, onConversationChange)
+  const {
+    active,
+    conversation,
+    conversations,
+    create,
+    error,
+    projectLocked,
+    remove,
+    rename,
+    select,
+    send,
+    stop
+  } = useConversation(project?.id, conversationId, onConversationChange)
 
   return (
     <main className="mx-auto w-full max-w-4xl">
       <Stack>
-        <ConversationHeader {...props} locked={Boolean(conversation)} />
+        <ConversationHeader {...props} locked={projectLocked} />
         <ConversationHistory
           activeId={conversation?.id}
           conversations={conversations}
