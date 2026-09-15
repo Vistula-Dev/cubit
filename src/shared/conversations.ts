@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { providerIdSchema } from './providers'
 
 const id = z.uuid()
 const prompt = z.string().trim().min(1).max(100_000)
@@ -49,6 +50,25 @@ export const conversationProviderStateSchema = z
   .strict()
 export type ConversationProviderState = z.infer<typeof conversationProviderStateSchema>
 
+export const conversationModelTargetSchema = z
+  .object({
+    providerId: providerIdSchema,
+    modelId: z.string().min(1).max(200),
+    effort: z.string().min(1).max(100).nullable()
+  })
+  .strict()
+export type ConversationModelTarget = z.infer<typeof conversationModelTargetSchema>
+
+export const availableModelTargetSchema = conversationModelTargetSchema
+  .omit({ effort: true })
+  .extend({
+    name: z.string().min(1).max(200),
+    efforts: z.array(z.string().min(1).max(100)).max(100).nullable(),
+    defaultEffort: z.string().min(1).max(100).nullable()
+  })
+  .strict()
+export type AvailableModelTarget = z.infer<typeof availableModelTargetSchema>
+
 export const conversationRecordSchema = z
   .object({
     id,
@@ -61,7 +81,8 @@ export const conversationRecordSchema = z
     error: z.string().max(300).nullable(),
     createdAt: timestamp,
     updatedAt: timestamp,
-    provider: conversationProviderStateSchema
+    provider: conversationProviderStateSchema,
+    target: conversationModelTargetSchema.nullable().default(null)
   })
   .strict()
 export type ConversationRecord = z.infer<typeof conversationRecordSchema>
@@ -96,7 +117,14 @@ export const conversationRequestSchema = z.union([
         z.object({ conversationId: id, prompt }).strict()
       ])
     ),
-  z.object({ action: z.literal('stop'), conversationId: id }).strict()
+  z.object({ action: z.literal('stop'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('selectTarget'),
+      conversationId: id,
+      target: conversationModelTargetSchema
+    })
+    .strict()
 ])
 export type ConversationRequest = z.infer<typeof conversationRequestSchema>
 

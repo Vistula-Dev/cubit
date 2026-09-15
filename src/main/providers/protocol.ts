@@ -16,6 +16,14 @@ export const rpcMessageSchema = z.union([
   })
 ])
 export const initializeSchema = z.object({ userAgent: z.string().max(1000) })
+export const loginStartSchema = z.object({
+  type: z.literal('chatgpt'),
+  loginId: z.string().min(1).max(200),
+  authUrl: z
+    .url()
+    .max(4096)
+    .refine((value) => new URL(value).protocol === 'https:')
+})
 export const threadStartSchema = z.object({ thread: z.object({ id: z.string().min(1).max(200) }) })
 export const turnStartSchema = z.object({
   turn: z.object({
@@ -91,5 +99,8 @@ export const lmStudioModelsSchema = z.object({
       })
     )
     .max(10000)
+})
+export const openAiModelsSchema = z.object({
+  data: z.array(z.object({ id: z.string().min(1).max(200) })).max(10000)
 })
 export { allowanceSchema }

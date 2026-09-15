@@ -4,6 +4,7 @@ import {
   conversationRequestSchema,
   isConversationTurnActive,
   type Conversation,
+  type AvailableModelTarget,
   type ConversationEvent,
   type ConversationReply,
   type ConversationRecord
@@ -17,9 +18,20 @@ export class ConversationService {
 
   constructor(
     private readonly executionDirectory: (projectId: string) => Promise<string>,
-    private readonly connect: (signal: AbortSignal) => Promise<CodexConnection>,
+    private readonly connect: CodexConnector,
     private readonly emit: (event: ConversationEvent) => void,
-    private readonly persistence?: PersistenceService
+    private readonly persistence?: PersistenceService,
+    private readonly targets: () => AvailableModelTarget[] = () => [],
+    private readonly defaultTarget: () => Conversation['target'] = () => {
+      const target = this.targets()[0]
+      return target
+        ? {
+            providerId: target.providerId,
+            modelId: target.modelId,
+            effort: target.defaultEffort
+          }
+        : null
+    }
   ) {}
 
   async load(): Promise<PersistenceResult<void>> {
@@ -79,6 +91,17 @@ export class ConversationService {
           error: 'Conversation was not found.'
         })
       if (request.action === 'send') {
+        const selected = conversation.projection().target
+        if (
+          selected &&
+          !this.targets().some(
+            ({ providerId, modelId }) =>
+              providerId === selected.providerId && modelId === selected.modelId
+          )
+        )
+          throw new Error(
+            'The selected Model Target is unavailable. Retry or choose another target.'
+          )
         const wasRegistered = this.conversations.get(conversation.id) === conversation
         const cwd = await this.executionDirectory(conversation.projectId)
         if (wasRegistered && this.conversations.get(conversation.id) !== conversation)
@@ -91,7 +114,16 @@ export class ConversationService {
       } else this.conversations.set(conversation.id, conversation)
 
       if (request.action === 'rename') await conversation.rename(request.title)
-      else if (request.action === 'delete') {
+      else if (request.action === 'selectTarget') {
+        const target = this.targets().find(
+          ({ providerId, modelId }) =>
+            providerId === request.target.providerId && modelId === request.target.modelId
+        )
+        if (!target) throw new Error('Choose an available Model Target.')
+        if (request.target.effort && !target.efforts?.includes(request.target.effort))
+          throw new Error('Choose a supported reasoning effort.')
+        await conversation.selectTarget(request.target)
+      } else if (request.action === 'delete') {
         if (conversation.active)
           return conversationReplySchema.parse({
             ok: false,
@@ -108,7 +140,12 @@ export class ConversationService {
         error:
           error instanceof Error &&
           (error.message === 'A Conversation Turn is already active.' ||
-            error.message === 'Conversation was not found.')
+            error.message === 'Conversation was not found.' ||
+            error.message === 'Choose an available Model Target.' ||
+            error.message === 'Choose a supported reasoning effort.' ||
+            error.message === 'Model Target cannot change during an active Turn.' ||
+            error.message ===
+              'The selected Model Target is unavailable. Retry or choose another target.')
             ? error.message
             : request.action === 'rename'
               ? 'Conversation could not be renamed.'
@@ -162,7 +199,8 @@ export class ConversationService {
         await this.persist(conversation)
         this.emit(conversationEventSchema.parse({ conversation }))
       },
-      saved
+      saved,
+      this.defaultTarget()
     )
   }
 
@@ -188,6 +226,11 @@ export class ConversationService {
     if (!result.ok) throw new Error(result.error.message)
   }
 }
+
+type CodexConnector = (
+  signal: AbortSignal,
+  target: Conversation['target']
+) => Promise<CodexConnection>
 
 function recover(record: ConversationRecord): ConversationRecord {
   const turn = record.turns.at(-1)

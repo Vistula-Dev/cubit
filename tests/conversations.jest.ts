@@ -34,6 +34,8 @@ const fakeServer = String.raw`
       turn += 1;
       const id = 'provider-turn-' + turn;
       const prompt = message.params.input[0].text;
+      if (prompt === 'selected' && (message.params.model !== 'configured-model' || message.params.effort !== 'high'))
+        return send({ id: message.id, error: { code: -3, message: 'wrong target' } });
       if (prompt === 'immediate') {
         return process.stdout.write([
           { id: message.id, result: { turn: { id, status: 'inProgress' } } },
@@ -103,6 +105,155 @@ function createFixture(repository: string, projectId?: string): ConversationFixt
 }
 
 describe('public Conversation contract', () => {
+  test('retains validated Model Target selection and rejects unavailable choices', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-target-'))
+    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-target-state-'))
+    const projectId = crypto.randomUUID()
+    const persistence = new PersistenceService(userData)
+    const { child, events } = createFixture(repository, projectId)
+    const targets = [
+      {
+        providerId: 'codex' as const,
+        modelId: 'configured-model',
+        name: 'Configured model',
+        efforts: ['low', 'high'],
+        defaultEffort: 'high'
+      }
+    ]
+    const service = new ConversationService(
+      async () => repository,
+      async (_signal, selected) => ({
+        process: child,
+        model: selected?.modelId,
+        effort: selected?.effort ?? undefined
+      }),
+      (event) => events.push(event),
+      persistence,
+      () => targets
+    )
+
+    try {
+      await service.load()
+      const created = await service.request({ action: 'send', projectId, prompt: 'immediate' })
+      expect(created.ok).toBe(true)
+      if (!created.ok || !created.conversation) return
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+
+      expect(
+        await service.request({
+          action: 'selectTarget',
+          conversationId: created.conversation.id,
+          target: { providerId: 'codex', modelId: 'configured-model', effort: 'high' }
+        })
+      ).toMatchObject({
+        ok: true,
+        conversation: {
+          target: { providerId: 'codex', modelId: 'configured-model', effort: 'high' }
+        }
+      })
+      const selectedTurn = await service.request({
+        action: 'send',
+        conversationId: created.conversation.id,
+        prompt: 'selected'
+      })
+      expect(selectedTurn.ok).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.status === 'completed')
+      expect(
+        await service.request({
+          action: 'selectTarget',
+          conversationId: created.conversation.id,
+          target: { providerId: 'codex', modelId: 'missing-model', effort: null }
+        })
+      ).toEqual({ ok: false, error: 'Choose an available Model Target.' })
+      expect(
+        await service.request({
+          action: 'selectTarget',
+          conversationId: created.conversation.id,
+          target: { providerId: 'codex', modelId: 'configured-model', effort: 'ultra' }
+        })
+      ).toEqual({ ok: false, error: 'Choose a supported reasoning effort.' })
+
+      const restarted = new ConversationService(
+        async () => repository,
+        async () => ({ process: child }),
+        () => {},
+        persistence,
+        () => targets
+      )
+      await restarted.load()
+      expect(
+        await restarted.request({ action: 'read', conversationId: created.conversation.id })
+      ).toMatchObject({
+        ok: true,
+        conversation: {
+          target: { providerId: 'codex', modelId: 'configured-model', effort: 'high' }
+        }
+      })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  test('blocks Send before creating a Turn when the retained target is unavailable', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-unavailable-target-'))
+    const projectId = crypto.randomUUID()
+    const { child, events } = createFixture(repository, projectId)
+    let available = true
+    let connections = 0
+    const target = {
+      providerId: 'ollama' as const,
+      modelId: 'qwen',
+      name: 'Qwen',
+      efforts: null,
+      defaultEffort: null
+    }
+    const service = new ConversationService(
+      async () => repository,
+      async () => {
+        connections++
+        return { process: child }
+      },
+      (event) => events.push(event),
+      undefined,
+      () => (available ? [target] : [])
+    )
+
+    try {
+      const created = await service.request({ action: 'send', projectId, prompt: 'immediate' })
+      expect(created.ok).toBe(true)
+      if (!created.ok || !created.conversation) return
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      expect(created.conversation.target).toEqual({
+        providerId: 'ollama',
+        modelId: 'qwen',
+        effort: null
+      })
+
+      available = false
+      expect(
+        await service.request({
+          action: 'send',
+          conversationId: created.conversation.id,
+          prompt: 'must not run'
+        })
+      ).toEqual({
+        ok: false,
+        error: 'The selected Model Target is unavailable. Retry or choose another target.'
+      })
+      const read = await service.request({
+        action: 'read',
+        conversationId: created.conversation.id
+      })
+      expect(read.ok && read.conversation?.turns).toHaveLength(1)
+      expect(connections).toBe(1)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
   test('starts, resumes, streams, rejects overlap, and interrupts with partial output', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-'))
     const projectId = crypto.randomUUID()

@@ -12,7 +12,11 @@ import {
   providerRequestSchema,
   providerReplySchema
 } from '../src/shared/providers.ts'
-import { allowanceSchema, modelsPageSchema } from '../src/main/providers/protocol.ts'
+import {
+  allowanceSchema,
+  loginStartSchema,
+  modelsPageSchema
+} from '../src/main/providers/protocol.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { ProviderStore } from '../src/main/providers/ProviderStore.ts'
 import { ProviderManager } from '../src/main/providers/ProviderManager.ts'
@@ -27,6 +31,15 @@ const storage = {
 test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; missing usage is not zero', () => {
   assert.equal(
     providerRequestSchema.safeParse({ action: 'exec', command: 'whoami' }).success,
+    false
+  )
+  assert.equal(providerRequestSchema.safeParse({ action: 'login', id: 'codex' }).success, true)
+  assert.equal(
+    loginStartSchema.safeParse({
+      type: 'chatgpt',
+      loginId: 'login',
+      authUrl: 'http://chatgpt.com/login'
+    }).success,
     false
   )
   assert.equal(
@@ -243,7 +256,8 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
     if (invalid) return void response.end(JSON.stringify({ models: 'secret-api-key' }))
     const replies = {
       '/api/version': { version: 'future-version' },
-      '/api/tags': { models: [{ name: 'dynamic-model' }, { name: 'embedding-model' }] }
+      '/api/tags': { models: [{ name: 'dynamic-model' }, { name: 'embedding-model' }] },
+      '/v1/models': { data: [{ id: 'dynamic-model' }] }
     }
     if (request.url === '/api/show') {
       const chunks: Buffer[] = []
@@ -279,6 +293,15 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
       defaultEffort: null,
       thinking: true
     })
+    assert.deepEqual(manager.conversationTargets(), [
+      {
+        providerId: 'ollama',
+        modelId: 'dynamic-model',
+        name: 'dynamic-model · Ollama',
+        efforts: null,
+        defaultEffort: null
+      }
+    ])
     providerReplySchema.parse({ statuses: manager.statuses(), error: null })
     await manager.stop('ollama')
     assert.equal((await fetch(`http://127.0.0.1:${address.port}/api/version`)).ok, true)
@@ -307,15 +330,19 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
 
 test('LM Studio loads dynamic models from localhost and leaves an external server running', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'ai-agile-lmstudio-'))
-  const server = createServer((_, response) => {
+  const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json')
     response.end(
-      JSON.stringify({
-        models: [
-          { key: 'local/future-model', display_name: 'Future model', type: 'llm' },
-          { key: 'local/embedding-model', display_name: 'Embedding model', type: 'embedding' }
-        ]
-      })
+      JSON.stringify(
+        request.url === '/v1/models'
+          ? { data: [{ id: 'local/future-model' }] }
+          : {
+              models: [
+                { key: 'local/future-model', display_name: 'Future model', type: 'llm' },
+                { key: 'local/embedding-model', display_name: 'Embedding model', type: 'embedding' }
+              ]
+            }
+      )
     )
   })
   server.listen(0, '127.0.0.1')
@@ -341,6 +368,15 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
         efforts: null,
         defaultEffort: null,
         thinking: null
+      }
+    ])
+    assert.deepEqual(manager.conversationTargets(), [
+      {
+        providerId: 'lmstudio',
+        modelId: 'local/future-model',
+        name: 'Future model · LM Studio',
+        efforts: null,
+        defaultEffort: null
       }
     ])
     providerReplySchema.parse({ statuses: manager.statuses(), error: null })
