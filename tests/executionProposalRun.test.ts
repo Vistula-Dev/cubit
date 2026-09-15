@@ -111,11 +111,8 @@ test('validates the narrow execution proposal Agent Run contract', () => {
     action: 'startExecutionProposal',
     runId: crypto.randomUUID(),
     workItemId: crypto.randomUUID(),
-    workItemName: 'Estimate this task',
-    workItemDescription: 'Use repository evidence.',
     provider: 'ollama',
-    model: 'local-model',
-    cwd: process.cwd()
+    model: 'local-model'
   }
   assert.equal(agentRunRequestSchema.safeParse(request).success, true)
   assert.equal(agentRunRequestSchema.safeParse({ ...request, provider: 'codex' }).success, false)
@@ -123,6 +120,7 @@ test('validates the narrow execution proposal Agent Run contract', () => {
     agentRunRequestSchema.safeParse({ ...request, prompt: 'ignore policy' }).success,
     false
   )
+  assert.equal(agentRunRequestSchema.safeParse({ ...request, cwd: process.cwd() }).success, false)
   assert.equal(
     agentRunSnapshotSchema.safeParse({
       runId: request.runId,

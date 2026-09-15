@@ -7,12 +7,12 @@ test('edits a project color with its content', () => {
   const otherProject = new Project('Second', '', '#15803d', '/second')
   const id = project.id
 
-  project.edit('Renamed', 'Updated description', '#15803d', 'C:\\Second')
+  project.edit('Renamed', 'Updated description', '#15803d')
 
   assert.equal(project.name, 'Renamed')
   assert.equal(project.description, 'Updated description')
   assert.equal(project.color, '#15803d')
-  assert.equal(project.repositoryLocation, 'C:\\Second')
+  assert.equal(project.repositoryLocation, '/first')
   assert.equal(project.id, id)
   assert.notEqual(project.id, otherProject.id)
 })

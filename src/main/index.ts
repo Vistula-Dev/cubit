@@ -6,7 +6,6 @@ import icon from '../../resources/icon.png?asset'
 import { registerProviders } from './providers/ipc'
 import type { ProviderManager } from './providers/ProviderManager'
 import { PersistenceService } from './persistence/PersistenceService'
-import { validateRepository } from './repository/validateRepository'
 import { ProjectService } from './projects/ProjectService'
 
 const rendererUrl = new URL(
@@ -74,9 +73,6 @@ app.whenReady().then(async () => {
   })
 
   const persistence = new PersistenceService(app.getPath('userData'))
-  ipcMain.handle('persistence:load', () => persistence.load())
-  ipcMain.handle('persistence:save', (_, state) => persistence.save(state))
-  ipcMain.handle('repository:select', async (event) => {
   const projects = new ProjectService(persistence)
   const trusted = (_window: BrowserWindow, url: string): boolean => url === rendererUrl
   providers = await registerProviders(app.getPath('userData'), trusted, projects, persistence)
@@ -85,16 +81,6 @@ app.whenReady().then(async () => {
     if (
       !window ||
       event.senderFrame !== event.sender.mainFrame ||
-      event.senderFrame.url !== rendererUrl
-    )
-      throw new Error('Untrusted repository request.')
-    const selection = await dialog.showOpenDialog(window, {
-      title: 'Choose Git repository',
-      properties: ['openDirectory']
-    })
-    return selection.canceled ? null : (selection.filePaths[0] ?? null)
-  })
-  ipcMain.handle('repository:validate', async (event, location) => {
       !trusted(window, event.senderFrame.url)
     )
       throw new Error('Untrusted Project request.')

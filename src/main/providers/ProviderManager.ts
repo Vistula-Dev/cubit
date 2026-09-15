@@ -54,6 +54,12 @@ interface StartingRun {
   done: Promise<void>
 }
 
+type ExecutionProposalSelection = ExecutionProposalRunRequest & {
+  cwd: string
+  workItemName: string
+  workItemDescription: string
+}
+
 function runtime(id: ProviderId): Runtime {
   return {
     status: {
@@ -167,7 +173,7 @@ export class ProviderManager {
     return this.agentRuns.subscribe(listener)
   }
 
-  async startExecutionProposal(selection: ExecutionProposalRunRequest): Promise<void> {
+  async startExecutionProposal(selection: ExecutionProposalSelection): Promise<void> {
     if (this.shuttingDown) throw new Error('Application is shutting down.')
     if (this.startingRun || this.agentRuns.hasActiveRun)
       throw new Error('An Agent Run is already active.')
@@ -466,7 +472,7 @@ export class ProviderManager {
   }
 
   private async executionProposal(
-    selection: ExecutionProposalRunRequest,
+    selection: ExecutionProposalSelection,
     signal: AbortSignal
   ): Promise<ExecutionProposal> {
     const evidence = await repositoryEvidence(selection.cwd)

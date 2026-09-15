@@ -6,7 +6,6 @@ import {
   type AgentRunAPI
 } from '../shared/agentRuns'
 import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
-import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
 import {
   conversationEventSchema,
   conversationReplySchema,
@@ -16,14 +15,6 @@ import {
 import { projectReplySchema, projectRequestSchema, type ProjectAPI } from '../shared/projects'
 
 interface AppApi {
-  persistence: {
-    load: () => Promise<PersistenceResult<PersistedAppState>>
-    save: (state: PersistedAppState) => Promise<PersistenceResult<void>>
-  }
-  repository: {
-    select: () => Promise<string | null>
-    validate: (location: string) => Promise<string | null>
-  }
   providers: ProviderAPI
   agentRuns: AgentRunAPI
   projects: ProjectAPI
@@ -38,10 +29,6 @@ const api: AppApi = {
       return projectReplySchema.parse(await ipcRenderer.invoke('projects:request', input))
     },
     selectRepository: () => ipcRenderer.invoke('projects:selectRepository')
-  },
-  repository: {
-    select: () => ipcRenderer.invoke('repository:select'),
-    validate: (location) => ipcRenderer.invoke('repository:validate', location)
   },
   providers: {
     request: async (request) => {
@@ -61,6 +48,7 @@ const api: AppApi = {
       }
       ipcRenderer.on('agent-runs:event', receive)
       return () => ipcRenderer.removeListener('agent-runs:event', receive)
+    }
   },
   conversations: {
     request: async (request) => {

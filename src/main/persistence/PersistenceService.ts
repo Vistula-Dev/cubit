@@ -7,16 +7,15 @@ import {
 import { AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
 import {
   appStateDocumentSchema,
+  legacyWorkItemLifecycleStates,
   PERSISTENCE_SCHEMA_VERSION,
   persistedAppStateSchema,
-  rendererAppStateSchema,
   type AppStateDocument,
   type PersistedAppState
 } from './schemas.ts'
 
 export type { PersistenceError, PersistenceResult } from './AtomicJsonFile'
 export type { PersistedAppState } from './schemas'
-export type { RendererAppState } from './schemas'
 
 export class PersistenceService {
   private readonly stateFile: AtomicJsonFile<AppStateDocument>
@@ -27,7 +26,8 @@ export class PersistenceService {
       join(userDataPath, 'persistence'),
       'app-state.json',
       appStateDocumentSchema,
-      PERSISTENCE_SCHEMA_VERSION
+      PERSISTENCE_SCHEMA_VERSION,
+      [1]
     )
   }
 
@@ -36,21 +36,20 @@ export class PersistenceService {
     if (!result.ok) return result
 
     const timestamp = result.value.savedAt ?? new Date().toISOString()
-    const requiresMigration = result.value.workItems.some(
-      ({ lifecycleState, timeline }) => lifecycleState !== undefined || !timeline
-    )
+    const requiresMigration = result.value.workItems.some((workItem) => !('timeline' in workItem))
     const state: PersistedAppState = {
       projects: result.value.projects,
-      workItems: result.value.workItems.map(({ lifecycleState, timeline, ...workItem }) => {
+      conversations: result.value.conversations,
+      workItems: result.value.workItems.map((storedWorkItem) => {
+        if ('timeline' in storedWorkItem) return storedWorkItem
+        const { lifecycleState, ...workItem } = storedWorkItem
         // ponytail: legacy data has no event times; its last save is the closest durable value.
-        const migratedTimeline: WorkItemTimelineEntry[] = timeline
-          ? [...timeline]
-          : [
-              createWorkItemTimelineEntry(
-                { type: 'work_item_created', description: 'Work Item created.' },
-                timestamp
-              )
-            ]
+        const migratedTimeline: WorkItemTimelineEntry[] = [
+          createWorkItemTimelineEntry(
+            { type: 'work_item_created', description: 'Work Item created.' },
+            timestamp
+          )
+        ]
         const lifecycleEntry = legacyLifecycleEntry(
           workItem.assistanceMode,
           lifecycleState,
@@ -67,10 +66,6 @@ export class PersistenceService {
     return { ok: true, value: state }
   }
 
-  async save(state: PersistedAppState): Promise<PersistenceResult<void>> {
-    return this.enqueue(() => this.saveNow(state))
-  }
-
   async update(
     change: (state: PersistedAppState) => PersistenceResult<PersistedAppState>
   ): Promise<PersistenceResult<void>> {
@@ -79,42 +74,6 @@ export class PersistenceService {
       if (!current.ok) return current
       const next = change(current.value)
       return next.ok ? this.saveNow(next.value) : next
-    })
-  }
-
-  async saveRendererState(state: unknown): Promise<PersistenceResult<void>> {
-    const parsed = rendererAppStateSchema.safeParse(state)
-    if (!parsed.success) {
-      return {
-        ok: false,
-        error: { code: 'invalid', message: 'Refusing to save invalid application state.' }
-      }
-    }
-    return this.update((current) => {
-      const repositories = new Map(
-        current.projects.map(({ id, repositoryLocation }) => [id, repositoryLocation])
-      )
-      if (
-        parsed.data.projects.some(
-          ({ id, repositoryLocation }) => repositories.get(id) !== repositoryLocation
-        )
-      ) {
-        return {
-          ok: false,
-          error: {
-            code: 'invalid',
-            message: 'Project repositories can only be set during creation.'
-          }
-        }
-      }
-      const projectIds = new Set(parsed.data.projects.map(({ id }) => id))
-      return {
-        ok: true,
-        value: {
-          ...parsed.data,
-          conversations: current.conversations.filter(({ projectId }) => projectIds.has(projectId))
-        }
-      }
     })
   }
 
@@ -149,7 +108,7 @@ export class PersistenceService {
   }
 }
 
-type LegacyLifecycle = NonNullable<AppStateDocument['workItems'][number]['lifecycleState']>
+type LegacyLifecycle = (typeof legacyWorkItemLifecycleStates)[number]
 
 function legacyLifecycleEntry(
   assistanceMode: boolean,
@@ -157,13 +116,16 @@ function legacyLifecycleEntry(
   timestamp: string
 ): WorkItemTimelineEntry | undefined {
   let input: WorkItemTimelineEntryInput | undefined
-  if (assistanceMode && lifecycleState === 'failed') {
+  if (
+    assistanceMode &&
+    (lifecycleState === 'failed' || lifecycleState === 'execution_proposal_failed')
+  ) {
     input = {
       type: 'execution_proposal_failed',
       description: 'Execution proposal failed.',
       payload: { message: 'The legacy Work Item was in a failed state.' }
     }
-  } else if (assistanceMode && lifecycleState && lifecycleState !== 'draft') {
+  } else if (assistanceMode && lifecycleState !== 'draft') {
     input = {
       type: 'execution_proposal_requested',
       description: 'Execution proposal requested.'
@@ -173,6 +135,7 @@ function legacyLifecycleEntry(
       planning: { type: 'moved_to_planning', description: 'Moved to Planning.' },
       implementing: { type: 'moved_to_implementing', description: 'Moved to Implementing.' },
       awaiting_publication_approval: { type: 'moved_to_review', description: 'Moved to Review.' },
+      review: { type: 'moved_to_review', description: 'Moved to Review.' },
       completed: { type: 'moved_to_complete', description: 'Moved to Complete.' }
     }
     input = lifecycleState ? entries[lifecycleState] : undefined

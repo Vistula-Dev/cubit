@@ -15,10 +15,8 @@ interface EditWorkItemModalProps {
   onCancelAgentRun: (runId: string) => void
   onClose: () => void
   onDelete: () => void
-  onEdit: (name: string, description: string, assistanceMode: boolean) => void
+  onEdit: (name: string, description: string, assistanceMode: boolean) => Promise<void>
   onGenerateExecutionProposal: (
-    name: string,
-    description: string,
     provider: 'ollama' | 'lmstudio',
     model: string
   ) => Promise<string | null>
@@ -44,20 +42,20 @@ export function EditWorkItemModal({
   const [nameError, setNameError] = useState<string>()
   const hasExecutionProposal = Boolean(getLatestExecutionProposal(workItem))
 
-  const save = (): void => onEdit(name.trim() || workItem.name, description, assistanceMode)
+  const save = (): Promise<void> =>
+    onEdit(name.trim() || workItem.name, description, assistanceMode)
 
   const close = (): void => {
-    save()
-    onClose()
+    void save().then(onClose)
   }
 
-  const updateWorkItem = (event: SubmitEvent<HTMLFormElement>): void => {
+  const updateWorkItem = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     if (!name.trim()) {
       setNameError('Work item name is required')
       return
     }
-    save()
+    await save()
     onClose()
   }
 
@@ -93,14 +91,14 @@ export function EditWorkItemModal({
               anotherRunActive={anotherRunActive}
               hasRepository={hasRepository}
               onCancel={onCancelAgentRun}
-              onGenerate={(provider, model) => {
+              onGenerate={async (provider, model) => {
                 const trimmedName = name.trim()
                 if (!trimmedName) {
                   setNameError('Work item name is required')
                   return Promise.resolve('Enter a Work Item name before generating a proposal.')
                 }
-                onEdit(trimmedName, description, assistanceMode)
-                return onGenerateExecutionProposal(trimmedName, description, provider, model)
+                await onEdit(trimmedName, description, assistanceMode)
+                return onGenerateExecutionProposal(provider, model)
               }}
             />
           )}

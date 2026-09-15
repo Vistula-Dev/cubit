@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { executionProposalSchema } from './executionProposal.ts'
+import type { WorkItemTimelineEntry, WorkItemTimelineEntryInput } from './workItemTimeline.ts'
 
 const runId = z.uuid()
 const workItemId = z.uuid()
@@ -13,11 +14,8 @@ export const agentRunRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('startExecutionProposal'),
       runId,
       workItemId,
-      workItemName: z.string().min(1).max(200),
-      workItemDescription: z.string().max(100_000),
       provider: localProvider,
-      model: z.string().min(1).max(200),
-      cwd: z.string().min(1).max(4096)
+      model: z.string().min(1).max(200)
     })
     .strict(),
   z.object({ action: z.literal('cancel'), runId }).strict()
@@ -49,6 +47,58 @@ export const agentRunSnapshotSchema = z.discriminatedUnion('status', [
   z.object({ runId, workItemId, status: z.literal('interrupted') }).strict()
 ])
 export type ExecutionProposalRunSnapshot = z.infer<typeof agentRunSnapshotSchema>
+
+interface ExecutionProposalRunWorkItem {
+  assistanceMode: boolean
+  id: string
+  timeline: readonly WorkItemTimelineEntry[]
+}
+
+export function executionProposalRunEntries(
+  workItem: ExecutionProposalRunWorkItem,
+  snapshot: ExecutionProposalRunSnapshot
+): WorkItemTimelineEntryInput[] {
+  if (!workItem.assistanceMode || workItem.id !== snapshot.workItemId) return []
+  const runEntries = workItem.timeline.filter(({ agentRunId }) => agentRunId === snapshot.runId)
+  if (
+    runEntries.some(
+      ({ type }) => type === 'execution_proposal_ready' || type === 'execution_proposal_failed'
+    )
+  )
+    return []
+
+  const entries: WorkItemTimelineEntryInput[] = runEntries.some(
+    ({ type }) => type === 'execution_proposal_requested'
+  )
+    ? []
+    : [
+        {
+          agentRunId: snapshot.runId,
+          type: 'execution_proposal_requested',
+          description: 'Execution proposal requested.'
+        }
+      ]
+  if (snapshot.status === 'completed')
+    entries.push({
+      agentRunId: snapshot.runId,
+      type: 'execution_proposal_ready',
+      description: 'Execution proposal is ready.',
+      payload: snapshot.result
+    })
+  else if (snapshot.status === 'failed' || snapshot.status === 'interrupted')
+    entries.push({
+      agentRunId: snapshot.runId,
+      type: 'execution_proposal_failed',
+      description: 'Execution proposal generation failed.',
+      payload: {
+        message:
+          snapshot.status === 'failed'
+            ? snapshot.message
+            : 'Execution proposal generation was cancelled.'
+      }
+    })
+  return entries
+}
 
 export const agentRunReplySchema = z
   .object({

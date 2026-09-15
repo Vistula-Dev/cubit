@@ -55,10 +55,15 @@ export async function registerProviders(
   await Promise.all(providerIds.map((id) => manager.check(id, true)))
   manager.onAgentRun((snapshot) => {
     const event = agentRunSnapshotSchema.parse(snapshot)
-    BrowserWindow.getAllWindows().forEach((window) => {
-      if (!window.isDestroyed() && trusted(window, window.webContents.getURL()))
-        window.webContents.send('agent-runs:event', event)
-    })
+    void projects
+      .recordAgentRun(event)
+      .then(() => {
+        BrowserWindow.getAllWindows().forEach((window) => {
+          if (!window.isDestroyed() && trusted(window, window.webContents.getURL()))
+            window.webContents.send('agent-runs:event', event)
+        })
+      })
+      .catch(() => undefined)
   })
   const active = new Set<ProviderId>()
   ipcMain.handle('providers:request', async (event, input: unknown) => {
@@ -173,7 +178,10 @@ export async function registerProviders(
       })
     try {
       if (request.data.action === 'startExecutionProposal')
-        await manager.startExecutionProposal(request.data)
+        await manager.startExecutionProposal({
+          ...request.data,
+          ...(await projects.executionProposalContext(request.data.workItemId))
+        })
       else if (request.data.action === 'cancel') await manager.cancelAgentRun(request.data.runId)
       else if (request.data.action === 'discard')
         await manager.discardAgentRuns(request.data.workItemId)
@@ -183,12 +191,23 @@ export async function registerProviders(
         runs: manager.agentRunSnapshots()
       })
     } catch (error) {
+      if (request.data.action === 'startExecutionProposal')
+        await projects
+          .recordAgentRun({
+            runId: request.data.runId,
+            workItemId: request.data.workItemId,
+            status: 'failed',
+            message:
+              error instanceof Error ? error.message.slice(0, 300) : 'Agent Run could not start.'
+          })
+          .catch(() => undefined)
       return agentRunReplySchema.parse({
         accepted: false,
         error: error instanceof Error ? error.message.slice(0, 300) : 'Agent Run could not start.',
         runs: manager.agentRunSnapshots()
       })
-    }]
+    }
+  })
   ipcMain.handle('conversations:request', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (

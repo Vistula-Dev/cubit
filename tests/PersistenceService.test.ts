@@ -67,7 +67,7 @@ test('migrates and durably saves legacy Work Item timelines', async () => {
     )
 
     const migrated = JSON.parse(await readFile(path, 'utf8'))
-    assert.deepEqual(migrated.schemaVersion, { major: 1, minor: 2 })
+    assert.deepEqual(migrated.schemaVersion, { major: 2, minor: 1 })
     assert.deepEqual(migrated.workItems[0].timeline, firstLoad.value.workItems[0].timeline)
     assert.equal('lifecycleState' in migrated.workItems[0], false)
 

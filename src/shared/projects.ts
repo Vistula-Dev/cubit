@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { workItemLifecycleStates } from './workItemLifecycle'
+import { workItemLifecycleStates } from './workItemLifecycle.ts'
+import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
 
 export const projectSchema = z
   .object({
@@ -19,8 +20,8 @@ export const workItemSchema = z
     name: z.string().trim().min(1).max(200),
     description: z.string().max(100_000),
     assistanceMode: z.boolean(),
-    lifecycleState: z.enum(workItemLifecycleStates),
-    ordering: z.number().int().nonnegative()
+    ordering: z.number().int().nonnegative(),
+    timeline: z.array(workItemTimelineEntrySchema).min(1)
   })
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
@@ -29,8 +30,8 @@ const projectFields = projectSchema.omit({ id: true, repositoryLocation: true })
 const workItemFields = workItemSchema.omit({
   id: true,
   projectId: true,
-  lifecycleState: true,
-  ordering: true
+  ordering: true,
+  timeline: true
 })
 const stateReply = {
   projects: z.array(projectSchema),
@@ -57,7 +58,9 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('moveWorkItem'),
       workItemId: z.uuid(),
-      lifecycleState: z.enum(workItemLifecycleStates),
+      lifecycleState: z
+        .enum(workItemLifecycleStates)
+        .exclude(['execution_proposal', 'execution_proposal_failed']),
       itemOrder: z.object({}).catchall(z.array(z.uuid()).max(10_000))
     })
     .strict(),

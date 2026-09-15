@@ -117,18 +117,8 @@ function NewProjectForm({ onCreateProject, onCreated }: NewProjectFormProps): Re
   const projectColorSwatches = getProjectColorSwatches()
   const [color, setColor] = useState(projectColorSwatches[0])
   const [repositoryLocation, setRepositoryLocation] = useState('')
-  const [repositoryLocationError, setRepositoryLocationError] = useState<string>()
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
-
-  const close = (): void => {
-    setName('')
-    setDescription('')
-    setColor(projectColorSwatches[0])
-    setRepositoryLocation('')
-    setRepositoryLocationError(undefined)
-    onClose()
-  }
 
   const selectRepository = async (): Promise<void> => {
     const location = await window.api.projects.selectRepository()

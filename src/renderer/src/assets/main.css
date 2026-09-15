@@ -35,8 +35,6 @@ body {
   --mantine-color-default-hover: var(--color-background-secondary);
   --mantine-color-default-color: var(--color-foreground);
   --mantine-color-default-border: var(--color-background-secondary);
-  --mantine-color-disabled: var(--color-background-secondary);
-  --mantine-color-disabled-color: var(--color-foreground-secondary);
   --mantine-color-dimmed: var(--color-foreground-secondary);
   --mantine-color-disabled: var(--color-background-secondary);
   --mantine-color-disabled-color: var(--color-foreground-secondary);

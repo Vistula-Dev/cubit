@@ -9,7 +9,7 @@ import {
   Text,
   Title
 } from '@mantine/core'
-import { ArrowLeftIcon, ChatCircleTextIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { ChatCircleTextIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { BackButton } from '@renderer/components/BackButton'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
@@ -28,15 +28,9 @@ import ConversationView from './ConversationView'
 interface KanbanViewProps {
   agentRuns: ExecutionProposalRunSnapshot[]
   onCancelAgentRun: (runId: string) => void
-  onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => void
-  onDeleteProject: () => void
-  onDeleteWorkItem: (workItem: WorkItem) => void
-  onEditProject: (
-    name: string,
-    description: string,
-    color: string,
-    repositoryLocation: string
-  )  => Promise<void>
+  onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => Promise<void>
+  onDeleteProject: () => Promise<void>
+  onDeleteWorkItem: (workItem: WorkItem) => Promise<void>
   onEditProject: (name: string, description: string, color: string) => Promise<void>
   onEditWorkItem: (
     workItem: WorkItem,
@@ -49,6 +43,11 @@ interface KanbanViewProps {
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
   ) => Promise<void>
+  onGenerateExecutionProposal: (
+    workItem: WorkItem,
+    provider: 'ollama' | 'lmstudio',
+    model: string
+  ) => Promise<string | null>
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]
@@ -56,13 +55,8 @@ interface KanbanViewProps {
 
 interface EditProjectModalProps {
   onClose: () => void
-  onDeleteProject: () => void
-  onEditProject: (
-    name: string,
-    description: string,
-    color: string,
-    repositoryLocation: string
-  ) => void
+  onDeleteProject: () => Promise<void>
+  onEditProject: (name: string, description: string, color: string) => Promise<void>
   opened: boolean
   project: Project
 }
@@ -87,8 +81,6 @@ function EditProjectModal({
   const [nameError, setNameError] = useState<string>()
   const [description, setDescription] = useState(project.description)
   const [color, setColor] = useState(project.color)
-  const [repositoryLocation, setRepositoryLocation] = useState(project.repositoryLocation ?? '')
-  const [repositoryLocationError, setRepositoryLocationError] = useState<string>()
 
   const close = (): void => {
     setNameError(undefined)
@@ -102,12 +94,7 @@ function EditProjectModal({
       return
     }
 
-    const error = await window.api.repository.validate(repositoryLocation.trim())
-    if (error) {
-      setRepositoryLocationError(error)
-      return
-    }
-    onEditProject(name, description, color, repositoryLocation.trim())
+    await onEditProject(name, description, color)
     onClose()
   }
 
@@ -133,12 +120,6 @@ function EditProjectModal({
               setName(nextName)
               setNameError(undefined)
             }}
-            onRepositoryLocationChange={(location) => {
-              setRepositoryLocation(location)
-              setRepositoryLocationError(undefined)
-            }}
-            repositoryLocation={repositoryLocation}
-            repositoryLocationError={repositoryLocationError}
           />
           <Button type="submit">Update Project</Button>
           <DeleteConfirmationControl
@@ -268,13 +249,7 @@ function KanbanView({
             hasRepository={Boolean(project.repositoryLocation)}
             onCancelAgentRun={onCancelAgentRun}
             onGenerateExecutionProposal={(workItem, provider, model) =>
-              onGenerateExecutionProposal(
-                workItem,
-                workItem.name,
-                workItem.description,
-                provider,
-                model
-              )
+              onGenerateExecutionProposal(workItem, provider, model)
             }
             workItems={workItems}
           />
@@ -309,8 +284,8 @@ function KanbanView({
           onEdit={(name, description, assistanceMode) =>
             onEditWorkItem(editingWorkItem, name, description, assistanceMode)
           }
-          onGenerateExecutionProposal={(name, description, provider, model) =>
-            onGenerateExecutionProposal(editingWorkItem, name, description, provider, model)
+          onGenerateExecutionProposal={(provider, model) =>
+            onGenerateExecutionProposal(editingWorkItem, provider, model)
           }
           opened
           workItem={editingWorkItem}

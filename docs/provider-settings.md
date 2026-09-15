@@ -94,23 +94,6 @@ collects bounded repository evidence, applies the execution-proposal prompt and 
 records the detached Agent Run result through the Work Item timeline. The renderer can leave
 and revisit the Work Item without owning or interrupting the run.
 
-## Where the code lives
-
-| File                                                       | Responsibility                                                     |
-| ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| `src/shared/providers.ts`                                  | Zod-validated IPC contracts and renderer-safe provider state       |
-| `src/preload/index.ts`                                     | The narrow, validated renderer bridge                              |
-| `src/main/providers/ipc.ts`                                | Trusted-frame checks and allowed action routing                    |
-| `src/main/providers/ProviderStore.ts`                      | Independent settings and encrypted credential persistence          |
-| `src/main/providers/ProviderManager.ts`                    | Discovery, health, model, allowance, and provider coordination     |
-| `src/main/providers/OwnedProcess.ts`                       | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
-| `src/main/providers/protocol.ts`                           | Codex, Ollama, and LM Studio message schemas                       |
-| `src/main/agents/AgentRunManager.ts`                       | Detached Agent Run lifecycle and retained latest results           |
-| `src/main/agents/executionProposalPrompt.ts`               | Execution-proposal prompt, schema, and result finalization         |
-| `src/main/repository/repositoryEvidence.ts`                | Bounded repository context for execution proposals                 |
-| `src/renderer/src/components/ProviderSettings.tsx`         | Settings and diagnostics UI                                        |
-| `src/renderer/src/components/ExecutionProposalControl.tsx` | Local model selection and proposal run controls                    |
-| `tests/providers.test.ts`                                  | Security-boundary and process-lifecycle tests                      |
 Codex has built-in `ollama` and `lmstudio` model providers. A direct CLI smoke test is:
 
 ```powershell
