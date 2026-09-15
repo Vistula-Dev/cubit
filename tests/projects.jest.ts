@@ -94,6 +94,30 @@ test('public Project commands reject unusable repositories and retain the canoni
       true,
       JSON.stringify(concurrent)
     )
+    const otherProject = concurrent[0]
+    if (!workItem.ok || !otherProject.ok || !otherProject.project) return
+    const otherWorkItem = await projects.request({
+      action: 'createWorkItem',
+      projectId: otherProject.project.id,
+      name: 'Other Work Item',
+      description: '',
+      assistanceMode: false
+    })
+    if (!otherWorkItem.ok) return
+    const workItemId = workItem.workItems[0].id
+    const otherWorkItemId = otherWorkItem.workItems.find(
+      ({ projectId }) => projectId === otherProject.project?.id
+    )?.id
+    assert.ok(otherWorkItemId)
+    const crossProjectMove = await projects.request({
+      action: 'moveWorkItem',
+      workItemId,
+      lifecycleState: 'planning',
+      itemOrder: { planning: [workItemId], backlog: [otherWorkItemId] }
+    })
+    assert.equal(crossProjectMove.ok, false)
+    if (!crossProjectMove.ok) assert.equal(crossProjectMove.error, 'Invalid Work Item ordering.')
+
     const persisted = await persistence.load()
     assert.equal(persisted.ok && persisted.value.projects.length, 21)
     const injected = await persistence.saveRendererState({

@@ -79,7 +79,6 @@ export const conversationRequestSchema = z.union([
       z.union([z.object({ projectId: id }).strict(), z.object({ conversationId: id }).strict()])
     ),
   z.object({ action: z.literal('list'), projectId: id }).strict(),
-  z.object({ action: z.literal('new'), projectId: id }).strict(),
   z
     .object({
       action: z.literal('rename'),

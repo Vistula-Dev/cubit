@@ -40,6 +40,7 @@ export class CodexConversation {
   private pendingProcessStop?: Promise<void>
   private startupController?: AbortController
   private outputLimitExceeded = false
+  private stopError?: unknown
   private stopping = false
 
   constructor(projectId: string, emit: ChangeListener, saved?: ConversationRecord) {
@@ -101,6 +102,7 @@ export class CodexConversation {
     this.record.error = null
     this.record.provider.turnId = null
     this.outputLimitExceeded = false
+    this.stopError = undefined
     this.touch(now)
     this.stopping = false
     this.terminal = new Promise((resolve) => {
@@ -158,11 +160,14 @@ export class CodexConversation {
       } else
         await this.finish(
           started.turn.status,
-          started.turn.status === 'failed' ? 'Provider Turn failed.' : null
+          started.turn.status === 'failed' ? 'Agent Runtime Turn failed.' : null
         )
     } catch (error) {
       this.resolveReady?.()
-      await this.finish(this.stopping ? 'interrupted' : 'failed', error)
+      await this.finish(
+        this.stopError === undefined ? (this.stopping ? 'interrupted' : 'failed') : 'failed',
+        this.stopError ?? error
+      )
       throw error
     } finally {
       if (this.startupController === startupController) this.startupController = undefined
@@ -176,14 +181,15 @@ export class CodexConversation {
     await this.changed()
   }
 
-  async stop(): Promise<void> {
+  async stop(error?: unknown): Promise<void> {
     if (!this.active) return
+    this.stopError = error
     this.stopping = true
     this.startupController?.abort()
     try {
       if (this.ready) await Promise.race([this.ready, this.terminal])
       if (!this.process || !this.record.provider.threadId || !this.record.provider.turnId) {
-        await this.finish('interrupted')
+        await this.finishStop()
         return
       }
       await this.process.request(
@@ -202,11 +208,11 @@ export class CodexConversation {
       if (timer) clearTimeout(timer)
       if (this.active) {
         await this.process.stop()
-        await this.finish('interrupted')
+        await this.finishStop()
       }
     } catch {
       await this.process?.stop()
-      await this.finish('interrupted')
+      await this.finishStop()
     }
   }
 
@@ -254,9 +260,7 @@ export class CodexConversation {
         const assistant = turn.messages.find(({ role }) => role === 'assistant')
         if ((assistant?.content.length ?? 0) + message.params.delta.length > conversationTextMax) {
           this.outputLimitExceeded = true
-          void this.finish('failed', 'Assistant output exceeded the maximum length.').catch(
-            () => {}
-          )
+          void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
           return true
         }
         if (assistant) assistant.content += message.params.delta
@@ -270,9 +274,10 @@ export class CodexConversation {
       if (!this.acceptsTurn(message.params.turn.id)) return false
       const status = message.params.turn.status
       if (status !== 'inProgress')
-        void this.finish(status, status === 'failed' ? 'Provider Turn failed.' : null).catch(
-          () => {}
-        )
+        void this.finish(
+          this.stopError === undefined ? status : 'failed',
+          this.stopError ?? (status === 'failed' ? 'Agent Runtime Turn failed.' : null)
+        ).catch(() => {})
       return true
     }
     if (!this.acceptsTurn(message.params.turnId)) return false
@@ -292,10 +297,15 @@ export class CodexConversation {
     turn.error = message
     this.record.status = status
     this.record.error = message
+    this.stopError = undefined
     this.stopping = false
     this.resolveTerminal?.()
     this.touch()
     await this.changed()
+  }
+
+  private finishStop(): Promise<void> {
+    return this.finish(this.stopError === undefined ? 'interrupted' : 'failed', this.stopError)
   }
 
   private persistFailure(error: unknown): void {
@@ -332,5 +342,11 @@ export class CodexConversation {
 }
 
 function safeError(error: unknown): string {
-  return error instanceof Error ? error.message.slice(0, 300) : 'Conversation Turn failed.'
+  return (
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : 'Conversation Turn failed.'
+  ).slice(0, 300)
 }

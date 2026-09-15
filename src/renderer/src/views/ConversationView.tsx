@@ -115,7 +115,6 @@ function useConversation(projectId: string): ConversationController {
       if (reply.ok) {
         const affectsSelection =
           input.action === 'list' ||
-          input.action === 'new' ||
           input.action === 'send' ||
           input.action === 'stop' ||
           (input.action === 'read' && 'conversationId' in input)
@@ -157,7 +156,11 @@ function useConversation(projectId: string): ConversationController {
     conversation,
     conversations,
     error,
-    create: () => request({ action: 'new', projectId }),
+    create: () => {
+      setConversation(null)
+      setError(null)
+      return Promise.resolve()
+    },
     remove: (conversationId) => request({ action: 'delete', conversationId }),
     rename: (conversationId, title) => request({ action: 'rename', conversationId, title }),
     select: (conversationId) => request({ action: 'read', conversationId }),
@@ -193,6 +196,10 @@ function ConversationHistoryItem({
         leftSection={<ChatCircleTextIcon aria-hidden />}
         onClick={() => void onSelect(conversation.id)}
         size="compact-sm"
+        style={{
+          backgroundColor: active ? 'var(--color-background-secondary)' : 'transparent',
+          color: 'var(--color-foreground)'
+        }}
         variant={active ? 'filled' : 'subtle'}
       >
         {conversation.title}
@@ -204,6 +211,7 @@ function ConversationHistoryItem({
             const title = window.prompt('Rename Conversation', conversation.title)
             if (title?.trim()) void onRename(conversation.id, title)
           }}
+          style={{ color: 'var(--color-foreground-secondary)' }}
           variant="subtle"
         >
           <PencilSimpleIcon aria-hidden />
@@ -212,6 +220,7 @@ function ConversationHistoryItem({
           aria-label={`Delete ${conversation.title}`}
           disabled={conversation.status === 'starting' || conversation.status === 'active'}
           onClick={() => void onDelete(conversation.id)}
+          style={{ color: 'var(--color-foreground-secondary)' }}
           variant="subtle"
         >
           <TrashIcon aria-hidden />
@@ -244,6 +253,10 @@ function ConversationHistory({
           leftSection={<PlusIcon aria-hidden />}
           onClick={() => void onCreate()}
           size="compact-sm"
+          style={{
+            backgroundColor: 'var(--color-background-secondary)',
+            color: 'var(--color-foreground)'
+          }}
         >
           New Conversation
         </Button>

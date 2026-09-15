@@ -82,6 +82,10 @@ function useAppState(): AppState {
     }
   }
 
+  const sendCommand = async (input: ProjectRequest): Promise<void> => {
+    await sendRequest(input)
+  }
+
   useEffect(() => {
     let isCurrent = true
     void window.api.projects
@@ -109,49 +113,42 @@ function useAppState(): AppState {
     name: string,
     description: string,
     color: string
-  ): Promise<void> => {
-    return sendRequest({ action: 'edit', projectId: project.id, name, description, color }).then(
-      () => undefined
-    )
-  }
+  ): Promise<void> =>
+    sendCommand({ action: 'edit', projectId: project.id, name, description, color })
 
-  const deleteProject = async (project: Project): Promise<void> => {
-    await sendRequest({ action: 'delete', projectId: project.id })
-  }
+  const deleteProject = (project: Project): Promise<void> =>
+    sendCommand({ action: 'delete', projectId: project.id })
 
-  const deleteWorkItem = async (workItem: WorkItem): Promise<void> => {
-    await sendRequest({ action: 'deleteWorkItem', workItemId: workItem.id })
-  }
+  const deleteWorkItem = (workItem: WorkItem): Promise<void> =>
+    sendCommand({ action: 'deleteWorkItem', workItemId: workItem.id })
 
   const createWorkItem = (
     project: Project,
     name: string,
     description: string,
     assistanceMode: boolean
-  ): Promise<void> => {
-    return sendRequest({
+  ): Promise<void> =>
+    sendCommand({
       action: 'createWorkItem',
       projectId: project.id,
       name,
       description,
       assistanceMode
-    }).then(() => undefined)
-  }
+    })
 
   const editWorkItem = (
     workItem: WorkItem,
     name: string,
     description: string,
     assistanceMode: boolean
-  ): Promise<void> => {
-    return sendRequest({
+  ): Promise<void> =>
+    sendCommand({
       action: 'editWorkItem',
       workItemId: workItem.id,
       name,
       description,
       assistanceMode
-    }).then(() => undefined)
-  }
+    })
 
   const moveWorkItem = (
     workItemId: string,
@@ -168,12 +165,12 @@ function useAppState(): AppState {
     )
       return Promise.resolve()
 
-    return sendRequest({
+    return sendCommand({
       action: 'moveWorkItem',
       workItemId,
       lifecycleState,
       itemOrder
-    }).then(() => undefined)
+    })
   }
 
   return {

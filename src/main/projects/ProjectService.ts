@@ -220,6 +220,21 @@ export class ProjectService {
         ok: false as const,
         error: { code: 'invalid' as const, message: 'Invalid Work Item transition.' }
       }
+    const projectItemIds = new Set(
+      state.workItems
+        .filter(({ projectId }) => projectId === workItem.projectId)
+        .map(({ id }) => id)
+    )
+    const orderedIds = Object.values(command.itemOrder).flat()
+    if (
+      orderedIds.length !== projectItemIds.size ||
+      new Set(orderedIds).size !== orderedIds.length ||
+      orderedIds.some((id) => !projectItemIds.has(id))
+    )
+      return {
+        ok: false as const,
+        error: { code: 'invalid' as const, message: 'Invalid Work Item ordering.' }
+      }
     const ordering = new Map(
       Object.values(command.itemOrder).flatMap((ids) =>
         ids.map((id, index) => [id, index] as const)
@@ -229,11 +244,15 @@ export class ProjectService {
       ok: true as const,
       value: {
         ...state,
-        workItems: state.workItems.map((item) => ({
-          ...item,
-          ...(item.id === workItem.id ? { lifecycleState: command.lifecycleState } : {}),
-          ...(ordering.has(item.id) ? { ordering: ordering.get(item.id) } : {})
-        }))
+        workItems: state.workItems.map((item) =>
+          item.projectId === workItem.projectId
+            ? {
+                ...item,
+                ...(item.id === workItem.id ? { lifecycleState: command.lifecycleState } : {}),
+                ordering: ordering.get(item.id)!
+              }
+            : item
+        )
       }
     }
   }

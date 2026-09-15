@@ -69,17 +69,10 @@ export class ConversationService {
     }
 
     try {
-      if (request.action === 'new') {
-        await this.executionDirectory(request.projectId)
-        const conversation = this.create(request.projectId)
-        this.conversations.set(conversation.id, conversation)
-        return conversationReplySchema.parse({ ok: true, conversation: conversation.projection() })
-      }
-
       const conversation: CodexConversation | undefined =
         'conversationId' in request
           ? this.conversations.get(request.conversationId)
-          : (this.recentConversations(request.projectId)[0] ?? this.create(request.projectId))
+          : this.create(request.projectId)
       if (!conversation)
         return conversationReplySchema.parse({
           ok: false,
@@ -87,13 +80,12 @@ export class ConversationService {
         })
       if (request.action === 'send') {
         const wasRegistered = this.conversations.get(conversation.id) === conversation
-        let cwd = await this.executionDirectory(conversation.projectId)
+        const cwd = await this.executionDirectory(conversation.projectId)
         if (wasRegistered && this.conversations.get(conversation.id) !== conversation)
           return conversationReplySchema.parse({
             ok: false,
             error: 'Conversation was deleted before the Turn could start.'
           })
-        if (!wasRegistered) cwd = await this.executionDirectory(conversation.projectId)
         this.conversations.set(conversation.id, conversation)
         await conversation.send(request.prompt, cwd, this.connect)
       } else this.conversations.set(conversation.id, conversation)
