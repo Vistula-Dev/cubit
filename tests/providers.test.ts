@@ -129,12 +129,6 @@ test('provider settings persist independently; credentials are encrypted and red
       getSelectedStorageBackend: () => 'basic_text'
     })
     await assert.rejects(insecure.setCredential('secret'), /unavailable/)
-    const legacy = JSON.parse(await readFile(join(directory, 'providers.json'), 'utf8'))
-    delete legacy.lmstudio
-    await writeFile(join(directory, 'providers.json'), JSON.stringify(legacy))
-    const migrated = new ProviderStore(directory, storage)
-    await migrated.load()
-    assert.equal(migrated.config('lmstudio').port, 1234)
     await writeFile(join(directory, 'providers.json'), 'corrupt')
     await assert.rejects(restored.load(), /could not be loaded/)
     assert.equal(await readFile(join(directory, 'providers.json'), 'utf8'), 'corrupt')

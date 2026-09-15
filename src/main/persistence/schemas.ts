@@ -11,28 +11,12 @@ export const persistenceSchemaVersionSchema = z.object({
 
 export type PersistenceSchemaVersion = z.infer<typeof persistenceSchemaVersionSchema>
 
-export const legacyWorkItemLifecycleStates = [
-  'draft',
-  'planning',
-  'implementing',
-  'awaiting_publication_approval',
-  'review',
-  'completed',
-  'failed',
-  'execution_proposal',
-  'execution_proposal_failed'
-] as const
-
-const legacyWorkItemSchema = workItemSchema.omit({ timeline: true }).extend({
-  lifecycleState: z.enum(legacyWorkItemLifecycleStates)
-})
-
 export const appStateDocumentSchema = z.object({
   schemaVersion: persistenceSchemaVersionSchema,
   savedAt: z.iso.datetime().optional(),
   projects: z.array(projectSchema),
-  workItems: z.array(z.union([workItemSchema, legacyWorkItemSchema])),
-  conversations: z.array(conversationRecordSchema).default([])
+  workItems: z.array(workItemSchema),
+  conversations: z.array(conversationRecordSchema)
 })
 
 export const persistedAppStateSchema = z.object({

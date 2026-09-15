@@ -22,20 +22,17 @@ export class AtomicJsonFile<T extends VersionedDocument> {
   private readonly filename: string
   private readonly schema: ZodType<T>
   private readonly schemaVersion: PersistenceSchemaVersion
-  private readonly legacySchemaMajors: readonly number[]
 
   constructor(
     directory: string,
     filename: string,
     schema: ZodType<T>,
-    schemaVersion: PersistenceSchemaVersion,
-    legacySchemaMajors: readonly number[] = []
+    schemaVersion: PersistenceSchemaVersion
   ) {
     this.directory = directory
     this.filename = filename
     this.schema = schema
     this.schemaVersion = schemaVersion
-    this.legacySchemaMajors = legacySchemaMajors
   }
 
   async read(defaultValue: T): Promise<PersistenceResult<T>> {
@@ -57,7 +54,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     if (
       !isRecord(document) ||
       !isSchemaVersion(document.schemaVersion) ||
-      !this.accepts(document.schemaVersion)
+      !isCurrentSchemaVersion(document.schemaVersion, this.schemaVersion)
     ) {
       return {
         ok: false,
@@ -75,12 +72,12 @@ export class AtomicJsonFile<T extends VersionedDocument> {
   }
 
   async write(document: T): Promise<PersistenceResult<void>> {
-    if (!hasWritableSchemaVersion(document, this.schemaVersion)) {
+    if (!hasCurrentSchemaVersion(document, this.schemaVersion)) {
       return {
         ok: false,
         error: {
           code: 'incompatible',
-          message: 'Refusing to overwrite persisted data with a newer schema version.'
+          message: 'Refusing to overwrite persisted data with an unsupported schema version.'
         }
       }
     }
@@ -139,7 +136,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
       if (!isRecord(document) || !isSchemaVersion(document.schemaVersion)) {
         return { code: 'corrupt', message: 'Persisted data has no valid schema version.' }
       }
-      return this.canOverwrite(document.schemaVersion)
+      return isCurrentSchemaVersion(document.schemaVersion, this.schemaVersion)
         ? undefined
         : {
             code: 'incompatible',
@@ -148,19 +145,6 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     } catch {
       return { code: 'corrupt', message: 'Persisted data is not valid JSON.' }
     }
-  }
-
-  private accepts(version: PersistenceSchemaVersion): boolean {
-    return (
-      version.major === this.schemaVersion.major || this.legacySchemaMajors.includes(version.major)
-    )
-  }
-
-  private canOverwrite(version: PersistenceSchemaVersion): boolean {
-    return (
-      this.legacySchemaMajors.includes(version.major) ||
-      (version.major === this.schemaVersion.major && version.minor <= this.schemaVersion.minor)
-    )
   }
 }
 
@@ -184,14 +168,20 @@ function isSchemaVersion(value: unknown): value is PersistenceSchemaVersion {
   )
 }
 
-function hasWritableSchemaVersion(
+function isCurrentSchemaVersion(
+  version: PersistenceSchemaVersion,
+  schemaVersion: PersistenceSchemaVersion
+): boolean {
+  return version.major === schemaVersion.major && version.minor === schemaVersion.minor
+}
+
+function hasCurrentSchemaVersion(
   document: unknown,
   schemaVersion: PersistenceSchemaVersion
 ): boolean {
   return (
     isRecord(document) &&
     isSchemaVersion(document.schemaVersion) &&
-    document.schemaVersion.major === schemaVersion.major &&
-    document.schemaVersion.minor <= schemaVersion.minor
+    isCurrentSchemaVersion(document.schemaVersion, schemaVersion)
   )
 }
