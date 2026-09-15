@@ -7,6 +7,13 @@ import {
 } from '../shared/agentRuns'
 import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
 import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
+import {
+  conversationEventSchema,
+  conversationReplySchema,
+  conversationRequestSchema,
+  type ConversationAPI
+} from '../shared/conversations'
+import { projectReplySchema, projectRequestSchema, type ProjectAPI } from '../shared/projects'
 
 interface AppApi {
   persistence: {
@@ -19,13 +26,18 @@ interface AppApi {
   }
   providers: ProviderAPI
   agentRuns: AgentRunAPI
+  projects: ProjectAPI
+  conversations: ConversationAPI
 }
 
 // Custom APIs for renderer
 const api: AppApi = {
-  persistence: {
-    load: () => ipcRenderer.invoke('persistence:load'),
-    save: (state) => ipcRenderer.invoke('persistence:save', state)
+  projects: {
+    request: async (request) => {
+      const input = projectRequestSchema.parse(request)
+      return projectReplySchema.parse(await ipcRenderer.invoke('projects:request', input))
+    },
+    selectRepository: () => ipcRenderer.invoke('projects:selectRepository')
   },
   repository: {
     select: () => ipcRenderer.invoke('repository:select'),
@@ -49,6 +61,19 @@ const api: AppApi = {
       }
       ipcRenderer.on('agent-runs:event', receive)
       return () => ipcRenderer.removeListener('agent-runs:event', receive)
+  },
+  conversations: {
+    request: async (request) => {
+      const input = conversationRequestSchema.parse(request)
+      return conversationReplySchema.parse(await ipcRenderer.invoke('conversations:request', input))
+    },
+    onEvent: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const result = conversationEventSchema.safeParse(value)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('conversations:event', receive)
+      return () => ipcRenderer.removeListener('conversations:event', receive)
     }
   }
 }

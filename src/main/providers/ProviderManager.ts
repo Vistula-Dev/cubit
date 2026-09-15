@@ -21,6 +21,7 @@ import {
   generatedExecutionProposalSchema
 } from '../agents/executionProposalPrompt.ts'
 import { repositoryEvidence } from '../repository/repositoryEvidence.ts'
+import type { CodexConnection } from '../conversations/CodexConversation.ts'
 import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
 import { ProviderStore } from './ProviderStore.ts'
@@ -78,12 +79,23 @@ export class ProviderManager {
     Runtime
   >
   private store: ProviderStore
+  private beforeShutdown: () => Promise<void> = async () => {}
+  private hasActiveConversation: () => boolean = () => false
   private shuttingDown = false
   private startingRun: StartingRun | undefined
   private agentRunProvider: ProviderId | undefined
+  private codexExitListeners = new Set<() => void>()
 
   constructor(store: ProviderStore) {
     this.store = store
+  }
+
+  setBeforeShutdown(callback: () => Promise<void>): void {
+    this.beforeShutdown = callback
+  }
+
+  setConversationActivity(callback: () => boolean): void {
+    this.hasActiveConversation = callback
   }
 
   statuses(): ProviderStatus[] {
@@ -139,6 +151,8 @@ export class ProviderManager {
       config.executable !== previous.executable ||
       config.home !== previous.home ||
       config.port !== previous.port
+    if (reconnect && this.hasActiveConversation())
+      throw new Error('Provider is busy while a Conversation Turn is active.')
     if (reconnect) await this.stop(id)
     await this.store.configure(id, config)
     if (reconnect) runtime.status.models = []
@@ -191,6 +205,24 @@ export class ProviderManager {
     if (starting?.workItemId === workItemId) await starting.done
     this.agentRuns.discard(workItemId)
   }
+  async connectConversation(signal: AbortSignal): Promise<CodexConnection> {
+    await this.check('codex', true, signal)
+    const status = this.statuses().find(({ id }) => id === 'codex')
+    if (!status?.available) throw new Error('Codex is unavailable.')
+    const config = this.store.config('codex')
+    if (config.model && !status.models.some(({ id }) => id === config.model))
+      throw new Error('The configured Codex model is unavailable.')
+    return {
+      process: await this.codexProcess(this.runtimes.codex, signal),
+      ...(config.model ? { model: config.model } : {}),
+      ...(config.effort ? { effort: config.effort } : {})
+    }
+  }
+
+  onCodexExit(listener: () => void): () => void {
+    this.codexExitListeners.add(listener)
+    return () => this.codexExitListeners.delete(listener)
+  }
 
   async discover(id: ProviderId): Promise<void> {
     const runtime = this.runtimes[id]
@@ -201,13 +233,16 @@ export class ProviderManager {
     } else if (runtime.status.health === 'unavailable') runtime.status.health = 'unchecked'
   }
 
-  async check(id: ProviderId, start: boolean): Promise<void> {
+  async check(id: ProviderId, start: boolean, externalSignal?: AbortSignal): Promise<void> {
     const runtime = this.runtimes[id]
     if (this.shuttingDown) throw new Error('Application is shutting down.')
     if (runtime.operation) return runtime.operation
     if (!this.store.config(id).enabled) return
-    runtime.controller = new AbortController()
-    const signal = runtime.controller.signal
+    const controller = new AbortController()
+    runtime.controller = controller
+    const signal = externalSignal
+      ? AbortSignal.any([controller.signal, externalSignal])
+      : controller.signal
     const operation = (async () => {
       try {
         await this.discover(id)
@@ -228,6 +263,11 @@ export class ProviderManager {
               ? error.message
               : 'Provider check failed. Verify its executable and local configuration.'
           )
+          const child = runtime.process
+          runtime.process = undefined
+          await child?.stop()
+          runtime.status.connection = 'stopped'
+        } else if (externalSignal?.aborted && !controller.signal.aborted) {
           const child = runtime.process
           runtime.process = undefined
           await child?.stop()
@@ -261,6 +301,7 @@ export class ProviderManager {
       homedir(),
       id === 'codex',
       () => {
+        if (id === 'codex') for (const listener of this.codexExitListeners) listener()
         if (runtime.process !== child) return
         runtime.status.connection = 'stopped'
         if (!runtime.controller?.signal.aborted && !this.shuttingDown) {
@@ -275,9 +316,9 @@ export class ProviderManager {
   }
 
   private async codex(runtime: Runtime, signal: AbortSignal): Promise<void> {
-    const child = await this.codexProcess(runtime)
+    const child = await this.codexProcess(runtime, signal)
     signal.throwIfAborted()
-    const account = await child.request('account/read', {}, accountSchema)
+    const account = await child.request('account/read', {}, accountSchema, 15000, signal)
     runtime.status.authenticated = !!account.account || !account.requiresOpenaiAuth
     if (!runtime.status.authenticated)
       throw new Error(
@@ -291,7 +332,9 @@ export class ProviderManager {
       const page = await child.request(
         'model/list',
         { limit: 100, ...(cursor ? { cursor } : {}) },
-        modelsPageSchema
+        modelsPageSchema,
+        15000,
+        signal
       )
       models.push(
         ...page.data.map((model) => ({
@@ -315,7 +358,8 @@ export class ProviderManager {
         'account/rateLimits/read',
         {},
         allowanceSchema,
-        5000
+        5000,
+        signal
       )
     } catch {
       runtime.status.allowanceFailure =
@@ -323,7 +367,7 @@ export class ProviderManager {
     }
   }
 
-  private async codexProcess(runtime: Runtime): Promise<OwnedProcess> {
+  private async codexProcess(runtime: Runtime, signal: AbortSignal): Promise<OwnedProcess> {
     if (runtime.process?.running) return runtime.process
     if (runtime.process) {
       const previous = runtime.process
@@ -342,7 +386,9 @@ export class ProviderManager {
     const initialized = await child.request(
       'initialize',
       { clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' } },
-      initializeSchema
+      initializeSchema,
+      15000,
+      signal
     )
     runtime.status.version = initialized.userAgent.match(/\/([^\s]+)/)?.[1]?.slice(0, 200) ?? null
     child.initialized()
@@ -350,7 +396,9 @@ export class ProviderManager {
       await child.request(
         'account/login/start',
         { type: 'apiKey', apiKey: credential },
-        z.object({ type: z.literal('apiKey') })
+        z.object({ type: z.literal('apiKey') }),
+        15000,
+        signal
       )
     return child
   }
@@ -564,7 +612,7 @@ export class ProviderManager {
     let result: z.infer<typeof lmStudioModelsSchema>
     try {
       result = await this.fetch(port, '/api/v1/models', lmStudioModelsSchema, signal)
-      runtime.status.connection = 'external'
+      if (runtime.status.connection !== 'owned') runtime.status.connection = 'external'
     } catch {
       signal.throwIfAborted()
       if (!start)
@@ -588,8 +636,8 @@ export class ProviderManager {
         }
         await delay(250, undefined, { signal })
       }
-      runtime.status.connection = 'owned'
     }
+    runtime.status.connection = 'external'
     runtime.status.version = null
     runtime.status.authenticated = null
     runtime.status.models = result.models
@@ -613,12 +661,7 @@ export class ProviderManager {
     runtime.process = undefined
     await child?.stop()
     await runtime.operation
-    const stopLmStudio = id === 'lmstudio' && runtime.status.connection === 'owned'
     runtime.status.connection = 'stopped'
-    if (stopLmStudio)
-      await this.command(runtime, ['server', 'stop'], new AbortController().signal).catch(() =>
-        this.failure(runtime, 'LM Studio server could not be stopped. Run lms server stop.')
-      )
     runtime.status.health = 'unchecked'
     runtime.status.allowance = null
   }
@@ -627,6 +670,7 @@ export class ProviderManager {
     this.shuttingDown = true
     this.agentRuns.cancelActive()
     await this.stopAll()
+    await this.beforeShutdown()
   }
 
   async stopAll(): Promise<void> {

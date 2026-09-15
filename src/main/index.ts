@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, dialog, shell, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -7,6 +7,7 @@ import { registerProviders } from './providers/ipc'
 import type { ProviderManager } from './providers/ProviderManager'
 import { PersistenceService } from './persistence/PersistenceService'
 import { validateRepository } from './repository/validateRepository'
+import { ProjectService } from './projects/ProjectService'
 
 const rendererUrl = new URL(
   is.dev && process.env['ELECTRON_RENDERER_URL']
@@ -72,14 +73,14 @@ app.whenReady().then(async () => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  providers = await registerProviders(
-    app.getPath('userData'),
-    (_window, url) => url === rendererUrl
-  )
   const persistence = new PersistenceService(app.getPath('userData'))
   ipcMain.handle('persistence:load', () => persistence.load())
   ipcMain.handle('persistence:save', (_, state) => persistence.save(state))
   ipcMain.handle('repository:select', async (event) => {
+  const projects = new ProjectService(persistence)
+  const trusted = (_window: BrowserWindow, url: string): boolean => url === rendererUrl
+  providers = await registerProviders(app.getPath('userData'), trusted, projects, persistence)
+  ipcMain.handle('projects:request', (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (
       !window ||
@@ -94,14 +95,25 @@ app.whenReady().then(async () => {
     return selection.canceled ? null : (selection.filePaths[0] ?? null)
   })
   ipcMain.handle('repository:validate', async (event, location) => {
+      !trusted(window, event.senderFrame.url)
+    )
+      throw new Error('Untrusted Project request.')
+    return projects.request(input)
+  })
+  ipcMain.handle('projects:selectRepository', async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (
       !window ||
       event.senderFrame !== event.sender.mainFrame ||
-      event.senderFrame.url !== rendererUrl
+      !trusted(window, event.senderFrame.url)
     )
-      throw new Error('Untrusted repository request.')
-    return validateRepository(location)
+      throw new Error('Untrusted Project request.')
+
+    const result = await dialog.showOpenDialog(window, {
+      properties: ['openDirectory'],
+      title: 'Choose local Git repository'
+    })
+    return result.canceled ? null : result.filePaths[0]
   })
 
   createWindow()

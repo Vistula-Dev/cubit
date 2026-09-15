@@ -16,8 +16,8 @@ Open **Provider Settings** to configure Codex, Ollama, and LM Studio independent
 executable blank for PATH/common-install discovery, or choose a native executable.
 Windows Codex npm launchers are resolved to their native binary without a shell.
 Save configuration changes, then **Refresh status and models** or **Start / connect**.
-Model and reasoning selections are saved as provider defaults. Work items can run
-through Codex with a selected Ollama or LM Studio model; see
+Model and reasoning selections are saved as provider defaults. Project Conversations use
+the configured Codex model under enforced read-only repository access; see
 [Provider Settings](docs/provider-settings.md) for the boundary and manual procedure.
 
 Codex uses your normal CLI login and optional Codex home. Sign in with `codex login`
@@ -103,7 +103,7 @@ Electron test for every pull request and when code is pushed to `dev`.
 ### Testing
 
 ```bash
-# Node test suites and the retained Jest lane
+# Existing Node test suites plus the Jest Conversation lifecycle suite
 $ pnpm test
 
 # Run either test lane directly
@@ -112,15 +112,16 @@ $ pnpm test:jest
 
 # Build and run the Electron E2E test
 $ pnpm test:e2e
+
 ```
 
+Jest tests the public Conversation contract and lifecycle: strict IPC payloads, exact Codex
+parameters, thread resume, ordered output, terminal states, fail-closed approvals,
+interruption, malformed provider data, directory isolation, and secret-safe errors.
+
 The CI-safe Playwright test launches the built Electron app, verifies the renderer
-sandbox, creates a project and assisted Work Item, checks its timeline and Automation
-view, and confirms that app shutdown leaves no child processes. Node tests cover the
-detached Agent Run lifecycle and both local-provider execution-proposal paths.
-The Jest lane is retained for future component or lifecycle suites and currently allows
-an empty test selection.
-Playwright output is kept under ignored `output/playwright/` and is not uploaded by CI.
+sandbox, creates a Git-backed Project, and opens its Conversation composer. Playwright output
+is kept under ignored `output/playwright/` and is not uploaded by CI.
 
 Husky blocks a local push when `pnpm check` fails. The GitHub Actions `required` job
 reports failures on pull requests, but this private repository cannot enforce that

@@ -13,45 +13,32 @@ import ProviderSettings from './components/ProviderSettings'
 import type { PersistedAppState } from '../../main/persistence/PersistenceService'
 import type { ExecutionProposalRunSnapshot } from '../../shared/agentRuns'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ProjectReply, ProjectRequest } from '../../shared/projects'
 
 interface AppState {
   agentRuns: ExecutionProposalRunSnapshot[]
   cancelAgentRun: (runId: string) => void
-  createProject: (
-    name: string,
-    description: string,
-    color: string,
-    repositoryLocation: string
-  ) => void
+  createProject: (request: ProjectRequest) => Promise<string | null>
   createWorkItem: (
     project: Project,
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => void
-  deleteProject: (project: Project) => void
-  deleteWorkItem: (workItem: WorkItem) => void
-  editProject: (
-    project: Project,
-    name: string,
-    description: string,
-    color: string,
-    repositoryLocation: string
-  ) => void
+  ) => Promise<void>
+  deleteProject: (project: Project) => Promise<void>
+  deleteWorkItem: (workItem: WorkItem) => Promise<void>
+  editProject: (project: Project, name: string, description: string, color: string) => Promise<void>
   editWorkItem: (
     workItem: WorkItem,
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => void
-  moveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
-  generateExecutionProposal: (
-    workItem: WorkItem,
-    name: string,
-    description: string,
-    provider: 'ollama' | 'lmstudio',
-    model: string
-  ) => Promise<string | null>
+  ) => Promise<void>
+  moveWorkItem: (
+    workItemId: string,
+    columnId: KanbanColumnId,
+    itemOrder: KanbanItemOrder
+  ) => Promise<void>
   projects: Project[]
   persistenceError: string | null
   selectedProject: Project | null
@@ -116,10 +103,47 @@ function useAppState(): AppState {
     [persist]
   )
 
+  const applyReply = (reply: ProjectReply): boolean => {
+    if (!reply.ok) {
+      setPersistenceError(reply.error)
+      return false
+    }
+    const nextProjects = reply.projects.map(
+      ({ id, name, description, color, repositoryLocation }) =>
+        new Project(name, description, color, repositoryLocation, id)
+    )
+    setProjects(nextProjects)
+    setWorkItems(
+      reply.workItems.map(
+        ({ id, projectId, name, description, assistanceMode, lifecycleState, ordering }) =>
+          new WorkItem(projectId, name, description, assistanceMode, lifecycleState, ordering, id)
+      )
+    )
+    setSelectedProject((current) =>
+      current ? (nextProjects.find(({ id }) => id === current.id) ?? null) : null
+    )
+    return true
+  }
+
+  const sendRequest = async (input: ProjectRequest): Promise<ProjectReply | null> => {
+    try {
+      const reply = await window.api.projects.request(input)
+      if (reply.ok) applyReply(reply)
+      return reply
+    } catch {
+      setPersistenceError('Project controls are unavailable. Open this application in Electron.')
+      return null
+    }
+  }
+
+  const sendCommand = async (input: ProjectRequest): Promise<void> => {
+    await sendRequest(input)
+  }
+
   useEffect(() => {
     let isCurrent = true
-    void window.api.persistence
-      .load()
+    void window.api.projects
+      .request({ action: 'state' })
       .then((result) => {
         if (!isCurrent) return
         if (!result.ok) {
@@ -138,6 +162,7 @@ function useAppState(): AppState {
               new WorkItem(projectId, name, description, assistanceMode, ordering, id, timeline)
           ))
         )
+        if (!applyReply(result)) return
         setIsLoaded(true)
       })
       .catch(() => {
@@ -156,120 +181,75 @@ function useAppState(): AppState {
         .then(({ runs }) => runs.forEach(receiveAgentRun))
     return unsubscribe
   }, [isLoaded, receiveAgentRun])
-
-  const createProject = (
-    name: string,
-    description: string,
-    color: string,
-    repositoryLocation: string
-  ): void => {
-    const project = new Project(name, description, color, repositoryLocation)
-    const nextProjects = [...projects, project]
-    projectsRef.current = nextProjects
-    setProjects(nextProjects)
-    persist(nextProjects, workItems)
+ 
+  const createProject = async (request: ProjectRequest): Promise<string | null> => {
+    const reply = await sendRequest(request)
+    return reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
   }
 
   const editProject = (
     project: Project,
     name: string,
     description: string,
-    color: string,
-    repositoryLocation: string
-  ): void => {
-    project.edit(name, description, color, repositoryLocation)
-    const nextProjects = [...projects]
-    projectsRef.current = nextProjects
-    setProjects(nextProjects)
-    persist(nextProjects, workItems)
-  }
+    color: string
+  ): Promise<void> =>
+    sendCommand({ action: 'edit', projectId: project.id, name, description, color })
 
-  const deleteProject = (project: Project): void => {
-    const deletedWorkItemIds = new Set(
-      workItems.filter(({ projectId }) => projectId === project.id).map(({ id }) => id)
-    )
-    deletedWorkItemIds.forEach(
-      (workItemId) => void window.api.agentRuns.request({ action: 'discard', workItemId })
-    )
-    setAgentRuns((current) =>
-      current.filter(({ workItemId }) => !deletedWorkItemIds.has(workItemId))
-    )
-    const nextProjects = projects.filter(({ id }) => id !== project.id)
-    const nextWorkItems = workItems.filter((workItem) => workItem.projectId !== project.id)
-    projectsRef.current = nextProjects
-    workItemsRef.current = nextWorkItems
-    setProjects(nextProjects)
-    setWorkItems(nextWorkItems)
-    setSelectedProject(null)
-    persist(nextProjects, nextWorkItems)
-  }
+  const deleteProject = (project: Project): Promise<void> =>
+    sendCommand({ action: 'delete', projectId: project.id })
 
-  const deleteWorkItem = (workItem: WorkItem): void => {
-    void window.api.agentRuns.request({ action: 'discard', workItemId: workItem.id })
-    setAgentRuns((current) => current.filter(({ workItemId }) => workItemId !== workItem.id))
-    const nextWorkItems = workItems.filter(({ id }) => id !== workItem.id)
-    workItemsRef.current = nextWorkItems
-    setWorkItems(nextWorkItems)
-    persist(projects, nextWorkItems)
-  }
+  const deleteWorkItem = (workItem: WorkItem): Promise<void> =>
+    sendCommand({ action: 'deleteWorkItem', workItemId: workItem.id })
 
   const createWorkItem = (
     project: Project,
     name: string,
     description: string,
     assistanceMode: boolean
-  ): void => {
-    const ordering =
-      Math.max(
-        -1,
-        ...workItems
-          .filter(
-            ({ lifecycleState, projectId }) =>
-              lifecycleState === 'draft' && projectId === project.id
-          )
-          .map(({ ordering }) => ordering)
-      ) + 1
-    const nextWorkItems = [
-      ...workItems,
-      WorkItem.create(project.id, name, description, assistanceMode, ordering)
-    ]
-    workItemsRef.current = nextWorkItems
-    setWorkItems(nextWorkItems)
-    persist(projects, nextWorkItems)
-  }
+  ): Promise<void> =>
+    sendCommand({
+      action: 'createWorkItem',
+      projectId: project.id,
+      name,
+      description,
+      assistanceMode
+    })
 
   const editWorkItem = (
     workItem: WorkItem,
     name: string,
     description: string,
     assistanceMode: boolean
-  ): void => {
-    workItem.edit(name, description, assistanceMode)
-    const nextWorkItems = [...workItems]
-    workItemsRef.current = nextWorkItems
-    setWorkItems(nextWorkItems)
-    persist(projects, nextWorkItems)
-  }
+  ): Promise<void> =>
+    sendCommand({
+      action: 'editWorkItem',
+      workItemId: workItem.id,
+      name,
+      description,
+      assistanceMode
+    })
 
   const moveWorkItem = (
     workItemId: string,
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
-  ): void => {
+  ): Promise<void> => {
+    const lifecycleState = kanbanColumns.find((column) => column.id === columnId)
+      ?.lifecycleStates[0]
     const workItem = workItems.find(({ id }) => id === workItemId)
-    if (!workItem || !recordKanbanMove(workItem, columnId)) return
-    kanbanColumns.forEach(({ id: columnId }) => {
-      itemOrder[columnId].forEach((id, ordering) => {
-        const item = workItems.find(
-          (candidate) => candidate.id === id && candidate.projectId === workItem.projectId
-        )
-        item?.setOrdering(ordering)
-      })
+    if (
+      !workItem ||
+      !lifecycleState ||
+      !canTransitionWorkItem(workItem.lifecycleState, lifecycleState)
+    )
+      return Promise.resolve()
+
+    return sendCommand({
+      action: 'moveWorkItem',
+      workItemId,
+      lifecycleState,
+      itemOrder
     })
-    const nextWorkItems = [...workItems]
-    workItemsRef.current = nextWorkItems
-    setWorkItems(nextWorkItems)
-    persist(projects, nextWorkItems)
   }
 
   const generateExecutionProposal = async (

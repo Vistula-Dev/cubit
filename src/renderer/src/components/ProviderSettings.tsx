@@ -302,7 +302,7 @@ function ProviderSettingsContent(): React.JSX.Element {
     try {
       const reply = await window.api.providers.request(request)
       setStatuses(reply.statuses)
-      if (request.action !== 'status' || reply.error) setError(reply.error)
+      setError(reply.error)
     } catch {
       setError('Provider controls are unavailable. Open this application in Electron.')
     }

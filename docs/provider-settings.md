@@ -1,8 +1,8 @@
 # Provider Settings
 
 Provider Settings configures and inspects local Codex, Ollama, and LM Studio
-installations. It also owns the runtime processes it starts and connects local
-models to ai-agile Runs through Codex.
+installations. It also owns the runtime processes it starts and connects Codex to
+read-only Project Conversations.
 
 ## What is implemented
 
@@ -47,8 +47,9 @@ The main process owns process creation, stdin, stdout, stderr, timeouts,
 cancellation, process-tree cleanup, and application-shutdown cleanup. Codex uses
 JSON-lines JSON-RPC over stdio. Ollama and LM Studio use HTTP bound to `127.0.0.1`.
 If no server is listening, the main process can start `ollama serve` or
-`lms server start`. Stopping a server started by ai-agile terminates it; a server
-that was already running is left alone.
+`lms server start`. Ollama's owned process can be stopped; LM Studio is treated as
+external after startup because the CLI does not provide a verifiable instance
+identity, so ai-agile never stops it without proof of ownership.
 
 Imported Codex API keys are encrypted by Electron `safeStorage` before they are
 written to `providers.json`. A key is decrypted only in the main process for the
@@ -81,8 +82,7 @@ capability. No cloud Ollama endpoint or renderer-selected URL is accepted.
 The main process checks `http://127.0.0.1:<port>/api/v1/models`, using port `1234` by
 default. If that fails and Start was requested, it runs
 `lms server start --port <port> --bind 127.0.0.1`, then retries the validated model
-request. Stop runs `lms server stop` only when ai-agile started the server. The
-adapter does not send a renderer-selected URL and does not expose reasoning-effort
+request. The adapter does not send a renderer-selected URL and does not expose reasoning-effort
 or allowance values that this endpoint does not report. LM Studio servers configured
 to require an API token are not supported by this adapter yet. Embedding-only models
 are excluded from both local provider model pickers because Codex needs a completion model.
@@ -111,6 +111,54 @@ and revisit the Work Item without owning or interrupting the run.
 | `src/renderer/src/components/ProviderSettings.tsx`         | Settings and diagnostics UI                                        |
 | `src/renderer/src/components/ExecutionProposalControl.tsx` | Local model selection and proposal run controls                    |
 | `tests/providers.test.ts`                                  | Security-boundary and process-lifecycle tests                      |
+Codex has built-in `ollama` and `lmstudio` model providers. A direct CLI smoke test is:
+
+```powershell
+codex --oss --local-provider ollama -m qwen3:8b -s read-only -a never exec "Reply with OK"
+codex --oss --local-provider lmstudio -m qwen/qwen3-vl-8b -s read-only -a never exec "Reply with OK"
+```
+
+For the Electron integration, one Codex app-server subprocess lives in the main process.
+Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts
+with `turn/start`. The main process derives the Project directory and fixes advisory authority to
+read-only with no approvals. `turn/interrupt` stops a turn, and app shutdown terminates the
+app-server process tree through `OwnedProcess`.
+
+The provider servers and the Codex harness have different jobs: Ollama or LM Studio loads and
+samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
+and turn lifecycle. No translation proxy is required for these two built-in providers.
+
+Open a Project to use its Conversation. The current Conversation slice uses the configured Codex
+model. Selecting Ollama or LM Studio as a Conversation target is deferred; their discovery and
+health controls remain available in Provider Settings.
+
+Model discovery cannot guarantee harness compatibility. A completion model must also accept
+Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
+completed a read-only smoke turn with Ollama `qwen3:8b` and LM Studio
+`qwen/qwen3-vl-8b`; LM Studio `mistralai/ministral-3-3b` rejected the message sequence in its
+Jinja chat template. Treat that as a model/template compatibility failure rather than a failed
+provider connection.
+
+## Where the code lives
+
+| File                                                       | Responsibility                                                     |
+| ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| `src/shared/providers.ts`                                  | Zod-validated IPC contracts and renderer-safe provider state       |
+| `src/preload/index.ts`                                     | The narrow, validated renderer bridge                              |
+| `src/main/providers/ipc.ts`                                | Trusted-frame checks and allowed action routing                    |
+| `src/main/providers/ProviderStore.ts`                      | Independent settings and encrypted credential persistence          |
+| `src/main/providers/ProviderManager.ts`                    | Discovery, health, model, allowance, and provider coordination     |
+| `src/main/providers/OwnedProcess.ts`                       | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
+| `src/main/conversations/CodexConversation.ts`              | Validated resumable Codex thread and Turn lifecycle                |
+| `src/main/conversations/ConversationService.ts`            | Main-owned public Conversation command and projection boundary     |
+| `src/main/providers/protocol.ts`                           | Codex, Ollama, and LM Studio message schemas                       |
+| `src/main/agents/AgentRunManager.ts`                       | Detached Agent Run lifecycle and retained latest results           |
+| `src/main/agents/executionProposalPrompt.ts`               | Execution-proposal prompt, schema, and result finalization         |
+| `src/main/repository/repositoryEvidence.ts`                | Bounded repository context for execution proposals                 |
+| `src/renderer/src/components/ExecutionProposalControl.tsx` | Local model selection and proposal run controls                    |
+| `src/renderer/src/components/ProviderSettings.tsx`         | Settings and diagnostics UI                                        |
+| `src/renderer/src/views/ConversationView.tsx`              | Project Conversation timeline, composer, Send, and Stop            |
+| `tests/providers.test.ts`                                  | Security-boundary and process-lifecycle tests                      |
 
 ## How to test it
 
@@ -138,8 +186,8 @@ For a manual test:
 4. With Ollama installed, select **Start / connect**. Confirm installed models load.
 5. Select **Stop / Cancel**. Confirm an app-owned server exits. Confirm a server that
    was running before the app stays running.
-6. With LM Studio installed, repeat steps 2–5. Its default port is `1234` and its
-   executable is the `lms` CLI.
+6. With LM Studio installed, repeat discovery and status checks. Its default port is
+   `1234` and its executable is the `lms` CLI; confirm Stop leaves its server running.
 7. Import a disposable test API key file only when testing credentials. Confirm the
    UI shows that a key exists without displaying it, then clear it.
 8. Quit the app while an owned provider is running and confirm its process tree exits.
@@ -158,6 +206,11 @@ host; the automated checks and production build still passed.
 Execution-proposal Agent Runs retain their latest main-process snapshot and support one active
 run application-wide. Their durable results and failures are recorded on Work Item timelines.
 Later automation stages will need their own validated Agent Run requests and results.
+
+Conversations are authoritative in the main process and persist their messages, status, partial
+output, timestamps, and provider resume cursors. They are reconstructed on startup and allow one
+active Turn each. Interactive approval decisions belong to a later Conversation slice; until then
+approvals fail closed and only validated agent text reaches the renderer.
 
 The review also found these smaller issues:
 

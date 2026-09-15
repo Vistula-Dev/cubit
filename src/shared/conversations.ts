@@ -1,0 +1,121 @@
+import { z } from 'zod'
+
+const id = z.uuid()
+const prompt = z.string().trim().min(1).max(100_000)
+const timestamp = z.iso.datetime()
+export const conversationTextMax = 1_000_000
+
+export const conversationMessageSchema = z
+  .object({
+    id,
+    role: z.enum(['user', 'assistant']),
+    content: z.string().max(conversationTextMax),
+    createdAt: timestamp
+  })
+  .strict()
+export type ConversationMessage = z.infer<typeof conversationMessageSchema>
+
+export const conversationTurnRecordSchema = z
+  .object({
+    id,
+    messages: z.array(conversationMessageSchema).max(10_000),
+    status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
+    error: z.string().max(300).nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp
+  })
+  .strict()
+export type ConversationTurnRecord = z.infer<typeof conversationTurnRecordSchema>
+
+export const conversationTurnSchema = conversationTurnRecordSchema
+  .extend({
+    prompt: z.string().max(100_000),
+    assistantText: z.string().max(conversationTextMax)
+  })
+  .strict()
+export type ConversationTurn = z.infer<typeof conversationTurnSchema>
+
+export function isConversationTurnActive(turn?: Pick<ConversationTurn, 'status'>): boolean {
+  return turn?.status === 'starting' || turn?.status === 'active'
+}
+
+export function conversationTitleFromPrompt(value: string): string {
+  const title = value.trim().replace(/\s+/g, ' ')
+  return title.length > 80 ? `${title.slice(0, 77)}…` : title
+}
+
+export const conversationProviderStateSchema = z
+  .object({ threadId: z.string().max(200).nullable(), turnId: z.string().max(200).nullable() })
+  .strict()
+export type ConversationProviderState = z.infer<typeof conversationProviderStateSchema>
+
+export const conversationRecordSchema = z
+  .object({
+    id,
+    projectId: id,
+    title: z.string().min(1).max(200),
+    titleIsCustom: z.boolean().default(false),
+    turns: z.array(conversationTurnRecordSchema).max(10_000),
+    selectedTurnId: id.nullable(),
+    status: z.enum(['idle', 'starting', 'active', 'completed', 'interrupted', 'failed']),
+    error: z.string().max(300).nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    provider: conversationProviderStateSchema
+  })
+  .strict()
+export type ConversationRecord = z.infer<typeof conversationRecordSchema>
+
+export const conversationSchema = conversationRecordSchema
+  .extend({ turns: z.array(conversationTurnSchema).max(10_000) })
+  .strict()
+export type Conversation = z.infer<typeof conversationSchema>
+
+export const conversationRequestSchema = z.union([
+  z
+    .object({ action: z.literal('read') })
+    .strict()
+    .and(
+      z.union([z.object({ projectId: id }).strict(), z.object({ conversationId: id }).strict()])
+    ),
+  z.object({ action: z.literal('list'), projectId: id }).strict(),
+  z
+    .object({
+      action: z.literal('rename'),
+      conversationId: id,
+      title: z.string().trim().min(1).max(200)
+    })
+    .strict(),
+  z.object({ action: z.literal('delete'), conversationId: id }).strict(),
+  z
+    .object({ action: z.literal('send') })
+    .strict()
+    .and(
+      z.union([
+        z.object({ projectId: id, prompt }).strict(),
+        z.object({ conversationId: id, prompt }).strict()
+      ])
+    ),
+  z.object({ action: z.literal('stop'), conversationId: id }).strict()
+])
+export type ConversationRequest = z.infer<typeof conversationRequestSchema>
+
+export const conversationReplySchema = z.discriminatedUnion('ok', [
+  z
+    .object({
+      ok: z.literal(true),
+      conversation: conversationSchema.nullable(),
+      conversations: z.array(conversationSchema).optional()
+    })
+    .strict(),
+  z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
+])
+export type ConversationReply = z.infer<typeof conversationReplySchema>
+
+export const conversationEventSchema = z.object({ conversation: conversationSchema }).strict()
+export type ConversationEvent = z.infer<typeof conversationEventSchema>
+
+export interface ConversationAPI {
+  request: (request: ConversationRequest) => Promise<ConversationReply>
+  onEvent: (listener: (event: ConversationEvent) => void) => () => void
+}

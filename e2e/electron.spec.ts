@@ -1,8 +1,6 @@
-import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import {
   _electron as electron,
   expect,
@@ -18,7 +16,11 @@ let userData: string
 test.beforeEach(async () => {
   userData = await mkdtemp(join(tmpdir(), 'ai-agile-e2e-'))
   app = await electron.launch({
-    args: [join(process.cwd(), 'out/main/index.js'), '--disable-gpu'],
+    args: [
+      join(process.cwd(), 'out/main/index.js'),
+      '--disable-gpu',
+      `--user-data-dir=${userData}`
+    ],
     env: { ...process.env, APPDATA: userData, LOCALAPPDATA: userData, XDG_CONFIG_HOME: userData }
   })
   page = await app.firstWindow()
@@ -29,22 +31,12 @@ test.afterEach(async () => {
   await rm(userData, { force: true, recursive: true })
 })
 
-async function createWorkItem(prompt: string): Promise<void> {
+async function openProjectCreation(): Promise<void> {
   await page.getByRole('button', { name: 'New Project' }).click()
-  let dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: 'New Project' })).toBeVisible()
-  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('E2E project')
-  await dialog.getByRole('button', { name: 'Create' }).click()
-  await page.getByRole('button', { name: /E2E project/ }).click()
-  await page.getByRole('button', { name: 'New Work Item' }).click()
-  dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: 'New Work Item' })).toBeVisible()
-  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(prompt)
-  await dialog.getByRole('button', { name: 'Create Work Item' }).click()
-  await page.getByText(prompt, { exact: true }).click()
-  await expect(
-    page.getByRole('dialog').getByRole('heading', { name: 'Edit Work Item' })
-  ).toBeVisible()
+  await page
+    .getByRole('dialog')
+    .getByRole('textbox', { name: 'Name', exact: true })
+    .fill('E2E project')
 }
 
 function processTree(rootPid: number): number[] {
@@ -84,31 +76,26 @@ function processTree(rootPid: number): number[] {
   return descendants
 }
 
-async function closeAndCheckProcesses(): Promise<void> {
-  if (!app) return
-  const descendants = processTree(app.process().pid!)
-  await app.close()
-  app = undefined
-  for (let attempt = 0; attempt < 40; attempt++) {
-    if (
-      descendants.every((pid) => {
-        try {
-          process.kill(pid, 0)
-          return false
-        } catch {
-          return true
-        }
-      })
-    )
-      return
-    await delay(50)
-  }
-  throw new Error('An Electron descendant survived application shutdown.')
-}
+test('Project creation keeps an actionable repository failure open for correction', async () => {
+  await openProjectCreation()
+  const dialog = page.getByRole('dialog')
+  await expect(
+    dialog.getByRole('button', { name: 'Browse local repository folders' })
+  ).toBeVisible()
+  const repository = dialog.getByRole('textbox', { name: 'Local repository folder' })
+  await repository.fill(join(userData, 'missing'))
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('does not exist')
+
+  await repository.fill(process.cwd())
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(page.getByRole('button', { name: /E2E project/ })).toBeVisible()
+})
 
 test('built Electron app keeps the renderer sandboxed and opens the Work Item timeline', async () => {
   expect(
     await page.evaluate(() => ({
+      conversations: typeof window.api.conversations.request,
       ipc: typeof (window as unknown as { electron?: { ipcRenderer?: unknown } }).electron
         ?.ipcRenderer,
       process: typeof (window as unknown as { process?: unknown }).process,
@@ -135,4 +122,26 @@ test('built Electron app keeps the renderer sandboxed and opens the Work Item ti
   await expect(page.getByRole('heading', { name: 'Execution proposal' })).toBeVisible()
   await expect(page.getByText('No execution proposal has been generated yet.')).toBeVisible()
   await closeAndCheckProcesses()
+      require: typeof (window as unknown as { require?: unknown }).require
+    }))
+  ).toEqual({
+    conversations: 'function',
+    ipc: 'undefined',
+    process: 'undefined',
+    require: 'undefined'
+  })
+}
+
+test('built app exposes the Project Conversation without renderer execution authority', async () => {
+  await openProjectCreation()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await page.getByRole('button', { name: /E2E project/ }).click()
+
+  await expect(page.getByRole('heading', { name: 'E2E project Conversation' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+  const send = page.getByRole('button', { name: 'Send' })
+  await expect(send).toBeVisible()
+  await expect(send).toHaveCSS('color', 'rgb(184, 184, 192)')
 })

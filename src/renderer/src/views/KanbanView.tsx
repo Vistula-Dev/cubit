@@ -9,7 +9,8 @@ import {
   Text,
   Title
 } from '@mantine/core'
-import { ArrowLeftIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { ArrowLeftIcon, ChatCircleTextIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { BackButton } from '@renderer/components/BackButton'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { EditWorkItemModal } from '@renderer/components/EditWorkItemModal'
@@ -22,6 +23,7 @@ import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/tr
 import { AutomationView } from '@renderer/views/AutomationView'
 import { useState, type SubmitEvent } from 'react'
 import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
+import ConversationView from './ConversationView'
 
 interface KanbanViewProps {
   agentRuns: ExecutionProposalRunSnapshot[]
@@ -34,21 +36,19 @@ interface KanbanViewProps {
     description: string,
     color: string,
     repositoryLocation: string
-  ) => void
+  )  => Promise<void>
+  onEditProject: (name: string, description: string, color: string) => Promise<void>
   onEditWorkItem: (
     workItem: WorkItem,
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => void
-  onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
-  onGenerateExecutionProposal: (
-    workItem: WorkItem,
-    name: string,
-    description: string,
-    provider: 'ollama' | 'lmstudio',
-    model: string
-  ) => Promise<string | null>
+  ) => Promise<void>
+  onMoveWorkItem: (
+    workItemId: string,
+    columnId: KanbanColumnId,
+    itemOrder: KanbanItemOrder
+  ) => Promise<void>
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]
@@ -68,6 +68,7 @@ interface EditProjectModalProps {
 }
 
 interface ProjectHeaderProps {
+  onConversation: () => void
   onEdit: () => void
   onReturn: () => void
   project: Project
@@ -174,18 +175,15 @@ function ProjectDescription({ description }: { description: string }): React.JSX
   )
 }
 
-function ProjectHeader({ onEdit, onReturn, project }: ProjectHeaderProps): React.JSX.Element {
+function ProjectHeader({
+  onConversation,
+  onEdit,
+  onReturn,
+  project
+}: ProjectHeaderProps): React.JSX.Element {
   return (
     <Stack gap="xs">
-      <Button
-        className="w-fit self-start hover:!bg-background-secondary"
-        leftSection={<ArrowLeftIcon aria-hidden size={16} />}
-        onClick={onReturn}
-        style={{ color: 'var(--color-foreground)' }}
-        variant="transparent"
-      >
-        Return to My Projects
-      </Button>
+      <BackButton onClick={onReturn}>Return to My Projects</BackButton>
       <header>
         <Group gap="xs">
           <Title order={1} style={{ color: project.color }}>
@@ -201,6 +199,9 @@ function ProjectHeader({ onEdit, onReturn, project }: ProjectHeaderProps): React
           </ActionIcon>
         </Group>
         {project.description && <ProjectDescription description={project.description} />}
+        <Button leftSection={<ChatCircleTextIcon aria-hidden />} mt="md" onClick={onConversation}>
+          Open Conversation
+        </Button>
       </header>
     </Stack>
   )
@@ -221,13 +222,18 @@ function KanbanView({
   workItems
 }: KanbanViewProps): React.JSX.Element {
   const [creatingWorkItem, setCreatingWorkItem] = useState(false)
+  const [showingConversation, setShowingConversation] = useState(true)
   const [editingProject, setEditingProject] = useState(false)
   const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
   const [viewMode, setViewMode] = useState<ProjectViewMode>('kanban')
 
+  if (showingConversation)
+    return <ConversationView onBack={() => setShowingConversation(false)} project={project} />
+
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader
+        onConversation={() => setShowingConversation(true)}
         onEdit={() => setEditingProject(true)}
         onReturn={onReturnToProjects}
         project={project}

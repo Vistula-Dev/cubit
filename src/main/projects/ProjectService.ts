@@ -1,0 +1,346 @@
+import { execFile } from 'node:child_process'
+import { access, realpath, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import {
+  projectSchema,
+  projectReplySchema,
+  projectRequestSchema,
+  type WorkItemData,
+  type ProjectData,
+  type ProjectReply,
+  type ProjectRequest
+} from '../../shared/projects.ts'
+import { canTransitionWorkItem } from '../../shared/workItemLifecycle.ts'
+import {
+  PersistenceService,
+  type PersistedAppState,
+  type PersistenceResult
+} from '../persistence/PersistenceService.ts'
+
+const executeFile = promisify(execFile)
+
+type RepositoryResult = { ok: true; path: string } | { ok: false; error: string }
+
+export class ProjectService {
+  private readonly persistence: PersistenceService
+  private conversationActivity: (projectId: string) => Promise<boolean> | boolean = () => false
+  private projectDeleted: (projectId: string) => void = () => {}
+
+  constructor(persistence: PersistenceService) {
+    this.persistence = persistence
+  }
+
+  setConversationActivity(callback: (projectId: string) => Promise<boolean> | boolean): void {
+    this.conversationActivity = callback
+  }
+
+  setProjectDeleted(callback: (projectId: string) => void): void {
+    this.projectDeleted = callback
+  }
+
+  async request(input: unknown): Promise<ProjectReply> {
+    const request = projectRequestSchema.safeParse(input)
+    if (!request.success)
+      return projectReplySchema.parse({ ok: false, error: 'Invalid Project request.' })
+
+    try {
+      const command = request.data
+      if (command.action === 'state') return this.stateReply()
+      if (command.action === 'create') {
+        const repository = await resolveRepository(command.repositoryLocation)
+        if (!repository.ok) return projectReplySchema.parse(repository)
+        const project: ProjectData = {
+          id: randomUUID(),
+          name: command.name,
+          description: command.description,
+          color: command.color,
+          repositoryLocation: repository.path
+        }
+        const saved = await this.persistence.update((state) => ({
+          ok: true,
+          value: { ...state, projects: [...state.projects, project] }
+        }))
+        return saved.ok ? this.stateReply(project.id) : this.failure(saved.error.message)
+      }
+
+      if (command.action === 'delete' && (await this.conversationActivity(command.projectId)))
+        return this.failure('The Project cannot be deleted during an active Conversation Turn.')
+
+      const saved = await this.persistence.update((state) => this.apply(command, state))
+      if (saved.ok && command.action === 'delete') this.projectDeleted(command.projectId)
+      return saved.ok
+        ? this.stateReply(command.action === 'edit' ? command.projectId : undefined)
+        : this.failure(saved.error.message)
+    } catch {
+      return this.failure('Project operation failed.')
+    }
+  }
+
+  async executionDirectory(projectId: string): Promise<string> {
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const project = state.value.projects.find(({ id }) => id === projectId)
+    if (!project) throw new Error('Project was not found.')
+    const repository = await resolveRepository(project.repositoryLocation)
+    if (!repository.ok) throw new Error(repository.error)
+    return repository.path
+  }
+
+  private async stateReply(projectId?: string): Promise<ProjectReply> {
+    const state = await this.persistence.load()
+    return state.ok
+      ? this.success(
+          state.value,
+          projectId ? state.value.projects.find(({ id }) => id === projectId) : undefined
+        )
+      : this.failure(state.error.message)
+  }
+
+  private apply(
+    command: Exclude<ProjectRequest, { action: 'create' } | { action: 'state' }>,
+    state: PersistedAppState
+  ): PersistenceResult<PersistedAppState> {
+    if (command.action === 'edit') {
+      if (!state.projects.some(({ id }) => id === command.projectId))
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Project was not found.' }
+        }
+      return {
+        ok: true as const,
+        value: {
+          ...state,
+          projects: state.projects.map((project) =>
+            project.id === command.projectId
+              ? projectSchema.parse({
+                  ...project,
+                  name: command.name,
+                  description: command.description,
+                  color: command.color
+                })
+              : project
+          )
+        }
+      }
+    }
+    if (command.action === 'delete') {
+      if (!state.projects.some(({ id }) => id === command.projectId))
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Project was not found.' }
+        }
+      return {
+        ok: true as const,
+        value: {
+          ...state,
+          projects: state.projects.filter(({ id }) => id !== command.projectId),
+          workItems: state.workItems.filter(({ projectId }) => projectId !== command.projectId),
+          conversations: state.conversations.filter(
+            ({ projectId }) => projectId !== command.projectId
+          )
+        }
+      }
+    }
+    if (command.action === 'createWorkItem') {
+      if (!state.projects.some(({ id }) => id === command.projectId))
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Project was not found.' }
+        }
+      const ordering =
+        Math.max(
+          -1,
+          ...state.workItems
+            .filter(
+              ({ projectId, lifecycleState }) =>
+                projectId === command.projectId && lifecycleState === 'draft'
+            )
+            .map(({ ordering: itemOrdering }) => itemOrdering)
+        ) + 1
+      const workItem: WorkItemData = {
+        id: randomUUID(),
+        projectId: command.projectId,
+        name: command.name,
+        description: command.description,
+        assistanceMode: command.assistanceMode,
+        lifecycleState: 'draft',
+        ordering
+      }
+      return { ok: true as const, value: { ...state, workItems: [...state.workItems, workItem] } }
+    }
+    if (command.action === 'editWorkItem') {
+      const workItem = state.workItems.find(({ id }) => id === command.workItemId)
+      if (!workItem)
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Work Item was not found.' }
+        }
+      return {
+        ok: true as const,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItem.id
+              ? {
+                  ...item,
+                  name: command.name,
+                  description: command.description,
+                  assistanceMode:
+                    item.lifecycleState === 'draft' ? command.assistanceMode : item.assistanceMode
+                }
+              : item
+          )
+        }
+      }
+    }
+    if (command.action === 'deleteWorkItem') {
+      if (!state.workItems.some(({ id }) => id === command.workItemId))
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Work Item was not found.' }
+        }
+      return {
+        ok: true as const,
+        value: {
+          ...state,
+          workItems: state.workItems.filter(({ id }) => id !== command.workItemId)
+        }
+      }
+    }
+    const workItem = state.workItems.find(({ id }) => id === command.workItemId)
+    if (!workItem)
+      return {
+        ok: false as const,
+        error: { code: 'invalid' as const, message: 'Work Item was not found.' }
+      }
+    if (!canTransitionWorkItem(workItem.lifecycleState, command.lifecycleState))
+      return {
+        ok: false as const,
+        error: { code: 'invalid' as const, message: 'Invalid Work Item transition.' }
+      }
+    const projectItemIds = new Set(
+      state.workItems
+        .filter(({ projectId }) => projectId === workItem.projectId)
+        .map(({ id }) => id)
+    )
+    const orderedIds = Object.values(command.itemOrder).flat()
+    if (
+      orderedIds.length !== projectItemIds.size ||
+      new Set(orderedIds).size !== orderedIds.length ||
+      orderedIds.some((id) => !projectItemIds.has(id))
+    )
+      return {
+        ok: false as const,
+        error: { code: 'invalid' as const, message: 'Invalid Work Item ordering.' }
+      }
+    const ordering = new Map(
+      Object.values(command.itemOrder).flatMap((ids) =>
+        ids.map((id, index) => [id, index] as const)
+      )
+    )
+    return {
+      ok: true as const,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) =>
+          item.projectId === workItem.projectId
+            ? {
+                ...item,
+                ...(item.id === workItem.id ? { lifecycleState: command.lifecycleState } : {}),
+                ordering: ordering.get(item.id)!
+              }
+            : item
+        )
+      }
+    }
+  }
+
+  private success(state: PersistedAppState, project?: ProjectData): ProjectReply {
+    return projectReplySchema.parse({
+      ok: true,
+      ...(project ? { project } : {}),
+      projects: state.projects,
+      workItems: state.workItems
+    })
+  }
+
+  private failure(error: string): ProjectReply {
+    return projectReplySchema.parse({ ok: false, error })
+  }
+}
+
+async function resolveRepository(location: string): Promise<RepositoryResult> {
+  try {
+    if (!(await stat(location)).isDirectory())
+      return { ok: false, error: 'Repository location is not a directory.' }
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        isErrorWithCode(error) && error.code === 'ENOENT'
+          ? 'Repository directory does not exist.'
+          : 'Repository directory could not be accessed. Check its permissions.'
+    }
+  }
+
+  let output: string
+  try {
+    const { stdout } = await executeFile(
+      'git',
+      ['-C', location, 'rev-parse', '--is-inside-work-tree', '--show-toplevel'],
+      { windowsHide: true }
+    )
+    output = stdout
+  } catch (error) {
+    const diagnostic = gitDiagnostic(error)
+    if (diagnostic) return { ok: false, error: diagnostic }
+    return repositoryFailure(location)
+  }
+
+  const [insideWorkTree, topLevel] = output.trim().split(/\r?\n/)
+  if (insideWorkTree !== 'true' || !topLevel) return repositoryFailure(location)
+  try {
+    return { ok: true, path: await realpath(topLevel) }
+  } catch {
+    return {
+      ok: false,
+      error: 'The repository checkout could not be resolved to a canonical directory.'
+    }
+  }
+}
+
+async function repositoryFailure(location: string): Promise<RepositoryResult> {
+  const hasGitMetadata = await access(join(location, '.git')).then(
+    () => true,
+    () => false
+  )
+  return {
+    ok: false,
+    error: hasGitMetadata
+      ? 'The selected directory is not a valid Git repository with a working tree.'
+      : 'The selected directory is not a Git repository.'
+  }
+}
+
+function gitDiagnostic(error: unknown): string | null {
+  if (isErrorWithCode(error) && error.code === 'ENOENT')
+    return 'Git is unavailable. Install Git and ensure it is on PATH.'
+  const stderr =
+    typeof error === 'object' &&
+    error !== null &&
+    'stderr' in error &&
+    (typeof error.stderr === 'string' || Buffer.isBuffer(error.stderr))
+      ? String(error.stderr)
+      : ''
+  if (/dubious ownership|safe\.directory/i.test(stderr))
+    return 'Git blocked this repository as unsafe. Add it to Git safe.directory and try again.'
+  if (/permission denied|access is denied/i.test(stderr))
+    return 'Git could not access this repository. Check its permissions.'
+  return null
+}
+
+function isErrorWithCode(error: unknown): error is NodeJS.ErrnoException {
+  return typeof error === 'object' && error !== null && 'code' in error
+}
