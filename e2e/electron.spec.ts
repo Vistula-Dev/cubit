@@ -79,5 +79,7 @@ test('built app exposes the Project Conversation without renderer execution auth
 
   await expect(page.getByRole('heading', { name: 'E2E project Conversation' })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible()
+  const send = page.getByRole('button', { name: 'Send' })
+  await expect(send).toBeVisible()
+  await expect(send).toHaveCSS('color', 'rgb(184, 184, 192)')
 })
