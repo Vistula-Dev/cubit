@@ -1,9 +1,10 @@
 import { z } from 'zod'
+import { workItemLifecycleStates } from './workItemLifecycle'
 
 export const projectSchema = z
   .object({
     id: z.uuid(),
-    name: z.string().min(1).max(200),
+    name: z.string().trim().min(1).max(200),
     description: z.string().max(100_000),
     color: z.string().min(1).max(200),
     repositoryLocation: z.string().min(1).max(4096)
@@ -11,16 +12,63 @@ export const projectSchema = z
   .strict()
 export type ProjectData = z.infer<typeof projectSchema>
 
+export const workItemSchema = z
+  .object({
+    id: z.uuid(),
+    projectId: z.uuid(),
+    name: z.string().trim().min(1).max(200),
+    description: z.string().max(100_000),
+    assistanceMode: z.boolean(),
+    lifecycleState: z.enum(workItemLifecycleStates),
+    ordering: z.number().int().nonnegative()
+  })
+  .strict()
+export type WorkItemData = z.infer<typeof workItemSchema>
+
+const projectFields = projectSchema.omit({ id: true, repositoryLocation: true })
+const workItemFields = workItemSchema.omit({
+  id: true,
+  projectId: true,
+  lifecycleState: true,
+  ordering: true
+})
+const stateReply = {
+  projects: z.array(projectSchema),
+  workItems: z.array(workItemSchema)
+}
+
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
     .omit({ id: true })
     .extend({ action: z.literal('create') })
-    .strict()
+    .strict(),
+  projectFields.extend({ action: z.literal('edit'), projectId: z.uuid() }).strict(),
+  z.object({ action: z.literal('delete'), projectId: z.uuid() }).strict(),
+  z
+    .object({ action: z.literal('createWorkItem'), projectId: z.uuid() })
+    .extend(workItemFields.shape)
+    .strict(),
+  z
+    .object({ action: z.literal('editWorkItem'), workItemId: z.uuid() })
+    .extend(workItemFields.shape)
+    .strict(),
+  z.object({ action: z.literal('deleteWorkItem'), workItemId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('moveWorkItem'),
+      workItemId: z.uuid(),
+      lifecycleState: z.enum(workItemLifecycleStates),
+      itemOrder: z.object({}).catchall(z.array(z.uuid()).max(10_000))
+    })
+    .strict(),
+  z.object({ action: z.literal('state') }).strict()
 ])
 export type ProjectRequest = z.infer<typeof projectRequestSchema>
 
 export const projectReplySchema = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), project: projectSchema }).strict(),
+  z
+    .object({ ok: z.literal(true), project: projectSchema.nullable().optional(), ...stateReply })
+    .strict(),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
 ])
 export type ProjectReply = z.infer<typeof projectReplySchema>

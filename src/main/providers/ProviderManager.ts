@@ -59,6 +59,7 @@ export class ProviderManager {
   >
   private store: ProviderStore
   private beforeShutdown: () => Promise<void> = async () => {}
+  private hasActiveConversation: () => boolean = () => false
   private shuttingDown = false
   private codexExitListeners = new Set<() => void>()
 
@@ -68,6 +69,10 @@ export class ProviderManager {
 
   setBeforeShutdown(callback: () => Promise<void>): void {
     this.beforeShutdown = callback
+  }
+
+  setConversationActivity(callback: () => boolean): void {
+    this.hasActiveConversation = callback
   }
 
   statuses(): ProviderStatus[] {
@@ -123,6 +128,8 @@ export class ProviderManager {
       config.executable !== previous.executable ||
       config.home !== previous.home ||
       config.port !== previous.port
+    if (reconnect && this.hasActiveConversation())
+      throw new Error('Provider is busy while a Conversation Turn is active.')
     if (reconnect) await this.stop(id)
     await this.store.configure(id, config)
     if (reconnect) runtime.status.models = []
@@ -138,7 +145,8 @@ export class ProviderManager {
       throw new Error('The configured Codex model is unavailable.')
     return {
       process: await this.codexProcess(this.runtimes.codex),
-      ...(config.model ? { model: config.model } : {})
+      ...(config.model ? { model: config.model } : {}),
+      ...(config.effort ? { effort: config.effort } : {})
     }
   }
 
@@ -186,7 +194,12 @@ export class ProviderManager {
           const child = runtime.process
           runtime.process = undefined
           await child?.stop()
+          const stopLmStudio = id === 'lmstudio' && runtime.status.connection === 'owned'
           runtime.status.connection = 'stopped'
+          if (stopLmStudio)
+            await this.command(runtime, ['server', 'stop'], new AbortController().signal).catch(
+              () => {}
+            )
         }
       } finally {
         runtime.status.checkedAt = new Date().toISOString()
@@ -440,7 +453,7 @@ export class ProviderManager {
     let result: z.infer<typeof lmStudioModelsSchema>
     try {
       result = await this.fetch(port, '/api/v1/models', lmStudioModelsSchema, signal)
-      runtime.status.connection = 'external'
+      if (runtime.status.connection !== 'owned') runtime.status.connection = 'external'
     } catch {
       signal.throwIfAborted()
       if (!start)
@@ -452,6 +465,7 @@ export class ProviderManager {
         ['server', 'start', '--port', String(port), '--bind', '127.0.0.1'],
         signal
       )
+      runtime.status.connection = 'owned'
       const deadline = Date.now() + 15000
       for (;;) {
         signal.throwIfAborted()
@@ -464,7 +478,6 @@ export class ProviderManager {
         }
         await delay(250, undefined, { signal })
       }
-      runtime.status.connection = 'owned'
     }
     runtime.status.version = null
     runtime.status.authenticated = null

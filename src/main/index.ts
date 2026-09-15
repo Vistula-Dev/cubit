@@ -86,8 +86,6 @@ app.whenReady().then(async () => {
       throw new Error('Untrusted Project request.')
     return projects.request(input)
   })
-  ipcMain.handle('persistence:load', () => persistence.load())
-  ipcMain.handle('persistence:save', (_, state) => persistence.saveRendererState(state))
 
   createWindow()
 

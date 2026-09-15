@@ -18,6 +18,7 @@ import { OwnedProcess } from '../providers/OwnedProcess.ts'
 export interface CodexConnection {
   process: OwnedProcess
   model?: string
+  effort?: string
 }
 
 type ChangeListener = (conversation: Conversation) => Promise<void> | void
@@ -65,6 +66,7 @@ export class CodexConversation {
       ...this.record,
       turns: this.record.turns.map((turn) => ({
         ...turn,
+        messages: turn.messages.map((message) => ({ ...message })),
         prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
         assistantText: turn.messages
           .filter(({ role }) => role === 'assistant')
@@ -93,7 +95,6 @@ export class CodexConversation {
     this.record.error = null
     this.record.provider.turnId = null
     this.touch(now)
-    await this.changed()
     this.stopping = false
     this.terminal = new Promise((resolve) => {
       this.resolveTerminal = resolve
@@ -103,6 +104,7 @@ export class CodexConversation {
     })
 
     try {
+      await this.changed()
       const connection = await connect()
       this.attachProcess(connection.process)
       const policy = {
@@ -123,7 +125,11 @@ export class CodexConversation {
       await this.changed()
       const started = await connection.process.request(
         'turn/start',
-        { threadId: thread.id, input: [{ type: 'text', text: prompt }] },
+        {
+          threadId: thread.id,
+          input: [{ type: 'text', text: prompt }],
+          ...(connection.effort ? { effort: connection.effort } : {})
+        },
         turnStartSchema
       )
       this.record.provider.turnId = started.turn.id
@@ -232,7 +238,7 @@ export class CodexConversation {
         if (assistant) assistant.content += message.params.delta
         else turn.messages.push(this.message('assistant', message.params.delta))
         this.touch()
-        void this.changed()
+        void this.changed().catch((error: unknown) => this.persistFailure(error))
       }
       return true
     }
@@ -240,7 +246,9 @@ export class CodexConversation {
       if (!this.acceptsTurn(message.params.turn.id)) return false
       const status = message.params.turn.status
       if (status !== 'inProgress')
-        void this.finish(status, status === 'failed' ? 'Provider Turn failed.' : null)
+        void this.finish(status, status === 'failed' ? 'Provider Turn failed.' : null).catch(
+          () => {}
+        )
       return true
     }
     if (!this.acceptsTurn(message.params.turnId)) return false
@@ -264,6 +272,10 @@ export class CodexConversation {
     this.resolveTerminal?.()
     this.touch()
     await this.changed()
+  }
+
+  private persistFailure(error: unknown): void {
+    if (this.active) void this.finish('failed', error).catch(() => {})
   }
 
   private async changed(): Promise<void> {

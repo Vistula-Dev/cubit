@@ -6,18 +6,9 @@ import {
   conversationRequestSchema,
   type ConversationAPI
 } from '../shared/conversations'
-import type {
-  PersistedAppState,
-  PersistenceResult,
-  RendererAppState
-} from '../main/persistence/PersistenceService'
 import { projectReplySchema, projectRequestSchema, type ProjectAPI } from '../shared/projects'
 
 interface AppApi {
-  persistence: {
-    load: () => Promise<PersistenceResult<PersistedAppState>>
-    save: (state: RendererAppState) => Promise<PersistenceResult<void>>
-  }
   projects: ProjectAPI
   providers: ProviderAPI
   conversations: ConversationAPI
@@ -25,10 +16,6 @@ interface AppApi {
 
 // Custom APIs for renderer
 const api: AppApi = {
-  persistence: {
-    load: () => ipcRenderer.invoke('persistence:load'),
-    save: (state) => ipcRenderer.invoke('persistence:save', state)
-  },
   projects: {
     request: async (request) => {
       const input = projectRequestSchema.parse(request)

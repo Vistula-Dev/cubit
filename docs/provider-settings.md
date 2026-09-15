@@ -175,8 +175,9 @@ host; the automated checks and production build still passed.
 
 ## Known gaps and review findings
 
-Conversations currently live for the main-process lifetime and allow one active Turn each.
-Persistence and interactive approval decisions belong to later Conversation slices; until then
+Conversations are authoritative in the main process and persist their messages, status, partial
+output, timestamps, and provider resume cursors. They are reconstructed on startup and allow one
+active Turn each. Interactive approval decisions belong to a later Conversation slice; until then
 approvals fail closed and only validated agent text reaches the renderer.
 
 The review also found these smaller issues:

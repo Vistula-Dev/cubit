@@ -55,6 +55,7 @@ export class ConversationService {
 
     try {
       if (request.action === 'new') {
+        await this.executionDirectory(request.projectId)
         const conversation = this.create(request.projectId)
         this.conversations.set(conversation.id, conversation)
         await this.persist(conversation.projection())
@@ -70,7 +71,18 @@ export class ConversationService {
           ok: false,
           error: 'Conversation was not found.'
         })
-      this.conversations.set(conversation.id, conversation)
+      if (request.action === 'send') {
+        const wasRegistered = this.conversations.get(conversation.id) === conversation
+        let cwd = await this.executionDirectory(conversation.projectId)
+        if (wasRegistered && this.conversations.get(conversation.id) !== conversation)
+          return conversationReplySchema.parse({
+            ok: false,
+            error: 'Conversation was deleted before the Turn could start.'
+          })
+        if (!wasRegistered) cwd = await this.executionDirectory(conversation.projectId)
+        this.conversations.set(conversation.id, conversation)
+        await conversation.send(request.prompt, cwd, this.connect)
+      } else this.conversations.set(conversation.id, conversation)
 
       if (request.action === 'rename') await conversation.rename(request.title)
       else if (request.action === 'delete') {
@@ -83,18 +95,22 @@ export class ConversationService {
         await this.persist()
         return conversationReplySchema.parse({ ok: true, conversation: null })
       } else if (request.action === 'stop') await conversation.stop()
-      else {
-        const cwd = await this.executionDirectory(conversation.projectId)
-        await conversation.send(request.prompt, cwd, this.connect)
-      }
       return conversationReplySchema.parse({ ok: true, conversation: conversation.projection() })
     } catch (error) {
       return conversationReplySchema.parse({
         ok: false,
         error:
-          error instanceof Error && error.message === 'A Conversation Turn is already active.'
+          error instanceof Error &&
+          (error.message === 'A Conversation Turn is already active.' ||
+            error.message === 'Conversation was not found.')
             ? error.message
-            : 'Conversation Turn could not start. Check Codex and the Project repository.'
+            : request.action === 'rename'
+              ? 'Conversation could not be renamed.'
+              : request.action === 'delete'
+                ? 'Conversation could not be deleted.'
+                : request.action === 'stop'
+                  ? 'Conversation could not be stopped.'
+                  : 'Conversation Turn could not start. Check Codex and the Project repository.'
       })
     }
   }
@@ -107,6 +123,17 @@ export class ConversationService {
 
   async flush(): Promise<void> {
     await Promise.all([...this.conversations.values()].map((conversation) => conversation.flush()))
+  }
+
+  hasActiveTurn(projectId?: string): boolean {
+    return [...this.conversations.values()].some(
+      (conversation) => (!projectId || conversation.projectId === projectId) && conversation.active
+    )
+  }
+
+  deleteProject(projectId: string): void {
+    for (const [id, conversation] of this.conversations)
+      if (conversation.projectId === projectId) this.conversations.delete(id)
   }
 
   private recent(projectId: string): Conversation[] {
@@ -136,6 +163,17 @@ export class ConversationService {
   private async persist(changed?: Conversation): Promise<void> {
     if (!this.persistence) return
     const result = await this.persistence.update((state) => {
+      if (
+        changed &&
+        state.projects.length > 0 &&
+        !state.projects.some(({ id }) => id === changed.projectId)
+      ) {
+        this.conversations.delete(changed.id)
+        return {
+          ok: false,
+          error: { code: 'invalid', message: 'The Project was deleted.' }
+        }
+      }
       const next = changed
         ? replaceConversation(state.conversations, toRecord(changed))
         : state.conversations.filter(({ id }) => this.conversations.has(id))

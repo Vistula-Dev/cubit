@@ -34,6 +34,9 @@ export async function registerProviders(
     persistence
   )
   manager.setBeforeShutdown(() => conversations.flush())
+  manager.setConversationActivity(() => conversations.hasActiveTurn())
+  projects.setConversationActivity((projectId) => conversations.hasActiveTurn(projectId))
+  projects.setProjectDeleted((projectId) => conversations.deleteProject(projectId))
   await conversations.load()
   manager.onCodexExit(() => void conversations.processStopped())
   let loadFailure: string | null = null

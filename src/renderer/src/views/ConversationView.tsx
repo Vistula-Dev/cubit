@@ -113,7 +113,17 @@ function useConversation(projectId: string): ConversationController {
     try {
       const reply = await window.api.conversations.request(input)
       if (reply.ok) {
-        setConversation(reply.conversation)
+        const affectsSelection =
+          input.action === 'list' ||
+          input.action === 'new' ||
+          input.action === 'send' ||
+          input.action === 'stop' ||
+          (input.action === 'read' && 'conversationId' in input)
+        setConversation((current) =>
+          affectsSelection || ('conversationId' in input && input.conversationId === current?.id)
+            ? reply.conversation
+            : current
+        )
         if (reply.conversations) setConversations(reply.conversations)
         else if (reply.conversation && input.action !== 'read')
           setConversations((current) => [
