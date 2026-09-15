@@ -13,7 +13,8 @@ export const runRequestSchema = z.discriminatedUnion('action', [
       cwd: z.string().min(1).max(4096),
       sandbox: z.enum(['read-only', 'workspace-write']),
       approvalPolicy: z.enum(['never', 'on-request']),
-      prompt: text
+      prompt: text,
+      outputFormat: z.enum(['repository-summary']).optional()
     })
     .strict(),
   z.object({ action: z.literal('cancel'), runId }).strict()
@@ -23,8 +24,14 @@ export type RunStartRequest = Extract<RunRequest, { action: 'start' }>
 
 export const runEventSchema = z.discriminatedUnion('type', [
   z.object({ runId, type: z.literal('started'), message: z.literal('Run started.') }).strict(),
-  z.object({ runId, type: z.literal('delta'), message: text }).strict(),
-  z.object({ runId, type: z.literal('completed'), message: z.literal('Run completed.') }).strict(),
+  z
+    .object({
+      runId,
+      type: z.literal('completed'),
+      message: z.literal('Run completed.'),
+      output: text.optional()
+    })
+    .strict(),
   z
     .object({ runId, type: z.literal('interrupted'), message: z.literal('Run cancelled.') })
     .strict(),

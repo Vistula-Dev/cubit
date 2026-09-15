@@ -1,22 +1,39 @@
 import { Button, Modal, Stack, Text } from '@mantine/core'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
+import { ExecutionProposalControl } from '@renderer/components/ExecutionProposalControl'
 import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
-import { RunPanel } from '@renderer/components/RunPanel'
+import { WorkItemTimeline } from '@renderer/components/WorkItemTimeline'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { useState, type SubmitEvent } from 'react'
+import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
 
 interface EditWorkItemModalProps {
+  activeRun: ExecutionProposalRunSnapshot | null
+  anotherRunActive: boolean
+  hasRepository: boolean
+  onCancelAgentRun: (runId: string) => void
   onClose: () => void
   onDelete: () => void
   onEdit: (name: string, description: string, assistanceMode: boolean) => void
+  onGenerateExecutionProposal: (
+    name: string,
+    description: string,
+    provider: 'ollama' | 'lmstudio',
+    model: string
+  ) => Promise<string | null>
   opened: boolean
   workItem: WorkItem
 }
 
 export function EditWorkItemModal({
+  activeRun,
+  anotherRunActive,
+  hasRepository,
+  onCancelAgentRun,
   onClose,
   onDelete,
   onEdit,
+  onGenerateExecutionProposal,
   opened,
   workItem
 }: EditWorkItemModalProps): React.JSX.Element {
@@ -68,7 +85,24 @@ export function EditWorkItemModal({
           <Text c="dimmed" size="sm">
             Lifecycle state: {workItem.lifecycleState}
           </Text>
-          <RunPanel prompt={description.trim() || name.trim()} />
+          {assistanceMode && (
+            <ExecutionProposalControl
+              activeRun={activeRun}
+              anotherRunActive={anotherRunActive}
+              hasRepository={hasRepository}
+              onCancel={onCancelAgentRun}
+              onGenerate={(provider, model) => {
+                const trimmedName = name.trim()
+                if (!trimmedName) {
+                  setNameError('Work item name is required')
+                  return Promise.resolve('Enter a Work Item name before generating a proposal.')
+                }
+                onEdit(trimmedName, description, assistanceMode)
+                return onGenerateExecutionProposal(trimmedName, description, provider, model)
+              }}
+            />
+          )}
+          <WorkItemTimeline entries={workItem.timeline} />
           <Button type="submit">Update Work Item</Button>
           <DeleteConfirmationControl
             confirmationText="Delete this work item permanently? This will also discard all associated automation runs."

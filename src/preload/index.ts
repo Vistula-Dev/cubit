@@ -1,4 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import {
+  agentRunReplySchema,
+  agentRunRequestSchema,
+  agentRunSnapshotSchema,
+  type AgentRunAPI
+} from '../shared/agentRuns'
 import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
 import { runEventSchema, runReplySchema, runRequestSchema, type RunAPI } from '../shared/runs'
 import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
@@ -13,6 +19,7 @@ interface AppApi {
     validate: (location: string) => Promise<string | null>
   }
   providers: ProviderAPI
+  agentRuns: AgentRunAPI
   runs: RunAPI
 }
 
@@ -30,6 +37,20 @@ const api: AppApi = {
     request: async (request) => {
       const input = providerRequestSchema.parse(request)
       return providerReplySchema.parse(await ipcRenderer.invoke('providers:request', input))
+    }
+  },
+  agentRuns: {
+    request: async (request) => {
+      const input = agentRunRequestSchema.parse(request)
+      return agentRunReplySchema.parse(await ipcRenderer.invoke('agent-runs:request', input))
+    },
+    onEvent: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const result = agentRunSnapshotSchema.safeParse(value)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('agent-runs:event', receive)
+      return () => ipcRenderer.removeListener('agent-runs:event', receive)
     }
   },
   runs: {

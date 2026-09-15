@@ -24,11 +24,14 @@ const fakeServer = String.raw`
     const message = JSON.parse(line);
     if (message.method === 'thread/start') {
       mode = message.params.model;
-      const valid = message.params.modelProvider === 'ollama' &&
+      const valid = message.params.modelProvider === (mode === 'lmstudio' ? 'lmstudio' : 'ollama-launch') &&
         message.params.cwd === process.cwd() &&
         message.params.sandbox === 'read-only' &&
         message.params.approvalPolicy === 'never' &&
-        message.params.serviceName === 'ai_agile';
+        message.params.serviceName === 'ai_agile' &&
+        JSON.stringify(message.params.config) === JSON.stringify(
+          mode === 'nonthinking' ? { model_reasoning_effort: 'none' } : undefined
+        );
       if (mode === 'rpc-error') return send({ id: message.id, error: { code: -7, message: '${secret}' } });
       return send(valid
         ? { id: message.id, result: { thread: { id: threadId } } }
@@ -36,20 +39,42 @@ const fakeServer = String.raw`
     }
     if (message.method === 'turn/start') {
       const valid = message.params.threadId === threadId &&
-        JSON.stringify(message.params.input) === JSON.stringify([{ type: 'text', text: 'task' }]);
+        JSON.stringify(message.params.input) === JSON.stringify([{
+          type: 'text',
+          text: 'The current working directory is the project repository. Inspect relevant files there before responding.\n\nTask:\ntask'
+        }]);
       if (!valid) return send({ id: message.id, error: { code: -2, message: '${secret}' } });
       send({ id: message.id, result: { turn: { id: turnId, status: 'inProgress' } } });
       setTimeout(() => {
-        if (mode === 'complete') {
+        if (mode === 'complete' || mode === 'nonthinking' || mode === 'lmstudio') {
           send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'item', delta: 'Hello ' } });
           send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'item', delta: 'world' } });
+          send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'item', text: 'Hello world', phase: null } } });
           send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', error: '${secret}' } } });
+        } else if (mode === 'intermediate') {
+          send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'commentary', text: 'hello', phase: 'commentary' } } });
+          send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'final', text: 'Repository summary.', phase: 'final_answer' } } });
+          send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', error: null } } });
+        } else if (mode === 'delta-only') {
+          send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'commentary', delta: 'Inspecting files.' } });
+          send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'commentary', phase: 'commentary' } } });
+          send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'final', delta: 'Repository summary.' } });
+          send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', error: null } } });
+        } else if (mode === 'no-final') {
+          send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'commandExecution', id: 'command' } } });
+          send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', error: null } } });
+        } else if (mode === 'final-message') {
+          send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'commandExecution', id: 'command' } } });
+          send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'item', text: 'Final output' } } });
+          send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', error: null } } });
         } else if (mode === 'approvals') {
           for (const [id, method] of [
             ['command', 'item/commandExecution/requestApproval'],
             ['file', 'item/fileChange/requestApproval'],
             ['permission', 'item/permissions/requestApproval']
           ]) send({ id, method, params: { threadId, turnId, itemId: 'item' } });
+        } else if (mode === 'structured-error') {
+          send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error: { code: 'tool_unsupported', message: 'The selected model does not support tools.' } } } });
         } else if (mode === 'malformed') {
           send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'item', delta: 42 } });
         }
@@ -59,7 +84,7 @@ const fakeServer = String.raw`
     if (['command', 'file', 'permission'].includes(message.id)) {
       if (message.result?.decision === 'decline') approvals.add(message.id);
       if (approvals.size === 3)
-        send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error: '${secret}' } } });
+        send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error: 'Agent was denied permission.' } } });
       return;
     }
     if (message.method === 'turn/interrupt') {
@@ -76,7 +101,12 @@ interface RunFixture {
   run: CodexRun
 }
 
-function createRun(model: string): RunFixture {
+function createRun(
+  model: string,
+  thinking: boolean | null = null,
+  provider: 'ollama' | 'lmstudio' = 'ollama',
+  outputFormat?: RunStartRequest['outputFormat']
+): RunFixture {
   let processStopped = (): void => {}
   const events: RunEvent[] = []
   const child = new OwnedProcess(
@@ -90,14 +120,21 @@ function createRun(model: string): RunFixture {
   const selection: RunStartRequest = {
     action: 'start',
     runId: crypto.randomUUID(),
-    provider: 'ollama',
+    provider,
     model,
     cwd: tmpdir(),
     sandbox: 'read-only',
     approvalPolicy: 'never',
-    prompt: 'task'
+    prompt: 'task',
+    ...(outputFormat ? { outputFormat } : {})
   }
-  const run = new CodexRun(child, selection, (event) => events.push(runEventSchema.parse(event)))
+  const run = new CodexRun(
+    child,
+    selection,
+    (event) => events.push(runEventSchema.parse(event)),
+    () => {},
+    thinking
+  )
   processStopped = () => run.processStopped()
   return { child, events, run }
 }
@@ -134,6 +171,16 @@ describe('public Run contract and lifecycle', () => {
       }).success
     ).toBe(false)
     expect(
+      codexRunMessageSchema.safeParse({
+        method: 'item/completed',
+        params: {
+          threadId: 'thread',
+          turnId: 'turn',
+          item: { type: 'agentMessage', id: 'item', text: 'final', phase: null }
+        }
+      }).success
+    ).toBe(true)
+    expect(
       runEventSchema.safeParse({ runId, type: 'failed', message: 'Run failed.', rawError: secret })
         .success
     ).toBe(false)
@@ -142,36 +189,118 @@ describe('public Run contract and lifecycle', () => {
     ).toBe(false)
   })
 
-  test('sends the selected Run exactly, streams deltas in order, and completes safely', async () => {
+  test('sends the selected Run exactly and exposes only a completed final message', async () => {
     const fixture = createRun('complete')
     try {
       await fixture.run.start()
       await waitFor(() => fixture.events.at(-1)?.type === 'completed')
-      expect(fixture.events.map(({ type }) => type)).toEqual([
-        'started',
-        'delta',
-        'delta',
-        'completed'
+      expect(fixture.events).toEqual([
+        { runId: fixture.run.id, type: 'started', message: 'Run started.' },
+        {
+          runId: fixture.run.id,
+          type: 'completed',
+          message: 'Run completed.',
+          output: 'Hello world'
+        }
       ])
-      expect(
-        fixture.events.filter(({ type }) => type === 'delta').map(({ message }) => message)
-      ).toEqual(['Hello ', 'world'])
       expect(JSON.stringify(fixture.events)).not.toContain(secret)
     } finally {
       await fixture.child.stop()
     }
   })
 
-  test('declines every supported approval and exposes only a generic failure', async () => {
+  test('disables reasoning for models that do not support thinking', async () => {
+    const fixture = createRun('nonthinking', false)
+    try {
+      await fixture.run.start()
+      await waitFor(() => fixture.events.at(-1)?.type === 'completed')
+    } finally {
+      await fixture.child.stop()
+    }
+  })
+
+  test('ignores commentary and fails a completed turn without a final message', async () => {
+    const fixture = createRun('intermediate')
+    try {
+      await fixture.run.start()
+      await waitFor(() => fixture.events.at(-1)?.type === 'completed')
+      expect(fixture.events).toEqual([
+        { runId: fixture.run.id, type: 'started', message: 'Run started.' },
+        {
+          runId: fixture.run.id,
+          type: 'completed',
+          message: 'Run completed.',
+          output: 'Repository summary.'
+        }
+      ])
+    } finally {
+      await fixture.child.stop()
+    }
+    const incomplete = createRun('no-final')
+    try {
+      await incomplete.run.start()
+      await waitFor(() => incomplete.events.at(-1)?.type === 'failed')
+      expect(incomplete.events.at(-1)).toEqual({
+        runId: incomplete.run.id,
+        type: 'failed',
+        message: 'The model did not produce a final response.'
+      })
+    } finally {
+      await incomplete.child.stop()
+    }
+  })
+
+  test('uses only the latest non-commentary delta when a completed turn has no final item', async () => {
+    const fixture = createRun('delta-only')
+    try {
+      await fixture.run.start()
+      await waitFor(() => fixture.events.at(-1)?.type === 'completed')
+      expect(fixture.events.at(-1)).toEqual({
+        runId: fixture.run.id,
+        type: 'completed',
+        message: 'Run completed.',
+        output: 'Repository summary.'
+      })
+    } finally {
+      await fixture.child.stop()
+    }
+  })
+
+  test('uses the built-in LM Studio provider without the Ollama profile alias', async () => {
+    const fixture = createRun('lmstudio', null, 'lmstudio')
+    try {
+      await fixture.run.start()
+      await waitFor(() => fixture.events.at(-1)?.type === 'completed')
+    } finally {
+      await fixture.child.stop()
+    }
+  })
+
+  test('declines every supported approval and exposes its terminal diagnostic', async () => {
     const fixture = createRun('approvals')
     try {
       await fixture.run.start()
       await waitFor(() => fixture.events.at(-1)?.type === 'failed')
       expect(fixture.events).toEqual([
         { runId: fixture.run.id, type: 'started', message: 'Run started.' },
-        { runId: fixture.run.id, type: 'failed', message: 'Run failed.' }
+        { runId: fixture.run.id, type: 'failed', message: 'Agent was denied permission.' }
       ])
       expect(JSON.stringify(fixture.events)).not.toContain(secret)
+    } finally {
+      await fixture.child.stop()
+    }
+  })
+
+  test('exposes a structured terminal failure without completing the Run', async () => {
+    const fixture = createRun('structured-error')
+    try {
+      await fixture.run.start()
+      await waitFor(() => fixture.events.at(-1)?.type === 'failed')
+      expect(fixture.events.at(-1)).toEqual({
+        runId: fixture.run.id,
+        type: 'failed',
+        message: 'The selected model does not support tools.'
+      })
     } finally {
       await fixture.child.stop()
     }

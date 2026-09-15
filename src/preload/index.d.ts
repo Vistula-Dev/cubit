@@ -1,3 +1,4 @@
+import type { AgentRunAPI } from '../shared/agentRuns'
 import type { ProviderAPI } from '../shared/providers'
 import type { RunAPI } from '../shared/runs'
 import type { PersistedAppState, PersistenceResult } from '../main/persistence/PersistenceService'
@@ -12,6 +13,7 @@ interface AppApi {
     validate: (location: string) => Promise<string | null>
   }
   providers: ProviderAPI
+  agentRuns: AgentRunAPI
   runs: RunAPI
 }
 

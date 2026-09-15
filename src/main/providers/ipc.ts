@@ -2,6 +2,11 @@ import { BrowserWindow, dialog, ipcMain, safeStorage } from 'electron'
 import { open } from 'node:fs/promises'
 import { z } from 'zod'
 import {
+  agentRunReplySchema,
+  agentRunRequestSchema,
+  agentRunSnapshotSchema
+} from '../../shared/agentRuns.ts'
+import {
   providerReplySchema,
   providerRequestSchema,
   providerIds,
@@ -25,6 +30,14 @@ export async function registerProviders(
       'Provider settings could not be loaded. Check providers.json in the application data directory.'
   }
   await Promise.all(providerIds.map((id) => manager.discover(id)))
+  await Promise.all(providerIds.map((id) => manager.check(id, true)))
+  manager.onAgentRun((snapshot) => {
+    const event = agentRunSnapshotSchema.parse(snapshot)
+    BrowserWindow.getAllWindows().forEach((window) => {
+      if (!window.isDestroyed() && trusted(window, window.webContents.getURL()))
+        window.webContents.send('agent-runs:event', event)
+    })
+  })
   const active = new Set<ProviderId>()
   ipcMain.handle('providers:request', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -140,10 +153,49 @@ export async function registerProviders(
         })
       else await manager.cancelRun(request.data.runId)
       return runReplySchema.parse({ accepted: true, error: null })
-    } catch {
+    } catch (error) {
+      // Temporary diagnostic logging; remove after investigating run failures.
+      console.error('Raw run startup error:', error)
       return runReplySchema.parse({
         accepted: false,
-        error: 'Run could not start. Check Codex, the local model, and the project directory.'
+        error:
+          error instanceof Error
+            ? error.message.slice(0, 300)
+            : 'Run could not start. Check Codex, the local model, and the project directory.'
+      })
+    }
+  })
+  ipcMain.handle('agent-runs:request', async (event, input: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !window ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !trusted(window, event.senderFrame.url)
+    )
+      throw new Error('Untrusted Agent Run request.')
+    const request = agentRunRequestSchema.safeParse(input)
+    if (!request.success)
+      return agentRunReplySchema.parse({
+        accepted: false,
+        error: 'Invalid Agent Run request.',
+        runs: manager.agentRunSnapshots()
+      })
+    try {
+      if (request.data.action === 'startExecutionProposal')
+        await manager.startExecutionProposal(request.data)
+      else if (request.data.action === 'cancel') await manager.cancelAgentRun(request.data.runId)
+      else if (request.data.action === 'discard')
+        await manager.discardAgentRuns(request.data.workItemId)
+      return agentRunReplySchema.parse({
+        accepted: true,
+        error: null,
+        runs: manager.agentRunSnapshots()
+      })
+    } catch (error) {
+      return agentRunReplySchema.parse({
+        accepted: false,
+        error: error instanceof Error ? error.message.slice(0, 300) : 'Agent Run could not start.',
+        runs: manager.agentRunSnapshots()
       })
     }
   })

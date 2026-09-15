@@ -28,11 +28,13 @@ import {
   type KanbanColumn,
   type KanbanColumnId,
   type KanbanItemOrder,
+  canMoveWorkItemToColumn,
   getColumnWorkItems,
   getKanbanColumn,
   getDropTarget,
   getKanbanItemOrder,
-  moveKanbanItem
+  moveKanbanItem,
+  moveKanbanItemOver
 } from '@renderer/models/kanban'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { useRef, useState } from 'react'
@@ -209,14 +211,29 @@ function useKanbanDrag(
       .filter((workItem): workItem is WorkItem => Boolean(workItem))
   }
 
+  const updateItemOrder = (
+    active: Active,
+    over: Over,
+    currentOrder: KanbanItemOrder
+  ): KanbanItemOrder => {
+    const target = getDropTarget(workItems, String(active.id), String(over.id), currentOrder)
+    if (!target) return currentOrder
+    const activeWorkItem = workItems.find(({ id }) => id === active.id)
+    if (!activeWorkItem || !canMoveWorkItemToColumn(activeWorkItem, target.columnId))
+      return currentOrder
+    const sourceColumnId = kanbanColumns.find(({ id }) =>
+      currentOrder[id].includes(String(active.id))
+    )?.id
+    const overWorkItem = workItems.some(({ id }) => id === over.id)
+    if (sourceColumnId === target.columnId && overWorkItem) return currentOrder
+    if (overWorkItem && isAfterOverItem(active, over)) target.index++
+    return moveKanbanItem(currentOrder, String(active.id), target)
+  }
+
   const handleDragOver = ({ active, over }: DragOverEvent): void => {
     const currentOrder = itemOrderRef.current
     if (!over || !currentOrder) return
-    const target = getDropTarget(workItems, String(active.id), String(over.id), currentOrder)
-    if (!target) return
-    if (workItems.some(({ id }) => id === over.id) && isAfterOverItem(active, over)) target.index++
-
-    const nextOrder = moveKanbanItem(currentOrder, String(active.id), target)
+    const nextOrder = updateItemOrder(active, over, currentOrder)
     if (nextOrder === currentOrder) return
     itemOrderRef.current = nextOrder
     setItemOrder(nextOrder)
@@ -240,10 +257,14 @@ function useKanbanDrag(
 
   const handleDragEnd = ({ active, over }: DragEndEvent): void => {
     const currentOrder = itemOrderRef.current
-    const columnId = currentOrder
-      ? kanbanColumns.find(({ id }) => currentOrder[id].includes(String(active.id)))?.id
+    const finalOrder =
+      over && currentOrder && workItems.some(({ id }) => id === over.id)
+        ? moveKanbanItemOver(currentOrder, String(active.id), String(over.id))
+        : currentOrder
+    const columnId = finalOrder
+      ? kanbanColumns.find(({ id }) => finalOrder[id].includes(String(active.id)))?.id
       : undefined
-    if (over && currentOrder && columnId) onMoveWorkItem(String(active.id), columnId, currentOrder)
+    if (over && finalOrder && columnId) onMoveWorkItem(String(active.id), columnId, finalOrder)
     resetDrag()
   }
 

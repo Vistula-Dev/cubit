@@ -1,4 +1,9 @@
-import type { WorkItemLifecycle } from '../../../shared/workItemLifecycle'
+import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
+import {
+  createWorkItemTimelineEntry,
+  type WorkItemTimelineEntry,
+  type WorkItemTimelineEntryInput
+} from '../../../shared/workItemTimeline.ts'
 
 export type { WorkItemLifecycle }
 
@@ -8,25 +13,32 @@ export class WorkItem {
   public name: string
   public description: string
   public assistanceMode: boolean
-  public lifecycleState: WorkItemLifecycle
   public ordering: number
+  private readonly timelineEntries: WorkItemTimelineEntry[]
 
   constructor(
     projectId: string,
     name: string,
     description: string,
     assistanceMode: boolean,
-    lifecycleState: WorkItemLifecycle,
     ordering: number,
-    id: string = crypto.randomUUID()
+    id: string = crypto.randomUUID(),
+    timeline?: readonly WorkItemTimelineEntry[]
   ) {
     this.id = id
     this.projectId = projectId
     this.name = name
     this.description = description
     this.assistanceMode = assistanceMode
-    this.lifecycleState = lifecycleState
     this.ordering = ordering
+    this.timelineEntries = timeline?.length
+      ? timeline.map((entry) => structuredClone(entry))
+      : [
+          createWorkItemTimelineEntry({
+            type: 'work_item_created',
+            description: 'Work Item created.'
+          })
+        ]
   }
 
   static create(
@@ -34,10 +46,9 @@ export class WorkItem {
     name: string,
     description: string,
     assistanceMode: boolean,
-    lifecycleState: WorkItemLifecycle,
     ordering: number
   ): WorkItem {
-    return new WorkItem(projectId, name, description, assistanceMode, lifecycleState, ordering)
+    return new WorkItem(projectId, name, description, assistanceMode, ordering)
   }
 
   edit(name: string, description: string, assistanceMode: boolean): void {
@@ -46,11 +57,21 @@ export class WorkItem {
     if (this.lifecycleState === 'draft') this.assistanceMode = assistanceMode
   }
 
-  setLifecycleState(lifecycleState: WorkItemLifecycle): void {
-    this.lifecycleState = lifecycleState
-  }
-
   setOrdering(ordering: number): void {
     this.ordering = ordering
+  }
+
+  get timeline(): readonly WorkItemTimelineEntry[] {
+    return structuredClone(this.timelineEntries)
+  }
+
+  get lifecycleState(): WorkItemLifecycle {
+    return getWorkItemLifecycle(this.timelineEntries)
+  }
+
+  recordTimelineEntry(input: WorkItemTimelineEntryInput): WorkItemTimelineEntry {
+    const entry = createWorkItemTimelineEntry(input)
+    this.timelineEntries.push(entry)
+    return structuredClone(entry)
   }
 }

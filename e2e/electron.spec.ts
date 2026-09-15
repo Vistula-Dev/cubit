@@ -171,19 +171,31 @@ async function closeAndCheckProcesses(): Promise<void> {
   throw new Error('An Electron descendant survived application shutdown.')
 }
 
-test('built Electron app keeps the renderer sandboxed and opens the Run UI', async () => {
+test('built Electron app keeps the renderer sandboxed and opens the Work Item timeline', async () => {
   expect(
     await page.evaluate(() => ({
       ipc: typeof (window as unknown as { electron?: { ipcRenderer?: unknown } }).electron
         ?.ipcRenderer,
       process: typeof (window as unknown as { process?: unknown }).process,
       require: typeof (window as unknown as { require?: unknown }).require,
+      agentRuns: typeof window.api.agentRuns.request,
       runs: typeof window.api.runs.request
     }))
-  ).toEqual({ ipc: 'undefined', process: 'undefined', require: 'undefined', runs: 'function' })
+  ).toEqual({
+    ipc: 'undefined',
+    process: 'undefined',
+    require: 'undefined',
+    agentRuns: 'function',
+    runs: 'function'
+  })
 
-  await createWorkItem('Open the Run panel')
-  await expect(page.getByRole('heading', { name: 'Run with a local model' })).toBeVisible()
+  await createWorkItem('Open the timeline')
+  await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible()
+  await expect(page.getByText('Work Item Created', { exact: true })).toBeVisible()
+  await page.getByRole('checkbox', { name: 'Assistance mode' }).check()
+  await expect(page.getByLabel('Provider', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Model', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Generate execution proposal' })).toBeDisabled()
   await closeAndCheckProcesses()
 })
 

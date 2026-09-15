@@ -1,10 +1,12 @@
 import { strict as assert } from 'node:assert'
+import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import test from 'node:test'
 import { z } from 'zod'
 import {
@@ -13,10 +15,13 @@ import {
   providerReplySchema
 } from '../src/shared/providers.ts'
 import { allowanceSchema, modelsPageSchema } from '../src/main/providers/protocol.ts'
+import type { ExecutionProposalRunSnapshot } from '../src/shared/agentRuns.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { ProviderStore } from '../src/main/providers/ProviderStore.ts'
 import { ProviderManager } from '../src/main/providers/ProviderManager.ts'
 import { discoverExecutable, providerEnvironment } from '../src/main/providers/discovery.ts'
+
+const execFileAsync = promisify(execFile)
 
 const storage = {
   isEncryptionAvailable: () => true,
@@ -70,6 +75,32 @@ test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; mi
     nextCursor: 'page-2'
   })
   assert.equal(page.data[0].supportedReasoningEfforts[0].reasoningEffort, 'future-effort')
+})
+
+test('run startup reports a safe directory error', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-run-'))
+  const manager = new ProviderManager(new ProviderStore(directory, storage))
+  try {
+    await assert.rejects(
+      manager.startRun(
+        {
+          action: 'start',
+          runId: crypto.randomUUID(),
+          provider: 'ollama',
+          model: 'model',
+          cwd: join(directory, 'missing'),
+          sandbox: 'read-only',
+          approvalPolicy: 'never',
+          prompt: 'task'
+        },
+        () => {}
+      ),
+      /Choose an existing absolute project directory\./
+    )
+  } finally {
+    await manager.shutdown()
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test('provider settings persist independently; credentials are encrypted and redacted, insecure storage fails closed', async () => {
@@ -237,6 +268,8 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
   const directory = await mkdtemp(join(tmpdir(), 'ai-agile-ollama-'))
   let invalid = false
   let hanging = false
+  let summaryRequest: Record<string, unknown> | undefined
+  let proposalRequest: Record<string, unknown> | undefined
   const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json')
     if (hanging) return
@@ -245,14 +278,50 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
       '/api/version': { version: 'future-version' },
       '/api/tags': { models: [{ name: 'dynamic-model' }, { name: 'embedding-model' }] }
     }
-    if (request.url === '/api/show') {
+    if (request.url === '/api/show' || request.url === '/api/chat') {
       const chunks: Buffer[] = []
       request.on('data', (chunk) => chunks.push(chunk))
       request.on('end', () => {
-        const model = JSON.parse(Buffer.concat(chunks).toString()).model
+        const body = JSON.parse(Buffer.concat(chunks).toString())
+        if (request.url === '/api/chat') {
+          const executionProposal = Boolean(body.format?.properties?.difficulty)
+          if (executionProposal) proposalRequest = body
+          else summaryRequest = body
+          response.end(
+            JSON.stringify({
+              message: {
+                content: executionProposal
+                  ? JSON.stringify({
+                      assessmentFit: 'grounded',
+                      difficulty: 'easy',
+                      modelCategory: 'fast',
+                      reasoningEffort: 'low',
+                      rationale: 'The repository is small and the requested change is focused.',
+                      uncertainty: 'low',
+                      missingContext: '',
+                      executionLimits: { wallClockMinutes: 20 }
+                    })
+                  : '{"summary":"A factual Ollama repository summary."}'
+              },
+              done: true
+            })
+          )
+          return
+        }
+        const model = body.model
         response.end(
           JSON.stringify({
-            capabilities: model === 'embedding-model' ? ['embedding'] : ['completion', 'thinking']
+            capabilities:
+              model === 'embedding-model'
+                ? ['embedding']
+                : ['completion', 'thinking', 'tools', 'vision'],
+            model_info: {
+              'dynamic.context_length': 8192,
+              'general.architecture': 'dynamic',
+              'general.tags': null,
+              'general.thinking': true
+            },
+            system: 'Use dynamic tools.'
           })
         )
       })
@@ -268,6 +337,12 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
   await store.configure('ollama', { ...defaultProviderConfig('ollama'), port: address.port })
   const manager = new ProviderManager(store)
   try {
+    await execFileAsync('git', ['init', directory])
+    await writeFile(
+      join(directory, 'README.md'),
+      '# Evidence project\nA repository used for tests.'
+    )
+    await execFileAsync('git', ['-C', directory, 'add', 'README.md'])
     await manager.check('ollama', false)
     let status = manager.statuses()[1]
     assert.equal(status.available, true)
@@ -279,6 +354,73 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
       defaultEffort: null,
       thinking: true
     })
+    const catalog = await (
+      manager as unknown as { ollamaCatalog: (model: string) => Promise<string> }
+    ).ollamaCatalog('dynamic-model')
+    assert.deepEqual(JSON.parse(await readFile(catalog, 'utf8')).models[0], {
+      base_instructions: 'Use dynamic tools.',
+      context_window: 8192,
+      default_verbosity: 'low',
+      display_name: 'dynamic-model',
+      experimental_supported_tools: ['shell'],
+      input_modalities: ['text', 'image'],
+      priority: 0,
+      shell_type: 'default',
+      slug: 'dynamic-model',
+      support_verbosity: true,
+      supported_in_api: true,
+      supported_reasoning_levels: [],
+      supports_parallel_tool_calls: false,
+      supports_reasoning_summaries: false,
+      truncation_policy: { limit: 10000, mode: 'bytes' },
+      visibility: 'list'
+    })
+    const runId = crypto.randomUUID()
+    const events: Array<{ type: string; output?: string }> = []
+    await manager.startRun(
+      {
+        action: 'start',
+        runId,
+        provider: 'ollama',
+        model: 'dynamic-model',
+        cwd: directory,
+        sandbox: 'read-only',
+        approvalPolicy: 'never',
+        prompt: 'Summarize this repository.',
+        outputFormat: 'repository-summary'
+      },
+      (event) => events.push(event)
+    )
+    for (let attempt = 0; attempt < 100 && events.at(-1)?.type !== 'completed'; attempt++)
+      await delay(10)
+    assert.equal(events.at(-1)?.output, 'A factual Ollama repository summary.')
+    assert.equal(summaryRequest?.model, 'dynamic-model')
+    assert.equal(summaryRequest?.stream, false)
+    assert.equal(JSON.stringify(summaryRequest).includes('Evidence project'), true)
+    assert.equal(JSON.stringify(summaryRequest).includes('providers.json'), false)
+    const proposalEvents: ExecutionProposalRunSnapshot[] = []
+    const unsubscribe = manager.onAgentRun((snapshot) => proposalEvents.push(snapshot))
+    await manager.startExecutionProposal({
+      action: 'startExecutionProposal',
+      runId: crypto.randomUUID(),
+      workItemId: crypto.randomUUID(),
+      workItemName: 'Add a focused feature',
+      workItemDescription: 'Estimate the implementation effort.',
+      provider: 'ollama',
+      model: 'dynamic-model',
+      cwd: directory
+    })
+    for (let attempt = 0; attempt < 100 && proposalEvents.at(-1)?.status !== 'completed'; attempt++)
+      await delay(10)
+    unsubscribe()
+    assert.equal(proposalEvents[0]?.status, 'running')
+    assert.equal(proposalEvents.at(-1)?.status, 'completed')
+    assert.equal(
+      proposalEvents.at(-1)?.status === 'completed' && proposalEvents.at(-1)?.result.difficulty,
+      'easy'
+    )
+    assert.equal(JSON.stringify(proposalRequest).includes('Add a focused feature'), true)
+    assert.equal(JSON.stringify(proposalRequest).includes('Evidence project'), true)
     providerReplySchema.parse({ statuses: manager.statuses(), error: null })
     await manager.stop('ollama')
     assert.equal((await fetch(`http://127.0.0.1:${address.port}/api/version`)).ok, true)
@@ -307,8 +449,20 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
 
 test('LM Studio loads dynamic models from localhost and leaves an external server running', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'ai-agile-lmstudio-'))
-  const server = createServer((_, response) => {
+  let summaryRequest: Record<string, unknown> | undefined
+  const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json')
+    if (request.url === '/v1/chat/completions') {
+      const chunks: Buffer[] = []
+      request.on('data', (chunk) => chunks.push(chunk))
+      request.on('end', () => {
+        summaryRequest = JSON.parse(Buffer.concat(chunks).toString())
+        response.end(
+          JSON.stringify({ choices: [{ message: { content: 'A factual LM Studio summary.' } }] })
+        )
+      })
+      return
+    }
     response.end(
       JSON.stringify({
         models: [
@@ -329,6 +483,9 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
   })
   const manager = new ProviderManager(store)
   try {
+    await execFileAsync('git', ['init', directory])
+    await writeFile(join(directory, 'README.md'), '# LM evidence project')
+    await execFileAsync('git', ['-C', directory, 'add', 'README.md'])
     await manager.check('lmstudio', false)
     const status = manager.statuses().find(({ id }) => id === 'lmstudio')
     assert.ok(status)
@@ -343,6 +500,26 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
         thinking: null
       }
     ])
+    const events: Array<{ type: string; output?: string }> = []
+    await manager.startRun(
+      {
+        action: 'start',
+        runId: crypto.randomUUID(),
+        provider: 'lmstudio',
+        model: 'local/future-model',
+        cwd: directory,
+        sandbox: 'read-only',
+        approvalPolicy: 'never',
+        prompt: 'Summarize this repository.',
+        outputFormat: 'repository-summary'
+      },
+      (event) => events.push(event)
+    )
+    for (let attempt = 0; attempt < 100 && events.at(-1)?.type !== 'completed'; attempt++)
+      await delay(10)
+    assert.equal(events.at(-1)?.output, 'A factual LM Studio summary.')
+    assert.equal(summaryRequest?.model, 'local/future-model')
+    assert.equal(JSON.stringify(summaryRequest).includes('LM evidence project'), true)
     providerReplySchema.parse({ statuses: manager.statuses(), error: null })
     await manager.stop('lmstudio')
     assert.equal((await fetch(`http://127.0.0.1:${address.port}/api/v1/models`)).ok, true)

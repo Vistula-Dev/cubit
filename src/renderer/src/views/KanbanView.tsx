@@ -4,14 +4,18 @@ import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { EditWorkItemModal } from '@renderer/components/EditWorkItemModal'
 import KanbanBoard from '@renderer/components/KanbanBoard'
+import { RunPanel } from '@renderer/components/RunPanel'
 import { type KanbanColumnId, type KanbanItemOrder } from '@renderer/models/kanban'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 import { useState, type SubmitEvent } from 'react'
+import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
 
 interface KanbanViewProps {
+  agentRuns: ExecutionProposalRunSnapshot[]
+  onCancelAgentRun: (runId: string) => void
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => void
   onDeleteProject: () => void
   onDeleteWorkItem: (workItem: WorkItem) => void
@@ -28,6 +32,13 @@ interface KanbanViewProps {
     assistanceMode: boolean
   ) => void
   onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
+  onGenerateExecutionProposal: (
+    workItem: WorkItem,
+    name: string,
+    description: string,
+    provider: 'ollama' | 'lmstudio',
+    model: string
+  ) => Promise<string | null>
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]
@@ -116,6 +127,16 @@ function EditProjectModal({
             repositoryLocation={repositoryLocation}
             repositoryLocationError={repositoryLocationError}
           />
+          {project.repositoryLocation && (
+            <RunPanel
+              cwd={project.repositoryLocation}
+              outputFormat="repository-summary"
+              prompt="Summarize this repository."
+              sandbox="read-only"
+              startLabel="Summarize repository"
+              title="Repository summary"
+            />
+          )}
           <Button type="submit">Update Project</Button>
           <DeleteConfirmationControl
             confirmationText="Delete this project permanently? This will also discard all associated work items and runs."
@@ -184,12 +205,15 @@ function ProjectHeader({ onEdit, onReturn, project }: ProjectHeaderProps): React
 }
 
 function KanbanView({
+  agentRuns,
+  onCancelAgentRun,
   onCreateWorkItem,
   onDeleteProject,
   onDeleteWorkItem,
   onEditProject,
   onEditWorkItem,
   onMoveWorkItem,
+  onGenerateExecutionProposal,
   onReturnToProjects,
   project,
   workItems
@@ -227,7 +251,13 @@ function KanbanView({
       />
       {editingWorkItem && (
         <EditWorkItemModal
+          activeRun={agentRuns.find(({ workItemId }) => workItemId === editingWorkItem.id) ?? null}
+          anotherRunActive={agentRuns.some(
+            ({ status, workItemId }) => status === 'running' && workItemId !== editingWorkItem.id
+          )}
+          hasRepository={Boolean(project.repositoryLocation)}
           key={editingWorkItem.id}
+          onCancelAgentRun={onCancelAgentRun}
           onClose={() => setEditingWorkItem(null)}
           onDelete={() => {
             onDeleteWorkItem(editingWorkItem)
@@ -235,6 +265,9 @@ function KanbanView({
           }}
           onEdit={(name, description, assistanceMode) =>
             onEditWorkItem(editingWorkItem, name, description, assistanceMode)
+          }
+          onGenerateExecutionProposal={(name, description, provider, model) =>
+            onGenerateExecutionProposal(editingWorkItem, name, description, provider, model)
           }
           opened
           workItem={editingWorkItem}

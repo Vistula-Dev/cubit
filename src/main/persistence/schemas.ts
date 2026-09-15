@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { workItemLifecycleStates } from '../../shared/workItemLifecycle'
+import { workItemTimelineEntrySchema } from '../../shared/workItemTimeline.ts'
 
-export const PERSISTENCE_SCHEMA_VERSION = { major: 1, minor: 0 } as const
+export const PERSISTENCE_SCHEMA_VERSION = { major: 1, minor: 2 } as const
 
 export const persistenceSchemaVersionSchema = z.object({
   major: z.number().int().positive(),
@@ -18,28 +18,42 @@ const projectSchema = z.object({
   repositoryLocation: z.string().min(1).nullable()
 })
 
-const workItemLifecycleSchema = z.enum(workItemLifecycleStates)
-
-const workItemSchema = z.object({
+const workItemFields = {
   id: z.uuid(),
   projectId: z.uuid(),
   name: z.string(),
   description: z.string(),
   assistanceMode: z.boolean(),
-  lifecycleState: workItemLifecycleSchema,
   ordering: z.number().int().nonnegative()
+}
+
+const timelineSchema = z.array(workItemTimelineEntrySchema).min(1)
+const workItemSchema = z.object({ ...workItemFields, timeline: timelineSchema })
+const storedWorkItemSchema = z.object({
+  ...workItemFields,
+  lifecycleState: z
+    .enum([
+      'draft',
+      'planning',
+      'implementing',
+      'awaiting_publication_approval',
+      'completed',
+      'failed'
+    ])
+    .optional(),
+  timeline: timelineSchema.optional()
 })
 
 export const appStateDocumentSchema = z.object({
   schemaVersion: persistenceSchemaVersionSchema,
   savedAt: z.iso.datetime().optional(),
   projects: z.array(projectSchema),
-  workItems: z.array(workItemSchema)
+  workItems: z.array(storedWorkItemSchema)
 })
 
-export const persistedAppStateSchema = appStateDocumentSchema.pick({
-  projects: true,
-  workItems: true
+export const persistedAppStateSchema = z.object({
+  projects: z.array(projectSchema),
+  workItems: z.array(workItemSchema)
 })
 
 export type AppStateDocument = z.infer<typeof appStateDocumentSchema>

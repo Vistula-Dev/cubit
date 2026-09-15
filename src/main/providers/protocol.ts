@@ -37,6 +37,17 @@ export const codexRunMessageSchema = z.discriminatedUnion('method', [
     })
   }),
   z.object({
+    method: z.literal('item/completed'),
+    params: runIdsSchema.extend({
+      item: z.object({
+        type: z.string().min(1).max(100),
+        id: z.string().min(1).max(200),
+        text: z.string().max(100_000).optional(),
+        phase: z.string().max(100).nullable().optional()
+      })
+    })
+  }),
+  z.object({
     method: z.literal('turn/completed'),
     params: z.object({
       threadId: z.string().min(1).max(200),
@@ -80,7 +91,15 @@ export const ollamaVersionSchema = z.object({ version: z.string().max(200) })
 export const ollamaModelsSchema = z.object({
   models: z.array(z.object({ name: z.string().min(1).max(200) })).max(1000)
 })
-export const ollamaShowSchema = z.object({ capabilities: z.array(z.string()).optional() })
+export const ollamaShowSchema = z.object({
+  capabilities: z.array(z.string()).optional(),
+  model_info: z.record(z.string(), z.unknown()).optional(),
+  system: z.string().max(100_000).optional()
+})
+export const ollamaChatSchema = z.object({
+  message: z.object({ content: z.string().max(100_000) }),
+  done: z.literal(true)
+})
 export const lmStudioModelsSchema = z.object({
   models: z
     .array(
@@ -91,5 +110,11 @@ export const lmStudioModelsSchema = z.object({
       })
     )
     .max(10000)
+})
+export const lmStudioChatSchema = z.object({
+  choices: z
+    .array(z.object({ message: z.object({ content: z.string().max(100_000) }) }))
+    .min(1)
+    .max(100)
 })
 export { allowanceSchema }

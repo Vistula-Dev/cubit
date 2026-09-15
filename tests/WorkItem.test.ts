@@ -3,11 +3,14 @@ import test from 'node:test'
 import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 
 test('edits content and changes lifecycle and ordering independently', () => {
-  const item = WorkItem.create('project', 'Draft', 'Initial description', false, 'draft', 0)
+  const item = WorkItem.create('project', 'Draft', 'Initial description', false, 0)
   const { id, projectId } = item
 
   item.edit('Ready', 'Updated description', true)
-  item.setLifecycleState('implementing')
+  item.recordTimelineEntry({
+    type: 'execution_proposal_requested',
+    description: 'Execution proposal requested.'
+  })
   item.setOrdering(2)
 
   assert.equal(item.id, id)
@@ -15,16 +18,88 @@ test('edits content and changes lifecycle and ordering independently', () => {
   assert.equal(item.name, 'Ready')
   assert.equal(item.description, 'Updated description')
   assert.equal(item.assistanceMode, true)
-  assert.equal(item.lifecycleState, 'implementing')
+  assert.equal(item.lifecycleState, 'execution_proposal')
   assert.equal(item.ordering, 2)
 })
 
 test('only changes assistance mode while in draft', () => {
-  const item = WorkItem.create('project', 'Draft', '', true, 'planning', 0)
+  const item = WorkItem.create('project', 'Draft', '', true, 0)
+  item.recordTimelineEntry({
+    type: 'execution_proposal_requested',
+    description: 'Execution proposal requested.'
+  })
 
   item.edit('Planned', 'Updated description', false)
 
   assert.equal(item.name, 'Planned')
   assert.equal(item.description, 'Updated description')
   assert.equal(item.assistanceMode, true)
+})
+
+test('records an append-only timeline beginning with creation', () => {
+  const item = WorkItem.create('project', 'Draft', '', true, 0)
+  const created = item.timeline[0]
+
+  assert.equal(created.type, 'work_item_created')
+  assert.match(created.timestamp, /^\d{4}-\d{2}-\d{2}T/)
+
+  const requested = item.recordTimelineEntry({
+    type: 'execution_proposal_requested',
+    description: 'Execution proposal requested.'
+  })
+
+  assert.deepEqual(item.timeline, [created, requested])
+})
+
+test('derives lifecycle from retained timeline history', () => {
+  const item = WorkItem.create('project', 'Manual', '', false, 0)
+
+  item.recordTimelineEntry({ type: 'moved_to_planning', description: 'Moved to Planning.' })
+  assert.equal(item.lifecycleState, 'planning')
+  item.recordTimelineEntry({
+    type: 'moved_to_implementing',
+    description: 'Moved to Implementing.'
+  })
+  assert.equal(item.lifecycleState, 'implementing')
+  item.recordTimelineEntry({ type: 'moved_to_review', description: 'Moved to Review.' })
+  assert.equal(item.lifecycleState, 'review')
+  item.recordTimelineEntry({ type: 'moved_to_complete', description: 'Moved to Complete.' })
+  assert.equal(item.lifecycleState, 'completed')
+  item.recordTimelineEntry({ type: 'moved_to_draft', description: 'Moved to Draft.' })
+
+  assert.equal(item.lifecycleState, 'draft')
+  assert.deepEqual(
+    item.timeline.map(({ type }) => type),
+    [
+      'work_item_created',
+      'moved_to_planning',
+      'moved_to_implementing',
+      'moved_to_review',
+      'moved_to_complete',
+      'moved_to_draft'
+    ]
+  )
+})
+
+test('derives assisted failure and retry states from timeline history', () => {
+  const item = WorkItem.create('project', 'Assisted', '', true, 0)
+
+  item.recordTimelineEntry({
+    type: 'execution_proposal_requested',
+    description: 'Execution proposal requested.'
+  })
+  assert.equal(item.lifecycleState, 'execution_proposal')
+
+  item.recordTimelineEntry({
+    type: 'execution_proposal_failed',
+    description: 'Execution proposal failed.',
+    payload: { message: 'Provider unavailable.' }
+  })
+  assert.equal(item.lifecycleState, 'execution_proposal_failed')
+
+  item.recordTimelineEntry({
+    type: 'execution_proposal_requested',
+    description: 'Execution proposal requested again.'
+  })
+  assert.equal(item.lifecycleState, 'execution_proposal')
 })

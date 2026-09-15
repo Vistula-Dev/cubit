@@ -1,18 +1,22 @@
 import { Project } from './models/Project'
 import {
-  canTransitionWorkItem,
   kanbanColumns,
+  recordKanbanMove,
   type KanbanColumnId,
   type KanbanItemOrder
 } from './models/kanban'
 import { WorkItem } from './models/WorkItem'
+import { recordExecutionProposalRun } from './models/agentRuns'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
 import ProviderSettings from './components/ProviderSettings'
 import type { PersistedAppState } from '../../main/persistence/PersistenceService'
-import { useEffect, useState } from 'react'
+import type { ExecutionProposalRunSnapshot } from '../../shared/agentRuns'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 interface AppState {
+  agentRuns: ExecutionProposalRunSnapshot[]
+  cancelAgentRun: (runId: string) => void
   createProject: (
     name: string,
     description: string,
@@ -41,6 +45,13 @@ interface AppState {
     assistanceMode: boolean
   ) => void
   moveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
+  generateExecutionProposal: (
+    workItem: WorkItem,
+    name: string,
+    description: string,
+    provider: 'ollama' | 'lmstudio',
+    model: string
+  ) => Promise<string | null>
   projects: Project[]
   persistenceError: string | null
   selectedProject: Project | null
@@ -55,6 +66,55 @@ function useAppState(): AppState {
   const [workItems, setWorkItems] = useState<WorkItem[]>([])
   const [isLoaded, setIsLoaded] = useState(false)
   const [persistenceError, setPersistenceError] = useState<string | null>(null)
+  const [agentRuns, setAgentRuns] = useState<ExecutionProposalRunSnapshot[]>([])
+  const projectsRef = useRef(projects)
+  const workItemsRef = useRef(workItems)
+
+  const persist = useCallback((nextProjects: Project[], nextWorkItems: WorkItem[]): void => {
+    const state: PersistedAppState = {
+      projects: nextProjects.map(({ id, name, description, color, repositoryLocation }) => ({
+        id,
+        name,
+        description,
+        color,
+        repositoryLocation
+      })),
+      workItems: nextWorkItems.map(
+        ({ id, projectId, name, description, assistanceMode, ordering, timeline }) => ({
+          id,
+          projectId,
+          name,
+          description,
+          assistanceMode,
+          ordering,
+          timeline: [...timeline]
+        })
+      )
+    }
+    void window.api.persistence
+      .save(state)
+      .then((result) => {
+        if (!result.ok) setPersistenceError(result.error.message)
+      })
+      .catch(() => setPersistenceError('Could not save application state.'))
+  }, [])
+
+  const receiveAgentRun = useCallback(
+    (snapshot: ExecutionProposalRunSnapshot): void => {
+      const workItem = workItemsRef.current.find(({ id }) => id === snapshot.workItemId)
+      if (!workItem) return
+      setAgentRuns((current) => [
+        ...current.filter(({ workItemId }) => workItemId !== snapshot.workItemId),
+        snapshot
+      ])
+      if (!recordExecutionProposalRun(workItem, snapshot)) return
+      const nextWorkItems = [...workItemsRef.current]
+      workItemsRef.current = nextWorkItems
+      setWorkItems(nextWorkItems)
+      persist(projectsRef.current, nextWorkItems)
+    },
+    [persist]
+  )
 
   useEffect(() => {
     let isCurrent = true
@@ -67,24 +127,16 @@ function useAppState(): AppState {
           return
         }
         setProjects(
-          result.value.projects.map(
+          (projectsRef.current = result.value.projects.map(
             ({ id, name, description, color, repositoryLocation }) =>
               new Project(name, description, color, repositoryLocation, id)
-          )
+          ))
         )
         setWorkItems(
-          result.value.workItems.map(
-            ({ id, projectId, name, description, assistanceMode, lifecycleState, ordering }) =>
-              new WorkItem(
-                projectId,
-                name,
-                description,
-                assistanceMode,
-                lifecycleState,
-                ordering,
-                id
-              )
-          )
+          (workItemsRef.current = result.value.workItems.map(
+            ({ id, projectId, name, description, assistanceMode, ordering, timeline }) =>
+              new WorkItem(projectId, name, description, assistanceMode, ordering, id, timeline)
+          ))
         )
         setIsLoaded(true)
       })
@@ -96,34 +148,14 @@ function useAppState(): AppState {
     }
   }, [])
 
-  const persist = (nextProjects: Project[], nextWorkItems: WorkItem[]): void => {
-    const state: PersistedAppState = {
-      projects: nextProjects.map(({ id, name, description, color, repositoryLocation }) => ({
-        id,
-        name,
-        description,
-        color,
-        repositoryLocation
-      })),
-      workItems: nextWorkItems.map(
-        ({ id, projectId, name, description, assistanceMode, lifecycleState, ordering }) => ({
-          id,
-          projectId,
-          name,
-          description,
-          assistanceMode,
-          lifecycleState,
-          ordering
-        })
-      )
-    }
-    void window.api.persistence
-      .save(state)
-      .then((result) => {
-        if (!result.ok) setPersistenceError(result.error.message)
-      })
-      .catch(() => setPersistenceError('Could not save application state.'))
-  }
+  useEffect(() => {
+    const unsubscribe = window.api.agentRuns.onEvent(receiveAgentRun)
+    if (isLoaded)
+      void window.api.agentRuns
+        .request({ action: 'status' })
+        .then(({ runs }) => runs.forEach(receiveAgentRun))
+    return unsubscribe
+  }, [isLoaded, receiveAgentRun])
 
   const createProject = (
     name: string,
@@ -133,6 +165,7 @@ function useAppState(): AppState {
   ): void => {
     const project = new Project(name, description, color, repositoryLocation)
     const nextProjects = [...projects, project]
+    projectsRef.current = nextProjects
     setProjects(nextProjects)
     persist(nextProjects, workItems)
   }
@@ -146,13 +179,25 @@ function useAppState(): AppState {
   ): void => {
     project.edit(name, description, color, repositoryLocation)
     const nextProjects = [...projects]
+    projectsRef.current = nextProjects
     setProjects(nextProjects)
     persist(nextProjects, workItems)
   }
 
   const deleteProject = (project: Project): void => {
+    const deletedWorkItemIds = new Set(
+      workItems.filter(({ projectId }) => projectId === project.id).map(({ id }) => id)
+    )
+    deletedWorkItemIds.forEach(
+      (workItemId) => void window.api.agentRuns.request({ action: 'discard', workItemId })
+    )
+    setAgentRuns((current) =>
+      current.filter(({ workItemId }) => !deletedWorkItemIds.has(workItemId))
+    )
     const nextProjects = projects.filter(({ id }) => id !== project.id)
     const nextWorkItems = workItems.filter((workItem) => workItem.projectId !== project.id)
+    projectsRef.current = nextProjects
+    workItemsRef.current = nextWorkItems
     setProjects(nextProjects)
     setWorkItems(nextWorkItems)
     setSelectedProject(null)
@@ -160,7 +205,10 @@ function useAppState(): AppState {
   }
 
   const deleteWorkItem = (workItem: WorkItem): void => {
+    void window.api.agentRuns.request({ action: 'discard', workItemId: workItem.id })
+    setAgentRuns((current) => current.filter(({ workItemId }) => workItemId !== workItem.id))
     const nextWorkItems = workItems.filter(({ id }) => id !== workItem.id)
+    workItemsRef.current = nextWorkItems
     setWorkItems(nextWorkItems)
     persist(projects, nextWorkItems)
   }
@@ -183,8 +231,9 @@ function useAppState(): AppState {
       ) + 1
     const nextWorkItems = [
       ...workItems,
-      WorkItem.create(project.id, name, description, assistanceMode, 'draft', ordering)
+      WorkItem.create(project.id, name, description, assistanceMode, ordering)
     ]
+    workItemsRef.current = nextWorkItems
     setWorkItems(nextWorkItems)
     persist(projects, nextWorkItems)
   }
@@ -197,6 +246,7 @@ function useAppState(): AppState {
   ): void => {
     workItem.edit(name, description, assistanceMode)
     const nextWorkItems = [...workItems]
+    workItemsRef.current = nextWorkItems
     setWorkItems(nextWorkItems)
     persist(projects, nextWorkItems)
   }
@@ -206,17 +256,8 @@ function useAppState(): AppState {
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
   ): void => {
-    const lifecycleState = kanbanColumns.find((column) => column.id === columnId)
-      ?.lifecycleStates[0]
     const workItem = workItems.find(({ id }) => id === workItemId)
-    if (
-      !workItem ||
-      !lifecycleState ||
-      !canTransitionWorkItem(workItem.lifecycleState, lifecycleState)
-    )
-      return
-
-    workItem.setLifecycleState(lifecycleState)
+    if (!workItem || !recordKanbanMove(workItem, columnId)) return
     kanbanColumns.forEach(({ id: columnId }) => {
       itemOrder[columnId].forEach((id, ordering) => {
         const item = workItems.find(
@@ -226,17 +267,62 @@ function useAppState(): AppState {
       })
     })
     const nextWorkItems = [...workItems]
+    workItemsRef.current = nextWorkItems
     setWorkItems(nextWorkItems)
     persist(projects, nextWorkItems)
   }
 
+  const generateExecutionProposal = async (
+    workItem: WorkItem,
+    name: string,
+    description: string,
+    provider: 'ollama' | 'lmstudio',
+    model: string
+  ): Promise<string | null> => {
+    const project = projectsRef.current.find(({ id }) => id === workItem.projectId)
+    if (!workItem.assistanceMode || !project?.repositoryLocation)
+      return 'This assisted Work Item needs a project repository.'
+    const runId = crypto.randomUUID()
+    receiveAgentRun({ runId, workItemId: workItem.id, status: 'running' })
+    try {
+      const reply = await window.api.agentRuns.request({
+        action: 'startExecutionProposal',
+        runId,
+        workItemId: workItem.id,
+        workItemName: name,
+        workItemDescription: description,
+        provider,
+        model,
+        cwd: project.repositoryLocation
+      })
+      reply.runs.forEach(receiveAgentRun)
+      if (reply.accepted) return null
+      const message = reply.error ?? 'Execution proposal generation could not start.'
+      receiveAgentRun({ runId, workItemId: workItem.id, status: 'failed', message })
+      return message
+    } catch {
+      const message = 'Agent Run controls are unavailable. Open this application in Electron.'
+      receiveAgentRun({ runId, workItemId: workItem.id, status: 'failed', message })
+      return message
+    }
+  }
+
+  const cancelAgentRun = (runId: string): void => {
+    void window.api.agentRuns
+      .request({ action: 'cancel', runId })
+      .then(({ runs }) => runs.forEach(receiveAgentRun))
+  }
+
   return {
+    agentRuns,
+    cancelAgentRun,
     createProject,
     createWorkItem,
     deleteProject,
     deleteWorkItem,
     editProject,
     editWorkItem,
+    generateExecutionProposal,
     moveWorkItem,
     projects,
     persistenceError,
@@ -257,16 +343,19 @@ function Workspace(): React.JSX.Element {
   if (project) {
     return (
       <KanbanView
+        agentRuns={state.agentRuns}
         onCreateWorkItem={(name, description, assistanceMode) =>
           state.createWorkItem(project, name, description, assistanceMode)
         }
         onDeleteProject={() => state.deleteProject(project)}
         onDeleteWorkItem={state.deleteWorkItem}
+        onCancelAgentRun={state.cancelAgentRun}
         onEditProject={(name, description, color, repositoryLocation) =>
           state.editProject(project, name, description, color, repositoryLocation)
         }
         onEditWorkItem={state.editWorkItem}
         onMoveWorkItem={state.moveWorkItem}
+        onGenerateExecutionProposal={state.generateExecutionProposal}
         onReturnToProjects={() => state.setSelectedProject(null)}
         project={project}
         workItems={state.workItems.filter((workItem) => workItem.projectId === project.id)}

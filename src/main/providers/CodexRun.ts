@@ -21,17 +21,22 @@ export class CodexRun {
     this.resolveTerminal = resolve
   })
   private unsubscribe: () => void
+  private thinking: boolean | null
+  private finalOutput = ''
+  private agentMessageDeltas = new Map<string, string>()
 
   constructor(
     process: OwnedProcess,
     selection: RunStartRequest,
     emit: (event: RunEvent) => void,
-    onTerminal: () => void = () => {}
+    onTerminal: () => void = () => {},
+    thinking: boolean | null = null
   ) {
     this.process = process
     this.selection = selection
     this.emit = emit
     this.onTerminal = onTerminal
+    this.thinking = thinking
     this.unsubscribe = process.onMessage((message) => this.receive(message))
   }
 
@@ -39,19 +44,29 @@ export class CodexRun {
     const { thread } = await this.process.request(
       'thread/start',
       {
-        modelProvider: this.selection.provider,
+        modelProvider:
+          this.selection.provider === 'ollama' ? 'ollama-launch' : this.selection.provider,
         model: this.selection.model,
         cwd: this.selection.cwd,
         sandbox: this.selection.sandbox,
         approvalPolicy: this.selection.approvalPolicy,
-        serviceName: 'ai_agile'
+        serviceName: 'ai_agile',
+        ...(this.thinking === false ? { config: { model_reasoning_effort: 'none' } } : {})
       },
       threadStartSchema
     )
     this.threadId = thread.id
     const { turn } = await this.process.request(
       'turn/start',
-      { threadId: thread.id, input: [{ type: 'text', text: this.selection.prompt }] },
+      {
+        threadId: thread.id,
+        input: [
+          {
+            type: 'text',
+            text: `The current working directory is the project repository. Inspect relevant files there before responding.\n\nTask:\n${this.selection.prompt}`
+          }
+        ]
+      },
       turnStartSchema
     )
     this.turnId = turn.id
@@ -108,6 +123,7 @@ export class CodexRun {
       !('method' in value) ||
       ![
         'item/agentMessage/delta',
+        'item/completed',
         'turn/completed',
         'item/commandExecution/requestApproval',
         'item/fileChange/requestApproval',
@@ -119,15 +135,37 @@ export class CodexRun {
     if (message.params.threadId !== this.threadId) return false
     if (message.method === 'item/agentMessage/delta') {
       if (!this.turnId || message.params.turnId === this.turnId)
-        this.emitEvent('delta', message.params.delta)
+        this.agentMessageDeltas.set(
+          message.params.itemId,
+          `${this.agentMessageDeltas.get(message.params.itemId) ?? ''}${message.params.delta}`
+        )
+      return true
+    }
+    if (message.method === 'item/completed') {
+      if (!this.turnId || message.params.turnId === this.turnId) {
+        const { item } = message.params
+        if (item.type === 'agentMessage') {
+          if (item.phase === 'commentary') this.agentMessageDeltas.delete(item.id)
+          else if (item.phase === undefined || item.phase === null || item.phase === 'final_answer')
+            this.finalOutput = item.text || this.agentMessageDeltas.get(item.id) || this.finalOutput
+        }
+      }
       return true
     }
     if (message.method === 'turn/completed') {
       if (this.turnId && message.params.turn.id !== this.turnId) return false
       const status = message.params.turn.status
-      if (status === 'completed') this.finish('completed', 'Run completed.')
-      else if (status === 'interrupted') this.finish('interrupted', 'Run cancelled.')
-      else if (status === 'failed') this.finish('failed', 'Run failed.')
+      if (status === 'completed') {
+        this.finalOutput ||= Array.from(this.agentMessageDeltas.values()).at(-1) ?? ''
+        this.finish(
+          this.finalOutput ? 'completed' : 'failed',
+          this.finalOutput ? 'Run completed.' : 'The model did not produce a final response.'
+        )
+      } else if (status === 'interrupted') this.finish('interrupted', 'Run cancelled.')
+      else if (status === 'failed') {
+        const error = message.params.turn.error
+        this.finish('failed', this.failureMessage(error))
+      }
       return true
     }
     if (this.turnId && message.params.turnId !== this.turnId) return false
@@ -139,11 +177,30 @@ export class CodexRun {
     this.emit({ runId: this.selection.runId, type, message } as RunEvent)
   }
 
+  private failureMessage(error: unknown): string {
+    const message =
+      typeof error === 'string'
+        ? error
+        : typeof error === 'object' && error !== null && 'message' in error
+          ? error.message
+          : undefined
+    return typeof message === 'string' && message.trim()
+      ? message.trim().slice(0, 300)
+      : 'Run failed.'
+  }
+
   private finish(type: 'completed' | 'interrupted' | 'failed', message: string): void {
     if (this.terminal) return
     this.terminal = true
     this.resolveTerminal()
-    this.emitEvent(type, message)
+    if (type === 'completed')
+      this.emit({
+        runId: this.selection.runId,
+        type,
+        message: 'Run completed.',
+        output: this.finalOutput
+      })
+    else this.emitEvent(type, message)
     this.dispose()
     this.onTerminal()
   }
