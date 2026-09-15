@@ -163,7 +163,7 @@ test('top-level Chat locks its Project and reopens the same Conversation from th
   await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
   await expect(page.getByText('Retained response')).toBeVisible()
   await expect(page.getByText('completed', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Retained route history/ })).toHaveCSS(
+  await expect(page.getByRole('button', { name: 'Retained route history', exact: true })).toHaveCSS(
     'background-color',
     'rgb(44, 44, 51)'
   )
