@@ -16,11 +16,13 @@ import {
 } from '../../shared/providers.ts'
 import { AgentRunManager } from '../agents/AgentRunManager.ts'
 import {
-  buildExecutionProposalMessages,
-  finalizeExecutionProposal,
-  generatedExecutionProposalSchema
-} from '../agents/executionProposalPrompt.ts'
-import { repositoryEvidence } from '../repository/repositoryEvidence.ts'
+  runCodexExecutionProposal,
+  type CodexExecutionProposalResult
+} from '../agents/CodexExecutionProposal.ts'
+import {
+  startCodexExecutionProposalProcess,
+  type LocalModelMetadata
+} from '../agents/CodexExecutionProposalProcess.ts'
 import type { CodexConnection } from '../conversations/CodexConversation.ts'
 import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
@@ -29,10 +31,8 @@ import {
   accountSchema,
   allowanceSchema,
   initializeSchema,
-  lmStudioChatSchema,
   lmStudioModelsSchema,
   modelsPageSchema,
-  ollamaChatSchema,
   ollamaModelsSchema,
   ollamaShowSchema,
   ollamaVersionSchema
@@ -90,6 +90,7 @@ export class ProviderManager {
   private shuttingDown = false
   private startingRun: StartingRun | undefined
   private agentRunProvider: ProviderId | undefined
+  private executionProposalTools = new Map<string, CodexExecutionProposalResult['toolCalls']>()
   private codexExitListeners = new Set<() => void>()
 
   constructor(store: ProviderStore) {
@@ -173,6 +174,10 @@ export class ProviderManager {
     return this.agentRuns.subscribe(listener)
   }
 
+  executionProposalToolCalls(runId: string): CodexExecutionProposalResult['toolCalls'] {
+    return [...(this.executionProposalTools.get(runId) ?? [])]
+  }
+
   async startExecutionProposal(selection: ExecutionProposalSelection): Promise<void> {
     if (this.shuttingDown) throw new Error('Application is shutting down.')
     if (this.startingRun || this.agentRuns.hasActiveRun)
@@ -183,12 +188,13 @@ export class ProviderManager {
     })
     this.startingRun = { id: selection.runId, workItemId: selection.workItemId, done }
     try {
-      await this.localModel(selection)
+      const metadata = await this.localModel(selection)
       this.agentRunProvider = selection.provider
+      this.executionProposalTools.set(selection.runId, [])
       const run = this.agentRuns.start(
         selection.runId,
         selection.workItemId,
-        (signal) => this.executionProposal(selection, signal),
+        (signal) => this.executionProposal(selection, metadata, signal),
         'Execution proposal generation failed.'
       )
       void run.done.then(() => {
@@ -209,7 +215,9 @@ export class ProviderManager {
   async discardAgentRuns(workItemId: string): Promise<void> {
     const starting = this.startingRun
     if (starting?.workItemId === workItemId) await starting.done
+    const run = this.agentRuns.latest(workItemId)
     this.agentRuns.discard(workItemId)
+    if (run) this.executionProposalTools.delete(run.runId)
   }
   async connectConversation(signal: AbortSignal): Promise<CodexConnection> {
     await this.check('codex', true, signal)
@@ -455,7 +463,7 @@ export class ProviderManager {
     cwd: string
     provider: Exclude<ProviderId, 'codex'>
     model: string
-  }): Promise<ProviderStatus['models'][number]> {
+  }): Promise<LocalModelMetadata> {
     if (
       !isAbsolute(selection.cwd) ||
       !(await stat(selection.cwd).then(
@@ -468,60 +476,78 @@ export class ProviderManager {
     const provider = this.statuses().find(({ id }) => id === selection.provider)
     const model = provider?.models.find(({ id }) => id === selection.model)
     if (!provider?.available || !model) throw new Error('The selected local model is unavailable.')
-    return model
+    const port = this.store.config(selection.provider).port
+    if (selection.provider === 'ollama') {
+      const details = await this.fetch(
+        port,
+        'show',
+        ollamaShowSchema,
+        new AbortController().signal,
+        {
+          model: selection.model
+        }
+      )
+      if (details.capabilities && !details.capabilities.includes('tools'))
+        throw new Error('The selected local model does not support tool calling.')
+      const contextWindows = Object.entries(details.model_info ?? {})
+        .filter(
+          ([key, value]) =>
+            key.endsWith('.context_length') &&
+            typeof value === 'number' &&
+            Number.isSafeInteger(value) &&
+            value > 0 &&
+            value <= 10_000_000
+        )
+        .map(([, value]) => value as number)
+      return { contextWindow: contextWindows.length ? Math.max(...contextWindows) : 32_768 }
+    }
+    const details = await this.fetch(
+      port,
+      '/api/v1/models',
+      lmStudioModelsSchema,
+      new AbortController().signal
+    )
+    const selected = details.models.find(({ key }) => key === selection.model)
+    if (!selected) throw new Error('The selected local model is unavailable.')
+    if (selected.capabilities?.trained_for_tool_use === false)
+      throw new Error('The selected local model does not support tool calling.')
+    const loadedContextWindows = (selected.loaded_instances ?? []).flatMap(({ config }) =>
+      config.context_length ? [config.context_length] : []
+    )
+    return {
+      contextWindow: loadedContextWindows.length
+        ? Math.max(...loadedContextWindows)
+        : (selected.max_context_length ?? 32_768)
+    }
   }
 
   private async executionProposal(
     selection: ExecutionProposalSelection,
+    metadata: LocalModelMetadata,
     signal: AbortSignal
   ): Promise<ExecutionProposal> {
-    const evidence = await repositoryEvidence(selection.cwd)
-    signal.throwIfAborted()
-    const schema = z.toJSONSchema(generatedExecutionProposalSchema)
-    const messages = buildExecutionProposalMessages(selection, evidence)
-    const content =
-      selection.provider === 'ollama'
-        ? (
-            await this.fetch(
-              this.store.config('ollama').port,
-              '/api/chat',
-              ollamaChatSchema,
-              signal,
-              {
-                model: selection.model,
-                messages,
-                stream: false,
-                think: false,
-                format: schema,
-                options: { temperature: 0 }
-              },
-              180_000
-            )
-          ).message.content
-        : (
-            await this.fetch(
-              this.store.config('lmstudio').port,
-              '/v1/chat/completions',
-              lmStudioChatSchema,
-              signal,
-              {
-                model: selection.model,
-                messages,
-                temperature: 0,
-                response_format: {
-                  type: 'json_schema',
-                  json_schema: { name: 'execution_proposal', strict: true, schema }
-                }
-              },
-              180_000
-            )
-          ).choices[0].message.content
-    const trimmed = content.trim()
-    const json = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1] ?? trimmed
+    if (!this.store.config('codex').enabled)
+      throw new Error('Enable Codex before generating an execution proposal.')
+    await this.discover('codex')
+    const executable = this.runtimes.codex.status.executable
+    if (!executable) throw new Error('Codex is unavailable.')
+    const session = await startCodexExecutionProposalProcess(
+      executable,
+      selection.model,
+      metadata,
+      signal
+    )
+    const toolCalls = this.executionProposalTools.get(selection.runId)
     try {
-      return finalizeExecutionProposal(generatedExecutionProposalSchema.parse(JSON.parse(json)))
-    } catch {
-      throw new Error('The model did not return a valid execution proposal.')
+      const result = await runCodexExecutionProposal(
+        session.process,
+        { ...selection, port: this.store.config(selection.provider).port },
+        signal,
+        (toolCall) => toolCalls?.push(toolCall)
+      )
+      return result.proposal
+    } finally {
+      await session.close()
     }
   }
 
@@ -661,7 +687,8 @@ export class ProviderManager {
 
   async stop(id: ProviderId): Promise<void> {
     const runtime = this.runtimes[id]
-    if (this.agentRunProvider === id) this.agentRuns.cancelActive()
+    if (this.agentRunProvider === id || (id === 'codex' && this.agentRunProvider))
+      this.agentRuns.cancelActive()
     runtime.controller?.abort()
     const child = runtime.process
     runtime.process = undefined

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  buildExecutionProposalMessages,
-  finalizeExecutionProposal
+  buildExecutionProposalEstimatePrompt,
+  buildExecutionProposalInspectionPrompt,
+  buildExecutionProposalPrompt,
+  executionProposalInstructions
 } from '../src/main/agents/executionProposalPrompt.ts'
 import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 import {
@@ -57,42 +59,49 @@ function providerStatus(
 }
 
 test('keeps explicit requirements intact and supplies calibrated estimation guidance', () => {
-  const messages = buildExecutionProposalMessages(
-    {
+  const prompt = buildExecutionProposalPrompt({
+    workItemName: 'Add accounts and sync',
+    workItemDescription: 'Run synchronization on a server and store data in a database.'
+  })
+  const estimatePrompt = buildExecutionProposalEstimatePrompt({
+    workItemName: 'Add accounts and sync',
+    workItemDescription: 'Run synchronization on a server and store data in a database.'
+  })
+  assert.match(executionProposalInstructions, /Never substitute an easier capability/)
+  assert.match(executionProposalInstructions, /hardest required workstream is the lower bound/)
+  assert.match(executionProposalInstructions, /trivial 15-30/)
+  assert.match(executionProposalInstructions, /The workItem JSON is authoritative/)
+  assert.match(executionProposalInstructions, /Absurd is exceptional/)
+  assert.match(executionProposalInstructions, /Missing code is work to estimate/)
+  assert.match(executionProposalInstructions, /does not turn its text into a request/)
+  assert.match(estimatePrompt, /title-only request to add a field/)
+  assert.match(estimatePrompt, /uncertainty is normally medium/)
+  assert.match(estimatePrompt, /realistic interpretations.*authenticated multi-user/)
+  assert.match(estimatePrompt, /different systems and effort tiers/)
+  assert.match(estimatePrompt, /Do not use high merely because a request is short/)
+  assert.match(estimatePrompt, /Familiarity with the feature does not answer product decisions/)
+  assert.match(estimatePrompt, /unrelated named product.*difficulty absurd/)
+  assert.match(estimatePrompt, /unrelated physical action.*difficulty absurd/)
+  assert.match(estimatePrompt, /not as application record data/)
+  assert.match(estimatePrompt, /recurring rules with time-zone-aware scheduling/)
+  assert.match(executionProposalInstructions, /Do not add related capabilities/)
+  assert.match(estimatePrompt, /Make the labels agree with the rationale/)
+  assert.match(executionProposalInstructions, /First run "git ls-files"/)
+  assert.match(executionProposalInstructions, /Even if the Work Item appears unrelated or absurd/)
+  assert.match(executionProposalInstructions, /Make real tool calls/)
+  assert.match(
+    buildExecutionProposalInspectionPrompt({
       workItemName: 'Add accounts and sync',
       workItemDescription: 'Run synchronization on a server and store data in a database.'
-    },
-    'The current application is client-only.'
+    }),
+    /^Inspection turn\./
   )
-  assert.match(messages[0].content, /Never replace a requested capability with an easier proxy/)
-  assert.match(messages[0].content, /highest-impact required workstream is a lower bound/)
-  assert.match(messages[0].content, /15-30 minutes for trivial/)
-  assert.match(messages[0].content, /must not introduce a new subsystem/)
-  assert.match(messages[0].content, /workItem object is the authoritative request/)
-  assert.match(messages[0].content, /Absurd is exceptional and is not a tier above monumental/)
-  assert.match(messages[0].content, /secondary to the rationale/)
-  assert.match(messages[0].content, /fact that some substitute could technically be built/)
-  assert.match(messages[0].content, /silently imagining a clone, embed, link, simulation/)
-  assert.match(messages[0].content, /physical-world outcome/)
-  assert.match(messages[0].content, /mandatory contextual-fit decision/)
-  assert.deepEqual(JSON.parse(messages[1].content), {
+  assert.deepEqual(JSON.parse(prompt), {
     workItem: {
       name: 'Add accounts and sync',
       description: 'Run synchronization on a server and store data in a database.'
-    },
-    repositoryEvidence: 'The current application is client-only.'
+    }
   })
-})
-
-test('makes an absurd contextual-fit gate authoritative over a normal difficulty value', () => {
-  assert.equal(
-    finalizeExecutionProposal({
-      ...proposal,
-      assessmentFit: 'absurd',
-      difficulty: 'very_high'
-    }).difficulty,
-    'absurd'
-  )
 })
 
 test('prefills the first enabled provider with a saved default model', () => {

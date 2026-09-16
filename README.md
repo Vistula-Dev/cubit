@@ -17,7 +17,9 @@ executable blank for PATH/common-install discovery, or choose a native executabl
 Windows Codex npm launchers are resolved to their native binary without a shell.
 Save configuration changes, then **Refresh status and models** or **Start / connect**.
 Model and reasoning selections are saved as provider defaults. Project Conversations use
-the configured Codex model under enforced read-only repository access; see
+the configured Codex model under enforced read-only repository access. Execution proposals use
+the selected Ollama or LM Studio model through isolated Codex inspection and estimate Turns, which must list
+and inspect relevant repository files before its JSON result is accepted; see
 [Provider Settings](docs/provider-settings.md) for the boundary and manual procedure.
 
 Codex uses your normal CLI login and optional Codex home. Sign in with `codex login`
