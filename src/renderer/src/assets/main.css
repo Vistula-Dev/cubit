@@ -148,3 +148,57 @@ body {
   border-top: 1px solid var(--color-foreground-secondary);
   margin: var(--mantine-spacing-lg) 0;
 }
+
+.assistant-markdown > * + * {
+  margin-top: var(--mantine-spacing-xs);
+}
+
+.assistant-markdown ul,
+.assistant-markdown ol {
+  list-style-position: outside;
+  padding-left: var(--mantine-spacing-xl);
+}
+
+.assistant-markdown ul {
+  list-style-type: disc;
+}
+
+.assistant-markdown ol {
+  list-style-type: decimal;
+}
+
+.assistant-markdown pre,
+.assistant-markdown code {
+  background: var(--color-background-secondary);
+  border-radius: var(--mantine-radius-sm);
+}
+
+.assistant-markdown code {
+  padding: 0 var(--mantine-spacing-xs);
+}
+
+.assistant-markdown pre {
+  overflow-x: auto;
+  padding: var(--mantine-spacing-sm);
+}
+
+.assistant-markdown pre code {
+  padding: 0;
+}
+
+.assistant-markdown table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.assistant-markdown th,
+.assistant-markdown td {
+  border: 1px solid var(--color-foreground-secondary);
+  padding: var(--mantine-spacing-xs);
+  text-align: left;
+}
+
+.assistant-markdown a {
+  color: var(--color-foreground);
+  text-decoration: underline;
+}

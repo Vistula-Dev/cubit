@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Group, Stack, Text, Textarea, Title } from '@mantine/core'
+import { ActionIcon, Button, Group, Select, Stack, Text, Textarea, Title } from '@mantine/core'
 import {
   ChatCircleTextIcon,
   PencilSimpleIcon,
@@ -7,19 +7,39 @@ import {
   StopIcon,
   TrashIcon
 } from '@phosphor-icons/react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   isConversationTurnActive,
+  type ConversationModelTarget,
   type Conversation,
   type ConversationRequest,
   type ConversationTurn
 } from '../../../shared/conversations'
+import {
+  providerIds,
+  providerNames,
+  type ProviderId,
+  type ProviderRequest,
+  type ProviderStatus
+} from '../../../shared/providers'
 import { BackButton } from '../components/BackButton'
+import { AssistantMarkdown } from '../components/AssistantMarkdown'
+import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
 import type { Project } from '../models/Project'
 
 interface ConversationViewProps {
+  conversationId: string | null
   onBack: () => void
-  project: Project
+  onConversationChange: (selection: ConversationSelection) => void
+  onProjectChange: (projectId: string | null) => void
+  project?: Project
+  projects: Project[]
+  source: 'chat' | 'project'
+}
+
+export interface ConversationSelection {
+  conversationId: string | null
+  projectId: string | null
 }
 
 interface ConversationController {
@@ -27,12 +47,18 @@ interface ConversationController {
   conversation: Conversation | null
   conversations: Conversation[]
   error: string | null
+  projectLocked: boolean
   create: () => Promise<void>
   remove: (conversationId: string) => Promise<void>
   rename: (conversationId: string, title: string) => Promise<void>
   select: (conversationId: string) => Promise<void>
+  selectTarget: (target: ConversationModelTarget) => Promise<void>
   send: (prompt: string) => Promise<void>
   stop: () => Promise<void>
+}
+
+function upsertConversation(current: Conversation[], next: Conversation): Conversation[] {
+  return [next, ...current.filter(({ id }) => id !== next.id)]
 }
 
 function Turn({ turn }: { turn: ConversationTurn }): React.JSX.Element {
@@ -41,9 +67,12 @@ function Turn({ turn }: { turn: ConversationTurn }): React.JSX.Element {
       <Text fw={700}>You</Text>
       <Text className="whitespace-pre-wrap">{turn.prompt}</Text>
       <Text fw={700}>Codex</Text>
-      <Text className="whitespace-pre-wrap">
-        {turn.assistantText || (turn.status === 'failed' ? 'Turn failed.' : 'Working…')}
-      </Text>
+      {turn.assistantText ? (
+        <AssistantMarkdown content={turn.assistantText} />
+      ) : (
+        <Text>{turn.status === 'failed' ? 'Turn failed.' : 'Working…'}</Text>
+      )}
+      <ConversationActivityTimeline activities={turn.activities} />
       {turn.error && <Text role="alert">{turn.error}</Text>}
       <Text c="dimmed" size="sm">
         {turn.status}
@@ -54,16 +83,20 @@ function Turn({ turn }: { turn: ConversationTurn }): React.JSX.Element {
 
 function Composer({
   active,
+  blocked,
+  disabled,
   onSend,
   onStop
 }: {
   active: boolean
+  blocked: string | null
+  disabled: boolean
   onSend: (prompt: string) => Promise<void>
   onStop: () => Promise<void>
 }): React.JSX.Element {
   const [prompt, setPrompt] = useState('')
   const send = async (): Promise<void> => {
-    if (!prompt.trim() || active) return
+    if (!prompt.trim() || active || blocked || disabled) return
     const value = prompt
     setPrompt('')
     await onSend(value)
@@ -74,7 +107,7 @@ function Composer({
       <Textarea
         aria-label="Message Codex"
         autosize
-        disabled={active}
+        disabled={active || disabled}
         minRows={4}
         onChange={(event) => setPrompt(event.currentTarget.value)}
         onKeyDown={(event) => {
@@ -87,94 +120,328 @@ function Composer({
         value={prompt}
       />
       {active ? (
-        <Button leftSection={<StopIcon aria-hidden />} onClick={() => void onStop()}>
+        <Button
+          aria-label="Stop active Conversation Turn"
+          leftSection={<StopIcon aria-hidden />}
+          onClick={() => void onStop()}
+        >
           Stop
         </Button>
       ) : (
         <Button
-          disabled={!prompt.trim()}
+          disabled={disabled || !prompt.trim() || !!blocked}
           leftSection={<PaperPlaneTiltIcon aria-hidden />}
           onClick={() => void send()}
         >
           Send
         </Button>
       )}
+      {blocked && <Text role="alert">{blocked}</Text>}
     </Stack>
   )
 }
 
-function useConversation(projectId: string): ConversationController {
+function useConversation(
+  projectId: string | undefined,
+  conversationId: string | null,
+  onConversationChange: ConversationViewProps['onConversationChange']
+): ConversationController {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const creatingRef = useRef(false)
 
-  const request = useCallback(async (input: ConversationRequest): Promise<void> => {
-    setError(null)
-    try {
-      const reply = await window.api.conversations.request(input)
-      if (reply.ok) {
-        const affectsSelection =
-          input.action === 'list' ||
-          input.action === 'send' ||
-          input.action === 'stop' ||
-          (input.action === 'read' && 'conversationId' in input)
-        setConversation((current) =>
-          affectsSelection || ('conversationId' in input && input.conversationId === current?.id)
-            ? reply.conversation
-            : current
-        )
-        if (reply.conversations) setConversations(reply.conversations)
-        else if (reply.conversation && input.action !== 'read')
-          setConversations((current) => [
-            reply.conversation!,
-            ...current.filter(({ id }) => id !== reply.conversation!.id)
-          ])
-        else if (input.action === 'delete')
-          setConversations((current) => current.filter(({ id }) => id !== input.conversationId))
-      } else setError(reply.error)
-    } catch {
-      setError('Conversation controls are unavailable. Open this application in Electron.')
-    }
-  }, [])
+  const request = useCallback(
+    async (input: ConversationRequest): Promise<void> => {
+      setError(null)
+      try {
+        const reply = await window.api.conversations.request(input)
+        if (reply.ok) {
+          const affectsSelection =
+            input.action === 'send' ||
+            input.action === 'stop' ||
+            (input.action === 'read' && 'conversationId' in input)
+          setConversation((current) =>
+            affectsSelection || ('conversationId' in input && input.conversationId === current?.id)
+              ? reply.conversation
+              : current
+          )
+          if (affectsSelection && reply.conversation)
+            onConversationChange({
+              conversationId: reply.conversation.id,
+              projectId: reply.conversation.projectId
+            })
+          if (reply.conversations) setConversations(reply.conversations)
+          else if (reply.conversation && input.action !== 'read')
+            setConversations((current) => upsertConversation(current, reply.conversation!))
+          else if (input.action === 'delete')
+            setConversations((current) => current.filter(({ id }) => id !== input.conversationId))
+          if (input.action === 'delete' && input.conversationId === conversationId)
+            onConversationChange({ conversationId: null, projectId: projectId ?? null })
+        } else setError(reply.error)
+      } catch {
+        setError('Conversation controls are unavailable. Open this application in Electron.')
+      }
+    },
+    [conversationId, onConversationChange, projectId]
+  )
 
   useEffect(() => {
     const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
       if (next.projectId === projectId) {
-        setConversation((current) => (current?.id === next.id ? next : current))
-        setConversations((current) => [next, ...current.filter(({ id }) => id !== next.id)])
+        if (next.id === conversationId || (conversationId === null && creatingRef.current))
+          setConversation(next)
+        if (conversationId === null && creatingRef.current)
+          onConversationChange({ conversationId: next.id, projectId: next.projectId })
+        setConversations((current) => upsertConversation(current, next))
       }
     })
-    const initial = setTimeout(() => void request({ action: 'list', projectId }), 0)
+    const initial = setTimeout(() => {
+      if (conversationId && projectId)
+        void Promise.all([
+          request({ action: 'list', projectId }),
+          request({ action: 'read', conversationId })
+        ])
+      else if (projectId) void request({ action: 'list', projectId })
+      else {
+        setConversation(null)
+        setConversations([])
+      }
+    }, 0)
     return () => {
       clearTimeout(initial)
       unsubscribe()
     }
-  }, [projectId, request])
+  }, [conversationId, onConversationChange, projectId, request])
 
   return {
     active: isConversationTurnActive(conversation?.turns.at(-1)),
     conversation,
     conversations,
     error,
+    projectLocked: creating || Boolean(conversationId || conversation),
     create: () => {
       setConversation(null)
       setError(null)
+      onConversationChange({ conversationId: null, projectId: projectId ?? null })
       return Promise.resolve()
     },
     remove: (conversationId) => request({ action: 'delete', conversationId }),
     rename: (conversationId, title) => request({ action: 'rename', conversationId, title }),
     select: (conversationId) => request({ action: 'read', conversationId }),
-    send: (prompt) =>
-      request(
-        conversation
-          ? { action: 'send', conversationId: conversation.id, prompt }
-          : { action: 'send', projectId, prompt }
-      ),
+    selectTarget: (target) =>
+      conversation
+        ? request({ action: 'selectTarget', conversationId: conversation.id, target })
+        : Promise.resolve(),
+    send: async (prompt) => {
+      if (!projectId) return
+      const selectedId = conversationId ?? conversation?.id
+      if (!selectedId) {
+        creatingRef.current = true
+        setCreating(true)
+      }
+      try {
+        await request(
+          selectedId
+            ? { action: 'send', conversationId: selectedId, prompt }
+            : { action: 'send', projectId, prompt }
+        )
+      } finally {
+        creatingRef.current = false
+        setCreating(false)
+      }
+    },
     stop: () =>
       conversation
         ? request({ action: 'stop', conversationId: conversation.id })
         : Promise.resolve()
   }
+}
+
+function useProviderStatuses(): {
+  login: () => Promise<void>
+  refresh: (id: ProviderId) => Promise<void>
+  statuses: ProviderStatus[]
+} {
+  const [statuses, setStatuses] = useState<ProviderStatus[]>([])
+  const request = useCallback(async (input: ProviderRequest): Promise<void> => {
+    const reply = await window.api.providers.request(input)
+    setStatuses(reply.statuses)
+  }, [])
+  const refresh = useCallback((id: ProviderId) => request({ action: 'refresh', id }), [request])
+  const login = useCallback(() => request({ action: 'login', id: 'codex' }), [request])
+  useEffect(() => {
+    const initial = setTimeout(() => {
+      void Promise.all(providerIds.map(refresh)).then(() => request({ action: 'status' }))
+    }, 0)
+    const timer = setInterval(() => void request({ action: 'status' }), 1000)
+    return () => {
+      clearTimeout(initial)
+      clearInterval(timer)
+    }
+  }, [refresh, request])
+  return { login, refresh, statuses }
+}
+
+function RecoveryActions({
+  authenticated,
+  onLogin,
+  onRetry,
+  providerId
+}: {
+  authenticated: boolean | null | undefined
+  onLogin: () => Promise<void>
+  onRetry: (id: ProviderId) => Promise<void>
+  providerId: ProviderId
+}): React.JSX.Element {
+  const openSettings = (): void => {
+    window.dispatchEvent(new Event('open-provider-settings'))
+  }
+  const theme = '!bg-background-secondary !text-foreground'
+  return (
+    <Group>
+      <Button className={theme} onClick={() => void onRetry(providerId)}>
+        Retry
+      </Button>
+      {providerId === 'codex' && authenticated === false && (
+        <Button className={theme} variant="default" onClick={() => void onLogin()}>
+          Log in
+        </Button>
+      )}
+      <Button className={theme} variant="default" onClick={openSettings}>
+        Open Provider Settings
+      </Button>
+      <Button
+        className={theme}
+        variant="default"
+        onClick={() => document.getElementById('conversation-model-target')?.focus()}
+      >
+        Choose another target
+      </Button>
+    </Group>
+  )
+}
+
+interface ModelTargetOption {
+  label: string
+  model: ProviderStatus['models'][number]
+  providerId: ProviderId
+  value: string
+}
+
+interface ModelTargetSelectorsProps {
+  active: boolean
+  conversation: Conversation | null
+  model?: ProviderStatus['models'][number]
+  onSelect: (target: ConversationModelTarget) => Promise<void>
+  selected: ConversationModelTarget | null | undefined
+  targets: ModelTargetOption[]
+}
+
+function ModelTargetSelectors(props: ModelTargetSelectorsProps): React.JSX.Element {
+  const { active, conversation, model, onSelect, selected, targets } = props
+  const selectedValue = selected ? `${selected.providerId}:${selected.modelId}` : null
+  const input = 'bg-background text-foreground border-foreground-secondary'
+  return (
+    <Group grow align="end">
+      <Select
+        classNames={{ input }}
+        id="conversation-model-target"
+        searchable
+        disabled={active || !conversation}
+        label="Model Target"
+        data={targets.map(({ value, label }) => ({ value, label }))}
+        placeholder={selected ? `${selected.modelId} · unavailable` : 'Select a Model Target'}
+        value={targets.some(({ value }) => value === selectedValue) ? selectedValue : null}
+        onChange={(value) => {
+          const target = targets.find((candidate) => candidate.value === value)
+          if (target)
+            void onSelect({
+              providerId: target.providerId,
+              modelId: target.model.id,
+              effort: target.model.defaultEffort
+            })
+        }}
+      />
+      {model?.efforts?.length ? (
+        <Select
+          classNames={{ input }}
+          clearable
+          disabled={active}
+          label="Reasoning effort"
+          data={model.efforts}
+          value={selected?.effort ?? null}
+          onChange={(effort) => selected && void onSelect({ ...selected, effort })}
+        />
+      ) : null}
+    </Group>
+  )
+}
+
+interface ModelTargetHeaderProps {
+  active: boolean
+  conversation: Conversation | null
+  onSelect: (target: ConversationModelTarget) => Promise<void>
+  login: () => Promise<void>
+  refresh: (id: ProviderId) => Promise<void>
+  statuses: ProviderStatus[]
+}
+
+function ModelTargetHeader(props: ModelTargetHeaderProps): React.JSX.Element {
+  const { active, conversation, onSelect, login, refresh, statuses } = props
+  const selected = conversation?.target
+  const provider = statuses.find(({ id }) => id === selected?.providerId)
+  const model = provider?.models.find(({ id }) => id === selected?.modelId)
+  const targets = statuses.flatMap((status) =>
+    status.available
+      ? status.models.map((model) => ({
+          value: `${status.id}:${model.id}`,
+          label: `${model.name} · ${providerNames[status.id]}`,
+          providerId: status.id,
+          model
+        }))
+      : []
+  )
+  const unavailable = !!selected && (!provider?.available || !model)
+  const allowance = provider ? allowanceUsedPercent(provider) : null
+
+  return (
+    <Stack gap="xs">
+      <ModelTargetSelectors
+        active={active}
+        conversation={conversation}
+        model={model}
+        onSelect={onSelect}
+        selected={selected}
+        targets={targets}
+      />
+      <Text aria-live="polite" size="sm">
+        Provider: {provider?.health ?? 'unchecked'} · Allowance:{' '}
+        {allowance == null ? 'unavailable' : `${allowance}% used`}
+      </Text>
+      {unavailable && (
+        <RecoveryActions
+          authenticated={provider?.authenticated}
+          onLogin={login}
+          onRetry={refresh}
+          providerId={selected.providerId}
+        />
+      )}
+    </Stack>
+  )
+}
+
+function allowanceUsedPercent(status: ProviderStatus): number | null {
+  const limits = status.allowance?.rateLimitsByLimitId
+    ? Object.values(status.allowance.rateLimitsByLimitId)
+    : status.allowance?.rateLimits
+      ? [status.allowance.rateLimits]
+      : []
+  return (
+    limits.flatMap(({ primary, secondary }) => [primary, secondary]).find(Boolean)?.usedPercent ??
+    null
+  )
 }
 
 function ConversationHistoryItem({
@@ -275,20 +542,69 @@ function ConversationHistory({
   )
 }
 
-export default function ConversationView({
+function ConversationHeader({
+  locked,
   onBack,
-  project
-}: ConversationViewProps): React.JSX.Element {
-  const { active, conversation, conversations, create, error, remove, rename, select, send, stop } =
-    useConversation(project.id)
+  onProjectChange,
+  project,
+  projects,
+  source
+}: Pick<ConversationViewProps, 'onBack' | 'onProjectChange' | 'project' | 'projects' | 'source'> & {
+  locked: boolean
+}): React.JSX.Element {
+  return (
+    <>
+      <BackButton onClick={onBack}>
+        {source === 'project' ? 'View Project Board' : 'Return to My Projects'}
+      </BackButton>
+      <Title order={1} style={project ? { color: project.color } : undefined}>
+        {project ? `${project.name} Conversation` : 'Conversations'}
+      </Title>
+      {source === 'chat' && (
+        <Select
+          aria-label="Project"
+          data={projects.map(({ id, name }) => ({ label: name, value: id }))}
+          disabled={locked}
+          label="Project"
+          onChange={onProjectChange}
+          placeholder="Choose a Project"
+          value={project?.id ?? null}
+        />
+      )}
+    </>
+  )
+}
+
+export default function ConversationView(props: ConversationViewProps): React.JSX.Element {
+  const { conversationId, onConversationChange, project } = props
+  const {
+    active,
+    conversation,
+    conversations,
+    create,
+    error,
+    projectLocked,
+    remove,
+    rename,
+    select,
+    selectTarget,
+    send,
+    stop
+  } = useConversation(project?.id, conversationId, onConversationChange)
+  const { login, refresh, statuses } = useProviderStatuses()
+  const selectedProvider = statuses.find(({ id }) => id === conversation?.target?.providerId)
+  const selectedModel = selectedProvider?.models.some(
+    ({ id }) => id === conversation?.target?.modelId
+  )
+  const blocked =
+    conversation && (!conversation.target || !selectedProvider?.available || !selectedModel)
+      ? 'Select an available Model Target before sending.'
+      : null
 
   return (
     <main className="mx-auto w-full max-w-4xl">
       <Stack>
-        <BackButton onClick={onBack}>View Project Board</BackButton>
-        <Title order={1} style={{ color: project.color }}>
-          {project.name} Conversation
-        </Title>
+        <ConversationHeader {...props} locked={projectLocked} />
         <ConversationHistory
           activeId={conversation?.id}
           conversations={conversations}
@@ -297,13 +613,30 @@ export default function ConversationView({
           onRename={rename}
           onSelect={select}
         />
+        <ModelTargetHeader
+          active={active}
+          conversation={conversation}
+          login={login}
+          onSelect={selectTarget}
+          refresh={refresh}
+          statuses={statuses}
+        />
         <Stack aria-live="polite">
           {conversation?.turns.map((turn) => (
             <Turn key={turn.id} turn={turn} />
           ))}
         </Stack>
+        <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
+          {active ? 'Codex is streaming a response.' : 'Codex is not streaming.'}
+        </Text>
         {error && <Text role="alert">{error}</Text>}
-        <Composer active={active} onSend={send} onStop={stop} />
+        <Composer
+          active={active}
+          blocked={blocked}
+          disabled={!project}
+          onSend={send}
+          onStop={stop}
+        />
       </Stack>
     </main>
   )

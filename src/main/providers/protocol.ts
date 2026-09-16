@@ -16,6 +16,14 @@ export const rpcMessageSchema = z.union([
   })
 ])
 export const initializeSchema = z.object({ userAgent: z.string().max(1000) })
+export const loginStartSchema = z.object({
+  type: z.literal('chatgpt'),
+  loginId: z.string().min(1).max(200),
+  authUrl: z
+    .url()
+    .max(4096)
+    .refine((value) => new URL(value).protocol === 'https:')
+})
 export const threadStartSchema = z.object({ thread: z.object({ id: z.string().min(1).max(200) }) })
 export const turnStartSchema = z.object({
   turn: z.object({
@@ -28,6 +36,61 @@ const runIdsSchema = z.object({
   threadId: z.string().min(1).max(200),
   turnId: z.string().min(1).max(200)
 })
+const itemStatusSchema = z.enum(['inProgress', 'completed', 'failed', 'declined'])
+const commandItemSchema = z.object({
+  type: z.literal('commandExecution'),
+  id: z.string().min(1).max(200),
+  command: z.string().max(100_000),
+  status: itemStatusSchema,
+  aggregatedOutput: z.string().max(1_000_000).optional(),
+  exitCode: z.number().int().nullable().optional()
+})
+const fileChangeItemSchema = z.object({
+  type: z.literal('fileChange'),
+  id: z.string().min(1).max(200),
+  status: itemStatusSchema,
+  changes: z.array(
+    z.object({
+      path: z.string().max(10_000),
+      kind: z.string().max(100),
+      diff: z.string().max(1_000_000).optional()
+    })
+  )
+})
+const toolItemSchema = z.union([
+  z.object({
+    type: z.literal('mcpToolCall'),
+    id: z.string().min(1).max(200),
+    server: z.string().max(200),
+    tool: z.string().max(200),
+    status: itemStatusSchema,
+    arguments: z.unknown(),
+    result: z.unknown().optional(),
+    error: z.object({ message: z.string().max(10_000) }).optional()
+  }),
+  z.object({
+    type: z.literal('dynamicToolCall'),
+    id: z.string().min(1).max(200),
+    namespace: z.string().max(200).optional(),
+    tool: z.string().max(200),
+    status: itemStatusSchema,
+    arguments: z.unknown(),
+    contentItems: z.unknown().optional(),
+    success: z.boolean().nullable().optional()
+  })
+])
+const reasoningItemSchema = z.object({
+  type: z.literal('reasoning'),
+  id: z.string().min(1).max(200),
+  summary: z.array(z.string().max(100_000)).max(1000)
+})
+export const codexActivityItemSchema = z.union([
+  commandItemSchema,
+  fileChangeItemSchema,
+  toolItemSchema,
+  reasoningItemSchema
+])
+export type CodexActivityItem = z.infer<typeof codexActivityItemSchema>
 export const codexConversationMessageSchema = z.discriminatedUnion('method', [
   z.object({
     method: z.literal('item/agentMessage/delta'),
@@ -48,13 +111,51 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
     })
   }),
   z.object({
+    method: z.enum(['item/started', 'item/completed']),
+    params: runIdsSchema.extend({ item: codexActivityItemSchema })
+  }),
+  z.object({
+    method: z.literal('item/commandExecution/outputDelta'),
+    params: runIdsSchema.extend({
+      itemId: z.string().min(1).max(200),
+      delta: z.string().min(1).max(100_000)
+    })
+  }),
+  z.object({
+    method: z.literal('item/mcpToolCall/progress'),
+    params: runIdsSchema.extend({
+      itemId: z.string().min(1).max(200),
+      message: z.string().max(100_000)
+    })
+  }),
+  z.object({
+    method: z.literal('item/reasoning/summaryTextDelta'),
+    params: runIdsSchema.extend({
+      itemId: z.string().min(1).max(200),
+      delta: z.string().min(1).max(100_000),
+      summaryIndex: z.number().int().nonnegative()
+    })
+  }),
+  z.object({
+    method: z.literal('error'),
+    params: runIdsSchema.extend({
+      error: z.object({ message: z.string().min(1).max(10_000) }),
+      willRetry: z.boolean()
+    })
+  }),
+  z.object({
     method: z.enum([
       'item/commandExecution/requestApproval',
       'item/fileChange/requestApproval',
-      'item/permissions/requestApproval'
+      'item/permissions/requestApproval',
+      'item/tool/requestUserInput'
     ]),
-    id: z.union([z.number().int(), z.string()]),
-    params: runIdsSchema.extend({ itemId: z.string().min(1).max(200) })
+    id: z.union([z.number().int(), z.string().max(200)]),
+    params: runIdsSchema.extend({
+      itemId: z.string().min(1).max(200),
+      reason: z.string().max(10_000).optional(),
+      questions: z.unknown().optional()
+    })
   })
 ])
 export const accountSchema = z.object({
@@ -105,5 +206,9 @@ export const lmStudioChatSchema = z.object({
     .array(z.object({ message: z.object({ content: z.string().max(100_000) }) }))
     .min(1)
     .max(100)
+})
+
+export const openAiModelsSchema = z.object({
+  data: z.array(z.object({ id: z.string().min(1).max(200) })).max(10000)
 })
 export { allowanceSchema }

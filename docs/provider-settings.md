@@ -128,9 +128,9 @@ The provider servers and the Codex harness have different jobs: Ollama or LM Stu
 samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
 and turn lifecycle. No translation proxy is required for these two built-in providers.
 
-Open a Project to use its Conversation. The current Conversation slice uses the configured Codex
-model. Selecting Ollama or LM Studio as a Conversation target is deferred; their discovery and
-health controls remain available in Provider Settings.
+Open a Project to use its Conversation. The Conversation header lists verified hosted and local
+Model Targets, retains the selected target and advertised effort per Conversation, and keeps Send
+blocked when that retained target is unavailable.
 
 Model discovery cannot guarantee harness compatibility. A completion model must also accept
 Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
