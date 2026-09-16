@@ -15,6 +15,8 @@ import {
   type ConversationTurn
 } from '../../../shared/conversations'
 import { BackButton } from '../components/BackButton'
+import { AssistantMarkdown } from '../components/AssistantMarkdown'
+import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
 import type { Project } from '../models/Project'
 
 interface ConversationViewProps {
@@ -56,9 +58,12 @@ function Turn({ turn }: { turn: ConversationTurn }): React.JSX.Element {
       <Text fw={700}>You</Text>
       <Text className="whitespace-pre-wrap">{turn.prompt}</Text>
       <Text fw={700}>Codex</Text>
-      <Text className="whitespace-pre-wrap">
-        {turn.assistantText || (turn.status === 'failed' ? 'Turn failed.' : 'Working…')}
-      </Text>
+      {turn.assistantText ? (
+        <AssistantMarkdown content={turn.assistantText} />
+      ) : (
+        <Text>{turn.status === 'failed' ? 'Turn failed.' : 'Working…'}</Text>
+      )}
+      <ConversationActivityTimeline activities={turn.activities} />
       {turn.error && <Text role="alert">{turn.error}</Text>}
       <Text c="dimmed" size="sm">
         {turn.status}
@@ -104,7 +109,11 @@ function Composer({
         value={prompt}
       />
       {active ? (
-        <Button leftSection={<StopIcon aria-hidden />} onClick={() => void onStop()}>
+        <Button
+          aria-label="Stop active Conversation Turn"
+          leftSection={<StopIcon aria-hidden />}
+          onClick={() => void onStop()}
+        >
           Stop
         </Button>
       ) : (
@@ -393,11 +402,14 @@ export default function ConversationView(props: ConversationViewProps): React.JS
           onRename={rename}
           onSelect={select}
         />
-        <Stack aria-live="polite">
+        <Stack>
           {conversation?.turns.map((turn) => (
             <Turn key={turn.id} turn={turn} />
           ))}
         </Stack>
+        <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
+          {active ? 'Codex is streaming a response.' : 'Codex is not streaming.'}
+        </Text>
         {error && <Text role="alert">{error}</Text>}
         <Composer active={active} disabled={!project} onSend={send} onStop={stop} />
       </Stack>
