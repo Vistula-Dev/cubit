@@ -443,15 +443,7 @@ export class ProviderManager {
     }
     const config = this.store.config('codex')
     const credential = this.store.credential()
-    const args = [
-      'app-server',
-      '--listen',
-      'stdio://',
-      '-c',
-      `model_providers.ollama.base_url="http://127.0.0.1:${this.store.config('ollama').port}/v1"`,
-      '-c',
-      `model_providers.lmstudio.base_url="http://127.0.0.1:${this.store.config('lmstudio').port}/v1"`
-    ]
+    const args = ['app-server', '--listen', 'stdio://']
     // An imported API key is never written into Codex's own auth.json.
     if (credential) args.push('-c', 'cli_auth_credentials_store="ephemeral"')
     const child = this.launch('codex', runtime, args, {

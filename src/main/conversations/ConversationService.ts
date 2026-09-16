@@ -84,7 +84,7 @@ export class ConversationService {
       const conversation: CodexConversation | undefined =
         'conversationId' in request
           ? this.conversations.get(request.conversationId)
-          : this.create(request.projectId)
+          : this.create(request.projectId, undefined, request.target)
       if (!conversation)
         return conversationReplySchema.parse({
           ok: false,
@@ -92,16 +92,18 @@ export class ConversationService {
         })
       if (request.action === 'send') {
         const selected = conversation.projection().target
-        if (
+        const target =
           selected &&
-          !this.targets().some(
+          this.targets().find(
             ({ providerId, modelId }) =>
               providerId === selected.providerId && modelId === selected.modelId
           )
-        )
+        if (selected && !target)
           throw new Error(
             'The selected Model Target is unavailable. Retry or choose another target.'
           )
+        if (selected?.effort && !target?.efforts?.includes(selected.effort))
+          throw new Error('Choose a supported reasoning effort.')
         const wasRegistered = this.conversations.get(conversation.id) === conversation
         const cwd = await this.executionDirectory(conversation.projectId)
         if (wasRegistered && this.conversations.get(conversation.id) !== conversation)
@@ -192,7 +194,11 @@ export class ConversationService {
       })
   }
 
-  private create(projectId: string, saved?: ConversationRecord): CodexConversation {
+  private create(
+    projectId: string,
+    saved?: ConversationRecord,
+    initialTarget: Conversation['target'] = this.defaultTarget()
+  ): CodexConversation {
     return new CodexConversation(
       projectId,
       async (conversation) => {
@@ -200,7 +206,7 @@ export class ConversationService {
         this.emit(conversationEventSchema.parse({ conversation }))
       },
       saved,
-      this.defaultTarget()
+      initialTarget
     )
   }
 

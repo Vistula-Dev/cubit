@@ -136,7 +136,9 @@ export const conversationRequestSchema = z.union([
     .strict()
     .and(
       z.union([
-        z.object({ projectId: id, prompt }).strict(),
+        z
+          .object({ projectId: id, prompt, target: conversationModelTargetSchema.optional() })
+          .strict(),
         z.object({ conversationId: id, prompt }).strict()
       ])
     ),
