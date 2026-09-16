@@ -11,7 +11,6 @@ import { Project } from '@renderer/models/Project'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 import { useState, type SubmitEvent } from 'react'
-import ConversationView from './ConversationView'
 
 interface KanbanViewProps {
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => Promise<void>
@@ -29,6 +28,7 @@ interface KanbanViewProps {
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
   ) => Promise<void>
+  onOpenConversation: () => void
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]
@@ -177,22 +177,19 @@ function KanbanView({
   onEditProject,
   onEditWorkItem,
   onMoveWorkItem,
+  onOpenConversation,
   onReturnToProjects,
   project,
   workItems
 }: KanbanViewProps): React.JSX.Element {
   const [creatingWorkItem, setCreatingWorkItem] = useState(false)
-  const [showingConversation, setShowingConversation] = useState(true)
   const [editingProject, setEditingProject] = useState(false)
   const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
-
-  if (showingConversation)
-    return <ConversationView onBack={() => setShowingConversation(false)} project={project} />
 
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader
-        onConversation={() => setShowingConversation(true)}
+        onConversation={onOpenConversation}
         onEdit={() => setEditingProject(true)}
         onReturn={onReturnToProjects}
         project={project}
