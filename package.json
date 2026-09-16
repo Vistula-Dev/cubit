@@ -6,6 +6,7 @@
   "author": "example.com",
   "homepage": "https://electron-vite.org",
   "scripts": {
+    "state:nuke": "node scripts/nuke-persistent-state.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint --cache .",
@@ -23,6 +24,7 @@
     "test": "pnpm test:node && pnpm test:jest",
     "test:e2e": "pnpm build && playwright test",
     "dev": "electron-vite dev",
+    "dev:fresh": "pnpm state:nuke && pnpm dev",
     "build": "npm run typecheck && electron-vite build",
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
