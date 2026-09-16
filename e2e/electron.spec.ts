@@ -11,6 +11,7 @@ import {
   type ElectronApplication,
   type Page
 } from '@playwright/test'
+import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import type { ProviderConfig } from '../src/shared/providers'
 
 let app: ElectronApplication | undefined
@@ -113,7 +114,6 @@ async function createWorkItem(prompt: string): Promise<void> {
   await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
   await dialog.getByRole('button', { name: 'Create' }).click()
   await page.getByRole('button', { name: /E2E project/ }).click()
-  await page.getByRole('button', { name: 'View Project Board' }).click()
   await page.getByRole('button', { name: 'New Work Item' }).click()
   dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(prompt)
@@ -260,7 +260,7 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
   await writeFile(
     join(persistence, 'app-state.json'),
     JSON.stringify({
-      schemaVersion: { major: 2, minor: 0 },
+      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
       projects: [
         {
           id: projectId,
@@ -373,7 +373,7 @@ test('top-level Chat locks its Project and reopens the same Conversation from th
 
   await page.getByRole('button', { name: /E2E project/ }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
-  await expect(page.getByLabel('Model Target')).toBeEnabled()
+  await expect(page.getByRole('combobox', { name: 'Model Target' })).toBeEnabled()
   await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
   await expect(page.getByText('Retained response')).toBeVisible()
   await expect(page.getByText('completed', { exact: true })).toBeVisible()
