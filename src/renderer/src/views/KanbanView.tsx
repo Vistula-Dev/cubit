@@ -23,7 +23,6 @@ import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/tr
 import { AutomationView } from '@renderer/views/AutomationView'
 import { useState, type SubmitEvent } from 'react'
 import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
-import ConversationView from './ConversationView'
 
 interface KanbanViewProps {
   agentRuns: ExecutionProposalRunSnapshot[]
@@ -48,6 +47,7 @@ interface KanbanViewProps {
     provider: 'ollama' | 'lmstudio',
     model: string
   ) => Promise<string | null>
+  onOpenConversation: () => void
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]
@@ -198,23 +198,20 @@ function KanbanView({
   onEditWorkItem,
   onMoveWorkItem,
   onGenerateExecutionProposal,
+  onOpenConversation,
   onReturnToProjects,
   project,
   workItems
 }: KanbanViewProps): React.JSX.Element {
   const [creatingWorkItem, setCreatingWorkItem] = useState(false)
-  const [showingConversation, setShowingConversation] = useState(true)
   const [editingProject, setEditingProject] = useState(false)
   const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
   const [viewMode, setViewMode] = useState<ProjectViewMode>('kanban')
 
-  if (showingConversation)
-    return <ConversationView onBack={() => setShowingConversation(false)} project={project} />
-
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader
-        onConversation={() => setShowingConversation(true)}
+        onConversation={onOpenConversation}
         onEdit={() => setEditingProject(true)}
         onReturn={onReturnToProjects}
         project={project}

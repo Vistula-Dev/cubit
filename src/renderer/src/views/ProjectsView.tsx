@@ -1,6 +1,6 @@
 import { ActionIcon, Button, Card, Modal, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { ArrowRightIcon, FolderOpenIcon, PlusIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, ChatCircleTextIcon, FolderOpenIcon, PlusIcon } from '@phosphor-icons/react'
 import { useState, type SubmitEvent } from 'react'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
@@ -10,6 +10,7 @@ import type { ProjectRequest } from '../../../shared/projects'
 
 interface ProjectsViewProps {
   onCreateProject: (request: ProjectRequest) => Promise<string | null>
+  onOpenChat: () => void
   onOpenProject: (project: Project) => void
   projects: Project[]
 }
@@ -190,6 +191,7 @@ function NewProjectModal({
 
 function ProjectsView({
   onCreateProject,
+  onOpenChat,
   onOpenProject,
   projects
 }: ProjectsViewProps): React.JSX.Element {
@@ -198,6 +200,9 @@ function ProjectsView({
   return (
     <main className="mx-auto w-full max-w-4xl">
       <Stack>
+        <Button leftSection={<ChatCircleTextIcon aria-hidden />} onClick={onOpenChat}>
+          Conversations
+        </Button>
         <Title order={1}>My projects</Title>
         {projects.map((project) => (
           <ProjectCard key={project.id} onOpenProject={onOpenProject} project={project} />

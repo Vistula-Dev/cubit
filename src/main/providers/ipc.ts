@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, safeStorage } from 'electron'
+import { BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
 import { open } from 'node:fs/promises'
 import { z } from 'zod'
 import {
@@ -29,14 +29,16 @@ export async function registerProviders(
   const manager = new ProviderManager(store)
   const conversations = new ConversationService(
     (projectId) => projects.executionDirectory(projectId),
-    (signal) => manager.connectConversation(signal),
+    (signal, target) => manager.connectConversation(signal, target),
     (conversationEvent) => {
       const safeEvent = conversationEventSchema.parse(conversationEvent)
       for (const window of BrowserWindow.getAllWindows())
         if (!window.webContents.isDestroyed())
           window.webContents.send('conversations:event', safeEvent)
     },
-    persistence
+    persistence,
+    () => manager.conversationTargets(),
+    () => manager.defaultConversationTarget()
   )
   manager.setBeforeShutdown(() => conversations.flush())
   manager.setConversationActivity(() => conversations.hasActiveTurn())
@@ -98,6 +100,10 @@ export async function registerProviders(
               break
             case 'refresh':
               await manager.check(id, false)
+              break
+            case 'login':
+              if (id !== 'codex') throw new Error()
+              await shell.openExternal(await manager.login())
               break
             case 'stop':
               await manager.stop(id)

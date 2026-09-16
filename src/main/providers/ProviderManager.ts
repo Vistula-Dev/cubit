@@ -10,6 +10,7 @@ import type {
 import type { ExecutionProposal } from '../../shared/executionProposal.ts'
 import {
   providerIds,
+  providerNames,
   type ProviderConfig,
   type ProviderId,
   type ProviderStatus
@@ -23,6 +24,7 @@ import {
   startCodexExecutionProposalProcess,
   type LocalModelMetadata
 } from '../agents/CodexExecutionProposalProcess.ts'
+import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/conversations.ts'
 import type { CodexConnection } from '../conversations/CodexConversation.ts'
 import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
@@ -31,11 +33,13 @@ import {
   accountSchema,
   allowanceSchema,
   initializeSchema,
+  loginStartSchema,
   lmStudioModelsSchema,
   modelsPageSchema,
   ollamaModelsSchema,
   ollamaShowSchema,
-  ollamaVersionSchema
+  ollamaVersionSchema,
+  openAiModelsSchema
 } from './protocol.ts'
 
 interface Runtime {
@@ -124,6 +128,35 @@ export class ProviderManager {
     )
   }
 
+  conversationTargets(): AvailableModelTarget[] {
+    return this.statuses().flatMap((status) =>
+      status.available
+        ? status.models.map((model) => ({
+            providerId: status.id,
+            modelId: model.id,
+            name: `${model.name} · ${providerNames[status.id]}`,
+            efforts: model.efforts,
+            defaultEffort: model.defaultEffort
+          }))
+        : []
+    )
+  }
+
+  defaultConversationTarget(): ConversationModelTarget | null {
+    const config = this.store.config('codex')
+    const available = this.conversationTargets().filter(({ providerId }) => providerId === 'codex')
+    const target = available.find(({ modelId }) => modelId === config.model) ?? available[0]
+    if (!target) return null
+    return {
+      providerId: target.providerId,
+      modelId: target.modelId,
+      effort:
+        config.effort && target.efforts?.includes(config.effort)
+          ? config.effort
+          : target.defaultEffort
+    }
+  }
+
   private failure(runtime: Runtime, message: string): void {
     runtime.status.lastFailure = { message, at: new Date().toISOString() }
   }
@@ -161,6 +194,7 @@ export class ProviderManager {
     if (reconnect && this.hasActiveConversation())
       throw new Error('Provider is busy while a Conversation Turn is active.')
     if (reconnect) await this.stop(id)
+    if (reconnect && id !== 'codex') await this.stop('codex')
     await this.store.configure(id, config)
     if (reconnect) runtime.status.models = []
     await this.discover(id)
@@ -219,23 +253,42 @@ export class ProviderManager {
     this.agentRuns.discard(workItemId)
     if (run) this.executionProposalTools.delete(run.runId)
   }
-  async connectConversation(signal: AbortSignal): Promise<CodexConnection> {
-    await this.check('codex', true, signal)
-    const status = this.statuses().find(({ id }) => id === 'codex')
-    if (!status?.available) throw new Error('Codex is unavailable.')
-    const config = this.store.config('codex')
-    if (config.model && !status.models.some(({ id }) => id === config.model))
-      throw new Error('The configured Codex model is unavailable.')
+
+  async connectConversation(
+    signal: AbortSignal,
+    target: ConversationModelTarget | null
+  ): Promise<CodexConnection> {
+    if (!target) throw new Error('Select an available Model Target.')
+    await this.check(target.providerId, true, signal)
+    const status = this.statuses().find(({ id }) => id === target.providerId)
+    const model = status?.models.find(({ id }) => id === target.modelId)
+    if (!status?.available || !model) throw new Error('The selected Model Target is unavailable.')
+    if (target.effort && !model.efforts?.includes(target.effort))
+      throw new Error('The selected reasoning effort is unavailable.')
+    const process = await this.codexProcess(this.runtimes.codex, signal)
     return {
-      process: await this.codexProcess(this.runtimes.codex, signal),
-      ...(config.model ? { model: config.model } : {}),
-      ...(config.effort ? { effort: config.effort } : {})
+      process,
+      model: target.modelId,
+      ...(target.effort ? { effort: target.effort } : {}),
+      modelProvider: target.providerId === 'codex' ? 'openai' : target.providerId
     }
   }
 
   onCodexExit(listener: () => void): () => void {
     this.codexExitListeners.add(listener)
     return () => this.codexExitListeners.delete(listener)
+  }
+
+  async login(signal = new AbortController().signal): Promise<string> {
+    const process = await this.codexProcess(this.runtimes.codex, signal)
+    const login = await process.request(
+      'account/login/start',
+      { type: 'chatgpt', useHostedLoginSuccessPage: true, appBrand: 'codex' },
+      loginStartSchema,
+      15000,
+      signal
+    )
+    return login.authUrl
   }
 
   async discover(id: ProviderId): Promise<void> {
@@ -390,7 +443,15 @@ export class ProviderManager {
     }
     const config = this.store.config('codex')
     const credential = this.store.credential()
-    const args = ['app-server', '--listen', 'stdio://']
+    const args = [
+      'app-server',
+      '--listen',
+      'stdio://',
+      '-c',
+      `model_providers.ollama.base_url="http://127.0.0.1:${this.store.config('ollama').port}/v1"`,
+      '-c',
+      `model_providers.lmstudio.base_url="http://127.0.0.1:${this.store.config('lmstudio').port}/v1"`
+    ]
     // An imported API key is never written into Codex's own auth.json.
     if (credential) args.push('-c', 'cli_auth_credentials_store="ephemeral"')
     const child = this.launch('codex', runtime, args, {
@@ -603,6 +664,9 @@ export class ProviderManager {
       })
     }
     runtime.status.models = models
+    const executableModels = await this.fetch(port, '/v1/models', openAiModelsSchema, signal)
+    const executableIds = new Set(executableModels.data.map(({ id }) => id))
+    runtime.status.models = models.filter(({ id }) => executableIds.has(id))
     runtime.status.allowance = null
     runtime.status.allowanceFailure = 'Local Ollama does not expose an account allowance.'
   }
@@ -672,8 +736,11 @@ export class ProviderManager {
     runtime.status.connection = 'external'
     runtime.status.version = null
     runtime.status.authenticated = null
+    const executableModels = await this.fetch(port, '/v1/models', openAiModelsSchema, signal)
+    const executableIds = new Set(executableModels.data.map(({ id }) => id))
     runtime.status.models = result.models
       .filter((model) => model.type === 'llm')
+      .filter((model) => executableIds.has(model.key))
       .map((model) => ({
         id: model.key,
         name: model.display_name,
