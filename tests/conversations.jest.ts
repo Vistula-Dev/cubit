@@ -53,6 +53,18 @@ const fakeServer = String.raw`
           return;
         }
         send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: prompt === 'stop' ? 'Partial' : 'Hello ' } });
+        if (prompt === 'activity') {
+          send({ method: 'item/commandExecution/outputDelta', params: { threadId: message.params.threadId, turnId: id, itemId: 'command', delta: 'passing\n' } });
+          send({ method: 'item/started', params: { threadId: message.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'command', command: 'pnpm test', cwd: process.cwd(), status: 'inProgress', commandActions: [] } } });
+          send({ method: 'item/completed', params: { threadId: message.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'command', command: 'pnpm test', cwd: process.cwd(), status: 'completed', commandActions: [], aggregatedOutput: 'passing\n', exitCode: 0, durationMs: 12 } } });
+          send({ method: 'item/completed', params: { threadId: message.params.threadId, turnId: id, item: { type: 'fileChange', id: 'change', changes: [{ path: 'src/a.ts', kind: 'update', diff: '+safe' }], status: 'declined' } } });
+          send({ method: 'item/reasoning/summaryTextDelta', params: { threadId: message.params.threadId, turnId: id, itemId: 'reasoning', delta: 'Checked the public seam.', summaryIndex: 0 } });
+          send({ method: 'item/completed', params: { threadId: message.params.threadId, turnId: id, item: { type: 'reasoning', id: 'reasoning', summary: ['Checked the public seam.'], content: ['hidden'] } } });
+          send({ method: 'item/reasoning/textDelta', params: { threadId: message.params.threadId, turnId: id, itemId: 'reasoning', delta: 'hidden', contentIndex: 0 } });
+          send({ method: 'item/started', params: { threadId: message.params.threadId, turnId: id, item: { type: 'mcpToolCall', id: 'orphan', server: 'docs', tool: 'search', status: 'inProgress', arguments: {} } } });
+          send({ method: 'error', params: { threadId: message.params.threadId, turnId: id, error: { message: 'Retrying connection' }, willRetry: true } });
+          send({ method: 'error', params: { threadId: message.params.threadId, turnId: id, error: { message: 'Tool warning' }, willRetry: false } });
+        }
         if (prompt !== 'stop') {
           send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'world' } });
           send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } });
@@ -138,6 +150,62 @@ describe('public Conversation contract', () => {
       expect(oversized?.assistantText).toHaveLength(1_000_000)
       expect(child.running).toBe(true)
       expect((await service.request({ action: 'read', projectId })).ok).toBe(true)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('retains validated activity and runtime reasoning summaries', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-activity-'))
+    const projectId = crypto.randomUUID()
+    const { child, events, service } = createFixture(repository, projectId)
+
+    try {
+      await service.request({ action: 'send', projectId, prompt: 'activity' })
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      expect(events.at(-1)?.conversation.turns[0].activities).toMatchObject([
+        {
+          providerItemId: 'command',
+          type: 'command',
+          status: 'completed',
+          title: 'pnpm test',
+          detail: 'passing\n'
+        },
+        {
+          providerItemId: 'change',
+          type: 'fileChange',
+          status: 'declined',
+          title: 'File change',
+          detail: 'src/a.ts (update)\n+safe'
+        },
+        {
+          providerItemId: 'reasoning',
+          type: 'reasoning',
+          status: 'completed',
+          title: 'Reasoning summary',
+          detail: 'Checked the public seam.'
+        },
+        {
+          providerItemId: 'orphan',
+          type: 'tool',
+          status: 'inProgress',
+          title: 'docs: search'
+        },
+        {
+          type: 'failure',
+          status: 'inProgress',
+          title: 'Runtime retry',
+          detail: 'Retrying connection'
+        },
+        {
+          type: 'failure',
+          status: 'failed',
+          title: 'Runtime failure',
+          detail: 'Tool warning'
+        }
+      ])
+      expect(JSON.stringify(events.at(-1)?.conversation)).not.toContain('hidden')
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
