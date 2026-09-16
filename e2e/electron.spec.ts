@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -8,13 +8,66 @@ import {
   type ElectronApplication,
   type Page
 } from '@playwright/test'
+import type { ProviderConfig } from '../src/shared/providers'
 
 let app: ElectronApplication | undefined
 let page: Page
 let userData: string
 
+const fakeCodex = String.raw`#!/usr/bin/env node
+const readline = require('node:readline')
+const lines = readline.createInterface({ input: process.stdin })
+const send = (value) => process.stdout.write(JSON.stringify(value) + '\n')
+lines.on('line', (line) => {
+  const request = JSON.parse(line)
+  const reply = (result) => send({ id: request.id, result })
+  if (request.method === 'initialize') return reply({ userAgent: 'fake-codex/1.0' })
+  if (request.method === 'account/read')
+    return reply({ account: { type: 'test' }, requiresOpenaiAuth: true })
+  if (request.method === 'model/list')
+    return reply({ data: [{ model: 'fake-model', displayName: 'Fake Model', supportedReasoningEfforts: [] }], nextCursor: null })
+  if (request.method === 'account/rateLimits/read') return reply({})
+  if (request.method === 'thread/start' || request.method === 'thread/resume')
+    return reply({ thread: { id: request.params.threadId || 'fake-thread' } })
+  if (request.method === 'turn/start') {
+    reply({ turn: { id: 'fake-turn', status: 'inProgress' } })
+    setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: 'fake-turn', itemId: 'fake-item', delta: 'Retained response' } }), 500)
+    setTimeout(() => send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id: 'fake-turn', status: 'completed' } } }), 700)
+  }
+})
+`
+
+async function configureFakeCodex(): Promise<void> {
+  const script = join(userData, 'fake-codex.js')
+  await writeFile(script, fakeCodex)
+  await chmod(script, 0o700)
+  let executable = script
+  if (process.platform === 'win32') {
+    executable = join(userData, 'fake-codex.cmd')
+    await writeFile(executable, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`)
+  }
+  const config = (enabled: boolean, selectedExecutable = ''): ProviderConfig => ({
+    enabled,
+    executable: selectedExecutable,
+    home: '',
+    port: 11434,
+    model: enabled ? 'fake-model' : '',
+    effort: ''
+  })
+  await writeFile(
+    join(userData, 'providers.json'),
+    JSON.stringify({
+      codex: config(true, executable),
+      ollama: config(false),
+      lmstudio: { ...config(false), port: 1234 },
+      credential: null
+    })
+  )
+}
+
 test.beforeEach(async () => {
   userData = await mkdtemp(join(tmpdir(), 'ai-agile-e2e-'))
+  await configureFakeCodex()
   app = await electron.launch({
     args: [
       join(process.cwd(), 'out/main/index.js'),
@@ -37,6 +90,13 @@ async function openProjectCreation(): Promise<void> {
     .getByRole('dialog')
     .getByRole('textbox', { name: 'Name', exact: true })
     .fill('E2E project')
+}
+
+async function createProject(): Promise<void> {
+  await openProjectCreation()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
+  await dialog.getByRole('button', { name: 'Create' }).click()
 }
 
 test('Project creation keeps an actionable repository failure open for correction', async () => {
@@ -71,15 +131,49 @@ test('built app exposes the Project Conversation without renderer execution auth
     require: 'undefined'
   })
 
-  await openProjectCreation()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
-  await dialog.getByRole('button', { name: 'Create' }).click()
+  await createProject()
   await page.getByRole('button', { name: /E2E project/ }).click()
+
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
 
   await expect(page.getByRole('heading', { name: 'E2E project Conversation' })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
   const send = page.getByRole('button', { name: 'Send' })
   await expect(send).toBeVisible()
   await expect(send).toHaveCSS('color', 'rgb(184, 184, 192)')
+})
+
+test('top-level Chat locks its Project and reopens the same Conversation from the Project', async () => {
+  await createProject()
+  await page.getByRole('button', { name: 'Conversations' }).click()
+
+  const project = page.getByRole('combobox', { name: 'Project' })
+  const send = page.getByRole('button', { name: 'Send' })
+  await expect(send).toBeDisabled()
+  await project.click()
+  await page.getByRole('option', { name: 'E2E project' }).click()
+
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Retained route history')
+  await send.click()
+  await expect(project).toBeDisabled()
+
+  await page.getByRole('button', { name: 'Return to My Projects' }).click()
+  await page.getByRole('button', { name: /E2E project/ }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
+  await expect(page.getByText('Retained response')).toBeVisible()
+  await expect(page.getByText('completed', { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Retained route history', exact: true })
+  ).toHaveAttribute('data-variant', 'filled')
+
+  await page.getByRole('button', { name: 'View Project Board' }).click()
+  await page.getByRole('button', { name: 'Return to My Projects' }).click()
+  await page.getByRole('button', { name: 'Conversations' }).click()
+  await expect(page.getByRole('combobox', { name: 'Project' })).toBeDisabled()
+  await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
+  await expect(page.getByText('Retained response')).toBeVisible()
+  await expect(page.getByText('completed', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Delete Retained route history' }).click()
+  await expect(page.getByRole('combobox', { name: 'Project' })).toBeEnabled()
 })
