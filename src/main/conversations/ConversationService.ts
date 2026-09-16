@@ -267,6 +267,7 @@ function toRecord(conversation: Conversation): ConversationRecord {
     turns: conversation.turns.map((turn) => ({
       id: turn.id,
       messages: turn.messages,
+      activities: turn.activities,
       status: turn.status,
       error: turn.error,
       createdAt: turn.createdAt,

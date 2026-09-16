@@ -16,10 +16,33 @@ export const conversationMessageSchema = z
   .strict()
 export type ConversationMessage = z.infer<typeof conversationMessageSchema>
 
+export const conversationActivitySchema = z
+  .object({
+    id,
+    providerItemId: z.string().max(200).nullable(),
+    type: z.enum([
+      'command',
+      'fileChange',
+      'tool',
+      'permission',
+      'userInput',
+      'failure',
+      'reasoning'
+    ]),
+    status: z.enum(['inProgress', 'completed', 'failed', 'declined', 'pending']),
+    title: z.string().min(1).max(500),
+    detail: z.string().max(conversationTextMax),
+    createdAt: timestamp,
+    updatedAt: timestamp
+  })
+  .strict()
+export type ConversationActivity = z.infer<typeof conversationActivitySchema>
+
 export const conversationTurnRecordSchema = z
   .object({
     id,
     messages: z.array(conversationMessageSchema).max(10_000),
+    activities: z.array(conversationActivitySchema).max(10_000).default([]),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
     createdAt: timestamp,

@@ -3,6 +3,7 @@ import {
   conversationTitleFromPrompt,
   conversationTextMax,
   isConversationTurnActive,
+  type ConversationActivity,
   type Conversation,
   type ConversationModelTarget,
   type ConversationMessage,
@@ -10,10 +11,12 @@ import {
   type ConversationTurnRecord
 } from '../../shared/conversations.ts'
 import {
+  codexActivityItemSchema,
   codexConversationMessageSchema,
   emptyResultSchema,
   threadStartSchema,
-  turnStartSchema
+  turnStartSchema,
+  type CodexActivityItem
 } from '../providers/protocol.ts'
 import { OwnedProcess } from '../providers/OwnedProcess.ts'
 
@@ -83,6 +86,7 @@ export class CodexConversation {
       turns: this.record.turns.map((turn) => ({
         ...turn,
         messages: turn.messages.map((message) => ({ ...message })),
+        activities: turn.activities.map((activity) => ({ ...activity })),
         prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
         assistantText: turn.messages
           .filter(({ role }) => role === 'assistant')
@@ -100,6 +104,7 @@ export class CodexConversation {
     const turn: ConversationTurnRecord = {
       id: randomUUID(),
       messages: [this.message('user', prompt, now)],
+      activities: [],
       status: 'starting',
       error: null,
       createdAt: now,
@@ -265,11 +270,29 @@ export class CodexConversation {
       !('method' in value) ||
       ![
         'item/agentMessage/delta',
+        'item/started',
+        'item/completed',
+        'item/commandExecution/outputDelta',
+        'item/mcpToolCall/progress',
+        'item/reasoning/summaryTextDelta',
+        'error',
         'turn/completed',
         'item/commandExecution/requestApproval',
         'item/fileChange/requestApproval',
-        'item/permissions/requestApproval'
+        'item/permissions/requestApproval',
+        'item/tool/requestUserInput'
       ].includes(String(value.method))
+    )
+      return false
+    if (
+      (value.method === 'item/started' || value.method === 'item/completed') &&
+      (!('params' in value) ||
+        typeof value.params !== 'object' ||
+        value.params === null ||
+        !('item' in value.params) ||
+        typeof value.params.item !== 'object' ||
+        value.params.item === null ||
+        !codexActivityItemSchema.safeParse(value.params.item).success)
     )
       return false
     const message = codexConversationMessageSchema.parse(value)
@@ -303,6 +326,46 @@ export class CodexConversation {
       return true
     }
     if (!this.acceptsTurn(message.params.turnId)) return false
+    if (message.method === 'item/started' || message.method === 'item/completed') {
+      this.recordActivityItem(message.params.item, message.method === 'item/completed')
+      return true
+    }
+    if (message.method === 'item/commandExecution/outputDelta') {
+      this.appendActivity(message.params.itemId, message.params.delta, 'command', 'Command output')
+      return true
+    }
+    if (message.method === 'item/mcpToolCall/progress') {
+      this.appendActivity(message.params.itemId, message.params.message, 'tool', 'Tool progress')
+      return true
+    }
+    if (message.method === 'item/reasoning/summaryTextDelta') {
+      this.appendActivity(
+        message.params.itemId,
+        message.params.delta,
+        'reasoning',
+        'Reasoning summary'
+      )
+      return true
+    }
+    if (message.method === 'error') {
+      this.addActivity(
+        null,
+        'failure',
+        message.params.willRetry ? 'inProgress' : 'failed',
+        message.params.willRetry ? 'Runtime retry' : 'Runtime failure',
+        message.params.error.message
+      )
+      return true
+    }
+    if (!('id' in message)) return false
+    const userInput = message.method === 'item/tool/requestUserInput'
+    this.addActivity(
+      String(message.id),
+      userInput ? 'userInput' : 'permission',
+      'declined',
+      userInput ? 'User input requested' : 'Permission requested',
+      message.params.reason ?? stringifyDetail(message.params.questions)
+    )
     this.process?.decline(message.id)
     return true
   }
@@ -361,6 +424,119 @@ export class CodexConversation {
     this.record.provider.turnId = turnId
     return true
   }
+
+  private recordActivityItem(item: CodexActivityItem, completed: boolean): void {
+    if (item.type === 'commandExecution')
+      this.upsertActivity(
+        item.id,
+        'command',
+        item.status,
+        item.command,
+        item.aggregatedOutput ?? ''
+      )
+    else if (item.type === 'fileChange')
+      this.upsertActivity(
+        item.id,
+        'fileChange',
+        item.status,
+        'File change',
+        item.changes
+          .map(({ path, kind, diff }) => `${path} (${kind})${diff ? `\n${diff}` : ''}`)
+          .join('\n')
+      )
+    else if (item.type === 'reasoning')
+      this.upsertActivity(
+        item.id,
+        'reasoning',
+        completed ? 'completed' : 'inProgress',
+        'Reasoning summary',
+        item.summary.join('\n')
+      )
+    else
+      this.upsertActivity(
+        item.id,
+        'tool',
+        item.status,
+        item.type === 'mcpToolCall' ? `${item.server}: ${item.tool}` : item.tool,
+        item.type === 'mcpToolCall'
+          ? (item.error?.message ?? stringifyDetail(item.result ?? item.arguments))
+          : stringifyDetail(item.contentItems ?? item.arguments)
+      )
+  }
+
+  private appendActivity(
+    providerItemId: string,
+    detail: string,
+    type: 'command' | 'tool' | 'reasoning',
+    title: string
+  ): void {
+    const turn = this.record.turns.at(-1)
+    const activity = turn?.activities.find((item) => item.providerItemId === providerItemId)
+    if (activity) {
+      activity.detail = `${activity.detail}${detail}`.slice(0, conversationTextMax)
+      activity.updatedAt = new Date().toISOString()
+    } else this.upsertActivity(providerItemId, type, 'inProgress', title, detail)
+    this.touch()
+    void this.changed().catch((error: unknown) => this.persistFailure(error))
+  }
+
+  private upsertActivity(
+    providerItemId: string,
+    type: ConversationActivity['type'],
+    status: ConversationActivity['status'],
+    title: string,
+    detail: string
+  ): void {
+    const turn = this.record.turns.at(-1)
+    if (!turn) return
+    const existing = turn.activities.find((activity) => activity.providerItemId === providerItemId)
+    const now = new Date().toISOString()
+    if (existing)
+      Object.assign(existing, {
+        type,
+        status,
+        title,
+        detail: detail.slice(0, conversationTextMax),
+        updatedAt: now
+      })
+    else
+      turn.activities.push({
+        id: randomUUID(),
+        providerItemId,
+        type,
+        status,
+        title,
+        detail: detail.slice(0, conversationTextMax),
+        createdAt: now,
+        updatedAt: now
+      })
+    this.touch(now)
+    void this.changed().catch((error: unknown) => this.persistFailure(error))
+  }
+
+  private addActivity(
+    providerItemId: string | null,
+    type: ConversationActivity['type'],
+    status: ConversationActivity['status'],
+    title: string,
+    detail: string
+  ): void {
+    const turn = this.record.turns.at(-1)
+    if (!turn) return
+    const now = new Date().toISOString()
+    turn.activities.push({
+      id: randomUUID(),
+      providerItemId,
+      type,
+      status,
+      title,
+      detail: detail.slice(0, conversationTextMax),
+      createdAt: now,
+      updatedAt: now
+    })
+    this.touch(now)
+    void this.changed().catch((error: unknown) => this.persistFailure(error))
+  }
 }
 
 function safeError(error: unknown): string {
@@ -371,4 +547,13 @@ function safeError(error: unknown): string {
         ? error
         : 'Conversation Turn failed.'
   ).slice(0, 300)
+}
+
+function stringifyDetail(value: unknown): string {
+  if (value === undefined) return ''
+  try {
+    return JSON.stringify(value, null, 2).slice(0, conversationTextMax)
+  } catch {
+    return ''
+  }
 }
