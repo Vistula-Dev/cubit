@@ -5,6 +5,7 @@ import {
   isConversationTurnActive,
   type ConversationActivity,
   type Conversation,
+  type ConversationModelTarget,
   type ConversationMessage,
   type ConversationRecord,
   type ConversationTurnRecord
@@ -23,10 +24,14 @@ export interface CodexConnection {
   process: OwnedProcess
   model?: string
   effort?: string
+  modelProvider?: string
 }
 
 type ChangeListener = (conversation: Conversation) => Promise<void> | void
-type ConversationConnector = (signal: AbortSignal) => Promise<CodexConnection>
+type ConversationConnector = (
+  signal: AbortSignal,
+  target: ConversationModelTarget | null
+) => Promise<CodexConnection>
 
 export class CodexConversation {
   readonly id: string
@@ -46,7 +51,12 @@ export class CodexConversation {
   private stopError?: unknown
   private stopping = false
 
-  constructor(projectId: string, emit: ChangeListener, saved?: ConversationRecord) {
+  constructor(
+    projectId: string,
+    emit: ChangeListener,
+    saved?: ConversationRecord,
+    initialTarget: ConversationModelTarget | null = null
+  ) {
     this.record = saved ?? {
       id: randomUUID(),
       projectId,
@@ -58,7 +68,8 @@ export class CodexConversation {
       error: null,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      provider: { threadId: null, turnId: null }
+      provider: { threadId: null, turnId: null },
+      target: initialTarget
     }
     this.id = this.record.id
     this.projectId = this.record.projectId
@@ -121,14 +132,15 @@ export class CodexConversation {
 
     try {
       await this.changed()
-      const connection = await connect(startupController.signal)
+      const connection = await connect(startupController.signal, this.record.target)
       this.attachProcess(connection.process)
       const policy = {
         cwd,
         sandbox: 'read-only' as const,
         approvalPolicy: 'never' as const,
         serviceName: 'ai_agile',
-        ...(connection.model ? { model: connection.model } : {})
+        ...(connection.model ? { model: connection.model } : {}),
+        ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})
       }
       const { thread } = await connection.process.request(
         this.record.provider.threadId ? 'thread/resume' : 'thread/start',
@@ -146,6 +158,7 @@ export class CodexConversation {
         {
           threadId: thread.id,
           input: [{ type: 'text', text: prompt }],
+          ...(connection.model ? { model: connection.model } : {}),
           ...(connection.effort ? { effort: connection.effort } : {})
         },
         turnStartSchema,
@@ -182,6 +195,15 @@ export class CodexConversation {
   async rename(title: string): Promise<void> {
     this.record.title = title
     this.record.titleIsCustom = true
+    this.touch()
+    await this.changed()
+  }
+
+  async selectTarget(target: ConversationModelTarget): Promise<void> {
+    if (this.active) throw new Error('Model Target cannot change during an active Turn.')
+    if (this.record.target?.providerId !== target.providerId)
+      this.record.provider = { threadId: null, turnId: null }
+    this.record.target = target
     this.touch()
     await this.changed()
   }

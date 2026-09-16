@@ -13,7 +13,12 @@ import {
 } from '@mantine/core'
 import { GearIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useState } from 'react'
-import type { ProviderConfig, ProviderRequest, ProviderStatus } from '../../../shared/providers'
+import {
+  providerNames,
+  type ProviderConfig,
+  type ProviderRequest,
+  type ProviderStatus
+} from '../../../shared/providers'
 
 type SendRequest = (request: ProviderRequest) => Promise<void>
 interface StatusProps {
@@ -260,7 +265,7 @@ function CredentialControls({ status, send }: StatusProps): React.JSX.Element {
 }
 
 function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
-  const name = { codex: 'Codex', ollama: 'Ollama', lmstudio: 'LM Studio' }[status.id]
+  const name = providerNames[status.id]
   return (
     <Card withBorder padding="lg">
       <Stack>
@@ -331,6 +336,11 @@ function ProviderSettingsContent(): React.JSX.Element {
 
 export default function ProviderSettings(): React.JSX.Element {
   const [opened, setOpened] = useState(false)
+  useEffect(() => {
+    const open = (): void => setOpened(true)
+    window.addEventListener('open-provider-settings', open)
+    return () => window.removeEventListener('open-provider-settings', open)
+  }, [])
   return (
     <>
       <Group justify="flex-end" mb="md">

@@ -3,6 +3,11 @@ import { z } from 'zod'
 export const providerIds = ['codex', 'ollama', 'lmstudio'] as const
 export const providerIdSchema = z.enum(providerIds)
 export type ProviderId = z.infer<typeof providerIdSchema>
+export const providerNames: Record<ProviderId, string> = {
+  codex: 'Codex',
+  ollama: 'Ollama',
+  lmstudio: 'LM Studio'
+}
 const label = z.string().min(1).max(200)
 const path = z
   .string()
@@ -82,6 +87,7 @@ export const providerRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.enum([
         'discover',
+        'login',
         'start',
         'refresh',
         'stop',
