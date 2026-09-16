@@ -1,4 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import {
+  agentRunReplySchema,
+  agentRunRequestSchema,
+  agentRunSnapshotSchema,
+  type AgentRunAPI
+} from '../shared/agentRuns'
 import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
 import {
   conversationEventSchema,
@@ -9,8 +15,9 @@ import {
 import { projectReplySchema, projectRequestSchema, type ProjectAPI } from '../shared/projects'
 
 interface AppApi {
-  projects: ProjectAPI
   providers: ProviderAPI
+  agentRuns: AgentRunAPI
+  projects: ProjectAPI
   conversations: ConversationAPI
 }
 
@@ -27,6 +34,20 @@ const api: AppApi = {
     request: async (request) => {
       const input = providerRequestSchema.parse(request)
       return providerReplySchema.parse(await ipcRenderer.invoke('providers:request', input))
+    }
+  },
+  agentRuns: {
+    request: async (request) => {
+      const input = agentRunRequestSchema.parse(request)
+      return agentRunReplySchema.parse(await ipcRenderer.invoke('agent-runs:request', input))
+    },
+    onEvent: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const result = agentRunSnapshotSchema.safeParse(value)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('agent-runs:event', receive)
+      return () => ipcRenderer.removeListener('agent-runs:event', receive)
     }
   },
   conversations: {

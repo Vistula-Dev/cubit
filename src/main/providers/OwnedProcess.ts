@@ -141,6 +141,10 @@ export class OwnedProcess {
     this.write({ id, result: { decision: 'decline' } })
   }
 
+  approve(id: number | string): void {
+    this.write({ id, result: { decision: 'accept' } })
+  }
+
   async request<T>(
     method: string,
     params: object,

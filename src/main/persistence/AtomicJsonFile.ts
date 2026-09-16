@@ -54,7 +54,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     if (
       !isRecord(document) ||
       !isSchemaVersion(document.schemaVersion) ||
-      document.schemaVersion.major !== this.schemaVersion.major
+      !isCurrentSchemaVersion(document.schemaVersion, this.schemaVersion)
     ) {
       return {
         ok: false,
@@ -72,12 +72,12 @@ export class AtomicJsonFile<T extends VersionedDocument> {
   }
 
   async write(document: T): Promise<PersistenceResult<void>> {
-    if (!hasWritableSchemaVersion(document, this.schemaVersion)) {
+    if (!hasCurrentSchemaVersion(document, this.schemaVersion)) {
       return {
         ok: false,
         error: {
           code: 'incompatible',
-          message: 'Refusing to overwrite persisted data with a newer schema version.'
+          message: 'Refusing to overwrite persisted data with an unsupported schema version.'
         }
       }
     }
@@ -136,7 +136,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
       if (!isRecord(document) || !isSchemaVersion(document.schemaVersion)) {
         return { code: 'corrupt', message: 'Persisted data has no valid schema version.' }
       }
-      return hasWritableSchemaVersion(document, this.schemaVersion)
+      return isCurrentSchemaVersion(document.schemaVersion, this.schemaVersion)
         ? undefined
         : {
             code: 'incompatible',
@@ -168,14 +168,20 @@ function isSchemaVersion(value: unknown): value is PersistenceSchemaVersion {
   )
 }
 
-function hasWritableSchemaVersion(
+function isCurrentSchemaVersion(
+  version: PersistenceSchemaVersion,
+  schemaVersion: PersistenceSchemaVersion
+): boolean {
+  return version.major === schemaVersion.major && version.minor === schemaVersion.minor
+}
+
+function hasCurrentSchemaVersion(
   document: unknown,
   schemaVersion: PersistenceSchemaVersion
 ): boolean {
   return (
     isRecord(document) &&
     isSchemaVersion(document.schemaVersion) &&
-    document.schemaVersion.major === schemaVersion.major &&
-    document.schemaVersion.minor <= schemaVersion.minor
+    isCurrentSchemaVersion(document.schemaVersion, schemaVersion)
   )
 }

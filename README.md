@@ -17,7 +17,9 @@ executable blank for PATH/common-install discovery, or choose a native executabl
 Windows Codex npm launchers are resolved to their native binary without a shell.
 Save configuration changes, then **Refresh status and models** or **Start / connect**.
 Model and reasoning selections are saved as provider defaults. Project Conversations use
-the configured Codex model under enforced read-only repository access; see
+the configured Codex model under enforced read-only repository access. Execution proposals use
+the selected Ollama or LM Studio model through isolated Codex inspection and estimate Turns, which must list
+and inspect relevant repository files before its JSON result is accepted; see
 [Provider Settings](docs/provider-settings.md) for the boundary and manual procedure.
 
 Codex uses your normal CLI login and optional Codex home. Sign in with `codex login`
@@ -32,8 +34,8 @@ shutdown terminate owned process trees; disconnecting never kills an external se
 Configuration is stored in `providers.json` in Electron's user-data directory.
 
 LM Studio uses its local `/api/v1/models` endpoint on `127.0.0.1:1234`
-by default. It discovers the `lms` CLI and can start or stop a server that ai-agile
-started. Existing servers remain running when disconnected.
+by default. It discovers the `lms` CLI and can start a server when needed. Because
+the CLI does not expose verifiable instance ownership, servers remain running when disconnected.
 
 Models and Codex reasoning efforts come from the runtime. Ollama and LM Studio do not
 expose an effort-level catalog through the endpoints used here, so the UI labels that
@@ -103,14 +105,14 @@ Electron test for every pull request and when code is pushed to `dev`.
 ### Testing
 
 ```bash
-# Existing Node test suites plus the Jest Conversation lifecycle suite
+# Node suites plus the Jest Project and Conversation lifecycle suites
 $ pnpm test
 
-# Run either unit-test lane independently
+# Run either test lane directly
 $ pnpm test:node
 $ pnpm test:jest
 
-# Build and run model-independent Electron E2E tests
+# Build and run the Electron E2E test
 $ pnpm test:e2e
 
 ```
@@ -119,9 +121,10 @@ Jest tests the public Conversation contract and lifecycle: strict IPC payloads, 
 parameters, thread resume, ordered output, terminal states, fail-closed approvals,
 interruption, malformed provider data, directory isolation, and secret-safe errors.
 
-The CI-safe Playwright test launches the built Electron app, verifies the renderer
-sandbox, creates a Git-backed Project, and opens its Conversation composer. Playwright output
-is kept under ignored `output/playwright/` and is not uploaded by CI.
+The CI-safe Playwright tests launch the built Electron app, verify the renderer sandbox,
+exercise Git-backed Project validation, open the Conversation composer, and check the Work Item
+timeline and Automation view. Playwright output is kept under ignored `output/playwright/` and is
+not uploaded by CI.
 
 Husky blocks a local push when `pnpm check` fails. The GitHub Actions `required` job
 reports failures on pull requests, but this private repository cannot enforce that

@@ -3,6 +3,11 @@ import { homedir } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
+import type {
+  ExecutionProposalRunRequest,
+  ExecutionProposalRunSnapshot
+} from '../../shared/agentRuns.ts'
+import type { ExecutionProposal } from '../../shared/executionProposal.ts'
 import {
   providerIds,
   providerNames,
@@ -10,6 +15,15 @@ import {
   type ProviderId,
   type ProviderStatus
 } from '../../shared/providers.ts'
+import { AgentRunManager } from '../agents/AgentRunManager.ts'
+import {
+  runCodexExecutionProposal,
+  type CodexExecutionProposalResult
+} from '../agents/CodexExecutionProposal.ts'
+import {
+  startCodexExecutionProposalProcess,
+  type LocalModelMetadata
+} from '../agents/CodexExecutionProposalProcess.ts'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/conversations.ts'
 import type { CodexConnection } from '../conversations/CodexConversation.ts'
 import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
@@ -38,6 +52,18 @@ interface Runtime {
   operation?: Promise<void>
 }
 
+interface StartingRun {
+  id: string
+  workItemId?: string
+  done: Promise<void>
+}
+
+type ExecutionProposalSelection = ExecutionProposalRunRequest & {
+  cwd: string
+  workItemName: string
+  workItemDescription: string
+}
+
 function runtime(id: ProviderId): Runtime {
   return {
     status: {
@@ -57,6 +83,7 @@ function runtime(id: ProviderId): Runtime {
 }
 
 export class ProviderManager {
+  private agentRuns = new AgentRunManager<ExecutionProposal>()
   private runtimes = Object.fromEntries(providerIds.map((id) => [id, runtime(id)])) as Record<
     ProviderId,
     Runtime
@@ -65,6 +92,9 @@ export class ProviderManager {
   private beforeShutdown: () => Promise<void> = async () => {}
   private hasActiveConversation: () => boolean = () => false
   private shuttingDown = false
+  private startingRun: StartingRun | undefined
+  private agentRunProvider: ProviderId | undefined
+  private executionProposalTools = new Map<string, CodexExecutionProposalResult['toolCalls']>()
   private codexExitListeners = new Set<() => void>()
 
   constructor(store: ProviderStore) {
@@ -168,6 +198,60 @@ export class ProviderManager {
     await this.store.configure(id, config)
     if (reconnect) runtime.status.models = []
     await this.discover(id)
+  }
+
+  agentRunSnapshots(): ExecutionProposalRunSnapshot[] {
+    return this.agentRuns.snapshots()
+  }
+
+  onAgentRun(listener: (snapshot: ExecutionProposalRunSnapshot) => void): () => void {
+    return this.agentRuns.subscribe(listener)
+  }
+
+  executionProposalToolCalls(runId: string): CodexExecutionProposalResult['toolCalls'] {
+    return [...(this.executionProposalTools.get(runId) ?? [])]
+  }
+
+  async startExecutionProposal(selection: ExecutionProposalSelection): Promise<void> {
+    if (this.shuttingDown) throw new Error('Application is shutting down.')
+    if (this.startingRun || this.agentRuns.hasActiveRun)
+      throw new Error('An Agent Run is already active.')
+    let started!: () => void
+    const done = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    this.startingRun = { id: selection.runId, workItemId: selection.workItemId, done }
+    try {
+      const metadata = await this.localModel(selection)
+      this.agentRunProvider = selection.provider
+      this.executionProposalTools.set(selection.runId, [])
+      const run = this.agentRuns.start(
+        selection.runId,
+        selection.workItemId,
+        (signal) => this.executionProposal(selection, metadata, signal),
+        'Execution proposal generation failed.'
+      )
+      void run.done.then(() => {
+        if (this.agentRunProvider === selection.provider) this.agentRunProvider = undefined
+      })
+    } finally {
+      this.startingRun = undefined
+      started()
+    }
+  }
+
+  async cancelAgentRun(runId: string): Promise<void> {
+    const starting = this.startingRun
+    if (starting?.id === runId) await starting.done
+    this.agentRuns.cancel(runId)
+  }
+
+  async discardAgentRuns(workItemId: string): Promise<void> {
+    const starting = this.startingRun
+    if (starting?.workItemId === workItemId) await starting.done
+    const run = this.agentRuns.latest(workItemId)
+    this.agentRuns.discard(workItemId)
+    if (run) this.executionProposalTools.delete(run.runId)
   }
 
   async connectConversation(
@@ -352,17 +436,14 @@ export class ProviderManager {
 
   private async codexProcess(runtime: Runtime, signal: AbortSignal): Promise<OwnedProcess> {
     if (runtime.process?.running) return runtime.process
+    if (runtime.process) {
+      const previous = runtime.process
+      runtime.process = undefined
+      await previous.stop()
+    }
     const config = this.store.config('codex')
     const credential = this.store.credential()
-    const args = [
-      'app-server',
-      '--listen',
-      'stdio://',
-      '-c',
-      `model_providers.ollama.base_url="http://127.0.0.1:${this.store.config('ollama').port}/v1"`,
-      '-c',
-      `model_providers.lmstudio.base_url="http://127.0.0.1:${this.store.config('lmstudio').port}/v1"`
-    ]
+    const args = ['app-server', '--listen', 'stdio://']
     // An imported API key is never written into Codex's own auth.json.
     if (credential) args.push('-c', 'cli_auth_credentials_store="ephemeral"')
     const child = this.launch('codex', runtime, args, {
@@ -394,12 +475,13 @@ export class ProviderManager {
     endpoint: string,
     schema: z.ZodType<T>,
     signal: AbortSignal,
-    body?: object
+    body?: object,
+    timeout = 5000
   ): Promise<T> {
     try {
       const path = endpoint.startsWith('/') ? endpoint : `/api/${endpoint}`
       const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
         redirect: 'error',
         ...(body
           ? {
@@ -427,6 +509,98 @@ export class ProviderManager {
       return schema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
     } catch {
       throw new Error('Provider did not return a valid local response. Check its port and version.')
+    }
+  }
+
+  private async localModel(selection: {
+    cwd: string
+    provider: Exclude<ProviderId, 'codex'>
+    model: string
+  }): Promise<LocalModelMetadata> {
+    if (
+      !isAbsolute(selection.cwd) ||
+      !(await stat(selection.cwd).then(
+        (details) => details.isDirectory(),
+        () => false
+      ))
+    )
+      throw new Error('Choose an existing absolute project directory.')
+    await this.check(selection.provider, true)
+    const provider = this.statuses().find(({ id }) => id === selection.provider)
+    const model = provider?.models.find(({ id }) => id === selection.model)
+    if (!provider?.available || !model) throw new Error('The selected local model is unavailable.')
+    const port = this.store.config(selection.provider).port
+    if (selection.provider === 'ollama') {
+      const details = await this.fetch(
+        port,
+        'show',
+        ollamaShowSchema,
+        new AbortController().signal,
+        {
+          model: selection.model
+        }
+      )
+      if (details.capabilities && !details.capabilities.includes('tools'))
+        throw new Error('The selected local model does not support tool calling.')
+      const contextWindows = Object.entries(details.model_info ?? {})
+        .filter(
+          ([key, value]) =>
+            key.endsWith('.context_length') &&
+            typeof value === 'number' &&
+            Number.isSafeInteger(value) &&
+            value > 0 &&
+            value <= 10_000_000
+        )
+        .map(([, value]) => value as number)
+      return { contextWindow: contextWindows.length ? Math.max(...contextWindows) : 32_768 }
+    }
+    const details = await this.fetch(
+      port,
+      '/api/v1/models',
+      lmStudioModelsSchema,
+      new AbortController().signal
+    )
+    const selected = details.models.find(({ key }) => key === selection.model)
+    if (!selected) throw new Error('The selected local model is unavailable.')
+    if (selected.capabilities?.trained_for_tool_use === false)
+      throw new Error('The selected local model does not support tool calling.')
+    const loadedContextWindows = (selected.loaded_instances ?? []).flatMap(({ config }) =>
+      config.context_length ? [config.context_length] : []
+    )
+    return {
+      contextWindow: loadedContextWindows.length
+        ? Math.max(...loadedContextWindows)
+        : (selected.max_context_length ?? 32_768)
+    }
+  }
+
+  private async executionProposal(
+    selection: ExecutionProposalSelection,
+    metadata: LocalModelMetadata,
+    signal: AbortSignal
+  ): Promise<ExecutionProposal> {
+    if (!this.store.config('codex').enabled)
+      throw new Error('Enable Codex before generating an execution proposal.')
+    await this.discover('codex')
+    const executable = this.runtimes.codex.status.executable
+    if (!executable) throw new Error('Codex is unavailable.')
+    const session = await startCodexExecutionProposalProcess(
+      executable,
+      selection.model,
+      metadata,
+      signal
+    )
+    const toolCalls = this.executionProposalTools.get(selection.runId)
+    try {
+      const result = await runCodexExecutionProposal(
+        session.process,
+        { ...selection, port: this.store.config(selection.provider).port },
+        signal,
+        (toolCall) => toolCalls?.push(toolCall)
+      )
+      return result.proposal
+    } finally {
+      await session.close()
     }
   }
 
@@ -572,6 +746,8 @@ export class ProviderManager {
 
   async stop(id: ProviderId): Promise<void> {
     const runtime = this.runtimes[id]
+    if (this.agentRunProvider === id || (id === 'codex' && this.agentRunProvider))
+      this.agentRuns.cancelActive()
     runtime.controller?.abort()
     const child = runtime.process
     runtime.process = undefined
@@ -584,6 +760,7 @@ export class ProviderManager {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true
+    this.agentRuns.cancelActive()
     await this.stopAll()
     await this.beforeShutdown()
   }

@@ -1,10 +1,12 @@
+import type { AgentRunAPI } from '../shared/agentRuns'
 import type { ProviderAPI } from '../shared/providers'
 import type { ConversationAPI } from '../shared/conversations'
 import type { ProjectAPI } from '../shared/projects'
 
 interface AppApi {
-  projects: ProjectAPI
   providers: ProviderAPI
+  agentRuns: AgentRunAPI
+  projects: ProjectAPI
   conversations: ConversationAPI
 }
 

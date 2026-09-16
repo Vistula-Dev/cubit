@@ -13,6 +13,13 @@
   --color-kanban-planning: #a16207;
   --color-kanban-review: #7e22ce;
   --color-kanban-running: #1d4ed8;
+  --color-proposal-1: #56b4e9;
+  --color-proposal-2: #009e73;
+  --color-proposal-3: #f0e442;
+  --color-proposal-4: #e69f00;
+  --color-proposal-5: #d55e00;
+  --color-proposal-6: #cc79a7;
+  --color-proposal-7: #0072b2;
   --font-sans: 'JetBrains Mono', monospace;
 }
 
@@ -28,9 +35,10 @@ body {
   --mantine-color-default-hover: var(--color-background-secondary);
   --mantine-color-default-color: var(--color-foreground);
   --mantine-color-default-border: var(--color-background-secondary);
+  --mantine-color-dimmed: var(--color-foreground-secondary);
   --mantine-color-disabled: var(--color-background-secondary);
   --mantine-color-disabled-color: var(--color-foreground-secondary);
-  --mantine-color-dimmed: var(--color-foreground-secondary);
+  --mantine-color-disabled-border: var(--color-background-secondary);
   --mantine-color-placeholder: var(--color-foreground);
   --mantine-color-anchor: var(--color-foreground);
   --mantine-color-error: var(--color-foreground);

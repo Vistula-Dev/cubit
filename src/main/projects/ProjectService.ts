@@ -12,7 +12,15 @@ import {
   type ProjectReply,
   type ProjectRequest
 } from '../../shared/projects.ts'
-import { canTransitionWorkItem } from '../../shared/workItemLifecycle.ts'
+import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
+import {
+  createWorkItemTimelineEntry,
+  type WorkItemTimelineEntryInput
+} from '../../shared/workItemTimeline.ts'
+import {
+  executionProposalRunEntries,
+  type ExecutionProposalRunSnapshot
+} from '../../shared/agentRuns.ts'
 import {
   PersistenceService,
   type PersistedAppState,
@@ -88,6 +96,43 @@ export class ProjectService {
     return repository.path
   }
 
+  async executionProposalContext(workItemId: string): Promise<{
+    cwd: string
+    workItemName: string
+    workItemDescription: string
+  }> {
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const workItem = state.value.workItems.find(({ id }) => id === workItemId)
+    if (!workItem?.assistanceMode) throw new Error('Assisted Work Item was not found.')
+    return {
+      cwd: await this.executionDirectory(workItem.projectId),
+      workItemName: workItem.name,
+      workItemDescription: workItem.description
+    }
+  }
+
+  async recordAgentRun(snapshot: ExecutionProposalRunSnapshot): Promise<void> {
+    const saved = await this.persistence.update((state) => {
+      const workItem = state.workItems.find(({ id }) => id === snapshot.workItemId)
+      if (!workItem?.assistanceMode) return { ok: true, value: state }
+      const entries = executionProposalRunEntries(workItem, snapshot).map((entry) =>
+        createWorkItemTimelineEntry(entry)
+      )
+      if (!entries.length) return { ok: true, value: state }
+      return {
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItem.id ? { ...item, timeline: [...item.timeline, ...entries] } : item
+          )
+        }
+      }
+    })
+    if (!saved.ok) throw new Error(saved.error.message)
+  }
+
   private async stateReply(projectId?: string): Promise<ProjectReply> {
     const state = await this.persistence.load()
     return state.ok
@@ -154,8 +199,8 @@ export class ProjectService {
           -1,
           ...state.workItems
             .filter(
-              ({ projectId, lifecycleState }) =>
-                projectId === command.projectId && lifecycleState === 'draft'
+              ({ projectId, timeline }) =>
+                projectId === command.projectId && getWorkItemLifecycle(timeline) === 'draft'
             )
             .map(({ ordering: itemOrdering }) => itemOrdering)
         ) + 1
@@ -165,8 +210,13 @@ export class ProjectService {
         name: command.name,
         description: command.description,
         assistanceMode: command.assistanceMode,
-        lifecycleState: 'draft',
-        ordering
+        ordering,
+        timeline: [
+          createWorkItemTimelineEntry({
+            type: 'work_item_created',
+            description: 'Work Item created.'
+          })
+        ]
       }
       return { ok: true as const, value: { ...state, workItems: [...state.workItems, workItem] } }
     }
@@ -188,7 +238,9 @@ export class ProjectService {
                   name: command.name,
                   description: command.description,
                   assistanceMode:
-                    item.lifecycleState === 'draft' ? command.assistanceMode : item.assistanceMode
+                    getWorkItemLifecycle(item.timeline) === 'draft'
+                      ? command.assistanceMode
+                      : item.assistanceMode
                 }
               : item
           )
@@ -215,11 +267,6 @@ export class ProjectService {
         ok: false as const,
         error: { code: 'invalid' as const, message: 'Work Item was not found.' }
       }
-    if (!canTransitionWorkItem(workItem.lifecycleState, command.lifecycleState))
-      return {
-        ok: false as const,
-        error: { code: 'invalid' as const, message: 'Invalid Work Item transition.' }
-      }
     const projectItemIds = new Set(
       state.workItems
         .filter(({ projectId }) => projectId === workItem.projectId)
@@ -235,6 +282,14 @@ export class ProjectService {
         ok: false as const,
         error: { code: 'invalid' as const, message: 'Invalid Work Item ordering.' }
       }
+    if (workItem.assistanceMode)
+      return {
+        ok: false as const,
+        error: {
+          code: 'invalid' as const,
+          message: 'Assisted Work Items cannot be moved manually.'
+        }
+      }
     const ordering = new Map(
       Object.values(command.itemOrder).flatMap((ids) =>
         ids.map((id, index) => [id, index] as const)
@@ -248,7 +303,15 @@ export class ProjectService {
           item.projectId === workItem.projectId
             ? {
                 ...item,
-                ...(item.id === workItem.id ? { lifecycleState: command.lifecycleState } : {}),
+                ...(item.id === workItem.id &&
+                getWorkItemLifecycle(item.timeline) !== command.lifecycleState
+                  ? {
+                      timeline: [
+                        ...item.timeline,
+                        createWorkItemTimelineEntry(moveTimelineEntry(command.lifecycleState))
+                      ]
+                    }
+                  : {}),
                 ordering: ordering.get(item.id)!
               }
             : item
@@ -269,6 +332,22 @@ export class ProjectService {
   private failure(error: string): ProjectReply {
     return projectReplySchema.parse({ ok: false, error })
   }
+}
+
+function moveTimelineEntry(
+  lifecycleState: Exclude<WorkItemLifecycle, 'execution_proposal' | 'execution_proposal_failed'>
+): WorkItemTimelineEntryInput {
+  const entries = {
+    draft: { type: 'moved_to_draft', description: 'Moved to Draft.' },
+    planning: { type: 'moved_to_planning', description: 'Moved to Planning.' },
+    implementing: { type: 'moved_to_implementing', description: 'Moved to Implementing.' },
+    review: { type: 'moved_to_review', description: 'Moved to Review.' },
+    completed: { type: 'moved_to_complete', description: 'Moved to Complete.' }
+  } as const satisfies Record<
+    Exclude<WorkItemLifecycle, 'execution_proposal' | 'execution_proposal_failed'>,
+    WorkItemTimelineEntryInput
+  >
+  return entries[lifecycleState]
 }
 
 async function resolveRepository(location: string): Promise<RepositoryResult> {

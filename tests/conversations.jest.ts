@@ -146,30 +146,20 @@ describe('public Conversation contract', () => {
 
     try {
       await service.load()
-      const created = await service.request({ action: 'send', projectId, prompt: 'immediate' })
-      expect(created.ok).toBe(true)
-      if (!created.ok || !created.conversation) return
-      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
-
-      expect(
-        await service.request({
-          action: 'selectTarget',
-          conversationId: created.conversation.id,
-          target: { providerId: 'codex', modelId: 'configured-model', effort: 'high' }
-        })
-      ).toMatchObject({
+      const created = await service.request({
+        action: 'send',
+        projectId,
+        prompt: 'selected',
+        target: { providerId: 'codex', modelId: 'configured-model', effort: 'high' }
+      })
+      expect(created).toMatchObject({
         ok: true,
         conversation: {
           target: { providerId: 'codex', modelId: 'configured-model', effort: 'high' }
         }
       })
-      const selectedTurn = await service.request({
-        action: 'send',
-        conversationId: created.conversation.id,
-        prompt: 'selected'
-      })
-      expect(selectedTurn.ok).toBe(true)
-      await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.status === 'completed')
+      if (!created.ok || !created.conversation) return
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
       expect(
         await service.request({
           action: 'selectTarget',

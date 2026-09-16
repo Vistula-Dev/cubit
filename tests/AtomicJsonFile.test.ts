@@ -23,24 +23,17 @@ test('atomically saves validated documents and preserves corrupt data', async ()
     assert.deepEqual(savedDocument.schemaVersion, schemaVersion)
     assert.match(savedDocument.savedAt, /^\d{4}-\d{2}-\d{2}T/)
 
-    const olderDocument = { ...document, schemaVersion: { major: 1, minor: 0 } }
-    assert.deepEqual(await file.write(olderDocument), { ok: true, value: undefined })
-    assert.deepEqual(
-      JSON.parse(await readFile(join(directory, 'projects.json'), 'utf8')).schemaVersion,
-      schemaVersion
-    )
-
     await writeFile(
       join(directory, 'projects.json'),
       JSON.stringify({ ...document, schemaVersion: { major: 1, minor: 0 } })
     )
-    assert.equal((await file.read(document)).ok, true)
+    assert.equal((await file.read(document)).ok, false)
 
     await writeFile(
       join(directory, 'projects.json'),
       JSON.stringify({ ...document, schemaVersion: { major: 1, minor: 2 } })
     )
-    assert.equal((await file.read(document)).ok, true)
+    assert.equal((await file.read(document)).ok, false)
 
     assert.equal((await file.write(document)).ok, false)
     assert.deepEqual(

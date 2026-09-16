@@ -1,4 +1,14 @@
-import { ActionIcon, Box, Button, Group, Modal, Stack, Text, Title } from '@mantine/core'
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Group,
+  Modal,
+  SegmentedControl,
+  Stack,
+  Text,
+  Title
+} from '@mantine/core'
 import { ChatCircleTextIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { BackButton } from '@renderer/components/BackButton'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
@@ -10,9 +20,13 @@ import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
+import { AutomationView } from '@renderer/views/AutomationView'
 import { useState, type SubmitEvent } from 'react'
+import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
 
 interface KanbanViewProps {
+  agentRuns: ExecutionProposalRunSnapshot[]
+  onCancelAgentRun: (runId: string) => void
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => Promise<void>
   onDeleteProject: () => Promise<void>
   onDeleteWorkItem: (workItem: WorkItem) => Promise<void>
@@ -28,6 +42,11 @@ interface KanbanViewProps {
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
   ) => Promise<void>
+  onGenerateExecutionProposal: (
+    workItem: WorkItem,
+    provider: 'ollama' | 'lmstudio',
+    model: string
+  ) => Promise<string | null>
   onOpenConversation: () => void
   onReturnToProjects: () => void
   project: Project
@@ -36,8 +55,8 @@ interface KanbanViewProps {
 
 interface EditProjectModalProps {
   onClose: () => void
-  onDeleteProject: () => void
-  onEditProject: (name: string, description: string, color: string) => void
+  onDeleteProject: () => Promise<void>
+  onEditProject: (name: string, description: string, color: string) => Promise<void>
   opened: boolean
   project: Project
 }
@@ -48,6 +67,8 @@ interface ProjectHeaderProps {
   onReturn: () => void
   project: Project
 }
+
+type ProjectViewMode = 'kanban' | 'automation'
 
 function EditProjectModal({
   onClose,
@@ -62,21 +83,18 @@ function EditProjectModal({
   const [color, setColor] = useState(project.color)
 
   const close = (): void => {
-    const nextName = name.trim() ? name : project.name
-    setName(nextName)
     setNameError(undefined)
-    onEditProject(nextName, description, color)
     onClose()
   }
 
-  const updateProject = (event: SubmitEvent<HTMLFormElement>): void => {
+  const updateProject = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
     if (!name.trim()) {
       setNameError('Project name is required')
       return
     }
 
-    onEditProject(name, description, color)
+    await onEditProject(name, description, color)
     onClose()
   }
 
@@ -171,12 +189,15 @@ function ProjectHeader({
 }
 
 function KanbanView({
+  agentRuns,
+  onCancelAgentRun,
   onCreateWorkItem,
   onDeleteProject,
   onDeleteWorkItem,
   onEditProject,
   onEditWorkItem,
   onMoveWorkItem,
+  onGenerateExecutionProposal,
   onOpenConversation,
   onReturnToProjects,
   project,
@@ -185,6 +206,7 @@ function KanbanView({
   const [creatingWorkItem, setCreatingWorkItem] = useState(false)
   const [editingProject, setEditingProject] = useState(false)
   const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
+  const [viewMode, setViewMode] = useState<ProjectViewMode>('kanban')
 
   return (
     <main className="mx-auto w-full max-w-7xl">
@@ -194,13 +216,41 @@ function KanbanView({
         onReturn={onReturnToProjects}
         project={project}
       />
-      <Box mt="md" pt="xs" style={{ borderTop: `2px solid ${project.color}` }}>
-        <KanbanBoard
-          onCreateWorkItem={() => setCreatingWorkItem(true)}
-          onMoveWorkItem={onMoveWorkItem}
-          onOpenWorkItem={setEditingWorkItem}
-          workItems={workItems}
+      <Group justify="flex-end" mt="md">
+        <SegmentedControl
+          aria-label="Project view"
+          data={[
+            { label: 'Kanban', value: 'kanban' },
+            { label: 'Automation', value: 'automation' }
+          ]}
+          onChange={(value) => setViewMode(value as ProjectViewMode)}
+          styles={{
+            indicator: { backgroundColor: 'var(--color-background)' },
+            label: { color: 'var(--color-foreground)' },
+            root: { backgroundColor: 'var(--color-background-secondary)' }
+          }}
+          value={viewMode}
         />
+      </Group>
+      <Box mt="md" pt="xs" style={{ borderTop: `2px solid ${project.color}` }}>
+        {viewMode === 'kanban' ? (
+          <KanbanBoard
+            onCreateWorkItem={() => setCreatingWorkItem(true)}
+            onMoveWorkItem={onMoveWorkItem}
+            onOpenWorkItem={setEditingWorkItem}
+            workItems={workItems}
+          />
+        ) : (
+          <AutomationView
+            agentRuns={agentRuns}
+            hasRepository={Boolean(project.repositoryLocation)}
+            onCancelAgentRun={onCancelAgentRun}
+            onGenerateExecutionProposal={(workItem, provider, model) =>
+              onGenerateExecutionProposal(workItem, provider, model)
+            }
+            workItems={workItems}
+          />
+        )}
       </Box>
       <EditProjectModal
         onClose={() => setEditingProject(false)}
@@ -216,7 +266,13 @@ function KanbanView({
       />
       {editingWorkItem && (
         <EditWorkItemModal
+          activeRun={agentRuns.find(({ workItemId }) => workItemId === editingWorkItem.id) ?? null}
+          anotherRunActive={agentRuns.some(
+            ({ status, workItemId }) => status === 'running' && workItemId !== editingWorkItem.id
+          )}
+          hasRepository={Boolean(project.repositoryLocation)}
           key={editingWorkItem.id}
+          onCancelAgentRun={onCancelAgentRun}
           onClose={() => setEditingWorkItem(null)}
           onDelete={() => {
             onDeleteWorkItem(editingWorkItem)
@@ -224,6 +280,9 @@ function KanbanView({
           }}
           onEdit={(name, description, assistanceMode) =>
             onEditWorkItem(editingWorkItem, name, description, assistanceMode)
+          }
+          onGenerateExecutionProposal={(provider, model) =>
+            onGenerateExecutionProposal(editingWorkItem, provider, model)
           }
           opened
           workItem={editingWorkItem}

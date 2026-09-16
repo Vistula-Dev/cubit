@@ -36,6 +36,74 @@ const runIdsSchema = z.object({
   threadId: z.string().min(1).max(200),
   turnId: z.string().min(1).max(200)
 })
+const commandActionSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('read'),
+    command: z.string().max(10_000),
+    name: z.string().max(1_000),
+    path: z.string().max(4096)
+  }),
+  z.object({
+    type: z.literal('listFiles'),
+    command: z.string().max(10_000),
+    path: z.string().max(4096).nullable().optional()
+  }),
+  z.object({
+    type: z.literal('search'),
+    command: z.string().max(10_000),
+    path: z.string().max(4096).nullable().optional(),
+    query: z.string().max(10_000).nullable().optional()
+  }),
+  z.object({ type: z.literal('unknown'), command: z.string().max(10_000) })
+])
+const commandExecutionSchema = z.object({
+  id: z.string().min(1).max(200),
+  type: z.literal('commandExecution'),
+  command: z.string().max(10_000),
+  cwd: z.string().max(4096),
+  status: z.enum(['inProgress', 'completed', 'failed', 'declined']),
+  commandActions: z.array(commandActionSchema).max(100)
+})
+export type CodexCommandExecution = z.infer<typeof commandExecutionSchema>
+export const codexAgentRunMessageSchema = z.union([
+  z.object({
+    method: z.literal('item/completed'),
+    params: runIdsSchema.extend({
+      item: z.union([
+        commandExecutionSchema,
+        z.object({
+          id: z.string().min(1).max(200),
+          type: z.literal('agentMessage'),
+          text: z.string().max(100_000)
+        })
+      ])
+    })
+  }),
+  z.object({
+    method: z.literal('turn/completed'),
+    params: z.object({
+      threadId: z.string().min(1).max(200),
+      turn: z.object({
+        id: z.string().min(1).max(200),
+        status: z.enum(['completed', 'interrupted', 'failed', 'inProgress'])
+      })
+    })
+  }),
+  z.object({
+    method: z.literal('item/commandExecution/requestApproval'),
+    id: z.union([z.number().int(), z.string()]),
+    params: runIdsSchema.extend({
+      itemId: z.string().min(1).max(200),
+      cwd: z.string().max(4096).nullable().optional(),
+      commandActions: z.array(commandActionSchema).max(100).nullable().optional()
+    })
+  }),
+  z.object({
+    method: z.enum(['item/fileChange/requestApproval', 'item/permissions/requestApproval']),
+    id: z.union([z.number().int(), z.string()]),
+    params: runIdsSchema.extend({ itemId: z.string().min(1).max(200) })
+  })
+])
 const itemStatusSchema = z.enum(['inProgress', 'completed', 'failed', 'declined'])
 const commandItemSchema = z.object({
   type: z.literal('commandExecution'),
@@ -181,18 +249,45 @@ export const ollamaVersionSchema = z.object({ version: z.string().max(200) })
 export const ollamaModelsSchema = z.object({
   models: z.array(z.object({ name: z.string().min(1).max(200) })).max(1000)
 })
-export const ollamaShowSchema = z.object({ capabilities: z.array(z.string()).optional() })
+export const ollamaShowSchema = z.object({
+  capabilities: z.array(z.string()).optional(),
+  model_info: z.record(z.string(), z.unknown()).optional(),
+  system: z.string().max(100_000).optional()
+})
 export const lmStudioModelsSchema = z.object({
   models: z
     .array(
       z.object({
         key: z.string().min(1).max(200),
         display_name: z.string().min(1).max(200),
-        type: z.string().max(100)
+        type: z.string().max(100),
+        max_context_length: z.number().int().positive().max(10_000_000).optional(),
+        loaded_instances: z
+          .array(
+            z.object({
+              config: z.object({
+                context_length: z.number().int().positive().max(10_000_000).optional()
+              })
+            })
+          )
+          .optional(),
+        capabilities: z
+          .object({
+            trained_for_tool_use: z.boolean().optional(),
+            reasoning: z.unknown().optional()
+          })
+          .optional()
       })
     )
     .max(10000)
 })
+export const lmStudioChatSchema = z.object({
+  choices: z
+    .array(z.object({ message: z.object({ content: z.string().max(100_000) }) }))
+    .min(1)
+    .max(100)
+})
+
 export const openAiModelsSchema = z.object({
   data: z.array(z.object({ id: z.string().min(1).max(200) })).max(10000)
 })

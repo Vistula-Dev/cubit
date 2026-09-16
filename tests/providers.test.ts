@@ -85,6 +85,29 @@ test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; mi
   assert.equal(page.data[0].supportedReasoningEfforts[0].reasoningEffort, 'future-effort')
 })
 
+test('execution proposal startup reports a safe directory error', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-run-'))
+  const manager = new ProviderManager(new ProviderStore(directory, storage))
+  try {
+    await assert.rejects(
+      manager.startExecutionProposal({
+        action: 'startExecutionProposal',
+        runId: crypto.randomUUID(),
+        workItemId: crypto.randomUUID(),
+        workItemName: 'Estimate a task',
+        workItemDescription: 'Use repository evidence.',
+        provider: 'ollama',
+        model: 'model',
+        cwd: join(directory, 'missing')
+      }),
+      /Choose an existing absolute project directory\./
+    )
+  } finally {
+    await manager.shutdown()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('provider settings persist independently; credentials are encrypted and redacted, insecure storage fails closed', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'ai-agile-store-'))
   try {
@@ -114,12 +137,6 @@ test('provider settings persist independently; credentials are encrypted and red
       getSelectedStorageBackend: () => 'basic_text'
     })
     await assert.rejects(insecure.setCredential('secret'), /unavailable/)
-    const legacy = JSON.parse(await readFile(join(directory, 'providers.json'), 'utf8'))
-    delete legacy.lmstudio
-    await writeFile(join(directory, 'providers.json'), JSON.stringify(legacy))
-    const migrated = new ProviderStore(directory, storage)
-    await migrated.load()
-    assert.equal(migrated.config('lmstudio').port, 1234)
     await writeFile(join(directory, 'providers.json'), 'corrupt')
     await assert.rejects(restored.load(), /could not be loaded/)
     assert.equal(await readFile(join(directory, 'providers.json'), 'utf8'), 'corrupt')
@@ -263,10 +280,21 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
       const chunks: Buffer[] = []
       request.on('data', (chunk) => chunks.push(chunk))
       request.on('end', () => {
-        const model = JSON.parse(Buffer.concat(chunks).toString()).model
+        const body = JSON.parse(Buffer.concat(chunks).toString())
+        const model = body.model
         response.end(
           JSON.stringify({
-            capabilities: model === 'embedding-model' ? ['embedding'] : ['completion', 'thinking']
+            capabilities:
+              model === 'embedding-model'
+                ? ['embedding']
+                : ['completion', 'thinking', 'tools', 'vision'],
+            model_info: {
+              'dynamic.context_length': 8192,
+              'general.architecture': 'dynamic',
+              'general.tags': null,
+              'general.thinking': true
+            },
+            system: 'Use dynamic tools.'
           })
         )
       })

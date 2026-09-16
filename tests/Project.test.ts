@@ -12,6 +12,7 @@ test('edits a project color with its content', () => {
   assert.equal(project.name, 'Renamed')
   assert.equal(project.description, 'Updated description')
   assert.equal(project.color, '#15803d')
+  assert.equal(project.repositoryLocation, '/first')
   assert.equal(project.id, id)
   assert.notEqual(project.id, otherProject.id)
 })

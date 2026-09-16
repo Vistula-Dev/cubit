@@ -16,14 +16,13 @@ This list may be updated as the project develops, but the foundations will stay 
 
 ## General coding standards
 
-- After editing files, you **MUST** run Prettier explicitly on every file you changed. Do not rely on editor format-on-save.
-
 - You **MUST** use best practices for TypeScript and every framework and package used.
 - Every logical entity that needs data **MUST** be defined as a class, interface, or type, as appropriate.
   - Each major class **MUST** be in its own file.
   - Simple types, especially props, **SHOULD** be defined alongside other entities they relate to.
   - In other cases, exercise judgment.
 - Every piece of information **MUST ONLY** be stored authoritatively in one place. All derivative information **MUST** be computed by reading from that place.
+- After editing files, you **MUST** run Prettier explicitly on every file you changed. Do not rely on editor format-on-save.
 
 ## Frontend rules
 
@@ -38,10 +37,12 @@ This list may be updated as the project develops, but the foundations will stay 
   - Discuss adding a theme color if the existing theme is insufficient.
 - Use Phosphor for icons. Never hardcode SVG tags.
 - Use Mantine styling, but always override Mantine colors with theme colors.
+- When a button cannot be used at a given moment, prefer disabling it to making it empty.
 
 ## Workplace rules
 
 - Ask questions liberally. Make sure to ask whenever the prompt is ambiguous, or when creative decisions need to be made.
+- When asked to fix an issue, with or without prior diagnosis, only apply the changes needed to address that issue, without touching unrelated or superfluous functionality.
 
 ## Agent skills
 

@@ -1,5 +1,6 @@
 import type { WorkItemLifecycle } from './WorkItem'
 import type { WorkItem } from './WorkItem'
+import type { WorkItemTimelineEntryInput } from '../../../shared/workItemTimeline.ts'
 
 export type KanbanColumnId = 'backlog' | 'planning' | 'running' | 'review' | 'done' | 'attention'
 
@@ -30,7 +31,7 @@ export const kanbanColumns: KanbanColumn[] = [
     id: 'planning',
     name: 'Planning',
     color: 'var(--color-kanban-planning)',
-    lifecycleStates: ['planning']
+    lifecycleStates: ['planning', 'execution_proposal']
   },
   {
     id: 'running',
@@ -42,7 +43,7 @@ export const kanbanColumns: KanbanColumn[] = [
     id: 'review',
     name: 'Review',
     color: 'var(--color-kanban-review)',
-    lifecycleStates: ['awaiting_publication_approval']
+    lifecycleStates: ['review']
   },
   {
     id: 'done',
@@ -54,24 +55,36 @@ export const kanbanColumns: KanbanColumn[] = [
     id: 'attention',
     name: 'Attention',
     color: 'var(--color-kanban-attention)',
-    lifecycleStates: ['failed']
+    lifecycleStates: ['execution_proposal_failed']
   }
 ]
 
-const nextLifecycleState: Record<WorkItemLifecycle, WorkItemLifecycle | null> = {
-  draft: 'planning',
-  planning: 'implementing',
-  implementing: 'awaiting_publication_approval',
-  awaiting_publication_approval: 'completed',
-  completed: null,
-  failed: 'planning'
+export function getKanbanMoveEntry(
+  columnId: KanbanColumnId
+): WorkItemTimelineEntryInput | undefined {
+  const entries: Partial<Record<KanbanColumnId, WorkItemTimelineEntryInput>> = {
+    backlog: { type: 'moved_to_draft', description: 'Moved to Draft.' },
+    planning: { type: 'moved_to_planning', description: 'Moved to Planning.' },
+    running: { type: 'moved_to_implementing', description: 'Moved to Implementing.' },
+    review: { type: 'moved_to_review', description: 'Moved to Review.' },
+    done: { type: 'moved_to_complete', description: 'Moved to Complete.' }
+  }
+  return entries[columnId]
 }
 
-export function canTransitionWorkItem(
-  current: WorkItemLifecycle,
-  next: WorkItemLifecycle
-): boolean {
-  return current === next || nextLifecycleState[current] === next
+export function canMoveWorkItemToColumn(workItem: WorkItem, columnId: KanbanColumnId): boolean {
+  return workItem.assistanceMode
+    ? getKanbanColumn(workItem.lifecycleState).id === columnId
+    : Boolean(getKanbanMoveEntry(columnId))
+}
+
+export function recordKanbanMove(workItem: WorkItem, columnId: KanbanColumnId): boolean {
+  if (!canMoveWorkItemToColumn(workItem, columnId)) return false
+  if (getKanbanColumn(workItem.lifecycleState).id === columnId) return true
+  const timelineEntry = getKanbanMoveEntry(columnId)
+  if (!timelineEntry) return false
+  workItem.recordTimelineEntry(timelineEntry)
+  return true
 }
 
 export function getKanbanColumn(lifecycleState: WorkItemLifecycle): KanbanColumn {
@@ -146,4 +159,21 @@ export function moveKanbanItem(
   if (sourceColumnId === dropTarget.columnId && sourceIndex === targetIndex) return itemOrder
   targetItems.splice(targetIndex, 0, workItemId)
   return nextOrder
+}
+
+export function moveKanbanItemOver(
+  itemOrder: KanbanItemOrder,
+  workItemId: string,
+  overWorkItemId: string
+): KanbanItemOrder {
+  const columnId = kanbanColumns.find(
+    ({ id }) => itemOrder[id].includes(workItemId) && itemOrder[id].includes(overWorkItemId)
+  )?.id
+  if (!columnId) return itemOrder
+  const sourceIndex = itemOrder[columnId].indexOf(workItemId)
+  const overIndex = itemOrder[columnId].indexOf(overWorkItemId)
+  return moveKanbanItem(itemOrder, workItemId, {
+    columnId,
+    index: overIndex + (sourceIndex < overIndex ? 1 : 0)
+  })
 }

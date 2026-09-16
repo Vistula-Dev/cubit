@@ -48,6 +48,7 @@ interface ConversationController {
   conversations: Conversation[]
   error: string | null
   projectLocked: boolean
+  target: ConversationModelTarget | null
   create: () => Promise<void>
   remove: (conversationId: string) => Promise<void>
   rename: (conversationId: string, title: string) => Promise<void>
@@ -150,7 +151,9 @@ function useConversation(
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [draftTarget, setDraftTarget] = useState<ConversationModelTarget | null>(null)
   const creatingRef = useRef(false)
+  const draftingRef = useRef(false)
 
   const request = useCallback(
     async (input: ConversationRequest): Promise<void> => {
@@ -161,7 +164,12 @@ function useConversation(
           const affectsSelection =
             input.action === 'send' ||
             input.action === 'stop' ||
+            (input.action === 'list' && conversationId === null && !draftingRef.current) ||
             (input.action === 'read' && 'conversationId' in input)
+          if (input.action === 'send' && reply.conversation) {
+            draftingRef.current = false
+            setDraftTarget(null)
+          }
           setConversation((current) =>
             affectsSelection || ('conversationId' in input && input.conversationId === current?.id)
               ? reply.conversation
@@ -186,6 +194,12 @@ function useConversation(
     },
     [conversationId, onConversationChange, projectId]
   )
+
+  useEffect(() => {
+    draftingRef.current = false
+    const reset = setTimeout(() => setDraftTarget(null), 0)
+    return () => clearTimeout(reset)
+  }, [projectId])
 
   useEffect(() => {
     const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
@@ -221,7 +235,10 @@ function useConversation(
     conversations,
     error,
     projectLocked: creating || Boolean(conversationId || conversation),
+    target: conversation?.target ?? draftTarget,
     create: () => {
+      draftingRef.current = true
+      setDraftTarget(null)
       setConversation(null)
       setError(null)
       onConversationChange({ conversationId: null, projectId: projectId ?? null })
@@ -229,11 +246,18 @@ function useConversation(
     },
     remove: (conversationId) => request({ action: 'delete', conversationId }),
     rename: (conversationId, title) => request({ action: 'rename', conversationId, title }),
-    select: (conversationId) => request({ action: 'read', conversationId }),
-    selectTarget: (target) =>
-      conversation
-        ? request({ action: 'selectTarget', conversationId: conversation.id, target })
-        : Promise.resolve(),
+    select: (conversationId) => {
+      draftingRef.current = false
+      setDraftTarget(null)
+      return request({ action: 'read', conversationId })
+    },
+    selectTarget: (target) => {
+      if (conversation)
+        return request({ action: 'selectTarget', conversationId: conversation.id, target })
+      draftingRef.current = true
+      setDraftTarget(target)
+      return Promise.resolve()
+    },
     send: async (prompt) => {
       if (!projectId) return
       const selectedId = conversationId ?? conversation?.id
@@ -245,7 +269,7 @@ function useConversation(
         await request(
           selectedId
             ? { action: 'send', conversationId: selectedId, prompt }
-            : { action: 'send', projectId, prompt }
+            : { action: 'send', projectId, prompt, target: draftTarget ?? undefined }
         )
       } finally {
         creatingRef.current = false
@@ -332,7 +356,7 @@ interface ModelTargetOption {
 
 interface ModelTargetSelectorsProps {
   active: boolean
-  conversation: Conversation | null
+  disabled: boolean
   model?: ProviderStatus['models'][number]
   onSelect: (target: ConversationModelTarget) => Promise<void>
   selected: ConversationModelTarget | null | undefined
@@ -340,7 +364,7 @@ interface ModelTargetSelectorsProps {
 }
 
 function ModelTargetSelectors(props: ModelTargetSelectorsProps): React.JSX.Element {
-  const { active, conversation, model, onSelect, selected, targets } = props
+  const { active, disabled, model, onSelect, selected, targets } = props
   const selectedValue = selected ? `${selected.providerId}:${selected.modelId}` : null
   const input = 'bg-background text-foreground border-foreground-secondary'
   return (
@@ -349,7 +373,7 @@ function ModelTargetSelectors(props: ModelTargetSelectorsProps): React.JSX.Eleme
         classNames={{ input }}
         id="conversation-model-target"
         searchable
-        disabled={active || !conversation}
+        disabled={active || disabled}
         label="Model Target"
         data={targets.map(({ value, label }) => ({ value, label }))}
         placeholder={selected ? `${selected.modelId} · unavailable` : 'Select a Model Target'}
@@ -381,16 +405,16 @@ function ModelTargetSelectors(props: ModelTargetSelectorsProps): React.JSX.Eleme
 
 interface ModelTargetHeaderProps {
   active: boolean
-  conversation: Conversation | null
+  disabled: boolean
   onSelect: (target: ConversationModelTarget) => Promise<void>
   login: () => Promise<void>
   refresh: (id: ProviderId) => Promise<void>
+  selected: ConversationModelTarget | null
   statuses: ProviderStatus[]
 }
 
 function ModelTargetHeader(props: ModelTargetHeaderProps): React.JSX.Element {
-  const { active, conversation, onSelect, login, refresh, statuses } = props
-  const selected = conversation?.target
+  const { active, disabled, onSelect, login, refresh, selected, statuses } = props
   const provider = statuses.find(({ id }) => id === selected?.providerId)
   const model = provider?.models.find(({ id }) => id === selected?.modelId)
   const targets = statuses.flatMap((status) =>
@@ -410,7 +434,7 @@ function ModelTargetHeader(props: ModelTargetHeaderProps): React.JSX.Element {
     <Stack gap="xs">
       <ModelTargetSelectors
         active={active}
-        conversation={conversation}
+        disabled={disabled}
         model={model}
         onSelect={onSelect}
         selected={selected}
@@ -589,15 +613,14 @@ export default function ConversationView(props: ConversationViewProps): React.JS
     select,
     selectTarget,
     send,
-    stop
+    stop,
+    target
   } = useConversation(project?.id, conversationId, onConversationChange)
   const { login, refresh, statuses } = useProviderStatuses()
-  const selectedProvider = statuses.find(({ id }) => id === conversation?.target?.providerId)
-  const selectedModel = selectedProvider?.models.some(
-    ({ id }) => id === conversation?.target?.modelId
-  )
+  const selectedProvider = statuses.find(({ id }) => id === target?.providerId)
+  const selectedModel = selectedProvider?.models.some(({ id }) => id === target?.modelId)
   const blocked =
-    conversation && (!conversation.target || !selectedProvider?.available || !selectedModel)
+    (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
       ? 'Select an available Model Target before sending.'
       : null
 
@@ -615,10 +638,11 @@ export default function ConversationView(props: ConversationViewProps): React.JS
         />
         <ModelTargetHeader
           active={active}
-          conversation={conversation}
+          disabled={!project}
           login={login}
           onSelect={selectTarget}
           refresh={refresh}
+          selected={target}
           statuses={statuses}
         />
         <Stack aria-live="polite">

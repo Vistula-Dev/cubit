@@ -14,7 +14,6 @@ const execute = promisify(execFile)
 test('public Project commands reject unusable repositories and retain the canonical checkout', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'ai-agile-projects-'))
   const validRepository = join(directory, 'valid')
-  const otherRepository = join(directory, 'other')
   const nestedDirectory = join(validRepository, 'nested')
   const nonRepository = join(directory, 'not-a-repository')
   const invalidRepository = join(directory, 'invalid')
@@ -26,7 +25,6 @@ test('public Project commands reject unusable repositories and retain the canoni
     await mkdir(join(invalidRepository, '.git'), { recursive: true })
     await writeFile(join(invalidRepository, '.git', 'HEAD'), 'not a valid HEAD')
     await execute('git', ['init', validRepository])
-    await execute('git', ['init', otherRepository])
 
     const persistence = new PersistenceService(directory)
     const projects = new ProjectService(persistence)
@@ -69,6 +67,11 @@ test('public Project commands reject unusable repositories and retain the canoni
     })
     assert.equal(workItem.ok, true)
     assert.equal(workItem.ok && workItem.workItems.length, 1)
+    if (workItem.ok) {
+      const context = await projects.executionProposalContext(workItem.workItems[0].id)
+      assert.equal(context.cwd, await realpath(validRepository))
+      assert.equal(context.workItemName, 'Work item')
+    }
     const edited = await projects.request({
       action: 'edit',
       projectId: reply.project.id,
@@ -118,13 +121,35 @@ test('public Project commands reject unusable repositories and retain the canoni
     assert.equal(crossProjectMove.ok, false)
     if (!crossProjectMove.ok) assert.equal(crossProjectMove.error, 'Invalid Work Item ordering.')
 
+    const manualMove = await projects.request({
+      action: 'moveWorkItem',
+      workItemId: otherWorkItemId,
+      lifecycleState: 'planning',
+      itemOrder: { planning: [otherWorkItemId] }
+    })
+    assert.equal(manualMove.ok, true)
+    if (manualMove.ok)
+      assert.equal(
+        manualMove.workItems.find(({ id }) => id === otherWorkItemId)?.timeline.at(-1)?.type,
+        'moved_to_planning'
+      )
+
+    const runId = crypto.randomUUID()
+    await projects.recordAgentRun({ runId, workItemId, status: 'running' })
+    await projects.recordAgentRun({ runId, workItemId, status: 'running' })
+    const stateWithRun = await projects.request({ action: 'state' })
+    assert.equal(stateWithRun.ok, true)
+    if (stateWithRun.ok)
+      assert.deepEqual(
+        stateWithRun.workItems
+          .find(({ id }) => id === workItemId)
+          ?.timeline.filter(({ agentRunId }) => agentRunId === runId)
+          .map(({ type }) => type),
+        ['execution_proposal_requested']
+      )
+
     const persisted = await persistence.load()
     assert.equal(persisted.ok && persisted.value.projects.length, 21)
-    const injected = await persistence.saveRendererState({
-      projects: [{ ...reply.project, repositoryLocation: otherRepository }],
-      workItems: []
-    })
-    assert.equal(injected.ok, false)
     assert.equal(
       await projects.executionDirectory(reply.project.id),
       await realpath(validRepository)

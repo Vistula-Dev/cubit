@@ -97,7 +97,7 @@ export const conversationRecordSchema = z
     id,
     projectId: id,
     title: z.string().min(1).max(200),
-    titleIsCustom: z.boolean().default(false),
+    titleIsCustom: z.boolean(),
     turns: z.array(conversationTurnRecordSchema).max(10_000),
     selectedTurnId: id.nullable(),
     status: z.enum(['idle', 'starting', 'active', 'completed', 'interrupted', 'failed']),
@@ -136,7 +136,9 @@ export const conversationRequestSchema = z.union([
     .strict()
     .and(
       z.union([
-        z.object({ projectId: id, prompt }).strict(),
+        z
+          .object({ projectId: id, prompt, target: conversationModelTargetSchema.optional() })
+          .strict(),
         z.object({ conversationId: id, prompt }).strict()
       ])
     ),

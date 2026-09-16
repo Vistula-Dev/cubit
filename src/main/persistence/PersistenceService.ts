@@ -1,17 +1,15 @@
 import { join } from 'node:path'
-import { AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile'
+import { AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
 import {
   appStateDocumentSchema,
   PERSISTENCE_SCHEMA_VERSION,
   persistedAppStateSchema,
-  rendererAppStateSchema,
   type AppStateDocument,
   type PersistedAppState
-} from './schemas'
+} from './schemas.ts'
 
 export type { PersistenceError, PersistenceResult } from './AtomicJsonFile'
 export type { PersistedAppState } from './schemas'
-export type { RendererAppState } from './schemas'
 
 export class PersistenceService {
   private readonly stateFile: AtomicJsonFile<AppStateDocument>
@@ -28,11 +26,14 @@ export class PersistenceService {
 
   async load(): Promise<PersistenceResult<PersistedAppState>> {
     const result = await this.stateFile.read(this.emptyDocument())
-    return result.ok ? { ok: true, value: result.value } : result
-  }
+    if (!result.ok) return result
 
-  async save(state: PersistedAppState): Promise<PersistenceResult<void>> {
-    return this.enqueue(() => this.saveNow(state))
+    const state: PersistedAppState = {
+      projects: result.value.projects,
+      conversations: result.value.conversations,
+      workItems: result.value.workItems
+    }
+    return { ok: true, value: state }
   }
 
   async update(
@@ -43,42 +44,6 @@ export class PersistenceService {
       if (!current.ok) return current
       const next = change(current.value)
       return next.ok ? this.saveNow(next.value) : next
-    })
-  }
-
-  async saveRendererState(state: unknown): Promise<PersistenceResult<void>> {
-    const parsed = rendererAppStateSchema.safeParse(state)
-    if (!parsed.success) {
-      return {
-        ok: false,
-        error: { code: 'invalid', message: 'Refusing to save invalid application state.' }
-      }
-    }
-    return this.update((current) => {
-      const repositories = new Map(
-        current.projects.map(({ id, repositoryLocation }) => [id, repositoryLocation])
-      )
-      if (
-        parsed.data.projects.some(
-          ({ id, repositoryLocation }) => repositories.get(id) !== repositoryLocation
-        )
-      ) {
-        return {
-          ok: false,
-          error: {
-            code: 'invalid',
-            message: 'Project repositories can only be set during creation.'
-          }
-        }
-      }
-      const projectIds = new Set(parsed.data.projects.map(({ id }) => id))
-      return {
-        ok: true,
-        value: {
-          ...parsed.data,
-          conversations: current.conversations.filter(({ projectId }) => projectIds.has(projectId))
-        }
-      }
     })
   }
 

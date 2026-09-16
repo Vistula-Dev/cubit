@@ -42,8 +42,9 @@ export class ProviderStore {
 
   async load(): Promise<void> {
     try {
-      const saved = JSON.parse(await readFile(join(this.directory, 'providers.json'), 'utf8'))
-      this.data = savedSchema.parse({ lmstudio: defaultProviderConfig('lmstudio'), ...saved })
+      this.data = savedSchema.parse(
+        JSON.parse(await readFile(join(this.directory, 'providers.json'), 'utf8'))
+      )
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
         throw new Error(
