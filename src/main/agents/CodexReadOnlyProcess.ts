@@ -9,7 +9,7 @@ export interface LocalModelMetadata {
   contextWindow: number
 }
 
-interface CodexExecutionProposalProcess {
+interface CodexReadOnlyProcess {
   close: () => Promise<void>
   process: OwnedProcess
 }
@@ -19,13 +19,13 @@ Use the shell tool through API tool calls. Never write a tool call as prose or J
 Run commands from the supplied working directory. Use git ls-files to list tracked files, rg to search, and the current shell's native read-only command to read files, such as cat on POSIX or Get-Content on PowerShell.
 Never modify files. Follow the developer instructions for the current task.`
 
-export async function startCodexExecutionProposalProcess(
+export async function startCodexReadOnlyProcess(
   executable: string,
   model: string,
   metadata: LocalModelMetadata,
   signal: AbortSignal
-): Promise<CodexExecutionProposalProcess> {
-  const home = await mkdtemp(join(tmpdir(), 'ai-agile-proposal-'))
+): Promise<CodexReadOnlyProcess> {
+  const home = await mkdtemp(join(tmpdir(), 'ai-agile-readonly-'))
   const catalog = join(home, 'models.json')
   await writeFile(
     catalog,

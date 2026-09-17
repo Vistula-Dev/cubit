@@ -1,0 +1,285 @@
+import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { z } from 'zod'
+import { providerNames, type ProviderId } from '../../shared/providers.ts'
+import type { OwnedProcess } from '../providers/OwnedProcess.ts'
+import {
+  codexAgentRunMessageSchema,
+  emptyResultSchema,
+  threadStartSchema,
+  turnStartSchema,
+  type CodexCommandExecution
+} from '../providers/protocol.ts'
+
+export interface CodexReadOnlyRunInput {
+  artifactLabel: string
+  cwd: string
+  developerInstructions: string
+  effort?: string
+  inspectionPrompt: string
+  model: string
+  outputSchema?: object
+  port?: number
+  provider: ProviderId
+  purpose: 'execution_proposal' | 'implementation_plan'
+  resultPrompt: string
+  runId: string
+  threadSource: string
+  workItemId: string
+}
+
+export interface CodexReadOnlyRunResult {
+  assistantText: string
+  toolCalls: CodexCommandExecution[]
+}
+
+interface ActiveTurn {
+  assistantText: string
+  completed: Promise<void>
+  finish: (error?: Error) => void
+  id?: string
+}
+
+const timeoutMs = 180_000
+const readOnlyThreadStartSchema = threadStartSchema.extend({
+  thread: z.object({
+    id: z.string().min(1).max(200),
+    cwd: z.string().max(4096).optional(),
+    model: z.string().min(1).max(200).optional(),
+    modelProvider: z.string().min(1).max(200).optional()
+  })
+})
+
+export async function runCodexReadOnly(
+  process: OwnedProcess,
+  input: CodexReadOnlyRunInput,
+  signal: AbortSignal,
+  onToolCall: (toolCall: CodexCommandExecution) => void = () => {}
+): Promise<CodexReadOnlyRunResult> {
+  const local = input.provider !== 'codex'
+  if (local && input.port === undefined) throw new Error('Local model port is required.')
+  const modelProvider = local ? `ai_agile_${input.provider}` : 'openai'
+  const { thread } = await process.request(
+    'thread/start',
+    {
+      approvalPolicy: 'on-request',
+      config: {
+        ...(local
+          ? {
+              model_providers: {
+                [modelProvider]: {
+                  name: providerNames[input.provider],
+                  base_url: `http://127.0.0.1:${input.port}/v1`,
+                  wire_api: 'responses'
+                }
+              }
+            }
+          : {}),
+        project_doc_max_bytes: 0
+      },
+      cwd: input.cwd,
+      developerInstructions: input.developerInstructions,
+      ephemeral: true,
+      model: input.model,
+      modelProvider,
+      personality: 'none',
+      sandbox: 'read-only',
+      serviceName: 'ai_agile',
+      threadSource: input.threadSource
+    },
+    readOnlyThreadStartSchema,
+    15_000,
+    signal
+  )
+  if (
+    (thread.cwd !== undefined && thread.cwd !== input.cwd) ||
+    (thread.model !== undefined && thread.model !== input.model) ||
+    (thread.modelProvider !== undefined && thread.modelProvider !== modelProvider) ||
+    (local &&
+      (thread.cwd === undefined ||
+        thread.model === undefined ||
+        thread.modelProvider === undefined))
+  )
+    throw new Error(`Codex started the ${input.artifactLabel} with unexpected metadata.`)
+
+  const repository = resolve(input.cwd)
+  const isRepositoryPath = (path: string, includeRoot: boolean): boolean => {
+    const fromRepository = relative(repository, resolve(input.cwd, path))
+    return (
+      (includeRoot || fromRepository !== '') &&
+      fromRepository !== '..' &&
+      !fromRepository.startsWith(`..${sep}`) &&
+      !isAbsolute(fromRepository)
+    )
+  }
+  const isReadOnlyRepositoryCommand = (command: string): boolean => {
+    const trimmed = command.trim()
+    if (trimmed === 'git ls-files') return true
+    return (
+      /^(?:Get-Content|cat|rg)(?:\s|$)/i.test(trimmed) &&
+      !/[;&|><`$:\r\n]/.test(trimmed) &&
+      !trimmed.includes('$(') &&
+      !/(?:^|\s)(?:[A-Za-z]:[\\/]|\\\\|\/|~[\\/]|\.\.[\\/])/.test(trimmed)
+    )
+  }
+  const toolCalls: CodexCommandExecution[] = []
+  let active: ActiveTurn | undefined
+  let terminalError: Error | undefined
+  const unsubscribe = process.onMessage((value) => {
+    const parsed = codexAgentRunMessageSchema.safeParse(value)
+    if (!parsed.success || parsed.data.params.threadId !== thread.id) return false
+    const message = parsed.data
+    if (message.method === 'turn/completed') {
+      if (!active || (active.id && message.params.turn.id !== active.id)) return false
+      active.id = message.params.turn.id
+      active.finish(
+        message.params.turn.status === 'completed'
+          ? undefined
+          : new Error(`Codex did not complete the ${input.artifactLabel} Turn.`)
+      )
+      return true
+    }
+    if (!active || (active.id && message.params.turnId !== active.id)) return false
+    active.id = message.params.turnId
+    if (message.method === 'item/completed') {
+      if (message.params.item.type === 'commandExecution') {
+        toolCalls.push(message.params.item)
+        onToolCall(message.params.item)
+      } else active.assistantText = message.params.item.text
+      return true
+    }
+    if (message.method === 'item/commandExecution/requestApproval') {
+      const cwd = resolve(message.params.cwd ?? input.cwd)
+      const actions = message.params.commandActions ?? []
+      if (
+        isRepositoryPath(cwd, true) &&
+        actions.length > 0 &&
+        actions.every((action) =>
+          action.type === 'unknown'
+            ? isReadOnlyRepositoryCommand(action.command)
+            : !action.path || isRepositoryPath(resolve(cwd, action.path), true)
+        )
+      )
+        process.approve(message.id)
+      else process.decline(message.id)
+    } else process.decline(message.id)
+    return true
+  })
+
+  const interrupt = (error: Error): void => {
+    terminalError = error
+    active?.finish(error)
+    if (active?.id)
+      void process
+        .request(
+          'turn/interrupt',
+          { threadId: thread.id, turnId: active.id },
+          emptyResultSchema,
+          5_000
+        )
+        .catch(() => undefined)
+  }
+  const cancel = (): void =>
+    interrupt(new Error(`Codex ${input.artifactLabel} generation was cancelled.`))
+  const timer = setTimeout(
+    () => interrupt(new Error(`Codex ${input.artifactLabel} generation timed out.`)),
+    timeoutMs
+  )
+  signal.addEventListener('abort', cancel, { once: true })
+
+  const runTurn = async (text: string, outputSchema?: object): Promise<string> => {
+    if (terminalError) throw terminalError
+    let settled = false
+    let settle!: (error?: Error) => void
+    const completed = new Promise<void>((resolve, reject) => {
+      settle = (error) => (error ? reject(error) : resolve())
+    })
+    void completed.catch(() => undefined)
+    const current: ActiveTurn = {
+      assistantText: '',
+      completed,
+      finish: (error) => {
+        if (settled) return
+        settled = true
+        settle(error)
+      }
+    }
+    active = current
+    try {
+      const started = await process.request(
+        'turn/start',
+        {
+          threadId: thread.id,
+          input: [{ type: 'text', text }],
+          responsesapiClientMetadata: {
+            agent_run_id: input.runId,
+            purpose: input.purpose,
+            work_item_id: input.workItemId
+          },
+          ...(input.effort ? { effort: input.effort } : {}),
+          ...(outputSchema ? { outputSchema } : {})
+        },
+        turnStartSchema,
+        15_000,
+        signal
+      )
+      if (current.id && current.id !== started.turn.id)
+        throw new Error(`Codex returned mismatched ${input.artifactLabel} Turn events.`)
+      current.id = started.turn.id
+      if (started.turn.status !== 'inProgress')
+        current.finish(
+          started.turn.status === 'completed'
+            ? undefined
+            : new Error(`Codex did not start the ${input.artifactLabel} Turn.`)
+        )
+      await completed
+      return current.assistantText
+    } finally {
+      if (active === current) active = undefined
+    }
+  }
+
+  try {
+    await runTurn(input.inspectionPrompt)
+    const completedCalls = toolCalls.filter(({ status }) => status === 'completed')
+    if (
+      !completedCalls.some(({ commandActions }) =>
+        commandActions.some(
+          (action) =>
+            action.type === 'listFiles' ||
+            (action.type === 'unknown' && action.command.trim() === 'git ls-files')
+        )
+      )
+    )
+      throw new Error(`Codex did not list repository files before ${input.artifactLabel}.`)
+    const readFiles = completedCalls.flatMap(({ commandActions }) =>
+      commandActions
+        .filter((action) => action.type === 'read')
+        .map(({ path }) => resolve(input.cwd, path))
+        .filter((path) => isRepositoryPath(path, false))
+    )
+    const unknownReads = completedCalls.flatMap(({ commandActions }) =>
+      commandActions.filter(
+        (action) =>
+          action.type === 'unknown' &&
+          /^(?:Get-Content|cat)(?:\s|$)/i.test(action.command.trim()) &&
+          isReadOnlyRepositoryCommand(action.command)
+      )
+    )
+    if (!readFiles.length && !unknownReads.length)
+      throw new Error(
+        `Codex did not inspect relevant repository files before ${input.artifactLabel}.`
+      )
+
+    return {
+      assistantText: await runTurn(input.resultPrompt, input.outputSchema),
+      toolCalls
+    }
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', cancel)
+    unsubscribe()
+    void process
+      .request('thread/unsubscribe', { threadId: thread.id }, emptyResultSchema, 5_000)
+      .catch(() => undefined)
+  }
+}

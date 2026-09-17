@@ -60,6 +60,12 @@ const fakeServer = String.raw`
         threadId: 'thread-1', turn: { id: 'turn-1', status: 'failed' }
       }});
     }
+    if (message.id === 'approval-environment') {
+      if (message.result?.decision === 'accept') return requestRead();
+      return send({ method: 'turn/completed', params: {
+        threadId: 'thread-1', turn: { id: 'turn-1', status: 'failed' }
+      }});
+    }
     if (message.id === 'approval-1') {
       if (message.result?.decision === 'accept') return requestRead();
       return send({ method: 'turn/completed', params: {
@@ -104,7 +110,8 @@ const fakeServer = String.raw`
         return send({ id: message.id, error: { code: -2, message: 'invalid metadata' } });
       if (text.startsWith('Inspection turn.')) {
         workItem = text.includes('Skip repository tools') ? 'skip' :
-          text.includes('Escape repository') ? 'escape' : 'inspect';
+          text.includes('Escape repository') ? 'escape' :
+          text.includes('Read environment') ? 'environment' : 'inspect';
         if (message.params.outputSchema)
           return send({ id: message.id, error: { code: -3, message: 'inspection was constrained' } });
         send({ id: message.id, result: { turn: { id: 'turn-1', status: 'inProgress' } } });
@@ -122,6 +129,11 @@ const fakeServer = String.raw`
           return send({ id: 'approval-escape', method: 'item/commandExecution/requestApproval', params: {
             threadId: 'thread-1', turnId: 'turn-1', itemId: 'escape', cwd: process.cwd(),
             commandActions: [{ type: 'unknown', command: 'cat /etc/passwd' }]
+          }});
+        if (workItem === 'environment')
+          return send({ id: 'approval-environment', method: 'item/commandExecution/requestApproval', params: {
+            threadId: 'thread-1', turnId: 'turn-1', itemId: 'environment', cwd: process.cwd(),
+            commandActions: [{ type: 'unknown', command: 'Get-Content env:PATH' }]
           }});
         return send({ id: 'approval-1', method: 'item/commandExecution/requestApproval', params: {
           threadId: 'thread-1', turnId: 'turn-1', itemId: 'list', cwd: process.cwd(),
@@ -229,6 +241,31 @@ test('declines POSIX reads outside the repository', async () => {
       runCodexExecutionProposal(
         child,
         { ...input, cwd: repository, workItemName: 'Escape repository' },
+        new AbortController().signal
+      ),
+      /did not complete/
+    )
+  } finally {
+    await child.stop()
+    await rm(repository, { recursive: true, force: true })
+  }
+})
+
+test('declines PowerShell provider reads outside the repository', async () => {
+  const repository = await mkdtemp(join(tmpdir(), 'ai-agile-codex-proposal-'))
+  const child = new OwnedProcess(
+    process.execPath,
+    ['-e', fakeServer],
+    process.env,
+    repository,
+    true,
+    () => {}
+  )
+  try {
+    await assert.rejects(
+      runCodexExecutionProposal(
+        child,
+        { ...input, cwd: repository, workItemName: 'Read environment' },
         new AbortController().signal
       ),
       /did not complete/

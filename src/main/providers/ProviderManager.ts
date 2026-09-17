@@ -21,9 +21,9 @@ import {
   type CodexExecutionProposalResult
 } from '../agents/CodexExecutionProposal.ts'
 import {
-  startCodexExecutionProposalProcess,
+  startCodexReadOnlyProcess,
   type LocalModelMetadata
-} from '../agents/CodexExecutionProposalProcess.ts'
+} from '../agents/CodexReadOnlyProcess.ts'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/conversations.ts'
 import type { CodexConnection } from '../conversations/CodexConversation.ts'
 import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
@@ -585,12 +585,7 @@ export class ProviderManager {
     await this.discover('codex')
     const executable = this.runtimes.codex.status.executable
     if (!executable) throw new Error('Codex is unavailable.')
-    const session = await startCodexExecutionProposalProcess(
-      executable,
-      selection.model,
-      metadata,
-      signal
-    )
+    const session = await startCodexReadOnlyProcess(executable, selection.model, metadata, signal)
     const toolCalls = this.executionProposalTools.get(selection.runId)
     try {
       const result = await runCodexExecutionProposal(
