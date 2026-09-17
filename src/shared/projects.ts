@@ -60,7 +60,14 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       workItemId: z.uuid(),
       lifecycleState: z
         .enum(workItemLifecycleStates)
-        .exclude(['execution_proposal', 'execution_proposal_failed']),
+        .exclude([
+          'execution_proposal',
+          'execution_proposal_failed',
+          'preparing_implementation_plan',
+          'implementation_plan_ready',
+          'implementation_plan_failed',
+          'implementation_pending'
+        ]),
       itemOrder: z.object({}).catchall(z.array(z.uuid()).max(10_000))
     })
     .strict(),

@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
 import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
+import { getCurrentWorkItemTimeline } from '../src/shared/workItemTimeline.ts'
 
 test('edits content and changes lifecycle and ordering independently', () => {
   const item = WorkItem.create('project', 'Draft', 'Initial description', false, 0)
@@ -102,4 +103,58 @@ test('derives assisted failure and retry states from timeline history', () => {
     description: 'Execution proposal requested again.'
   })
   assert.equal(item.lifecycleState, 'execution_proposal')
+})
+
+test('derives Implementation Plan and Gate 1 lifecycle states', () => {
+  const item = WorkItem.create('project', 'Assisted', '', true, 0)
+
+  item.recordTimelineEntry({
+    type: 'implementation_plan_requested',
+    description: 'Implementation Plan requested.'
+  })
+  assert.equal(item.lifecycleState, 'preparing_implementation_plan')
+  item.recordTimelineEntry({
+    type: 'implementation_plan_failed',
+    description: 'Implementation Plan failed.',
+    payload: { message: 'Provider unavailable.' }
+  })
+  assert.equal(item.lifecycleState, 'implementation_plan_failed')
+  item.recordTimelineEntry({
+    type: 'implementation_plan_requested',
+    description: 'Implementation Plan requested again.'
+  })
+  item.recordTimelineEntry({
+    type: 'implementation_plan_ready',
+    description: 'Implementation Plan is ready.',
+    payload: '# Scope\n\nImplement the requested feature.'
+  })
+  assert.equal(item.lifecycleState, 'implementation_plan_ready')
+  item.recordTimelineEntry({
+    type: 'implementation_plan_rejected',
+    description: 'Implementation Plan rejected.',
+    payload: { comment: 'Add a migration step.' }
+  })
+  assert.equal(item.lifecycleState, 'preparing_implementation_plan')
+  item.recordTimelineEntry({
+    type: 'implementation_plan_accepted',
+    description: 'Implementation Plan accepted.'
+  })
+  assert.equal(item.lifecycleState, 'implementation_pending')
+})
+
+test('keeps pre-reset events only as historical records', () => {
+  const item = WorkItem.create('project', 'Assisted', '', true, 0)
+  item.recordTimelineEntry({
+    type: 'implementation_plan_ready',
+    description: 'Implementation Plan is ready.',
+    payload: '# Scope\n\nOld evidence.'
+  })
+  item.recordTimelineEntry({ type: 'moved_to_draft', description: 'Reset to Draft.' })
+
+  assert.equal(item.timeline.length, 3)
+  assert.deepEqual(
+    getCurrentWorkItemTimeline(item.timeline).map(({ type }) => type),
+    ['moved_to_draft']
+  )
+  assert.equal(item.lifecycleState, 'draft')
 })

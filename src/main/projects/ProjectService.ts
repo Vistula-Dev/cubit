@@ -30,6 +30,15 @@ import {
 const executeFile = promisify(execFile)
 
 type RepositoryResult = { ok: true; path: string } | { ok: false; error: string }
+type ManualWorkItemLifecycle = Exclude<
+  WorkItemLifecycle,
+  | 'execution_proposal'
+  | 'execution_proposal_failed'
+  | 'preparing_implementation_plan'
+  | 'implementation_plan_ready'
+  | 'implementation_plan_failed'
+  | 'implementation_pending'
+>
 
 export class ProjectService {
   private readonly persistence: PersistenceService
@@ -334,19 +343,14 @@ export class ProjectService {
   }
 }
 
-function moveTimelineEntry(
-  lifecycleState: Exclude<WorkItemLifecycle, 'execution_proposal' | 'execution_proposal_failed'>
-): WorkItemTimelineEntryInput {
+function moveTimelineEntry(lifecycleState: ManualWorkItemLifecycle): WorkItemTimelineEntryInput {
   const entries = {
     draft: { type: 'moved_to_draft', description: 'Moved to Draft.' },
     planning: { type: 'moved_to_planning', description: 'Moved to Planning.' },
     implementing: { type: 'moved_to_implementing', description: 'Moved to Implementing.' },
     review: { type: 'moved_to_review', description: 'Moved to Review.' },
     completed: { type: 'moved_to_complete', description: 'Moved to Complete.' }
-  } as const satisfies Record<
-    Exclude<WorkItemLifecycle, 'execution_proposal' | 'execution_proposal_failed'>,
-    WorkItemTimelineEntryInput
-  >
+  } as const satisfies Record<ManualWorkItemLifecycle, WorkItemTimelineEntryInput>
   return entries[lifecycleState]
 }
 

@@ -176,6 +176,10 @@ test('derives the latest proposal and current failure from the timeline', () => 
   })
   assert.deepEqual(getLatestExecutionProposal(workItem), proposal)
   assert.equal(getCurrentExecutionProposalFailure(workItem), 'Provider unavailable.')
+
+  workItem.recordTimelineEntry({ type: 'moved_to_draft', description: 'Reset to Draft.' })
+  assert.equal(getLatestExecutionProposal(workItem), null)
+  assert.equal(getCurrentExecutionProposalFailure(workItem), null)
 })
 
 test('recovers a missed start before recording a retained failure', () => {

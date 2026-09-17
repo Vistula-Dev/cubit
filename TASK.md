@@ -1,132 +1,121 @@
-# Adding the difficulty estimator
+# Adding Implementation Plans
 
-We need to implement difficulty estimation for Work Items. We will need to perform several changes to the codebase to make it work correctly.
+The next step is adding Implementation Plans to the application. The Implementation Plan follows the Execution Proposal and contains much more detail.
 
-## Work Item Timeline
+## Relation to lifecycle
 
-Each Work Item must now have a Timeline. This will be the authoritative source of information about everything that happened in the Work Item. It must be a durable record: once an entry is added to the timeline, it must not ever leave it. In particular, if a Work Item returns to an earlier stage (e.g. because the user rejected an implementation), that must be recorded, and the prior events must stay as evidence.
+- Work Items with a valid Execution Proposal are ready to proceed to Implementation Plan.
+- Execution Proposal has no proper gate, so there is no backward path from there.
+- Proceeding to Implementation Plan is a user decision.
+- The following lifecycle states are required:
+  - `preparing_implementation_plan`
+  - `implementation_plan_ready`
+  - `implementation_plan_failed`
+- Non-failed states from this stage belong in the Planning Kanban column. The failed state belongs to Attention and is non-terminal.
 
-Each timeline entry must have:
+### Timeline events
 
-- a unique ID
-- entry timestamp
-- an Entry Type
-- a one-line description for display
-- payload as required
+The following Timeline eventsd will be needed:
 
-In the future, entries will need to record the user who caused the event (if relevant), but this is deferred until we have a user system.
+- Implementation Plan requested (Decision)
+- Implementation Plan ready (Info)
+- Implementation Plan failed (Error)
 
-An Entry Type is a semantic description of the recorded event. It will be drawn from a catalog, which will expand as the project develops. Each Entry Type has an associated Entry Level. The following Entry Levels will be used, from most to least important:
+## Implementation Plan structure
 
-- Fate (only used for WI creation, WI completion, and terminal WI failure)
-- Decision (specific inputs from the user that determine Work Item fate, e.g. accepting an implementation plan)
-- Error (any issue from which the system cannot recover without user intervention, may or may not fail the Work Item; generally corresponds to errors in the tools inside)
-- Warning (an issue which deserves user attention, but which does not prevent correct progress; generally corresponds to warnings in tools, or to fixable errors)
-- Info (relevant information which is not an issue, e.g., completion of an agent run)
-- Debug (highly detailed information for diagnosing complex issues, e.g., non-final agent deltas in runs).
+The Implementation Plan is a detailed document that describes the approach for implementing the requested feature. It will later be used for the implementation step.
 
-For now, we will have the following Entry Types for jobs with assistance:
+The Implementation Plan should contain the following sections:
 
-- Work Item Created (Fate)
-- Execution Proposal Requested (Decision)
-- Execution Proposal Ready (Info)
-- Execution Proposal Failed (Error)
+- Scope: the details of the feature to be implemented as inferred from the WI description and the existing repository; any reasonably imaginable aspects of the requested feature that are not in scope should be mentioned
+- Relevant code: first, relevant entities in the code (e.g. classes, types, components, or similar); second, files and/or modules affected by the changes; if a complete list of either would be excessively long, it can be abbreviated to 5-10 most relevant items, but a note below should mention the number of items left out
+- Implementation steps: the specific plan for implementing the requested feature, divided into atomic and ideally verifiable steps
+  - Atomic means that the step has one clear purpose, even if that means touching multiple lines across many files; there is no hard rule, but generally adding a new class, component, or mechanic is atomic
+  - Verifiable means that the agent can check the correctness of the step, either by executing tests or by applying tools
+  - There is no hard limit on the number of steps, but it should be guided by the complexity of the task (e.g. 20 is fine for a complex refactor, but adding one component likely fits in 3)
+- Validation strategy: the plan to ensure the alignment of the implementation with the requirements, which may include automated tests, checks by the agent, and user verification; however, given the AFK nature of the setup, the agent should be able to validate to high confidence without a human in the loop
+- Risks: any risks which need to be mitigated, such as security, safety, access levels, unintended actions, and others; may be empty if the requested change introduces no novel risks
+- Unresolved questions: any details in the implementation that cannot be inferred from the available information; may be empty
+- Limitations: any limitations of the proposed implementation that cannot be easily circumvented; may be empty
+- Assumptions: anything the agent needed to assume because relevant information was missing; may be empty
 
-Each entry must be recorded automatically as soon as the relevant action or event occurs.
+In the extremely unlikely case that a grossly ungrounded (absurd) task proceeds to this stage, the agent should explain this in the Scope section and omit the rest.
 
-Deleting a Work Item is destructive, and discards the timeline.
+## Agent setup
 
-### Jobs without assistance
+### Agent selection
 
-Jobs without assistance will generate different Timeline Events. The following additional Event Types will be needed:
+The user may select:
 
-- Moved to Draft (Decision)
-- Moved to Planning (Decision)
-- Moved to Implementing (Decision)
-- Moved to Review (Decision)
-- Moved to Complete (Decision)
+- any online OpenAI model from Codex
+- any local model from Ollama or LM Studio, provided that it is compatible with tools
 
-### Kanban drag-and-drop
+### Available tools
 
-Drag-and-drop should now be disabled for Work Items with assistance. It should work as before for items without assistance, except state changes should be recorded.
+The agent should have access to the shell tool and the ability to list and read files in the project repository. The agent must not have the ability to write to any files.
 
-### Timeline display
+### Required information
 
-The timeline should be displayed in the Work Item viewer. For now, make a crude, unfiltered display, replacing the obsolete model call form.
+The agent should inspect the following, to the extent it is meaningful for the given task and context:
 
-## Work Item lifecycle
+- all relevant files, both code and non-code (manifests, configs)
+- repository instructions, especially README and AGENTS.md
+- project structure, including subdirectories and modules
+- existing coding patterns
+- existing checks, including tests and CI hooks
 
-Work Items will have a different lifecycle depending on whether they have automation (assistance) enabled.
+The agent must also receive the Work Item title and description, as well as the content of the Execution Proposal. If the run comes after a Gate 1 rejection, it must receive the previous version of the plan and the rejection comment.
 
-Work Items without assistance will have a simple lifecycle:
+### Corrections after rejection
 
-- draft
-- planning
-- implementing
-- review
-- completed
+If the agent receives a Gate 1 rejection, it must start from the existing plan and work in the scope of the rejection comment. Any unrelated part of the plan must remain intact.
 
-Work Items with assistance will have a much more elaborate lifecycle with multiple steps and gates. For the time being, the following steps will be relevant:
+## Gate 1
 
-- draft (task drafting by a human, automation not started)
-- execution_proposal (an execution proposal is being or has been generated), belongs to the Planning Kanban stage
-- execution_proposal_failed (generating the execution proposal has failed); this belongs to the Attention Kanban stage, but it is a non-terminal error
+Gate 1 is the first major decision point in the process. At this stage, the human developer receives a complete evidence package and decides whether the item is ready to proceed to implementation.
 
-## Execution Proposal
+### Evidence
 
-The Execution Proposal is a brief, structured estimate of the effort and tooling required to complete an automated Work Item. It is not a full implementation plan; that comes later in the process. It is generated locally (Ollama/LM Studio) with a generally lightweight LLM.
+The evidence presented at this gate must include:
 
-### Structure
+- the Work Item name and description
+- the Execution Proposal
+- the Implementation Plan
 
-Each Execution Proposal must contain:
+### Decision
 
-- a difficulty estimate
-- a model category recommendation
-- a reasoning effort recommendation
-- a rationale
-- an uncertainty estimate
-- a missing context description
-- proposed execution limits
+The possible decisions are:
 
-The difficulty estimate must use the following scale:
+- Accept: this proceeds to implementation
+- Reject with comments: this sends the Work Item back to preparing the Implementation Plan; a comment is mandatory
 
-- trivial (change to one or a few lines)
-- easy (minor changes that affect one small section of the project)
-- medium (changes affecting several components or mechanics)
-- high (important changes in multiple places, or adding major new elements)
-- very high (major changes across various sections of the project)
-- monumental (changes tantamount to a complete rewrite, or requiring a fundamental change of the tech stack)
+### Timeline events
 
-The estimate should account for the state of the project: the same change may be more impactful in some setups than in others. It must not be based on blindly counting affected components, but rather on a qualitative assessment of the impact of the changes.
+The following Timeline events will be needed:
 
-Since we currently have no reliable data on model performance, and model availability may change with time, use generic terms for model-related recommendations. For the model, use the scale: fast (like GPT Luna, Claude Haiku), balanced (GPT Terra, Claude Sonnet), strong (GPT Sol, Claude Opus), colossal (GPT Astra, Claude Fable). For the reasoning effor, use the scale: low, medium, high, very high.
+- Implementation Plan accepted (Decision)
+- Implementation Plan rejected (Decision)
 
-The rationale should explain the decisions on difficulty, model, and thinking level. It should be reasonably terse, but without a hard word limit.
+Remember that rejecting the plan should not roll back the Timeline, but rather stay as a recorded decision.
 
-The uncertainty estimate should meaningfully assess how precise the estimates are based on the available information. The scale is: low (i.e. high confidence), medium, high.
+## Interface
 
-Missing context should include any information that would improve the quality of the estimation. It should refer to both the task description and the repository context. It may be empty if the model is happy with the available context.
+- The Implementation Plan should have its own page in the Automation View
+- The Implementation Plan page should become accessible only if the Work Item has a valid Execution Proposal
+- The Implementation Plan page should hold the form for requesting the plan, and show the plan when available
+- The Implementation Plan request form should allow the user to select the model, and reasoning effort if supported
+- It should be possible to re-request the plan after a failure, but not after one is ready
+- If multiple versions of the Implementation Plan exist (i.e., after rejections), the user should be able to browse them
+- Gate 1 should have its own page
+- The Gate 1 page should display the full current evidence package in a convenient form
+- The Gate 1 page should have a button to accept the plan and a text editor to write a rejection comment
 
-Execution Limits are hard rules that limit the extent of work in the implementation stage (and hence provider token usage). For now, only include a wall clock limit, but create a proper home for the limits that will allow arbitrary extensions.
+## Other business
 
-### Mechanics
+Add the option to reset a task to draft without deleting
 
-The Execution Proposal should be generated through an Agent Run. Create a class for the runs. Remember to separate general Agent Run logic that may be reused in later stages from logic fully specific to this task.
+- This is a destructive action: it keeps the Timeline, but discards other evidence (Execution Proposals, Implementation Plans, etc.)
 
-There may be only one active Agent Run for each Work Item, and at least for the time being, only one active Agent Run application-wide.
+## Final remarks
 
-The Agent Run must be fully detached from the component that created it. The user should be able to exit the viewer and return later to see the results.
-
-### Interface
-
-Add a button to generate an execution proposal for Work Items with assistance. Respect the run rules above.
-
-Create an automation view for inspecting Work Items with assistance. It should at least contain a list of relevant Work Items that permits switching, and a viewer to inspect different part of the automation workflow. Make it modular to easily implement future stages. For now, only include a view for the Execution Proposal.
-
-Make it easy and ergonomic to switch between Kanban and automation views.
-
-## Redundant code
-
-`CodexRun` is slated for removal, so you must not rely on it for the implementation.
-
-You should remove all code (frontend and backend) related to the summary task, except the parts that remain relevant to the instant task (e.g., repository context). Remove all that remains of the model runner in Work Item modals.
+Please split this task into verifiable steps and present the steps to me before making any changes. If anything is unclear after reading this file, please ask follow-up questions. Good luck and have fun.
