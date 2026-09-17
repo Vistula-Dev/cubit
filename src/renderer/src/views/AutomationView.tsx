@@ -3,10 +3,10 @@ import { ExecutionProposalView } from '@renderer/components/ExecutionProposalVie
 import { getKanbanColumn } from '@renderer/models/kanban'
 import type { WorkItem } from '@renderer/models/WorkItem'
 import { useState } from 'react'
-import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
+import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 
 interface AutomationViewProps {
-  agentRuns: ExecutionProposalRunSnapshot[]
+  agentRuns: AgentRunSnapshot[]
   hasRepository: boolean
   onCancelAgentRun: (runId: string) => void
   onGenerateExecutionProposal: (
@@ -104,7 +104,8 @@ export function AutomationView({
       </Stack>
     )
 
-  const activeRun = agentRuns.find(({ workItemId }) => workItemId === selectedWorkItem.id) ?? null
+  const run = agentRuns.find(({ workItemId }) => workItemId === selectedWorkItem.id)
+  const activeRun = run?.kind === 'execution_proposal' ? run : null
   const anotherRunActive = agentRuns.some(
     ({ status, workItemId }) => status === 'running' && workItemId !== selectedWorkItem.id
   )

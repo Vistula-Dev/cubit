@@ -83,7 +83,7 @@ function runtime(id: ProviderId): Runtime {
 }
 
 export class ProviderManager {
-  private agentRuns = new AgentRunManager<ExecutionProposal>()
+  private agentRuns = new AgentRunManager<ExecutionProposal, 'execution_proposal'>()
   private runtimes = Object.fromEntries(providerIds.map((id) => [id, runtime(id)])) as Record<
     ProviderId,
     Runtime
@@ -226,6 +226,7 @@ export class ProviderManager {
       this.agentRunProvider = selection.provider
       this.executionProposalTools.set(selection.runId, [])
       const run = this.agentRuns.start(
+        'execution_proposal',
         selection.runId,
         selection.workItemId,
         (signal) => this.executionProposal(selection, metadata, signal),

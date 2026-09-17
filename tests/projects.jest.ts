@@ -135,8 +135,18 @@ test('public Project commands reject unusable repositories and retain the canoni
       )
 
     const runId = crypto.randomUUID()
-    await projects.recordAgentRun({ runId, workItemId, status: 'running' })
-    await projects.recordAgentRun({ runId, workItemId, status: 'running' })
+    await projects.recordAgentRun({
+      kind: 'execution_proposal',
+      runId,
+      workItemId,
+      status: 'running'
+    })
+    await projects.recordAgentRun({
+      kind: 'execution_proposal',
+      runId,
+      workItemId,
+      status: 'running'
+    })
     const stateWithRun = await projects.request({ action: 'state' })
     assert.equal(stateWithRun.ok, true)
     if (stateWithRun.ok)

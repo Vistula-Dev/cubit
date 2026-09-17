@@ -4,7 +4,7 @@ import { z } from 'zod'
 import {
   agentRunReplySchema,
   agentRunRequestSchema,
-  agentRunSnapshotSchema
+  executionProposalRunSnapshotSchema
 } from '../../shared/agentRuns.ts'
 import {
   providerReplySchema,
@@ -56,7 +56,7 @@ export async function registerProviders(
   await Promise.all(providerIds.map((id) => manager.discover(id)))
   await Promise.all(providerIds.map((id) => manager.check(id, true)))
   manager.onAgentRun((snapshot) => {
-    const event = agentRunSnapshotSchema.parse(snapshot)
+    const event = executionProposalRunSnapshotSchema.parse(snapshot)
     void projects
       .recordAgentRun(event)
       .then(() => {
@@ -200,6 +200,7 @@ export async function registerProviders(
       if (request.data.action === 'startExecutionProposal')
         await projects
           .recordAgentRun({
+            kind: 'execution_proposal',
             runId: request.data.runId,
             workItemId: request.data.workItemId,
             status: 'failed',

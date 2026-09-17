@@ -132,6 +132,7 @@ test('validates the narrow execution proposal Agent Run contract', () => {
   assert.equal(agentRunRequestSchema.safeParse({ ...request, cwd: process.cwd() }).success, false)
   assert.equal(
     agentRunSnapshotSchema.safeParse({
+      kind: 'execution_proposal',
       runId: request.runId,
       workItemId: request.workItemId,
       status: 'completed',
@@ -139,12 +140,37 @@ test('validates the narrow execution proposal Agent Run contract', () => {
     }).success,
     true
   )
+  assert.equal(
+    agentRunSnapshotSchema.safeParse({
+      kind: 'implementation_plan',
+      runId: request.runId,
+      workItemId: request.workItemId,
+      status: 'completed',
+      result: '# Scope\n\nImplement the requested feature.'
+    }).success,
+    true
+  )
+  assert.equal(
+    agentRunSnapshotSchema.safeParse({
+      kind: 'implementation_plan',
+      runId: request.runId,
+      workItemId: request.workItemId,
+      status: 'completed',
+      result: proposal
+    }).success,
+    false
+  )
 })
 
 test('records each replayed Agent Run transition exactly once', () => {
   const workItem = WorkItem.create(crypto.randomUUID(), 'Assisted task', '', true, 0)
   const runId = crypto.randomUUID()
-  const running = { runId, workItemId: workItem.id, status: 'running' } as const
+  const running = {
+    kind: 'execution_proposal',
+    runId,
+    workItemId: workItem.id,
+    status: 'running'
+  } as const
   const completed = { ...running, status: 'completed', result: proposal } as const
 
   assert.equal(recordExecutionProposalRun(workItem, running), true)
@@ -188,6 +214,7 @@ test('recovers a missed start before recording a retained failure', () => {
 
   assert.equal(
     recordExecutionProposalRun(workItem, {
+      kind: 'execution_proposal',
       runId,
       workItemId: workItem.id,
       status: 'failed',

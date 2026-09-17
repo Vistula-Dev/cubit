@@ -5,20 +5,22 @@ import {
   type AgentRunSnapshot
 } from './AgentRun.ts'
 
-export class AgentRunManager<Result> {
-  private active: AgentRun<Result> | undefined
-  private latestByWorkItem = new Map<string, AgentRun<Result>>()
-  private listeners = new Set<AgentRunListener<Result>>()
+export class AgentRunManager<Result, Kind extends string = string> {
+  private active: AgentRun<Result, Kind> | undefined
+  private latestByWorkItem = new Map<string, AgentRun<Result, Kind>>()
+  private listeners = new Set<AgentRunListener<Result, Kind>>()
 
   start(
+    kind: Kind,
     runId: string,
     workItemId: string,
     execute: AgentRunExecutor<Result>,
     failureMessage?: string
-  ): AgentRun<Result> {
+  ): AgentRun<Result, Kind> {
     if (this.active) throw new Error('An Agent Run is already active.')
 
     const run = new AgentRun(
+      kind,
       runId,
       workItemId,
       execute,
@@ -34,11 +36,11 @@ export class AgentRunManager<Result> {
     return run
   }
 
-  latest(workItemId: string): AgentRunSnapshot<Result> | null {
+  latest(workItemId: string): AgentRunSnapshot<Result, Kind> | null {
     return this.latestByWorkItem.get(workItemId)?.snapshot ?? null
   }
 
-  snapshots(): AgentRunSnapshot<Result>[] {
+  snapshots(): AgentRunSnapshot<Result, Kind>[] {
     return [...this.latestByWorkItem.values()].map(({ snapshot }) => snapshot)
   }
 
@@ -59,7 +61,7 @@ export class AgentRunManager<Result> {
     this.latestByWorkItem.delete(workItemId)
   }
 
-  subscribe(listener: AgentRunListener<Result>): () => void {
+  subscribe(listener: AgentRunListener<Result, Kind>): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }

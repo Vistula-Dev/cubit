@@ -4,14 +4,14 @@ import { AgentRunManager } from '../src/main/agents/AgentRunManager.ts'
 import type { AgentRunSnapshot } from '../src/main/agents/AgentRun.ts'
 
 test('keeps a detached run and its result after its listener leaves', async () => {
-  const manager = new AgentRunManager<string>()
-  const events: AgentRunSnapshot<string>[] = []
+  const manager = new AgentRunManager<string, 'execution_proposal'>()
+  const events: AgentRunSnapshot<string, 'execution_proposal'>[] = []
   let complete!: (result: string) => void
   const result = new Promise<string>((resolve) => {
     complete = resolve
   })
   const unsubscribe = manager.subscribe((event) => events.push(event))
-  const run = manager.start('run-1', 'work-item-1', () => result)
+  const run = manager.start('execution_proposal', 'run-1', 'work-item-1', () => result)
 
   assert.equal(events[0]?.status, 'running')
   unsubscribe()
@@ -19,6 +19,7 @@ test('keeps a detached run and its result after its listener leaves', async () =
   await run.done
 
   assert.deepEqual(manager.latest('work-item-1'), {
+    kind: 'execution_proposal',
     runId: 'run-1',
     workItemId: 'work-item-1',
     status: 'completed',
@@ -28,15 +29,15 @@ test('keeps a detached run and its result after its listener leaves', async () =
 })
 
 test('allows only one active run application-wide and cancels it by ID', async () => {
-  const manager = new AgentRunManager<string>()
+  const manager = new AgentRunManager<string, 'execution_proposal' | 'implementation_plan'>()
   let signal: AbortSignal | undefined
-  const run = manager.start('run-1', 'work-item-1', (runSignal) => {
+  const run = manager.start('execution_proposal', 'run-1', 'work-item-1', (runSignal) => {
     signal = runSignal
     return new Promise(() => {})
   })
 
   assert.throws(
-    () => manager.start('run-2', 'work-item-2', async () => 'proposal'),
+    () => manager.start('implementation_plan', 'run-2', 'work-item-2', async () => 'proposal'),
     /already active/
   )
   manager.cancel('another-run')

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { executionProposalSchema } from './executionProposal.ts'
+import { implementationPlanSchema } from './implementationPlan.ts'
 import type { WorkItemTimelineEntry, WorkItemTimelineEntryInput } from './workItemTimeline.ts'
 
 const runId = z.uuid()
@@ -26,27 +27,49 @@ export type ExecutionProposalRunRequest = Extract<
   { action: 'startExecutionProposal' }
 >
 
-export const agentRunSnapshotSchema = z.discriminatedUnion('status', [
-  z.object({ runId, workItemId, status: z.literal('running') }).strict(),
+const executionProposalRun = { kind: z.literal('execution_proposal'), runId, workItemId }
+const implementationPlanRun = { kind: z.literal('implementation_plan'), runId, workItemId }
+const failureMessage = z.string().min(1).max(300)
+
+export const executionProposalRunSnapshotSchema = z.discriminatedUnion('status', [
+  z.object({ ...executionProposalRun, status: z.literal('running') }).strict(),
   z
     .object({
-      runId,
-      workItemId,
+      ...executionProposalRun,
       status: z.literal('completed'),
       result: executionProposalSchema
     })
     .strict(),
   z
+    .object({ ...executionProposalRun, status: z.literal('failed'), message: failureMessage })
+    .strict(),
+  z.object({ ...executionProposalRun, status: z.literal('interrupted') }).strict()
+])
+export const implementationPlanRunSnapshotSchema = z.discriminatedUnion('status', [
+  z.object({ ...implementationPlanRun, status: z.literal('running') }).strict(),
+  z
     .object({
-      runId,
-      workItemId,
-      status: z.literal('failed'),
-      message: z.string().min(1).max(300)
+      ...implementationPlanRun,
+      status: z.literal('completed'),
+      result: implementationPlanSchema
     })
     .strict(),
-  z.object({ runId, workItemId, status: z.literal('interrupted') }).strict()
+  z
+    .object({
+      ...implementationPlanRun,
+      status: z.literal('failed'),
+      message: failureMessage
+    })
+    .strict(),
+  z.object({ ...implementationPlanRun, status: z.literal('interrupted') }).strict()
 ])
-export type ExecutionProposalRunSnapshot = z.infer<typeof agentRunSnapshotSchema>
+export const agentRunSnapshotSchema = z.union([
+  executionProposalRunSnapshotSchema,
+  implementationPlanRunSnapshotSchema
+])
+export type AgentRunSnapshot = z.infer<typeof agentRunSnapshotSchema>
+export type ExecutionProposalRunSnapshot = z.infer<typeof executionProposalRunSnapshotSchema>
+export type ImplementationPlanRunSnapshot = z.infer<typeof implementationPlanRunSnapshotSchema>
 
 interface ExecutionProposalRunWorkItem {
   assistanceMode: boolean
@@ -111,5 +134,5 @@ export type AgentRunReply = z.infer<typeof agentRunReplySchema>
 
 export interface AgentRunAPI {
   request: (request: AgentRunRequest) => Promise<AgentRunReply>
-  onEvent: (listener: (snapshot: ExecutionProposalRunSnapshot) => void) => () => void
+  onEvent: (listener: (snapshot: AgentRunSnapshot) => void) => () => void
 }

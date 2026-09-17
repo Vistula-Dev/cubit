@@ -5,13 +5,13 @@ import { recordExecutionProposalRun } from './models/agentRuns'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
 import ProviderSettings from './components/ProviderSettings'
-import type { ExecutionProposalRunSnapshot } from '../../shared/agentRuns'
+import type { AgentRunSnapshot } from '../../shared/agentRuns'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ConversationView, { type ConversationSelection } from './views/ConversationView'
 import type { ProjectReply, ProjectRequest } from '../../shared/projects'
 
 interface AppState {
-  agentRuns: ExecutionProposalRunSnapshot[]
+  agentRuns: AgentRunSnapshot[]
   cancelAgentRun: (runId: string) => void
   createProject: (request: ProjectRequest) => Promise<string | null>
   createWorkItem: (
@@ -53,18 +53,19 @@ function useAppState(): AppState {
   const [workItems, setWorkItems] = useState<WorkItem[]>([])
   const [isLoaded, setIsLoaded] = useState(false)
   const [persistenceError, setPersistenceError] = useState<string | null>(null)
-  const [agentRuns, setAgentRuns] = useState<ExecutionProposalRunSnapshot[]>([])
+  const [agentRuns, setAgentRuns] = useState<AgentRunSnapshot[]>([])
   const projectsRef = useRef(projects)
   const workItemsRef = useRef(workItems)
 
-  const receiveAgentRun = useCallback((snapshot: ExecutionProposalRunSnapshot): void => {
+  const receiveAgentRun = useCallback((snapshot: AgentRunSnapshot): void => {
     const workItem = workItemsRef.current.find(({ id }) => id === snapshot.workItemId)
     if (!workItem) return
     setAgentRuns((current) => [
       ...current.filter(({ workItemId }) => workItemId !== snapshot.workItemId),
       snapshot
     ])
-    if (!recordExecutionProposalRun(workItem, snapshot)) return
+    if (snapshot.kind !== 'execution_proposal' || !recordExecutionProposalRun(workItem, snapshot))
+      return
     const nextWorkItems = [...workItemsRef.current]
     workItemsRef.current = nextWorkItems
     setWorkItems(nextWorkItems)
@@ -228,7 +229,12 @@ function useAppState(): AppState {
     if (!workItem.assistanceMode || !project?.repositoryLocation)
       return 'This assisted Work Item needs a project repository.'
     const runId = crypto.randomUUID()
-    receiveAgentRun({ runId, workItemId: workItem.id, status: 'running' })
+    receiveAgentRun({
+      kind: 'execution_proposal',
+      runId,
+      workItemId: workItem.id,
+      status: 'running'
+    })
     try {
       const reply = await window.api.agentRuns.request({
         action: 'startExecutionProposal',
@@ -240,11 +246,23 @@ function useAppState(): AppState {
       reply.runs.forEach(receiveAgentRun)
       if (reply.accepted) return null
       const message = reply.error ?? 'Execution proposal generation could not start.'
-      receiveAgentRun({ runId, workItemId: workItem.id, status: 'failed', message })
+      receiveAgentRun({
+        kind: 'execution_proposal',
+        runId,
+        workItemId: workItem.id,
+        status: 'failed',
+        message
+      })
       return message
     } catch {
       const message = 'Agent Run controls are unavailable. Open this application in Electron.'
-      receiveAgentRun({ runId, workItemId: workItem.id, status: 'failed', message })
+      receiveAgentRun({
+        kind: 'execution_proposal',
+        runId,
+        workItemId: workItem.id,
+        status: 'failed',
+        message
+      })
       return message
     }
   }
