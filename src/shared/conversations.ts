@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { providerIdSchema } from './providers'
+import { providerIdSchema } from './providers.ts'
 
 const id = z.uuid()
 const prompt = z.string().trim().min(1).max(100_000)

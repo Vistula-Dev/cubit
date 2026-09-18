@@ -15,12 +15,17 @@ import {
 import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 import {
   createWorkItemTimelineEntry,
+  getCurrentExecutionProposal,
+  getCurrentImplementationPlanCorrection,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
 import {
+  type AgentRunSnapshot,
   executionProposalRunEntries,
-  type ExecutionProposalRunSnapshot
+  implementationPlanRunEntries
 } from '../../shared/agentRuns.ts'
+import type { ExecutionProposal } from '../../shared/executionProposal.ts'
+import type { ImplementationPlan } from '../../shared/implementationPlan.ts'
 import {
   PersistenceService,
   type PersistedAppState,
@@ -121,13 +126,46 @@ export class ProjectService {
     }
   }
 
-  async recordAgentRun(snapshot: ExecutionProposalRunSnapshot): Promise<void> {
+  async implementationPlanContext(workItemId: string): Promise<{
+    cwd: string
+    workItemName: string
+    workItemDescription: string
+    executionProposal: ExecutionProposal
+    previousPlan?: ImplementationPlan
+    rejectionComment?: string
+  }> {
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const workItem = state.value.workItems.find(({ id }) => id === workItemId)
+    if (!workItem?.assistanceMode) throw new Error('Assisted Work Item was not found.')
+    const executionProposal = getCurrentExecutionProposal(workItem.timeline)
+    if (!executionProposal) throw new Error('A valid Execution Proposal is required.')
+    const lifecycle = getWorkItemLifecycle(workItem.timeline)
+    const correction = getCurrentImplementationPlanCorrection(workItem.timeline)
+    if (
+      lifecycle !== 'execution_proposal' &&
+      lifecycle !== 'implementation_plan_failed' &&
+      !(lifecycle === 'preparing_implementation_plan' && correction)
+    )
+      throw new Error('An Implementation Plan cannot be requested in the current state.')
+    return {
+      cwd: await this.executionDirectory(workItem.projectId),
+      workItemName: workItem.name,
+      workItemDescription: workItem.description,
+      executionProposal,
+      ...(correction ?? {})
+    }
+  }
+
+  async recordAgentRun(snapshot: AgentRunSnapshot): Promise<void> {
     const saved = await this.persistence.update((state) => {
       const workItem = state.workItems.find(({ id }) => id === snapshot.workItemId)
       if (!workItem?.assistanceMode) return { ok: true, value: state }
-      const entries = executionProposalRunEntries(workItem, snapshot).map((entry) =>
-        createWorkItemTimelineEntry(entry)
-      )
+      const entries = (
+        snapshot.kind === 'execution_proposal'
+          ? executionProposalRunEntries(workItem, snapshot)
+          : implementationPlanRunEntries(workItem, snapshot)
+      ).map((entry) => createWorkItemTimelineEntry(entry))
       if (!entries.length) return { ok: true, value: state }
       return {
         ok: true,

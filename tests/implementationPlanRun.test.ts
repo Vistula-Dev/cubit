@@ -10,8 +10,13 @@ import {
   implementationPlanInstructions
 } from '../src/main/agents/implementationPlanPrompt.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
+import { agentRunRequestSchema, implementationPlanRunEntries } from '../src/shared/agentRuns.ts'
 import { implementationPlanSections } from '../src/shared/implementationPlan.ts'
 import type { ExecutionProposal } from '../src/shared/executionProposal.ts'
+import {
+  createWorkItemTimelineEntry,
+  type WorkItemTimelineEntry
+} from '../src/shared/workItemTimeline.ts'
 
 const proposal: ExecutionProposal = {
   difficulty: 'medium',
@@ -113,6 +118,40 @@ test('guides a free-Markdown plan and scoped correction', () => {
   const resultPrompt = buildImplementationPlanPrompt(promptInput)
   assert.match(resultPrompt, /"previousPlan"/)
   assert.match(resultPrompt, /Add a migration step/)
+})
+
+test('validates Plan requests and records each run transition once', () => {
+  const runId = crypto.randomUUID()
+  const workItemId = crypto.randomUUID()
+  const request = {
+    action: 'startImplementationPlan',
+    runId,
+    workItemId,
+    target: { providerId: 'codex', modelId: 'gpt-5', effort: 'high' }
+  }
+  assert.equal(agentRunRequestSchema.safeParse(request).success, true)
+  assert.equal(
+    agentRunRequestSchema.safeParse({ ...request, executionProposal: proposal }).success,
+    false
+  )
+
+  const workItem = {
+    assistanceMode: true,
+    id: workItemId,
+    timeline: [] as WorkItemTimelineEntry[]
+  }
+  const running = { kind: 'implementation_plan', runId, workItemId, status: 'running' } as const
+  const completed = { ...running, status: 'completed', result: plan.trim() } as const
+  for (const snapshot of [running, running, completed, completed])
+    workItem.timeline.push(
+      ...implementationPlanRunEntries(workItem, snapshot).map((entry) =>
+        createWorkItemTimelineEntry(entry)
+      )
+    )
+  assert.deepEqual(
+    workItem.timeline.map(({ type }) => type),
+    ['implementation_plan_requested', 'implementation_plan_ready']
+  )
 })
 
 test('generates a plan through an online Codex model with read-only repository tools', async () => {

@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { executionProposalSchema } from './executionProposal.ts'
-import { implementationPlanSchema } from './implementationPlan.ts'
+import { executionProposalSchema, type ExecutionProposal } from './executionProposal.ts'
+import { implementationPlanSchema, type ImplementationPlan } from './implementationPlan.ts'
 
 export const timelineEntryLevels = [
   'fate',
@@ -140,4 +140,47 @@ export function getCurrentWorkItemTimeline(
 ): readonly WorkItemTimelineEntry[] {
   const resetIndex = timeline.findLastIndex(({ type }) => type === 'moved_to_draft')
   return resetIndex < 0 ? timeline : timeline.slice(resetIndex)
+}
+
+export function getCurrentExecutionProposal(
+  timeline: readonly WorkItemTimelineEntry[]
+): ExecutionProposal | null {
+  const entry = getCurrentWorkItemTimeline(timeline)
+    .toReversed()
+    .find(({ type }) => type === 'execution_proposal_ready')
+  return entry?.type === 'execution_proposal_ready' ? entry.payload : null
+}
+
+export interface ImplementationPlanCorrection {
+  previousPlan: ImplementationPlan
+  rejectionComment: string
+}
+
+export type ImplementationPlanVersion = Extract<
+  WorkItemTimelineEntry,
+  { type: 'implementation_plan_ready' }
+>
+
+export function getCurrentImplementationPlanVersions(
+  timeline: readonly WorkItemTimelineEntry[]
+): ImplementationPlanVersion[] {
+  return getCurrentWorkItemTimeline(timeline).filter(
+    (entry): entry is ImplementationPlanVersion => entry.type === 'implementation_plan_ready'
+  )
+}
+
+export function getCurrentImplementationPlanCorrection(
+  timeline: readonly WorkItemTimelineEntry[]
+): ImplementationPlanCorrection | null {
+  const current = getCurrentWorkItemTimeline(timeline)
+  const rejectionIndex = current.findLastIndex(
+    ({ type }) => type === 'implementation_plan_rejected'
+  )
+  if (rejectionIndex < 0) return null
+  const rejection = current[rejectionIndex]
+  const plan = getCurrentImplementationPlanVersions(current.slice(0, rejectionIndex)).at(-1)
+  return rejection.type === 'implementation_plan_rejected' &&
+    plan?.type === 'implementation_plan_ready'
+    ? { previousPlan: plan.payload, rejectionComment: rejection.payload.comment }
+    : null
 }

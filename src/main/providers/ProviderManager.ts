@@ -3,11 +3,14 @@ import { homedir } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
-import type {
-  ExecutionProposalRunRequest,
-  ExecutionProposalRunSnapshot
+import {
+  agentRunSnapshotSchema,
+  type AgentRunSnapshot,
+  type ExecutionProposalRunRequest,
+  type ImplementationPlanRunRequest
 } from '../../shared/agentRuns.ts'
 import type { ExecutionProposal } from '../../shared/executionProposal.ts'
+import type { ImplementationPlan } from '../../shared/implementationPlan.ts'
 import {
   providerIds,
   providerNames,
@@ -20,6 +23,7 @@ import {
   runCodexExecutionProposal,
   type CodexExecutionProposalResult
 } from '../agents/CodexExecutionProposal.ts'
+import { runCodexImplementationPlan } from '../agents/CodexImplementationPlan.ts'
 import {
   startCodexReadOnlyProcess,
   type LocalModelMetadata
@@ -64,6 +68,18 @@ type ExecutionProposalSelection = ExecutionProposalRunRequest & {
   workItemDescription: string
 }
 
+type ImplementationPlanSelection = ImplementationPlanRunRequest & {
+  cwd: string
+  workItemName: string
+  workItemDescription: string
+  executionProposal: ExecutionProposal
+  previousPlan?: ImplementationPlan
+  rejectionComment?: string
+}
+
+type AgentRunResult = ExecutionProposal | ImplementationPlan
+type AgentRunKind = 'execution_proposal' | 'implementation_plan'
+
 function runtime(id: ProviderId): Runtime {
   return {
     status: {
@@ -83,7 +99,7 @@ function runtime(id: ProviderId): Runtime {
 }
 
 export class ProviderManager {
-  private agentRuns = new AgentRunManager<ExecutionProposal, 'execution_proposal'>()
+  private agentRuns = new AgentRunManager<AgentRunResult, AgentRunKind>()
   private runtimes = Object.fromEntries(providerIds.map((id) => [id, runtime(id)])) as Record<
     ProviderId,
     Runtime
@@ -200,12 +216,12 @@ export class ProviderManager {
     await this.discover(id)
   }
 
-  agentRunSnapshots(): ExecutionProposalRunSnapshot[] {
-    return this.agentRuns.snapshots()
+  agentRunSnapshots(): AgentRunSnapshot[] {
+    return this.agentRuns.snapshots().map((snapshot) => agentRunSnapshotSchema.parse(snapshot))
   }
 
-  onAgentRun(listener: (snapshot: ExecutionProposalRunSnapshot) => void): () => void {
-    return this.agentRuns.subscribe(listener)
+  onAgentRun(listener: (snapshot: AgentRunSnapshot) => void): () => void {
+    return this.agentRuns.subscribe((snapshot) => listener(agentRunSnapshotSchema.parse(snapshot)))
   }
 
   executionProposalToolCalls(runId: string): CodexExecutionProposalResult['toolCalls'] {
@@ -234,6 +250,35 @@ export class ProviderManager {
       )
       void run.done.then(() => {
         if (this.agentRunProvider === selection.provider) this.agentRunProvider = undefined
+      })
+    } finally {
+      this.startingRun = undefined
+      started()
+    }
+  }
+
+  async startImplementationPlan(selection: ImplementationPlanSelection): Promise<void> {
+    if (this.shuttingDown) throw new Error('Application is shutting down.')
+    if (this.startingRun || this.agentRuns.hasActiveRun)
+      throw new Error('An Agent Run is already active.')
+    let started!: () => void
+    const done = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    this.startingRun = { id: selection.runId, workItemId: selection.workItemId, done }
+    try {
+      const metadata = await this.implementationPlanModel(selection)
+      this.agentRunProvider = selection.target.providerId
+      this.executionProposalTools.set(selection.runId, [])
+      const run = this.agentRuns.start(
+        'implementation_plan',
+        selection.runId,
+        selection.workItemId,
+        (signal) => this.implementationPlan(selection, metadata, signal),
+        'Implementation plan generation failed.'
+      )
+      void run.done.then(() => {
+        if (this.agentRunProvider === selection.target.providerId) this.agentRunProvider = undefined
       })
     } finally {
       this.startingRun = undefined
@@ -575,6 +620,31 @@ export class ProviderManager {
     }
   }
 
+  private async implementationPlanModel(
+    selection: ImplementationPlanSelection
+  ): Promise<LocalModelMetadata | null> {
+    if (selection.target.providerId !== 'codex') {
+      const metadata = await this.localModel({
+        cwd: selection.cwd,
+        provider: selection.target.providerId,
+        model: selection.target.modelId
+      })
+      const model = this.statuses()
+        .find(({ id }) => id === selection.target.providerId)
+        ?.models.find(({ id }) => id === selection.target.modelId)
+      if (selection.target.effort && !model?.efforts?.includes(selection.target.effort))
+        throw new Error('The selected reasoning effort is unavailable.')
+      return metadata
+    }
+    await this.check('codex', true)
+    const status = this.statuses().find(({ id }) => id === 'codex')
+    const model = status?.models.find(({ id }) => id === selection.target.modelId)
+    if (!status?.available || !model) throw new Error('The selected online model is unavailable.')
+    if (selection.target.effort && !model.efforts?.includes(selection.target.effort))
+      throw new Error('The selected reasoning effort is unavailable.')
+    return null
+  }
+
   private async executionProposal(
     selection: ExecutionProposalSelection,
     metadata: LocalModelMetadata,
@@ -595,6 +665,59 @@ export class ProviderManager {
         (toolCall) => toolCalls?.push(toolCall)
       )
       return result.proposal
+    } finally {
+      await session.close()
+    }
+  }
+
+  private async implementationPlan(
+    selection: ImplementationPlanSelection,
+    metadata: LocalModelMetadata | null,
+    signal: AbortSignal
+  ): Promise<ImplementationPlan> {
+    const provider = selection.target.providerId
+    const toolCalls = this.executionProposalTools.get(selection.runId)
+    if (provider === 'codex') {
+      const process = await this.codexProcess(this.runtimes.codex, signal)
+      const result = await runCodexImplementationPlan(
+        process,
+        {
+          ...selection,
+          effort: selection.target.effort ?? undefined,
+          model: selection.target.modelId,
+          provider
+        },
+        signal,
+        (toolCall) => toolCalls?.push(toolCall)
+      )
+      return result.plan
+    }
+
+    if (!metadata) throw new Error('Local model metadata is unavailable.')
+    if (!this.store.config('codex').enabled)
+      throw new Error('Enable Codex before generating an implementation plan.')
+    await this.discover('codex')
+    const executable = this.runtimes.codex.status.executable
+    if (!executable) throw new Error('Codex is unavailable.')
+    const session = await startCodexReadOnlyProcess(
+      executable,
+      selection.target.modelId,
+      metadata,
+      signal
+    )
+    try {
+      const result = await runCodexImplementationPlan(
+        session.process,
+        {
+          ...selection,
+          model: selection.target.modelId,
+          port: this.store.config(provider).port,
+          provider
+        },
+        signal,
+        (toolCall) => toolCalls?.push(toolCall)
+      )
+      return result.plan
     } finally {
       await session.close()
     }

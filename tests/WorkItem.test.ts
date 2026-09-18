@@ -1,7 +1,11 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
 import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
-import { getCurrentWorkItemTimeline } from '../src/shared/workItemTimeline.ts'
+import {
+  getCurrentExecutionProposal,
+  getCurrentImplementationPlanCorrection,
+  getCurrentWorkItemTimeline
+} from '../src/shared/workItemTimeline.ts'
 
 test('edits content and changes lifecycle and ordering independently', () => {
   const item = WorkItem.create('project', 'Draft', 'Initial description', false, 0)
@@ -157,4 +161,25 @@ test('keeps pre-reset events only as historical records', () => {
     ['moved_to_draft']
   )
   assert.equal(item.lifecycleState, 'draft')
+  assert.equal(getCurrentExecutionProposal(item.timeline), null)
+  assert.equal(getCurrentImplementationPlanCorrection(item.timeline), null)
+})
+
+test('selects only the current rejected Plan as correction evidence', () => {
+  const item = WorkItem.create('project', 'Assisted', '', true, 0)
+  item.recordTimelineEntry({
+    type: 'implementation_plan_ready',
+    description: 'Implementation Plan is ready.',
+    payload: '# Scope\n\nCurrent plan.'
+  })
+  item.recordTimelineEntry({
+    type: 'implementation_plan_rejected',
+    description: 'Implementation Plan rejected.',
+    payload: { comment: 'Add validation.' }
+  })
+
+  assert.deepEqual(getCurrentImplementationPlanCorrection(item.timeline), {
+    previousPlan: '# Scope\n\nCurrent plan.',
+    rejectionComment: 'Add validation.'
+  })
 })

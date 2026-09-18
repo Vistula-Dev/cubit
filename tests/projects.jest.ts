@@ -71,6 +71,10 @@ test('public Project commands reject unusable repositories and retain the canoni
       const context = await projects.executionProposalContext(workItem.workItems[0].id)
       assert.equal(context.cwd, await realpath(validRepository))
       assert.equal(context.workItemName, 'Work item')
+      await assert.rejects(
+        projects.implementationPlanContext(workItem.workItems[0].id),
+        /valid Execution Proposal/
+      )
     }
     const edited = await projects.request({
       action: 'edit',
@@ -157,6 +161,24 @@ test('public Project commands reject unusable repositories and retain the canoni
           .map(({ type }) => type),
         ['execution_proposal_requested']
       )
+    await projects.recordAgentRun({
+      kind: 'execution_proposal',
+      runId,
+      workItemId,
+      status: 'completed',
+      result: {
+        difficulty: 'easy',
+        modelCategory: 'balanced',
+        reasoningEffort: 'medium',
+        rationale: 'A bounded repository change.',
+        uncertainty: 'low',
+        missingContext: '',
+        executionLimits: { wallClockMinutes: 45 }
+      }
+    })
+    const planContext = await projects.implementationPlanContext(workItemId)
+    assert.equal(planContext.workItemName, 'Work item')
+    assert.equal(planContext.executionProposal.difficulty, 'easy')
 
     const persisted = await persistence.load()
     assert.equal(persisted.ok && persisted.value.projects.length, 21)

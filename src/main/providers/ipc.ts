@@ -4,7 +4,7 @@ import { z } from 'zod'
 import {
   agentRunReplySchema,
   agentRunRequestSchema,
-  executionProposalRunSnapshotSchema
+  agentRunSnapshotSchema
 } from '../../shared/agentRuns.ts'
 import {
   providerReplySchema,
@@ -56,7 +56,7 @@ export async function registerProviders(
   await Promise.all(providerIds.map((id) => manager.discover(id)))
   await Promise.all(providerIds.map((id) => manager.check(id, true)))
   manager.onAgentRun((snapshot) => {
-    const event = executionProposalRunSnapshotSchema.parse(snapshot)
+    const event = agentRunSnapshotSchema.parse(snapshot)
     void projects
       .recordAgentRun(event)
       .then(() => {
@@ -182,13 +182,20 @@ export async function registerProviders(
         error: 'Invalid Agent Run request.',
         runs: manager.agentRunSnapshots()
       })
+    let canRecordFailure = false
     try {
-      if (request.data.action === 'startExecutionProposal')
+      if (request.data.action === 'startExecutionProposal') {
+        const context = await projects.executionProposalContext(request.data.workItemId)
+        canRecordFailure = true
         await manager.startExecutionProposal({
           ...request.data,
-          ...(await projects.executionProposalContext(request.data.workItemId))
+          ...context
         })
-      else if (request.data.action === 'cancel') await manager.cancelAgentRun(request.data.runId)
+      } else if (request.data.action === 'startImplementationPlan') {
+        const context = await projects.implementationPlanContext(request.data.workItemId)
+        canRecordFailure = true
+        await manager.startImplementationPlan({ ...request.data, ...context })
+      } else if (request.data.action === 'cancel') await manager.cancelAgentRun(request.data.runId)
       else if (request.data.action === 'discard')
         await manager.discardAgentRuns(request.data.workItemId)
       return agentRunReplySchema.parse({
@@ -197,10 +204,17 @@ export async function registerProviders(
         runs: manager.agentRunSnapshots()
       })
     } catch (error) {
-      if (request.data.action === 'startExecutionProposal')
+      if (
+        canRecordFailure &&
+        (request.data.action === 'startExecutionProposal' ||
+          request.data.action === 'startImplementationPlan')
+      )
         await projects
           .recordAgentRun({
-            kind: 'execution_proposal',
+            kind:
+              request.data.action === 'startExecutionProposal'
+                ? 'execution_proposal'
+                : 'implementation_plan',
             runId: request.data.runId,
             workItemId: request.data.workItemId,
             status: 'failed',
