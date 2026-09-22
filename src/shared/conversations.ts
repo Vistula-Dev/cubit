@@ -92,6 +92,11 @@ export const availableModelTargetSchema = conversationModelTargetSchema
   .strict()
 export type AvailableModelTarget = z.infer<typeof availableModelTargetSchema>
 
+export const conversationSkillSchema = z
+  .object({ name: z.string().min(1).max(200), description: z.string().max(1_000) })
+  .strict()
+export type ConversationSkill = z.infer<typeof conversationSkillSchema>
+
 export const conversationRecordSchema = z
   .object({
     id,
@@ -117,6 +122,15 @@ export type Conversation = z.infer<typeof conversationSchema>
 
 export const conversationRequestSchema = z.union([
   z
+    .object({ action: z.literal('listSkills') })
+    .strict()
+    .and(
+      z.union([
+        z.object({ projectId: id, target: conversationModelTargetSchema.optional() }).strict(),
+        z.object({ conversationId: id }).strict()
+      ])
+    ),
+  z
     .object({ action: z.literal('read') })
     .strict()
     .and(
@@ -137,9 +151,18 @@ export const conversationRequestSchema = z.union([
     .and(
       z.union([
         z
-          .object({ projectId: id, prompt, target: conversationModelTargetSchema.optional() })
+          .object({
+            projectId: id,
+            prompt,
+            target: conversationModelTargetSchema.optional()
+          })
           .strict(),
-        z.object({ conversationId: id, prompt }).strict()
+        z
+          .object({
+            conversationId: id,
+            prompt
+          })
+          .strict()
       ])
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
@@ -179,7 +202,8 @@ export const conversationReplySchema = z.discriminatedUnion('ok', [
     .object({
       ok: z.literal(true),
       conversation: conversationSchema.nullable(),
-      conversations: z.array(conversationSchema).optional()
+      conversations: z.array(conversationSchema).optional(),
+      skills: z.array(conversationSkillSchema).optional()
     })
     .strict(),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
@@ -189,7 +213,17 @@ export type ConversationReply = z.infer<typeof conversationReplySchema>
 export const conversationEventSchema = z.object({ conversation: conversationSchema }).strict()
 export type ConversationEvent = z.infer<typeof conversationEventSchema>
 
+export const conversationSkillsEventSchema = z
+  .object({
+    projectId: id,
+    skills: z.array(conversationSkillSchema),
+    target: conversationModelTargetSchema.nullable()
+  })
+  .strict()
+export type ConversationSkillsEvent = z.infer<typeof conversationSkillsEventSchema>
+
 export interface ConversationAPI {
   request: (request: ConversationRequest) => Promise<ConversationReply>
   onEvent: (listener: (event: ConversationEvent) => void) => () => void
+  onSkills: (listener: (event: ConversationSkillsEvent) => void) => () => void
 }

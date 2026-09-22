@@ -10,6 +10,7 @@ import {
   conversationEventSchema,
   conversationReplySchema,
   conversationRequestSchema,
+  conversationSkillsEventSchema,
   type ConversationAPI
 } from '../shared/conversations'
 import { projectReplySchema, projectRequestSchema, type ProjectAPI } from '../shared/projects'
@@ -62,6 +63,14 @@ const api: AppApi = {
       }
       ipcRenderer.on('conversations:event', receive)
       return () => ipcRenderer.removeListener('conversations:event', receive)
+    },
+    onSkills: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const result = conversationSkillsEventSchema.safeParse(value)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('conversations:skills', receive)
+      return () => ipcRenderer.removeListener('conversations:skills', receive)
     }
   }
 }

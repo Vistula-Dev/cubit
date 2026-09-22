@@ -8,6 +8,7 @@ import {
   type ConversationModelTarget,
   type ConversationMessage,
   type ConversationRecord,
+  type ConversationSkill,
   type ConversationTurnRecord
 } from '../../shared/conversations.ts'
 import {
@@ -100,7 +101,12 @@ export class CodexConversation {
     }
   }
 
-  async send(prompt: string, cwd: string, connect: ConversationConnector): Promise<void> {
+  async send(
+    prompt: string,
+    cwd: string,
+    connect: ConversationConnector,
+    skill?: ConversationSkill & { path: string }
+  ): Promise<void> {
     if (this.active) throw new Error('A Conversation Turn is already active.')
     await this.pendingProcessStop
     this.pendingProcessStop = undefined
@@ -171,7 +177,10 @@ export class CodexConversation {
         'turn/start',
         {
           threadId,
-          input: [{ type: 'text', text: prompt }],
+          input: [
+            ...(skill ? [{ type: 'skill' as const, name: skill.name, path: skill.path }] : []),
+            { type: 'text', text: prompt }
+          ],
           ...(connection.model ? { model: connection.model } : {}),
           ...(connection.effort ? { effort: connection.effort } : {})
         },
