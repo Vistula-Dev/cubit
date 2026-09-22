@@ -13,6 +13,22 @@ export const projectSchema = z
   .strict()
 export type ProjectData = z.infer<typeof projectSchema>
 
+export const planningStageResultSchema = z
+  .object({ content: z.string().max(1_000_000), acceptedAt: z.iso.datetime().nullable() })
+  .strict()
+export type PlanningStageResult = z.infer<typeof planningStageResultSchema>
+
+export const conversationPromotionSchema = z
+  .object({
+    sourceConversationId: z.uuid(),
+    sourceObjectiveMessageId: z.uuid(),
+    sourceDesignMessageId: z.uuid(),
+    dirtyFiles: z.array(z.string().max(4096)).max(10_000),
+    planningResult: planningStageResultSchema
+  })
+  .strict()
+export type ConversationPromotion = z.infer<typeof conversationPromotionSchema>
+
 export const workItemSchema = z
   .object({
     id: z.uuid(),
@@ -21,7 +37,8 @@ export const workItemSchema = z
     description: z.string().max(100_000),
     assistanceMode: z.boolean(),
     ordering: z.number().int().nonnegative(),
-    timeline: z.array(workItemTimelineEntrySchema).min(1)
+    timeline: z.array(workItemTimelineEntrySchema).min(1),
+    promotion: conversationPromotionSchema.nullable().default(null)
   })
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
@@ -31,7 +48,8 @@ const workItemFields = workItemSchema.omit({
   id: true,
   projectId: true,
   ordering: true,
-  timeline: true
+  timeline: true,
+  promotion: true
 })
 const stateReply = {
   projects: z.array(projectSchema),

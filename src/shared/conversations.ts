@@ -110,7 +110,8 @@ export const conversationRecordSchema = z
     createdAt: timestamp,
     updatedAt: timestamp,
     provider: conversationProviderStateSchema,
-    target: conversationModelTargetSchema.nullable().default(null)
+    target: conversationModelTargetSchema.nullable().default(null),
+    workItemId: id.nullable().default(null)
   })
   .strict()
 export type ConversationRecord = z.infer<typeof conversationRecordSchema>
@@ -166,6 +167,8 @@ export const conversationRequestSchema = z.union([
       ])
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
+  z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
+  z.object({ action: z.literal('acceptPlanning'), conversationId: id }).strict(),
   z
     .object({
       action: z.literal('respondToElicitation'),
@@ -203,6 +206,7 @@ export const conversationReplySchema = z.discriminatedUnion('ok', [
       ok: z.literal(true),
       conversation: conversationSchema.nullable(),
       conversations: z.array(conversationSchema).optional(),
+      planningAccepted: z.boolean().optional(),
       skills: z.array(conversationSkillSchema).optional()
     })
     .strict(),

@@ -74,7 +74,8 @@ export class CodexConversation {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       provider: { threadId: null, turnId: null },
-      target: initialTarget
+      target: initialTarget,
+      workItemId: null
     }
     this.id = this.record.id
     this.projectId = this.record.projectId

@@ -216,7 +216,8 @@ export class ProjectService {
             type: 'work_item_created',
             description: 'Work Item created.'
           })
-        ]
+        ],
+        promotion: null
       }
       return { ok: true as const, value: { ...state, workItems: [...state.workItems, workItem] } }
     }
