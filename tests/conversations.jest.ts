@@ -1,11 +1,15 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { conversationRequestSchema, type ConversationEvent } from '../src/shared/conversations.ts'
+
+const executeFile = promisify(execFile)
 
 const fakeServer = String.raw`
   const rl = require('node:readline').createInterface({ input: process.stdin });
@@ -122,6 +126,90 @@ function createFixture(repository: string, projectId?: string): ConversationFixt
 }
 
 describe('public Conversation contract', () => {
+  test('promotes once with immutable provenance and accepts Planning without starting a Run', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-promotion-repository-'))
+    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-promotion-state-'))
+    const projectId = crypto.randomUUID()
+    const persistence = new PersistenceService(userData)
+    await executeFile('git', ['init'], { cwd: repository })
+    await writeFile(join(repository, 'dirty.txt'), 'dirty')
+    await persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        projects: [
+          {
+            id: projectId,
+            name: 'Project',
+            description: '',
+            color: 'theme',
+            repositoryLocation: repository
+          }
+        ]
+      }
+    }))
+    const { child, events } = createFixture(repository, projectId)
+    const service = new ConversationService(
+      async () => repository,
+      async () => ({ process: child }),
+      (event) => events.push(event),
+      persistence
+    )
+
+    try {
+      await service.load()
+      const sent = await service.request({ action: 'send', projectId, prompt: 'Build the thing' })
+      expect(sent.ok).toBe(true)
+      if (!sent.ok || !sent.conversation) return
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      const turnId = events.at(-1)!.conversation.turns[0].id
+      const beforePromotion = await persistence.load()
+      expect(beforePromotion.ok && beforePromotion.value.workItems).toEqual([])
+
+      const promoted = await service.request({
+        action: 'promote',
+        conversationId: sent.conversation.id,
+        turnId
+      })
+      expect(promoted.ok && promoted.conversation?.workItemId).toBeTruthy()
+      expect(
+        await service.request({
+          action: 'promote',
+          conversationId: sent.conversation.id,
+          turnId
+        })
+      ).toEqual({ ok: false, error: 'Conversation is already bound to a Work Item.' })
+
+      const accepted = await service.request({
+        action: 'acceptPlanning',
+        conversationId: sent.conversation.id
+      })
+      expect(accepted.ok).toBe(true)
+      await service.request({ action: 'delete', conversationId: sent.conversation.id })
+      const state = await persistence.load()
+      expect(state.ok).toBe(true)
+      if (!state.ok) return
+      expect(state.value.workItems[0]).toMatchObject({
+        name: 'Build the thing',
+        description: '## Objective\n\nBuild the thing\n\n## Design\n\nHello world',
+        promotion: {
+          sourceConversationId: sent.conversation.id,
+          dirtyFiles: ['?? dirty.txt'],
+          planningResult: { content: 'Hello world', acceptedAt: expect.any(String) }
+        },
+        timeline: [
+          { type: 'work_item_created' },
+          { type: 'moved_to_implementing', description: 'Planning Stage Result accepted.' }
+        ]
+      })
+      expect(state.value.conversations).toEqual([])
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   test('retains validated Model Target selection and rejects unavailable choices', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-target-'))
     const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-target-state-'))

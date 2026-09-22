@@ -1,4 +1,8 @@
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { promisify } from 'node:util'
 import {
+  conversationTitleFromPrompt,
   conversationEventSchema,
   conversationReplySchema,
   conversationRequestSchema,
@@ -11,6 +15,7 @@ import {
 } from '../../shared/conversations.ts'
 import type { PersistenceResult } from '../persistence/AtomicJsonFile.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
+import { createWorkItemTimelineEntry } from '../../shared/workItemTimeline.ts'
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
 
 export class ConversationService {
@@ -77,10 +82,18 @@ export class ConversationService {
         'projectId' in request
           ? this.recent(request.projectId)[0]
           : this.conversations.get(request.conversationId)?.projection()
-      return conversationReplySchema.parse({ ok: true, conversation: conversation ?? null })
+      return conversationReplySchema.parse({
+        ok: true,
+        conversation: conversation ?? null,
+        planningAccepted: conversation ? await this.planningAccepted(conversation) : undefined
+      })
     }
 
     try {
+      if (request.action === 'promote')
+        return await this.promote(request.conversationId, request.turnId)
+      if (request.action === 'acceptPlanning')
+        return await this.acceptPlanning(request.conversationId)
       const conversation: CodexConversation | undefined =
         'conversationId' in request
           ? this.conversations.get(request.conversationId)
@@ -146,6 +159,10 @@ export class ConversationService {
             error.message === 'Choose an available Model Target.' ||
             error.message === 'Choose a supported reasoning effort.' ||
             error.message === 'Model Target cannot change during an active Turn.' ||
+            error.message === 'Conversation is already bound to a Work Item.' ||
+            error.message === 'Conversation is not bound to a Work Item.' ||
+            error.message === 'Choose a completed assistant design.' ||
+            error.message === 'Planning result is already accepted.' ||
             error.message ===
               'The selected Model Target is unavailable. Retry or choose another target.')
             ? error.message
@@ -207,6 +224,139 @@ export class ConversationService {
       },
       saved,
       initialTarget
+    )
+  }
+
+  private async promote(conversationId: string, turnId: string): Promise<ConversationReply> {
+    if (!this.persistence) throw new Error('Conversation promotion is unavailable.')
+    const conversation = this.conversations.get(conversationId)?.projection()
+    if (!conversation) throw new Error('Conversation was not found.')
+    if (conversation.workItemId) throw new Error('Conversation is already bound to a Work Item.')
+    const objective = conversation.turns[0]?.messages.find(({ role }) => role === 'user')
+    const selectedTurn = conversation.turns.find(({ id }) => id === turnId)
+    const design = selectedTurn?.messages.find(({ role }) => role === 'assistant')
+    if (!objective || selectedTurn?.status !== 'completed' || !design?.content.trim())
+      throw new Error('Choose a completed assistant design.')
+
+    const cwd = await this.executionDirectory(conversation.projectId)
+    const dirtyFiles = await repositoryStatus(cwd)
+    const now = new Date().toISOString()
+    const workItemId = randomUUID()
+    const promoted = { ...toRecord(conversation), workItemId, updatedAt: now }
+    const saved = await this.persistence.update((state) => {
+      if (!state.projects.some(({ id }) => id === conversation.projectId))
+        return { ok: false, error: { code: 'invalid', message: 'Project was not found.' } }
+      if (state.conversations.find(({ id }) => id === conversationId)?.workItemId)
+        return {
+          ok: false,
+          error: { code: 'invalid', message: 'Conversation is already bound to a Work Item.' }
+        }
+      const ordering =
+        Math.max(
+          -1,
+          ...state.workItems
+            .filter(({ projectId }) => projectId === conversation.projectId)
+            .map(({ ordering }) => ordering)
+        ) + 1
+      return {
+        ok: true,
+        value: {
+          ...state,
+          conversations: replaceConversation(state.conversations, promoted),
+          workItems: [
+            ...state.workItems,
+            {
+              id: workItemId,
+              projectId: conversation.projectId,
+              name: conversationTitleFromPrompt(objective.content),
+              description: `## Objective\n\n${objective.content}\n\n## Design\n\n${design.content}`,
+              assistanceMode: true,
+              ordering,
+              timeline: [
+                createWorkItemTimelineEntry({
+                  type: 'work_item_created',
+                  description: 'Work Item promoted from Conversation.'
+                })
+              ],
+              promotion: {
+                sourceConversationId: conversation.id,
+                sourceObjectiveMessageId: objective.id,
+                sourceDesignMessageId: design.id,
+                dirtyFiles,
+                planningResult: { content: design.content, acceptedAt: null }
+              }
+            }
+          ]
+        }
+      }
+    })
+    if (!saved.ok) throw new Error(saved.error.message)
+    const restored = this.create(promoted.projectId, promoted)
+    this.conversations.set(promoted.id, restored)
+    const projection = restored.projection()
+    this.emit(conversationEventSchema.parse({ conversation: projection }))
+    return conversationReplySchema.parse({
+      ok: true,
+      conversation: projection,
+      planningAccepted: false
+    })
+  }
+
+  private async acceptPlanning(conversationId: string): Promise<ConversationReply> {
+    if (!this.persistence) throw new Error('Planning acceptance is unavailable.')
+    const conversation = this.conversations.get(conversationId)?.projection()
+    if (!conversation?.workItemId) throw new Error('Conversation is not bound to a Work Item.')
+    const acceptedAt = new Date().toISOString()
+    const saved = await this.persistence.update((state) => {
+      const workItem = state.workItems.find(({ id }) => id === conversation.workItemId)
+      if (!workItem?.promotion) {
+        return {
+          ok: false,
+          error: { code: 'invalid', message: 'Promoted Work Item was not found.' }
+        }
+      }
+      if (workItem.promotion.planningResult.acceptedAt)
+        return {
+          ok: false,
+          error: { code: 'invalid', message: 'Planning result is already accepted.' }
+        }
+      const promotion = workItem.promotion
+      return {
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItem.id
+              ? {
+                  ...item,
+                  promotion: {
+                    ...promotion,
+                    planningResult: { ...promotion.planningResult, acceptedAt }
+                  },
+                  timeline: [
+                    ...item.timeline,
+                    createWorkItemTimelineEntry({
+                      type: 'moved_to_implementing',
+                      description: 'Planning Stage Result accepted.'
+                    })
+                  ]
+                }
+              : item
+          )
+        }
+      }
+    })
+    if (!saved.ok) throw new Error(saved.error.message)
+    return conversationReplySchema.parse({ ok: true, conversation, planningAccepted: true })
+  }
+
+  private async planningAccepted(conversation: Conversation): Promise<boolean | undefined> {
+    if (!this.persistence || !conversation.workItemId) return undefined
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    return Boolean(
+      state.value.workItems.find(({ id }) => id === conversation.workItemId)?.promotion
+        ?.planningResult.acceptedAt
     )
   }
 
@@ -280,4 +430,14 @@ function toRecord(conversation: Conversation): ConversationRecord {
       updatedAt: turn.updatedAt
     }))
   }
+}
+
+const executeFile = promisify(execFile)
+
+async function repositoryStatus(cwd: string): Promise<string[]> {
+  const { stdout } = await executeFile('git', ['status', '--short'], { cwd, windowsHide: true })
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter(Boolean)
 }

@@ -32,6 +32,7 @@ interface ConversationViewProps {
   onBack: () => void
   onConversationChange: (selection: ConversationSelection) => void
   onProjectChange: (projectId: string | null) => void
+  onWorkItemsChange: () => Promise<void>
   project?: Project
   projects: Project[]
   source: 'chat' | 'project'
@@ -48,9 +49,12 @@ interface ConversationController {
   conversations: Conversation[]
   error: string | null
   projectLocked: boolean
+  planningAccepted: boolean
   target: ConversationModelTarget | null
   create: () => Promise<void>
   remove: (conversationId: string) => Promise<void>
+  promote: (turnId: string) => Promise<void>
+  acceptPlanning: () => Promise<void>
   rename: (conversationId: string, title: string) => Promise<void>
   select: (conversationId: string) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
@@ -62,7 +66,15 @@ function upsertConversation(current: Conversation[], next: Conversation): Conver
   return [next, ...current.filter(({ id }) => id !== next.id)]
 }
 
-function Turn({ turn }: { turn: ConversationTurn }): React.JSX.Element {
+function Turn({
+  canPromote,
+  onPromote,
+  turn
+}: {
+  canPromote: boolean
+  onPromote: (turnId: string) => Promise<void>
+  turn: ConversationTurn
+}): React.JSX.Element {
   return (
     <Stack gap="xs">
       <Text fw={700}>You</Text>
@@ -74,6 +86,16 @@ function Turn({ turn }: { turn: ConversationTurn }): React.JSX.Element {
         <Text>{turn.status === 'failed' ? 'Turn failed.' : 'Working…'}</Text>
       )}
       <ConversationActivityTimeline activities={turn.activities} />
+      {turn.assistantText && (
+        <Button
+          disabled={!canPromote}
+          leftSection={<PlusIcon aria-hidden />}
+          onClick={() => void onPromote(turn.id)}
+          variant="default"
+        >
+          Create Work Item from this design
+        </Button>
+      )}
       {turn.error && <Text role="alert">{turn.error}</Text>}
       <Text c="dimmed" size="sm">
         {turn.status}
@@ -152,6 +174,7 @@ function useConversation(
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [draftTarget, setDraftTarget] = useState<ConversationModelTarget | null>(null)
+  const [planningAccepted, setPlanningAccepted] = useState(false)
   const creatingRef = useRef(false)
   const draftingRef = useRef(false)
 
@@ -161,6 +184,7 @@ function useConversation(
       try {
         const reply = await window.api.conversations.request(input)
         if (reply.ok) {
+          if (reply.planningAccepted !== undefined) setPlanningAccepted(reply.planningAccepted)
           const affectsSelection =
             input.action === 'send' ||
             input.action === 'stop' ||
@@ -235,6 +259,7 @@ function useConversation(
     conversations,
     error,
     projectLocked: creating || Boolean(conversationId || conversation),
+    planningAccepted,
     target: conversation?.target ?? draftTarget,
     create: () => {
       draftingRef.current = true
@@ -245,6 +270,14 @@ function useConversation(
       return Promise.resolve()
     },
     remove: (conversationId) => request({ action: 'delete', conversationId }),
+    promote: (turnId) =>
+      conversation
+        ? request({ action: 'promote', conversationId: conversation.id, turnId })
+        : Promise.resolve(),
+    acceptPlanning: () =>
+      conversation
+        ? request({ action: 'acceptPlanning', conversationId: conversation.id })
+        : Promise.resolve(),
     rename: (conversationId, title) => request({ action: 'rename', conversationId, title }),
     select: (conversationId) => {
       draftingRef.current = false
@@ -600,14 +633,17 @@ function ConversationHeader({
 }
 
 export default function ConversationView(props: ConversationViewProps): React.JSX.Element {
-  const { conversationId, onConversationChange, project } = props
+  const { conversationId, onConversationChange, onWorkItemsChange, project } = props
   const {
     active,
+    acceptPlanning,
     conversation,
     conversations,
     create,
     error,
     projectLocked,
+    planningAccepted,
+    promote,
     remove,
     rename,
     select,
@@ -647,9 +683,36 @@ export default function ConversationView(props: ConversationViewProps): React.JS
         />
         <Stack aria-live="polite">
           {conversation?.turns.map((turn) => (
-            <Turn key={turn.id} turn={turn} />
+            <Turn
+              canPromote={!active && !conversation.workItemId && turn.status === 'completed'}
+              key={turn.id}
+              onPromote={async (turnId) => {
+                await promote(turnId)
+                await onWorkItemsChange()
+              }}
+              turn={turn}
+            />
           ))}
         </Stack>
+        {conversation?.workItemId && (
+          <Stack gap="xs">
+            <Text>Conversation is bound to Work Item {conversation.workItemId}.</Text>
+            <Button
+              disabled={planningAccepted}
+              onClick={async () => {
+                await acceptPlanning()
+                await onWorkItemsChange()
+              }}
+            >
+              {planningAccepted ? 'Planning accepted' : 'Accept Planning result'}
+            </Button>
+            {planningAccepted && (
+              <Text c="dimmed" size="sm">
+                No Run was started. Start Implementation remains a separate action.
+              </Text>
+            )}
+          </Stack>
+        )}
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
           {active ? 'Codex is streaming a response.' : 'Codex is not streaming.'}
         </Text>

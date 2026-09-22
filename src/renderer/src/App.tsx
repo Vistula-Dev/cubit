@@ -39,6 +39,7 @@ interface AppState {
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
   ) => Promise<void>
+  refresh: () => Promise<void>
   projects: Project[]
   persistenceError: string | null
   selectedProject: Project | null
@@ -255,6 +256,8 @@ function useAppState(): AppState {
       .then(({ runs }) => runs.forEach(receiveAgentRun))
   }
 
+  const refresh = (): Promise<void> => sendCommand({ action: 'state' })
+
   return {
     agentRuns,
     cancelAgentRun,
@@ -266,6 +269,7 @@ function useAppState(): AppState {
     editWorkItem,
     generateExecutionProposal,
     moveWorkItem,
+    refresh,
     projects,
     persistenceError,
     selectedProject,
@@ -279,12 +283,14 @@ function ConversationWorkspace({
   onBack,
   onSelectionChange,
   projects,
+  refresh,
   selection,
   source
 }: {
   onBack: () => void
   onSelectionChange: (selection: ConversationSelection) => void
   projects: Project[]
+  refresh: () => Promise<void>
   selection: ConversationSelection
   source: 'chat' | 'project'
 }): React.JSX.Element {
@@ -294,6 +300,7 @@ function ConversationWorkspace({
       onBack={onBack}
       onConversationChange={onSelectionChange}
       onProjectChange={(projectId) => onSelectionChange({ conversationId: null, projectId })}
+      onWorkItemsChange={refresh}
       project={projects.find(({ id }) => id === selection.projectId)}
       projects={projects}
       source={source}
@@ -351,6 +358,7 @@ function Workspace(): React.JSX.Element {
         onBack={() => setConversationSource(null)}
         onSelectionChange={setConversationSelection}
         projects={state.projects}
+        refresh={state.refresh}
         selection={conversationSelection}
         source={conversationSource}
       />
