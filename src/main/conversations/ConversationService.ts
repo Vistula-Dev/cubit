@@ -150,6 +150,8 @@ export class ConversationService {
       } else this.conversations.set(conversation.id, conversation)
 
       if (request.action === 'rename') await conversation.rename(request.title)
+      else if (request.action === 'respondToElicitation')
+        await conversation.respondToElicitation(request.activityId, request.response)
       else if (request.action === 'selectTarget') {
         const target = this.targets().find(
           ({ providerId, modelId }) =>
@@ -180,6 +182,8 @@ export class ConversationService {
             error.message === 'Choose an available Model Target.' ||
             error.message === 'Choose a supported reasoning effort.' ||
             error.message === 'Model Target cannot change during an active Turn.' ||
+            error.message === 'Elicitation is no longer active.' ||
+            error.message === 'Elicitation response is invalid.' ||
             error.message ===
               'The selected Model Target is unavailable. Retry or choose another target.')
             ? error.message
