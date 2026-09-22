@@ -141,6 +141,14 @@ export class OwnedProcess {
     this.write({ id, result: { decision: 'decline' } })
   }
 
+  declineElicitation(id: number | string): void {
+    this.write({ id, result: { action: 'decline', content: null } })
+  }
+
+  acceptElicitation(id: number | string, content: Record<string, unknown>): void {
+    this.write({ id, result: { action: 'accept', content } })
+  }
+
   approve(id: number | string): void {
     this.write({ id, result: { decision: 'accept' } })
   }
