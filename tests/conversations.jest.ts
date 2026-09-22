@@ -12,9 +12,20 @@ const fakeServer = String.raw`
   const send = value => process.stdout.write(JSON.stringify(value) + '\n');
   let thread = 0;
   let turn = 0;
+  let skillVersion = 1;
   const threads = new Set();
   rl.on('line', line => {
     const message = JSON.parse(line);
+    if (message.method === 'skills/list') {
+      const cwd = message.params.cwds[0];
+      send({ id: message.id, result: { data: [{ cwd, skills: [
+        { name: 'review', description: 'Review the current change ' + skillVersion, path: cwd + '/review/SKILL.md', scope: 'repo', enabled: true },
+        { name: 'disabled', description: 'Disabled skill', path: cwd + '/disabled/SKILL.md', scope: 'repo', enabled: false },
+        { name: 'model-only', description: 'Model-only skill', path: cwd + '/model-only/SKILL.md', scope: 'repo', enabled: true, userInvocable: false }
+      ], errors: [] }] } });
+      if (!message.params.forceReload) setTimeout(() => { skillVersion = 2; send({ method: 'skills/changed', params: {} }); }, 5);
+      return;
+    }
     const policyIsSafe = message.params?.cwd === process.cwd() &&
       message.params?.sandbox === 'read-only' &&
       message.params?.approvalPolicy === 'never' &&
@@ -33,7 +44,11 @@ const fakeServer = String.raw`
     if (message.method === 'turn/start') {
       turn += 1;
       const id = 'provider-turn-' + turn;
-      const prompt = message.params.input[0].text;
+      const prompt = message.params.input.find(item => item.type === 'text').text;
+      if (prompt === '$review selected' && JSON.stringify(message.params.input) !== JSON.stringify([
+        { type: 'skill', name: 'review', path: process.cwd() + '/review/SKILL.md' },
+        { type: 'text', text: '$review selected' }
+      ])) return send({ id: message.id, error: { code: -4, message: 'wrong skill input' } });
       if (prompt === 'stale callback')
         send({ id: 'stale-approval', method: 'item/commandExecution/requestApproval', params: {
           threadId: message.params.threadId, turnId: 'provider-turn-previous', itemId: 'old-command',
@@ -96,10 +111,16 @@ interface ConversationFixture {
   child: OwnedProcess
   events: ConversationEvent[]
   service: ConversationService
+  skillEvents: Array<{
+    projectId: string
+    skills: Array<{ name: string; description: string }>
+    target: null | { providerId: string; modelId: string; effort: string | null }
+  }>
 }
 
 function createFixture(repository: string, projectId?: string): ConversationFixture {
   const events: ConversationEvent[] = []
+  const skillEvents: ConversationFixture['skillEvents'] = []
   let processStopped = (): void => {}
   const child = new OwnedProcess(
     process.execPath,
@@ -115,13 +136,53 @@ function createFixture(repository: string, projectId?: string): ConversationFixt
       return repository
     },
     async () => ({ process: child, model: projectId ? 'configured-model' : undefined }),
-    (event) => events.push(event)
+    (event) => events.push(event),
+    undefined,
+    undefined,
+    undefined,
+    (event) => skillEvents.push(event)
   )
   processStopped = () => service.processStopped()
-  return { child, events, service }
+  return { child, events, service, skillEvents }
 }
 
 describe('public Conversation contract', () => {
+  test('discovers enabled skills by Project repository, refreshes invalidation, and invokes natively', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-skills-'))
+    const projectId = crypto.randomUUID()
+    const { child, events, service, skillEvents } = createFixture(repository, projectId)
+
+    try {
+      const listed = await service.request({ action: 'listSkills', projectId })
+      expect(listed).toEqual({
+        ok: true,
+        conversation: null,
+        skills: [{ name: 'review', description: 'Review the current change 1' }]
+      })
+      await waitFor(() => skillEvents.at(-1)?.skills[0]?.description.endsWith('2') === true)
+
+      const created = await service.request({
+        action: 'send',
+        projectId,
+        prompt: '$review selected'
+      })
+      expect(created.ok).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation?.status === 'completed')
+
+      expect(
+        conversationRequestSchema.safeParse({
+          action: 'send',
+          projectId,
+          prompt: '$disabled selected',
+          skillName: 'disabled'
+        }).success
+      ).toBe(false)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
   test('retains validated Model Target selection and rejects unavailable choices', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-target-'))
     const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-target-state-'))

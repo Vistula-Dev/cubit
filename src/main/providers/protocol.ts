@@ -245,6 +245,23 @@ export const modelsPageSchema = z.object({
     .max(1000),
   nextCursor: z.string().max(1000).nullable().optional()
 })
+export const skillsListSchema = z.object({
+  data: z.array(
+    z.object({
+      cwd: z.string().max(4096),
+      skills: z.array(
+        z.object({
+          name: z.string().min(1).max(200),
+          description: z.string().max(1_000),
+          path: z.string().min(1).max(4096),
+          enabled: z.boolean(),
+          userInvocable: z.boolean().optional()
+        })
+      ),
+      errors: z.array(z.unknown())
+    })
+  )
+})
 export const ollamaVersionSchema = z.object({ version: z.string().max(200) })
 export const ollamaModelsSchema = z.object({
   models: z.array(z.object({ name: z.string().min(1).max(200) })).max(1000)
