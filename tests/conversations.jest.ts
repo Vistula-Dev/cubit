@@ -16,6 +16,7 @@ const fakeServer = String.raw`
   const send = value => process.stdout.write(JSON.stringify(value) + '\n');
   let thread = 0;
   let turn = 0;
+  let externalResponses = 0;
   const threads = new Set();
   rl.on('line', line => {
     const message = JSON.parse(line);
@@ -76,12 +77,28 @@ const fakeServer = String.raw`
           send({ method: 'error', params: { threadId: message.params.threadId, turnId: id, error: { message: 'Retrying connection' }, willRetry: true } });
           send({ method: 'error', params: { threadId: message.params.threadId, turnId: id, error: { message: 'Tool warning' }, willRetry: false } });
         }
+        if (prompt.endsWith('external tools')) {
+          send({ method: 'item/started', params: { threadId: message.params.threadId, turnId: id, item: { type: 'mcpToolCall', id: 'read-call', server: 'docs', tool: 'search', status: 'inProgress', arguments: { query: 'policy' } } } });
+          send({ method: 'item/mcpToolCall/progress', params: { threadId: message.params.threadId, turnId: id, itemId: 'read-call', message: 'Searching' } });
+          send({ method: 'item/completed', params: { threadId: message.params.threadId, turnId: id, item: { type: 'mcpToolCall', id: 'read-call', server: 'docs', tool: 'search', status: 'completed', arguments: { query: 'policy' }, result: { content: 'Found' } } } });
+          send({ id: 'app-approval', method: 'item/tool/requestUserInput', params: { threadId: message.params.threadId, turnId: id, itemId: 'write-call', questions: [{ id: 'approval', header: 'Approve', question: 'Create item?', options: [{ label: 'Accept' }, { label: 'Decline' }] }] } });
+          send({ id: 'mcp-approval', method: 'mcpServer/elicitation/request', params: { threadId: message.params.threadId, turnId: id, serverName: 'docs', request: { mode: 'form', message: 'Approve mutation', requestedSchema: { type: 'object' }, meta: { codex_approval_kind: 'mcp_tool_call' } } } });
+          send({ id: 'mcp-elicitation', method: 'mcpServer/elicitation/request', params: { threadId: message.params.threadId, turnId: id, serverName: 'docs', request: { mode: 'form', message: 'Choose topic', requestedSchema: { type: 'object', properties: { topic: { type: 'string', enum: ['policy'] } }, required: ['topic'] } } } });
+          return;
+        }
         if (prompt !== 'stop') {
           send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'world' } });
           send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } });
         }
       }, 5);
       return;
+    }
+    if (message.id === 'app-approval' && message.result?.decision === 'decline') externalResponses++;
+    if (message.id === 'mcp-approval' && message.result?.action === 'decline' && message.result?.content === null) externalResponses++;
+    if (message.id === 'mcp-elicitation' && message.result?.action === 'accept' && message.result?.content?.topic === 'policy') externalResponses++;
+    if (externalResponses === 3) {
+      externalResponses = 0;
+      send({ method: 'turn/completed', params: { threadId: 'provider-thread', turn: { id: 'provider-turn-' + turn, status: 'completed' } } });
     }
     if (message.method === 'turn/interrupt') {
       send({ id: message.id, result: {} });
@@ -534,6 +551,87 @@ describe('public Conversation contract', () => {
         }
       ])
       expect(JSON.stringify(events.at(-1)?.conversation)).not.toContain('hidden')
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('allows read-only external calls and declines side effects even when invoked by a skill', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-external-tools-'))
+    const projectId = crypto.randomUUID()
+    const { child, events, service } = createFixture(repository, projectId)
+
+    try {
+      const sent = await service.request({
+        action: 'send',
+        projectId,
+        prompt: '$review external tools'
+      })
+      expect(sent.ok).toBe(true)
+      if (!sent.ok || !sent.conversation) return
+      await waitFor(
+        () => events.at(-1)?.conversation.turns[0].activities.at(-1)?.status === 'pending'
+      )
+      const elicitation = events.at(-1)?.conversation.turns[0].activities.at(-1)
+      expect(
+        await service.request({
+          action: 'respondToElicitation',
+          conversationId: sent.conversation.id,
+          activityId: elicitation?.id ?? crypto.randomUUID(),
+          response: { action: 'accept', content: { topic: 'unsafe' } }
+        })
+      ).toEqual({ ok: false, error: 'Elicitation response is invalid.' })
+      expect(
+        await service.request({
+          action: 'respondToElicitation',
+          conversationId: sent.conversation.id,
+          activityId: elicitation?.id ?? crypto.randomUUID(),
+          response: { action: 'accept', content: { topic: 'policy' } }
+        })
+      ).toMatchObject({ ok: true })
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      expect(events.at(-1)?.conversation.turns[0].activities).toMatchObject([
+        {
+          providerItemId: 'read-call',
+          type: 'tool',
+          status: 'completed',
+          title: 'docs: search',
+          detail: '{\n  "query": "policy"\n}\nSearching\n{\n  "content": "Found"\n}'
+        },
+        {
+          providerItemId: 'app-approval',
+          type: 'userInput',
+          status: 'declined',
+          title: 'External tool request declined'
+        },
+        {
+          providerItemId: 'mcp-approval',
+          type: 'userInput',
+          status: 'declined',
+          title: 'External tool elicitation declined',
+          detail: 'Approve mutation'
+        },
+        {
+          providerItemId: 'mcp-elicitation',
+          type: 'userInput',
+          status: 'completed',
+          title: 'External tool input requested',
+          detail: 'Choose topic'
+        }
+      ])
+
+      const second = await service.request({
+        action: 'send',
+        conversationId: sent.conversation.id,
+        prompt: '$review external tools'
+      })
+      expect(second.ok).toBe(true)
+      await waitFor(
+        () => events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.status === 'pending'
+      )
+      await service.request({ action: 'stop', conversationId: sent.conversation.id })
+      expect(events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.status).toBe('declined')
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })

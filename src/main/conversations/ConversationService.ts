@@ -129,6 +129,8 @@ export class ConversationService {
       } else this.conversations.set(conversation.id, conversation)
 
       if (request.action === 'rename') await conversation.rename(request.title)
+      else if (request.action === 'respondToElicitation')
+        await conversation.respondToElicitation(request.activityId, request.response)
       else if (request.action === 'selectTarget') {
         const target = this.targets().find(
           ({ providerId, modelId }) =>
@@ -163,6 +165,8 @@ export class ConversationService {
             error.message === 'Conversation is not bound to a Work Item.' ||
             error.message === 'Choose a completed assistant design.' ||
             error.message === 'Planning result is already accepted.' ||
+            error.message === 'Elicitation is no longer active.' ||
+            error.message === 'Elicitation response is invalid.' ||
             error.message ===
               'The selected Model Target is unavailable. Retry or choose another target.')
             ? error.message
