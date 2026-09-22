@@ -11,15 +11,26 @@ import {
   type AvailableModelTarget,
   type ConversationEvent,
   type ConversationReply,
-  type ConversationRecord
+  type ConversationRecord,
+  type ConversationSkill,
+  type ConversationSkillsEvent
 } from '../../shared/conversations.ts'
+import { skillsListSchema } from '../providers/protocol.ts'
 import type { PersistenceResult } from '../persistence/AtomicJsonFile.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { createWorkItemTimelineEntry } from '../../shared/workItemTimeline.ts'
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
 
+interface ConversationSkillCacheEntry {
+  projectId: string
+  skills: Array<ConversationSkill & { path: string }>
+  target: Conversation['target']
+}
+
 export class ConversationService {
   private readonly conversations = new Map<string, CodexConversation>()
+  private readonly skillCache = new Map<string, ConversationSkillCacheEntry>()
+  private readonly skillProcesses = new WeakSet<CodexConnection['process']>()
 
   constructor(
     private readonly executionDirectory: (projectId: string) => Promise<string>,
@@ -36,7 +47,8 @@ export class ConversationService {
             effort: target.defaultEffort
           }
         : null
-    }
+    },
+    private readonly emitSkills: (event: ConversationSkillsEvent) => void = () => {}
   ) {}
 
   async load(): Promise<PersistenceResult<void>> {
@@ -67,6 +79,22 @@ export class ConversationService {
     if (!parsed.success)
       return conversationReplySchema.parse({ ok: false, error: 'Invalid Conversation request.' })
     const request = parsed.data
+
+    if (request.action === 'listSkills') {
+      const conversation =
+        'conversationId' in request ? this.conversations.get(request.conversationId) : undefined
+      if ('conversationId' in request && !conversation)
+        return conversationReplySchema.parse({ ok: false, error: 'Conversation was not found.' })
+      const projectId = conversation?.projectId ?? ('projectId' in request ? request.projectId : '')
+      try {
+        const target =
+          conversation?.projection().target ?? ('target' in request ? request.target : undefined)
+        const skills = publicSkills(await this.loadSkills(projectId, target))
+        return conversationReplySchema.parse({ ok: true, conversation: null, skills })
+      } catch {
+        return conversationReplySchema.parse({ ok: false, error: 'Skills could not be loaded.' })
+      }
+    }
 
     if (request.action === 'list') {
       const conversations = this.recent(request.projectId)
@@ -125,7 +153,13 @@ export class ConversationService {
             error: 'Conversation was deleted before the Turn could start.'
           })
         this.conversations.set(conversation.id, conversation)
-        await conversation.send(request.prompt, cwd, this.connect)
+        const skillName = request.prompt.match(/(?:^|\s)\$([\w:-]+)(?=\s|$)/)?.[1]
+        const skill = skillName
+          ? (await this.loadSkills(conversation.projectId, conversation.projection().target)).find(
+              ({ name }) => name === skillName
+            )
+          : undefined
+        await conversation.send(request.prompt, cwd, this.connect, skill)
       } else this.conversations.set(conversation.id, conversation)
 
       if (request.action === 'rename') await conversation.rename(request.title)
@@ -198,8 +232,56 @@ export class ConversationService {
   }
 
   deleteProject(projectId: string): void {
+    for (const [key, cache] of this.skillCache)
+      if (cache.projectId === projectId) this.skillCache.delete(key)
     for (const [id, conversation] of this.conversations)
       if (conversation.projectId === projectId) this.conversations.delete(id)
+  }
+
+  private async loadSkills(
+    projectId: string,
+    target: Conversation['target'] = this.defaultTarget(),
+    forceReload = false
+  ): Promise<Array<ConversationSkill & { path: string }>> {
+    const key = skillCacheKey(projectId, target)
+    const cached = this.skillCache.get(key)
+    if (cached && !forceReload) return cached.skills
+    const cwd = await this.executionDirectory(projectId)
+    const connection = await this.connect(new AbortController().signal, target)
+    if (!this.skillProcesses.has(connection.process)) {
+      this.skillProcesses.add(connection.process)
+      connection.process.onMessage((message) => {
+        if (
+          typeof message === 'object' &&
+          message !== null &&
+          'method' in message &&
+          message.method === 'skills/changed'
+        ) {
+          for (const cache of this.skillCache.values())
+            void this.loadSkills(cache.projectId, cache.target, true)
+              .then((skills) =>
+                this.emitSkills({
+                  projectId: cache.projectId,
+                  skills: publicSkills(skills),
+                  target: cache.target
+                })
+              )
+              .catch(() => undefined)
+          return true
+        }
+        return false
+      })
+    }
+    const result = await connection.process.request(
+      'skills/list',
+      { cwds: [cwd], forceReload },
+      skillsListSchema
+    )
+    const skills = (result.data.find((entry) => entry.cwd === cwd)?.skills ?? [])
+      .filter(({ enabled, userInvocable }) => enabled && userInvocable !== false)
+      .map(({ name, description, path }) => ({ name, description, path }))
+    this.skillCache.set(key, { projectId, skills, target })
+    return skills
   }
 
   private recent(projectId: string): Conversation[] {
@@ -385,6 +467,14 @@ export class ConversationService {
     })
     if (!result.ok) throw new Error(result.error.message)
   }
+}
+
+function publicSkills(skills: Array<ConversationSkill & { path: string }>): ConversationSkill[] {
+  return skills.map(({ name, description }) => ({ name, description }))
+}
+
+function skillCacheKey(projectId: string, target: Conversation['target']): string {
+  return `${projectId}:${target?.providerId ?? ''}:${target?.modelId ?? ''}:${target?.effort ?? ''}`
 }
 
 type CodexConnector = (

@@ -7,12 +7,13 @@ import {
   StopIcon,
   TrashIcon
 } from '@phosphor-icons/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   isConversationTurnActive,
   type ConversationModelTarget,
   type Conversation,
   type ConversationRequest,
+  type ConversationSkill,
   type ConversationTurn
 } from '../../../shared/conversations'
 import {
@@ -104,20 +105,99 @@ function Turn({
   )
 }
 
+function SkillPicker({
+  activeIndex,
+  onSelect,
+  skills
+}: {
+  activeIndex: number
+  onSelect: (skill: ConversationSkill) => void
+  skills: ConversationSkill[]
+}): React.JSX.Element {
+  return (
+    <Stack gap={0} role="listbox" aria-label="Codex skills">
+      {skills.map((skill, index) => (
+        <Button
+          aria-selected={index === activeIndex}
+          key={skill.name}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onSelect(skill)}
+          role="option"
+          style={{
+            backgroundColor:
+              index === activeIndex ? 'var(--color-background-secondary)' : 'transparent',
+            color: 'var(--color-foreground)'
+          }}
+          variant={index === activeIndex ? 'filled' : 'subtle'}
+        >
+          ${skill.name} — {skill.description}
+        </Button>
+      ))}
+    </Stack>
+  )
+}
+
+function useSkillCompletion(
+  prompt: string,
+  setPrompt: (value: string) => void,
+  skills: ConversationSkill[]
+): {
+  activeIndex: number
+  chooseSkill: (skill: ConversationSkill) => void
+  matchingSkills: ConversationSkill[]
+  onChange: (value: string) => void
+  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean
+} {
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [dismissed, setDismissed] = useState(false)
+  const match = prompt.match(/(?:^|\s)\$([\w:-]*)$/)
+  const matchingSkills =
+    match && !dismissed
+      ? skills.filter(({ name }) => name.toLowerCase().startsWith(match[1].toLowerCase()))
+      : []
+  const chooseSkill = (skill: ConversationSkill): void => {
+    setPrompt(
+      `${prompt.slice(0, match?.index)}${match?.[0].startsWith(' ') ? ' ' : ''}$${skill.name} `
+    )
+    setActiveIndex(0)
+    setDismissed(false)
+  }
+  const onChange = (value: string): void => {
+    setPrompt(value)
+    setActiveIndex(0)
+    setDismissed(false)
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (!matchingSkills.length) return false
+    if (event.key === 'ArrowDown') setActiveIndex((activeIndex + 1) % matchingSkills.length)
+    else if (event.key === 'ArrowUp')
+      setActiveIndex((activeIndex - 1 + matchingSkills.length) % matchingSkills.length)
+    else if (event.key === 'Escape') setDismissed(true)
+    else if (event.key === 'Enter') chooseSkill(matchingSkills[activeIndex])
+    else return false
+    event.preventDefault()
+    return true
+  }
+  return { activeIndex, chooseSkill, matchingSkills, onChange, onKeyDown }
+}
+
 function Composer({
   active,
   blocked,
   disabled,
   onSend,
-  onStop
+  onStop,
+  skills
 }: {
   active: boolean
   blocked: string | null
   disabled: boolean
   onSend: (prompt: string) => Promise<void>
   onStop: () => Promise<void>
+  skills: ConversationSkill[]
 }): React.JSX.Element {
   const [prompt, setPrompt] = useState('')
+  const completion = useSkillCompletion(prompt, setPrompt, skills)
   const send = async (): Promise<void> => {
     if (!prompt.trim() || active || blocked || disabled) return
     const value = prompt
@@ -132,9 +212,9 @@ function Composer({
         autosize
         disabled={active || disabled}
         minRows={4}
-        onChange={(event) => setPrompt(event.currentTarget.value)}
+        onChange={(event) => completion.onChange(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey) {
+          if (!completion.onKeyDown(event) && event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault()
             void send()
           }
@@ -142,6 +222,13 @@ function Composer({
         placeholder="Ask Codex about this Project…"
         value={prompt}
       />
+      {completion.matchingSkills.length > 0 && (
+        <SkillPicker
+          activeIndex={completion.activeIndex}
+          onSelect={completion.chooseSkill}
+          skills={completion.matchingSkills}
+        />
+      )}
       {active ? (
         <Button
           aria-label="Stop active Conversation Turn"
@@ -685,6 +772,33 @@ export default function ConversationView(props: ConversationViewProps): React.JS
     target
   } = useConversation(project?.id, conversationId, onConversationChange)
   const { login, refresh, statuses } = useProviderStatuses()
+  const [skills, setSkills] = useState<ConversationSkill[]>([])
+  useEffect(() => {
+    if (!project) return
+    let cancelled = false
+    const unsubscribe = window.api.conversations.onSkills((event) => {
+      if (
+        event.projectId === project.id &&
+        event.target?.providerId === target?.providerId &&
+        event.target?.modelId === target?.modelId &&
+        event.target?.effort === target?.effort
+      )
+        setSkills(event.skills)
+    })
+    void window.api.conversations
+      .request(
+        conversationId
+          ? { action: 'listSkills', conversationId }
+          : { action: 'listSkills', projectId: project.id, target: target ?? undefined }
+      )
+      .then((reply) => {
+        if (!cancelled && reply.ok && reply.skills) setSkills(reply.skills)
+      })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [conversationId, project, target])
   const selectedProvider = statuses.find(({ id }) => id === target?.providerId)
   const selectedModel = selectedProvider?.models.some(({ id }) => id === target?.modelId)
   const blocked =
@@ -744,6 +858,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
           disabled={!project}
           onSend={send}
           onStop={stop}
+          skills={skills}
         />
       </Stack>
     </main>

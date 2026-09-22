@@ -22,6 +22,7 @@ const fakeCodex = String.raw`#!/usr/bin/env node
 const readline = require('node:readline')
 const lines = readline.createInterface({ input: process.stdin })
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\n')
+let reviewSkillPath
 if (process.argv.some((argument) => argument.startsWith('model_providers.'))) process.exit(2)
 lines.on('line', (line) => {
   const request = JSON.parse(line)
@@ -32,9 +33,18 @@ lines.on('line', (line) => {
   if (request.method === 'model/list')
     return reply({ data: [{ model: 'fake-model', displayName: 'Fake Model', supportedReasoningEfforts: [] }], nextCursor: null })
   if (request.method === 'account/rateLimits/read') return reply({})
+  if (request.method === 'skills/list') {
+    reviewSkillPath = request.params.cwds[0] + '/review/SKILL.md'
+    return reply({ data: [{ cwd: request.params.cwds[0], skills: [{ name: 'review', description: 'Review this change', path: reviewSkillPath, scope: 'repo', enabled: true }], errors: [] }] })
+  }
   if (request.method === 'thread/start' || request.method === 'thread/resume')
     return reply({ thread: { id: request.params.threadId || 'fake-thread' } })
   if (request.method === 'turn/start') {
+    if (request.params.input.some((item) => item.type === 'text' && item.text.startsWith('$review')) &&
+        JSON.stringify(request.params.input) !== JSON.stringify([
+          { type: 'skill', name: 'review', path: reviewSkillPath },
+          { type: 'text', text: '$review inspect this' }
+        ])) return send({ id: request.id, error: { code: -1, message: 'wrong skill input' } })
     reply({ turn: { id: 'fake-turn', status: 'inProgress' } })
     setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: 'fake-turn', itemId: 'fake-item', delta: 'Retained response' } }), 500)
     setTimeout(() => send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id: 'fake-turn', status: 'completed' } } }), 700)
@@ -247,6 +257,24 @@ test('built app exposes the Project Conversation without renderer execution auth
   const send = page.getByRole('button', { name: 'Send' })
   await expect(send).toBeVisible()
   await expect(send).toHaveCSS('color', 'rgb(184, 184, 192)')
+})
+
+test('Conversation inserts and invokes a discovered skill with the keyboard', async () => {
+  await createProject()
+  await page.getByRole('button', { name: /E2E project/ }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  const target = page.getByRole('combobox', { name: 'Model Target' })
+  await target.click()
+  await page.getByRole('option', { name: /Fake Model/ }).click()
+
+  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  await composer.fill('$')
+  await expect(page.getByRole('listbox', { name: 'Codex skills' })).toContainText('$review')
+  await composer.press('Enter')
+  await expect(composer).toHaveValue('$review ')
+  await composer.fill('$review inspect this')
+  await composer.press('Enter')
+  await expect(page.getByText('Retained response')).toBeVisible()
 })
 
 test('Conversation renders safe GFM and keyboard-expandable activity', async () => {
