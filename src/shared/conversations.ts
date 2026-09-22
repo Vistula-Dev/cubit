@@ -145,6 +145,27 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z
     .object({
+      action: z.literal('respondToElicitation'),
+      conversationId: id,
+      activityId: id,
+      response: z.union([
+        z.object({ action: z.literal('decline') }).strict(),
+        z
+          .object({
+            action: z.literal('accept'),
+            content: z
+              .record(
+                z.string().min(1).max(200),
+                z.union([z.string().max(10_000), z.number().finite(), z.boolean(), z.null()])
+              )
+              .refine((value) => Object.keys(value).length <= 100)
+          })
+          .strict()
+      ])
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('selectTarget'),
       conversationId: id,
       target: conversationModelTargetSchema

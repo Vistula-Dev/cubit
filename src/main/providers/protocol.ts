@@ -159,6 +159,20 @@ export const codexActivityItemSchema = z.union([
   reasoningItemSchema
 ])
 export type CodexActivityItem = z.infer<typeof codexActivityItemSchema>
+export const elicitationRequestedSchema = z.object({
+  type: z.literal('object'),
+  properties: z
+    .record(
+      z.string().min(1).max(200),
+      z.object({
+        type: z.enum(['string', 'number', 'integer', 'boolean']),
+        enum: z.array(z.union([z.string(), z.number(), z.boolean()])).optional()
+      })
+    )
+    .optional(),
+  required: z.array(z.string().min(1).max(200)).max(100).optional()
+})
+export type ElicitationRequestedSchema = z.infer<typeof elicitationRequestedSchema>
 export const codexConversationMessageSchema = z.discriminatedUnion('method', [
   z.object({
     method: z.literal('item/agentMessage/delta'),
@@ -209,6 +223,23 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
     params: runIdsSchema.extend({
       error: z.object({ message: z.string().min(1).max(10_000) }),
       willRetry: z.boolean()
+    })
+  }),
+  z.object({
+    method: z.literal('mcpServer/elicitation/request'),
+    id: z.union([z.number().int(), z.string().max(200)]),
+    params: z.object({
+      threadId: z.string().min(1).max(200),
+      turnId: z.string().min(1).max(200).nullable().optional(),
+      serverName: z.string().min(1).max(200),
+      request: z
+        .object({
+          mode: z.enum(['form', 'openai/form', 'url']),
+          message: z.string().max(10_000),
+          requestedSchema: elicitationRequestedSchema.optional(),
+          meta: z.record(z.string(), z.unknown()).optional()
+        })
+        .passthrough()
     })
   }),
   z.object({
