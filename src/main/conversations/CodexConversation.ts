@@ -132,31 +132,41 @@ export class CodexConversation {
 
     try {
       await this.changed()
-      const connection = await connect(startupController.signal, this.record.target)
-      this.attachProcess(connection.process)
-      const policy = {
-        cwd,
-        sandbox: 'read-only' as const,
-        approvalPolicy: 'never' as const,
-        serviceName: 'ai_agile',
-        ...(connection.model ? { model: connection.model } : {}),
-        ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})
-      }
-      const { thread } = await connection.process.request(
-        this.record.provider.threadId ? 'thread/resume' : 'thread/start',
-        this.record.provider.threadId
-          ? { ...policy, threadId: this.record.provider.threadId }
-          : policy,
-        threadStartSchema,
-        15000,
-        startupController.signal
-      )
-      this.record.provider.threadId = thread.id
-      await this.changed()
+      const { connection, threadId } = await (async () => {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const connection = await connect(startupController.signal, this.record.target)
+            this.attachProcess(connection.process)
+            const policy = {
+              cwd,
+              sandbox: 'read-only' as const,
+              approvalPolicy: 'never' as const,
+              serviceName: 'ai_agile',
+              ...(connection.model ? { model: connection.model } : {}),
+              ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})
+            }
+            const { thread } = await connection.process.request(
+              this.record.provider.threadId ? 'thread/resume' : 'thread/start',
+              this.record.provider.threadId
+                ? { ...policy, threadId: this.record.provider.threadId }
+                : policy,
+              threadStartSchema,
+              15000,
+              startupController.signal
+            )
+            this.record.provider.threadId = thread.id
+            await this.changed()
+            return { connection, threadId: thread.id }
+          } catch (error) {
+            await this.pendingProcessStop
+            if (attempt > 0 || !this.active || startupController.signal.aborted) throw error
+          }
+        }
+      })()
       const started = await connection.process.request(
         'turn/start',
         {
-          threadId: thread.id,
+          threadId,
           input: [{ type: 'text', text: prompt }],
           ...(connection.model ? { model: connection.model } : {}),
           ...(connection.effort ? { effort: connection.effort } : {})
@@ -245,9 +255,7 @@ export class CodexConversation {
 
   processStopped(): Promise<void> {
     if (!this.active) return Promise.resolve()
-    this.pendingProcessStop ??= this.finish(this.stopping ? 'interrupted' : 'failed').catch(
-      () => {}
-    )
+    this.pendingProcessStop ??= this.finish('interrupted').catch(() => {})
     return this.pendingProcessStop
   }
 
@@ -323,6 +331,10 @@ export class CodexConversation {
           this.stopError === undefined ? status : 'failed',
           this.stopError ?? (status === 'failed' ? 'Agent Runtime Turn failed.' : null)
         ).catch(() => {})
+      return true
+    }
+    if ('id' in message && message.params.turnId !== this.record.provider.turnId) {
+      this.process?.decline(message.id)
       return true
     }
     if (!this.acceptsTurn(message.params.turnId)) return false
