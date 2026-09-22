@@ -34,6 +34,11 @@ const fakeServer = String.raw`
       turn += 1;
       const id = 'provider-turn-' + turn;
       const prompt = message.params.input[0].text;
+      if (prompt === 'stale callback')
+        send({ id: 'stale-approval', method: 'item/commandExecution/requestApproval', params: {
+          threadId: message.params.threadId, turnId: 'provider-turn-previous', itemId: 'old-command',
+          cwd: process.cwd(), commandActions: []
+        } });
       if (prompt === 'selected' && (message.params.model !== 'configured-model' || message.params.effort !== 'high'))
         return send({ id: message.id, error: { code: -3, message: 'wrong target' } });
       if (prompt === 'immediate') {
@@ -297,6 +302,100 @@ describe('public Conversation contract', () => {
     }
   })
 
+  test('streams different Conversations concurrently and interrupts both on Agent Runtime loss', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-concurrent-'))
+    const projectId = crypto.randomUUID()
+    const { child, events, service } = createFixture(repository, projectId)
+
+    try {
+      const first = await service.request({ action: 'send', projectId, prompt: 'stop' })
+      const second = await service.request({ action: 'send', projectId, prompt: 'stop' })
+      expect(first.ok && second.ok).toBe(true)
+      if (!first.ok || !first.conversation || !second.ok || !second.conversation) return
+      expect(first.conversation.id).not.toBe(second.conversation.id)
+      await waitFor(
+        () =>
+          new Set(
+            events
+              .filter(
+                ({ conversation }) =>
+                  conversation.turns.at(-1)?.assistantText === 'Partial' &&
+                  conversation.status === 'active'
+              )
+              .map(({ conversation }) => conversation.id)
+          ).size === 2
+      )
+
+      await child.stop()
+      await service.flush()
+
+      for (const conversationId of [first.conversation.id, second.conversation.id]) {
+        expect(await service.request({ action: 'read', conversationId })).toMatchObject({
+          ok: true,
+          conversation: {
+            status: 'interrupted',
+            turns: [{ assistantText: 'Partial', status: 'interrupted' }]
+          }
+        })
+      }
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('rejects a stale approval callback without adding it to a new Turn', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-stale-callback-'))
+    const projectId = crypto.randomUUID()
+    const { child, events, service } = createFixture(repository, projectId)
+
+    try {
+      const created = await service.request({ action: 'send', projectId, prompt: 'immediate' })
+      expect(created.ok).toBe(true)
+      if (!created.ok || !created.conversation) return
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+
+      await service.request({
+        action: 'send',
+        conversationId: created.conversation.id,
+        prompt: 'stale callback'
+      })
+      await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.status === 'completed')
+      expect(events.at(-1)?.conversation.turns.at(-1)?.activities).toEqual([])
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('retries connection setup once before execution without creating another Turn', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-safe-retry-'))
+    const projectId = crypto.randomUUID()
+    const { child, events } = createFixture(repository, projectId)
+    let connections = 0
+    const service = new ConversationService(
+      async () => repository,
+      async () => {
+        connections++
+        if (connections === 1) throw new Error('Temporary connection failure.')
+        return { process: child }
+      },
+      (event) => events.push(event)
+    )
+
+    try {
+      const reply = await service.request({ action: 'send', projectId, prompt: 'immediate' })
+      expect(reply.ok).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      expect(connections).toBe(2)
+      expect(events.at(-1)?.conversation.turns).toHaveLength(1)
+      expect(events.at(-1)?.conversation.turns[0].assistantText).toBe('Hello world')
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
   test('retains validated activity and runtime reasoning summaries', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-activity-'))
     const projectId = crypto.randomUUID()
@@ -496,6 +595,52 @@ describe('public Conversation contract', () => {
     }
   })
 
+  test('flushes partial output and interrupted state after Agent Runtime shutdown', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-shutdown-repository-'))
+    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-shutdown-state-'))
+    const projectId = crypto.randomUUID()
+    const persistence = new PersistenceService(userData)
+    const { child, events } = createFixture(repository, projectId)
+    const service = new ConversationService(
+      async () => repository,
+      async () => ({ process: child }),
+      (event) => events.push(event),
+      persistence
+    )
+
+    try {
+      await service.load()
+      const created = await service.request({ action: 'send', projectId, prompt: 'stop' })
+      expect(created.ok).toBe(true)
+      if (!created.ok || !created.conversation) return
+      await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.assistantText === 'Partial')
+
+      await child.stop()
+      await service.flush()
+
+      const restarted = new ConversationService(
+        async () => repository,
+        async () => ({ process: child }),
+        () => {},
+        persistence
+      )
+      await restarted.load()
+      expect(
+        await restarted.request({ action: 'read', conversationId: created.conversation.id })
+      ).toMatchObject({
+        ok: true,
+        conversation: {
+          status: 'interrupted',
+          turns: [{ assistantText: 'Partial', status: 'interrupted' }]
+        }
+      })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   test('rejects renderer authority and malformed provider messages', async () => {
     const projectId = crypto.randomUUID()
     expect(
@@ -520,7 +665,7 @@ describe('public Conversation contract', () => {
     try {
       await service.request({ action: 'send', projectId, prompt: 'malformed' })
       await waitFor(() => !child.running)
-      expect(events.at(-1)?.conversation.turns.at(-1)?.status).toBe('failed')
+      expect(events.at(-1)?.conversation.turns.at(-1)?.status).toBe('interrupted')
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
