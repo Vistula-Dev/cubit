@@ -16,16 +16,15 @@ import type { PersistenceResult } from '../persistence/AtomicJsonFile.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
 
+interface ConversationSkillCacheEntry {
+  projectId: string
+  skills: Array<ConversationSkill & { path: string }>
+  target: Conversation['target']
+}
+
 export class ConversationService {
   private readonly conversations = new Map<string, CodexConversation>()
-  private readonly skillCache = new Map<
-    string,
-    {
-      projectId: string
-      skills: Array<ConversationSkill & { path: string }>
-      target: Conversation['target']
-    }
-  >()
+  private readonly skillCache = new Map<string, ConversationSkillCacheEntry>()
   private readonly skillProcesses = new WeakSet<CodexConnection['process']>()
 
   constructor(
