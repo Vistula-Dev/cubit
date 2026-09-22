@@ -632,6 +632,38 @@ function ConversationHeader({
   )
 }
 
+function PromotionControls({
+  acceptPlanning,
+  planningAccepted,
+  workItemId,
+  onWorkItemsChange
+}: {
+  acceptPlanning: () => Promise<void>
+  planningAccepted: boolean
+  workItemId: string
+  onWorkItemsChange: () => Promise<void>
+}): React.JSX.Element {
+  return (
+    <Stack gap="xs">
+      <Text>Conversation is bound to Work Item {workItemId}.</Text>
+      <Button
+        disabled={planningAccepted}
+        onClick={async () => {
+          await acceptPlanning()
+          await onWorkItemsChange()
+        }}
+      >
+        {planningAccepted ? 'Planning accepted' : 'Accept Planning result'}
+      </Button>
+      {planningAccepted && (
+        <Text c="dimmed" size="sm">
+          No Run was started. Starting the Implementation Run remains a separate action.
+        </Text>
+      )}
+    </Stack>
+  )
+}
+
 export default function ConversationView(props: ConversationViewProps): React.JSX.Element {
   const { conversationId, onConversationChange, onWorkItemsChange, project } = props
   const {
@@ -695,23 +727,12 @@ export default function ConversationView(props: ConversationViewProps): React.JS
           ))}
         </Stack>
         {conversation?.workItemId && (
-          <Stack gap="xs">
-            <Text>Conversation is bound to Work Item {conversation.workItemId}.</Text>
-            <Button
-              disabled={planningAccepted}
-              onClick={async () => {
-                await acceptPlanning()
-                await onWorkItemsChange()
-              }}
-            >
-              {planningAccepted ? 'Planning accepted' : 'Accept Planning result'}
-            </Button>
-            {planningAccepted && (
-              <Text c="dimmed" size="sm">
-                No Run was started. Start Implementation remains a separate action.
-              </Text>
-            )}
-          </Stack>
+          <PromotionControls
+            acceptPlanning={acceptPlanning}
+            onWorkItemsChange={onWorkItemsChange}
+            planningAccepted={planningAccepted}
+            workItemId={conversation.workItemId}
+          />
         )}
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
           {active ? 'Codex is streaming a response.' : 'Codex is not streaming.'}
