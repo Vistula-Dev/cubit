@@ -7,7 +7,7 @@ import type { ProviderStatus } from '../../../shared/providers'
 interface ExecutionProposalControlProps {
   activeRun: ExecutionProposalRunSnapshot | null
   anotherRunActive: boolean
-  hasRepository: boolean
+  hasWorkspace: boolean
   onCancel: (runId: string) => void
   onGenerate: (provider: 'ollama' | 'lmstudio', model: string) => Promise<string | null>
 }
@@ -104,7 +104,7 @@ function ProviderModelFields({ controls }: ProviderModelFieldsProps): React.JSX.
 export function ExecutionProposalControl({
   activeRun,
   anotherRunActive,
-  hasRepository,
+  hasWorkspace,
   onCancel,
   onGenerate
 }: ExecutionProposalControlProps): React.JSX.Element {
@@ -134,9 +134,9 @@ export function ExecutionProposalControl({
           {availabilityMessage}
         </Text>
       )}
-      {!hasRepository && (
+      {!hasWorkspace && (
         <Text c="dimmed" size="sm">
-          Add a repository to this project before generating a proposal.
+          Create a Work Item Workspace before generating a proposal.
         </Text>
       )}
       {anotherRunActive && !running && (
@@ -146,7 +146,7 @@ export function ExecutionProposalControl({
       )}
       <Group>
         <Button
-          disabled={!ready || !hasRepository || starting || running || anotherRunActive}
+          disabled={!ready || !hasWorkspace || starting || running || anotherRunActive}
           onClick={() => {
             if (!controls.model) return
             setError(null)

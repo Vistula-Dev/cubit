@@ -111,6 +111,7 @@ export class ProviderManager {
   private shuttingDown = false
   private startingRun: StartingRun | undefined
   private agentRunProvider: ProviderId | undefined
+  private implementationRunId: string | undefined
   private executionProposalTools = new Map<string, CodexExecutionProposalResult['toolCalls']>()
   private codexExitListeners = new Set<() => void>()
 
@@ -231,7 +232,7 @@ export class ProviderManager {
 
   async startExecutionProposal(selection: ExecutionProposalSelection): Promise<void> {
     if (this.shuttingDown) throw new Error('Application is shutting down.')
-    if (this.startingRun || this.agentRuns.hasActiveRun)
+    if (this.startingRun || this.agentRuns.hasActiveRun || this.implementationRunId)
       throw new Error('An Agent Run is already active.')
     let started!: () => void
     const done = new Promise<void>((resolve) => {
@@ -285,6 +286,25 @@ export class ProviderManager {
       this.startingRun = undefined
       started()
     }
+  }
+
+  claimImplementationRun(runId: string): void {
+    if (
+      this.shuttingDown ||
+      this.startingRun ||
+      this.agentRuns.hasActiveRun ||
+      this.implementationRunId
+    )
+      throw new Error('An Agent Run is already active.')
+    this.implementationRunId = runId
+  }
+
+  releaseImplementationRun(runId: string): void {
+    if (this.implementationRunId === runId) this.implementationRunId = undefined
+  }
+
+  get governedRunActive(): boolean {
+    return Boolean(this.implementationRunId)
   }
 
   async cancelAgentRun(runId: string): Promise<void> {

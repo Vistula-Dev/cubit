@@ -177,6 +177,20 @@ export const codexActivityItemSchema = z.union([
   reasoningItemSchema
 ])
 export type CodexActivityItem = z.infer<typeof codexActivityItemSchema>
+export const elicitationRequestedSchema = z.object({
+  type: z.literal('object'),
+  properties: z
+    .record(
+      z.string().min(1).max(200),
+      z.object({
+        type: z.enum(['string', 'number', 'integer', 'boolean']),
+        enum: z.array(z.union([z.string(), z.number(), z.boolean()])).optional()
+      })
+    )
+    .optional(),
+  required: z.array(z.string().min(1).max(200)).max(100).optional()
+})
+export type ElicitationRequestedSchema = z.infer<typeof elicitationRequestedSchema>
 export const codexConversationMessageSchema = z.discriminatedUnion('method', [
   z.object({
     method: z.literal('item/agentMessage/delta'),
@@ -230,6 +244,23 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
     })
   }),
   z.object({
+    method: z.literal('mcpServer/elicitation/request'),
+    id: z.union([z.number().int(), z.string().max(200)]),
+    params: z.object({
+      threadId: z.string().min(1).max(200),
+      turnId: z.string().min(1).max(200).nullable().optional(),
+      serverName: z.string().min(1).max(200),
+      request: z
+        .object({
+          mode: z.enum(['form', 'openai/form', 'url']),
+          message: z.string().max(10_000),
+          requestedSchema: elicitationRequestedSchema.optional(),
+          meta: z.record(z.string(), z.unknown()).optional()
+        })
+        .passthrough()
+    })
+  }),
+  z.object({
     method: z.enum([
       'item/commandExecution/requestApproval',
       'item/fileChange/requestApproval',
@@ -240,7 +271,9 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
     params: runIdsSchema.extend({
       itemId: z.string().min(1).max(200),
       reason: z.string().max(10_000).optional(),
-      questions: z.unknown().optional()
+      questions: z.unknown().optional(),
+      cwd: z.string().max(4096).nullable().optional(),
+      commandActions: z.array(commandActionSchema).max(100).nullable().optional()
     })
   })
 ])
@@ -262,6 +295,23 @@ export const modelsPageSchema = z.object({
     )
     .max(1000),
   nextCursor: z.string().max(1000).nullable().optional()
+})
+export const skillsListSchema = z.object({
+  data: z.array(
+    z.object({
+      cwd: z.string().max(4096),
+      skills: z.array(
+        z.object({
+          name: z.string().min(1).max(200),
+          description: z.string().max(1_000),
+          path: z.string().min(1).max(4096),
+          enabled: z.boolean(),
+          userInvocable: z.boolean().optional()
+        })
+      ),
+      errors: z.array(z.unknown())
+    })
+  )
 })
 export const ollamaVersionSchema = z.object({ version: z.string().max(200) })
 export const ollamaModelsSchema = z.object({

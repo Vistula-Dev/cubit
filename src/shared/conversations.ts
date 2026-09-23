@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { providerIdSchema } from './providers.ts'
+import { implementationRunSchema, executionProfileSchema } from './implementationRuns.ts'
 
 const id = z.uuid()
 const prompt = z.string().trim().min(1).max(100_000)
@@ -32,11 +33,14 @@ export const conversationActivitySchema = z
     status: z.enum(['inProgress', 'completed', 'failed', 'declined', 'pending']),
     title: z.string().min(1).max(500),
     detail: z.string().max(conversationTextMax),
+    exitCode: z.number().int().nullable().optional(),
     createdAt: timestamp,
     updatedAt: timestamp
   })
   .strict()
 export type ConversationActivity = z.infer<typeof conversationActivitySchema>
+export const permissionDecisionSchema = z.enum(['allowOnce', 'allowForRun', 'deny'])
+export type PermissionDecision = z.infer<typeof permissionDecisionSchema>
 
 export const conversationTurnRecordSchema = z
   .object({
@@ -46,7 +50,8 @@ export const conversationTurnRecordSchema = z
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
     createdAt: timestamp,
-    updatedAt: timestamp
+    updatedAt: timestamp,
+    runId: id.nullable().default(null)
   })
   .strict()
 export type ConversationTurnRecord = z.infer<typeof conversationTurnRecordSchema>
@@ -92,6 +97,11 @@ export const availableModelTargetSchema = conversationModelTargetSchema
   .strict()
 export type AvailableModelTarget = z.infer<typeof availableModelTargetSchema>
 
+export const conversationSkillSchema = z
+  .object({ name: z.string().min(1).max(200), description: z.string().max(1_000) })
+  .strict()
+export type ConversationSkill = z.infer<typeof conversationSkillSchema>
+
 export const conversationRecordSchema = z
   .object({
     id,
@@ -105,17 +115,30 @@ export const conversationRecordSchema = z
     createdAt: timestamp,
     updatedAt: timestamp,
     provider: conversationProviderStateSchema,
-    target: conversationModelTargetSchema.nullable().default(null)
+    target: conversationModelTargetSchema.nullable().default(null),
+    workItemId: id.nullable().default(null)
   })
   .strict()
 export type ConversationRecord = z.infer<typeof conversationRecordSchema>
 
 export const conversationSchema = conversationRecordSchema
-  .extend({ turns: z.array(conversationTurnSchema).max(10_000) })
+  .extend({
+    turns: z.array(conversationTurnSchema).max(10_000),
+    implementationRun: implementationRunSchema.nullable().optional()
+  })
   .strict()
 export type Conversation = z.infer<typeof conversationSchema>
 
 export const conversationRequestSchema = z.union([
+  z
+    .object({ action: z.literal('listSkills') })
+    .strict()
+    .and(
+      z.union([
+        z.object({ projectId: id, target: conversationModelTargetSchema.optional() }).strict(),
+        z.object({ conversationId: id }).strict()
+      ])
+    ),
   z
     .object({ action: z.literal('read') })
     .strict()
@@ -137,12 +160,61 @@ export const conversationRequestSchema = z.union([
     .and(
       z.union([
         z
-          .object({ projectId: id, prompt, target: conversationModelTargetSchema.optional() })
+          .object({
+            projectId: id,
+            prompt,
+            target: conversationModelTargetSchema.optional()
+          })
           .strict(),
-        z.object({ conversationId: id, prompt }).strict()
+        z
+          .object({
+            conversationId: id,
+            prompt
+          })
+          .strict()
       ])
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
+  z.object({ action: z.literal('finishImplementation'), conversationId: id }).strict(),
+  z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
+  z.object({ action: z.literal('bindWorkItem'), workItemId: id }).strict(),
+  z.object({ action: z.literal('acceptPlanning'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('respondToPermission'),
+      conversationId: id,
+      activityId: id,
+      decision: permissionDecisionSchema
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('startImplementation'),
+      conversationId: id,
+      profile: executionProfileSchema
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('respondToElicitation'),
+      conversationId: id,
+      activityId: id,
+      response: z.union([
+        z.object({ action: z.literal('decline') }).strict(),
+        z
+          .object({
+            action: z.literal('accept'),
+            content: z
+              .record(
+                z.string().min(1).max(200),
+                z.union([z.string().max(10_000), z.number().finite(), z.boolean(), z.null()])
+              )
+              .refine((value) => Object.keys(value).length <= 100)
+          })
+          .strict()
+      ])
+    })
+    .strict(),
   z
     .object({
       action: z.literal('selectTarget'),
@@ -158,7 +230,9 @@ export const conversationReplySchema = z.discriminatedUnion('ok', [
     .object({
       ok: z.literal(true),
       conversation: conversationSchema.nullable(),
-      conversations: z.array(conversationSchema).optional()
+      conversations: z.array(conversationSchema).optional(),
+      planningAccepted: z.boolean().optional(),
+      skills: z.array(conversationSkillSchema).optional()
     })
     .strict(),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
@@ -168,7 +242,17 @@ export type ConversationReply = z.infer<typeof conversationReplySchema>
 export const conversationEventSchema = z.object({ conversation: conversationSchema }).strict()
 export type ConversationEvent = z.infer<typeof conversationEventSchema>
 
+export const conversationSkillsEventSchema = z
+  .object({
+    projectId: id,
+    skills: z.array(conversationSkillSchema),
+    target: conversationModelTargetSchema.nullable()
+  })
+  .strict()
+export type ConversationSkillsEvent = z.infer<typeof conversationSkillsEventSchema>
+
 export interface ConversationAPI {
   request: (request: ConversationRequest) => Promise<ConversationReply>
   onEvent: (listener: (event: ConversationEvent) => void) => () => void
+  onSkills: (listener: (event: ConversationSkillsEvent) => void) => () => void
 }

@@ -8,17 +8,20 @@ import {
   type ConversationModelTarget,
   type ConversationMessage,
   type ConversationRecord,
-  type ConversationTurnRecord
+  type ConversationSkill,
+  type ConversationTurnRecord,
+  type PermissionDecision
 } from '../../shared/conversations.ts'
 import {
-  codexActivityItemSchema,
   codexConversationMessageSchema,
   emptyResultSchema,
   threadStartSchema,
   turnStartSchema,
-  type CodexActivityItem
+  type CodexActivityItem,
+  type ElicitationRequestedSchema
 } from '../providers/protocol.ts'
 import { OwnedProcess } from '../providers/OwnedProcess.ts'
+import type { ExecutionProfile } from '../../shared/implementationRuns.ts'
 
 export interface CodexConnection {
   process: OwnedProcess
@@ -50,6 +53,18 @@ export class CodexConversation {
   private outputLimitExceeded = false
   private stopError?: unknown
   private stopping = false
+  private readonly pendingElicitations = new Map<
+    string,
+    { requestId: number | string; schema?: ElicitationRequestedSchema }
+  >()
+  private readonly pendingPermissions = new Map<
+    string,
+    { requestId: number | string; key: string }
+  >()
+  private readonly runPermissions = new Set<string>()
+  private permissionRunId?: string
+  private activeProfile?: ExecutionProfile
+  private activeWorkspace?: string
 
   constructor(
     projectId: string,
@@ -69,7 +84,8 @@ export class CodexConversation {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       provider: { threadId: null, turnId: null },
-      target: initialTarget
+      target: initialTarget,
+      workItemId: null
     }
     this.id = this.record.id
     this.projectId = this.record.projectId
@@ -96,7 +112,17 @@ export class CodexConversation {
     }
   }
 
-  async send(prompt: string, cwd: string, connect: ConversationConnector): Promise<void> {
+  retainRunHistory(turns: ConversationTurnRecord[]): void {
+    this.record.turns = turns
+  }
+
+  async send(
+    prompt: string,
+    cwd: string,
+    connect: ConversationConnector,
+    skill?: ConversationSkill & { path: string },
+    governed?: { runId: string; profile: ExecutionProfile }
+  ): Promise<void> {
     if (this.active) throw new Error('A Conversation Turn is already active.')
     await this.pendingProcessStop
     this.pendingProcessStop = undefined
@@ -105,6 +131,7 @@ export class CodexConversation {
       id: randomUUID(),
       messages: [this.message('user', prompt, now)],
       activities: [],
+      runId: governed?.runId ?? null,
       status: 'starting',
       error: null,
       createdAt: now,
@@ -117,6 +144,12 @@ export class CodexConversation {
     this.record.status = 'starting'
     this.record.error = null
     this.record.provider.turnId = null
+    if (governed && this.record.turns.at(-2)?.runId !== governed.runId)
+      this.record.provider.threadId = null
+    if (this.permissionRunId !== governed?.runId) this.runPermissions.clear()
+    this.permissionRunId = governed?.runId
+    this.activeProfile = governed?.profile
+    this.activeWorkspace = governed ? cwd : undefined
     this.outputLimitExceeded = false
     this.stopError = undefined
     this.touch(now)
@@ -132,32 +165,49 @@ export class CodexConversation {
 
     try {
       await this.changed()
-      const connection = await connect(startupController.signal, this.record.target)
-      this.attachProcess(connection.process)
-      const policy = {
-        cwd,
-        sandbox: 'read-only' as const,
-        approvalPolicy: 'never' as const,
-        serviceName: 'ai_agile',
-        ...(connection.model ? { model: connection.model } : {}),
-        ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})
-      }
-      const { thread } = await connection.process.request(
-        this.record.provider.threadId ? 'thread/resume' : 'thread/start',
-        this.record.provider.threadId
-          ? { ...policy, threadId: this.record.provider.threadId }
-          : policy,
-        threadStartSchema,
-        15000,
-        startupController.signal
-      )
-      this.record.provider.threadId = thread.id
-      await this.changed()
+      const { connection, threadId } = await (async () => {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const connection = await connect(
+              startupController.signal,
+              governed?.profile.target ?? this.record.target
+            )
+            this.attachProcess(connection.process)
+            const policy = {
+              cwd,
+              sandbox: governed?.profile.accessScope ?? 'read-only',
+              approvalPolicy:
+                governed?.profile.interactionMode === 'supervised' ? 'on-request' : 'never',
+              serviceName: 'ai_agile',
+              ...(connection.model ? { model: connection.model } : {}),
+              ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})
+            }
+            const { thread } = await connection.process.request(
+              this.record.provider.threadId ? 'thread/resume' : 'thread/start',
+              this.record.provider.threadId
+                ? { ...policy, threadId: this.record.provider.threadId }
+                : policy,
+              threadStartSchema,
+              15000,
+              startupController.signal
+            )
+            this.record.provider.threadId = thread.id
+            await this.changed()
+            return { connection, threadId: thread.id }
+          } catch (error) {
+            await this.pendingProcessStop
+            if (attempt > 0 || !this.active || startupController.signal.aborted) throw error
+          }
+        }
+      })()
       const started = await connection.process.request(
         'turn/start',
         {
-          threadId: thread.id,
-          input: [{ type: 'text', text: prompt }],
+          threadId,
+          input: [
+            ...(skill ? [{ type: 'skill' as const, name: skill.name, path: skill.path }] : []),
+            { type: 'text', text: prompt }
+          ],
           ...(connection.model ? { model: connection.model } : {}),
           ...(connection.effort ? { effort: connection.effort } : {})
         },
@@ -243,11 +293,47 @@ export class CodexConversation {
     }
   }
 
+  async respondToElicitation(
+    activityId: string,
+    response: { action: 'decline' } | { action: 'accept'; content: Record<string, unknown> }
+  ): Promise<void> {
+    const pending = this.pendingElicitations.get(activityId)
+    const activity = this.record.turns.at(-1)?.activities.find(({ id }) => id === activityId)
+    if (!pending || !activity || !this.process || !this.active)
+      throw new Error('Elicitation is no longer active.')
+    if (response.action === 'accept' && !matchesSchema(response.content, pending.schema))
+      throw new Error('Elicitation response is invalid.')
+    if (response.action === 'accept')
+      this.process.acceptElicitation(pending.requestId, response.content)
+    else this.process.declineElicitation(pending.requestId)
+    this.pendingElicitations.delete(activityId)
+    activity.status = response.action === 'accept' ? 'completed' : 'declined'
+    activity.updatedAt = new Date().toISOString()
+    this.touch()
+    await this.changed()
+  }
+
+  async respondToPermission(activityId: string, decision: PermissionDecision): Promise<void> {
+    const pending = this.pendingPermissions.get(activityId)
+    const activity = this.record.turns.at(-1)?.activities.find(({ id }) => id === activityId)
+    if (!pending || !activity || activity.status !== 'pending' || !this.process || !this.active)
+      throw new Error('Permission request is no longer active.')
+    if (decision === 'allowForRun' && !this.permissionRunId)
+      throw new Error('Permission request is no longer active.')
+    if (decision === 'deny') this.process.decline(pending.requestId)
+    else this.process.approve(pending.requestId)
+    if (decision === 'allowForRun') this.runPermissions.add(pending.key)
+    this.pendingPermissions.delete(activityId)
+    activity.status = decision === 'deny' ? 'declined' : 'completed'
+    activity.title = `${activity.title} · ${decision === 'deny' ? 'Denied' : decision === 'allowForRun' ? 'Allowed for Run' : 'Allowed once'}`
+    activity.updatedAt = new Date().toISOString()
+    this.touch()
+    await this.changed()
+  }
+
   processStopped(): Promise<void> {
     if (!this.active) return Promise.resolve()
-    this.pendingProcessStop ??= this.finish(this.stopping ? 'interrupted' : 'failed').catch(
-      () => {}
-    )
+    this.pendingProcessStop ??= this.finish('interrupted').catch(() => {})
     return this.pendingProcessStop
   }
 
@@ -264,39 +350,41 @@ export class CodexConversation {
   }
 
   private receive(value: unknown): boolean {
-    if (
-      typeof value !== 'object' ||
-      value === null ||
-      !('method' in value) ||
-      ![
-        'item/agentMessage/delta',
-        'item/started',
-        'item/completed',
-        'item/commandExecution/outputDelta',
-        'item/mcpToolCall/progress',
-        'item/reasoning/summaryTextDelta',
-        'error',
-        'turn/completed',
-        'item/commandExecution/requestApproval',
-        'item/fileChange/requestApproval',
-        'item/permissions/requestApproval',
-        'item/tool/requestUserInput'
-      ].includes(String(value.method))
-    )
+    const parsed = codexConversationMessageSchema.safeParse(value)
+    if (!parsed.success) {
+      if (
+        typeof value === 'object' &&
+        value !== null &&
+        'method' in value &&
+        value.method === 'item/agentMessage/delta'
+      )
+        codexConversationMessageSchema.parse(value)
       return false
-    if (
-      (value.method === 'item/started' || value.method === 'item/completed') &&
-      (!('params' in value) ||
-        typeof value.params !== 'object' ||
-        value.params === null ||
-        !('item' in value.params) ||
-        typeof value.params.item !== 'object' ||
-        value.params.item === null ||
-        !codexActivityItemSchema.safeParse(value.params.item).success)
-    )
-      return false
-    const message = codexConversationMessageSchema.parse(value)
+    }
+    const message = parsed.data
     if (message.params.threadId !== this.record.provider.threadId) return false
+    if (message.method === 'mcpServer/elicitation/request') {
+      if (message.params.turnId && !this.acceptsTurn(message.params.turnId)) {
+        this.process?.declineElicitation(message.id)
+        return true
+      }
+      const approval = message.params.request.meta?.codex_approval_kind === 'mcp_tool_call'
+      const permitted = message.params.request.mode === 'form' && !approval
+      const activity = this.addActivity(
+        String(message.id),
+        'userInput',
+        permitted ? 'pending' : 'declined',
+        permitted ? 'External tool input requested' : 'External tool elicitation declined',
+        message.params.request.message
+      )
+      if (permitted && activity)
+        this.pendingElicitations.set(activity.id, {
+          requestId: message.id,
+          schema: message.params.request.requestedSchema
+        })
+      else this.process?.declineElicitation(message.id)
+      return true
+    }
     if (message.method === 'item/agentMessage/delta') {
       if (!this.acceptsTurn(message.params.turnId)) return false
       if (this.outputLimitExceeded) return true
@@ -325,6 +413,10 @@ export class CodexConversation {
         ).catch(() => {})
       return true
     }
+    if ('id' in message && message.params.turnId !== this.record.provider.turnId) {
+      this.process?.decline(message.id)
+      return true
+    }
     if (!this.acceptsTurn(message.params.turnId)) return false
     if (message.method === 'item/started' || message.method === 'item/completed') {
       this.recordActivityItem(message.params.item, message.method === 'item/completed')
@@ -335,7 +427,12 @@ export class CodexConversation {
       return true
     }
     if (message.method === 'item/mcpToolCall/progress') {
-      this.appendActivity(message.params.itemId, message.params.message, 'tool', 'Tool progress')
+      this.appendActivity(
+        message.params.itemId,
+        `\n${message.params.message}`,
+        'tool',
+        'Tool progress'
+      )
       return true
     }
     if (message.method === 'item/reasoning/summaryTextDelta') {
@@ -358,15 +455,32 @@ export class CodexConversation {
       return true
     }
     if (!('id' in message)) return false
-    const userInput = message.method === 'item/tool/requestUserInput'
-    this.addActivity(
+    const commandApproval =
+      message.method === 'item/commandExecution/requestApproval' &&
+      message.params.cwd === this.activeWorkspace &&
+      Boolean(message.params.commandActions?.length) &&
+      message.params.commandActions?.every(({ type }) => type !== 'unknown')
+    const permissionKey =
+      message.method === 'item/commandExecution/requestApproval'
+        ? JSON.stringify([message.params.cwd, message.params.commandActions])
+        : ''
+    const allowed = this.activeProfile?.interactionMode === 'supervised' && commandApproval
+    const remembered = allowed && this.runPermissions.has(permissionKey)
+    const activity = this.addActivity(
       String(message.id),
-      userInput ? 'userInput' : 'permission',
-      'declined',
-      userInput ? 'User input requested' : 'Permission requested',
-      message.params.reason ?? stringifyDetail(message.params.questions)
+      message.method === 'item/tool/requestUserInput' ? 'userInput' : 'permission',
+      remembered ? 'completed' : allowed ? 'pending' : 'declined',
+      message.method === 'item/tool/requestUserInput'
+        ? 'External tool request declined'
+        : remembered
+          ? 'Permission requested · Allowed for Run'
+          : 'Permission requested',
+      message.params.reason ?? stringifyDetail(message.params)
     )
-    this.process?.decline(message.id)
+    if (activity?.status === 'pending')
+      this.pendingPermissions.set(activity.id, { requestId: message.id, key: permissionKey })
+    else if (remembered) this.process?.approve(message.id)
+    else this.process?.decline(message.id)
     return true
   }
 
@@ -376,21 +490,59 @@ export class CodexConversation {
   ): Promise<void> {
     const turn = this.record.turns.at(-1)
     if (!turn || !this.active) return
+    this.declinePendingElicitations()
+    for (const { requestId } of this.pendingPermissions.values()) this.process?.decline(requestId)
+    this.pendingPermissions.clear()
+    for (const activity of turn.activities)
+      if (activity.status === 'pending') {
+        activity.status = 'declined'
+        activity.updatedAt = new Date().toISOString()
+      }
     await this.changeQueue
     const message = status === 'failed' ? safeError(error) : null
     turn.status = status
     turn.error = message
     this.record.status = status
     this.record.error = message
+    this.activeProfile = undefined
+    this.activeWorkspace = undefined
     this.stopError = undefined
     this.stopping = false
-    this.resolveTerminal?.()
     this.touch()
     await this.changed()
+    this.resolveTerminal?.()
   }
 
   private finishStop(): Promise<void> {
     return this.finish(this.stopError === undefined ? 'interrupted' : 'failed', this.stopError)
+  }
+
+  async finishRun(runId: string): Promise<void> {
+    if (this.active || this.record.turns.at(-1)?.runId !== runId)
+      throw new Error('Implementation Run cannot be finished now.')
+    this.runPermissions.clear()
+    this.permissionRunId = undefined
+    this.record.provider = { threadId: null, turnId: null }
+    this.touch()
+    await this.changed()
+  }
+
+  private declinePendingElicitations(): void {
+    const activities = this.record.turns.at(-1)?.activities
+    const now = new Date().toISOString()
+    for (const [activityId, { requestId }] of this.pendingElicitations) {
+      try {
+        this.process?.declineElicitation(requestId)
+      } catch {
+        /* The provider already stopped; retained state still fails closed. */
+      }
+      const activity = activities?.find(({ id }) => id === activityId)
+      if (activity?.status === 'pending') {
+        activity.status = 'declined'
+        activity.updatedAt = now
+      }
+    }
+    this.pendingElicitations.clear()
   }
 
   private persistFailure(error: unknown): void {
@@ -432,7 +584,8 @@ export class CodexConversation {
         'command',
         item.status,
         item.command,
-        item.aggregatedOutput ?? ''
+        item.aggregatedOutput ?? '',
+        item.exitCode
       )
     else if (item.type === 'fileChange')
       this.upsertActivity(
@@ -459,9 +612,19 @@ export class CodexConversation {
         item.status,
         item.type === 'mcpToolCall' ? `${item.server}: ${item.tool}` : item.tool,
         item.type === 'mcpToolCall'
-          ? (item.error?.message ?? stringifyDetail(item.result ?? item.arguments))
+          ? this.toolDetail(
+              item.id,
+              item.error?.message ?? stringifyDetail(item.result ?? item.arguments)
+            )
           : stringifyDetail(item.contentItems ?? item.arguments)
       )
+  }
+
+  private toolDetail(providerItemId: string, detail: string): string {
+    const progress = this.record.turns
+      .at(-1)
+      ?.activities.find((activity) => activity.providerItemId === providerItemId)?.detail
+    return progress ? `${progress}\n${detail}` : detail
   }
 
   private appendActivity(
@@ -485,7 +648,8 @@ export class CodexConversation {
     type: ConversationActivity['type'],
     status: ConversationActivity['status'],
     title: string,
-    detail: string
+    detail: string,
+    exitCode?: number | null
   ): void {
     const turn = this.record.turns.at(-1)
     if (!turn) return
@@ -497,6 +661,7 @@ export class CodexConversation {
         status,
         title,
         detail: detail.slice(0, conversationTextMax),
+        ...(exitCode !== undefined ? { exitCode } : {}),
         updatedAt: now
       })
     else
@@ -507,6 +672,7 @@ export class CodexConversation {
         status,
         title,
         detail: detail.slice(0, conversationTextMax),
+        ...(exitCode !== undefined ? { exitCode } : {}),
         createdAt: now,
         updatedAt: now
       })
@@ -520,11 +686,11 @@ export class CodexConversation {
     status: ConversationActivity['status'],
     title: string,
     detail: string
-  ): void {
+  ): ConversationActivity | undefined {
     const turn = this.record.turns.at(-1)
-    if (!turn) return
+    if (!turn) return undefined
     const now = new Date().toISOString()
-    turn.activities.push({
+    const activity = {
       id: randomUUID(),
       providerItemId,
       type,
@@ -533,10 +699,26 @@ export class CodexConversation {
       detail: detail.slice(0, conversationTextMax),
       createdAt: now,
       updatedAt: now
-    })
+    }
+    turn.activities.push(activity)
     this.touch(now)
     void this.changed().catch((error: unknown) => this.persistFailure(error))
+    return activity
   }
+}
+
+function matchesSchema(
+  content: Record<string, unknown>,
+  schema?: ElicitationRequestedSchema
+): boolean {
+  if (!schema) return Object.keys(content).length === 0
+  if (schema.required?.some((key) => !(key in content))) return false
+  return Object.entries(content).every(([key, value]) => {
+    const property = schema.properties?.[key]
+    if (!property || value === null) return false
+    if (property.enum && !property.enum.includes(value as string | number | boolean)) return false
+    return property.type === 'integer' ? Number.isInteger(value) : typeof value === property.type
+  })
 }
 
 function safeError(error: unknown): string {

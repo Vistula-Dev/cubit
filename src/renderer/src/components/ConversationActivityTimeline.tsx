@@ -1,9 +1,52 @@
-import { Badge, Code, Stack, Text } from '@mantine/core'
-import type { ConversationActivity } from '../../../shared/conversations'
+import { Badge, Button, Code, Group, Stack, Text } from '@mantine/core'
+import type { ConversationActivity, PermissionDecision } from '../../../shared/conversations'
 
-function Activity({ activity }: { activity: ConversationActivity }): React.JSX.Element {
+type PermissionHandler = (id: string, decision: PermissionDecision) => Promise<void>
+
+function PermissionControls({
+  activityId,
+  onPermission
+}: {
+  activityId: string
+  onPermission: PermissionHandler
+}): React.JSX.Element {
   return (
-    <details className="rounded-sm bg-background-secondary px-3 py-2">
+    <Group mt="xs">
+      <Button
+        className="!bg-background-secondary !text-foreground"
+        onClick={() => void onPermission(activityId, 'allowOnce')}
+      >
+        Allow once
+      </Button>
+      <Button
+        className="!bg-background-secondary !text-foreground"
+        onClick={() => void onPermission(activityId, 'allowForRun')}
+      >
+        Allow for Run
+      </Button>
+      <Button
+        className="!bg-background-secondary !text-foreground"
+        onClick={() => void onPermission(activityId, 'deny')}
+        variant="default"
+      >
+        Deny
+      </Button>
+    </Group>
+  )
+}
+
+function Activity({
+  activity,
+  onPermission
+}: {
+  activity: ConversationActivity
+  onPermission?: PermissionHandler
+}): React.JSX.Element {
+  return (
+    <details
+      className="rounded-sm bg-background-secondary px-3 py-2"
+      open={activity.type === 'permission' && activity.status === 'pending' ? true : undefined}
+    >
       <summary className="cursor-pointer">
         <Badge
           mr="xs"
@@ -18,14 +61,19 @@ function Activity({ activity }: { activity: ConversationActivity }): React.JSX.E
           {activity.detail}
         </Code>
       )}
+      {activity.type === 'permission' && activity.status === 'pending' && onPermission && (
+        <PermissionControls activityId={activity.id} onPermission={onPermission} />
+      )}
     </details>
   )
 }
 
 export function ConversationActivityTimeline({
-  activities
+  activities,
+  onPermission
 }: {
   activities: ConversationActivity[]
+  onPermission?: PermissionHandler
 }): React.JSX.Element | null {
   if (!activities.length) return null
   return (
@@ -34,7 +82,7 @@ export function ConversationActivityTimeline({
         Activity
       </Text>
       {activities.map((activity) => (
-        <Activity activity={activity} key={activity.id} />
+        <Activity activity={activity} key={activity.id} onPermission={onPermission} />
       ))}
     </Stack>
   )

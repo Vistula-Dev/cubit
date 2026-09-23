@@ -11,7 +11,6 @@ import { ExecutionProposalControl } from './ExecutionProposalControl'
 interface ExecutionProposalViewProps {
   activeRun: ExecutionProposalRunSnapshot | null
   anotherRunActive: boolean
-  hasRepository: boolean
   onCancel: (runId: string) => void
   onGenerate: (provider: 'ollama' | 'lmstudio', model: string) => Promise<string | null>
   workItem: WorkItem
@@ -94,7 +93,6 @@ export function ProposalDetails({ proposal }: { proposal: ExecutionProposal }): 
 export function ExecutionProposalView({
   activeRun,
   anotherRunActive,
-  hasRepository,
   onCancel,
   onGenerate,
   workItem
@@ -121,7 +119,7 @@ export function ExecutionProposalView({
           <ExecutionProposalControl
             activeRun={activeRun}
             anotherRunActive={anotherRunActive}
-            hasRepository={hasRepository}
+            hasWorkspace={Boolean(workItem.workspace)}
             onCancel={onCancel}
             onGenerate={onGenerate}
           />

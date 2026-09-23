@@ -170,7 +170,6 @@ function AutomationPages({
           <ExecutionProposalView
             activeRun={run?.kind === 'execution_proposal' ? run : null}
             anotherRunActive={anotherRunActive}
-            hasRepository={hasRepository}
             onCancel={onCancelAgentRun}
             onGenerate={onGenerateExecutionProposal}
             workItem={workItem}

@@ -42,12 +42,13 @@ interface KanbanViewProps {
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => Promise<void>
+  ) => Promise<string | null>
   onMoveWorkItem: (
     workItemId: string,
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
   ) => Promise<void>
+  onWorkspaceCreated: () => Promise<void>
   onGenerateExecutionProposal: (
     workItem: WorkItem,
     provider: 'ollama' | 'lmstudio',
@@ -57,7 +58,7 @@ interface KanbanViewProps {
     workItem: WorkItem,
     target: ConversationModelTarget
   ) => Promise<string | null>
-  onOpenConversation: () => void
+  onOpenConversation: (conversationId?: string) => void
   onResetWorkItem: (workItem: WorkItem) => Promise<void>
   onReturnToProjects: () => void
   project: Project
@@ -209,6 +210,7 @@ function KanbanView({
   onEditProject,
   onEditWorkItem,
   onMoveWorkItem,
+  onWorkspaceCreated,
   onGenerateExecutionProposal,
   onGenerateImplementationPlan,
   onOpenConversation,
@@ -228,7 +230,7 @@ function KanbanView({
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader
-        onConversation={onOpenConversation}
+        onConversation={() => onOpenConversation()}
         onEdit={() => setEditingProject(true)}
         onReturn={onReturnToProjects}
         project={project}
@@ -290,7 +292,6 @@ function KanbanView({
           anotherRunActive={agentRuns.some(
             ({ status, workItemId }) => status === 'running' && workItemId !== editingWorkItem.id
           )}
-          hasRepository={Boolean(project.repositoryLocation)}
           key={editingWorkItem.id}
           onCancelAgentRun={onCancelAgentRun}
           onClose={() => setEditingWorkItem(null)}
@@ -304,6 +305,11 @@ function KanbanView({
           onGenerateExecutionProposal={(provider, model) =>
             onGenerateExecutionProposal(editingWorkItem, provider, model)
           }
+          onOpenConversation={(conversationId) => onOpenConversation(conversationId)}
+          onWorkspaceCreated={async () => {
+            await onWorkspaceCreated()
+            setEditingWorkItem(null)
+          }}
           opened
           workItem={editingWorkItem}
         />

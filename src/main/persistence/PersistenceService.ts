@@ -13,15 +13,21 @@ export type { PersistedAppState } from './schemas'
 
 export class PersistenceService {
   private readonly stateFile: AtomicJsonFile<AppStateDocument>
+  private readonly userDataPath: string
   private saveQueue: Promise<void> = Promise.resolve()
 
   constructor(userDataPath: string) {
+    this.userDataPath = userDataPath
     this.stateFile = new AtomicJsonFile(
       join(userDataPath, 'persistence'),
       'app-state.json',
       appStateDocumentSchema,
       PERSISTENCE_SCHEMA_VERSION
     )
+  }
+
+  workspaceDirectory(workItemId: string): string {
+    return join(this.userDataPath, 'workspaces', workItemId)
   }
 
   async load(): Promise<PersistenceResult<PersistedAppState>> {

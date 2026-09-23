@@ -7,13 +7,15 @@ import {
   StopIcon,
   TrashIcon
 } from '@phosphor-icons/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   isConversationTurnActive,
   type ConversationModelTarget,
   type Conversation,
   type ConversationRequest,
-  type ConversationTurn
+  type ConversationSkill,
+  type ConversationTurn,
+  type PermissionDecision
 } from '../../../shared/conversations'
 import {
   providerIds,
@@ -27,12 +29,17 @@ import { AssistantMarkdown } from '../components/AssistantMarkdown'
 import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
 import { ModelTargetSelect } from '../components/ModelTargetSelect'
 import type { Project } from '../models/Project'
+import type { WorkItemData } from '../../../shared/projects'
+import type { ExecutionProfile } from '../../../shared/implementationRuns'
+import { WorkItemWorkspaceControl } from '../components/WorkItemWorkspaceControl'
+import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle'
 
 interface ConversationViewProps {
   conversationId: string | null
   onBack: () => void
   onConversationChange: (selection: ConversationSelection) => void
   onProjectChange: (projectId: string | null) => void
+  onWorkItemsChange: () => Promise<void>
   project?: Project
   projects: Project[]
   source: 'chat' | 'project'
@@ -49,9 +56,15 @@ interface ConversationController {
   conversations: Conversation[]
   error: string | null
   projectLocked: boolean
+  planningAccepted: boolean
   target: ConversationModelTarget | null
   create: () => Promise<void>
   remove: (conversationId: string) => Promise<void>
+  promote: (turnId: string) => Promise<void>
+  acceptPlanning: () => Promise<void>
+  startImplementation: (profile: ExecutionProfile) => Promise<void>
+  finishImplementation: () => Promise<void>
+  respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   rename: (conversationId: string, title: string) => Promise<void>
   select: (conversationId: string) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
@@ -63,18 +76,39 @@ function upsertConversation(current: Conversation[], next: Conversation): Conver
   return [next, ...current.filter(({ id }) => id !== next.id)]
 }
 
-function Turn({ turn }: { turn: ConversationTurn }): React.JSX.Element {
+function Turn({
+  canPromote,
+  onPromote,
+  onPermission,
+  turn
+}: {
+  canPromote: boolean
+  onPromote: (turnId: string) => Promise<void>
+  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  turn: ConversationTurn
+}): React.JSX.Element {
   return (
     <Stack gap="xs">
       <Text fw={700}>You</Text>
       <Text className="whitespace-pre-wrap">{turn.prompt}</Text>
       <Text fw={700}>Codex</Text>
+      {turn.runId && <Text size="sm">Implementation Run {turn.runId}</Text>}
       {turn.assistantText ? (
         <AssistantMarkdown content={turn.assistantText} />
       ) : (
         <Text>{turn.status === 'failed' ? 'Turn failed.' : 'Working…'}</Text>
       )}
-      <ConversationActivityTimeline activities={turn.activities} />
+      <ConversationActivityTimeline activities={turn.activities} onPermission={onPermission} />
+      {turn.assistantText && (
+        <Button
+          disabled={!canPromote}
+          leftSection={<PlusIcon aria-hidden />}
+          onClick={() => void onPromote(turn.id)}
+          variant="default"
+        >
+          Create Work Item from this design
+        </Button>
+      )}
       {turn.error && <Text role="alert">{turn.error}</Text>}
       <Text c="dimmed" size="sm">
         {turn.status}
@@ -83,20 +117,101 @@ function Turn({ turn }: { turn: ConversationTurn }): React.JSX.Element {
   )
 }
 
+function SkillPicker({
+  activeIndex,
+  onSelect,
+  skills
+}: {
+  activeIndex: number
+  onSelect: (skill: ConversationSkill) => void
+  skills: ConversationSkill[]
+}): React.JSX.Element {
+  return (
+    <Stack gap={0} role="listbox" aria-label="Codex skills">
+      {skills.map((skill, index) => (
+        <Button
+          aria-selected={index === activeIndex}
+          key={skill.name}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => onSelect(skill)}
+          role="option"
+          style={{
+            backgroundColor:
+              index === activeIndex ? 'var(--color-background-secondary)' : 'transparent',
+            color: 'var(--color-foreground)'
+          }}
+          variant={index === activeIndex ? 'filled' : 'subtle'}
+        >
+          ${skill.name} — {skill.description}
+        </Button>
+      ))}
+    </Stack>
+  )
+}
+
+function useSkillCompletion(
+  prompt: string,
+  setPrompt: (value: string) => void,
+  skills: ConversationSkill[]
+): {
+  activeIndex: number
+  chooseSkill: (skill: ConversationSkill) => void
+  matchingSkills: ConversationSkill[]
+  onChange: (value: string) => void
+  onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean
+} {
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [dismissed, setDismissed] = useState(false)
+  const match = prompt.match(/(?:^|\s)\$([\w:-]*)$/)
+  const matchingSkills =
+    match && !dismissed
+      ? skills.filter(({ name }) => name.toLowerCase().startsWith(match[1].toLowerCase()))
+      : []
+  const chooseSkill = (skill: ConversationSkill): void => {
+    setPrompt(
+      `${prompt.slice(0, match?.index)}${match?.[0].startsWith(' ') ? ' ' : ''}$${skill.name} `
+    )
+    setActiveIndex(0)
+    setDismissed(false)
+  }
+  const onChange = (value: string): void => {
+    setPrompt(value)
+    setActiveIndex(0)
+    setDismissed(false)
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    if (!matchingSkills.length) return false
+    if (event.key === 'ArrowDown') setActiveIndex((activeIndex + 1) % matchingSkills.length)
+    else if (event.key === 'ArrowUp')
+      setActiveIndex((activeIndex - 1 + matchingSkills.length) % matchingSkills.length)
+    else if (event.key === 'Escape') setDismissed(true)
+    else if (event.key === 'Enter') chooseSkill(matchingSkills[activeIndex])
+    else return false
+    event.preventDefault()
+    return true
+  }
+  return { activeIndex, chooseSkill, matchingSkills, onChange, onKeyDown }
+}
+
 function Composer({
   active,
   blocked,
   disabled,
   onSend,
-  onStop
+  onStop,
+  runActive,
+  skills
 }: {
   active: boolean
   blocked: string | null
   disabled: boolean
   onSend: (prompt: string) => Promise<void>
   onStop: () => Promise<void>
+  runActive: boolean
+  skills: ConversationSkill[]
 }): React.JSX.Element {
   const [prompt, setPrompt] = useState('')
+  const completion = useSkillCompletion(prompt, setPrompt, skills)
   const send = async (): Promise<void> => {
     if (!prompt.trim() || active || blocked || disabled) return
     const value = prompt
@@ -111,16 +226,25 @@ function Composer({
         autosize
         disabled={active || disabled}
         minRows={4}
-        onChange={(event) => setPrompt(event.currentTarget.value)}
+        onChange={(event) => completion.onChange(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.shiftKey) {
+          if (!completion.onKeyDown(event) && event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault()
             void send()
           }
         }}
-        placeholder="Ask Codex about this Project…"
+        placeholder={
+          runActive ? 'Continue this Implementation Run…' : 'Ask Codex about this Project…'
+        }
         value={prompt}
       />
+      {completion.matchingSkills.length > 0 && (
+        <SkillPicker
+          activeIndex={completion.activeIndex}
+          onSelect={completion.chooseSkill}
+          skills={completion.matchingSkills}
+        />
+      )}
       {active ? (
         <Button
           aria-label="Stop active Conversation Turn"
@@ -135,7 +259,7 @@ function Composer({
           leftSection={<PaperPlaneTiltIcon aria-hidden />}
           onClick={() => void send()}
         >
-          Send
+          {runActive ? 'Continue Run' : 'Send'}
         </Button>
       )}
       {blocked && <Text role="alert">{blocked}</Text>}
@@ -153,6 +277,7 @@ function useConversation(
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [draftTarget, setDraftTarget] = useState<ConversationModelTarget | null>(null)
+  const [planningAccepted, setPlanningAccepted] = useState(false)
   const creatingRef = useRef(false)
   const draftingRef = useRef(false)
 
@@ -162,6 +287,7 @@ function useConversation(
       try {
         const reply = await window.api.conversations.request(input)
         if (reply.ok) {
+          if (reply.planningAccepted !== undefined) setPlanningAccepted(reply.planningAccepted)
           const affectsSelection =
             input.action === 'send' ||
             input.action === 'stop' ||
@@ -236,6 +362,7 @@ function useConversation(
     conversations,
     error,
     projectLocked: creating || Boolean(conversationId || conversation),
+    planningAccepted,
     target: conversation?.target ?? draftTarget,
     create: () => {
       draftingRef.current = true
@@ -246,6 +373,31 @@ function useConversation(
       return Promise.resolve()
     },
     remove: (conversationId) => request({ action: 'delete', conversationId }),
+    promote: (turnId) =>
+      conversation
+        ? request({ action: 'promote', conversationId: conversation.id, turnId })
+        : Promise.resolve(),
+    acceptPlanning: () =>
+      conversation
+        ? request({ action: 'acceptPlanning', conversationId: conversation.id })
+        : Promise.resolve(),
+    startImplementation: (profile) =>
+      conversation
+        ? request({ action: 'startImplementation', conversationId: conversation.id, profile })
+        : Promise.resolve(),
+    finishImplementation: () =>
+      conversation
+        ? request({ action: 'finishImplementation', conversationId: conversation.id })
+        : Promise.resolve(),
+    respondToPermission: (activityId, decision) =>
+      conversation
+        ? request({
+            action: 'respondToPermission',
+            conversationId: conversation.id,
+            activityId,
+            decision
+          })
+        : Promise.resolve(),
     rename: (conversationId, title) => request({ action: 'rename', conversationId, title }),
     select: (conversationId) => {
       draftingRef.current = false
@@ -545,15 +697,153 @@ function ConversationHeader({
   )
 }
 
+function ExecutionProfileControl({
+  active,
+  onStartImplementation,
+  target
+}: {
+  active: boolean
+  onStartImplementation: (profile: ExecutionProfile) => Promise<void>
+  target: ConversationModelTarget | null
+}): React.JSX.Element {
+  const [accessScope, setAccessScope] = useState<ExecutionProfile['accessScope']>('workspace-write')
+  const [interactionMode, setInteractionMode] =
+    useState<ExecutionProfile['interactionMode']>('autonomous')
+  return (
+    <Stack gap="xs">
+      <Text fw={600}>Review Execution Profile</Text>
+      <Text size="sm">
+        Model Target: {target?.modelId ?? 'none'} · Reasoning effort: {target?.effort ?? 'default'}
+      </Text>
+      <Select
+        classNames={{ input: 'bg-background text-foreground border-foreground-secondary' }}
+        label="Access Scope"
+        data={['read-only', 'workspace-write']}
+        value={accessScope}
+        onChange={(value) => setAccessScope(value as ExecutionProfile['accessScope'])}
+      />
+      <Select
+        classNames={{ input: 'bg-background text-foreground border-foreground-secondary' }}
+        label="Interaction Mode"
+        data={['autonomous', 'supervised']}
+        value={interactionMode}
+        onChange={(value) => setInteractionMode(value as ExecutionProfile['interactionMode'])}
+      />
+      <Button
+        className="!bg-background-secondary !text-foreground"
+        disabled={active || !target}
+        onClick={() =>
+          target && void onStartImplementation({ target, accessScope, interactionMode })
+        }
+      >
+        Start Implementation Run
+      </Button>
+    </Stack>
+  )
+}
+
+function AcceptedImplementationResults({
+  workItem
+}: {
+  workItem: WorkItemData
+}): React.JSX.Element {
+  return (
+    <Stack gap="xs">
+      <Text fw={600}>Accepted Implementation result</Text>
+      {workItem.implementationRuns
+        .filter(({ stageResult }) => stageResult)
+        .map((run) => (
+          <Stack key={run.id} gap="xs">
+            <Text size="sm">Run {run.id}</Text>
+            <AssistantMarkdown content={run.stageResult!.content} />
+            <Text size="sm">
+              Changed files: {run.stageResult!.changedFiles.join(', ') || 'none'}
+            </Text>
+            {run.actionLedger.map((entry, index) => (
+              <Text key={`${entry.timestamp}-${index}`} size="sm">
+                {entry.type}: {entry.title} · {entry.status}
+                {entry.exitCode === undefined ? '' : ` · exit ${entry.exitCode}`}
+              </Text>
+            ))}
+          </Stack>
+        ))}
+    </Stack>
+  )
+}
+
+function PromotionControls({
+  acceptPlanning,
+  active,
+  onStartImplementation,
+  planningAccepted,
+  runActive,
+  target,
+  workItem,
+  workItemId,
+  onWorkItemsChange
+}: {
+  acceptPlanning: () => Promise<void>
+  active: boolean
+  onStartImplementation: (profile: ExecutionProfile) => Promise<void>
+  planningAccepted: boolean
+  runActive: boolean
+  target: ConversationModelTarget | null
+  workItem: WorkItemData | null
+  workItemId: string
+  onWorkItemsChange: () => Promise<void>
+}): React.JSX.Element {
+  return (
+    <Stack gap="xs">
+      <Text>Conversation is bound to Work Item {workItem?.name ?? workItemId}.</Text>
+      <Button
+        disabled={planningAccepted || (!workItem?.promotion && !workItem?.description.trim())}
+        onClick={async () => {
+          await acceptPlanning()
+          await onWorkItemsChange()
+        }}
+      >
+        {planningAccepted
+          ? 'Planning accepted'
+          : workItem?.promotion
+            ? 'Accept Planning result'
+            : 'Accept Work Item description as Planning result'}
+      </Button>
+      {workItem?.manualPlanningResult && (
+        <Text size="sm">Accepted Planning result: {workItem.manualPlanningResult.content}</Text>
+      )}
+      {planningAccepted && workItem?.promotion && (
+        <Text size="sm">Accepted Planning result: {workItem.promotion.planningResult.content}</Text>
+      )}
+      {workItem?.implementationRuns.some(({ stageResult }) => stageResult) && (
+        <AcceptedImplementationResults workItem={workItem} />
+      )}
+      {workItem && <WorkItemWorkspaceControl workItem={workItem} onCreated={onWorkItemsChange} />}
+      {planningAccepted && workItem?.workspace && !runActive && (
+        <ExecutionProfileControl
+          active={active}
+          onStartImplementation={onStartImplementation}
+          target={target}
+        />
+      )}
+    </Stack>
+  )
+}
+
 export default function ConversationView(props: ConversationViewProps): React.JSX.Element {
-  const { conversationId, onConversationChange, project } = props
+  const { conversationId, onConversationChange, onWorkItemsChange, project } = props
   const {
     active,
+    acceptPlanning,
+    startImplementation,
+    finishImplementation,
+    respondToPermission,
     conversation,
     conversations,
     create,
     error,
     projectLocked,
+    planningAccepted,
+    promote,
     remove,
     rename,
     select,
@@ -563,17 +853,80 @@ export default function ConversationView(props: ConversationViewProps): React.JS
     target
   } = useConversation(project?.id, conversationId, onConversationChange)
   const { login, refresh, statuses } = useProviderStatuses()
+  const [skills, setSkills] = useState<ConversationSkill[]>([])
+  const [workItem, setWorkItem] = useState<WorkItemData | null>(null)
+  const refreshWorkItem = useCallback(async (): Promise<void> => {
+    const reply = await window.api.projects.request({ action: 'state' })
+    if (reply.ok)
+      setWorkItem(reply.workItems.find(({ id }) => id === conversation?.workItemId) ?? null)
+  }, [conversation?.workItemId])
+  useEffect(() => {
+    const initial = setTimeout(() => void refreshWorkItem(), 0)
+    return () => clearTimeout(initial)
+  }, [refreshWorkItem])
+  useEffect(() => {
+    if (!project) return
+    let cancelled = false
+    const unsubscribe = window.api.conversations.onSkills((event) => {
+      if (
+        event.projectId === project.id &&
+        event.target?.providerId === target?.providerId &&
+        event.target?.modelId === target?.modelId &&
+        event.target?.effort === target?.effort
+      )
+        setSkills(event.skills)
+    })
+    void window.api.conversations
+      .request(
+        conversationId
+          ? { action: 'listSkills', conversationId }
+          : { action: 'listSkills', projectId: project.id, target: target ?? undefined }
+      )
+      .then((reply) => {
+        if (!cancelled && reply.ok && reply.skills) setSkills(reply.skills)
+      })
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [conversationId, project, target])
   const selectedProvider = statuses.find(({ id }) => id === target?.providerId)
   const selectedModel = selectedProvider?.models.some(({ id }) => id === target?.modelId)
+  const runActive = conversation?.implementationRun?.status === 'active'
   const blocked =
-    (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
-      ? 'Select an available Model Target before sending.'
-      : null
+    conversation?.workItemId && planningAccepted && !runActive
+      ? 'Start an Implementation Run before sending to this Work Item.'
+      : (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
+        ? 'Select an available Model Target before sending.'
+        : null
+  const stage = workItem ? getWorkItemLifecycle(workItem.timeline) : null
 
   return (
     <main className="mx-auto w-full max-w-4xl">
       <Stack>
         <ConversationHeader {...props} locked={projectLocked} />
+        {conversation?.implementationRun && (
+          <Text size="sm">
+            Work Item {conversation.workItemId} · {stage ?? 'Implementation'} · Run{' '}
+            {conversation.implementationRun.id} · {conversation.implementationRun.status} ·{' '}
+            {conversation.implementationRun.profile.target.modelId} ·{' '}
+            {conversation.implementationRun.profile.target.effort ?? 'default effort'} ·{' '}
+            {conversation.implementationRun.profile.accessScope} ·{' '}
+            {conversation.implementationRun.profile.interactionMode}
+          </Text>
+        )}
+        {runActive && !active && (
+          <Button
+            className="!bg-background-secondary !text-foreground"
+            onClick={async () => {
+              await finishImplementation()
+              await onWorkItemsChange()
+              await refreshWorkItem()
+            }}
+          >
+            Accept Implementation result for Review
+          </Button>
+        )}
         <ConversationHistory
           activeId={conversation?.id}
           conversations={conversations}
@@ -583,7 +936,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
           onSelect={select}
         />
         <ModelTargetHeader
-          active={active}
+          active={active || runActive}
           disabled={!project}
           login={login}
           onSelect={selectTarget}
@@ -593,9 +946,38 @@ export default function ConversationView(props: ConversationViewProps): React.JS
         />
         <Stack aria-live="polite">
           {conversation?.turns.map((turn) => (
-            <Turn key={turn.id} turn={turn} />
+            <Turn
+              canPromote={!active && !conversation.workItemId && turn.status === 'completed'}
+              key={turn.id}
+              onPromote={async (turnId) => {
+                await promote(turnId)
+                await onWorkItemsChange()
+              }}
+              onPermission={respondToPermission}
+              turn={turn}
+            />
           ))}
         </Stack>
+        {conversation?.workItemId && (
+          <PromotionControls
+            acceptPlanning={acceptPlanning}
+            active={active}
+            onStartImplementation={async (profile) => {
+              await startImplementation(profile)
+              await onWorkItemsChange()
+              await refreshWorkItem()
+            }}
+            onWorkItemsChange={async () => {
+              await onWorkItemsChange()
+              await refreshWorkItem()
+            }}
+            planningAccepted={planningAccepted}
+            runActive={runActive}
+            target={target}
+            workItem={workItem}
+            workItemId={conversation.workItemId}
+          />
+        )}
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
           {active ? 'Codex is streaming a response.' : 'Codex is not streaming.'}
         </Text>
@@ -606,6 +988,8 @@ export default function ConversationView(props: ConversationViewProps): React.JS
           disabled={!project}
           onSend={send}
           onStop={stop}
+          runActive={runActive}
+          skills={skills}
         />
       </Stack>
     </main>

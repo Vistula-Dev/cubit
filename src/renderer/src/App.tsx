@@ -35,7 +35,7 @@ interface AppState {
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => Promise<void>
+  ) => Promise<string | null>
   generateExecutionProposal: (
     workItem: WorkItem,
     provider: 'ollama' | 'lmstudio',
@@ -51,6 +51,7 @@ interface AppState {
     itemOrder: KanbanItemOrder
   ) => Promise<void>
   resetWorkItem: (workItem: WorkItem) => Promise<void>
+  refresh: () => Promise<void>
   projects: Project[]
   persistenceError: string | null
   selectedProject: Project | null
@@ -99,8 +100,28 @@ function useAppState(): AppState {
         new Project(name, description, color, repositoryLocation, id)
     )
     const nextWorkItems = reply.workItems.map(
-      ({ id, projectId, name, description, assistanceMode, ordering, timeline }) =>
-        new WorkItem(projectId, name, description, assistanceMode, ordering, id, timeline)
+      ({
+        id,
+        projectId,
+        name,
+        description,
+        assistanceMode,
+        ordering,
+        timeline,
+        promotion,
+        workspace
+      }) =>
+        new WorkItem(
+          projectId,
+          name,
+          description,
+          assistanceMode,
+          ordering,
+          id,
+          timeline,
+          promotion,
+          workspace
+        )
     )
     projectsRef.current = nextProjects
     workItemsRef.current = nextWorkItems
@@ -201,14 +222,16 @@ function useAppState(): AppState {
     name: string,
     description: string,
     assistanceMode: boolean
-  ): Promise<void> =>
-    sendCommand({
+  ): Promise<string | null> =>
+    sendRequest({
       action: 'editWorkItem',
       workItemId: workItem.id,
       name,
       description,
       assistanceMode
-    })
+    }).then((reply) =>
+      reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
+    )
 
   const moveWorkItem = (
     workItemId: string,
@@ -395,6 +418,8 @@ function useAppState(): AppState {
       .then(({ runs }) => runs.forEach((snapshot) => receiveAgentRun(snapshot)))
   }
 
+  const refresh = (): Promise<void> => sendCommand({ action: 'state' })
+
   return {
     agentRuns,
     cancelAgentRun,
@@ -409,6 +434,7 @@ function useAppState(): AppState {
     generateImplementationPlan,
     moveWorkItem,
     resetWorkItem,
+    refresh,
     projects,
     persistenceError,
     selectedProject,
@@ -422,12 +448,14 @@ function ConversationWorkspace({
   onBack,
   onSelectionChange,
   projects,
+  refresh,
   selection,
   source
 }: {
   onBack: () => void
   onSelectionChange: (selection: ConversationSelection) => void
   projects: Project[]
+  refresh: () => Promise<void>
   selection: ConversationSelection
   source: 'chat' | 'project'
 }): React.JSX.Element {
@@ -437,6 +465,7 @@ function ConversationWorkspace({
       onBack={onBack}
       onConversationChange={onSelectionChange}
       onProjectChange={(projectId) => onSelectionChange({ conversationId: null, projectId })}
+      onWorkItemsChange={refresh}
       project={projects.find(({ id }) => id === selection.projectId)}
       projects={projects}
       source={source}
@@ -449,7 +478,7 @@ function ProjectWorkspace({
   project,
   state
 }: {
-  onOpenConversation: () => void
+  onOpenConversation: (conversationId?: string) => void
   project: Project
   state: AppState
 }): React.JSX.Element {
@@ -470,6 +499,7 @@ function ProjectWorkspace({
       onGenerateExecutionProposal={state.generateExecutionProposal}
       onGenerateImplementationPlan={state.generateImplementationPlan}
       onMoveWorkItem={state.moveWorkItem}
+      onWorkspaceCreated={state.refresh}
       onOpenConversation={onOpenConversation}
       onResetWorkItem={state.resetWorkItem}
       onReturnToProjects={() => state.setSelectedProject(null)}
@@ -497,6 +527,7 @@ function Workspace(): React.JSX.Element {
         onBack={() => setConversationSource(null)}
         onSelectionChange={setConversationSelection}
         projects={state.projects}
+        refresh={state.refresh}
         selection={conversationSelection}
         source={conversationSource}
       />
@@ -506,9 +537,12 @@ function Workspace(): React.JSX.Element {
   if (project) {
     return (
       <ProjectWorkspace
-        onOpenConversation={() => {
-          if (conversationSelection.projectId !== project.id)
-            setConversationSelection({ conversationId: null, projectId: project.id })
+        onOpenConversation={(conversationId) => {
+          if (conversationId || conversationSelection.projectId !== project.id)
+            setConversationSelection({
+              conversationId: conversationId ?? null,
+              projectId: project.id
+            })
           setConversationSource('project')
         }}
         project={project}

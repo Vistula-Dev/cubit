@@ -12,7 +12,11 @@ import {
   providerIds,
   type ProviderId
 } from '../../shared/providers.ts'
-import { conversationEventSchema, conversationReplySchema } from '../../shared/conversations.ts'
+import {
+  conversationEventSchema,
+  conversationReplySchema,
+  conversationSkillsEventSchema
+} from '../../shared/conversations.ts'
 import { ConversationService } from '../conversations/ConversationService.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ProjectService } from '../projects/ProjectService.ts'
@@ -38,11 +42,22 @@ export async function registerProviders(
     },
     persistence,
     () => manager.conversationTargets(),
-    () => manager.defaultConversationTarget()
+    () => manager.defaultConversationTarget(),
+    (skillsEvent) => {
+      const safeEvent = conversationSkillsEventSchema.parse(skillsEvent)
+      for (const window of BrowserWindow.getAllWindows())
+        if (!window.webContents.isDestroyed())
+          window.webContents.send('conversations:skills', safeEvent)
+    },
+    (runId) => manager.claimImplementationRun(runId),
+    (runId) => manager.releaseImplementationRun(runId),
+    (workItemId) => projects.workItemExecutionDirectory(workItemId)
   )
   manager.setBeforeShutdown(() => conversations.flush())
   manager.setConversationActivity(() => conversations.hasActiveTurn())
-  projects.setConversationActivity((projectId) => conversations.hasActiveTurn(projectId))
+  projects.setConversationActivity(
+    (projectId) => conversations.hasActiveTurn(projectId) || manager.governedRunActive
+  )
   projects.setProjectDeleted((projectId) => conversations.deleteProject(projectId))
   await conversations.load()
   manager.onCodexExit(() => void conversations.processStopped())

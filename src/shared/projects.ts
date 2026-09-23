@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { workItemLifecycleStates } from './workItemLifecycle.ts'
 import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
+import { implementationRunSchema } from './implementationRuns.ts'
 
 export const projectSchema = z
   .object({
@@ -13,6 +14,31 @@ export const projectSchema = z
   .strict()
 export type ProjectData = z.infer<typeof projectSchema>
 
+export const planningStageResultSchema = z
+  .object({ content: z.string().max(1_000_000), acceptedAt: z.iso.datetime().nullable() })
+  .strict()
+export type PlanningStageResult = z.infer<typeof planningStageResultSchema>
+
+export const conversationPromotionSchema = z
+  .object({
+    sourceConversationId: z.uuid(),
+    sourceObjectiveMessageId: z.uuid(),
+    sourceDesignMessageId: z.uuid(),
+    dirtyFiles: z.array(z.string().max(4096)).max(10_000),
+    planningResult: planningStageResultSchema
+  })
+  .strict()
+export type ConversationPromotion = z.infer<typeof conversationPromotionSchema>
+
+export const workItemWorkspaceSchema = z
+  .object({ baseCommit: z.string().regex(/^[0-9a-f]{40,64}$/), branch: z.string().min(1) })
+  .strict()
+export type WorkItemWorkspace = z.infer<typeof workItemWorkspaceSchema>
+
+export const workspaceBaseSchema = z
+  .object({ commit: z.string().regex(/^[0-9a-f]{40,64}$/), subject: z.string() })
+  .strict()
+
 export const workItemSchema = z
   .object({
     id: z.uuid(),
@@ -21,7 +47,11 @@ export const workItemSchema = z
     description: z.string().max(100_000),
     assistanceMode: z.boolean(),
     ordering: z.number().int().nonnegative(),
-    timeline: z.array(workItemTimelineEntrySchema).min(1)
+    timeline: z.array(workItemTimelineEntrySchema).min(1),
+    promotion: conversationPromotionSchema.nullable().default(null),
+    manualPlanningResult: planningStageResultSchema.nullable().default(null),
+    workspace: workItemWorkspaceSchema.nullable().default(null),
+    implementationRuns: z.array(implementationRunSchema).default([])
   })
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
@@ -31,7 +61,11 @@ const workItemFields = workItemSchema.omit({
   id: true,
   projectId: true,
   ordering: true,
-  timeline: true
+  timeline: true,
+  promotion: true,
+  manualPlanningResult: true,
+  workspace: true,
+  implementationRuns: true
 })
 const stateReply = {
   projects: z.array(projectSchema),
@@ -63,6 +97,14 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       comment: z.string().trim().min(1).max(100_000)
     })
     .strict(),
+  z.object({ action: z.literal('workspaceOptions'), workItemId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('createWorkspace'),
+      workItemId: z.uuid(),
+      baseCommit: z.string().regex(/^[0-9a-f]{40,64}$/)
+    })
+    .strict(),
   z
     .object({
       action: z.literal('moveWorkItem'),
@@ -86,7 +128,15 @@ export type ProjectRequest = z.infer<typeof projectRequestSchema>
 
 export const projectReplySchema = z.discriminatedUnion('ok', [
   z
-    .object({ ok: z.literal(true), project: projectSchema.nullable().optional(), ...stateReply })
+    .object({
+      ok: z.literal(true),
+      project: projectSchema.nullable().optional(),
+      workspaceOptions: z
+        .object({ bases: z.array(workspaceBaseSchema), dirtyFiles: z.array(z.string()) })
+        .strict()
+        .optional(),
+      ...stateReply
+    })
     .strict(),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
 ])
