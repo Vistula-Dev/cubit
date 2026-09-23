@@ -15,7 +15,7 @@ interface EditWorkItemModalProps {
   onCancelAgentRun: (runId: string) => void
   onClose: () => void
   onDelete: () => void
-  onEdit: (name: string, description: string, assistanceMode: boolean) => Promise<void>
+  onEdit: (name: string, description: string, assistanceMode: boolean) => Promise<string | null>
   onGenerateExecutionProposal: (
     provider: 'ollama' | 'lmstudio',
     model: string
@@ -46,11 +46,14 @@ export function EditWorkItemModal({
   const [conversationError, setConversationError] = useState<string>()
   const hasExecutionProposal = Boolean(getLatestExecutionProposal(workItem))
 
-  const save = (): Promise<void> =>
+  const save = (): Promise<string | null> =>
     onEdit(name.trim() || workItem.name, description, assistanceMode)
 
   const close = (): void => {
-    void save().then(onClose)
+    void save().then((error) => {
+      if (error) setConversationError(error)
+      else onClose()
+    })
   }
 
   const updateWorkItem = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
@@ -59,7 +62,11 @@ export function EditWorkItemModal({
       setNameError('Work item name is required')
       return
     }
-    await save()
+    const error = await save()
+    if (error) {
+      setConversationError(error)
+      return
+    }
     onClose()
   }
 
@@ -69,7 +76,11 @@ export function EditWorkItemModal({
       return
     }
     setConversationError(undefined)
-    await save()
+    const error = await save()
+    if (error) {
+      setConversationError(error)
+      return
+    }
     try {
       const reply = await window.api.conversations.request({
         action: 'bindWorkItem',
@@ -120,7 +131,8 @@ export function EditWorkItemModal({
                   setNameError('Work item name is required')
                   return Promise.resolve('Enter a Work Item name before generating a proposal.')
                 }
-                await onEdit(trimmedName, description, assistanceMode)
+                const error = await onEdit(trimmedName, description, assistanceMode)
+                if (error) return error
                 return onGenerateExecutionProposal(provider, model)
               }}
             />

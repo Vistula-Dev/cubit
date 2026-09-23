@@ -28,7 +28,7 @@ interface AppState {
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => Promise<void>
+  ) => Promise<string | null>
   generateExecutionProposal: (
     workItem: WorkItem,
     provider: 'ollama' | 'lmstudio',
@@ -203,14 +203,16 @@ function useAppState(): AppState {
     name: string,
     description: string,
     assistanceMode: boolean
-  ): Promise<void> =>
-    sendCommand({
+  ): Promise<string | null> =>
+    sendRequest({
       action: 'editWorkItem',
       workItemId: workItem.id,
       name,
       description,
       assistanceMode
-    })
+    }).then((reply) =>
+      reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
+    )
 
   const moveWorkItem = (
     workItemId: string,

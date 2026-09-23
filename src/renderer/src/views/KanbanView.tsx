@@ -36,7 +36,7 @@ interface KanbanViewProps {
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => Promise<void>
+  ) => Promise<string | null>
   onMoveWorkItem: (
     workItemId: string,
     columnId: KanbanColumnId,

@@ -610,7 +610,7 @@ export class ConversationService {
       })
       if (!saved.ok) throw new Error(saved.error.message)
       await conversation.send(
-        `Implement this Work Item in the current Work Item Workspace.\n\n${workItem.manualPlanningResult?.content ?? workItem.description}`,
+        `Implement this Work Item in the current Work Item Workspace.\n\n${workItem.promotion?.planningResult.content ?? workItem.manualPlanningResult?.content ?? workItem.description}`,
         cwd,
         this.connect,
         undefined,

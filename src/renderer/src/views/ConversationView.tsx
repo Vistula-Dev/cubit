@@ -740,6 +740,51 @@ function ConversationHeader({
   )
 }
 
+function ExecutionProfileControl({
+  active,
+  onStartImplementation,
+  target
+}: {
+  active: boolean
+  onStartImplementation: (profile: ExecutionProfile) => Promise<void>
+  target: ConversationModelTarget | null
+}): React.JSX.Element {
+  const [accessScope, setAccessScope] = useState<ExecutionProfile['accessScope']>('workspace-write')
+  const [interactionMode, setInteractionMode] =
+    useState<ExecutionProfile['interactionMode']>('autonomous')
+  return (
+    <Stack gap="xs">
+      <Text fw={600}>Review Execution Profile</Text>
+      <Text size="sm">
+        Model Target: {target?.modelId ?? 'none'} · Reasoning effort: {target?.effort ?? 'default'}
+      </Text>
+      <Select
+        classNames={{ input: 'bg-background text-foreground border-foreground-secondary' }}
+        label="Access Scope"
+        data={['read-only', 'workspace-write']}
+        value={accessScope}
+        onChange={(value) => setAccessScope(value as ExecutionProfile['accessScope'])}
+      />
+      <Select
+        classNames={{ input: 'bg-background text-foreground border-foreground-secondary' }}
+        label="Interaction Mode"
+        data={['autonomous', 'supervised']}
+        value={interactionMode}
+        onChange={(value) => setInteractionMode(value as ExecutionProfile['interactionMode'])}
+      />
+      <Button
+        className="!bg-background-secondary !text-foreground"
+        disabled={active || !target}
+        onClick={() =>
+          target && void onStartImplementation({ target, accessScope, interactionMode })
+        }
+      >
+        Start Implementation Run
+      </Button>
+    </Stack>
+  )
+}
+
 function PromotionControls({
   acceptPlanning,
   active,
@@ -759,9 +804,6 @@ function PromotionControls({
   workItemId: string
   onWorkItemsChange: () => Promise<void>
 }): React.JSX.Element {
-  const [accessScope, setAccessScope] = useState<ExecutionProfile['accessScope']>('workspace-write')
-  const [interactionMode, setInteractionMode] =
-    useState<ExecutionProfile['interactionMode']>('autonomous')
   return (
     <Stack gap="xs">
       <Text>Conversation is bound to Work Item {workItem?.name ?? workItemId}.</Text>
@@ -783,36 +825,11 @@ function PromotionControls({
       )}
       {workItem && <WorkItemWorkspaceControl workItem={workItem} onCreated={onWorkItemsChange} />}
       {planningAccepted && workItem?.workspace && (
-        <Stack gap="xs">
-          <Text fw={600}>Review Execution Profile</Text>
-          <Text size="sm">
-            Model Target: {target?.modelId ?? 'none'} · Reasoning effort:{' '}
-            {target?.effort ?? 'default'}
-          </Text>
-          <Select
-            classNames={{ input: 'bg-background text-foreground border-foreground-secondary' }}
-            label="Access Scope"
-            data={['read-only', 'workspace-write']}
-            value={accessScope}
-            onChange={(value) => setAccessScope(value as ExecutionProfile['accessScope'])}
-          />
-          <Select
-            classNames={{ input: 'bg-background text-foreground border-foreground-secondary' }}
-            label="Interaction Mode"
-            data={['autonomous', 'supervised']}
-            value={interactionMode}
-            onChange={(value) => setInteractionMode(value as ExecutionProfile['interactionMode'])}
-          />
-          <Button
-            className="!bg-background-secondary !text-foreground"
-            disabled={active || !target}
-            onClick={() =>
-              target && void onStartImplementation({ target, accessScope, interactionMode })
-            }
-          >
-            Start Implementation Run
-          </Button>
-        </Stack>
+        <ExecutionProfileControl
+          active={active}
+          onStartImplementation={onStartImplementation}
+          target={target}
+        />
       )}
     </Stack>
   )

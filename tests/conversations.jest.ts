@@ -329,7 +329,7 @@ describe('public Conversation contract', () => {
     const child = new OwnedProcess(
       process.execPath,
       ['-e', fakeServer],
-      { ...process.env, GOVERNED_WORKSPACE: workspace },
+      { ...process.env, GOVERNED_WORKSPACE: workspace, EXPECTED_PLANNING_CONTENT: 'HOLD' },
       repository,
       true,
       () => {}
@@ -428,6 +428,15 @@ describe('public Conversation contract', () => {
         error: 'Accept Planning before starting Implementation.'
       })
       await service.request({ action: 'acceptPlanning', conversationId })
+      await persistence.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItemId ? { ...item, description: 'CHANGED_DESCRIPTION' } : item
+          )
+        }
+      }))
       expect(await start()).toEqual({
         ok: false,
         error: 'Create a Work Item Workspace before starting Implementation.'
@@ -470,7 +479,15 @@ describe('public Conversation contract', () => {
         value: {
           ...state,
           workItems: state.workItems.map((item) =>
-            item.id === workItemId ? { ...item, description: 'SUPERVISED' } : item
+            item.id === workItemId && item.promotion
+              ? {
+                  ...item,
+                  promotion: {
+                    ...item.promotion,
+                    planningResult: { ...item.promotion.planningResult, content: 'HOLD SUPERVISED' }
+                  }
+                }
+              : item
           )
         }
       }))
