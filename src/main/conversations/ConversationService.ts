@@ -31,6 +31,7 @@ interface ConversationSkillCacheEntry {
 
 export class ConversationService {
   private readonly conversations = new Map<string, CodexConversation>()
+  private readonly runTransitions = new Set<string>()
   private readonly skillCache = new Map<string, ConversationSkillCacheEntry>()
   private readonly skillProcesses = new WeakSet<CodexConnection['process']>()
 
@@ -167,49 +168,56 @@ export class ConversationService {
           error: 'Conversation was not found.'
         })
       if (request.action === 'send') {
-        const current = conversation.projection()
-        const run = (await this.withRun(current)).implementationRun
-        const governed = run?.status === 'active' ? run : null
-        if (governed && current.turns.at(-1)?.runId !== governed.id)
-          throw new Error('Implementation Run cannot be continued from this Conversation.')
-        const selected = governed?.profile.target ?? current.target
-        const target =
-          selected &&
-          this.targets().find(
-            ({ providerId, modelId }) =>
-              providerId === selected.providerId && modelId === selected.modelId
-          )
-        if (selected && !target)
-          throw new Error(
-            'The selected Model Target is unavailable. Retry or choose another target.'
-          )
-        if (selected?.effort && !target?.efforts?.includes(selected.effort))
-          throw new Error('Choose a supported reasoning effort.')
-        const wasRegistered = this.conversations.get(conversation.id) === conversation
-        const cwd = governed
-          ? await this.workItemDirectory(current.workItemId!)
-          : await this.executionDirectory(conversation.projectId)
-        if (wasRegistered && this.conversations.get(conversation.id) !== conversation)
-          return conversationReplySchema.parse({
-            ok: false,
-            error: 'Conversation was deleted before the Turn could start.'
-          })
-        this.conversations.set(conversation.id, conversation)
-        const skillName = governed
-          ? undefined
-          : request.prompt.match(/(?:^|\s)\$([\w:-]+)(?=\s|$)/)?.[1]
-        const skill = skillName
-          ? (await this.loadSkills(conversation.projectId, conversation.projection().target)).find(
-              ({ name }) => name === skillName
+        if (this.runTransitions.has(conversation.id))
+          throw new Error('Implementation Run is changing. Retry this action.')
+        this.runTransitions.add(conversation.id)
+        try {
+          const current = conversation.projection()
+          const run = (await this.withRun(current)).implementationRun
+          const governed = run?.status === 'active' ? run : null
+          if (governed && current.turns.at(-1)?.runId !== governed.id)
+            throw new Error('Implementation Run cannot be continued from this Conversation.')
+          const selected = governed?.profile.target ?? current.target
+          const target =
+            selected &&
+            this.targets().find(
+              ({ providerId, modelId }) =>
+                providerId === selected.providerId && modelId === selected.modelId
             )
-          : undefined
-        await conversation.send(
-          request.prompt,
-          cwd,
-          this.connect,
-          governed ? undefined : skill,
-          governed ? { runId: governed.id, profile: governed.profile } : undefined
-        )
+          if (selected && !target)
+            throw new Error(
+              'The selected Model Target is unavailable. Retry or choose another target.'
+            )
+          if (selected?.effort && !target?.efforts?.includes(selected.effort))
+            throw new Error('Choose a supported reasoning effort.')
+          const wasRegistered = this.conversations.get(conversation.id) === conversation
+          const cwd = governed
+            ? await this.workItemDirectory(current.workItemId!)
+            : await this.executionDirectory(conversation.projectId)
+          if (wasRegistered && this.conversations.get(conversation.id) !== conversation)
+            return conversationReplySchema.parse({
+              ok: false,
+              error: 'Conversation was deleted before the Turn could start.'
+            })
+          this.conversations.set(conversation.id, conversation)
+          const skillName = governed
+            ? undefined
+            : request.prompt.match(/(?:^|\s)\$([\w:-]+)(?=\s|$)/)?.[1]
+          const skill = skillName
+            ? (
+                await this.loadSkills(conversation.projectId, conversation.projection().target)
+              ).find(({ name }) => name === skillName)
+            : undefined
+          await conversation.send(
+            request.prompt,
+            cwd,
+            this.connect,
+            governed ? undefined : skill,
+            governed ? { runId: governed.id, profile: governed.profile } : undefined
+          )
+        } finally {
+          this.runTransitions.delete(conversation.id)
+        }
       } else this.conversations.set(conversation.id, conversation)
 
       if (request.action === 'rename') await conversation.rename(request.title)
@@ -229,10 +237,15 @@ export class ConversationService {
           throw new Error('Choose a supported reasoning effort.')
         await conversation.selectTarget(request.target)
       } else if (request.action === 'delete') {
-        if (conversation.active)
+        if (conversation.active || this.runTransitions.has(conversation.id))
           return conversationReplySchema.parse({
             ok: false,
             error: 'Active Conversations cannot be deleted.'
+          })
+        if ((await this.withRun(conversation.projection())).implementationRun?.status === 'active')
+          return conversationReplySchema.parse({
+            ok: false,
+            error: 'Finish the active Run before deleting this Conversation.'
           })
         this.conversations.delete(conversation.id)
         await this.persist()
@@ -263,6 +276,7 @@ export class ConversationService {
             error.message === 'Permission request is no longer active.' ||
             error.message === 'Implementation Run cannot be finished now.' ||
             error.message === 'Implementation Run cannot be continued from this Conversation.' ||
+            error.message === 'Implementation Run is changing. Retry this action.' ||
             error.message === 'Elicitation response is invalid.' ||
             error.message === 'An Agent Run is already active.' ||
             error.message === 'Accept Planning before starting Implementation.' ||
@@ -660,39 +674,46 @@ export class ConversationService {
     const conversation = this.conversations.get(conversationId)
     if (!conversation || conversation.active)
       throw new Error('Implementation Run cannot be finished now.')
-    const current = await this.withRun(conversation.projection())
-    const run = current.implementationRun
-    if (!run || run.status !== 'active' || current.turns.at(-1)?.runId !== run.id)
-      throw new Error('Implementation Run cannot be finished now.')
-    const saved = await this.persistence!.update((state) => ({
-      ok: true,
-      value: {
-        ...state,
-        workItems: state.workItems.map((item) =>
-          item.id === current.workItemId
-            ? {
-                ...item,
-                implementationRuns: item.implementationRuns.map((candidate) =>
-                  candidate.id === run.id
-                    ? {
-                        ...candidate,
-                        status: 'completed' as const,
-                        finishedAt: new Date().toISOString()
-                      }
-                    : candidate
-                )
-              }
-            : item
-        )
-      }
-    }))
-    if (!saved.ok) throw new Error(saved.error.message)
-    await conversation.finishRun(run.id)
-    this.releaseRun(run.id)
-    return conversationReplySchema.parse({
-      ok: true,
-      conversation: await this.withRun(conversation.projection())
-    })
+    if (this.runTransitions.has(conversationId))
+      throw new Error('Implementation Run is changing. Retry this action.')
+    this.runTransitions.add(conversationId)
+    try {
+      const current = await this.withRun(conversation.projection())
+      const run = current.implementationRun
+      if (!run || run.status !== 'active' || current.turns.at(-1)?.runId !== run.id)
+        throw new Error('Implementation Run cannot be finished now.')
+      const saved = await this.persistence!.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === current.workItemId
+              ? {
+                  ...item,
+                  implementationRuns: item.implementationRuns.map((candidate) =>
+                    candidate.id === run.id
+                      ? {
+                          ...candidate,
+                          status: 'completed' as const,
+                          finishedAt: new Date().toISOString()
+                        }
+                      : candidate
+                  )
+                }
+              : item
+          )
+        }
+      }))
+      if (!saved.ok) throw new Error(saved.error.message)
+      await conversation.finishRun(run.id)
+      this.releaseRun(run.id)
+      return conversationReplySchema.parse({
+        ok: true,
+        conversation: await this.withRun(conversation.projection())
+      })
+    } finally {
+      this.runTransitions.delete(conversationId)
+    }
   }
 
   private async withRun(conversation: Conversation): Promise<Conversation> {

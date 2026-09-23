@@ -9,7 +9,8 @@ import {
   type ConversationMessage,
   type ConversationRecord,
   type ConversationSkill,
-  type ConversationTurnRecord
+  type ConversationTurnRecord,
+  type PermissionDecision
 } from '../../shared/conversations.ts'
 import {
   codexConversationMessageSchema,
@@ -308,10 +309,7 @@ export class CodexConversation {
     await this.changed()
   }
 
-  async respondToPermission(
-    activityId: string,
-    decision: 'allowOnce' | 'allowForRun' | 'deny'
-  ): Promise<void> {
+  async respondToPermission(activityId: string, decision: PermissionDecision): Promise<void> {
     const pending = this.pendingPermissions.get(activityId)
     const activity = this.record.turns.at(-1)?.activities.find(({ id }) => id === activityId)
     if (!pending || !activity || activity.status !== 'pending' || !this.process || !this.active)

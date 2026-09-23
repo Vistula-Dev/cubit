@@ -473,8 +473,17 @@ describe('public Conversation contract', () => {
         assistantText: 'Hello ',
         status: 'interrupted'
       })
+      expect(await service.request({ action: 'delete', conversationId })).toEqual({
+        ok: false,
+        error: 'Finish the active Run before deleting this Conversation.'
+      })
       const threadId = stopped.ok && stopped.conversation?.provider.threadId
-      const followup = await service.request({ action: 'send', conversationId, prompt: 'continue' })
+      const sending = service.request({ action: 'send', conversationId, prompt: 'continue' })
+      expect(await service.request({ action: 'finishImplementation', conversationId })).toEqual({
+        ok: false,
+        error: 'Implementation Run is changing. Retry this action.'
+      })
+      const followup = await sending
       expect(followup.ok).toBe(true)
       await waitFor(() => events.at(-1)?.conversation.status === 'completed')
       expect(events.at(-1)?.conversation.provider.threadId).toBe(threadId)

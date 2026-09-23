@@ -54,7 +54,9 @@ function createWindow(): void {
     mainWindow.show()
   })
   mainWindow.on('close', (event) => {
-    if (!confirmGovernedClose(mainWindow)) event.preventDefault()
+    if (quitting || !providers?.governedRunActive) return
+    event.preventDefault()
+    if (confirmGovernedClose(mainWindow)) app.quit()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {

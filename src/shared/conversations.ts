@@ -38,6 +38,8 @@ export const conversationActivitySchema = z
   })
   .strict()
 export type ConversationActivity = z.infer<typeof conversationActivitySchema>
+export const permissionDecisionSchema = z.enum(['allowOnce', 'allowForRun', 'deny'])
+export type PermissionDecision = z.infer<typeof permissionDecisionSchema>
 
 export const conversationTurnRecordSchema = z
   .object({
@@ -181,7 +183,7 @@ export const conversationRequestSchema = z.union([
       action: z.literal('respondToPermission'),
       conversationId: id,
       activityId: id,
-      decision: z.enum(['allowOnce', 'allowForRun', 'deny'])
+      decision: permissionDecisionSchema
     })
     .strict(),
   z

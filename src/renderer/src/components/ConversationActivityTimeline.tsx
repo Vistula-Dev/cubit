@@ -1,12 +1,46 @@
 import { Badge, Button, Code, Group, Stack, Text } from '@mantine/core'
-import type { ConversationActivity } from '../../../shared/conversations'
+import type { ConversationActivity, PermissionDecision } from '../../../shared/conversations'
+
+type PermissionHandler = (id: string, decision: PermissionDecision) => Promise<void>
+
+function PermissionControls({
+  activityId,
+  onPermission
+}: {
+  activityId: string
+  onPermission: PermissionHandler
+}): React.JSX.Element {
+  return (
+    <Group mt="xs">
+      <Button
+        className="!bg-background-secondary !text-foreground"
+        onClick={() => void onPermission(activityId, 'allowOnce')}
+      >
+        Allow once
+      </Button>
+      <Button
+        className="!bg-background-secondary !text-foreground"
+        onClick={() => void onPermission(activityId, 'allowForRun')}
+      >
+        Allow for Run
+      </Button>
+      <Button
+        className="!bg-background-secondary !text-foreground"
+        onClick={() => void onPermission(activityId, 'deny')}
+        variant="default"
+      >
+        Deny
+      </Button>
+    </Group>
+  )
+}
 
 function Activity({
   activity,
   onPermission
 }: {
   activity: ConversationActivity
-  onPermission?: (id: string, decision: 'allowOnce' | 'allowForRun' | 'deny') => Promise<void>
+  onPermission?: PermissionHandler
 }): React.JSX.Element {
   return (
     <details
@@ -28,27 +62,7 @@ function Activity({
         </Code>
       )}
       {activity.type === 'permission' && activity.status === 'pending' && onPermission && (
-        <Group mt="xs">
-          <Button
-            className="!bg-background-secondary !text-foreground"
-            onClick={() => void onPermission(activity.id, 'allowOnce')}
-          >
-            Allow once
-          </Button>
-          <Button
-            className="!bg-background-secondary !text-foreground"
-            onClick={() => void onPermission(activity.id, 'allowForRun')}
-          >
-            Allow for Run
-          </Button>
-          <Button
-            className="!bg-background-secondary !text-foreground"
-            onClick={() => void onPermission(activity.id, 'deny')}
-            variant="default"
-          >
-            Deny
-          </Button>
-        </Group>
+        <PermissionControls activityId={activity.id} onPermission={onPermission} />
       )}
     </details>
   )
@@ -59,7 +73,7 @@ export function ConversationActivityTimeline({
   onPermission
 }: {
   activities: ConversationActivity[]
-  onPermission?: (id: string, decision: 'allowOnce' | 'allowForRun' | 'deny') => Promise<void>
+  onPermission?: PermissionHandler
 }): React.JSX.Element | null {
   if (!activities.length) return null
   return (

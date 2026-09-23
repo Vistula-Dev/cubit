@@ -14,7 +14,8 @@ import {
   type Conversation,
   type ConversationRequest,
   type ConversationSkill,
-  type ConversationTurn
+  type ConversationTurn,
+  type PermissionDecision
 } from '../../../shared/conversations'
 import {
   providerIds,
@@ -61,10 +62,7 @@ interface ConversationController {
   acceptPlanning: () => Promise<void>
   startImplementation: (profile: ExecutionProfile) => Promise<void>
   finishImplementation: () => Promise<void>
-  respondToPermission: (
-    activityId: string,
-    decision: 'allowOnce' | 'allowForRun' | 'deny'
-  ) => Promise<void>
+  respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   rename: (conversationId: string, title: string) => Promise<void>
   select: (conversationId: string) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
@@ -84,10 +82,7 @@ function Turn({
 }: {
   canPromote: boolean
   onPromote: (turnId: string) => Promise<void>
-  onPermission: (
-    activityId: string,
-    decision: 'allowOnce' | 'allowForRun' | 'deny'
-  ) => Promise<void>
+  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   turn: ConversationTurn
 }): React.JSX.Element {
   return (
