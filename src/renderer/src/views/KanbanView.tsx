@@ -213,7 +213,7 @@ function KanbanView({
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader
-        onConversation={onOpenConversation}
+        onConversation={() => onOpenConversation()}
         onEdit={() => setEditingProject(true)}
         onReturn={onReturnToProjects}
         project={project}
