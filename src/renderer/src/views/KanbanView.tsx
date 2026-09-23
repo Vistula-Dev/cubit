@@ -31,6 +31,11 @@ interface KanbanViewProps {
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => Promise<void>
   onDeleteProject: () => Promise<void>
   onDeleteWorkItem: (workItem: WorkItem) => Promise<void>
+  onDecideImplementationPlan: (
+    workItem: WorkItem,
+    decision: 'accept' | 'reject',
+    comment?: string
+  ) => Promise<string | null>
   onEditProject: (name: string, description: string, color: string) => Promise<void>
   onEditWorkItem: (
     workItem: WorkItem,
@@ -200,6 +205,7 @@ function KanbanView({
   onCreateWorkItem,
   onDeleteProject,
   onDeleteWorkItem,
+  onDecideImplementationPlan,
   onEditProject,
   onEditWorkItem,
   onMoveWorkItem,
@@ -256,6 +262,7 @@ function KanbanView({
             agentRuns={agentRuns}
             hasRepository={Boolean(project.repositoryLocation)}
             onCancelAgentRun={onCancelAgentRun}
+            onDecideImplementationPlan={onDecideImplementationPlan}
             onGenerateExecutionProposal={(workItem, provider, model) =>
               onGenerateExecutionProposal(workItem, provider, model)
             }

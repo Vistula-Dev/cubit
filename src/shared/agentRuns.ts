@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { conversationModelTargetSchema } from './conversations.ts'
+import { conversationModelTargetSchema, type ConversationModelTarget } from './conversations.ts'
 import { executionProposalSchema } from './executionProposal.ts'
 import { implementationPlanSchema } from './implementationPlan.ts'
 import type { WorkItemTimelineEntry, WorkItemTimelineEntryInput } from './workItemTimeline.ts'
@@ -138,7 +138,8 @@ export function executionProposalRunEntries(
 
 export function implementationPlanRunEntries(
   workItem: AgentRunWorkItem,
-  snapshot: ImplementationPlanRunSnapshot
+  snapshot: ImplementationPlanRunSnapshot,
+  target?: ConversationModelTarget
 ): WorkItemTimelineEntryInput[] {
   if (!workItem.assistanceMode || workItem.id !== snapshot.workItemId) return []
   const runEntries = workItem.timeline.filter(({ agentRunId }) => agentRunId === snapshot.runId)
@@ -157,7 +158,8 @@ export function implementationPlanRunEntries(
         {
           agentRunId: snapshot.runId,
           type: 'implementation_plan_requested',
-          description: 'Implementation plan requested.'
+          description: 'Implementation plan requested.',
+          ...(target ? { payload: { target } } : {})
         }
       ]
   if (snapshot.status === 'completed')

@@ -8,7 +8,8 @@ import type { ConversationModelTarget } from '../../../shared/conversations'
 import type { ImplementationPlanRunSnapshot } from '../../../shared/agentRuns'
 import {
   getCurrentImplementationPlanCorrection,
-  getCurrentImplementationPlanVersions
+  getCurrentImplementationPlanVersions,
+  getLatestImplementationPlanTarget
 } from '../../../shared/workItemTimeline'
 
 interface ImplementationPlanViewProps {
@@ -33,6 +34,7 @@ export function ImplementationPlanView({
   const [selectedId, setSelectedId] = useState<string | null>(latest?.id ?? null)
   const selected = versions.find(({ id }) => id === selectedId) ?? latest
   const failure = getCurrentImplementationPlanFailure(workItem)
+  const preferredTarget = getLatestImplementationPlanTarget(workItem.timeline)
   const canGenerate =
     activeRun?.status === 'running' ||
     workItem.lifecycleState === 'execution_proposal' ||
@@ -73,6 +75,7 @@ export function ImplementationPlanView({
             hasRepository={hasRepository}
             onCancel={onCancel}
             onGenerate={onGenerate}
+            preferredTarget={preferredTarget}
           />
         )}
       </Stack>

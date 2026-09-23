@@ -17,6 +17,7 @@ import { implementationPlanSections } from '../src/shared/implementationPlan.ts'
 import type { ExecutionProposal } from '../src/shared/executionProposal.ts'
 import {
   createWorkItemTimelineEntry,
+  getLatestImplementationPlanTarget,
   type WorkItemTimelineEntry
 } from '../src/shared/workItemTimeline.ts'
 
@@ -122,8 +123,10 @@ const fakeServer = String.raw`
         }});
         send({ method: 'item/completed', params: {
           threadId: 'thread-1', turnId, item: {
-            id: 'read', type: 'commandExecution', command: 'cat README.md', cwd: process.cwd(),
-            status: 'completed', commandActions: [{ type: 'unknown', command: 'cat README.md' }]
+            id: 'search', type: 'commandExecution', command: 'rg -n ImplementationPlan src', cwd: process.cwd(),
+            status: 'completed', commandActions: [{
+              type: 'search', command: 'rg -n ImplementationPlan src', path: 'src', query: 'ImplementationPlan'
+            }]
           }
         }});
       } else {
@@ -181,11 +184,12 @@ test('guides a free-Markdown plan and scoped correction', () => {
 test('validates Plan requests and records each run transition once', () => {
   const runId = crypto.randomUUID()
   const workItemId = crypto.randomUUID()
+  const target = { providerId: 'codex', modelId: 'gpt-5', effort: 'high' } as const
   const request = {
     action: 'startImplementationPlan',
     runId,
     workItemId,
-    target: { providerId: 'codex', modelId: 'gpt-5', effort: 'high' }
+    target
   }
   assert.equal(agentRunRequestSchema.safeParse(request).success, true)
   assert.equal(
@@ -202,7 +206,7 @@ test('validates Plan requests and records each run transition once', () => {
   const completed = { ...running, status: 'completed', result: plan.trim() } as const
   for (const snapshot of [running, running, completed, completed])
     workItem.timeline.push(
-      ...implementationPlanRunEntries(workItem, snapshot).map((entry) =>
+      ...implementationPlanRunEntries(workItem, snapshot, target).map((entry) =>
         createWorkItemTimelineEntry(entry)
       )
     )
@@ -210,6 +214,7 @@ test('validates Plan requests and records each run transition once', () => {
     workItem.timeline.map(({ type }) => type),
     ['implementation_plan_requested', 'implementation_plan_ready']
   )
+  assert.deepEqual(getLatestImplementationPlanTarget(workItem.timeline), target)
 })
 
 test('generates a plan through an online Codex model with read-only repository tools', async () => {
@@ -240,7 +245,7 @@ test('generates a plan through an online Codex model with read-only repository t
     assert.equal(result.plan, plan.trim())
     assert.deepEqual(
       result.toolCalls.flatMap(({ commandActions }) => commandActions.map(({ type }) => type)),
-      ['unknown', 'unknown']
+      ['unknown', 'search']
     )
   } finally {
     await child.stop()

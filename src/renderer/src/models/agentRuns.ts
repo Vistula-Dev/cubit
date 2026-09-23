@@ -6,6 +6,7 @@ import {
 } from '../../../shared/agentRuns.ts'
 import type { ExecutionProposal } from '../../../shared/executionProposal.ts'
 import type { ProviderStatus } from '../../../shared/providers.ts'
+import type { ConversationModelTarget } from '../../../shared/conversations.ts'
 import {
   getCurrentExecutionProposal,
   getCurrentWorkItemTimeline
@@ -56,9 +57,10 @@ export function recordExecutionProposalRun(
 
 export function recordImplementationPlanRun(
   workItem: WorkItem,
-  snapshot: ImplementationPlanRunSnapshot
+  snapshot: ImplementationPlanRunSnapshot,
+  target?: ConversationModelTarget
 ): boolean {
-  const entries = implementationPlanRunEntries(workItem, snapshot)
+  const entries = implementationPlanRunEntries(workItem, snapshot, target)
   entries.forEach((entry) => workItem.recordTimelineEntry(entry))
   return Boolean(entries.length)
 }

@@ -5,7 +5,8 @@ import {
   getCurrentExecutionProposal,
   getCurrentImplementationPlanCorrection,
   getCurrentImplementationPlanVersions,
-  getCurrentWorkItemTimeline
+  getCurrentWorkItemTimeline,
+  getLatestImplementationPlanTarget
 } from '../src/shared/workItemTimeline.ts'
 
 test('edits content and changes lifecycle and ordering independently', () => {
@@ -150,13 +151,18 @@ test('derives Implementation Plan and Gate 1 lifecycle states', () => {
 test('keeps pre-reset events only as historical records', () => {
   const item = WorkItem.create('project', 'Assisted', '', true, 0)
   item.recordTimelineEntry({
+    type: 'implementation_plan_requested',
+    description: 'Implementation Plan requested.',
+    payload: { target: { providerId: 'codex', modelId: 'gpt-5', effort: 'high' } }
+  })
+  item.recordTimelineEntry({
     type: 'implementation_plan_ready',
     description: 'Implementation Plan is ready.',
     payload: '# Scope\n\nOld evidence.'
   })
   item.recordTimelineEntry({ type: 'moved_to_draft', description: 'Reset to Draft.' })
 
-  assert.equal(item.timeline.length, 3)
+  assert.equal(item.timeline.length, 4)
   assert.deepEqual(
     getCurrentWorkItemTimeline(item.timeline).map(({ type }) => type),
     ['moved_to_draft']
@@ -164,6 +170,7 @@ test('keeps pre-reset events only as historical records', () => {
   assert.equal(item.lifecycleState, 'draft')
   assert.equal(getCurrentExecutionProposal(item.timeline), null)
   assert.equal(getCurrentImplementationPlanCorrection(item.timeline), null)
+  assert.equal(getLatestImplementationPlanTarget(item.timeline), null)
   assert.deepEqual(getCurrentImplementationPlanVersions(item.timeline), [])
 })
 

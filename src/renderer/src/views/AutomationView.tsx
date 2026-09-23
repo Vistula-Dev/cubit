@@ -1,6 +1,7 @@
 import { Button, Paper, Stack, Tabs, Text } from '@mantine/core'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { ExecutionProposalView } from '@renderer/components/ExecutionProposalView'
+import { GateOneView } from '@renderer/components/GateOneView'
 import { ImplementationPlanView } from '@renderer/components/ImplementationPlanView'
 import { getLatestExecutionProposal } from '@renderer/models/agentRuns'
 import { getKanbanColumn } from '@renderer/models/kanban'
@@ -8,11 +9,17 @@ import type { WorkItem } from '@renderer/models/WorkItem'
 import { useState } from 'react'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 import type { ConversationModelTarget } from '../../../shared/conversations'
+import { getCurrentImplementationPlanVersions } from '../../../shared/workItemTimeline'
 
 interface AutomationViewProps {
   agentRuns: AgentRunSnapshot[]
   hasRepository: boolean
   onCancelAgentRun: (runId: string) => void
+  onDecideImplementationPlan: (
+    workItem: WorkItem,
+    decision: 'accept' | 'reject',
+    comment?: string
+  ) => Promise<string | null>
   onGenerateExecutionProposal: (
     workItem: WorkItem,
     provider: 'ollama' | 'lmstudio',
@@ -30,6 +37,10 @@ interface AutomationPagesProps {
   agentRuns: AgentRunSnapshot[]
   hasRepository: boolean
   onCancelAgentRun: (runId: string) => void
+  onDecideImplementationPlan: (
+    decision: 'accept' | 'reject',
+    comment?: string
+  ) => Promise<string | null>
   onGenerateExecutionProposal: (
     provider: 'ollama' | 'lmstudio',
     model: string
@@ -109,26 +120,40 @@ function AutomationPages({
   agentRuns,
   hasRepository,
   onCancelAgentRun,
+  onDecideImplementationPlan,
   onGenerateExecutionProposal,
   onGenerateImplementationPlan,
   onReset,
   workItem
 }: AutomationPagesProps): React.JSX.Element {
   const hasExecutionProposal = Boolean(getLatestExecutionProposal(workItem))
-  const [page, setPage] = useState<'execution-proposal' | 'implementation-plan'>(
+  const hasImplementationPlan = Boolean(
+    getCurrentImplementationPlanVersions(workItem.timeline).length
+  )
+  const [page, setPage] = useState<'execution-proposal' | 'implementation-plan' | 'gate-one'>(
     'execution-proposal'
   )
   const run = agentRuns.find(({ workItemId }) => workItemId === workItem.id)
   const anotherRunActive = agentRuns.some(
     ({ status, workItemId }) => status === 'running' && workItemId !== workItem.id
   )
-  const visiblePage = hasExecutionProposal ? page : 'execution-proposal'
+  const visiblePage = !hasExecutionProposal
+    ? 'execution-proposal'
+    : page === 'gate-one' && !hasImplementationPlan
+      ? 'implementation-plan'
+      : page
 
   return (
     <Stack>
       <Tabs
         onChange={(value) =>
-          setPage(value === 'implementation-plan' ? 'implementation-plan' : 'execution-proposal')
+          setPage(
+            value === 'gate-one'
+              ? 'gate-one'
+              : value === 'implementation-plan'
+                ? 'implementation-plan'
+                : 'execution-proposal'
+          )
         }
         value={visiblePage}
       >
@@ -136,6 +161,9 @@ function AutomationPages({
           <Tabs.Tab value="execution-proposal">Execution Proposal</Tabs.Tab>
           <Tabs.Tab disabled={!hasExecutionProposal} value="implementation-plan">
             Implementation Plan
+          </Tabs.Tab>
+          <Tabs.Tab disabled={!hasImplementationPlan} value="gate-one">
+            Gate 1
           </Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="execution-proposal">
@@ -158,6 +186,9 @@ function AutomationPages({
             workItem={workItem}
           />
         </Tabs.Panel>
+        <Tabs.Panel value="gate-one">
+          <GateOneView onDecide={onDecideImplementationPlan} workItem={workItem} />
+        </Tabs.Panel>
       </Tabs>
       {workItem.lifecycleState !== 'draft' && (
         <DeleteConfirmationControl
@@ -175,6 +206,7 @@ export function AutomationView({
   agentRuns,
   hasRepository,
   onCancelAgentRun,
+  onDecideImplementationPlan,
   onGenerateExecutionProposal,
   onGenerateImplementationPlan,
   onResetWorkItem,
@@ -206,6 +238,9 @@ export function AutomationView({
           agentRuns={agentRuns}
           hasRepository={hasRepository}
           onCancelAgentRun={onCancelAgentRun}
+          onDecideImplementationPlan={(decision, comment) =>
+            onDecideImplementationPlan(selectedWorkItem, decision, comment)
+          }
           onGenerateExecutionProposal={(provider, model) =>
             onGenerateExecutionProposal(selectedWorkItem, provider, model)
           }

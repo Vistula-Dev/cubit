@@ -180,6 +180,74 @@ test('public Project commands reject unusable repositories and retain the canoni
     assert.equal(planContext.workItemName, 'Work item')
     assert.equal(planContext.executionProposal.difficulty, 'easy')
 
+    const firstPlanRunId = crypto.randomUUID()
+    const planTarget = { providerId: 'codex', modelId: 'gpt-5', effort: 'high' } as const
+    await projects.recordAgentRun(
+      {
+        kind: 'implementation_plan',
+        runId: firstPlanRunId,
+        workItemId,
+        status: 'running'
+      },
+      planTarget
+    )
+    await projects.recordAgentRun({
+      kind: 'implementation_plan',
+      runId: firstPlanRunId,
+      workItemId,
+      status: 'completed',
+      result: '## Scope\n\nFirst plan.'
+    })
+    const stateWithPlanTarget = await projects.request({ action: 'state' })
+    assert.equal(stateWithPlanTarget.ok, true)
+    if (stateWithPlanTarget.ok) {
+      const request = stateWithPlanTarget.workItems
+        .find(({ id }) => id === workItemId)
+        ?.timeline.find(({ agentRunId }) => agentRunId === firstPlanRunId)
+      assert.deepEqual(
+        request?.type === 'implementation_plan_requested' ? request.payload?.target : null,
+        planTarget
+      )
+    }
+    const emptyRejection = await projects.request({
+      action: 'rejectImplementationPlan',
+      workItemId,
+      comment: '   '
+    })
+    assert.equal(emptyRejection.ok, false)
+    const rejected = await projects.request({
+      action: 'rejectImplementationPlan',
+      workItemId,
+      comment: 'Add the missing validation step.'
+    })
+    assert.equal(rejected.ok, true)
+    const correction = await projects.implementationPlanContext(workItemId)
+    assert.equal(correction.previousPlan, '## Scope\n\nFirst plan.')
+    assert.equal(correction.rejectionComment, 'Add the missing validation step.')
+
+    const secondPlanRunId = crypto.randomUUID()
+    await projects.recordAgentRun({
+      kind: 'implementation_plan',
+      runId: secondPlanRunId,
+      workItemId,
+      status: 'running'
+    })
+    await projects.recordAgentRun({
+      kind: 'implementation_plan',
+      runId: secondPlanRunId,
+      workItemId,
+      status: 'completed',
+      result: '## Scope\n\nCorrected plan.'
+    })
+    const accepted = await projects.request({ action: 'acceptImplementationPlan', workItemId })
+    assert.equal(accepted.ok, true)
+    const repeatedDecision = await projects.request({
+      action: 'rejectImplementationPlan',
+      workItemId,
+      comment: 'Too late.'
+    })
+    assert.equal(repeatedDecision.ok, false)
+
     const reset = await projects.request({ action: 'resetWorkItem', workItemId })
     assert.equal(reset.ok, true)
     if (reset.ok) {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { conversationModelTargetSchema, type ConversationModelTarget } from './conversations.ts'
 import { executionProposalSchema, type ExecutionProposal } from './executionProposal.ts'
 import { implementationPlanSchema, type ImplementationPlan } from './implementationPlan.ts'
 
@@ -66,7 +67,6 @@ const entryWithoutPayloadSchema = z
     type: z.enum([
       'work_item_created',
       'execution_proposal_requested',
-      'implementation_plan_requested',
       'implementation_plan_accepted',
       'moved_to_draft',
       'moved_to_planning',
@@ -79,6 +79,13 @@ const entryWithoutPayloadSchema = z
 
 export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
   entryWithoutPayloadSchema,
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('implementation_plan_requested'),
+      payload: z.object({ target: conversationModelTargetSchema }).strict().optional()
+    })
+    .strict(),
   z
     .object({
       ...baseEntry,
@@ -167,6 +174,17 @@ export function getCurrentImplementationPlanVersions(
   return getCurrentWorkItemTimeline(timeline).filter(
     (entry): entry is ImplementationPlanVersion => entry.type === 'implementation_plan_ready'
   )
+}
+
+export function getLatestImplementationPlanTarget(
+  timeline: readonly WorkItemTimelineEntry[]
+): ConversationModelTarget | null {
+  const request = getCurrentWorkItemTimeline(timeline)
+    .toReversed()
+    .find((entry) => entry.type === 'implementation_plan_requested' && entry.payload?.target)
+  return request?.type === 'implementation_plan_requested' && request.payload
+    ? request.payload.target
+    : null
 }
 
 export function getCurrentImplementationPlanCorrection(

@@ -11,6 +11,7 @@ interface ImplementationPlanControlProps {
   hasRepository: boolean
   onCancel: (runId: string) => void
   onGenerate: (target: ConversationModelTarget) => Promise<string | null>
+  preferredTarget?: ConversationModelTarget | null
 }
 
 interface ModelTargetControls {
@@ -34,7 +35,9 @@ function availableTargets(statuses: readonly ProviderStatus[]): AvailableModelTa
   )
 }
 
-function useModelTargetControls(): ModelTargetControls {
+function useModelTargetControls(
+  preferredTarget?: ConversationModelTarget | null
+): ModelTargetControls {
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
   const [selected, setSelected] = useState<ConversationModelTarget | null>(null)
   const [loading, setLoading] = useState(true)
@@ -48,17 +51,27 @@ function useModelTargetControls(): ModelTargetControls {
         if (!current) return
         setStatuses(nextStatuses)
         const nextTargets = availableTargets(nextStatuses)
+        const preferred = nextTargets.find(
+          (target) =>
+            target.providerId === preferredTarget?.providerId &&
+            target.modelId === preferredTarget.modelId &&
+            (!preferredTarget.effort || target.efforts?.includes(preferredTarget.effort))
+        )
         const saved = nextTargets.find(
           (target) =>
             nextStatuses.find(({ id }) => id === target.providerId)?.config.model === target.modelId
         )
-        const target = saved ?? nextTargets[0]
+        const target = preferred ?? saved ?? nextTargets[0]
         if (target)
-          setSelected({
-            providerId: target.providerId,
-            modelId: target.modelId,
-            effort: target.defaultEffort
-          })
+          setSelected(
+            preferred
+              ? preferredTarget!
+              : {
+                  providerId: target.providerId,
+                  modelId: target.modelId,
+                  effort: target.defaultEffort
+                }
+          )
         setLoading(false)
       })
       .catch(() => {
@@ -67,7 +80,7 @@ function useModelTargetControls(): ModelTargetControls {
     return () => {
       current = false
     }
-  }, [])
+  }, [preferredTarget?.effort, preferredTarget?.modelId, preferredTarget?.providerId])
 
   return {
     loading,
@@ -82,9 +95,10 @@ export function ImplementationPlanControl({
   anotherRunActive,
   hasRepository,
   onCancel,
-  onGenerate
+  onGenerate,
+  preferredTarget
 }: ImplementationPlanControlProps): React.JSX.Element {
-  const controls = useModelTargetControls()
+  const controls = useModelTargetControls(preferredTarget)
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const running = activeRun?.status === 'running'

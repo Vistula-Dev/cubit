@@ -17,6 +17,7 @@ import {
   createWorkItemTimelineEntry,
   getCurrentExecutionProposal,
   getCurrentImplementationPlanCorrection,
+  getCurrentImplementationPlanVersions,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
 import {
@@ -26,6 +27,7 @@ import {
 } from '../../shared/agentRuns.ts'
 import type { ExecutionProposal } from '../../shared/executionProposal.ts'
 import type { ImplementationPlan } from '../../shared/implementationPlan.ts'
+import type { ConversationModelTarget } from '../../shared/conversations.ts'
 import {
   PersistenceService,
   type PersistedAppState,
@@ -157,14 +159,17 @@ export class ProjectService {
     }
   }
 
-  async recordAgentRun(snapshot: AgentRunSnapshot): Promise<void> {
+  async recordAgentRun(
+    snapshot: AgentRunSnapshot,
+    implementationPlanTarget?: ConversationModelTarget
+  ): Promise<void> {
     const saved = await this.persistence.update((state) => {
       const workItem = state.workItems.find(({ id }) => id === snapshot.workItemId)
       if (!workItem?.assistanceMode) return { ok: true, value: state }
       const entries = (
         snapshot.kind === 'execution_proposal'
           ? executionProposalRunEntries(workItem, snapshot)
-          : implementationPlanRunEntries(workItem, snapshot)
+          : implementationPlanRunEntries(workItem, snapshot, implementationPlanTarget)
       ).map((entry) => createWorkItemTimelineEntry(entry))
       if (!entries.length) return { ok: true, value: state }
       return {
@@ -347,6 +352,51 @@ export class ProjectService {
                       description: 'Reset to Draft.'
                     })
                   ]
+                }
+              : item
+          )
+        }
+      }
+    }
+    if (
+      command.action === 'acceptImplementationPlan' ||
+      command.action === 'rejectImplementationPlan'
+    ) {
+      const workItem = state.workItems.find(({ id }) => id === command.workItemId)
+      if (!workItem)
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Work Item was not found.' }
+        }
+      if (
+        getWorkItemLifecycle(workItem.timeline) !== 'implementation_plan_ready' ||
+        !getCurrentExecutionProposal(workItem.timeline) ||
+        !getCurrentImplementationPlanVersions(workItem.timeline).length
+      )
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Gate 1 is not ready for a decision.' }
+        }
+      const decision: WorkItemTimelineEntryInput =
+        command.action === 'acceptImplementationPlan'
+          ? {
+              type: 'implementation_plan_accepted',
+              description: 'Implementation Plan accepted.'
+            }
+          : {
+              type: 'implementation_plan_rejected',
+              description: 'Implementation Plan rejected.',
+              payload: { comment: command.comment }
+            }
+      return {
+        ok: true as const,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItem.id
+              ? {
+                  ...item,
+                  timeline: [...item.timeline, createWorkItemTimelineEntry(decision)]
                 }
               : item
           )

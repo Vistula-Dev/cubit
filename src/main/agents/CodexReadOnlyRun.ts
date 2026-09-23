@@ -123,6 +123,14 @@ export async function runCodexReadOnly(
       !/(?:^|\s)(?:[A-Za-z]:[\\/]|\\\\|\/|~[\\/]|\.\.[\\/])/.test(trimmed)
     )
   }
+  const isReadOnlyRepositoryInspectionCommand = (command: string): boolean => {
+    const trimmed = command.trim()
+    return (
+      isReadOnlyRepositoryCommand(command) &&
+      (/^(?:Get-Content|cat)(?:\s|$)/i.test(trimmed) ||
+        (/^rg\s+/i.test(trimmed) && !/(?:^|\s)--files(?:\s|$)/i.test(trimmed)))
+    )
+  }
   const toolCalls: CodexCommandExecution[] = []
   let active: ActiveTurn | undefined
   let terminalError: Error | undefined
@@ -263,21 +271,22 @@ export async function runCodexReadOnly(
       )
     )
       throw new Error(`Codex did not list repository files before ${input.artifactLabel}.`)
-    const readFiles = completedCalls.flatMap(({ commandActions }) =>
-      commandActions
-        .filter((action) => action.type === 'read')
-        .map(({ path }) => resolve(input.cwd, path))
-        .filter((path) => isRepositoryPath(path, false))
-    )
-    const unknownReads = completedCalls.flatMap(({ commandActions }) =>
-      commandActions.filter(
-        (action) =>
+    const inspectedRepository = completedCalls.some(({ commandActions, cwd }) =>
+      commandActions.some((action) => {
+        if (action.type === 'read') return isRepositoryPath(resolve(cwd, action.path), false)
+        if (action.type === 'search')
+          return (
+            isRepositoryPath(resolve(cwd, action.path ?? '.'), true) &&
+            !/(?:^|\s)--files(?:\s|$)/i.test(action.command)
+          )
+        return (
           action.type === 'unknown' &&
-          /^(?:Get-Content|cat)(?:\s|$)/i.test(action.command.trim()) &&
-          isReadOnlyRepositoryCommand(action.command)
-      )
+          isRepositoryPath(cwd, true) &&
+          isReadOnlyRepositoryInspectionCommand(action.command)
+        )
+      })
     )
-    if (!readFiles.length && !unknownReads.length)
+    if (!inspectedRepository)
       throw new Error(
         `Codex did not inspect relevant repository files before ${input.artifactLabel}.`
       )

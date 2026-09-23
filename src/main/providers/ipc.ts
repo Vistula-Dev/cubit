@@ -193,6 +193,15 @@ export async function registerProviders(
         })
       } else if (request.data.action === 'startImplementationPlan') {
         const context = await projects.implementationPlanContext(request.data.workItemId)
+        await projects.recordAgentRun(
+          {
+            kind: 'implementation_plan',
+            runId: request.data.runId,
+            workItemId: request.data.workItemId,
+            status: 'running'
+          },
+          request.data.target
+        )
         canRecordFailure = true
         await manager.startImplementationPlan({ ...request.data, ...context })
       } else if (request.data.action === 'cancel') await manager.cancelAgentRun(request.data.runId)
