@@ -19,6 +19,7 @@ import { skillsListSchema } from '../providers/protocol.ts'
 import type { PersistenceResult } from '../persistence/AtomicJsonFile.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { createWorkItemTimelineEntry } from '../../shared/workItemTimeline.ts'
+import { getWorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
 import type { ExecutionProfile, ImplementationRun } from '../../shared/implementationRuns.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
@@ -191,9 +192,17 @@ export class ConversationService {
           if (selected?.effort && !target?.efforts?.includes(selected.effort))
             throw new Error('Choose a supported reasoning effort.')
           const wasRegistered = this.conversations.get(conversation.id) === conversation
-          const cwd = governed
-            ? await this.workItemDirectory(current.workItemId!)
-            : await this.executionDirectory(conversation.projectId)
+          const linkedState = current.workItemId ? await this.persistence?.load() : undefined
+          if (linkedState && !linkedState.ok) throw new Error(linkedState.error.message)
+          const linkedWorkItem = linkedState?.ok
+            ? linkedState.value.workItems.find(({ id }) => id === current.workItemId)
+            : undefined
+          if (linkedWorkItem && planningIsAccepted(linkedWorkItem) && !governed)
+            throw new Error('Start an Implementation Run before sending to this Work Item.')
+          const cwd =
+            governed || linkedWorkItem?.workspace
+              ? await this.workItemDirectory(current.workItemId!)
+              : await this.executionDirectory(conversation.projectId)
           if (wasRegistered && this.conversations.get(conversation.id) !== conversation)
             return conversationReplySchema.parse({
               ok: false,
@@ -275,6 +284,8 @@ export class ConversationService {
             error.message === 'Elicitation is no longer active.' ||
             error.message === 'Permission request is no longer active.' ||
             error.message === 'Implementation Run cannot be finished now.' ||
+            error.message === 'Implementation Run has no result to accept.' ||
+            error.message === 'Start an Implementation Run before sending to this Work Item.' ||
             error.message === 'Implementation Run cannot be continued from this Conversation.' ||
             error.message === 'Implementation Run is changing. Retry this action.' ||
             error.message === 'Elicitation response is invalid.' ||
@@ -617,7 +628,9 @@ export class ConversationService {
       status: 'starting',
       startedAt: new Date().toISOString(),
       finishedAt: null,
-      turnId: null
+      turnId: null,
+      actionLedger: [],
+      stageResult: null
     }
     this.claimRun(run.id)
     try {
@@ -641,7 +654,21 @@ export class ConversationService {
             ...state,
             workItems: state.workItems.map((item) =>
               item.id === workItem.id
-                ? { ...item, implementationRuns: [...item.implementationRuns, run] }
+                ? {
+                    ...item,
+                    implementationRuns: [...item.implementationRuns, run],
+                    ...(getWorkItemLifecycle(item.timeline) === 'review'
+                      ? {
+                          timeline: [
+                            ...item.timeline,
+                            createWorkItemTimelineEntry({
+                              type: 'moved_to_implementing',
+                              description: 'Another Implementation Run started.'
+                            })
+                          ]
+                        }
+                      : {})
+                  }
                 : item
             )
           }
@@ -682,20 +709,61 @@ export class ConversationService {
       const run = current.implementationRun
       if (!run || run.status !== 'active' || current.turns.at(-1)?.runId !== run.id)
         throw new Error('Implementation Run cannot be finished now.')
+      const turns = current.turns.filter(({ runId }) => runId === run.id)
+      const result = turns.at(-1)?.assistantText ?? ''
+      if (!result.trim()) throw new Error('Implementation Run has no result to accept.')
+      const workItemState = await this.persistence!.load()
+      if (!workItemState.ok) throw new Error(workItemState.error.message)
+      const baseCommit = workItemState.value.workItems.find(({ id }) => id === current.workItemId)
+        ?.workspace?.baseCommit
+      if (!baseCommit) throw new Error('Work Item Workspace is unavailable.')
+      const changedFiles = await repositoryChanges(
+        await this.workItemDirectory(current.workItemId!),
+        baseCommit
+      )
+      const acceptedAt = new Date().toISOString()
+      const actionLedger = turns.flatMap(({ activities }) =>
+        activities
+          .filter(({ type }) => type !== 'reasoning')
+          .map(({ type, title, status, exitCode, updatedAt }) => ({
+            type: type as Exclude<typeof type, 'reasoning'>,
+            title,
+            status,
+            ...(exitCode !== undefined ? { exitCode } : {}),
+            timestamp: updatedAt
+          }))
+      )
+      const retained = toRecord(current)
+      retained.turns = retained.turns.map((turn) =>
+        turn.runId === run.id ? { ...turn, activities: [] } : turn
+      )
       const saved = await this.persistence!.update((state) => ({
         ok: true,
         value: {
           ...state,
+          conversations: replaceConversation(state.conversations, retained),
           workItems: state.workItems.map((item) =>
             item.id === current.workItemId
               ? {
                   ...item,
+                  timeline: [
+                    ...item.timeline,
+                    createWorkItemTimelineEntry(
+                      {
+                        type: 'moved_to_review',
+                        description: 'Implementation Stage Result accepted.'
+                      },
+                      acceptedAt
+                    )
+                  ],
                   implementationRuns: item.implementationRuns.map((candidate) =>
                     candidate.id === run.id
                       ? {
                           ...candidate,
                           status: 'completed' as const,
-                          finishedAt: new Date().toISOString()
+                          finishedAt: acceptedAt,
+                          actionLedger,
+                          stageResult: { content: result, changedFiles, acceptedAt }
                         }
                       : candidate
                   )
@@ -705,6 +773,7 @@ export class ConversationService {
         }
       }))
       if (!saved.ok) throw new Error(saved.error.message)
+      conversation.retainRunHistory(retained.turns)
       await conversation.finishRun(run.id)
       this.releaseRun(run.id)
       return conversationReplySchema.parse({
@@ -887,4 +956,15 @@ async function repositoryStatus(cwd: string): Promise<string[]> {
     .split(/\r?\n/)
     .map((line) => line.trimEnd())
     .filter(Boolean)
+}
+
+async function repositoryChanges(cwd: string, baseCommit: string): Promise<string[]> {
+  const [diff, untracked] = await Promise.all([
+    executeFile('git', ['diff', '--name-only', '-z', baseCommit], { cwd, windowsHide: true }),
+    executeFile('git', ['ls-files', '--others', '--exclude-standard', '-z'], {
+      cwd,
+      windowsHide: true
+    })
+  ])
+  return [...new Set(`${diff.stdout}${untracked.stdout}`.split('\0').filter(Boolean))]
 }

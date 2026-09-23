@@ -23,7 +23,29 @@ export const implementationRunSchema = z
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     startedAt: z.iso.datetime(),
     finishedAt: z.iso.datetime().nullable(),
-    turnId: z.uuid().nullable()
+    turnId: z.uuid().nullable(),
+    stageResult: z
+      .object({
+        content: z.string().max(1_000_000),
+        changedFiles: z.array(z.string().max(4096)).max(10_000),
+        acceptedAt: z.iso.datetime()
+      })
+      .strict()
+      .nullable()
+      .default(null),
+    actionLedger: z
+      .array(
+        z
+          .object({
+            type: z.enum(['command', 'fileChange', 'tool', 'permission', 'userInput', 'failure']),
+            title: z.string().min(1).max(500),
+            status: z.enum(['inProgress', 'completed', 'failed', 'declined', 'pending']),
+            exitCode: z.number().int().nullable().optional(),
+            timestamp: z.iso.datetime()
+          })
+          .strict()
+      )
+      .default([])
   })
   .strict()
 export type ImplementationRun = z.infer<typeof implementationRunSchema>

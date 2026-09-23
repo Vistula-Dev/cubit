@@ -33,6 +33,7 @@ export const conversationActivitySchema = z
     status: z.enum(['inProgress', 'completed', 'failed', 'declined', 'pending']),
     title: z.string().min(1).max(500),
     detail: z.string().max(conversationTextMax),
+    exitCode: z.number().int().nullable().optional(),
     createdAt: timestamp,
     updatedAt: timestamp
   })

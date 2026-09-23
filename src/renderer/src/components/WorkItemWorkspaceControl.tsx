@@ -132,9 +132,29 @@ function WorkspaceCreationForm(props: WorkItemWorkspaceControlProps): React.JSX.
 
 export function WorkItemWorkspaceControl(props: WorkItemWorkspaceControlProps): React.JSX.Element {
   const { workItem } = props
+  const [sourceAvailable, setSourceAvailable] = useState<boolean | null>(null)
+  useEffect(() => {
+    const sourceId = workItem.promotion?.sourceConversationId
+    if (!sourceId) return
+    let current = true
+    void window.api.conversations
+      .request({ action: 'read', conversationId: sourceId })
+      .then((reply) => {
+        if (current && reply.ok) setSourceAvailable(Boolean(reply.conversation))
+      })
+    return () => {
+      current = false
+    }
+  }, [workItem.promotion?.sourceConversationId])
   return (
     <Stack gap="xs">
       <Text fw={600}>Work Item Workspace</Text>
+      {workItem.promotion && sourceAvailable !== null && (
+        <Text size="sm">
+          Source Conversation:{' '}
+          {sourceAvailable ? workItem.promotion.sourceConversationId : 'unavailable'}
+        </Text>
+      )}
       {workItem.workspace ? (
         <Text size="sm">
           Created from {workItem.workspace.baseCommit.slice(0, 12)} on {workItem.workspace.branch}.

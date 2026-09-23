@@ -320,6 +320,17 @@ describe('public Conversation contract', () => {
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-governed-repository-'))
     const workspace = await mkdtemp(join(tmpdir(), 'ai-agile-governed-workspace-'))
     const userData = await mkdtemp(join(tmpdir(), 'ai-agile-governed-state-'))
+    await executeFile('git', ['init'], { cwd: workspace })
+    await writeFile(join(workspace, 'tracked.txt'), 'base')
+    await executeFile('git', ['add', '.'], { cwd: workspace })
+    await executeFile(
+      'git',
+      ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'base'],
+      { cwd: workspace }
+    )
+    const { stdout: baseCommit } = await executeFile('git', ['rev-parse', 'HEAD'], {
+      cwd: workspace
+    })
     const projectId = crypto.randomUUID()
     const conversationId = crypto.randomUUID()
     const workItemId = crypto.randomUUID()
@@ -407,6 +418,13 @@ describe('public Conversation contract', () => {
           name: 'Codex',
           efforts: null,
           defaultEffort: null
+        },
+        {
+          providerId: 'codex',
+          modelId: 'another-model',
+          name: 'Another model',
+          efforts: ['high'],
+          defaultEffort: 'high'
         }
       ],
       () => profile.target,
@@ -447,7 +465,7 @@ describe('public Conversation contract', () => {
           ...state,
           workItems: state.workItems.map((item) =>
             item.id === workItemId
-              ? { ...item, workspace: { baseCommit: 'a'.repeat(40), branch: 'ai-agile/test' } }
+              ? { ...item, workspace: { baseCommit: baseCommit.trim(), branch: 'ai-agile/test' } }
               : item
           )
         }
@@ -491,12 +509,40 @@ describe('public Conversation contract', () => {
         started.conversation?.implementationRun?.id
       )
       expect(events.at(-1)?.conversation.turns).toHaveLength(2)
+      await writeFile(join(workspace, 'tracked.txt'), 'implemented')
+      await executeFile('git', ['add', '.'], { cwd: workspace })
+      await executeFile(
+        'git',
+        ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'implement'],
+        { cwd: workspace }
+      )
       expect(
         await service.request({ action: 'finishImplementation', conversationId })
       ).toMatchObject({
         ok: true,
-        conversation: { implementationRun: { status: 'completed' } }
+        conversation: {
+          implementationRun: {
+            status: 'completed',
+            profile,
+            stageResult: {
+              content: 'Hello world',
+              changedFiles: ['tracked.txt'],
+              acceptedAt: expect.any(String)
+            }
+          }
+        }
       })
+      const reviewed = await persistence.load()
+      expect(reviewed.ok && reviewed.value.workItems[0].timeline.at(-1)?.type).toBe(
+        'moved_to_review'
+      )
+      expect(reviewed.ok && reviewed.value.conversations[0].turns[0].messages[0].content).toContain(
+        'Implement this Work Item'
+      )
+      expect(reviewed.ok && reviewed.value.conversations[0].turns[0].activities).toEqual([])
+      expect(reviewed.ok && reviewed.value.conversations[0].turns[1].messages.at(-1)?.content).toBe(
+        'Hello world'
+      )
       expect(releases).toBe(1)
       expect(
         events.some(
@@ -571,14 +617,41 @@ describe('public Conversation contract', () => {
       ).toMatchObject({
         ok: true
       })
+      const retained = await persistence.load()
+      expect(retained.ok && retained.value.workItems[0].implementationRuns[1].actionLedger).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'permission',
+            title: expect.stringContaining('Allowed for Run')
+          })
+        ])
+      )
+      expect(retained.ok && retained.value.conversations[0].turns.at(-1)?.activities).toEqual([])
       expect(claims).toBe(2)
       expect(releases).toBe(2)
+      const nextTarget = { providerId: 'codex', modelId: 'another-model', effort: 'high' }
+      expect(
+        await service.request({ action: 'selectTarget', conversationId, target: nextTarget })
+      ).toMatchObject({ ok: true })
+      expect(
+        await service.request({ action: 'send', conversationId, prompt: 'new model' })
+      ).toEqual({
+        ok: false,
+        error: 'Start an Implementation Run before sending to this Work Item.'
+      })
       const nextRun = await service.request({
         action: 'startImplementation',
         conversationId,
-        profile: { ...profile, interactionMode: 'supervised' }
+        profile: { ...profile, target: nextTarget, interactionMode: 'supervised' }
       })
       expect(nextRun.ok).toBe(true)
+      const profileHistory = await persistence.load()
+      expect(
+        profileHistory.ok && profileHistory.value.workItems[0].implementationRuns[0].profile
+      ).toEqual(profile)
+      expect(
+        profileHistory.ok && profileHistory.value.workItems[0].implementationRuns[2].profile.target
+      ).toEqual(nextTarget)
       await waitFor(
         () => events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.status === 'pending'
       )

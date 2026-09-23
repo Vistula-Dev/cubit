@@ -23,6 +23,7 @@ const readline = require('node:readline')
 const lines = readline.createInterface({ input: process.stdin })
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\n')
 let reviewSkillPath
+let runDirectory
 if (process.argv.some((argument) => argument.startsWith('model_providers.'))) process.exit(2)
 lines.on('line', (line) => {
   const request = JSON.parse(line)
@@ -37,15 +38,25 @@ lines.on('line', (line) => {
     reviewSkillPath = request.params.cwds[0] + '/review/SKILL.md'
     return reply({ data: [{ cwd: request.params.cwds[0], skills: [{ name: 'review', description: 'Review this change', path: reviewSkillPath, scope: 'repo', enabled: true }], errors: [] }] })
   }
-  if (request.method === 'thread/start' || request.method === 'thread/resume')
+  if (request.method === 'thread/start' || request.method === 'thread/resume') {
+    runDirectory = request.params.cwd
     return reply({ thread: { id: request.params.threadId || 'fake-thread' } })
+  }
   if (request.method === 'turn/start') {
+    const implementation = request.params.input.some((item) => item.type === 'text' && item.text.startsWith('Implement this Work Item'))
+    if (implementation) {
+      require('node:fs').writeFileSync(require('node:path').join(runDirectory, 'implemented.txt'), 'done')
+      const git = (args) => require('node:child_process').execFileSync('git', args, { cwd: runDirectory })
+      git(['add', '.'])
+      git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.com', 'commit', '-m', 'implement'])
+    }
     if (request.params.input.some((item) => item.type === 'text' && item.text.startsWith('$review')) &&
         JSON.stringify(request.params.input) !== JSON.stringify([
           { type: 'skill', name: 'review', path: reviewSkillPath },
           { type: 'text', text: '$review inspect this' }
         ])) return send({ id: request.id, error: { code: -1, message: 'wrong skill input' } })
     reply({ turn: { id: 'fake-turn', status: 'inProgress' } })
+    if (implementation) setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: 'fake-turn', item: { type: 'commandExecution', id: 'check', command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300)
     setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: 'fake-turn', itemId: 'fake-item', delta: 'Retained response' } }), 500)
     setTimeout(() => send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id: 'fake-turn', status: 'completed' } } }), 700)
   }
@@ -53,14 +64,10 @@ lines.on('line', (line) => {
 `
 
 async function configureFakeCodex(): Promise<void> {
-  const script = join(userData, 'fake-codex.js')
+  const script = join(userData, 'app-server')
   await writeFile(script, fakeCodex)
   await chmod(script, 0o700)
-  let executable = script
-  if (process.platform === 'win32') {
-    executable = join(userData, 'fake-codex.cmd')
-    await writeFile(executable, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`)
-  }
+  const executable = process.platform === 'win32' ? process.execPath : script
   const config = (enabled: boolean, selectedExecutable = ''): ProviderConfig => ({
     enabled,
     executable: selectedExecutable,
@@ -85,7 +92,8 @@ function launchEnvironment(): NodeJS.ProcessEnv {
     ...process.env,
     APPDATA: userData,
     LOCALAPPDATA: userData,
-    XDG_CONFIG_HOME: userData
+    XDG_CONFIG_HOME: userData,
+    USERPROFILE: userData
   }
   delete environment.ELECTRON_RUN_AS_NODE
   return environment
@@ -190,10 +198,10 @@ async function closeAndCheckProcesses(): Promise<void> {
   throw new Error('An Electron descendant survived application shutdown.')
 }
 
-async function createProject(): Promise<void> {
+async function createProject(repository = process.cwd()): Promise<void> {
   await openProjectCreation()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
+  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(repository)
   await dialog.getByRole('button', { name: 'Create' }).click()
 }
 
@@ -427,4 +435,63 @@ test('top-level Chat locks its Project and reopens the same Conversation from th
   await page.getByRole('button', { name: 'Delete Second conversation' }).click()
   await page.getByRole('button', { name: 'Delete Retained route history' }).click()
   await expect(page.getByRole('combobox', { name: 'Project' })).toBeEnabled()
+})
+
+test('promoted Conversation accepts Planning, runs Implementation, and enters Review with retained evidence', async () => {
+  const repository = join(userData, 'repository')
+  await mkdir(repository)
+  execFileSync('git', ['init'], { cwd: repository })
+  await writeFile(join(repository, 'README.md'), 'E2E project')
+  execFileSync('git', ['add', '.'], { cwd: repository })
+  execFileSync(
+    'git',
+    ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.com', 'commit', '-m', 'base'],
+    { cwd: repository }
+  )
+
+  await createProject(repository)
+  await page.getByRole('button', { name: /E2E project/ }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await page.getByRole('combobox', { name: 'Model Target' }).click()
+  await page.getByRole('option', { name: /Fake Model/ }).click()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Plan a change')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(
+    page.getByRole('button', { name: 'Create Work Item from this design' })
+  ).toBeEnabled()
+  await page.getByRole('button', { name: 'Create Work Item from this design' }).click()
+  await expect(page.getByRole('button', { name: 'Accept Planning result' })).toBeVisible()
+  await page.getByRole('button', { name: 'Accept Planning result' }).click()
+  await expect(page.getByText('Accepted Planning result: Retained response')).toBeVisible()
+  await page.getByRole('combobox', { name: 'Committed base' }).click()
+  await page.getByRole('option', { name: /base/ }).click()
+  await page.getByRole('button', { name: 'Create Work Item Workspace' }).click()
+  await expect(page.getByRole('button', { name: 'Start Implementation Run' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Start Implementation Run' }).click()
+  await expect(
+    page.getByRole('button', { name: 'Accept Implementation result for Review' })
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Accept Implementation result for Review' }).click()
+  await expect(page.getByText('Accepted Implementation result')).toBeVisible()
+  await expect(page.getByText(/· review · Run/)).toBeVisible()
+  await expect(page.getByText('command: pnpm test · completed · exit 0')).toBeVisible()
+  await expect(page.getByText('Changed files: implemented.txt')).toBeVisible()
+  await expect(
+    page.getByRole('paragraph').getByText('Plan a change', { exact: true })
+  ).toBeVisible()
+  await page.reload()
+  await page.getByRole('button', { name: /E2E project/ }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await expect(page.getByText('Accepted Implementation result')).toBeVisible()
+  await expect(page.getByText('command: pnpm test · completed · exit 0')).toBeVisible()
+  await page.getByRole('button', { name: 'Delete Plan a change' }).click()
+  await page.getByRole('button', { name: 'View Project Board' }).click()
+  await page.getByText('Plan a change', { exact: true }).click()
+  await expect(page.getByText('Source Conversation: unavailable')).toBeVisible()
+  expect(
+    await page.evaluate(async () => {
+      const reply = await window.api.projects.request({ action: 'state' })
+      return reply.ok ? reply.workItems[0].promotion?.planningResult.content : null
+    })
+  ).toBe('Retained response')
 })

@@ -112,6 +112,10 @@ export class CodexConversation {
     }
   }
 
+  retainRunHistory(turns: ConversationTurnRecord[]): void {
+    this.record.turns = turns
+  }
+
   async send(
     prompt: string,
     cwd: string,
@@ -580,7 +584,8 @@ export class CodexConversation {
         'command',
         item.status,
         item.command,
-        item.aggregatedOutput ?? ''
+        item.aggregatedOutput ?? '',
+        item.exitCode
       )
     else if (item.type === 'fileChange')
       this.upsertActivity(
@@ -643,7 +648,8 @@ export class CodexConversation {
     type: ConversationActivity['type'],
     status: ConversationActivity['status'],
     title: string,
-    detail: string
+    detail: string,
+    exitCode?: number | null
   ): void {
     const turn = this.record.turns.at(-1)
     if (!turn) return
@@ -655,6 +661,7 @@ export class CodexConversation {
         status,
         title,
         detail: detail.slice(0, conversationTextMax),
+        ...(exitCode !== undefined ? { exitCode } : {}),
         updatedAt: now
       })
     else
@@ -665,6 +672,7 @@ export class CodexConversation {
         status,
         title,
         detail: detail.slice(0, conversationTextMax),
+        ...(exitCode !== undefined ? { exitCode } : {}),
         createdAt: now,
         updatedAt: now
       })
