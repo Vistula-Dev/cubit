@@ -58,6 +58,7 @@ export class CodexConversation {
   >()
   private readonly pendingPermissions = new Map<string, number | string>()
   private activeProfile?: ExecutionProfile
+  private activeWorkspace?: string
 
   constructor(
     projectId: string,
@@ -135,6 +136,7 @@ export class CodexConversation {
     this.record.provider.turnId = null
     if (governed) this.record.provider.threadId = null
     this.activeProfile = governed?.profile
+    this.activeWorkspace = governed ? cwd : undefined
     this.outputLimitExceeded = false
     this.stopError = undefined
     this.touch(now)
@@ -298,14 +300,15 @@ export class CodexConversation {
     await this.changed()
   }
 
-  async declinePermission(activityId: string): Promise<void> {
+  async respondToPermission(activityId: string, decision: 'accept' | 'decline'): Promise<void> {
     const requestId = this.pendingPermissions.get(activityId)
     const activity = this.record.turns.at(-1)?.activities.find(({ id }) => id === activityId)
     if (requestId === undefined || !activity || !this.process || !this.active)
       throw new Error('Permission request is no longer active.')
-    this.process.decline(requestId)
+    if (decision === 'accept') this.process.approve(requestId)
+    else this.process.decline(requestId)
     this.pendingPermissions.delete(activityId)
-    activity.status = 'declined'
+    activity.status = decision === 'accept' ? 'completed' : 'declined'
     activity.updatedAt = new Date().toISOString()
     this.touch()
     await this.changed()
@@ -435,17 +438,21 @@ export class CodexConversation {
       return true
     }
     if (!('id' in message)) return false
+    const commandApproval =
+      message.method === 'item/commandExecution/requestApproval' &&
+      message.params.cwd === this.activeWorkspace &&
+      Boolean(message.params.commandActions?.length) &&
+      message.params.commandActions?.every(({ type }) => type !== 'unknown')
     const activity = this.addActivity(
       String(message.id),
       message.method === 'item/tool/requestUserInput' ? 'userInput' : 'permission',
-      this.activeProfile?.interactionMode === 'supervised' &&
-        message.method !== 'item/tool/requestUserInput'
+      this.activeProfile?.interactionMode === 'supervised' && commandApproval
         ? 'pending'
         : 'declined',
       message.method === 'item/tool/requestUserInput'
         ? 'External tool request declined'
         : 'Permission requested',
-      message.params.reason ?? stringifyDetail(message.params.questions)
+      message.params.reason ?? stringifyDetail(message.params)
     )
     if (activity?.status === 'pending') this.pendingPermissions.set(activity.id, message.id)
     else this.process?.decline(message.id)
@@ -469,6 +476,7 @@ export class CodexConversation {
     this.record.error = message
     if (turn.runId) this.record.provider = { threadId: null, turnId: null }
     this.activeProfile = undefined
+    this.activeWorkspace = undefined
     this.stopError = undefined
     this.stopping = false
     this.touch()

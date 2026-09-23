@@ -60,7 +60,7 @@ interface ConversationController {
   promote: (turnId: string) => Promise<void>
   acceptPlanning: () => Promise<void>
   startImplementation: (profile: ExecutionProfile) => Promise<void>
-  declinePermission: (activityId: string) => Promise<void>
+  respondToPermission: (activityId: string, decision: 'accept' | 'decline') => Promise<void>
   rename: (conversationId: string, title: string) => Promise<void>
   select: (conversationId: string) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
@@ -75,12 +75,12 @@ function upsertConversation(current: Conversation[], next: Conversation): Conver
 function Turn({
   canPromote,
   onPromote,
-  onDecline,
+  onPermission,
   turn
 }: {
   canPromote: boolean
   onPromote: (turnId: string) => Promise<void>
-  onDecline: (activityId: string) => Promise<void>
+  onPermission: (activityId: string, decision: 'accept' | 'decline') => Promise<void>
   turn: ConversationTurn
 }): React.JSX.Element {
   return (
@@ -94,7 +94,7 @@ function Turn({
       ) : (
         <Text>{turn.status === 'failed' ? 'Turn failed.' : 'Working…'}</Text>
       )}
-      <ConversationActivityTimeline activities={turn.activities} onDecline={onDecline} />
+      <ConversationActivityTimeline activities={turn.activities} onPermission={onPermission} />
       {turn.assistantText && (
         <Button
           disabled={!canPromote}
@@ -377,9 +377,14 @@ function useConversation(
       conversation
         ? request({ action: 'startImplementation', conversationId: conversation.id, profile })
         : Promise.resolve(),
-    declinePermission: (activityId) =>
+    respondToPermission: (activityId, decision) =>
       conversation
-        ? request({ action: 'declinePermission', conversationId: conversation.id, activityId })
+        ? request({
+            action: 'respondToPermission',
+            conversationId: conversation.id,
+            activityId,
+            decision
+          })
         : Promise.resolve(),
     rename: (conversationId, title) => request({ action: 'rename', conversationId, title }),
     select: (conversationId) => {
@@ -778,18 +783,21 @@ function PromotionControls({
             {target?.effort ?? 'default'}
           </Text>
           <Select
+            classNames={{ input: 'bg-background text-foreground border-foreground-secondary' }}
             label="Access Scope"
             data={['read-only', 'workspace-write']}
             value={accessScope}
             onChange={(value) => setAccessScope(value as ExecutionProfile['accessScope'])}
           />
           <Select
+            classNames={{ input: 'bg-background text-foreground border-foreground-secondary' }}
             label="Interaction Mode"
             data={['autonomous', 'supervised']}
             value={interactionMode}
             onChange={(value) => setInteractionMode(value as ExecutionProfile['interactionMode'])}
           />
           <Button
+            className="!bg-background-secondary !text-foreground"
             disabled={active || !target}
             onClick={() =>
               target && void onStartImplementation({ target, accessScope, interactionMode })
@@ -809,7 +817,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
     active,
     acceptPlanning,
     startImplementation,
-    declinePermission,
+    respondToPermission,
     conversation,
     conversations,
     create,
@@ -910,7 +918,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
                 await promote(turnId)
                 await onWorkItemsChange()
               }}
-              onDecline={declinePermission}
+              onPermission={respondToPermission}
               turn={turn}
             />
           ))}

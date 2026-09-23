@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { access, mkdir, realpath, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
   projectSchema,
@@ -108,6 +108,32 @@ export class ProjectService {
     const repository = await resolveRepository(path)
     if (!repository.ok || repository.path !== (await realpath(path)))
       throw new Error('Work Item Workspace is unavailable.')
+    const main = await this.executionDirectory(workItem.projectId)
+    try {
+      const [worktreeGit, mainGit, branch] = await Promise.all([
+        executeFile('git', ['rev-parse', '--git-common-dir'], { cwd: path, windowsHide: true }),
+        executeFile('git', ['rev-parse', '--git-common-dir'], { cwd: main, windowsHide: true }),
+        executeFile('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: path, windowsHide: true })
+      ])
+      if (
+        branch.stdout.trim() !== workItem.workspace.branch ||
+        (await realpath(resolve(path, worktreeGit.stdout.trim()))) !==
+          (await realpath(resolve(main, mainGit.stdout.trim())))
+      )
+        throw new Error('Wrong Work Item Workspace.')
+      await Promise.all([
+        executeFile('git', ['merge-base', '--is-ancestor', workItem.workspace.baseCommit, 'HEAD'], {
+          cwd: main,
+          windowsHide: true
+        }),
+        executeFile('git', ['merge-base', '--is-ancestor', workItem.workspace.baseCommit, 'HEAD'], {
+          cwd: path,
+          windowsHide: true
+        })
+      ])
+    } catch {
+      throw new Error('Work Item Workspace no longer matches its recorded branch and base.')
+    }
     return repository.path
   }
 

@@ -19,6 +19,7 @@ const fakeServer = String.raw`
   let turn = 0;
   let skillVersion = 1;
   let externalResponses = 0;
+  let lastThreadId = '';
   const threads = new Set();
   rl.on('line', line => {
     const message = JSON.parse(line);
@@ -36,7 +37,8 @@ const fakeServer = String.raw`
       message.params?.cwd === process.env.GOVERNED_WORKSPACE) &&
       (message.params?.sandbox === 'read-only' ||
         (message.params?.cwd === process.env.GOVERNED_WORKSPACE && message.params?.sandbox === 'workspace-write')) &&
-      message.params?.approvalPolicy === 'never' &&
+      (message.params?.approvalPolicy === 'never' ||
+        (message.params?.cwd === process.env.GOVERNED_WORKSPACE && message.params?.approvalPolicy === 'on-request')) &&
       message.params?.serviceName === 'ai_agile';
     if (message.method === 'thread/start') {
       const id = ++thread === 1 ? 'provider-thread' : 'provider-thread-' + thread;
@@ -52,6 +54,7 @@ const fakeServer = String.raw`
     if (message.method === 'turn/start') {
       turn += 1;
       const id = 'provider-turn-' + turn;
+      lastThreadId = message.params.threadId;
       const prompt = message.params.input.find(item => item.type === 'text').text;
       if (prompt === '$review selected' && JSON.stringify(message.params.input) !== JSON.stringify([
         { type: 'skill', name: 'review', path: process.cwd() + '/review/SKILL.md' },
@@ -104,6 +107,14 @@ const fakeServer = String.raw`
           send({ id: 'mcp-elicitation', method: 'mcpServer/elicitation/request', params: { threadId: message.params.threadId, turnId: id, serverName: 'docs', request: { mode: 'form', message: 'Choose topic', requestedSchema: { type: 'object', properties: { topic: { type: 'string', enum: ['policy'] } }, required: ['topic'] } } } });
           return;
         }
+        if (prompt.includes('SUPERVISED')) {
+          send({ id: 'supervised-approval', method: 'item/commandExecution/requestApproval', params: {
+            threadId: message.params.threadId, turnId: id, itemId: 'read-command',
+            cwd: process.env.GOVERNED_WORKSPACE,
+            commandActions: [{ type: 'read', command: 'git status', name: 'Git status', path: process.env.GOVERNED_WORKSPACE }]
+          } });
+          return;
+        }
         if (prompt.includes('HOLD')) return;
         if (prompt !== 'stop') {
           send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'world' } });
@@ -119,6 +130,8 @@ const fakeServer = String.raw`
       externalResponses = 0;
       send({ method: 'turn/completed', params: { threadId: 'provider-thread', turn: { id: 'provider-turn-' + turn, status: 'completed' } } });
     }
+    if (message.id === 'supervised-approval' && message.result?.decision === 'accept')
+      send({ method: 'turn/completed', params: { threadId: lastThreadId, turn: { id: 'provider-turn-' + turn, status: 'completed' } } });
     if (message.method === 'turn/interrupt') {
       send({ id: message.id, result: {} });
       setTimeout(() => send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id: message.params.turnId, status: 'interrupted' } } }), 5);
@@ -321,6 +334,41 @@ describe('public Conversation contract', () => {
             conversation.turns.at(-1)?.runId === started.conversation?.implementationRun?.id
         )
       ).toBe(true)
+      await persistence.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItemId ? { ...item, description: 'SUPERVISED' } : item
+          )
+        }
+      }))
+      const supervised = await service.request({
+        action: 'startImplementation',
+        conversationId,
+        profile: { ...profile, interactionMode: 'supervised' }
+      })
+      expect(supervised.ok).toBe(true)
+      await waitFor(
+        () => events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.status === 'pending'
+      )
+      const activityId = events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.id
+      expect(
+        await service.request({
+          action: 'respondToPermission',
+          conversationId,
+          activityId: activityId ?? crypto.randomUUID(),
+          decision: 'accept'
+        })
+      ).toMatchObject({ ok: true })
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      const completed = await persistence.load()
+      expect(completed.ok && completed.value.workItems[0].implementationRuns[1]).toMatchObject({
+        status: 'completed',
+        profile: { interactionMode: 'supervised' }
+      })
+      expect(claims).toBe(2)
+      expect(releases).toBe(2)
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })

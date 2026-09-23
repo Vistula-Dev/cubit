@@ -174,7 +174,14 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z.object({ action: z.literal('acceptPlanning'), conversationId: id }).strict(),
-  z.object({ action: z.literal('declinePermission'), conversationId: id, activityId: id }).strict(),
+  z
+    .object({
+      action: z.literal('respondToPermission'),
+      conversationId: id,
+      activityId: id,
+      decision: z.enum(['accept', 'decline'])
+    })
+    .strict(),
   z
     .object({
       action: z.literal('startImplementation'),

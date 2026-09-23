@@ -253,7 +253,9 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
     params: runIdsSchema.extend({
       itemId: z.string().min(1).max(200),
       reason: z.string().max(10_000).optional(),
-      questions: z.unknown().optional()
+      questions: z.unknown().optional(),
+      cwd: z.string().max(4096).nullable().optional(),
+      commandActions: z.array(commandActionSchema).max(100).nullable().optional()
     })
   })
 ])

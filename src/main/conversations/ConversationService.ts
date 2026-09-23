@@ -194,8 +194,8 @@ export class ConversationService {
       } else this.conversations.set(conversation.id, conversation)
 
       if (request.action === 'rename') await conversation.rename(request.title)
-      else if (request.action === 'declinePermission')
-        await conversation.declinePermission(request.activityId)
+      else if (request.action === 'respondToPermission')
+        await conversation.respondToPermission(request.activityId, request.decision)
       else if (request.action === 'respondToElicitation')
         await conversation.respondToElicitation(request.activityId, request.response)
       else if (request.action === 'selectTarget') {
