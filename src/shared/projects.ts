@@ -49,6 +49,7 @@ export const workItemSchema = z
     ordering: z.number().int().nonnegative(),
     timeline: z.array(workItemTimelineEntrySchema).min(1),
     promotion: conversationPromotionSchema.nullable().default(null),
+    manualPlanningResult: planningStageResultSchema.nullable().default(null),
     workspace: workItemWorkspaceSchema.nullable().default(null),
     implementationRuns: z.array(implementationRunSchema).default([])
   })
@@ -62,6 +63,7 @@ const workItemFields = workItemSchema.omit({
   ordering: true,
   timeline: true,
   promotion: true,
+  manualPlanningResult: true,
   workspace: true,
   implementationRuns: true
 })

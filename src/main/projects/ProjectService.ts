@@ -337,6 +337,7 @@ export class ProjectService {
           })
         ],
         promotion: null,
+        manualPlanningResult: null,
         workspace: null,
         implementationRuns: []
       }

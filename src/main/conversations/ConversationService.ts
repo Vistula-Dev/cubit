@@ -21,6 +21,7 @@ import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { createWorkItemTimelineEntry } from '../../shared/workItemTimeline.ts'
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
 import type { ExecutionProfile, ImplementationRun } from '../../shared/implementationRuns.ts'
+import type { WorkItemData } from '../../shared/projects.ts'
 
 interface ConversationSkillCacheEntry {
   projectId: string
@@ -149,6 +150,7 @@ export class ConversationService {
     try {
       if (request.action === 'promote')
         return await this.promote(request.conversationId, request.turnId)
+      if (request.action === 'bindWorkItem') return await this.bindWorkItem(request.workItemId)
       if (request.action === 'acceptPlanning')
         return await this.acceptPlanning(request.conversationId)
       if (request.action === 'startImplementation')
@@ -232,6 +234,8 @@ export class ConversationService {
             error.message === 'Conversation is not bound to a Work Item.' ||
             error.message === 'Choose a completed assistant design.' ||
             error.message === 'Planning result is already accepted.' ||
+            error.message === 'Add a Work Item description before accepting Planning.' ||
+            error.message === 'Only assisted Work Items can open an implementation Conversation.' ||
             error.message === 'Elicitation is no longer active.' ||
             error.message === 'Permission request is no longer active.' ||
             error.message === 'Elicitation response is invalid.' ||
@@ -352,6 +356,51 @@ export class ConversationService {
     )
   }
 
+  private async bindWorkItem(workItemId: string): Promise<ConversationReply> {
+    if (!this.persistence) throw new Error('Conversation binding is unavailable.')
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const workItem = state.value.workItems.find(({ id }) => id === workItemId)
+    if (!workItem?.assistanceMode)
+      throw new Error('Only assisted Work Items can open an implementation Conversation.')
+    const bound = state.value.conversations.find(({ workItemId: id }) => id === workItemId)
+    if (bound) {
+      const conversation = this.conversations.get(bound.id)
+      if (!conversation) throw new Error('Conversation was not found.')
+      return conversationReplySchema.parse({
+        ok: true,
+        conversation: await this.withRun(conversation.projection()),
+        planningAccepted: planningIsAccepted(workItem)
+      })
+    }
+    const record: ConversationRecord = {
+      ...toRecord(this.create(workItem.projectId).projection()),
+      title: workItem.name,
+      titleIsCustom: true,
+      workItemId
+    }
+    const saved = await this.persistence.update((current) => {
+      if (!current.workItems.some(({ id, assistanceMode }) => id === workItemId && assistanceMode))
+        return { ok: false, error: { code: 'invalid', message: 'Work Item was not found.' } }
+      if (current.conversations.some(({ workItemId: id }) => id === workItemId))
+        return {
+          ok: false,
+          error: { code: 'invalid', message: 'Work Item already has a Conversation.' }
+        }
+      return { ok: true, value: { ...current, conversations: [...current.conversations, record] } }
+    })
+    if (!saved.ok) throw new Error(saved.error.message)
+    const conversation = this.create(record.projectId, record)
+    this.conversations.set(record.id, conversation)
+    const projection = conversation.projection()
+    this.emit(conversationEventSchema.parse({ conversation: projection }))
+    return conversationReplySchema.parse({
+      ok: true,
+      conversation: projection,
+      planningAccepted: planningIsAccepted(workItem)
+    })
+  }
+
   private async promote(conversationId: string, turnId: string): Promise<ConversationReply> {
     if (!this.persistence) throw new Error('Conversation promotion is unavailable.')
     const conversation = this.conversations.get(conversationId)?.projection()
@@ -410,6 +459,7 @@ export class ConversationService {
                 dirtyFiles,
                 planningResult: { content: design.content, acceptedAt: null }
               },
+              manualPlanningResult: null,
               workspace: null,
               implementationRuns: []
             }
@@ -436,18 +486,25 @@ export class ConversationService {
     const acceptedAt = new Date().toISOString()
     const saved = await this.persistence.update((state) => {
       const workItem = state.workItems.find(({ id }) => id === conversation.workItemId)
-      if (!workItem?.promotion) {
+      if (!workItem?.assistanceMode) {
         return {
           ok: false,
-          error: { code: 'invalid', message: 'Promoted Work Item was not found.' }
+          error: { code: 'invalid', message: 'Assisted Work Item was not found.' }
         }
       }
-      if (workItem.promotion.planningResult.acceptedAt)
+      if (planningIsAccepted(workItem))
         return {
           ok: false,
           error: { code: 'invalid', message: 'Planning result is already accepted.' }
         }
-      const promotion = workItem.promotion
+      if (!workItem.promotion && !workItem.description.trim())
+        return {
+          ok: false,
+          error: {
+            code: 'invalid',
+            message: 'Add a Work Item description before accepting Planning.'
+          }
+        }
       return {
         ok: true,
         value: {
@@ -456,10 +513,14 @@ export class ConversationService {
             item.id === workItem.id
               ? {
                   ...item,
-                  promotion: {
-                    ...promotion,
-                    planningResult: { ...promotion.planningResult, acceptedAt }
-                  },
+                  ...(workItem.promotion
+                    ? {
+                        promotion: {
+                          ...workItem.promotion,
+                          planningResult: { ...workItem.promotion.planningResult, acceptedAt }
+                        }
+                      }
+                    : { manualPlanningResult: { content: workItem.description, acceptedAt } }),
                   timeline: [
                     ...item.timeline,
                     createWorkItemTimelineEntry({
@@ -481,9 +542,8 @@ export class ConversationService {
     if (!this.persistence || !conversation.workItemId) return undefined
     const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
-    return Boolean(
-      state.value.workItems.find(({ id }) => id === conversation.workItemId)?.promotion
-        ?.planningResult.acceptedAt
+    return planningIsAccepted(
+      state.value.workItems.find(({ id }) => id === conversation.workItemId)
     )
   }
 
@@ -500,7 +560,7 @@ export class ConversationService {
     const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     const workItem = state.value.workItems.find(({ id }) => id === current.workItemId)
-    if (!workItem?.promotion?.planningResult.acceptedAt)
+    if (!workItem || !planningIsAccepted(workItem))
       throw new Error('Accept Planning before starting Implementation.')
     if (!workItem.workspace)
       throw new Error('Create a Work Item Workspace before starting Implementation.')
@@ -525,7 +585,8 @@ export class ConversationService {
       const saved = await this.persistence.update((state) => {
         const current = state.workItems.find(({ id }) => id === workItem.id)
         if (
-          !current?.promotion?.planningResult.acceptedAt ||
+          !current ||
+          !planningIsAccepted(current) ||
           !current.workspace ||
           !state.conversations.some(
             ({ id, workItemId }) => id === conversationId && workItemId === current.id
@@ -549,7 +610,7 @@ export class ConversationService {
       })
       if (!saved.ok) throw new Error(saved.error.message)
       await conversation.send(
-        `Implement this Work Item in the current Work Item Workspace.\n\n${workItem.description}`,
+        `Implement this Work Item in the current Work Item Workspace.\n\n${workItem.manualPlanningResult?.content ?? workItem.description}`,
         cwd,
         this.connect,
         undefined,
@@ -663,6 +724,12 @@ export class ConversationService {
     })
     if (!result.ok) throw new Error(result.error.message)
   }
+}
+
+function planningIsAccepted(workItem?: WorkItemData): boolean {
+  return Boolean(
+    workItem?.promotion?.planningResult.acceptedAt ?? workItem?.manualPlanningResult?.acceptedAt
+  )
 }
 
 function publicSkills(skills: Array<ConversationSkill & { path: string }>): ConversationSkill[] {

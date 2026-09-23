@@ -173,6 +173,7 @@ export const conversationRequestSchema = z.union([
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
+  z.object({ action: z.literal('bindWorkItem'), workItemId: id }).strict(),
   z.object({ action: z.literal('acceptPlanning'), conversationId: id }).strict(),
   z
     .object({

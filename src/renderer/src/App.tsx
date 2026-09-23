@@ -333,7 +333,7 @@ function ProjectWorkspace({
   project,
   state
 }: {
-  onOpenConversation: () => void
+  onOpenConversation: (conversationId?: string) => void
   project: Project
   state: AppState
 }): React.JSX.Element {
@@ -389,9 +389,12 @@ function Workspace(): React.JSX.Element {
   if (project) {
     return (
       <ProjectWorkspace
-        onOpenConversation={() => {
-          if (conversationSelection.projectId !== project.id)
-            setConversationSelection({ conversationId: null, projectId: project.id })
+        onOpenConversation={(conversationId) => {
+          if (conversationId || conversationSelection.projectId !== project.id)
+            setConversationSelection({
+              conversationId: conversationId ?? null,
+              projectId: project.id
+            })
           setConversationSource('project')
         }}
         project={project}

@@ -764,16 +764,23 @@ function PromotionControls({
     useState<ExecutionProfile['interactionMode']>('autonomous')
   return (
     <Stack gap="xs">
-      <Text>Conversation is bound to Work Item {workItemId}.</Text>
+      <Text>Conversation is bound to Work Item {workItem?.name ?? workItemId}.</Text>
       <Button
-        disabled={planningAccepted}
+        disabled={planningAccepted || (!workItem?.promotion && !workItem?.description.trim())}
         onClick={async () => {
           await acceptPlanning()
           await onWorkItemsChange()
         }}
       >
-        {planningAccepted ? 'Planning accepted' : 'Accept Planning result'}
+        {planningAccepted
+          ? 'Planning accepted'
+          : workItem?.promotion
+            ? 'Accept Planning result'
+            : 'Accept Work Item description as Planning result'}
       </Button>
+      {workItem?.manualPlanningResult && (
+        <Text size="sm">Accepted Planning result: {workItem.manualPlanningResult.content}</Text>
+      )}
       {workItem && <WorkItemWorkspaceControl workItem={workItem} onCreated={onWorkItemsChange} />}
       {planningAccepted && workItem?.workspace && (
         <Stack gap="xs">

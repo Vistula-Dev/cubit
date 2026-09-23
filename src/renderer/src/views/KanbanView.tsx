@@ -48,7 +48,7 @@ interface KanbanViewProps {
     provider: 'ollama' | 'lmstudio',
     model: string
   ) => Promise<string | null>
-  onOpenConversation: () => void
+  onOpenConversation: (conversationId?: string) => void
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]
@@ -284,6 +284,7 @@ function KanbanView({
           onGenerateExecutionProposal={(provider, model) =>
             onGenerateExecutionProposal(editingWorkItem, provider, model)
           }
+          onOpenConversation={(conversationId) => onOpenConversation(conversationId)}
           onWorkspaceCreated={async () => {
             await onWorkspaceCreated()
             setEditingWorkItem(null)

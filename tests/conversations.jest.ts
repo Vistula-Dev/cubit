@@ -56,6 +56,9 @@ const fakeServer = String.raw`
       const id = 'provider-turn-' + turn;
       lastThreadId = message.params.threadId;
       const prompt = message.params.input.find(item => item.type === 'text').text;
+      if (process.env.EXPECTED_PLANNING_CONTENT &&
+          (!prompt.includes(process.env.EXPECTED_PLANNING_CONTENT) || prompt.includes('CHANGED_DESCRIPTION')))
+        return send({ id: message.id, error: { code: -5, message: 'wrong planning content' } });
       if (prompt === '$review selected' && JSON.stringify(message.params.input) !== JSON.stringify([
         { type: 'skill', name: 'review', path: process.cwd() + '/review/SKILL.md' },
         { type: 'text', text: '$review selected' }
@@ -185,6 +188,134 @@ function createFixture(repository: string, projectId?: string): ConversationFixt
 }
 
 describe('public Conversation contract', () => {
+  test('opens an existing assisted Work Item and implements its accepted description', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-existing-item-repository-'))
+    const workspace = await mkdtemp(join(tmpdir(), 'ai-agile-existing-item-workspace-'))
+    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-existing-item-state-'))
+    const projectId = crypto.randomUUID()
+    const workItemId = crypto.randomUUID()
+    const persistence = new PersistenceService(userData)
+    const events: ConversationEvent[] = []
+    const child = new OwnedProcess(
+      process.execPath,
+      ['-e', fakeServer],
+      { ...process.env, GOVERNED_WORKSPACE: workspace, EXPECTED_PLANNING_CONTENT: 'MAKE_PINK' },
+      repository,
+      true,
+      () => {}
+    )
+    const target = { providerId: 'codex' as const, modelId: 'configured-model', effort: null }
+    const profile = {
+      target,
+      accessScope: 'workspace-write' as const,
+      interactionMode: 'autonomous' as const
+    }
+    expect(
+      (
+        await persistence.update((state) => ({
+          ok: true,
+          value: {
+            ...state,
+            projects: [
+              {
+                id: projectId,
+                name: 'Project',
+                description: '',
+                color: 'theme',
+                repositoryLocation: repository
+              }
+            ],
+            workItems: [
+              {
+                id: workItemId,
+                projectId,
+                name: 'Make todo pink',
+                description: 'MAKE_PINK',
+                assistanceMode: true,
+                ordering: 0,
+                timeline: [
+                  createWorkItemTimelineEntry({
+                    type: 'work_item_created',
+                    description: 'Created.'
+                  })
+                ],
+                promotion: null,
+                manualPlanningResult: null,
+                workspace: { baseCommit: 'a'.repeat(40), branch: 'ai-agile/test' },
+                implementationRuns: []
+              }
+            ]
+          }
+        }))
+      ).ok
+    ).toBe(true)
+    const service = new ConversationService(
+      async () => repository,
+      async () => ({ process: child, model: target.modelId }),
+      (event) => events.push(event),
+      persistence,
+      () => [{ ...target, name: 'Codex', efforts: null, defaultEffort: null }],
+      () => target,
+      () => {},
+      () => {},
+      () => {},
+      async () => workspace
+    )
+    try {
+      expect((await service.load()).ok).toBe(true)
+      const opened = await service.request({ action: 'bindWorkItem', workItemId })
+      expect(opened.ok && opened.conversation).toMatchObject({
+        title: 'Make todo pink',
+        workItemId,
+        turns: []
+      })
+      if (!opened.ok || !opened.conversation) return
+      const conversationId = opened.conversation.id
+      const reopened = await service.request({ action: 'bindWorkItem', workItemId })
+      expect(reopened.ok && reopened.conversation?.id).toBe(conversationId)
+      expect(
+        await service.request({ action: 'startImplementation', conversationId, profile })
+      ).toEqual({ ok: false, error: 'Accept Planning before starting Implementation.' })
+      expect((await service.request({ action: 'acceptPlanning', conversationId })).ok).toBe(true)
+      const planned = await persistence.load()
+      expect(planned.ok && planned.value.workItems[0].manualPlanningResult).toMatchObject({
+        content: 'MAKE_PINK',
+        acceptedAt: expect.any(String)
+      })
+      expect(
+        (
+          await persistence.update((state) => ({
+            ok: true,
+            value: {
+              ...state,
+              workItems: state.workItems.map((item) =>
+                item.id === workItemId ? { ...item, description: 'CHANGED_DESCRIPTION' } : item
+              )
+            }
+          }))
+        ).ok
+      ).toBe(true)
+      const started = await service.request({
+        action: 'startImplementation',
+        conversationId,
+        profile
+      })
+      expect(started.ok).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      const finished = await persistence.load()
+      expect(finished.ok && finished.value.workItems[0].implementationRuns[0]).toMatchObject({
+        status: 'completed',
+        profile
+      })
+      expect(events.at(-1)?.conversation.turns.at(-1)?.assistantText).toBe('Hello world')
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(workspace, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   test('starts an explicit governed Run only after Planning and Workspace, using the Workspace and one Run slot', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-governed-repository-'))
     const workspace = await mkdtemp(join(tmpdir(), 'ai-agile-governed-workspace-'))
