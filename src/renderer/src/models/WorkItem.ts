@@ -4,6 +4,7 @@ import {
   type WorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
 } from '../../../shared/workItemTimeline.ts'
+import type { ConversationPromotion, WorkItemWorkspace } from '../../../shared/projects.ts'
 
 export type { WorkItemLifecycle }
 
@@ -14,6 +15,8 @@ export class WorkItem {
   public description: string
   public assistanceMode: boolean
   public ordering: number
+  public readonly promotion: ConversationPromotion | null
+  public readonly workspace: WorkItemWorkspace | null
   private readonly timelineEntries: WorkItemTimelineEntry[]
 
   constructor(
@@ -23,7 +26,9 @@ export class WorkItem {
     assistanceMode: boolean,
     ordering: number,
     id: string = crypto.randomUUID(),
-    timeline?: readonly WorkItemTimelineEntry[]
+    timeline?: readonly WorkItemTimelineEntry[],
+    promotion: ConversationPromotion | null = null,
+    workspace: WorkItemWorkspace | null = null
   ) {
     this.id = id
     this.projectId = projectId
@@ -31,6 +36,8 @@ export class WorkItem {
     this.description = description
     this.assistanceMode = assistanceMode
     this.ordering = ordering
+    this.promotion = promotion
+    this.workspace = workspace
     this.timelineEntries = timeline?.length
       ? timeline.map((entry) => structuredClone(entry))
       : [

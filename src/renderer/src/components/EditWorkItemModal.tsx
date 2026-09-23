@@ -3,6 +3,7 @@ import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmati
 import { ExecutionProposalControl } from '@renderer/components/ExecutionProposalControl'
 import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
 import { WorkItemTimeline } from '@renderer/components/WorkItemTimeline'
+import { WorkItemWorkspaceControl } from '@renderer/components/WorkItemWorkspaceControl'
 import { getLatestExecutionProposal } from '@renderer/models/agentRuns'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { useState, type SubmitEvent } from 'react'
@@ -11,7 +12,6 @@ import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
 interface EditWorkItemModalProps {
   activeRun: ExecutionProposalRunSnapshot | null
   anotherRunActive: boolean
-  hasRepository: boolean
   onCancelAgentRun: (runId: string) => void
   onClose: () => void
   onDelete: () => void
@@ -20,6 +20,7 @@ interface EditWorkItemModalProps {
     provider: 'ollama' | 'lmstudio',
     model: string
   ) => Promise<string | null>
+  onWorkspaceCreated: () => Promise<void>
   opened: boolean
   workItem: WorkItem
 }
@@ -27,12 +28,12 @@ interface EditWorkItemModalProps {
 export function EditWorkItemModal({
   activeRun,
   anotherRunActive,
-  hasRepository,
   onCancelAgentRun,
   onClose,
   onDelete,
   onEdit,
   onGenerateExecutionProposal,
+  onWorkspaceCreated,
   opened,
   workItem
 }: EditWorkItemModalProps): React.JSX.Element {
@@ -89,7 +90,7 @@ export function EditWorkItemModal({
             <ExecutionProposalControl
               activeRun={activeRun}
               anotherRunActive={anotherRunActive}
-              hasRepository={hasRepository}
+              hasWorkspace={Boolean(workItem.workspace)}
               onCancel={onCancelAgentRun}
               onGenerate={async (provider, model) => {
                 const trimmedName = name.trim()
@@ -103,6 +104,7 @@ export function EditWorkItemModal({
             />
           )}
           <WorkItemTimeline entries={workItem.timeline} />
+          <WorkItemWorkspaceControl onCreated={onWorkspaceCreated} workItem={workItem} />
           <Button type="submit">Update Work Item</Button>
           <DeleteConfirmationControl
             confirmationText="Delete this work item permanently? This will also discard all associated automation runs."

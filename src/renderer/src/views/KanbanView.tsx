@@ -42,6 +42,7 @@ interface KanbanViewProps {
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
   ) => Promise<void>
+  onWorkspaceCreated: () => Promise<void>
   onGenerateExecutionProposal: (
     workItem: WorkItem,
     provider: 'ollama' | 'lmstudio',
@@ -197,6 +198,7 @@ function KanbanView({
   onEditProject,
   onEditWorkItem,
   onMoveWorkItem,
+  onWorkspaceCreated,
   onGenerateExecutionProposal,
   onOpenConversation,
   onReturnToProjects,
@@ -243,7 +245,6 @@ function KanbanView({
         ) : (
           <AutomationView
             agentRuns={agentRuns}
-            hasRepository={Boolean(project.repositoryLocation)}
             onCancelAgentRun={onCancelAgentRun}
             onGenerateExecutionProposal={(workItem, provider, model) =>
               onGenerateExecutionProposal(workItem, provider, model)
@@ -270,7 +271,6 @@ function KanbanView({
           anotherRunActive={agentRuns.some(
             ({ status, workItemId }) => status === 'running' && workItemId !== editingWorkItem.id
           )}
-          hasRepository={Boolean(project.repositoryLocation)}
           key={editingWorkItem.id}
           onCancelAgentRun={onCancelAgentRun}
           onClose={() => setEditingWorkItem(null)}
@@ -284,6 +284,10 @@ function KanbanView({
           onGenerateExecutionProposal={(provider, model) =>
             onGenerateExecutionProposal(editingWorkItem, provider, model)
           }
+          onWorkspaceCreated={async () => {
+            await onWorkspaceCreated()
+            setEditingWorkItem(null)
+          }}
           opened
           workItem={editingWorkItem}
         />

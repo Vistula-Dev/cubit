@@ -370,7 +370,8 @@ export class ConversationService {
                 sourceDesignMessageId: design.id,
                 dirtyFiles,
                 planningResult: { content: design.content, acceptedAt: null }
-              }
+              },
+              workspace: null
             }
           ]
         }
