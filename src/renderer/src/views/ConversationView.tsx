@@ -14,7 +14,8 @@ import {
   type Conversation,
   type ConversationRequest,
   type ConversationSkill,
-  type ConversationTurn
+  type ConversationTurn,
+  type PermissionDecision
 } from '../../../shared/conversations'
 import {
   providerIds,
@@ -60,7 +61,8 @@ interface ConversationController {
   promote: (turnId: string) => Promise<void>
   acceptPlanning: () => Promise<void>
   startImplementation: (profile: ExecutionProfile) => Promise<void>
-  respondToPermission: (activityId: string, decision: 'accept' | 'decline') => Promise<void>
+  finishImplementation: () => Promise<void>
+  respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   rename: (conversationId: string, title: string) => Promise<void>
   select: (conversationId: string) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
@@ -80,7 +82,7 @@ function Turn({
 }: {
   canPromote: boolean
   onPromote: (turnId: string) => Promise<void>
-  onPermission: (activityId: string, decision: 'accept' | 'decline') => Promise<void>
+  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   turn: ConversationTurn
 }): React.JSX.Element {
   return (
@@ -195,6 +197,7 @@ function Composer({
   disabled,
   onSend,
   onStop,
+  runActive,
   skills
 }: {
   active: boolean
@@ -202,6 +205,7 @@ function Composer({
   disabled: boolean
   onSend: (prompt: string) => Promise<void>
   onStop: () => Promise<void>
+  runActive: boolean
   skills: ConversationSkill[]
 }): React.JSX.Element {
   const [prompt, setPrompt] = useState('')
@@ -227,7 +231,9 @@ function Composer({
             void send()
           }
         }}
-        placeholder="Ask Codex about this Project…"
+        placeholder={
+          runActive ? 'Continue this Implementation Run…' : 'Ask Codex about this Project…'
+        }
         value={prompt}
       />
       {completion.matchingSkills.length > 0 && (
@@ -251,7 +257,7 @@ function Composer({
           leftSection={<PaperPlaneTiltIcon aria-hidden />}
           onClick={() => void send()}
         >
-          Send
+          {runActive ? 'Continue Run' : 'Send'}
         </Button>
       )}
       {blocked && <Text role="alert">{blocked}</Text>}
@@ -376,6 +382,10 @@ function useConversation(
     startImplementation: (profile) =>
       conversation
         ? request({ action: 'startImplementation', conversationId: conversation.id, profile })
+        : Promise.resolve(),
+    finishImplementation: () =>
+      conversation
+        ? request({ action: 'finishImplementation', conversationId: conversation.id })
         : Promise.resolve(),
     respondToPermission: (activityId, decision) =>
       conversation
@@ -790,6 +800,7 @@ function PromotionControls({
   active,
   onStartImplementation,
   planningAccepted,
+  runActive,
   target,
   workItem,
   workItemId,
@@ -799,6 +810,7 @@ function PromotionControls({
   active: boolean
   onStartImplementation: (profile: ExecutionProfile) => Promise<void>
   planningAccepted: boolean
+  runActive: boolean
   target: ConversationModelTarget | null
   workItem: WorkItemData | null
   workItemId: string
@@ -824,7 +836,7 @@ function PromotionControls({
         <Text size="sm">Accepted Planning result: {workItem.manualPlanningResult.content}</Text>
       )}
       {workItem && <WorkItemWorkspaceControl workItem={workItem} onCreated={onWorkItemsChange} />}
-      {planningAccepted && workItem?.workspace && (
+      {planningAccepted && workItem?.workspace && !runActive && (
         <ExecutionProfileControl
           active={active}
           onStartImplementation={onStartImplementation}
@@ -841,6 +853,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
     active,
     acceptPlanning,
     startImplementation,
+    finishImplementation,
     respondToPermission,
     conversation,
     conversations,
@@ -901,6 +914,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
     (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
       ? 'Select an available Model Target before sending.'
       : null
+  const runActive = conversation?.implementationRun?.status === 'active'
 
   return (
     <main className="mx-auto w-full max-w-4xl">
@@ -916,6 +930,14 @@ export default function ConversationView(props: ConversationViewProps): React.JS
             {conversation.implementationRun.profile.interactionMode}
           </Text>
         )}
+        {runActive && !active && (
+          <Button
+            className="!bg-background-secondary !text-foreground"
+            onClick={() => void finishImplementation()}
+          >
+            Finish Implementation Run
+          </Button>
+        )}
         <ConversationHistory
           activeId={conversation?.id}
           conversations={conversations}
@@ -925,7 +947,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
           onSelect={select}
         />
         <ModelTargetHeader
-          active={active}
+          active={active || runActive}
           disabled={!project}
           login={login}
           onSelect={selectTarget}
@@ -957,6 +979,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
               await refreshWorkItem()
             }}
             planningAccepted={planningAccepted}
+            runActive={runActive}
             target={target}
             workItem={workItem}
             workItemId={conversation.workItemId}
@@ -972,6 +995,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
           disabled={!project}
           onSend={send}
           onStop={stop}
+          runActive={runActive}
           skills={skills}
         />
       </Stack>

@@ -16,6 +16,23 @@ const rendererUrl = new URL(
 let providers: ProviderManager | undefined
 let quitting = false
 let shutdownStarted = false
+let closeConfirmed = false
+
+function confirmGovernedClose(window?: BrowserWindow): boolean {
+  if (closeConfirmed || !providers?.governedRunActive) return true
+  const options = {
+    type: 'warning' as const,
+    buttons: ['Keep working', 'Stop Run and close'],
+    defaultId: 0,
+    cancelId: 0,
+    message: 'An Implementation Run is active.',
+    detail: 'Closing will end the Run and save any partial activity.'
+  }
+  const confirmed =
+    (window ? dialog.showMessageBoxSync(window, options) : dialog.showMessageBoxSync(options)) === 1
+  if (confirmed) closeConfirmed = true
+  return confirmed
+}
 
 function createWindow(): void {
   // Create the browser window.
@@ -35,6 +52,11 @@ function createWindow(): void {
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
+  })
+  mainWindow.on('close', (event) => {
+    if (quitting || !providers?.governedRunActive) return
+    event.preventDefault()
+    if (confirmGovernedClose(mainWindow)) app.quit()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -115,7 +137,6 @@ app.whenReady().then(async () => {
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
-  void providers?.stopAll()
   if (process.platform !== 'darwin') {
     app.quit()
   }
@@ -124,6 +145,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', (event) => {
   if (quitting || !providers) return
   event.preventDefault()
+  if (!confirmGovernedClose(BrowserWindow.getFocusedWindow() ?? undefined)) return
   if (shutdownStarted) return
   shutdownStarted = true
   void providers.shutdown().then(() => {

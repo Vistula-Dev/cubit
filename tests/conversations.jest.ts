@@ -56,7 +56,7 @@ const fakeServer = String.raw`
       const id = 'provider-turn-' + turn;
       lastThreadId = message.params.threadId;
       const prompt = message.params.input.find(item => item.type === 'text').text;
-      if (process.env.EXPECTED_PLANNING_CONTENT &&
+      if (turn === 1 && process.env.EXPECTED_PLANNING_CONTENT &&
           (!prompt.includes(process.env.EXPECTED_PLANNING_CONTENT) || prompt.includes('CHANGED_DESCRIPTION')))
         return send({ id: message.id, error: { code: -5, message: 'wrong planning content' } });
       if (prompt === '$review selected' && JSON.stringify(message.params.input) !== JSON.stringify([
@@ -133,7 +133,7 @@ const fakeServer = String.raw`
       externalResponses = 0;
       send({ method: 'turn/completed', params: { threadId: 'provider-thread', turn: { id: 'provider-turn-' + turn, status: 'completed' } } });
     }
-    if (message.id === 'supervised-approval' && message.result?.decision === 'accept')
+    if (message.id === 'supervised-approval' && ['accept', 'decline'].includes(message.result?.decision))
       send({ method: 'turn/completed', params: { threadId: lastThreadId, turn: { id: 'provider-turn-' + turn, status: 'completed' } } });
     if (message.method === 'turn/interrupt') {
       send({ id: message.id, result: {} });
@@ -304,7 +304,7 @@ describe('public Conversation contract', () => {
       await waitFor(() => events.at(-1)?.conversation.status === 'completed')
       const finished = await persistence.load()
       expect(finished.ok && finished.value.workItems[0].implementationRuns[0]).toMatchObject({
-        status: 'completed',
+        status: 'active',
         profile
       })
       expect(events.at(-1)?.conversation.turns.at(-1)?.assistantText).toBe('Hello world')
@@ -462,12 +462,42 @@ describe('public Conversation contract', () => {
       expect(await start()).toEqual({ ok: false, error: 'A Conversation Turn is already active.' })
       expect(claims).toBe(1)
       await service.request({ action: 'stop', conversationId })
-      await waitFor(() => releases === 1)
+      expect(releases).toBe(0)
       const state = await persistence.load()
       expect(state.ok && state.value.workItems[0].implementationRuns[0]).toMatchObject({
-        status: 'interrupted',
+        status: 'active',
         profile
       })
+      const stopped = await service.request({ action: 'read', conversationId })
+      expect(stopped.ok && stopped.conversation?.turns.at(-1)).toMatchObject({
+        assistantText: 'Hello ',
+        status: 'interrupted'
+      })
+      expect(await service.request({ action: 'delete', conversationId })).toEqual({
+        ok: false,
+        error: 'Finish the active Run before deleting this Conversation.'
+      })
+      const threadId = stopped.ok && stopped.conversation?.provider.threadId
+      const sending = service.request({ action: 'send', conversationId, prompt: 'continue' })
+      expect(await service.request({ action: 'finishImplementation', conversationId })).toEqual({
+        ok: false,
+        error: 'Implementation Run is changing. Retry this action.'
+      })
+      const followup = await sending
+      expect(followup.ok).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      expect(events.at(-1)?.conversation.provider.threadId).toBe(threadId)
+      expect(events.at(-1)?.conversation.turns.at(-1)?.runId).toBe(
+        started.conversation?.implementationRun?.id
+      )
+      expect(events.at(-1)?.conversation.turns).toHaveLength(2)
+      expect(
+        await service.request({ action: 'finishImplementation', conversationId })
+      ).toMatchObject({
+        ok: true,
+        conversation: { implementationRun: { status: 'completed' } }
+      })
+      expect(releases).toBe(1)
       expect(
         events.some(
           ({ conversation }) =>
@@ -506,17 +536,81 @@ describe('public Conversation contract', () => {
           action: 'respondToPermission',
           conversationId,
           activityId: activityId ?? crypto.randomUUID(),
-          decision: 'accept'
+          decision: 'allowForRun'
         })
       ).toMatchObject({ ok: true })
+      expect(
+        await service.request({
+          action: 'respondToPermission',
+          conversationId,
+          activityId: activityId ?? crypto.randomUUID(),
+          decision: 'deny'
+        })
+      ).toEqual({ ok: false, error: 'Permission request is no longer active.' })
       await waitFor(() => events.at(-1)?.conversation.status === 'completed')
       const completed = await persistence.load()
       expect(completed.ok && completed.value.workItems[0].implementationRuns[1]).toMatchObject({
-        status: 'completed',
+        status: 'active',
         profile: { interactionMode: 'supervised' }
+      })
+      expect(events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.title).toContain(
+        'Allowed for Run'
+      )
+      const supervisedFollowup = await service.request({
+        action: 'send',
+        conversationId,
+        prompt: 'HOLD SUPERVISED'
+      })
+      expect(supervisedFollowup.ok).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      expect(events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.title).toContain(
+        'Allowed for Run'
+      )
+      expect(
+        await service.request({ action: 'finishImplementation', conversationId })
+      ).toMatchObject({
+        ok: true
       })
       expect(claims).toBe(2)
       expect(releases).toBe(2)
+      const nextRun = await service.request({
+        action: 'startImplementation',
+        conversationId,
+        profile: { ...profile, interactionMode: 'supervised' }
+      })
+      expect(nextRun.ok).toBe(true)
+      await waitFor(
+        () => events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.status === 'pending'
+      )
+      const onceId = events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.id
+      expect(
+        await service.request({
+          action: 'respondToPermission',
+          conversationId,
+          activityId: onceId ?? crypto.randomUUID(),
+          decision: 'allowOnce'
+        })
+      ).toMatchObject({ ok: true })
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      await service.request({ action: 'send', conversationId, prompt: 'HOLD SUPERVISED' })
+      await waitFor(
+        () => events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.status === 'pending'
+      )
+      const denyId = events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.id
+      expect(
+        await service.request({
+          action: 'respondToPermission',
+          conversationId,
+          activityId: denyId ?? crypto.randomUUID(),
+          decision: 'deny'
+        })
+      ).toMatchObject({ ok: true })
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      expect(events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)).toMatchObject({
+        status: 'declined',
+        title: expect.stringContaining('Denied')
+      })
+      await service.request({ action: 'finishImplementation', conversationId })
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })

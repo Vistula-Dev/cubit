@@ -55,7 +55,9 @@ export async function registerProviders(
   )
   manager.setBeforeShutdown(() => conversations.flush())
   manager.setConversationActivity(() => conversations.hasActiveTurn())
-  projects.setConversationActivity((projectId) => conversations.hasActiveTurn(projectId))
+  projects.setConversationActivity(
+    (projectId) => conversations.hasActiveTurn(projectId) || manager.governedRunActive
+  )
   projects.setProjectDeleted((projectId) => conversations.deleteProject(projectId))
   await conversations.load()
   manager.onCodexExit(() => void conversations.processStopped())

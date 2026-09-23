@@ -256,6 +256,10 @@ export class ProviderManager {
     if (this.implementationRunId === runId) this.implementationRunId = undefined
   }
 
+  get governedRunActive(): boolean {
+    return Boolean(this.implementationRunId)
+  }
+
   async cancelAgentRun(runId: string): Promise<void> {
     const starting = this.startingRun
     if (starting?.id === runId) await starting.done
