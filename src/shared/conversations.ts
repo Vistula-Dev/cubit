@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { providerIdSchema } from './providers'
+import { implementationRunSchema, executionProfileSchema } from './implementationRuns'
 
 const id = z.uuid()
 const prompt = z.string().trim().min(1).max(100_000)
@@ -46,7 +47,8 @@ export const conversationTurnRecordSchema = z
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
     createdAt: timestamp,
-    updatedAt: timestamp
+    updatedAt: timestamp,
+    runId: id.nullable().default(null)
   })
   .strict()
 export type ConversationTurnRecord = z.infer<typeof conversationTurnRecordSchema>
@@ -117,7 +119,10 @@ export const conversationRecordSchema = z
 export type ConversationRecord = z.infer<typeof conversationRecordSchema>
 
 export const conversationSchema = conversationRecordSchema
-  .extend({ turns: z.array(conversationTurnSchema).max(10_000) })
+  .extend({
+    turns: z.array(conversationTurnSchema).max(10_000),
+    implementationRun: implementationRunSchema.nullable().optional()
+  })
   .strict()
 export type Conversation = z.infer<typeof conversationSchema>
 
@@ -168,7 +173,23 @@ export const conversationRequestSchema = z.union([
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
+  z.object({ action: z.literal('bindWorkItem'), workItemId: id }).strict(),
   z.object({ action: z.literal('acceptPlanning'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('respondToPermission'),
+      conversationId: id,
+      activityId: id,
+      decision: z.enum(['accept', 'decline'])
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('startImplementation'),
+      conversationId: id,
+      profile: executionProfileSchema
+    })
+    .strict(),
   z
     .object({
       action: z.literal('respondToElicitation'),

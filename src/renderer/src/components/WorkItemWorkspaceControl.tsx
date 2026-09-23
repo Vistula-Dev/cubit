@@ -5,7 +5,7 @@ import type { ProjectReply } from '../../../shared/projects'
 
 interface WorkItemWorkspaceControlProps {
   onCreated: () => Promise<void>
-  workItem: WorkItem
+  workItem: Pick<WorkItem, 'id' | 'workspace' | 'promotion'>
 }
 
 type WorkspaceOptions = Extract<ProjectReply, { ok: true }>['workspaceOptions']

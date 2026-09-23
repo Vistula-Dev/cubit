@@ -112,6 +112,16 @@ test('Work Item Workspace uses an explicit commit and leaves dirty canonical fil
     assert.equal(await readFile(join(repository, 'tracked.txt'), 'utf8'), 'dirty')
     assert.equal(await readFile(join(repository, 'untracked.txt'), 'utf8'), 'excluded')
     assert.equal((await git(['status', '--short'])).stdout.trim().split(/\r?\n/).length, 2)
+    await execute('git', ['switch', '--detach'], { cwd: workspace, windowsHide: true })
+    await assert.rejects(
+      projects.workItemExecutionDirectory(workItemId),
+      /recorded branch and base/
+    )
+    await execute('git', ['switch', `ai-agile/${workItemId}`], {
+      cwd: workspace,
+      windowsHide: true
+    })
+    assert.equal(await projects.workItemExecutionDirectory(workItemId), workspace)
     assert.equal(
       (await projects.request({ action: 'createWorkspace', workItemId, baseCommit })).ok,
       false

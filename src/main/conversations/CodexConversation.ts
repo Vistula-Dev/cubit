@@ -20,6 +20,7 @@ import {
   type ElicitationRequestedSchema
 } from '../providers/protocol.ts'
 import { OwnedProcess } from '../providers/OwnedProcess.ts'
+import type { ExecutionProfile } from '../../shared/implementationRuns.ts'
 
 export interface CodexConnection {
   process: OwnedProcess
@@ -55,6 +56,9 @@ export class CodexConversation {
     string,
     { requestId: number | string; schema?: ElicitationRequestedSchema }
   >()
+  private readonly pendingPermissions = new Map<string, number | string>()
+  private activeProfile?: ExecutionProfile
+  private activeWorkspace?: string
 
   constructor(
     projectId: string,
@@ -106,7 +110,8 @@ export class CodexConversation {
     prompt: string,
     cwd: string,
     connect: ConversationConnector,
-    skill?: ConversationSkill & { path: string }
+    skill?: ConversationSkill & { path: string },
+    governed?: { runId: string; profile: ExecutionProfile }
   ): Promise<void> {
     if (this.active) throw new Error('A Conversation Turn is already active.')
     await this.pendingProcessStop
@@ -116,6 +121,7 @@ export class CodexConversation {
       id: randomUUID(),
       messages: [this.message('user', prompt, now)],
       activities: [],
+      runId: governed?.runId ?? null,
       status: 'starting',
       error: null,
       createdAt: now,
@@ -128,6 +134,9 @@ export class CodexConversation {
     this.record.status = 'starting'
     this.record.error = null
     this.record.provider.turnId = null
+    if (governed) this.record.provider.threadId = null
+    this.activeProfile = governed?.profile
+    this.activeWorkspace = governed ? cwd : undefined
     this.outputLimitExceeded = false
     this.stopError = undefined
     this.touch(now)
@@ -146,12 +155,16 @@ export class CodexConversation {
       const { connection, threadId } = await (async () => {
         for (let attempt = 0; ; attempt++) {
           try {
-            const connection = await connect(startupController.signal, this.record.target)
+            const connection = await connect(
+              startupController.signal,
+              governed?.profile.target ?? this.record.target
+            )
             this.attachProcess(connection.process)
             const policy = {
               cwd,
-              sandbox: 'read-only' as const,
-              approvalPolicy: 'never' as const,
+              sandbox: governed?.profile.accessScope ?? 'read-only',
+              approvalPolicy:
+                governed?.profile.interactionMode === 'supervised' ? 'on-request' : 'never',
               serviceName: 'ai_agile',
               ...(connection.model ? { model: connection.model } : {}),
               ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})
@@ -287,6 +300,20 @@ export class CodexConversation {
     await this.changed()
   }
 
+  async respondToPermission(activityId: string, decision: 'accept' | 'decline'): Promise<void> {
+    const requestId = this.pendingPermissions.get(activityId)
+    const activity = this.record.turns.at(-1)?.activities.find(({ id }) => id === activityId)
+    if (requestId === undefined || !activity || !this.process || !this.active)
+      throw new Error('Permission request is no longer active.')
+    if (decision === 'accept') this.process.approve(requestId)
+    else this.process.decline(requestId)
+    this.pendingPermissions.delete(activityId)
+    activity.status = decision === 'accept' ? 'completed' : 'declined'
+    activity.updatedAt = new Date().toISOString()
+    this.touch()
+    await this.changed()
+  }
+
   processStopped(): Promise<void> {
     if (!this.active) return Promise.resolve()
     this.pendingProcessStop ??= this.finish('interrupted').catch(() => {})
@@ -411,16 +438,24 @@ export class CodexConversation {
       return true
     }
     if (!('id' in message)) return false
-    this.addActivity(
+    const commandApproval =
+      message.method === 'item/commandExecution/requestApproval' &&
+      message.params.cwd === this.activeWorkspace &&
+      Boolean(message.params.commandActions?.length) &&
+      message.params.commandActions?.every(({ type }) => type !== 'unknown')
+    const activity = this.addActivity(
       String(message.id),
       message.method === 'item/tool/requestUserInput' ? 'userInput' : 'permission',
-      'declined',
+      this.activeProfile?.interactionMode === 'supervised' && commandApproval
+        ? 'pending'
+        : 'declined',
       message.method === 'item/tool/requestUserInput'
         ? 'External tool request declined'
         : 'Permission requested',
-      message.params.reason ?? stringifyDetail(message.params.questions)
+      message.params.reason ?? stringifyDetail(message.params)
     )
-    this.process?.decline(message.id)
+    if (activity?.status === 'pending') this.pendingPermissions.set(activity.id, message.id)
+    else this.process?.decline(message.id)
     return true
   }
 
@@ -431,17 +466,22 @@ export class CodexConversation {
     const turn = this.record.turns.at(-1)
     if (!turn || !this.active) return
     this.declinePendingElicitations()
+    for (const requestId of this.pendingPermissions.values()) this.process?.decline(requestId)
+    this.pendingPermissions.clear()
     await this.changeQueue
     const message = status === 'failed' ? safeError(error) : null
     turn.status = status
     turn.error = message
     this.record.status = status
     this.record.error = message
+    if (turn.runId) this.record.provider = { threadId: null, turnId: null }
+    this.activeProfile = undefined
+    this.activeWorkspace = undefined
     this.stopError = undefined
     this.stopping = false
-    this.resolveTerminal?.()
     this.touch()
     await this.changed()
+    this.resolveTerminal?.()
   }
 
   private finishStop(): Promise<void> {

@@ -28,7 +28,7 @@ interface AppState {
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => Promise<void>
+  ) => Promise<string | null>
   generateExecutionProposal: (
     workItem: WorkItem,
     provider: 'ollama' | 'lmstudio',
@@ -203,14 +203,16 @@ function useAppState(): AppState {
     name: string,
     description: string,
     assistanceMode: boolean
-  ): Promise<void> =>
-    sendCommand({
+  ): Promise<string | null> =>
+    sendRequest({
       action: 'editWorkItem',
       workItemId: workItem.id,
       name,
       description,
       assistanceMode
-    })
+    }).then((reply) =>
+      reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
+    )
 
   const moveWorkItem = (
     workItemId: string,
@@ -333,7 +335,7 @@ function ProjectWorkspace({
   project,
   state
 }: {
-  onOpenConversation: () => void
+  onOpenConversation: (conversationId?: string) => void
   project: Project
   state: AppState
 }): React.JSX.Element {
@@ -389,9 +391,12 @@ function Workspace(): React.JSX.Element {
   if (project) {
     return (
       <ProjectWorkspace
-        onOpenConversation={() => {
-          if (conversationSelection.projectId !== project.id)
-            setConversationSelection({ conversationId: null, projectId: project.id })
+        onOpenConversation={(conversationId) => {
+          if (conversationId || conversationSelection.projectId !== project.id)
+            setConversationSelection({
+              conversationId: conversationId ?? null,
+              projectId: project.id
+            })
           setConversationSource('project')
         }}
         project={project}

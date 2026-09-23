@@ -36,7 +36,7 @@ interface KanbanViewProps {
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => Promise<void>
+  ) => Promise<string | null>
   onMoveWorkItem: (
     workItemId: string,
     columnId: KanbanColumnId,
@@ -48,7 +48,7 @@ interface KanbanViewProps {
     provider: 'ollama' | 'lmstudio',
     model: string
   ) => Promise<string | null>
-  onOpenConversation: () => void
+  onOpenConversation: (conversationId?: string) => void
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]
@@ -213,7 +213,7 @@ function KanbanView({
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader
-        onConversation={onOpenConversation}
+        onConversation={() => onOpenConversation()}
         onEdit={() => setEditingProject(true)}
         onReturn={onReturnToProjects}
         project={project}
@@ -284,6 +284,7 @@ function KanbanView({
           onGenerateExecutionProposal={(provider, model) =>
             onGenerateExecutionProposal(editingWorkItem, provider, model)
           }
+          onOpenConversation={(conversationId) => onOpenConversation(conversationId)}
           onWorkspaceCreated={async () => {
             await onWorkspaceCreated()
             setEditingWorkItem(null)
