@@ -7,7 +7,6 @@ import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
 
 interface AutomationViewProps {
   agentRuns: ExecutionProposalRunSnapshot[]
-  hasRepository: boolean
   onCancelAgentRun: (runId: string) => void
   onGenerateExecutionProposal: (
     workItem: WorkItem,
@@ -85,7 +84,6 @@ function WorkItemPicker({
 
 export function AutomationView({
   agentRuns,
-  hasRepository,
   onCancelAgentRun,
   onGenerateExecutionProposal,
   workItems
@@ -120,7 +118,6 @@ export function AutomationView({
         <ExecutionProposalView
           activeRun={activeRun}
           anotherRunActive={anotherRunActive}
-          hasRepository={hasRepository}
           onCancel={onCancelAgentRun}
           onGenerate={(provider, model) =>
             onGenerateExecutionProposal(selectedWorkItem, provider, model)

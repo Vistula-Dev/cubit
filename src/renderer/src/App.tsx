@@ -81,8 +81,28 @@ function useAppState(): AppState {
         new Project(name, description, color, repositoryLocation, id)
     )
     const nextWorkItems = reply.workItems.map(
-      ({ id, projectId, name, description, assistanceMode, ordering, timeline }) =>
-        new WorkItem(projectId, name, description, assistanceMode, ordering, id, timeline)
+      ({
+        id,
+        projectId,
+        name,
+        description,
+        assistanceMode,
+        ordering,
+        timeline,
+        promotion,
+        workspace
+      }) =>
+        new WorkItem(
+          projectId,
+          name,
+          description,
+          assistanceMode,
+          ordering,
+          id,
+          timeline,
+          promotion,
+          workspace
+        )
     )
     projectsRef.current = nextProjects
     workItemsRef.current = nextWorkItems
@@ -332,6 +352,7 @@ function ProjectWorkspace({
       onEditWorkItem={state.editWorkItem}
       onGenerateExecutionProposal={state.generateExecutionProposal}
       onMoveWorkItem={state.moveWorkItem}
+      onWorkspaceCreated={state.refresh}
       onOpenConversation={onOpenConversation}
       onReturnToProjects={() => state.setSelectedProject(null)}
       project={project}
