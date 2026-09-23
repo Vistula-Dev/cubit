@@ -9,7 +9,10 @@ import { runCodexReadOnly } from './CodexReadOnlyRun.ts'
 import {
   buildImplementationPlanInspectionPrompt,
   buildImplementationPlanPrompt,
+  buildLocalImplementationPlanPrompt,
+  buildLocalImplementationPlanReviewPrompt,
   implementationPlanInstructions,
+  localImplementationPlanQualityIssues,
   type ImplementationPlanPromptInput
 } from './implementationPlanPrompt.ts'
 
@@ -34,6 +37,7 @@ export async function runCodexImplementationPlan(
   signal: AbortSignal,
   onToolCall: (toolCall: CodexCommandExecution) => void = () => {}
 ): Promise<CodexImplementationPlanResult> {
+  const local = input.provider !== 'codex'
   const result = await runCodexReadOnly(
     process,
     {
@@ -46,7 +50,17 @@ export async function runCodexImplementationPlan(
       port: input.port,
       provider: input.provider,
       purpose: 'implementation_plan',
-      resultPrompt: buildImplementationPlanPrompt(input),
+      resultPrompt: local
+        ? buildLocalImplementationPlanPrompt(input)
+        : buildImplementationPlanPrompt(input),
+      reviewResult: local
+        ? (draft) => {
+            const issues = localImplementationPlanQualityIssues(draft, input)
+            return issues.length
+              ? buildLocalImplementationPlanReviewPrompt(input, issues)
+              : undefined
+          }
+        : undefined,
       runId: input.runId,
       threadSource: 'ai-agile-implementation-plan',
       workItemId: input.workItemId
@@ -54,8 +68,12 @@ export async function runCodexImplementationPlan(
     signal,
     onToolCall
   )
-  return {
-    plan: implementationPlanSchema.parse(result.assistantText.trim()),
-    toolCalls: result.toolCalls
+  const plan = implementationPlanSchema.safeParse(result.assistantText.trim())
+  if (!plan.success) throw new Error('Codex did not return a valid implementation plan.')
+  if (local) {
+    const issues = localImplementationPlanQualityIssues(plan.data, input)
+    if (issues.length)
+      throw new Error(`The local model did not produce an acceptable plan: ${issues[0]}`)
   }
+  return { plan: plan.data, toolCalls: result.toolCalls }
 }

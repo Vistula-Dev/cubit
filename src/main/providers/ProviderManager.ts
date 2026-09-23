@@ -36,6 +36,7 @@ import { ProviderStore } from './ProviderStore.ts'
 import {
   accountSchema,
   allowanceSchema,
+  codexInitializeParams,
   initializeSchema,
   loginStartSchema,
   lmStudioModelsSchema,
@@ -498,7 +499,7 @@ export class ProviderManager {
     })
     const initialized = await child.request(
       'initialize',
-      { clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' } },
+      codexInitializeParams,
       initializeSchema,
       15000,
       signal

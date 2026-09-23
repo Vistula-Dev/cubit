@@ -77,6 +77,20 @@ export class AgentRun<Result, Kind extends string = string> {
     })
   }
 
+  discard(): void {
+    if (this.current.status !== 'running') return
+    this.controller.abort()
+    this.finish(
+      {
+        kind: this.kind,
+        runId: this.runId,
+        workItemId: this.workItemId,
+        status: 'interrupted'
+      },
+      false
+    )
+  }
+
   private async run(): Promise<void> {
     try {
       const result = await this.execute(this.controller.signal)
@@ -87,22 +101,27 @@ export class AgentRun<Result, Kind extends string = string> {
         status: 'completed',
         result
       })
-    } catch {
+    } catch (error) {
       if (this.controller.signal.aborted) return
       this.finish({
         kind: this.kind,
         runId: this.runId,
         workItemId: this.workItemId,
         status: 'failed',
-        message: this.failureMessage
+        message: safeFailureMessage(error, this.failureMessage)
       })
     }
   }
 
-  private finish(snapshot: AgentRunSnapshot<Result, Kind>): void {
+  private finish(snapshot: AgentRunSnapshot<Result, Kind>, notify = true): void {
     if (this.current.status !== 'running') return
     this.current = snapshot
-    this.listener(snapshot)
+    if (notify) this.listener(snapshot)
     this.resolveDone(snapshot)
   }
+}
+
+function safeFailureMessage(error: unknown, fallback: string): string {
+  if (!(error instanceof Error)) return fallback
+  return error.message.replace(/\s+/g, ' ').trim().slice(0, 300) || fallback
 }

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { providerEnvironment } from '../providers/discovery.ts'
 import { OwnedProcess } from '../providers/OwnedProcess.ts'
-import { initializeSchema } from '../providers/protocol.ts'
+import { codexInitializeParams, initializeSchema } from '../providers/protocol.ts'
 
 export interface LocalModelMetadata {
   contextWindow: number
@@ -101,16 +101,7 @@ export async function startCodexReadOnlyProcess(
     () => {}
   )
   try {
-    await child.request(
-      'initialize',
-      {
-        clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' },
-        capabilities: { experimentalApi: true, requestAttestation: false }
-      },
-      initializeSchema,
-      15_000,
-      signal
-    )
+    await child.request('initialize', codexInitializeParams, initializeSchema, 15_000, signal)
     child.initialized()
     return {
       process: child,

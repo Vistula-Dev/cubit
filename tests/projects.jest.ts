@@ -180,6 +180,18 @@ test('public Project commands reject unusable repositories and retain the canoni
     assert.equal(planContext.workItemName, 'Work item')
     assert.equal(planContext.executionProposal.difficulty, 'easy')
 
+    const reset = await projects.request({ action: 'resetWorkItem', workItemId })
+    assert.equal(reset.ok, true)
+    if (reset.ok) {
+      const resetWorkItem = reset.workItems.find(({ id }) => id === workItemId)
+      assert.equal(resetWorkItem?.timeline.at(-1)?.type, 'moved_to_draft')
+      assert.equal(
+        resetWorkItem?.timeline.some(({ type }) => type === 'execution_proposal_ready'),
+        true
+      )
+    }
+    await assert.rejects(projects.implementationPlanContext(workItemId), /valid Execution Proposal/)
+
     const persisted = await persistence.load()
     assert.equal(persisted.ok && persisted.value.projects.length, 21)
     assert.equal(

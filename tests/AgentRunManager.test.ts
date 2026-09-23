@@ -50,3 +50,44 @@ test('allows only one active run application-wide and cancels it by ID', async (
   manager.discard('work-item-1')
   assert.equal(manager.latest('work-item-1'), null)
 })
+
+test('retains a concise executor failure for the user', async () => {
+  const manager = new AgentRunManager<string, 'implementation_plan'>()
+  const run = manager.start(
+    'implementation_plan',
+    'run-1',
+    'work-item-1',
+    async () => {
+      throw new Error(`Specific provider failure.\n${'x'.repeat(400)}`)
+    },
+    'Implementation plan generation failed.'
+  )
+  const result = await run.done
+
+  assert.equal(result.status, 'failed')
+  if (result.status === 'failed') {
+    assert.match(result.message, /^Specific provider failure\. x+$/)
+    assert.equal(result.message.length, 300)
+  }
+})
+
+test('discards an active run without recording a cancellation event', async () => {
+  const manager = new AgentRunManager<string, 'implementation_plan'>()
+  const events: AgentRunSnapshot<string, 'implementation_plan'>[] = []
+  manager.subscribe((event) => events.push(event))
+  const run = manager.start(
+    'implementation_plan',
+    'run-1',
+    'work-item-1',
+    () => new Promise(() => {})
+  )
+
+  manager.discard('work-item-1')
+
+  assert.equal((await run.done).status, 'interrupted')
+  assert.deepEqual(
+    events.map(({ status }) => status),
+    ['running']
+  )
+  assert.equal(manager.latest('work-item-1'), null)
+})

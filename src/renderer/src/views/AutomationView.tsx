@@ -1,9 +1,13 @@
-import { Button, Paper, Stack, Text } from '@mantine/core'
+import { Button, Paper, Stack, Tabs, Text } from '@mantine/core'
+import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { ExecutionProposalView } from '@renderer/components/ExecutionProposalView'
+import { ImplementationPlanView } from '@renderer/components/ImplementationPlanView'
+import { getLatestExecutionProposal } from '@renderer/models/agentRuns'
 import { getKanbanColumn } from '@renderer/models/kanban'
 import type { WorkItem } from '@renderer/models/WorkItem'
 import { useState } from 'react'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
+import type { ConversationModelTarget } from '../../../shared/conversations'
 
 interface AutomationViewProps {
   agentRuns: AgentRunSnapshot[]
@@ -14,7 +18,25 @@ interface AutomationViewProps {
     provider: 'ollama' | 'lmstudio',
     model: string
   ) => Promise<string | null>
+  onGenerateImplementationPlan: (
+    workItem: WorkItem,
+    target: ConversationModelTarget
+  ) => Promise<string | null>
+  onResetWorkItem: (workItem: WorkItem) => Promise<void>
   workItems: WorkItem[]
+}
+
+interface AutomationPagesProps {
+  agentRuns: AgentRunSnapshot[]
+  hasRepository: boolean
+  onCancelAgentRun: (runId: string) => void
+  onGenerateExecutionProposal: (
+    provider: 'ollama' | 'lmstudio',
+    model: string
+  ) => Promise<string | null>
+  onGenerateImplementationPlan: (target: ConversationModelTarget) => Promise<string | null>
+  onReset: () => Promise<void>
+  workItem: WorkItem
 }
 
 interface WorkItemPickerProps {
@@ -83,11 +105,79 @@ function WorkItemPicker({
   )
 }
 
+function AutomationPages({
+  agentRuns,
+  hasRepository,
+  onCancelAgentRun,
+  onGenerateExecutionProposal,
+  onGenerateImplementationPlan,
+  onReset,
+  workItem
+}: AutomationPagesProps): React.JSX.Element {
+  const hasExecutionProposal = Boolean(getLatestExecutionProposal(workItem))
+  const [page, setPage] = useState<'execution-proposal' | 'implementation-plan'>(
+    'execution-proposal'
+  )
+  const run = agentRuns.find(({ workItemId }) => workItemId === workItem.id)
+  const anotherRunActive = agentRuns.some(
+    ({ status, workItemId }) => status === 'running' && workItemId !== workItem.id
+  )
+  const visiblePage = hasExecutionProposal ? page : 'execution-proposal'
+
+  return (
+    <Stack>
+      <Tabs
+        onChange={(value) =>
+          setPage(value === 'implementation-plan' ? 'implementation-plan' : 'execution-proposal')
+        }
+        value={visiblePage}
+      >
+        <Tabs.List mb="md">
+          <Tabs.Tab value="execution-proposal">Execution Proposal</Tabs.Tab>
+          <Tabs.Tab disabled={!hasExecutionProposal} value="implementation-plan">
+            Implementation Plan
+          </Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="execution-proposal">
+          <ExecutionProposalView
+            activeRun={run?.kind === 'execution_proposal' ? run : null}
+            anotherRunActive={anotherRunActive}
+            hasRepository={hasRepository}
+            onCancel={onCancelAgentRun}
+            onGenerate={onGenerateExecutionProposal}
+            workItem={workItem}
+          />
+        </Tabs.Panel>
+        <Tabs.Panel value="implementation-plan">
+          <ImplementationPlanView
+            activeRun={run?.kind === 'implementation_plan' ? run : null}
+            anotherRunActive={anotherRunActive}
+            hasRepository={hasRepository}
+            onCancel={onCancelAgentRun}
+            onGenerate={onGenerateImplementationPlan}
+            workItem={workItem}
+          />
+        </Tabs.Panel>
+      </Tabs>
+      {workItem.lifecycleState !== 'draft' && (
+        <DeleteConfirmationControl
+          confirmLabel="Confirm Reset"
+          confirmationText="Reset this Work Item to Draft? Timeline history will be kept, but existing workflow evidence will no longer be used."
+          label="Reset to Draft"
+          onDelete={() => void onReset()}
+        />
+      )}
+    </Stack>
+  )
+}
+
 export function AutomationView({
   agentRuns,
   hasRepository,
   onCancelAgentRun,
   onGenerateExecutionProposal,
+  onGenerateImplementationPlan,
+  onResetWorkItem,
   workItems
 }: AutomationViewProps): React.JSX.Element {
   const assistedWorkItems = workItems.filter(({ assistanceMode }) => assistanceMode)
@@ -104,12 +194,6 @@ export function AutomationView({
       </Stack>
     )
 
-  const run = agentRuns.find(({ workItemId }) => workItemId === selectedWorkItem.id)
-  const activeRun = run?.kind === 'execution_proposal' ? run : null
-  const anotherRunActive = agentRuns.some(
-    ({ status, workItemId }) => status === 'running' && workItemId !== selectedWorkItem.id
-  )
-
   return (
     <Stack aria-label="Automation" component="section">
       <div className="grid gap-4 md:grid-cols-[minmax(14rem,0.3fr)_1fr]">
@@ -118,14 +202,17 @@ export function AutomationView({
           selectedWorkItemId={selectedWorkItem.id}
           workItems={assistedWorkItems}
         />
-        <ExecutionProposalView
-          activeRun={activeRun}
-          anotherRunActive={anotherRunActive}
+        <AutomationPages
+          agentRuns={agentRuns}
           hasRepository={hasRepository}
-          onCancel={onCancelAgentRun}
-          onGenerate={(provider, model) =>
+          onCancelAgentRun={onCancelAgentRun}
+          onGenerateExecutionProposal={(provider, model) =>
             onGenerateExecutionProposal(selectedWorkItem, provider, model)
           }
+          onGenerateImplementationPlan={(target) =>
+            onGenerateImplementationPlan(selectedWorkItem, target)
+          }
+          onReset={() => onResetWorkItem(selectedWorkItem)}
           workItem={selectedWorkItem}
         />
       </div>

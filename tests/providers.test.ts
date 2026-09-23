@@ -14,6 +14,7 @@ import {
 } from '../src/shared/providers.ts'
 import {
   allowanceSchema,
+  codexInitializeParams,
   loginStartSchema,
   modelsPageSchema
 } from '../src/main/providers/protocol.ts'
@@ -29,6 +30,7 @@ const storage = {
 }
 
 test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; missing usage is not zero', () => {
+  assert.equal(codexInitializeParams.capabilities.experimentalApi, true)
   assert.equal(
     providerRequestSchema.safeParse({ action: 'exec', command: 'whoami' }).success,
     false

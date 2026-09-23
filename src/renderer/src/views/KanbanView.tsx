@@ -23,6 +23,7 @@ import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/tr
 import { AutomationView } from '@renderer/views/AutomationView'
 import { useState, type SubmitEvent } from 'react'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
+import type { ConversationModelTarget } from '../../../shared/conversations'
 
 interface KanbanViewProps {
   agentRuns: AgentRunSnapshot[]
@@ -47,7 +48,12 @@ interface KanbanViewProps {
     provider: 'ollama' | 'lmstudio',
     model: string
   ) => Promise<string | null>
+  onGenerateImplementationPlan: (
+    workItem: WorkItem,
+    target: ConversationModelTarget
+  ) => Promise<string | null>
   onOpenConversation: () => void
+  onResetWorkItem: (workItem: WorkItem) => Promise<void>
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]
@@ -198,7 +204,9 @@ function KanbanView({
   onEditWorkItem,
   onMoveWorkItem,
   onGenerateExecutionProposal,
+  onGenerateImplementationPlan,
   onOpenConversation,
+  onResetWorkItem,
   onReturnToProjects,
   project,
   workItems
@@ -251,6 +259,8 @@ function KanbanView({
             onGenerateExecutionProposal={(workItem, provider, model) =>
               onGenerateExecutionProposal(workItem, provider, model)
             }
+            onGenerateImplementationPlan={onGenerateImplementationPlan}
+            onResetWorkItem={onResetWorkItem}
             workItems={workItems}
           />
         )}

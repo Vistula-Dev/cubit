@@ -22,6 +22,7 @@ export interface CodexReadOnlyRunInput {
   provider: ProviderId
   purpose: 'execution_proposal' | 'implementation_plan'
   resultPrompt: string
+  reviewResult?: (assistantText: string) => string | undefined
   runId: string
   threadSource: string
   workItemId: string
@@ -35,6 +36,7 @@ export interface CodexReadOnlyRunResult {
 interface ActiveTurn {
   assistantText: string
   completed: Promise<void>
+  failure?: string
   finish: (error?: Error) => void
   id?: string
 }
@@ -128,13 +130,23 @@ export async function runCodexReadOnly(
     const parsed = codexAgentRunMessageSchema.safeParse(value)
     if (!parsed.success || parsed.data.params.threadId !== thread.id) return false
     const message = parsed.data
+    if (message.method === 'error') {
+      if (!active || (active.id && message.params.turnId !== active.id)) return false
+      active.id = message.params.turnId
+      if (!message.params.willRetry) active.failure = message.params.error.message
+      return true
+    }
     if (message.method === 'turn/completed') {
       if (!active || (active.id && message.params.turn.id !== active.id)) return false
       active.id = message.params.turn.id
       active.finish(
         message.params.turn.status === 'completed'
           ? undefined
-          : new Error(`Codex did not complete the ${input.artifactLabel} Turn.`)
+          : turnFailure(
+              input.artifactLabel,
+              message.params.turn.error?.message ?? active.failure,
+              'complete'
+            )
       )
       return true
     }
@@ -229,7 +241,7 @@ export async function runCodexReadOnly(
         current.finish(
           started.turn.status === 'completed'
             ? undefined
-            : new Error(`Codex did not start the ${input.artifactLabel} Turn.`)
+            : turnFailure(input.artifactLabel, started.turn.error?.message, 'start')
         )
       await completed
       return current.assistantText
@@ -270,10 +282,10 @@ export async function runCodexReadOnly(
         `Codex did not inspect relevant repository files before ${input.artifactLabel}.`
       )
 
-    return {
-      assistantText: await runTurn(input.resultPrompt, input.outputSchema),
-      toolCalls
-    }
+    let assistantText = await runTurn(input.resultPrompt, input.outputSchema)
+    const reviewPrompt = input.reviewResult?.(assistantText)
+    if (reviewPrompt) assistantText = await runTurn(reviewPrompt, input.outputSchema)
+    return { assistantText, toolCalls }
   } finally {
     clearTimeout(timer)
     signal.removeEventListener('abort', cancel)
@@ -282,4 +294,13 @@ export async function runCodexReadOnly(
       .request('thread/unsubscribe', { threadId: thread.id }, emptyResultSchema, 5_000)
       .catch(() => undefined)
   }
+}
+
+function turnFailure(artifactLabel: string, detail: string | undefined, phase: string): Error {
+  const message = detail?.replace(/\s+/g, ' ').trim().slice(0, 220)
+  return new Error(
+    message
+      ? `Codex could not ${phase} the ${artifactLabel}: ${message}`
+      : `Codex did not ${phase} the ${artifactLabel} Turn.`
+  )
 }

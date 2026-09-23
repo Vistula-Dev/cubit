@@ -308,6 +308,51 @@ export class ProjectService {
         }
       }
     }
+    if (command.action === 'resetWorkItem') {
+      const workItem = state.workItems.find(({ id }) => id === command.workItemId)
+      if (!workItem)
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Work Item was not found.' }
+        }
+      if (getWorkItemLifecycle(workItem.timeline) === 'draft')
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Work Item is already in Draft.' }
+        }
+      const ordering =
+        Math.max(
+          -1,
+          ...state.workItems
+            .filter(
+              (item) =>
+                item.projectId === workItem.projectId &&
+                getWorkItemLifecycle(item.timeline) === 'draft'
+            )
+            .map((item) => item.ordering)
+        ) + 1
+      return {
+        ok: true as const,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItem.id
+              ? {
+                  ...item,
+                  ordering,
+                  timeline: [
+                    ...item.timeline,
+                    createWorkItemTimelineEntry({
+                      type: 'moved_to_draft',
+                      description: 'Reset to Draft.'
+                    })
+                  ]
+                }
+              : item
+          )
+        }
+      }
+    }
     const workItem = state.workItems.find(({ id }) => id === command.workItemId)
     if (!workItem)
       return {

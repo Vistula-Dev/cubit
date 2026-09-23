@@ -54,6 +54,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .extend(workItemFields.shape)
     .strict(),
   z.object({ action: z.literal('deleteWorkItem'), workItemId: z.uuid() }).strict(),
+  z.object({ action: z.literal('resetWorkItem'), workItemId: z.uuid() }).strict(),
   z
     .object({
       action: z.literal('moveWorkItem'),

@@ -2,12 +2,14 @@ import { Button, Group, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 
 interface DeleteConfirmationControlProps {
+  confirmLabel?: string
   confirmationText: string
   label: string
   onDelete: () => void
 }
 
 export function DeleteConfirmationControl({
+  confirmLabel = 'Confirm Delete',
   confirmationText,
   label,
   onDelete
@@ -35,7 +37,7 @@ export function DeleteConfirmationControl({
           onClick={onDelete}
           type="button"
         >
-          Confirm Delete
+          {confirmLabel}
         </Button>
         <Button
           onClick={() => setConfirming(false)}

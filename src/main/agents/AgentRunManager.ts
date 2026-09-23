@@ -57,7 +57,7 @@ export class AgentRunManager<Result, Kind extends string = string> {
   }
 
   discard(workItemId: string): void {
-    if (this.active?.workItemId === workItemId) this.active.cancel()
+    if (this.active?.workItemId === workItemId) this.active.discard()
     this.latestByWorkItem.delete(workItemId)
   }
 

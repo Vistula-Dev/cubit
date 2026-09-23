@@ -16,6 +16,10 @@ export const rpcMessageSchema = z.union([
   })
 ])
 export const initializeSchema = z.object({ userAgent: z.string().max(1000) })
+export const codexInitializeParams = {
+  clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' },
+  capabilities: { experimentalApi: true, requestAttestation: false }
+} as const
 export const loginStartSchema = z.object({
   type: z.literal('chatgpt'),
   loginId: z.string().min(1).max(200),
@@ -25,10 +29,16 @@ export const loginStartSchema = z.object({
     .refine((value) => new URL(value).protocol === 'https:')
 })
 export const threadStartSchema = z.object({ thread: z.object({ id: z.string().min(1).max(200) }) })
+const turnErrorSchema = z
+  .object({ message: z.string().min(1).max(10_000) })
+  .nullable()
+  .optional()
+
 export const turnStartSchema = z.object({
   turn: z.object({
     id: z.string().min(1).max(200),
-    status: z.enum(['completed', 'interrupted', 'failed', 'inProgress'])
+    status: z.enum(['completed', 'interrupted', 'failed', 'inProgress']),
+    error: turnErrorSchema
   })
 })
 export const emptyResultSchema = z.object({}).strict()
@@ -85,8 +95,16 @@ export const codexAgentRunMessageSchema = z.union([
       threadId: z.string().min(1).max(200),
       turn: z.object({
         id: z.string().min(1).max(200),
-        status: z.enum(['completed', 'interrupted', 'failed', 'inProgress'])
+        status: z.enum(['completed', 'interrupted', 'failed', 'inProgress']),
+        error: turnErrorSchema
       })
+    })
+  }),
+  z.object({
+    method: z.literal('error'),
+    params: runIdsSchema.extend({
+      error: z.object({ message: z.string().min(1).max(10_000) }),
+      willRetry: z.boolean()
     })
   }),
   z.object({

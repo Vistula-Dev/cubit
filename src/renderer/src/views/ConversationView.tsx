@@ -25,6 +25,7 @@ import {
 import { BackButton } from '../components/BackButton'
 import { AssistantMarkdown } from '../components/AssistantMarkdown'
 import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
+import { ModelTargetSelect } from '../components/ModelTargetSelect'
 import type { Project } from '../models/Project'
 
 interface ConversationViewProps {
@@ -347,62 +348,6 @@ function RecoveryActions({
   )
 }
 
-interface ModelTargetOption {
-  label: string
-  model: ProviderStatus['models'][number]
-  providerId: ProviderId
-  value: string
-}
-
-interface ModelTargetSelectorsProps {
-  active: boolean
-  disabled: boolean
-  model?: ProviderStatus['models'][number]
-  onSelect: (target: ConversationModelTarget) => Promise<void>
-  selected: ConversationModelTarget | null | undefined
-  targets: ModelTargetOption[]
-}
-
-function ModelTargetSelectors(props: ModelTargetSelectorsProps): React.JSX.Element {
-  const { active, disabled, model, onSelect, selected, targets } = props
-  const selectedValue = selected ? `${selected.providerId}:${selected.modelId}` : null
-  const input = 'bg-background text-foreground border-foreground-secondary'
-  return (
-    <Group grow align="end">
-      <Select
-        classNames={{ input }}
-        id="conversation-model-target"
-        searchable
-        disabled={active || disabled}
-        label="Model Target"
-        data={targets.map(({ value, label }) => ({ value, label }))}
-        placeholder={selected ? `${selected.modelId} · unavailable` : 'Select a Model Target'}
-        value={targets.some(({ value }) => value === selectedValue) ? selectedValue : null}
-        onChange={(value) => {
-          const target = targets.find((candidate) => candidate.value === value)
-          if (target)
-            void onSelect({
-              providerId: target.providerId,
-              modelId: target.model.id,
-              effort: target.model.defaultEffort
-            })
-        }}
-      />
-      {model?.efforts?.length ? (
-        <Select
-          classNames={{ input }}
-          clearable
-          disabled={active}
-          label="Reasoning effort"
-          data={model.efforts}
-          value={selected?.effort ?? null}
-          onChange={(effort) => selected && void onSelect({ ...selected, effort })}
-        />
-      ) : null}
-    </Group>
-  )
-}
-
 interface ModelTargetHeaderProps {
   active: boolean
   disabled: boolean
@@ -420,10 +365,11 @@ function ModelTargetHeader(props: ModelTargetHeaderProps): React.JSX.Element {
   const targets = statuses.flatMap((status) =>
     status.available
       ? status.models.map((model) => ({
-          value: `${status.id}:${model.id}`,
-          label: `${model.name} · ${providerNames[status.id]}`,
           providerId: status.id,
-          model
+          modelId: model.id,
+          name: `${model.name} · ${providerNames[status.id]}`,
+          efforts: model.efforts,
+          defaultEffort: model.defaultEffort
         }))
       : []
   )
@@ -432,10 +378,10 @@ function ModelTargetHeader(props: ModelTargetHeaderProps): React.JSX.Element {
 
   return (
     <Stack gap="xs">
-      <ModelTargetSelectors
+      <ModelTargetSelect
         active={active}
         disabled={disabled}
-        model={model}
+        id="conversation-model-target"
         onSelect={onSelect}
         selected={selected}
         targets={targets}

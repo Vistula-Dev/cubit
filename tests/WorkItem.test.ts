@@ -4,6 +4,7 @@ import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 import {
   getCurrentExecutionProposal,
   getCurrentImplementationPlanCorrection,
+  getCurrentImplementationPlanVersions,
   getCurrentWorkItemTimeline
 } from '../src/shared/workItemTimeline.ts'
 
@@ -163,6 +164,7 @@ test('keeps pre-reset events only as historical records', () => {
   assert.equal(item.lifecycleState, 'draft')
   assert.equal(getCurrentExecutionProposal(item.timeline), null)
   assert.equal(getCurrentImplementationPlanCorrection(item.timeline), null)
+  assert.deepEqual(getCurrentImplementationPlanVersions(item.timeline), [])
 })
 
 test('selects only the current rejected Plan as correction evidence', () => {
@@ -182,4 +184,8 @@ test('selects only the current rejected Plan as correction evidence', () => {
     previousPlan: '# Scope\n\nCurrent plan.',
     rejectionComment: 'Add validation.'
   })
+  assert.deepEqual(
+    getCurrentImplementationPlanVersions(item.timeline).map(({ payload }) => payload),
+    ['# Scope\n\nCurrent plan.']
+  )
 })
