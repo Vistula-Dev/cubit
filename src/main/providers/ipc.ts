@@ -48,7 +48,10 @@ export async function registerProviders(
       for (const window of BrowserWindow.getAllWindows())
         if (!window.webContents.isDestroyed())
           window.webContents.send('conversations:skills', safeEvent)
-    }
+    },
+    (runId) => manager.claimImplementationRun(runId),
+    (runId) => manager.releaseImplementationRun(runId),
+    (workItemId) => projects.workItemExecutionDirectory(workItemId)
   )
   manager.setBeforeShutdown(() => conversations.flush())
   manager.setConversationActivity(() => conversations.hasActiveTurn())

@@ -20,6 +20,7 @@ import type { PersistenceResult } from '../persistence/AtomicJsonFile.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { createWorkItemTimelineEntry } from '../../shared/workItemTimeline.ts'
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
+import type { ExecutionProfile, ImplementationRun } from '../../shared/implementationRuns.ts'
 
 interface ConversationSkillCacheEntry {
   projectId: string
@@ -48,7 +49,12 @@ export class ConversationService {
           }
         : null
     },
-    private readonly emitSkills: (event: ConversationSkillsEvent) => void = () => {}
+    private readonly emitSkills: (event: ConversationSkillsEvent) => void = () => {},
+    private readonly claimRun: (runId: string) => void = () => {},
+    private readonly releaseRun: (runId: string) => void = () => {},
+    private readonly workItemDirectory: (workItemId: string) => Promise<string> = () => {
+      throw new Error('Work Item Workspace is unavailable.')
+    }
   ) {}
 
   async load(): Promise<PersistenceResult<void>> {
@@ -64,6 +70,29 @@ export class ConversationService {
         const conversation = this.create(recovered.projectId, recovered)
         this.conversations.set(recovered.id, conversation)
         if (recovered !== record) await this.persist(conversation.projection())
+      }
+      if (
+        result.value.workItems.some((item) =>
+          item.implementationRuns.some(
+            (run) => run.status === 'starting' || run.status === 'active'
+          )
+        )
+      ) {
+        const recoveredRuns = await this.persistence.update((state) => ({
+          ok: true,
+          value: {
+            ...state,
+            workItems: state.workItems.map((item) => ({
+              ...item,
+              implementationRuns: item.implementationRuns.map((run) =>
+                run.status === 'starting' || run.status === 'active'
+                  ? { ...run, status: 'interrupted' as const, finishedAt: new Date().toISOString() }
+                  : run
+              )
+            }))
+          }
+        }))
+        if (!recoveredRuns.ok) throw new Error(recoveredRuns.error.message)
       }
     } catch {
       return {
@@ -112,7 +141,7 @@ export class ConversationService {
           : this.conversations.get(request.conversationId)?.projection()
       return conversationReplySchema.parse({
         ok: true,
-        conversation: conversation ?? null,
+        conversation: conversation ? await this.withRun(conversation) : null,
         planningAccepted: conversation ? await this.planningAccepted(conversation) : undefined
       })
     }
@@ -122,6 +151,8 @@ export class ConversationService {
         return await this.promote(request.conversationId, request.turnId)
       if (request.action === 'acceptPlanning')
         return await this.acceptPlanning(request.conversationId)
+      if (request.action === 'startImplementation')
+        return await this.startImplementation(request.conversationId, request.profile)
       const conversation: CodexConversation | undefined =
         'conversationId' in request
           ? this.conversations.get(request.conversationId)
@@ -163,6 +194,8 @@ export class ConversationService {
       } else this.conversations.set(conversation.id, conversation)
 
       if (request.action === 'rename') await conversation.rename(request.title)
+      else if (request.action === 'declinePermission')
+        await conversation.declinePermission(request.activityId)
       else if (request.action === 'respondToElicitation')
         await conversation.respondToElicitation(request.activityId, request.response)
       else if (request.action === 'selectTarget') {
@@ -200,7 +233,12 @@ export class ConversationService {
             error.message === 'Choose a completed assistant design.' ||
             error.message === 'Planning result is already accepted.' ||
             error.message === 'Elicitation is no longer active.' ||
+            error.message === 'Permission request is no longer active.' ||
             error.message === 'Elicitation response is invalid.' ||
+            error.message === 'An Agent Run is already active.' ||
+            error.message === 'Accept Planning before starting Implementation.' ||
+            error.message === 'Create a Work Item Workspace before starting Implementation.' ||
+            error.message === 'A Conversation Turn is already active.' ||
             error.message ===
               'The selected Model Target is unavailable. Retry or choose another target.')
             ? error.message
@@ -306,7 +344,8 @@ export class ConversationService {
       projectId,
       async (conversation) => {
         await this.persist(conversation)
-        this.emit(conversationEventSchema.parse({ conversation }))
+        await this.updateRun(conversation)
+        this.emit(conversationEventSchema.parse({ conversation: await this.withRun(conversation) }))
       },
       saved,
       initialTarget
@@ -371,7 +410,8 @@ export class ConversationService {
                 dirtyFiles,
                 planningResult: { content: design.content, acceptedAt: null }
               },
-              workspace: null
+              workspace: null,
+              implementationRuns: []
             }
           ]
         }
@@ -447,6 +487,161 @@ export class ConversationService {
     )
   }
 
+  private async startImplementation(
+    conversationId: string,
+    profile: ExecutionProfile
+  ): Promise<ConversationReply> {
+    if (!this.persistence) throw new Error('Implementation is unavailable.')
+    const conversation = this.conversations.get(conversationId)
+    const current = conversation?.projection()
+    if (!conversation || !current?.workItemId)
+      throw new Error('Conversation is not bound to a Work Item.')
+    if (conversation.active) throw new Error('A Conversation Turn is already active.')
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const workItem = state.value.workItems.find(({ id }) => id === current.workItemId)
+    if (!workItem?.promotion?.planningResult.acceptedAt)
+      throw new Error('Accept Planning before starting Implementation.')
+    if (!workItem.workspace)
+      throw new Error('Create a Work Item Workspace before starting Implementation.')
+    const target = this.targets().find(
+      ({ providerId, modelId }) =>
+        providerId === profile.target.providerId && modelId === profile.target.modelId
+    )
+    if (!target) throw new Error('Choose an available Model Target.')
+    if (profile.target.effort && !target.efforts?.includes(profile.target.effort))
+      throw new Error('Choose a supported reasoning effort.')
+    const cwd = await this.workItemDirectory(workItem.id)
+    const run: ImplementationRun = {
+      id: randomUUID(),
+      profile,
+      status: 'starting',
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      turnId: null
+    }
+    this.claimRun(run.id)
+    try {
+      const saved = await this.persistence.update((state) => {
+        const current = state.workItems.find(({ id }) => id === workItem.id)
+        if (
+          !current?.promotion?.planningResult.acceptedAt ||
+          !current.workspace ||
+          !state.conversations.some(
+            ({ id, workItemId }) => id === conversationId && workItemId === current.id
+          )
+        )
+          return {
+            ok: false,
+            error: { code: 'invalid', message: 'Work Item is no longer ready for Implementation.' }
+          }
+        return {
+          ok: true,
+          value: {
+            ...state,
+            workItems: state.workItems.map((item) =>
+              item.id === workItem.id
+                ? { ...item, implementationRuns: [...item.implementationRuns, run] }
+                : item
+            )
+          }
+        }
+      })
+      if (!saved.ok) throw new Error(saved.error.message)
+      await conversation.send(
+        `Implement this Work Item in the current Work Item Workspace.\n\n${workItem.description}`,
+        cwd,
+        this.connect,
+        undefined,
+        { runId: run.id, profile }
+      )
+      return conversationReplySchema.parse({
+        ok: true,
+        conversation: await this.withRun(conversation.projection()),
+        planningAccepted: true
+      })
+    } catch (error) {
+      try {
+        await this.failRun(workItem.id, run.id)
+      } finally {
+        this.releaseRun(run.id)
+      }
+      throw error
+    }
+  }
+
+  private async withRun(conversation: Conversation): Promise<Conversation> {
+    if (!this.persistence || !conversation.workItemId) return conversation
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    return {
+      ...conversation,
+      implementationRun:
+        state.value.workItems
+          .find(({ id }) => id === conversation.workItemId)
+          ?.implementationRuns.at(-1) ?? null
+    }
+  }
+
+  private async updateRun(conversation: Conversation): Promise<void> {
+    const turn = conversation.turns.at(-1)
+    if (!this.persistence || !conversation.workItemId || !turn?.runId) return
+    const terminal = ['completed', 'interrupted', 'failed'].includes(turn.status)
+    const current = await this.persistence.load()
+    if (!current.ok) throw new Error(current.error.message)
+    const run = current.value.workItems
+      .find(({ id }) => id === conversation.workItemId)
+      ?.implementationRuns.find(({ id }) => id === turn.runId)
+    if (run?.status === turn.status && run.turnId === turn.id) return
+    const saved = await this.persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) =>
+          item.id === conversation.workItemId
+            ? {
+                ...item,
+                implementationRuns: item.implementationRuns.map((run) =>
+                  run.id === turn.runId
+                    ? {
+                        ...run,
+                        turnId: turn.id,
+                        status: turn.status,
+                        finishedAt: terminal ? (run.finishedAt ?? new Date().toISOString()) : null
+                      }
+                    : run
+                )
+              }
+            : item
+        )
+      }
+    }))
+    if (!saved.ok) throw new Error(saved.error.message)
+    if (terminal) this.releaseRun(turn.runId)
+  }
+
+  private async failRun(workItemId: string, runId: string): Promise<void> {
+    if (!this.persistence) return
+    await this.persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) =>
+          item.id === workItemId
+            ? {
+                ...item,
+                implementationRuns: item.implementationRuns.map((run) =>
+                  run.id === runId
+                    ? { ...run, status: 'failed' as const, finishedAt: new Date().toISOString() }
+                    : run
+                )
+              }
+            : item
+        )
+      }
+    }))
+  }
+
   private async persist(changed?: Conversation): Promise<void> {
     if (!this.persistence) return
     const result = await this.persistence.update((state) => {
@@ -513,12 +708,15 @@ function replaceConversation(
 }
 
 function toRecord(conversation: Conversation): ConversationRecord {
+  const { implementationRun: _run, ...record } = conversation
+  void _run
   return {
-    ...conversation,
+    ...record,
     turns: conversation.turns.map((turn) => ({
       id: turn.id,
       messages: turn.messages,
       activities: turn.activities,
+      runId: turn.runId,
       status: turn.status,
       error: turn.error,
       createdAt: turn.createdAt,

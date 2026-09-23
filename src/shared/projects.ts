@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { workItemLifecycleStates } from './workItemLifecycle.ts'
 import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
+import { implementationRunSchema } from './implementationRuns.ts'
 
 export const projectSchema = z
   .object({
@@ -48,7 +49,8 @@ export const workItemSchema = z
     ordering: z.number().int().nonnegative(),
     timeline: z.array(workItemTimelineEntrySchema).min(1),
     promotion: conversationPromotionSchema.nullable().default(null),
-    workspace: workItemWorkspaceSchema.nullable().default(null)
+    workspace: workItemWorkspaceSchema.nullable().default(null),
+    implementationRuns: z.array(implementationRunSchema).default([])
   })
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
@@ -60,7 +62,8 @@ const workItemFields = workItemSchema.omit({
   ordering: true,
   timeline: true,
   promotion: true,
-  workspace: true
+  workspace: true,
+  implementationRuns: true
 })
 const stateReply = {
   projects: z.array(projectSchema),

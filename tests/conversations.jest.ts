@@ -8,6 +8,7 @@ import { ConversationService } from '../src/main/conversations/ConversationServi
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { conversationRequestSchema, type ConversationEvent } from '../src/shared/conversations.ts'
+import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
 
 const executeFile = promisify(execFile)
 
@@ -31,8 +32,10 @@ const fakeServer = String.raw`
       if (!message.params.forceReload) setTimeout(() => { skillVersion = 2; send({ method: 'skills/changed', params: {} }); }, 5);
       return;
     }
-    const policyIsSafe = message.params?.cwd === process.cwd() &&
-      message.params?.sandbox === 'read-only' &&
+    const policyIsSafe = (message.params?.cwd === process.cwd() ||
+      message.params?.cwd === process.env.GOVERNED_WORKSPACE) &&
+      (message.params?.sandbox === 'read-only' ||
+        (message.params?.cwd === process.env.GOVERNED_WORKSPACE && message.params?.sandbox === 'workspace-write')) &&
       message.params?.approvalPolicy === 'never' &&
       message.params?.serviceName === 'ai_agile';
     if (message.method === 'thread/start') {
@@ -101,6 +104,7 @@ const fakeServer = String.raw`
           send({ id: 'mcp-elicitation', method: 'mcpServer/elicitation/request', params: { threadId: message.params.threadId, turnId: id, serverName: 'docs', request: { mode: 'form', message: 'Choose topic', requestedSchema: { type: 'object', properties: { topic: { type: 'string', enum: ['policy'] } }, required: ['topic'] } } } });
           return;
         }
+        if (prompt.includes('HOLD')) return;
         if (prompt !== 'stop') {
           send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'world' } });
           send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } });
@@ -168,6 +172,163 @@ function createFixture(repository: string, projectId?: string): ConversationFixt
 }
 
 describe('public Conversation contract', () => {
+  test('starts an explicit governed Run only after Planning and Workspace, using the Workspace and one Run slot', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-governed-repository-'))
+    const workspace = await mkdtemp(join(tmpdir(), 'ai-agile-governed-workspace-'))
+    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-governed-state-'))
+    const projectId = crypto.randomUUID()
+    const conversationId = crypto.randomUUID()
+    const workItemId = crypto.randomUUID()
+    const now = new Date().toISOString()
+    const persistence = new PersistenceService(userData)
+    const events: ConversationEvent[] = []
+    const child = new OwnedProcess(
+      process.execPath,
+      ['-e', fakeServer],
+      { ...process.env, GOVERNED_WORKSPACE: workspace },
+      repository,
+      true,
+      () => {}
+    )
+    const profile = {
+      target: { providerId: 'codex' as const, modelId: 'configured-model', effort: null },
+      accessScope: 'workspace-write' as const,
+      interactionMode: 'autonomous' as const
+    }
+    await persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        projects: [
+          {
+            id: projectId,
+            name: 'Project',
+            description: '',
+            color: 'theme',
+            repositoryLocation: repository
+          }
+        ],
+        conversations: [
+          {
+            id: conversationId,
+            projectId,
+            title: 'HOLD',
+            titleIsCustom: false,
+            turns: [],
+            selectedTurnId: null,
+            status: 'idle',
+            error: null,
+            createdAt: now,
+            updatedAt: now,
+            provider: { threadId: null, turnId: null },
+            target: profile.target,
+            workItemId
+          }
+        ],
+        workItems: [
+          {
+            id: workItemId,
+            projectId,
+            name: 'HOLD',
+            description: 'HOLD',
+            assistanceMode: true,
+            ordering: 0,
+            timeline: [
+              createWorkItemTimelineEntry({ type: 'work_item_created', description: 'Created' })
+            ],
+            promotion: {
+              sourceConversationId: conversationId,
+              sourceObjectiveMessageId: crypto.randomUUID(),
+              sourceDesignMessageId: crypto.randomUUID(),
+              dirtyFiles: [],
+              planningResult: { content: 'HOLD', acceptedAt: null }
+            },
+            workspace: null,
+            implementationRuns: []
+          }
+        ]
+      }
+    }))
+    let claims = 0
+    let releases = 0
+    const service = new ConversationService(
+      async () => repository,
+      async () => ({ process: child, model: profile.target.modelId }),
+      (event) => events.push(event),
+      persistence,
+      () => [
+        {
+          providerId: 'codex',
+          modelId: profile.target.modelId,
+          name: 'Codex',
+          efforts: null,
+          defaultEffort: null
+        }
+      ],
+      () => profile.target,
+      () => {},
+      () => {
+        claims++
+      },
+      () => {
+        releases++
+      },
+      async () => workspace
+    )
+    try {
+      expect((await service.load()).ok).toBe(true)
+      const start = (): ReturnType<ConversationService['request']> =>
+        service.request({ action: 'startImplementation', conversationId, profile })
+      expect(await start()).toEqual({
+        ok: false,
+        error: 'Accept Planning before starting Implementation.'
+      })
+      await service.request({ action: 'acceptPlanning', conversationId })
+      expect(await start()).toEqual({
+        ok: false,
+        error: 'Create a Work Item Workspace before starting Implementation.'
+      })
+      await persistence.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItemId
+              ? { ...item, workspace: { baseCommit: 'a'.repeat(40), branch: 'ai-agile/test' } }
+              : item
+          )
+        }
+      }))
+      const started = await start()
+      expect(started.ok).toBe(true)
+      if (!started.ok) return
+      expect(started.conversation?.implementationRun).toMatchObject({ profile, status: 'active' })
+      expect(started.conversation?.turns.at(-1)?.runId).toBe(
+        started.conversation?.implementationRun?.id
+      )
+      expect(await start()).toEqual({ ok: false, error: 'A Conversation Turn is already active.' })
+      expect(claims).toBe(1)
+      await service.request({ action: 'stop', conversationId })
+      await waitFor(() => releases === 1)
+      const state = await persistence.load()
+      expect(state.ok && state.value.workItems[0].implementationRuns[0]).toMatchObject({
+        status: 'interrupted',
+        profile
+      })
+      expect(
+        events.some(
+          ({ conversation }) =>
+            conversation.turns.at(-1)?.runId === started.conversation?.implementationRun?.id
+        )
+      ).toBe(true)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(workspace, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   test('promotes once with immutable provenance and accepts Planning without starting a Run', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-promotion-repository-'))
     const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-promotion-state-'))

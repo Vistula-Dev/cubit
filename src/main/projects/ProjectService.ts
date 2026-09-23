@@ -311,7 +311,8 @@ export class ProjectService {
           })
         ],
         promotion: null,
-        workspace: null
+        workspace: null,
+        implementationRuns: []
       }
       return { ok: true as const, value: { ...state, workItems: [...state.workItems, workItem] } }
     }
@@ -343,10 +344,20 @@ export class ProjectService {
       }
     }
     if (command.action === 'deleteWorkItem') {
-      if (!state.workItems.some(({ id }) => id === command.workItemId))
+      const deleting = state.workItems.find(({ id }) => id === command.workItemId)
+      if (!deleting)
         return {
           ok: false as const,
           error: { code: 'invalid' as const, message: 'Work Item was not found.' }
+        }
+      if (
+        deleting.implementationRuns.some(
+          ({ status }) => status === 'starting' || status === 'active'
+        )
+      )
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Stop the active Implementation Run first.' }
         }
       return {
         ok: true as const,
