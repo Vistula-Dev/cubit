@@ -56,7 +56,12 @@ export class CodexConversation {
     string,
     { requestId: number | string; schema?: ElicitationRequestedSchema }
   >()
-  private readonly pendingPermissions = new Map<string, number | string>()
+  private readonly pendingPermissions = new Map<
+    string,
+    { requestId: number | string; key: string }
+  >()
+  private readonly runPermissions = new Set<string>()
+  private permissionRunId?: string
   private activeProfile?: ExecutionProfile
   private activeWorkspace?: string
 
@@ -134,7 +139,10 @@ export class CodexConversation {
     this.record.status = 'starting'
     this.record.error = null
     this.record.provider.turnId = null
-    if (governed) this.record.provider.threadId = null
+    if (governed && this.record.turns.at(-2)?.runId !== governed.runId)
+      this.record.provider.threadId = null
+    if (this.permissionRunId !== governed?.runId) this.runPermissions.clear()
+    this.permissionRunId = governed?.runId
     this.activeProfile = governed?.profile
     this.activeWorkspace = governed ? cwd : undefined
     this.outputLimitExceeded = false
@@ -300,15 +308,22 @@ export class CodexConversation {
     await this.changed()
   }
 
-  async respondToPermission(activityId: string, decision: 'accept' | 'decline'): Promise<void> {
-    const requestId = this.pendingPermissions.get(activityId)
+  async respondToPermission(
+    activityId: string,
+    decision: 'allowOnce' | 'allowForRun' | 'deny'
+  ): Promise<void> {
+    const pending = this.pendingPermissions.get(activityId)
     const activity = this.record.turns.at(-1)?.activities.find(({ id }) => id === activityId)
-    if (requestId === undefined || !activity || !this.process || !this.active)
+    if (!pending || !activity || activity.status !== 'pending' || !this.process || !this.active)
       throw new Error('Permission request is no longer active.')
-    if (decision === 'accept') this.process.approve(requestId)
-    else this.process.decline(requestId)
+    if (decision === 'allowForRun' && !this.permissionRunId)
+      throw new Error('Permission request is no longer active.')
+    if (decision === 'deny') this.process.decline(pending.requestId)
+    else this.process.approve(pending.requestId)
+    if (decision === 'allowForRun') this.runPermissions.add(pending.key)
     this.pendingPermissions.delete(activityId)
-    activity.status = decision === 'accept' ? 'completed' : 'declined'
+    activity.status = decision === 'deny' ? 'declined' : 'completed'
+    activity.title = `${activity.title} · ${decision === 'deny' ? 'Denied' : decision === 'allowForRun' ? 'Allowed for Run' : 'Allowed once'}`
     activity.updatedAt = new Date().toISOString()
     this.touch()
     await this.changed()
@@ -443,18 +458,26 @@ export class CodexConversation {
       message.params.cwd === this.activeWorkspace &&
       Boolean(message.params.commandActions?.length) &&
       message.params.commandActions?.every(({ type }) => type !== 'unknown')
+    const permissionKey =
+      message.method === 'item/commandExecution/requestApproval'
+        ? JSON.stringify([message.params.cwd, message.params.commandActions])
+        : ''
+    const allowed = this.activeProfile?.interactionMode === 'supervised' && commandApproval
+    const remembered = allowed && this.runPermissions.has(permissionKey)
     const activity = this.addActivity(
       String(message.id),
       message.method === 'item/tool/requestUserInput' ? 'userInput' : 'permission',
-      this.activeProfile?.interactionMode === 'supervised' && commandApproval
-        ? 'pending'
-        : 'declined',
+      remembered ? 'completed' : allowed ? 'pending' : 'declined',
       message.method === 'item/tool/requestUserInput'
         ? 'External tool request declined'
-        : 'Permission requested',
+        : remembered
+          ? 'Permission requested · Allowed for Run'
+          : 'Permission requested',
       message.params.reason ?? stringifyDetail(message.params)
     )
-    if (activity?.status === 'pending') this.pendingPermissions.set(activity.id, message.id)
+    if (activity?.status === 'pending')
+      this.pendingPermissions.set(activity.id, { requestId: message.id, key: permissionKey })
+    else if (remembered) this.process?.approve(message.id)
     else this.process?.decline(message.id)
     return true
   }
@@ -466,15 +489,19 @@ export class CodexConversation {
     const turn = this.record.turns.at(-1)
     if (!turn || !this.active) return
     this.declinePendingElicitations()
-    for (const requestId of this.pendingPermissions.values()) this.process?.decline(requestId)
+    for (const { requestId } of this.pendingPermissions.values()) this.process?.decline(requestId)
     this.pendingPermissions.clear()
+    for (const activity of turn.activities)
+      if (activity.status === 'pending') {
+        activity.status = 'declined'
+        activity.updatedAt = new Date().toISOString()
+      }
     await this.changeQueue
     const message = status === 'failed' ? safeError(error) : null
     turn.status = status
     turn.error = message
     this.record.status = status
     this.record.error = message
-    if (turn.runId) this.record.provider = { threadId: null, turnId: null }
     this.activeProfile = undefined
     this.activeWorkspace = undefined
     this.stopError = undefined
@@ -486,6 +513,16 @@ export class CodexConversation {
 
   private finishStop(): Promise<void> {
     return this.finish(this.stopError === undefined ? 'interrupted' : 'failed', this.stopError)
+  }
+
+  async finishRun(runId: string): Promise<void> {
+    if (this.active || this.record.turns.at(-1)?.runId !== runId)
+      throw new Error('Implementation Run cannot be finished now.')
+    this.runPermissions.clear()
+    this.permissionRunId = undefined
+    this.record.provider = { threadId: null, turnId: null }
+    this.touch()
+    await this.changed()
   }
 
   private declinePendingElicitations(): void {

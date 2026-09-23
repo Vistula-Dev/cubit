@@ -6,10 +6,13 @@ function Activity({
   onPermission
 }: {
   activity: ConversationActivity
-  onPermission?: (id: string, decision: 'accept' | 'decline') => Promise<void>
+  onPermission?: (id: string, decision: 'allowOnce' | 'allowForRun' | 'deny') => Promise<void>
 }): React.JSX.Element {
   return (
-    <details className="rounded-sm bg-background-secondary px-3 py-2">
+    <details
+      className="rounded-sm bg-background-secondary px-3 py-2"
+      open={activity.type === 'permission' && activity.status === 'pending' ? true : undefined}
+    >
       <summary className="cursor-pointer">
         <Badge
           mr="xs"
@@ -28,16 +31,22 @@ function Activity({
         <Group mt="xs">
           <Button
             className="!bg-background-secondary !text-foreground"
-            onClick={() => void onPermission(activity.id, 'accept')}
+            onClick={() => void onPermission(activity.id, 'allowOnce')}
           >
             Allow once
           </Button>
           <Button
             className="!bg-background-secondary !text-foreground"
-            onClick={() => void onPermission(activity.id, 'decline')}
+            onClick={() => void onPermission(activity.id, 'allowForRun')}
+          >
+            Allow for Run
+          </Button>
+          <Button
+            className="!bg-background-secondary !text-foreground"
+            onClick={() => void onPermission(activity.id, 'deny')}
             variant="default"
           >
-            Decline
+            Deny
           </Button>
         </Group>
       )}
@@ -50,7 +59,7 @@ export function ConversationActivityTimeline({
   onPermission
 }: {
   activities: ConversationActivity[]
-  onPermission?: (id: string, decision: 'accept' | 'decline') => Promise<void>
+  onPermission?: (id: string, decision: 'allowOnce' | 'allowForRun' | 'deny') => Promise<void>
 }): React.JSX.Element | null {
   if (!activities.length) return null
   return (

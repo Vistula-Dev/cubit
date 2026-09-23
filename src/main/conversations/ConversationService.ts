@@ -155,6 +155,8 @@ export class ConversationService {
         return await this.acceptPlanning(request.conversationId)
       if (request.action === 'startImplementation')
         return await this.startImplementation(request.conversationId, request.profile)
+      if (request.action === 'finishImplementation')
+        return await this.finishImplementation(request.conversationId)
       const conversation: CodexConversation | undefined =
         'conversationId' in request
           ? this.conversations.get(request.conversationId)
@@ -165,7 +167,12 @@ export class ConversationService {
           error: 'Conversation was not found.'
         })
       if (request.action === 'send') {
-        const selected = conversation.projection().target
+        const current = conversation.projection()
+        const run = (await this.withRun(current)).implementationRun
+        const governed = run?.status === 'active' ? run : null
+        if (governed && current.turns.at(-1)?.runId !== governed.id)
+          throw new Error('Implementation Run cannot be continued from this Conversation.')
+        const selected = governed?.profile.target ?? current.target
         const target =
           selected &&
           this.targets().find(
@@ -179,20 +186,30 @@ export class ConversationService {
         if (selected?.effort && !target?.efforts?.includes(selected.effort))
           throw new Error('Choose a supported reasoning effort.')
         const wasRegistered = this.conversations.get(conversation.id) === conversation
-        const cwd = await this.executionDirectory(conversation.projectId)
+        const cwd = governed
+          ? await this.workItemDirectory(current.workItemId!)
+          : await this.executionDirectory(conversation.projectId)
         if (wasRegistered && this.conversations.get(conversation.id) !== conversation)
           return conversationReplySchema.parse({
             ok: false,
             error: 'Conversation was deleted before the Turn could start.'
           })
         this.conversations.set(conversation.id, conversation)
-        const skillName = request.prompt.match(/(?:^|\s)\$([\w:-]+)(?=\s|$)/)?.[1]
+        const skillName = governed
+          ? undefined
+          : request.prompt.match(/(?:^|\s)\$([\w:-]+)(?=\s|$)/)?.[1]
         const skill = skillName
           ? (await this.loadSkills(conversation.projectId, conversation.projection().target)).find(
               ({ name }) => name === skillName
             )
           : undefined
-        await conversation.send(request.prompt, cwd, this.connect, skill)
+        await conversation.send(
+          request.prompt,
+          cwd,
+          this.connect,
+          governed ? undefined : skill,
+          governed ? { runId: governed.id, profile: governed.profile } : undefined
+        )
       } else this.conversations.set(conversation.id, conversation)
 
       if (request.action === 'rename') await conversation.rename(request.title)
@@ -201,6 +218,8 @@ export class ConversationService {
       else if (request.action === 'respondToElicitation')
         await conversation.respondToElicitation(request.activityId, request.response)
       else if (request.action === 'selectTarget') {
+        if ((await this.withRun(conversation.projection())).implementationRun?.status === 'active')
+          throw new Error('Model Target cannot change during an active Run.')
         const target = this.targets().find(
           ({ providerId, modelId }) =>
             providerId === request.target.providerId && modelId === request.target.modelId
@@ -219,7 +238,10 @@ export class ConversationService {
         await this.persist()
         return conversationReplySchema.parse({ ok: true, conversation: null })
       } else if (request.action === 'stop') await conversation.stop()
-      return conversationReplySchema.parse({ ok: true, conversation: conversation.projection() })
+      return conversationReplySchema.parse({
+        ok: true,
+        conversation: await this.withRun(conversation.projection())
+      })
     } catch (error) {
       return conversationReplySchema.parse({
         ok: false,
@@ -230,6 +252,7 @@ export class ConversationService {
             error.message === 'Choose an available Model Target.' ||
             error.message === 'Choose a supported reasoning effort.' ||
             error.message === 'Model Target cannot change during an active Turn.' ||
+            error.message === 'Model Target cannot change during an active Run.' ||
             error.message === 'Conversation is already bound to a Work Item.' ||
             error.message === 'Conversation is not bound to a Work Item.' ||
             error.message === 'Choose a completed assistant design.' ||
@@ -238,6 +261,8 @@ export class ConversationService {
             error.message === 'Only assisted Work Items can open an implementation Conversation.' ||
             error.message === 'Elicitation is no longer active.' ||
             error.message === 'Permission request is no longer active.' ||
+            error.message === 'Implementation Run cannot be finished now.' ||
+            error.message === 'Implementation Run cannot be continued from this Conversation.' ||
             error.message === 'Elicitation response is invalid.' ||
             error.message === 'An Agent Run is already active.' ||
             error.message === 'Accept Planning before starting Implementation.' ||
@@ -631,6 +656,45 @@ export class ConversationService {
     }
   }
 
+  private async finishImplementation(conversationId: string): Promise<ConversationReply> {
+    const conversation = this.conversations.get(conversationId)
+    if (!conversation || conversation.active)
+      throw new Error('Implementation Run cannot be finished now.')
+    const current = await this.withRun(conversation.projection())
+    const run = current.implementationRun
+    if (!run || run.status !== 'active' || current.turns.at(-1)?.runId !== run.id)
+      throw new Error('Implementation Run cannot be finished now.')
+    const saved = await this.persistence!.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) =>
+          item.id === current.workItemId
+            ? {
+                ...item,
+                implementationRuns: item.implementationRuns.map((candidate) =>
+                  candidate.id === run.id
+                    ? {
+                        ...candidate,
+                        status: 'completed' as const,
+                        finishedAt: new Date().toISOString()
+                      }
+                    : candidate
+                )
+              }
+            : item
+        )
+      }
+    }))
+    if (!saved.ok) throw new Error(saved.error.message)
+    await conversation.finishRun(run.id)
+    this.releaseRun(run.id)
+    return conversationReplySchema.parse({
+      ok: true,
+      conversation: await this.withRun(conversation.projection())
+    })
+  }
+
   private async withRun(conversation: Conversation): Promise<Conversation> {
     if (!this.persistence || !conversation.workItemId) return conversation
     const state = await this.persistence.load()
@@ -647,13 +711,15 @@ export class ConversationService {
   private async updateRun(conversation: Conversation): Promise<void> {
     const turn = conversation.turns.at(-1)
     if (!this.persistence || !conversation.workItemId || !turn?.runId) return
-    const terminal = ['completed', 'interrupted', 'failed'].includes(turn.status)
+    const terminal = turn.status === 'failed'
+    const runStatus = terminal ? 'failed' : 'active'
     const current = await this.persistence.load()
     if (!current.ok) throw new Error(current.error.message)
     const run = current.value.workItems
       .find(({ id }) => id === conversation.workItemId)
       ?.implementationRuns.find(({ id }) => id === turn.runId)
-    if (run?.status === turn.status && run.turnId === turn.id) return
+    if (run?.finishedAt) return
+    if (run?.status === runStatus && run.turnId === turn.id) return
     const saved = await this.persistence.update((state) => ({
       ok: true,
       value: {
@@ -667,7 +733,7 @@ export class ConversationService {
                     ? {
                         ...run,
                         turnId: turn.id,
-                        status: turn.status,
+                        status: runStatus,
                         finishedAt: terminal ? (run.finishedAt ?? new Date().toISOString()) : null
                       }
                     : run
