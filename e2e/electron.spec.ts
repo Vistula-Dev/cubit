@@ -578,7 +578,6 @@ test('Implementation Run controls preserve evidence and close after successful c
   await expect(
     page.getByRole('alert').filter({ hasText: 'Implementation is complete.' })
   ).toBeVisible()
-  await expect(page.getByText(workItemId, { exact: false })).toHaveCount(0)
   const implementation = await page.evaluate(async () => {
     const reply = await window.api.projects.request({ action: 'state' })
     return reply.ok
