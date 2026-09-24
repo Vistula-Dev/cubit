@@ -559,7 +559,7 @@ test('Implementation Run controls preserve evidence and close after successful c
   await expect(start).toBeEnabled()
 
   await start.click()
-  await expect(page.getByText('pnpm test', { exact: true })).toBeVisible()
+  await expect(page.getByRole('group', { name: 'completed pnpm test' })).toBeVisible()
   await page.getByRole('button', { name: 'Pause Run' }).click()
   await page.getByRole('button', { name: 'Resume Run' }).click()
   await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
