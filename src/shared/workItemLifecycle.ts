@@ -7,7 +7,11 @@ export const workItemLifecycleStates = [
   'review',
   'completed',
   'execution_proposal',
-  'execution_proposal_failed'
+  'execution_proposal_failed',
+  'preparing_implementation_plan',
+  'implementation_plan_ready',
+  'implementation_plan_failed',
+  'implementation_pending'
 ] as const
 
 export type WorkItemLifecycle = (typeof workItemLifecycleStates)[number]
@@ -30,6 +34,15 @@ export function getWorkItemLifecycle(
         return 'execution_proposal'
       case 'execution_proposal_failed':
         return 'execution_proposal_failed'
+      case 'implementation_plan_requested':
+      case 'implementation_plan_rejected':
+        return 'preparing_implementation_plan'
+      case 'implementation_plan_ready':
+        return 'implementation_plan_ready'
+      case 'implementation_plan_failed':
+        return 'implementation_plan_failed'
+      case 'implementation_plan_accepted':
+        return 'implementation_pending'
       case 'moved_to_draft':
       case 'work_item_created':
         return 'draft'

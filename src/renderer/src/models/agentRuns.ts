@@ -1,9 +1,16 @@
 import {
   executionProposalRunEntries,
-  type ExecutionProposalRunSnapshot
+  implementationPlanRunEntries,
+  type ExecutionProposalRunSnapshot,
+  type ImplementationPlanRunSnapshot
 } from '../../../shared/agentRuns.ts'
 import type { ExecutionProposal } from '../../../shared/executionProposal.ts'
 import type { ProviderStatus } from '../../../shared/providers.ts'
+import type { ConversationModelTarget } from '../../../shared/conversations.ts'
+import {
+  getCurrentExecutionProposal,
+  getCurrentWorkItemTimeline
+} from '../../../shared/workItemTimeline.ts'
 import type { WorkItem } from './WorkItem.ts'
 
 export interface LocalModelSelection {
@@ -26,15 +33,17 @@ export function getDefaultLocalModelSelection(
 }
 
 export function getLatestExecutionProposal(workItem: WorkItem): ExecutionProposal | null {
-  const entry = workItem.timeline
-    .toReversed()
-    .find(({ type }) => type === 'execution_proposal_ready')
-  return entry?.type === 'execution_proposal_ready' ? entry.payload : null
+  return getCurrentExecutionProposal(workItem.timeline)
 }
 
 export function getCurrentExecutionProposalFailure(workItem: WorkItem): string | null {
-  const entry = workItem.timeline.at(-1)
+  const entry = getCurrentWorkItemTimeline(workItem.timeline).at(-1)
   return entry?.type === 'execution_proposal_failed' ? entry.payload.message : null
+}
+
+export function getCurrentImplementationPlanFailure(workItem: WorkItem): string | null {
+  const entry = getCurrentWorkItemTimeline(workItem.timeline).at(-1)
+  return entry?.type === 'implementation_plan_failed' ? entry.payload.message : null
 }
 
 export function recordExecutionProposalRun(
@@ -42,6 +51,16 @@ export function recordExecutionProposalRun(
   snapshot: ExecutionProposalRunSnapshot
 ): boolean {
   const entries = executionProposalRunEntries(workItem, snapshot)
+  entries.forEach((entry) => workItem.recordTimelineEntry(entry))
+  return Boolean(entries.length)
+}
+
+export function recordImplementationPlanRun(
+  workItem: WorkItem,
+  snapshot: ImplementationPlanRunSnapshot,
+  target?: ConversationModelTarget
+): boolean {
+  const entries = implementationPlanRunEntries(workItem, snapshot, target)
   entries.forEach((entry) => workItem.recordTimelineEntry(entry))
   return Boolean(entries.length)
 }

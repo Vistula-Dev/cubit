@@ -1,17 +1,19 @@
 import { Project } from './models/Project'
 import { type KanbanColumnId, type KanbanItemOrder } from './models/kanban'
 import { WorkItem } from './models/WorkItem'
-import { recordExecutionProposalRun } from './models/agentRuns'
+import { recordExecutionProposalRun, recordImplementationPlanRun } from './models/agentRuns'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
 import ProviderSettings from './components/ProviderSettings'
-import type { ExecutionProposalRunSnapshot } from '../../shared/agentRuns'
+import type { AgentRunSnapshot } from '../../shared/agentRuns'
+import type { ConversationModelTarget } from '../../shared/conversations'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ConversationView, { type ConversationSelection } from './views/ConversationView'
 import type { ProjectReply, ProjectRequest } from '../../shared/projects'
+import { getLatestImplementationPlanTarget } from '../../shared/workItemTimeline'
 
 interface AppState {
-  agentRuns: ExecutionProposalRunSnapshot[]
+  agentRuns: AgentRunSnapshot[]
   cancelAgentRun: (runId: string) => void
   createProject: (request: ProjectRequest) => Promise<string | null>
   createWorkItem: (
@@ -22,6 +24,11 @@ interface AppState {
   ) => Promise<void>
   deleteProject: (project: Project) => Promise<void>
   deleteWorkItem: (workItem: WorkItem) => Promise<void>
+  decideImplementationPlan: (
+    workItem: WorkItem,
+    decision: 'accept' | 'reject',
+    comment?: string
+  ) => Promise<string | null>
   editProject: (project: Project, name: string, description: string, color: string) => Promise<void>
   editWorkItem: (
     workItem: WorkItem,
@@ -34,11 +41,16 @@ interface AppState {
     provider: 'ollama' | 'lmstudio',
     model: string
   ) => Promise<string | null>
+  generateImplementationPlan: (
+    workItem: WorkItem,
+    target: ConversationModelTarget
+  ) => Promise<string | null>
   moveWorkItem: (
     workItemId: string,
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
   ) => Promise<void>
+  resetWorkItem: (workItem: WorkItem) => Promise<void>
   refresh: () => Promise<void>
   projects: Project[]
   persistenceError: string | null
@@ -54,22 +66,29 @@ function useAppState(): AppState {
   const [workItems, setWorkItems] = useState<WorkItem[]>([])
   const [isLoaded, setIsLoaded] = useState(false)
   const [persistenceError, setPersistenceError] = useState<string | null>(null)
-  const [agentRuns, setAgentRuns] = useState<ExecutionProposalRunSnapshot[]>([])
+  const [agentRuns, setAgentRuns] = useState<AgentRunSnapshot[]>([])
   const projectsRef = useRef(projects)
   const workItemsRef = useRef(workItems)
 
-  const receiveAgentRun = useCallback((snapshot: ExecutionProposalRunSnapshot): void => {
-    const workItem = workItemsRef.current.find(({ id }) => id === snapshot.workItemId)
-    if (!workItem) return
-    setAgentRuns((current) => [
-      ...current.filter(({ workItemId }) => workItemId !== snapshot.workItemId),
-      snapshot
-    ])
-    if (!recordExecutionProposalRun(workItem, snapshot)) return
-    const nextWorkItems = [...workItemsRef.current]
-    workItemsRef.current = nextWorkItems
-    setWorkItems(nextWorkItems)
-  }, [])
+  const receiveAgentRun = useCallback(
+    (snapshot: AgentRunSnapshot, implementationPlanTarget?: ConversationModelTarget): void => {
+      const workItem = workItemsRef.current.find(({ id }) => id === snapshot.workItemId)
+      if (!workItem) return
+      setAgentRuns((current) => [
+        ...current.filter(({ workItemId }) => workItemId !== snapshot.workItemId),
+        snapshot
+      ])
+      const recorded =
+        snapshot.kind === 'execution_proposal'
+          ? recordExecutionProposalRun(workItem, snapshot)
+          : recordImplementationPlanRun(workItem, snapshot, implementationPlanTarget)
+      if (!recorded) return
+      const nextWorkItems = [...workItemsRef.current]
+      workItemsRef.current = nextWorkItems
+      setWorkItems(nextWorkItems)
+    },
+    []
+  )
 
   const applyReply = (reply: ProjectReply): boolean => {
     if (!reply.ok) {
@@ -151,7 +170,7 @@ function useAppState(): AppState {
     if (isLoaded)
       void window.api.agentRuns
         .request({ action: 'status' })
-        .then(({ runs }) => runs.forEach(receiveAgentRun))
+        .then(({ runs }) => runs.forEach((snapshot) => receiveAgentRun(snapshot)))
     return unsubscribe
   }, [isLoaded, receiveAgentRun])
 
@@ -242,6 +261,12 @@ function useAppState(): AppState {
     })
   }
 
+  const resetWorkItem = async (workItem: WorkItem): Promise<void> => {
+    await window.api.agentRuns.request({ action: 'discard', workItemId: workItem.id })
+    setAgentRuns((current) => current.filter(({ workItemId }) => workItemId !== workItem.id))
+    await sendCommand({ action: 'resetWorkItem', workItemId: workItem.id })
+  }
+
   const generateExecutionProposal = async (
     workItem: WorkItem,
     provider: 'ollama' | 'lmstudio',
@@ -251,7 +276,12 @@ function useAppState(): AppState {
     if (!workItem.assistanceMode || !project?.repositoryLocation)
       return 'This assisted Work Item needs a project repository.'
     const runId = crypto.randomUUID()
-    receiveAgentRun({ runId, workItemId: workItem.id, status: 'running' })
+    receiveAgentRun({
+      kind: 'execution_proposal',
+      runId,
+      workItemId: workItem.id,
+      status: 'running'
+    })
     try {
       const reply = await window.api.agentRuns.request({
         action: 'startExecutionProposal',
@@ -260,22 +290,132 @@ function useAppState(): AppState {
         provider,
         model
       })
-      reply.runs.forEach(receiveAgentRun)
+      reply.runs.forEach((snapshot) => receiveAgentRun(snapshot))
       if (reply.accepted) return null
       const message = reply.error ?? 'Execution proposal generation could not start.'
-      receiveAgentRun({ runId, workItemId: workItem.id, status: 'failed', message })
+      receiveAgentRun({
+        kind: 'execution_proposal',
+        runId,
+        workItemId: workItem.id,
+        status: 'failed',
+        message
+      })
       return message
     } catch {
       const message = 'Agent Run controls are unavailable. Open this application in Electron.'
-      receiveAgentRun({ runId, workItemId: workItem.id, status: 'failed', message })
+      receiveAgentRun({
+        kind: 'execution_proposal',
+        runId,
+        workItemId: workItem.id,
+        status: 'failed',
+        message
+      })
       return message
     }
+  }
+
+  const generateImplementationPlan = async (
+    workItem: WorkItem,
+    target: ConversationModelTarget
+  ): Promise<string | null> => {
+    const project = projectsRef.current.find(({ id }) => id === workItem.projectId)
+    if (!workItem.assistanceMode || !project?.repositoryLocation)
+      return 'This assisted Work Item needs a project repository.'
+    const runId = crypto.randomUUID()
+    receiveAgentRun(
+      {
+        kind: 'implementation_plan',
+        runId,
+        workItemId: workItem.id,
+        status: 'running'
+      },
+      target
+    )
+    try {
+      const reply = await window.api.agentRuns.request({
+        action: 'startImplementationPlan',
+        runId,
+        workItemId: workItem.id,
+        target
+      })
+      reply.runs.forEach((snapshot) => receiveAgentRun(snapshot))
+      if (reply.accepted) return null
+      const message = reply.error ?? 'Implementation plan generation could not start.'
+      receiveAgentRun({
+        kind: 'implementation_plan',
+        runId,
+        workItemId: workItem.id,
+        status: 'failed',
+        message
+      })
+      return message
+    } catch {
+      const message = 'Agent Run controls are unavailable. Open this application in Electron.'
+      receiveAgentRun({
+        kind: 'implementation_plan',
+        runId,
+        workItemId: workItem.id,
+        status: 'failed',
+        message
+      })
+      return message
+    }
+  }
+
+  const decideImplementationPlan = async (
+    workItem: WorkItem,
+    decision: 'accept' | 'reject',
+    comment?: string
+  ): Promise<string | null> => {
+    if (decision === 'accept') {
+      const reply = await sendRequest({
+        action: 'acceptImplementationPlan',
+        workItemId: workItem.id
+      })
+      return reply?.ok ? null : (reply?.error ?? 'Gate 1 decision controls are unavailable.')
+    }
+    try {
+      const { runs } = await window.api.agentRuns.request({ action: 'status' })
+      if (runs.some(({ status }) => status === 'running'))
+        return 'Another Agent Run is active. Wait for it to finish before rejecting this plan.'
+    } catch {
+      return 'Agent Run controls are unavailable. Open this application in Electron.'
+    }
+
+    const target = getLatestImplementationPlanTarget(workItem.timeline)
+    let targetAvailable = false
+    if (target)
+      try {
+        const { statuses } = await window.api.providers.request({ action: 'status' })
+        const model = statuses
+          .find(({ id, available }) => id === target.providerId && available)
+          ?.models.find(({ id }) => id === target.modelId)
+        targetAvailable = Boolean(
+          model && (!target.effort || model.efforts?.includes(target.effort))
+        )
+      } catch {
+        targetAvailable = false
+      }
+
+    const reply = await sendRequest({
+      action: 'rejectImplementationPlan',
+      workItemId: workItem.id,
+      comment: comment ?? ''
+    })
+    if (!reply?.ok) return reply?.error ?? 'Gate 1 decision controls are unavailable.'
+    if (!target)
+      return 'Plan rejected, but its model configuration was not recorded. Select an available model on the Implementation Plan tab.'
+    if (!targetAvailable)
+      return 'Plan rejected, but the previous model configuration is no longer available. Select an available model on the Implementation Plan tab.'
+
+    const currentWorkItem = workItemsRef.current.find(({ id }) => id === workItem.id) ?? workItem
+    return generateImplementationPlan(currentWorkItem, target)
   }
 
   const cancelAgentRun = (runId: string): void => {
     void window.api.agentRuns
       .request({ action: 'cancel', runId })
-      .then(({ runs }) => runs.forEach(receiveAgentRun))
+      .then(({ runs }) => runs.forEach((snapshot) => receiveAgentRun(snapshot)))
   }
 
   const refresh = (): Promise<void> => sendCommand({ action: 'state' })
@@ -287,10 +427,13 @@ function useAppState(): AppState {
     createWorkItem,
     deleteProject,
     deleteWorkItem,
+    decideImplementationPlan,
     editProject,
     editWorkItem,
     generateExecutionProposal,
+    generateImplementationPlan,
     moveWorkItem,
+    resetWorkItem,
     refresh,
     projects,
     persistenceError,
@@ -348,14 +491,17 @@ function ProjectWorkspace({
       }
       onDeleteProject={() => state.deleteProject(project)}
       onDeleteWorkItem={state.deleteWorkItem}
+      onDecideImplementationPlan={state.decideImplementationPlan}
       onEditProject={(name, description, color) =>
         state.editProject(project, name, description, color)
       }
       onEditWorkItem={state.editWorkItem}
       onGenerateExecutionProposal={state.generateExecutionProposal}
+      onGenerateImplementationPlan={state.generateImplementationPlan}
       onMoveWorkItem={state.moveWorkItem}
       onWorkspaceCreated={state.refresh}
       onOpenConversation={onOpenConversation}
+      onResetWorkItem={state.resetWorkItem}
       onReturnToProjects={() => state.setSelectedProject(null)}
       project={project}
       workItems={state.workItems.filter((workItem) => workItem.projectId === project.id)}

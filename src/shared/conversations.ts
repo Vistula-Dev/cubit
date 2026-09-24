@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { providerIdSchema } from './providers'
-import { implementationRunSchema, executionProfileSchema } from './implementationRuns'
+import { providerIdSchema } from './providers.ts'
+import { implementationRunSchema, executionProfileSchema } from './implementationRuns.ts'
 
 const id = z.uuid()
 const prompt = z.string().trim().min(1).max(100_000)

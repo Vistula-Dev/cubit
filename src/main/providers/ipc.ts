@@ -197,13 +197,29 @@ export async function registerProviders(
         error: 'Invalid Agent Run request.',
         runs: manager.agentRunSnapshots()
       })
+    let canRecordFailure = false
     try {
-      if (request.data.action === 'startExecutionProposal')
+      if (request.data.action === 'startExecutionProposal') {
+        const context = await projects.executionProposalContext(request.data.workItemId)
+        canRecordFailure = true
         await manager.startExecutionProposal({
           ...request.data,
-          ...(await projects.executionProposalContext(request.data.workItemId))
+          ...context
         })
-      else if (request.data.action === 'cancel') await manager.cancelAgentRun(request.data.runId)
+      } else if (request.data.action === 'startImplementationPlan') {
+        const context = await projects.implementationPlanContext(request.data.workItemId)
+        await projects.recordAgentRun(
+          {
+            kind: 'implementation_plan',
+            runId: request.data.runId,
+            workItemId: request.data.workItemId,
+            status: 'running'
+          },
+          request.data.target
+        )
+        canRecordFailure = true
+        await manager.startImplementationPlan({ ...request.data, ...context })
+      } else if (request.data.action === 'cancel') await manager.cancelAgentRun(request.data.runId)
       else if (request.data.action === 'discard')
         await manager.discardAgentRuns(request.data.workItemId)
       return agentRunReplySchema.parse({
@@ -212,9 +228,17 @@ export async function registerProviders(
         runs: manager.agentRunSnapshots()
       })
     } catch (error) {
-      if (request.data.action === 'startExecutionProposal')
+      if (
+        canRecordFailure &&
+        (request.data.action === 'startExecutionProposal' ||
+          request.data.action === 'startImplementationPlan')
+      )
         await projects
           .recordAgentRun({
+            kind:
+              request.data.action === 'startExecutionProposal'
+                ? 'execution_proposal'
+                : 'implementation_plan',
             runId: request.data.runId,
             workItemId: request.data.workItemId,
             status: 'failed',

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { providerIdSchema } from './providers'
+import { providerIdSchema } from './providers.ts'
 
 export const executionProfileSchema = z
   .object({

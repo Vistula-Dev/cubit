@@ -3,13 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { providerEnvironment } from '../providers/discovery.ts'
 import { OwnedProcess } from '../providers/OwnedProcess.ts'
-import { initializeSchema } from '../providers/protocol.ts'
+import { codexInitializeParams, initializeSchema } from '../providers/protocol.ts'
 
 export interface LocalModelMetadata {
   contextWindow: number
 }
 
-interface CodexExecutionProposalProcess {
+interface CodexReadOnlyProcess {
   close: () => Promise<void>
   process: OwnedProcess
 }
@@ -19,13 +19,13 @@ Use the shell tool through API tool calls. Never write a tool call as prose or J
 Run commands from the supplied working directory. Use git ls-files to list tracked files, rg to search, and the current shell's native read-only command to read files, such as cat on POSIX or Get-Content on PowerShell.
 Never modify files. Follow the developer instructions for the current task.`
 
-export async function startCodexExecutionProposalProcess(
+export async function startCodexReadOnlyProcess(
   executable: string,
   model: string,
   metadata: LocalModelMetadata,
   signal: AbortSignal
-): Promise<CodexExecutionProposalProcess> {
-  const home = await mkdtemp(join(tmpdir(), 'ai-agile-proposal-'))
+): Promise<CodexReadOnlyProcess> {
+  const home = await mkdtemp(join(tmpdir(), 'ai-agile-readonly-'))
   const catalog = join(home, 'models.json')
   await writeFile(
     catalog,
@@ -101,16 +101,7 @@ export async function startCodexExecutionProposalProcess(
     () => {}
   )
   try {
-    await child.request(
-      'initialize',
-      {
-        clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' },
-        capabilities: { experimentalApi: true, requestAttestation: false }
-      },
-      initializeSchema,
-      15_000,
-      signal
-    )
+    await child.request('initialize', codexInitializeParams, initializeSchema, 15_000, signal)
     child.initialized()
     return {
       process: child,

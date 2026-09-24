@@ -15,12 +15,19 @@ import {
 import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 import {
   createWorkItemTimelineEntry,
+  getCurrentExecutionProposal,
+  getCurrentImplementationPlanCorrection,
+  getCurrentImplementationPlanVersions,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
 import {
+  type AgentRunSnapshot,
   executionProposalRunEntries,
-  type ExecutionProposalRunSnapshot
+  implementationPlanRunEntries
 } from '../../shared/agentRuns.ts'
+import type { ExecutionProposal } from '../../shared/executionProposal.ts'
+import type { ImplementationPlan } from '../../shared/implementationPlan.ts'
+import type { ConversationModelTarget } from '../../shared/conversations.ts'
 import {
   PersistenceService,
   type PersistedAppState,
@@ -30,6 +37,15 @@ import {
 const executeFile = promisify(execFile)
 
 type RepositoryResult = { ok: true; path: string } | { ok: false; error: string }
+type ManualWorkItemLifecycle = Exclude<
+  WorkItemLifecycle,
+  | 'execution_proposal'
+  | 'execution_proposal_failed'
+  | 'preparing_implementation_plan'
+  | 'implementation_plan_ready'
+  | 'implementation_plan_failed'
+  | 'implementation_pending'
+>
 
 export class ProjectService {
   private readonly persistence: PersistenceService
@@ -228,13 +244,49 @@ export class ProjectService {
     }
   }
 
-  async recordAgentRun(snapshot: ExecutionProposalRunSnapshot): Promise<void> {
+  async implementationPlanContext(workItemId: string): Promise<{
+    cwd: string
+    workItemName: string
+    workItemDescription: string
+    executionProposal: ExecutionProposal
+    previousPlan?: ImplementationPlan
+    rejectionComment?: string
+  }> {
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const workItem = state.value.workItems.find(({ id }) => id === workItemId)
+    if (!workItem?.assistanceMode) throw new Error('Assisted Work Item was not found.')
+    const executionProposal = getCurrentExecutionProposal(workItem.timeline)
+    if (!executionProposal) throw new Error('A valid Execution Proposal is required.')
+    const lifecycle = getWorkItemLifecycle(workItem.timeline)
+    const correction = getCurrentImplementationPlanCorrection(workItem.timeline)
+    if (
+      lifecycle !== 'execution_proposal' &&
+      lifecycle !== 'implementation_plan_failed' &&
+      !(lifecycle === 'preparing_implementation_plan' && correction)
+    )
+      throw new Error('An Implementation Plan cannot be requested in the current state.')
+    return {
+      cwd: await this.executionDirectory(workItem.projectId),
+      workItemName: workItem.name,
+      workItemDescription: workItem.description,
+      executionProposal,
+      ...(correction ?? {})
+    }
+  }
+
+  async recordAgentRun(
+    snapshot: AgentRunSnapshot,
+    implementationPlanTarget?: ConversationModelTarget
+  ): Promise<void> {
     const saved = await this.persistence.update((state) => {
       const workItem = state.workItems.find(({ id }) => id === snapshot.workItemId)
       if (!workItem?.assistanceMode) return { ok: true, value: state }
-      const entries = executionProposalRunEntries(workItem, snapshot).map((entry) =>
-        createWorkItemTimelineEntry(entry)
-      )
+      const entries = (
+        snapshot.kind === 'execution_proposal'
+          ? executionProposalRunEntries(workItem, snapshot)
+          : implementationPlanRunEntries(workItem, snapshot, implementationPlanTarget)
+      ).map((entry) => createWorkItemTimelineEntry(entry))
       if (!entries.length) return { ok: true, value: state }
       return {
         ok: true,
@@ -394,6 +446,96 @@ export class ProjectService {
         }
       }
     }
+    if (command.action === 'resetWorkItem') {
+      const workItem = state.workItems.find(({ id }) => id === command.workItemId)
+      if (!workItem)
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Work Item was not found.' }
+        }
+      if (getWorkItemLifecycle(workItem.timeline) === 'draft')
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Work Item is already in Draft.' }
+        }
+      const ordering =
+        Math.max(
+          -1,
+          ...state.workItems
+            .filter(
+              (item) =>
+                item.projectId === workItem.projectId &&
+                getWorkItemLifecycle(item.timeline) === 'draft'
+            )
+            .map((item) => item.ordering)
+        ) + 1
+      return {
+        ok: true as const,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItem.id
+              ? {
+                  ...item,
+                  ordering,
+                  timeline: [
+                    ...item.timeline,
+                    createWorkItemTimelineEntry({
+                      type: 'moved_to_draft',
+                      description: 'Reset to Draft.'
+                    })
+                  ]
+                }
+              : item
+          )
+        }
+      }
+    }
+    if (
+      command.action === 'acceptImplementationPlan' ||
+      command.action === 'rejectImplementationPlan'
+    ) {
+      const workItem = state.workItems.find(({ id }) => id === command.workItemId)
+      if (!workItem)
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Work Item was not found.' }
+        }
+      if (
+        getWorkItemLifecycle(workItem.timeline) !== 'implementation_plan_ready' ||
+        !getCurrentExecutionProposal(workItem.timeline) ||
+        !getCurrentImplementationPlanVersions(workItem.timeline).length
+      )
+        return {
+          ok: false as const,
+          error: { code: 'invalid' as const, message: 'Gate 1 is not ready for a decision.' }
+        }
+      const decision: WorkItemTimelineEntryInput =
+        command.action === 'acceptImplementationPlan'
+          ? {
+              type: 'implementation_plan_accepted',
+              description: 'Implementation Plan accepted.'
+            }
+          : {
+              type: 'implementation_plan_rejected',
+              description: 'Implementation Plan rejected.',
+              payload: { comment: command.comment }
+            }
+      return {
+        ok: true as const,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItem.id
+              ? {
+                  ...item,
+                  timeline: [...item.timeline, createWorkItemTimelineEntry(decision)]
+                }
+              : item
+          )
+        }
+      }
+    }
     const workItem = state.workItems.find(({ id }) => id === command.workItemId)
     if (!workItem)
       return {
@@ -467,19 +609,14 @@ export class ProjectService {
   }
 }
 
-function moveTimelineEntry(
-  lifecycleState: Exclude<WorkItemLifecycle, 'execution_proposal' | 'execution_proposal_failed'>
-): WorkItemTimelineEntryInput {
+function moveTimelineEntry(lifecycleState: ManualWorkItemLifecycle): WorkItemTimelineEntryInput {
   const entries = {
     draft: { type: 'moved_to_draft', description: 'Moved to Draft.' },
     planning: { type: 'moved_to_planning', description: 'Moved to Planning.' },
     implementing: { type: 'moved_to_implementing', description: 'Moved to Implementing.' },
     review: { type: 'moved_to_review', description: 'Moved to Review.' },
     completed: { type: 'moved_to_complete', description: 'Moved to Complete.' }
-  } as const satisfies Record<
-    Exclude<WorkItemLifecycle, 'execution_proposal' | 'execution_proposal_failed'>,
-    WorkItemTimelineEntryInput
-  >
+  } as const satisfies Record<ManualWorkItemLifecycle, WorkItemTimelineEntryInput>
   return entries[lifecycleState]
 }
 

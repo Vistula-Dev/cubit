@@ -88,6 +88,15 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .extend(workItemFields.shape)
     .strict(),
   z.object({ action: z.literal('deleteWorkItem'), workItemId: z.uuid() }).strict(),
+  z.object({ action: z.literal('resetWorkItem'), workItemId: z.uuid() }).strict(),
+  z.object({ action: z.literal('acceptImplementationPlan'), workItemId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('rejectImplementationPlan'),
+      workItemId: z.uuid(),
+      comment: z.string().trim().min(1).max(100_000)
+    })
+    .strict(),
   z.object({ action: z.literal('workspaceOptions'), workItemId: z.uuid() }).strict(),
   z
     .object({
@@ -102,7 +111,14 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       workItemId: z.uuid(),
       lifecycleState: z
         .enum(workItemLifecycleStates)
-        .exclude(['execution_proposal', 'execution_proposal_failed']),
+        .exclude([
+          'execution_proposal',
+          'execution_proposal_failed',
+          'preparing_implementation_plan',
+          'implementation_plan_ready',
+          'implementation_plan_failed',
+          'implementation_pending'
+        ]),
       itemOrder: z.object({}).catchall(z.array(z.uuid()).max(10_000))
     })
     .strict(),

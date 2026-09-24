@@ -22,14 +22,20 @@ import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 import { AutomationView } from '@renderer/views/AutomationView'
 import { useState, type SubmitEvent } from 'react'
-import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
+import type { AgentRunSnapshot } from '../../../shared/agentRuns'
+import type { ConversationModelTarget } from '../../../shared/conversations'
 
 interface KanbanViewProps {
-  agentRuns: ExecutionProposalRunSnapshot[]
+  agentRuns: AgentRunSnapshot[]
   onCancelAgentRun: (runId: string) => void
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => Promise<void>
   onDeleteProject: () => Promise<void>
   onDeleteWorkItem: (workItem: WorkItem) => Promise<void>
+  onDecideImplementationPlan: (
+    workItem: WorkItem,
+    decision: 'accept' | 'reject',
+    comment?: string
+  ) => Promise<string | null>
   onEditProject: (name: string, description: string, color: string) => Promise<void>
   onEditWorkItem: (
     workItem: WorkItem,
@@ -48,7 +54,12 @@ interface KanbanViewProps {
     provider: 'ollama' | 'lmstudio',
     model: string
   ) => Promise<string | null>
+  onGenerateImplementationPlan: (
+    workItem: WorkItem,
+    target: ConversationModelTarget
+  ) => Promise<string | null>
   onOpenConversation: (conversationId?: string) => void
+  onResetWorkItem: (workItem: WorkItem) => Promise<void>
   onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]
@@ -195,12 +206,15 @@ function KanbanView({
   onCreateWorkItem,
   onDeleteProject,
   onDeleteWorkItem,
+  onDecideImplementationPlan,
   onEditProject,
   onEditWorkItem,
   onMoveWorkItem,
   onWorkspaceCreated,
   onGenerateExecutionProposal,
+  onGenerateImplementationPlan,
   onOpenConversation,
+  onResetWorkItem,
   onReturnToProjects,
   project,
   workItems
@@ -209,6 +223,9 @@ function KanbanView({
   const [editingProject, setEditingProject] = useState(false)
   const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
   const [viewMode, setViewMode] = useState<ProjectViewMode>('kanban')
+  const editingWorkItemRun = editingWorkItem
+    ? agentRuns.find(({ workItemId }) => workItemId === editingWorkItem.id)
+    : undefined
 
   return (
     <main className="mx-auto w-full max-w-7xl">
@@ -245,10 +262,14 @@ function KanbanView({
         ) : (
           <AutomationView
             agentRuns={agentRuns}
+            hasRepository={Boolean(project.repositoryLocation)}
             onCancelAgentRun={onCancelAgentRun}
+            onDecideImplementationPlan={onDecideImplementationPlan}
             onGenerateExecutionProposal={(workItem, provider, model) =>
               onGenerateExecutionProposal(workItem, provider, model)
             }
+            onGenerateImplementationPlan={onGenerateImplementationPlan}
+            onResetWorkItem={onResetWorkItem}
             workItems={workItems}
           />
         )}
@@ -267,7 +288,7 @@ function KanbanView({
       />
       {editingWorkItem && (
         <EditWorkItemModal
-          activeRun={agentRuns.find(({ workItemId }) => workItemId === editingWorkItem.id) ?? null}
+          activeRun={editingWorkItemRun?.kind === 'execution_proposal' ? editingWorkItemRun : null}
           anotherRunActive={agentRuns.some(
             ({ status, workItemId }) => status === 'running' && workItemId !== editingWorkItem.id
           )}

@@ -65,7 +65,7 @@ function ProposalMetric({ label, value }: ProposalMetricProps): React.JSX.Elemen
   )
 }
 
-function ProposalDetails({ proposal }: { proposal: ExecutionProposal }): React.JSX.Element {
+export function ProposalDetails({ proposal }: { proposal: ExecutionProposal }): React.JSX.Element {
   return (
     <Stack gap="md">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

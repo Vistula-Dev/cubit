@@ -1,44 +1,61 @@
-export type AgentRunSnapshot<Result> =
-  | Readonly<{ runId: string; workItemId: string; status: 'running' }>
-  | Readonly<{ runId: string; workItemId: string; status: 'completed'; result: Result }>
-  | Readonly<{ runId: string; workItemId: string; status: 'failed'; message: string }>
-  | Readonly<{ runId: string; workItemId: string; status: 'interrupted' }>
+export type AgentRunSnapshot<Result, Kind extends string = string> =
+  | Readonly<{ kind: Kind; runId: string; workItemId: string; status: 'running' }>
+  | Readonly<{
+      kind: Kind
+      runId: string
+      workItemId: string
+      status: 'completed'
+      result: Result
+    }>
+  | Readonly<{
+      kind: Kind
+      runId: string
+      workItemId: string
+      status: 'failed'
+      message: string
+    }>
+  | Readonly<{ kind: Kind; runId: string; workItemId: string; status: 'interrupted' }>
 
 export type AgentRunExecutor<Result> = (signal: AbortSignal) => Promise<Result>
-export type AgentRunListener<Result> = (snapshot: AgentRunSnapshot<Result>) => void
+export type AgentRunListener<Result, Kind extends string = string> = (
+  snapshot: AgentRunSnapshot<Result, Kind>
+) => void
 
-export class AgentRun<Result> {
+export class AgentRun<Result, Kind extends string = string> {
+  readonly kind: Kind
   readonly runId: string
   readonly workItemId: string
-  readonly done: Promise<AgentRunSnapshot<Result>>
+  readonly done: Promise<AgentRunSnapshot<Result, Kind>>
 
   private controller = new AbortController()
-  private current: AgentRunSnapshot<Result>
+  private current: AgentRunSnapshot<Result, Kind>
   private execute: AgentRunExecutor<Result>
-  private listener: AgentRunListener<Result>
+  private listener: AgentRunListener<Result, Kind>
   private failureMessage: string
-  private resolveDone!: (snapshot: AgentRunSnapshot<Result>) => void
+  private resolveDone!: (snapshot: AgentRunSnapshot<Result, Kind>) => void
   private started = false
 
   constructor(
+    kind: Kind,
     runId: string,
     workItemId: string,
     execute: AgentRunExecutor<Result>,
-    listener: AgentRunListener<Result>,
+    listener: AgentRunListener<Result, Kind>,
     failureMessage = 'Agent Run failed.'
   ) {
+    this.kind = kind
     this.runId = runId
     this.workItemId = workItemId
     this.execute = execute
     this.listener = listener
     this.failureMessage = failureMessage
-    this.current = { runId, workItemId, status: 'running' }
+    this.current = { kind, runId, workItemId, status: 'running' }
     this.done = new Promise((resolve) => {
       this.resolveDone = resolve
     })
   }
 
-  get snapshot(): AgentRunSnapshot<Result> {
+  get snapshot(): AgentRunSnapshot<Result, Kind> {
     return this.current
   }
 
@@ -52,28 +69,59 @@ export class AgentRun<Result> {
   cancel(): void {
     if (this.current.status !== 'running') return
     this.controller.abort()
-    this.finish({ runId: this.runId, workItemId: this.workItemId, status: 'interrupted' })
+    this.finish({
+      kind: this.kind,
+      runId: this.runId,
+      workItemId: this.workItemId,
+      status: 'interrupted'
+    })
+  }
+
+  discard(): void {
+    if (this.current.status !== 'running') return
+    this.controller.abort()
+    this.finish(
+      {
+        kind: this.kind,
+        runId: this.runId,
+        workItemId: this.workItemId,
+        status: 'interrupted'
+      },
+      false
+    )
   }
 
   private async run(): Promise<void> {
     try {
       const result = await this.execute(this.controller.signal)
-      this.finish({ runId: this.runId, workItemId: this.workItemId, status: 'completed', result })
-    } catch {
+      this.finish({
+        kind: this.kind,
+        runId: this.runId,
+        workItemId: this.workItemId,
+        status: 'completed',
+        result
+      })
+    } catch (error) {
       if (this.controller.signal.aborted) return
       this.finish({
+        kind: this.kind,
         runId: this.runId,
         workItemId: this.workItemId,
         status: 'failed',
-        message: this.failureMessage
+        message: safeFailureMessage(error, this.failureMessage)
       })
     }
   }
 
-  private finish(snapshot: AgentRunSnapshot<Result>): void {
+  private finish(snapshot: AgentRunSnapshot<Result, Kind>, notify = true): void {
     if (this.current.status !== 'running') return
     this.current = snapshot
-    this.listener(snapshot)
+    if (notify) this.listener(snapshot)
     this.resolveDone(snapshot)
   }
+}
+
+function safeFailureMessage(error: unknown, fallback: string): string {
+  if (!(error instanceof Error)) return fallback
+  return error.message.replace(/\s+/g, ' ').trim().slice(0, 300) || fallback
 }

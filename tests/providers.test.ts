@@ -14,6 +14,7 @@ import {
 } from '../src/shared/providers.ts'
 import {
   allowanceSchema,
+  codexInitializeParams,
   loginStartSchema,
   modelsPageSchema
 } from '../src/main/providers/protocol.ts'
@@ -29,6 +30,7 @@ const storage = {
 }
 
 test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; missing usage is not zero', () => {
+  assert.equal(codexInitializeParams.capabilities.experimentalApi, true)
   assert.equal(
     providerRequestSchema.safeParse({ action: 'exec', command: 'whoami' }).success,
     false
@@ -85,7 +87,7 @@ test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; mi
   assert.equal(page.data[0].supportedReasoningEfforts[0].reasoningEffort, 'future-effort')
 })
 
-test('execution proposal startup reports a safe directory error', async () => {
+test('read-only Agent Run startup reports a safe directory error', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'ai-agile-run-'))
   const manager = new ProviderManager(new ProviderStore(directory, storage))
   try {
@@ -98,6 +100,27 @@ test('execution proposal startup reports a safe directory error', async () => {
         workItemDescription: 'Use repository evidence.',
         provider: 'ollama',
         model: 'model',
+        cwd: join(directory, 'missing')
+      }),
+      /Choose an existing absolute project directory\./
+    )
+    await assert.rejects(
+      manager.startImplementationPlan({
+        action: 'startImplementationPlan',
+        runId: crypto.randomUUID(),
+        workItemId: crypto.randomUUID(),
+        workItemName: 'Plan a task',
+        workItemDescription: 'Use repository evidence.',
+        executionProposal: {
+          difficulty: 'easy',
+          modelCategory: 'balanced',
+          reasoningEffort: 'medium',
+          rationale: 'A bounded change.',
+          uncertainty: 'low',
+          missingContext: '',
+          executionLimits: { wallClockMinutes: 45 }
+        },
+        target: { providerId: 'ollama', modelId: 'model', effort: null },
         cwd: join(directory, 'missing')
       }),
       /Choose an existing absolute project directory\./
