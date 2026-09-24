@@ -1,5 +1,12 @@
 import { z } from 'zod'
 
+export const executionLimitsSchema = z
+  .object({
+    wallClockMinutes: z.number().int().positive().max(10_080)
+  })
+  .strict()
+export type ExecutionLimits = z.infer<typeof executionLimitsSchema>
+
 export const executionProposalSchema = z
   .object({
     difficulty: z
@@ -31,20 +38,10 @@ export const executionProposalSchema = z
       .describe(
         'The smallest one to three unresolved decisions that could materially change implementation, estimate, or acceptance tests; for high uncertainty, identify the divergent interpretation or scope fork; empty only when none remain, never "none" or "N/A".'
       ),
-    executionLimits: z
-      .object({
-        wallClockMinutes: z
-          .number()
-          .int()
-          .positive()
-          .describe(
-            'Realistic hard implementation budget in whole minutes, including testing; one optional field using existing patterns is 45-90 minutes.'
-          )
-      })
-      .describe('Hard limits proposed for the implementation stage.')
-      .strict()
+    executionLimits: executionLimitsSchema.describe(
+      'Hard limits proposed for the implementation stage.'
+    )
   })
   .strict()
 
 export type ExecutionProposal = z.infer<typeof executionProposalSchema>
-export type ExecutionLimits = ExecutionProposal['executionLimits']

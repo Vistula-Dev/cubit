@@ -29,6 +29,7 @@ interface AutomationViewProps {
     workItem: WorkItem,
     target: ConversationModelTarget
   ) => Promise<string | null>
+  onOpenImplementation: (workItem: WorkItem) => Promise<string | null>
   onResetWorkItem: (workItem: WorkItem) => Promise<void>
   workItems: WorkItem[]
 }
@@ -46,6 +47,7 @@ interface AutomationPagesProps {
     model: string
   ) => Promise<string | null>
   onGenerateImplementationPlan: (target: ConversationModelTarget) => Promise<string | null>
+  onOpenImplementation: () => Promise<string | null>
   onReset: () => Promise<void>
   workItem: WorkItem
 }
@@ -123,6 +125,7 @@ function AutomationPages({
   onDecideImplementationPlan,
   onGenerateExecutionProposal,
   onGenerateImplementationPlan,
+  onOpenImplementation,
   onReset,
   workItem
 }: AutomationPagesProps): React.JSX.Element {
@@ -186,7 +189,11 @@ function AutomationPages({
           />
         </Tabs.Panel>
         <Tabs.Panel value="gate-one">
-          <GateOneView onDecide={onDecideImplementationPlan} workItem={workItem} />
+          <GateOneView
+            onDecide={onDecideImplementationPlan}
+            onOpenImplementation={onOpenImplementation}
+            workItem={workItem}
+          />
         </Tabs.Panel>
       </Tabs>
       {workItem.lifecycleState !== 'draft' && (
@@ -208,6 +215,7 @@ export function AutomationView({
   onDecideImplementationPlan,
   onGenerateExecutionProposal,
   onGenerateImplementationPlan,
+  onOpenImplementation,
   onResetWorkItem,
   workItems
 }: AutomationViewProps): React.JSX.Element {
@@ -246,6 +254,7 @@ export function AutomationView({
           onGenerateImplementationPlan={(target) =>
             onGenerateImplementationPlan(selectedWorkItem, target)
           }
+          onOpenImplementation={() => onOpenImplementation(selectedWorkItem)}
           onReset={() => onResetWorkItem(selectedWorkItem)}
           workItem={selectedWorkItem}
         />

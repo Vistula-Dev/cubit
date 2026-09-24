@@ -11,7 +11,11 @@ export const workItemLifecycleStates = [
   'preparing_implementation_plan',
   'implementation_plan_ready',
   'implementation_plan_failed',
-  'implementation_pending'
+  'implementation_pending',
+  'implementation_paused',
+  'implementation_failed',
+  'implementation_cancelled',
+  'implementation_complete'
 ] as const
 
 export type WorkItemLifecycle = (typeof workItemLifecycleStates)[number]
@@ -20,7 +24,8 @@ export function getWorkItemLifecycle(
   timeline: readonly WorkItemTimelineEntry[]
 ): WorkItemLifecycle {
   for (let index = timeline.length - 1; index >= 0; index--) {
-    switch (timeline[index].type) {
+    const entry = timeline[index]
+    switch (entry.type) {
       case 'moved_to_planning':
         return 'planning'
       case 'moved_to_implementing':
@@ -43,6 +48,18 @@ export function getWorkItemLifecycle(
         return 'implementation_plan_failed'
       case 'implementation_plan_accepted':
         return 'implementation_pending'
+      case 'implementation_started':
+      case 'implementation_resumed':
+        return 'implementing'
+      case 'implementation_paused':
+        return 'implementation_paused'
+      case 'implementation_finished':
+        return 'implementation_complete'
+      case 'implementation_error':
+        if (entry.payload.terminal) return 'implementation_failed'
+        break
+      case 'implementation_cancelled':
+        return 'implementation_cancelled'
       case 'moved_to_draft':
       case 'work_item_created':
         return 'draft'

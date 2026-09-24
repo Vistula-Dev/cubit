@@ -499,7 +499,6 @@ function ProjectWorkspace({
       onGenerateExecutionProposal={state.generateExecutionProposal}
       onGenerateImplementationPlan={state.generateImplementationPlan}
       onMoveWorkItem={state.moveWorkItem}
-      onWorkspaceCreated={state.refresh}
       onOpenConversation={onOpenConversation}
       onResetWorkItem={state.resetWorkItem}
       onReturnToProjects={() => state.setSelectedProject(null)}

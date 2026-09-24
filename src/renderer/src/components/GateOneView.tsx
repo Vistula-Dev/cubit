@@ -12,6 +12,7 @@ import { ProposalDetails } from './ExecutionProposalView'
 
 interface GateOneViewProps {
   onDecide: (decision: 'accept' | 'reject', comment?: string) => Promise<string | null>
+  onOpenImplementation: () => Promise<string | null>
   workItem: WorkItem
 }
 
@@ -98,7 +99,11 @@ function GateDecisionControl({
   )
 }
 
-export function GateOneView({ onDecide, workItem }: GateOneViewProps): React.JSX.Element {
+export function GateOneView({
+  onDecide,
+  onOpenImplementation,
+  workItem
+}: GateOneViewProps): React.JSX.Element {
   const proposal = getCurrentExecutionProposal(workItem.timeline)
   const plan = getCurrentImplementationPlanVersions(workItem.timeline).at(-1)?.payload
   const correction = getCurrentImplementationPlanCorrection(workItem.timeline)
@@ -138,6 +143,18 @@ export function GateOneView({ onDecide, workItem }: GateOneViewProps): React.JSX
                 ? 'This Implementation Plan was rejected. Check the Implementation Plan page for regeneration status.'
                 : 'Gate 1 is not ready for a decision.'}
           </Text>
+        )}
+        {[
+          'implementation_pending',
+          'implementing',
+          'implementation_paused',
+          'implementation_failed',
+          'implementation_cancelled',
+          'implementation_complete'
+        ].includes(workItem.lifecycleState) && (
+          <Button onClick={() => void onOpenImplementation().then(setDecisionError)} type="button">
+            Open Implementation Run
+          </Button>
         )}
         {decisionError && (
           <Text className="text-danger" role="alert" size="sm">

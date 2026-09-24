@@ -68,9 +68,9 @@ test('public Project commands reject unusable repositories and retain the canoni
     assert.equal(workItem.ok, true)
     assert.equal(workItem.ok && workItem.workItems.length, 1)
     if (workItem.ok) {
-      await assert.rejects(
-        projects.executionProposalContext(workItem.workItems[0].id),
-        /Create a Work Item Workspace/
+      assert.equal(
+        (await projects.executionProposalContext(workItem.workItems[0].id)).cwd,
+        await realpath(validRepository)
       )
       await assert.rejects(
         projects.implementationPlanContext(workItem.workItems[0].id),

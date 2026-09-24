@@ -148,6 +148,35 @@ test('derives Implementation Plan and Gate 1 lifecycle states', () => {
   assert.equal(item.lifecycleState, 'implementation_pending')
 })
 
+test('derives Implementation Run lifecycle states', () => {
+  const item = WorkItem.create('project', 'Name', '', true, 0)
+  item.recordTimelineEntry({
+    type: 'implementation_started',
+    description: 'Implementation Run started.',
+    payload: {
+      target: { providerId: 'codex', modelId: 'gpt-5', effort: 'high' },
+      executionLimits: { wallClockMinutes: 90 }
+    }
+  })
+  assert.equal(item.lifecycleState, 'implementing')
+  item.recordTimelineEntry({
+    type: 'implementation_paused',
+    description: 'Implementation Run paused.'
+  })
+  assert.equal(item.lifecycleState, 'implementation_paused')
+  item.recordTimelineEntry({
+    type: 'implementation_resumed',
+    description: 'Implementation Run resumed.'
+  })
+  assert.equal(item.lifecycleState, 'implementing')
+  item.recordTimelineEntry({
+    type: 'implementation_finished',
+    description: 'Implementation Run finished.',
+    payload: { output: 'Done.' }
+  })
+  assert.equal(item.lifecycleState, 'implementation_complete')
+})
+
 test('keeps pre-reset events only as historical records', () => {
   const item = WorkItem.create('project', 'Assisted', '', true, 0)
   item.recordTimelineEntry({
