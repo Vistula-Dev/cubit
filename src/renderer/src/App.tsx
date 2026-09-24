@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ConversationView, { type ConversationSelection } from './views/ConversationView'
 import type { ProjectReply, ProjectRequest } from '../../shared/projects'
 import { getLatestImplementationPlanTarget } from '../../shared/workItemTimeline'
+import type { ProjectCheck } from '../../shared/checks'
 
 interface AppState {
   agentRuns: AgentRunSnapshot[]
@@ -29,7 +30,13 @@ interface AppState {
     decision: 'accept' | 'reject',
     comment?: string
   ) => Promise<string | null>
-  editProject: (project: Project, name: string, description: string, color: string) => Promise<void>
+  editProject: (
+    project: Project,
+    name: string,
+    description: string,
+    color: string,
+    checks: ProjectCheck[]
+  ) => Promise<void>
   editWorkItem: (
     workItem: WorkItem,
     name: string,
@@ -96,8 +103,8 @@ function useAppState(): AppState {
       return false
     }
     const nextProjects = reply.projects.map(
-      ({ id, name, description, color, repositoryLocation }) =>
-        new Project(name, description, color, repositoryLocation, id)
+      ({ id, name, description, color, repositoryLocation, checks }) =>
+        new Project(name, description, color, repositoryLocation, id, checks)
     )
     const nextWorkItems = reply.workItems.map(
       ({
@@ -183,9 +190,10 @@ function useAppState(): AppState {
     project: Project,
     name: string,
     description: string,
-    color: string
+    color: string,
+    checks: ProjectCheck[]
   ): Promise<void> =>
-    sendCommand({ action: 'edit', projectId: project.id, name, description, color })
+    sendCommand({ action: 'edit', projectId: project.id, name, description, color, checks })
 
   const deleteProject = async (project: Project): Promise<void> => {
     await Promise.all(
@@ -492,8 +500,8 @@ function ProjectWorkspace({
       onDeleteProject={() => state.deleteProject(project)}
       onDeleteWorkItem={state.deleteWorkItem}
       onDecideImplementationPlan={state.decideImplementationPlan}
-      onEditProject={(name, description, color) =>
-        state.editProject(project, name, description, color)
+      onEditProject={(name, description, color, checks) =>
+        state.editProject(project, name, description, color, checks)
       }
       onEditWorkItem={state.editWorkItem}
       onGenerateExecutionProposal={state.generateExecutionProposal}

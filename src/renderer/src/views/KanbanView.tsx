@@ -21,9 +21,12 @@ import { Project } from '@renderer/models/Project'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 import { AutomationView } from '@renderer/views/AutomationView'
+import { TerminalView } from '@renderer/views/TerminalView'
 import { useState, type SubmitEvent } from 'react'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 import type { ConversationModelTarget } from '../../../shared/conversations'
+import type { ProjectCheck } from '../../../shared/checks'
+import { ProjectChecksInput } from '@renderer/components/ProjectChecksInput'
 
 interface KanbanViewProps {
   agentRuns: AgentRunSnapshot[]
@@ -36,7 +39,12 @@ interface KanbanViewProps {
     decision: 'accept' | 'reject',
     comment?: string
   ) => Promise<string | null>
-  onEditProject: (name: string, description: string, color: string) => Promise<void>
+  onEditProject: (
+    name: string,
+    description: string,
+    color: string,
+    checks: ProjectCheck[]
+  ) => Promise<void>
   onEditWorkItem: (
     workItem: WorkItem,
     name: string,
@@ -67,7 +75,12 @@ interface KanbanViewProps {
 interface EditProjectModalProps {
   onClose: () => void
   onDeleteProject: () => Promise<void>
-  onEditProject: (name: string, description: string, color: string) => Promise<void>
+  onEditProject: (
+    name: string,
+    description: string,
+    color: string,
+    checks: ProjectCheck[]
+  ) => Promise<void>
   opened: boolean
   project: Project
 }
@@ -79,7 +92,7 @@ interface ProjectHeaderProps {
   project: Project
 }
 
-type ProjectViewMode = 'kanban' | 'automation'
+type ProjectViewMode = 'kanban' | 'automation' | 'terminal'
 
 function EditProjectModal({
   onClose,
@@ -92,6 +105,7 @@ function EditProjectModal({
   const [nameError, setNameError] = useState<string>()
   const [description, setDescription] = useState(project.description)
   const [color, setColor] = useState(project.color)
+  const [checks, setChecks] = useState(project.checks)
 
   const close = (): void => {
     setNameError(undefined)
@@ -105,7 +119,7 @@ function EditProjectModal({
       return
     }
 
-    await onEditProject(name, description, color)
+    await onEditProject(name, description, color, checks)
     onClose()
   }
 
@@ -132,6 +146,7 @@ function EditProjectModal({
               setNameError(undefined)
             }}
           />
+          <ProjectChecksInput checks={checks} onChange={setChecks} />
           <Button type="submit">Update Project</Button>
           <DeleteConfirmationControl
             confirmationText="Delete this project permanently? This will also discard all associated work items and runs."
@@ -238,7 +253,8 @@ function KanbanView({
           aria-label="Project view"
           data={[
             { label: 'Kanban', value: 'kanban' },
-            { label: 'Automation', value: 'automation' }
+            { label: 'Automation', value: 'automation' },
+            { label: 'Terminal', value: 'terminal' }
           ]}
           onChange={(value) => setViewMode(value as ProjectViewMode)}
           styles={{
@@ -257,7 +273,7 @@ function KanbanView({
             onOpenWorkItem={setEditingWorkItem}
             workItems={workItems}
           />
-        ) : (
+        ) : viewMode === 'automation' ? (
           <AutomationView
             agentRuns={agentRuns}
             hasRepository={Boolean(project.repositoryLocation)}
@@ -284,6 +300,8 @@ function KanbanView({
             onResetWorkItem={onResetWorkItem}
             workItems={workItems}
           />
+        ) : (
+          <TerminalView workItems={workItems} />
         )}
       </Box>
       <EditProjectModal

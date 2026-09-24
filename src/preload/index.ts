@@ -14,12 +14,19 @@ import {
   type ConversationAPI
 } from '../shared/conversations'
 import { projectReplySchema, projectRequestSchema, type ProjectAPI } from '../shared/projects'
+import {
+  terminalEventSchema,
+  terminalReplySchema,
+  terminalRequestSchema,
+  type TerminalAPI
+} from '../shared/terminal'
 
 interface AppApi {
   providers: ProviderAPI
   agentRuns: AgentRunAPI
   projects: ProjectAPI
   conversations: ConversationAPI
+  terminal: TerminalAPI
 }
 
 // Custom APIs for renderer
@@ -71,6 +78,20 @@ const api: AppApi = {
       }
       ipcRenderer.on('conversations:skills', receive)
       return () => ipcRenderer.removeListener('conversations:skills', receive)
+    }
+  },
+  terminal: {
+    request: async (request) => {
+      const input = terminalRequestSchema.parse(request)
+      return terminalReplySchema.parse(await ipcRenderer.invoke('terminal:request', input))
+    },
+    onEvent: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const result = terminalEventSchema.safeParse(value)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('terminal:event', receive)
+      return () => ipcRenderer.removeListener('terminal:event', receive)
     }
   }
 }

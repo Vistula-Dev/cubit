@@ -26,6 +26,9 @@ import {
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
 import type { ExecutionProfile, ImplementationRun } from '../../shared/implementationRuns.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
+import { CheckRunner } from '../checks/CheckRunner.ts'
+import type { CheckResult, ProjectCheck } from '../../shared/checks.ts'
+import { getWorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 
 interface ConversationSkillCacheEntry {
   projectId: string
@@ -34,6 +37,7 @@ interface ConversationSkillCacheEntry {
 }
 
 export class ConversationService {
+  private readonly checkRunner = new CheckRunner()
   private readonly conversations = new Map<string, CodexConversation>()
   private readonly implementationDeadlines = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly recordedActivityIds = new Set<string>()
@@ -194,6 +198,7 @@ export class ConversationService {
         return await this.cancelImplementation(request.conversationId)
       if (request.action === 'finishImplementation')
         return await this.finishImplementation(request.conversationId)
+      if (request.action === 'rerunChecks') return await this.rerunChecks(request.conversationId)
       const conversation: CodexConversation | undefined =
         'conversationId' in request
           ? this.conversations.get(request.conversationId)
@@ -332,6 +337,8 @@ export class ConversationService {
             error.message === 'Start an Implementation Run before sending to this Work Item.' ||
             error.message === 'Implementation Run cannot be continued from this Conversation.' ||
             error.message === 'Implementation Run is changing. Retry this action.' ||
+            error.message === 'Checks can only be re-run after Implementation finishes.' ||
+            error.message === 'Project has no checks to run.' ||
             error.message === 'Elicitation response is invalid.' ||
             error.message === 'An Agent Run is already active.' ||
             error.message === 'Implementation is already complete.' ||
@@ -349,7 +356,9 @@ export class ConversationService {
                 ? 'Conversation could not be deleted.'
                 : request.action === 'stop'
                   ? 'Conversation could not be stopped.'
-                  : 'Conversation Turn could not start. Check Codex and the Project repository.'
+                  : request.action === 'rerunChecks'
+                    ? 'Checks could not be run.'
+                    : 'Conversation Turn could not start. Check Codex and the Project repository.'
       })
     }
   }
@@ -908,10 +917,13 @@ export class ConversationService {
       const baseCommit = workItemState.value.workItems.find(({ id }) => id === current.workItemId)
         ?.workspace?.baseCommit
       if (!baseCommit) throw new Error('Work Item Workspace is unavailable.')
-      const changes = await repositoryChanges(
-        await this.workItemDirectory(current.workItemId!),
-        baseCommit
-      )
+      const workItem = workItemState.value.workItems.find(({ id }) => id === current.workItemId)
+      const checks = workItemState.value.projects.find(
+        ({ id }) => id === workItem?.projectId
+      )?.checks
+      if (!workItem || !checks) throw new Error('Project checks are unavailable.')
+      const workingDirectory = await this.workItemDirectory(current.workItemId!)
+      const changes = await repositoryChanges(workingDirectory, baseCommit)
       const acceptedAt = new Date().toISOString()
       const actionLedger = turns.flatMap(({ activities }) =>
         activities
@@ -966,6 +978,7 @@ export class ConversationService {
         }
       }))
       if (!saved.ok) throw new Error(saved.error.message)
+      await this.runChecks(current.workItemId!, run.id, checks, workingDirectory)
       conversation.retainRunHistory(retained.turns)
       await conversation.finishRun(run.id)
       this.clearDeadline(run.id)
@@ -977,6 +990,95 @@ export class ConversationService {
     } finally {
       this.runTransitions.delete(conversationId)
     }
+  }
+
+  private async runChecks(
+    workItemId: string,
+    runId: string,
+    checks: readonly ProjectCheck[],
+    workingDirectory: string
+  ): Promise<void> {
+    await this.appendTimeline(workItemId, {
+      agentRunId: runId,
+      type: 'checks_started',
+      description: `Running ${checks.length} Project check${checks.length === 1 ? '' : 's'}.`
+    })
+    const results: CheckResult[] = []
+    for (const check of checks) {
+      const result = await this.checkRunner.run(check, workingDirectory)
+      results.push(result)
+      await this.appendTimeline(workItemId, {
+        agentRunId: runId,
+        type: result.outcome === 'pass' ? 'check_successful' : 'check_failed',
+        description: `${check.name}: ${result.outcome}.`,
+        payload: result
+      })
+    }
+    const successful = results.filter(({ outcome }) => outcome === 'pass').length
+    const cancelled = results.filter(({ outcome }) => outcome === 'cancelled').length
+    const failed = results.length - successful - cancelled
+    await this.appendTimeline(workItemId, {
+      agentRunId: runId,
+      type: 'checks_complete',
+      description: `Checks complete: ${successful} successful, ${failed} failed, ${cancelled} cancelled.`,
+      payload: { successful, failed, cancelled }
+    })
+  }
+
+  private async rerunChecks(conversationId: string): Promise<ConversationReply> {
+    const conversation = this.conversations.get(conversationId)
+    if (!conversation) throw new Error('Checks can only be re-run after Implementation finishes.')
+    const current = await this.withRun(conversation.projection())
+    const run = current?.implementationRun
+    if (!current.workItemId || run?.status !== 'completed')
+      throw new Error('Checks can only be re-run after Implementation finishes.')
+    if (this.runTransitions.has(conversationId))
+      throw new Error('Implementation Run is changing. Retry this action.')
+    this.runTransitions.add(conversationId)
+    try {
+      const state = await this.persistence!.load()
+      if (!state.ok) throw new Error(state.error.message)
+      const workItem = state.value.workItems.find(({ id }) => id === current.workItemId)
+      if (
+        !workItem ||
+        !['implementation_complete', 'checks_failed'].includes(
+          getWorkItemLifecycle(workItem.timeline)
+        )
+      )
+        throw new Error('Checks can only be re-run after Implementation finishes.')
+      const checks = state.value.projects.find(({ id }) => id === workItem.projectId)?.checks
+      if (!checks?.length) throw new Error('Project has no checks to run.')
+      await this.runChecks(
+        current.workItemId,
+        run.id,
+        checks,
+        await this.workItemDirectory(current.workItemId)
+      )
+      return conversationReplySchema.parse({
+        ok: true,
+        conversation: await this.withRun(conversation.projection())
+      })
+    } finally {
+      this.runTransitions.delete(conversationId)
+    }
+  }
+
+  private async appendTimeline(
+    workItemId: string,
+    entry: WorkItemTimelineEntryInput
+  ): Promise<void> {
+    const saved = await this.persistence!.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) =>
+          item.id === workItemId
+            ? { ...item, timeline: [...item.timeline, createWorkItemTimelineEntry(entry)] }
+            : item
+        )
+      }
+    }))
+    if (!saved.ok) throw new Error(saved.error.message)
   }
 
   private async withRun(conversation: Conversation): Promise<Conversation> {

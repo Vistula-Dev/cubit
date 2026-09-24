@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { projectCheckSchema } from './checks.ts'
 import { workItemLifecycleStates } from './workItemLifecycle.ts'
 import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
 import { implementationRunSchema } from './implementationRuns.ts'
@@ -9,7 +10,8 @@ export const projectSchema = z
     name: z.string().trim().min(1).max(200),
     description: z.string().max(100_000),
     color: z.string().min(1).max(200),
-    repositoryLocation: z.string().min(1).max(4096)
+    repositoryLocation: z.string().min(1).max(4096),
+    checks: z.array(projectCheckSchema).max(100).default([])
   })
   .strict()
 export type ProjectData = z.infer<typeof projectSchema>
@@ -70,7 +72,7 @@ const stateReply = {
 
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
-    .omit({ id: true })
+    .omit({ id: true, checks: true })
     .extend({ action: z.literal('create') })
     .strict(),
   projectFields.extend({ action: z.literal('edit'), projectId: z.uuid() }).strict(),
@@ -109,6 +111,8 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
           'implementation_paused',
           'implementation_failed',
           'implementation_cancelled',
+          'checking',
+          'checks_failed',
           'implementation_complete'
         ]),
       itemOrder: z.object({}).catchall(z.array(z.uuid()).max(10_000))

@@ -18,6 +18,7 @@ import {
   getCurrentExecutionProposal,
   getCurrentImplementationPlanCorrection,
   getCurrentImplementationPlanVersions,
+  getCurrentWorkItemTimeline,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
 import {
@@ -48,6 +49,8 @@ type ManualWorkItemLifecycle = Exclude<
   | 'implementation_paused'
   | 'implementation_failed'
   | 'implementation_cancelled'
+  | 'checking'
+  | 'checks_failed'
   | 'implementation_complete'
 >
 
@@ -84,7 +87,8 @@ export class ProjectService {
           name: command.name,
           description: command.description,
           color: command.color,
-          repositoryLocation: repository.path
+          repositoryLocation: repository.path,
+          checks: []
         }
         const saved = await this.persistence.update((state) => ({
           ok: true,
@@ -212,6 +216,22 @@ export class ProjectService {
     return this.workItemExecutionDirectory(workItemId)
   }
 
+  async terminalDirectory(workItemId: string): Promise<string> {
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const workItem = state.value.workItems.find(({ id }) => id === workItemId)
+    const currentTimeline = workItem ? getCurrentWorkItemTimeline(workItem.timeline) : []
+    if (
+      !workItem ||
+      !['implementation_complete', 'checks_failed'].includes(
+        getWorkItemLifecycle(workItem.timeline)
+      ) ||
+      currentTimeline.at(-1)?.type !== 'checks_complete'
+    )
+      throw new Error('The terminal becomes available after Implementation checks finish.')
+    return this.workItemExecutionDirectory(workItemId)
+  }
+
   async executionProposalContext(workItemId: string): Promise<{
     cwd: string
     workItemName: string
@@ -315,7 +335,8 @@ export class ProjectService {
                   ...project,
                   name: command.name,
                   description: command.description,
-                  color: command.color
+                  color: command.color,
+                  checks: command.checks
                 })
               : project
           )
