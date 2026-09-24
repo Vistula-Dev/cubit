@@ -97,18 +97,31 @@ export class CodexConversation {
   }
 
   projection(): Conversation {
+    const seenRunIds = new Set<string>()
+    let previousTurn: ConversationTurnRecord | undefined
     return {
       ...this.record,
-      turns: this.record.turns.map((turn) => ({
-        ...turn,
-        messages: turn.messages.map((message) => ({ ...message })),
-        activities: turn.activities.map((activity) => ({ ...activity })),
-        prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
-        assistantText: turn.messages
-          .filter(({ role }) => role === 'assistant')
-          .map(({ content }) => content)
-          .join('')
-      }))
+      turns: this.record.turns.map((turn) => {
+        const legacyInjected = Boolean(
+          turn.runId &&
+          (!seenRunIds.has(turn.runId) ||
+            (previousTurn?.runId === turn.runId && previousTurn.status === 'interrupted'))
+        )
+        if (turn.runId) seenRunIds.add(turn.runId)
+        previousTurn = turn
+        return {
+          ...turn,
+          messages: turn.messages.map((message) => ({ ...message })),
+          activities: turn.activities.map((activity) => ({ ...activity })),
+          promptOrigin:
+            turn.promptOrigin === 'injected' || legacyInjected ? 'injected' : ('user' as const),
+          prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
+          assistantText: turn.messages
+            .filter(({ role }) => role === 'assistant')
+            .map(({ content }) => content)
+            .join('')
+        }
+      })
     }
   }
 
@@ -121,7 +134,7 @@ export class CodexConversation {
     cwd: string,
     connect: ConversationConnector,
     skill?: ConversationSkill & { path: string },
-    governed?: { runId: string; profile: ExecutionProfile }
+    governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' }
   ): Promise<void> {
     if (this.active) throw new Error('A Conversation Turn is already active.')
     await this.pendingProcessStop
@@ -131,6 +144,7 @@ export class CodexConversation {
       id: randomUUID(),
       messages: [this.message('user', prompt, now)],
       activities: [],
+      promptOrigin: governed?.promptOrigin ?? 'user',
       runId: governed?.runId ?? null,
       status: 'starting',
       error: null,

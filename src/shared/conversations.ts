@@ -47,6 +47,7 @@ export const conversationTurnRecordSchema = z
     id,
     messages: z.array(conversationMessageSchema).max(10_000),
     activities: z.array(conversationActivitySchema).max(10_000).default([]),
+    promptOrigin: z.enum(['user', 'injected']).default('user'),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
     createdAt: timestamp,

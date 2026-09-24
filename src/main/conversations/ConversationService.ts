@@ -334,6 +334,7 @@ export class ConversationService {
             error.message === 'Implementation Run is changing. Retry this action.' ||
             error.message === 'Elicitation response is invalid.' ||
             error.message === 'An Agent Run is already active.' ||
+            error.message === 'Implementation is already complete.' ||
             error.message === 'Accept Planning before starting Implementation.' ||
             error.message === 'Accept an Implementation Plan before starting Implementation.' ||
             error.message ===
@@ -659,6 +660,8 @@ export class ConversationService {
     const plan = approvedImplementationPlan(workItem)
     if (!workItem || !plan)
       throw new Error('Accept an Implementation Plan before starting Implementation.')
+    if (workItem.implementationRuns.some(({ status }) => status === 'completed'))
+      throw new Error('Implementation is already complete.')
     if (profile.accessScope !== 'workspace-write' || profile.interactionMode !== 'autonomous')
       throw new Error('Implementation Runs require autonomous workspace-write access.')
     if (
@@ -689,6 +692,11 @@ export class ConversationService {
     try {
       const saved = await this.persistence.update((state) => {
         const current = state.workItems.find(({ id }) => id === workItem.id)
+        if (current?.implementationRuns.some(({ status }) => status === 'completed'))
+          return {
+            ok: false,
+            error: { code: 'invalid' as const, message: 'Implementation is already complete.' }
+          }
         if (
           !current ||
           !approvedImplementationPlan(current) ||
@@ -735,7 +743,7 @@ export class ConversationService {
         cwd,
         this.connect,
         undefined,
-        { runId: run.id, profile }
+        { runId: run.id, profile, promptOrigin: 'injected' }
       )
       return conversationReplySchema.parse({
         ok: true,
@@ -814,7 +822,7 @@ export class ConversationService {
         await this.workItemDirectory(current.workItemId),
         this.connect,
         undefined,
-        { runId: run.id, profile: run.profile }
+        { runId: run.id, profile: run.profile, promptOrigin: 'injected' }
       )
       return conversationReplySchema.parse({
         ok: true,
@@ -1290,6 +1298,7 @@ function toRecord(conversation: Conversation): ConversationRecord {
       id: turn.id,
       messages: turn.messages,
       activities: turn.activities,
+      promptOrigin: turn.promptOrigin,
       runId: turn.runId,
       status: turn.status,
       error: turn.error,
@@ -1317,7 +1326,7 @@ async function repositoryChanges(
   committedDiff: string
   workingTreeDiff: string
 }> {
-  const [diff, untracked, committedDiff, workingTreeDiff, stagedDiff, status] = await Promise.all([
+  const [diff, untracked, committedDiff, unstagedDiff, stagedDiff] = await Promise.all([
     executeFile('git', ['diff', '--name-only', '-z', baseCommit], { cwd, windowsHide: true }),
     executeFile('git', ['ls-files', '--others', '--exclude-standard', '-z'], {
       cwd,
@@ -1328,7 +1337,7 @@ async function repositoryChanges(
       windowsHide: true,
       maxBuffer: 10_000_000
     }),
-    executeFile('git', ['diff', '--no-ext-diff', 'HEAD'], {
+    executeFile('git', ['diff', '--no-ext-diff'], {
       cwd,
       windowsHide: true,
       maxBuffer: 10_000_000
@@ -1337,10 +1346,6 @@ async function repositoryChanges(
       cwd,
       windowsHide: true,
       maxBuffer: 10_000_000
-    }),
-    executeFile('git', ['status', '--short', '--untracked-files=all'], {
-      cwd,
-      windowsHide: true
     })
   ])
   const untrackedFiles = untracked.stdout.split('\0').filter(Boolean)
@@ -1373,7 +1378,7 @@ async function repositoryChanges(
   return {
     changedFiles: [...new Set([...diff.stdout.split('\0').filter(Boolean), ...untrackedFiles])],
     committedDiff: committedDiff.stdout,
-    workingTreeDiff: [status.stdout, stagedDiff.stdout, workingTreeDiff.stdout, ...untrackedDiffs]
+    workingTreeDiff: [stagedDiff.stdout, unstagedDiff.stdout, ...untrackedDiffs]
       .filter(Boolean)
       .join('\n')
   }

@@ -37,10 +37,14 @@ import {
 import { BackButton } from '../components/BackButton'
 import { AssistantMarkdown } from '../components/AssistantMarkdown'
 import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
+import GitDiff from '../components/GitDiff'
 import { ModelTargetSelect } from '../components/ModelTargetSelect'
 import type { Project } from '../models/Project'
 import type { WorkItemData } from '../../../shared/projects'
-import type { ExecutionProfile } from '../../../shared/implementationRuns'
+import {
+  implementationRunDisplayName,
+  type ExecutionProfile
+} from '../../../shared/implementationRuns'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle'
 import { getCurrentExecutionProposal } from '../../../shared/workItemTimeline'
 import type { ExecutionProposal } from '../../../shared/executionProposal'
@@ -90,6 +94,21 @@ function upsertConversation(current: Conversation[], next: Conversation): Conver
   return [next, ...current.filter(({ id }) => id !== next.id)]
 }
 
+function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
+  if (turn.promptOrigin === 'user')
+    return <Text className="whitespace-pre-wrap">{turn.prompt}</Text>
+  return (
+    <details className="rounded-md border border-foreground-secondary bg-background-secondary p-2">
+      <summary className="cursor-pointer text-sm text-foreground-secondary">
+        Show injected prompt
+      </summary>
+      <Text className="mt-2 whitespace-pre-wrap" size="sm">
+        {turn.prompt}
+      </Text>
+    </details>
+  )
+}
+
 function Turn({
   canPromote,
   onPromote,
@@ -103,10 +122,12 @@ function Turn({
 }): React.JSX.Element {
   return (
     <Stack gap="xs">
-      <Text fw={700}>You</Text>
-      <Text className="whitespace-pre-wrap">{turn.prompt}</Text>
+      <Text fw={700}>{turn.promptOrigin === 'user' ? 'You' : 'Application'}</Text>
+      <TurnPrompt turn={turn} />
       <Text fw={700}>Codex</Text>
-      {turn.runId && <Text size="sm">Implementation Run {turn.runId}</Text>}
+      {turn.runId && (
+        <Text size="sm">Implementation Run {implementationRunDisplayName(turn.runId)}</Text>
+      )}
       {turn.assistantText ? (
         <AssistantMarkdown content={turn.assistantText} />
       ) : (
@@ -786,7 +807,7 @@ function ImplementationResults({ workItem }: { workItem: WorkItemData }): React.
         .filter(({ stageResult }) => stageResult)
         .map((run) => (
           <Stack key={run.id} gap="xs">
-            <Text size="sm">Run {run.id}</Text>
+            <Text size="sm">Run {implementationRunDisplayName(run.id)}</Text>
             <AssistantMarkdown content={run.stageResult!.content} />
             <Text size="sm">
               Changed files: {run.stageResult!.changedFiles.join(', ') || 'none'}
@@ -794,23 +815,11 @@ function ImplementationResults({ workItem }: { workItem: WorkItemData }): React.
             <Text fw={600} size="sm">
               Committed changes
             </Text>
-            <Text
-              className="overflow-x-auto whitespace-pre rounded-md bg-background p-2"
-              component="pre"
-              size="xs"
-            >
-              {run.stageResult!.committedDiff || 'No committed changes.'}
-            </Text>
+            <GitDiff diff={run.stageResult!.committedDiff} empty="No committed changes." />
             <Text fw={600} size="sm">
               Uncommitted changes
             </Text>
-            <Text
-              className="overflow-x-auto whitespace-pre rounded-md bg-background p-2"
-              component="pre"
-              size="xs"
-            >
-              {run.stageResult!.workingTreeDiff || 'No uncommitted changes.'}
-            </Text>
+            <GitDiff diff={run.stageResult!.workingTreeDiff} empty="No uncommitted changes." />
             {run.actionLedger.map((entry, index) => (
               <Text key={`${entry.timestamp}-${index}`} size="sm">
                 {entry.type}: {entry.title} · {entry.status}
@@ -831,7 +840,6 @@ function PromotionControls({
   runInProgress,
   target,
   workItem,
-  workItemId,
   onWorkItemsChange
 }: {
   acceptPlanning: () => Promise<void>
@@ -841,15 +849,17 @@ function PromotionControls({
   runInProgress: boolean
   target: ConversationModelTarget | null
   workItem: WorkItemData | null
-  workItemId: string
   onWorkItemsChange: () => Promise<void>
 }): React.JSX.Element {
   const implementationPlanAccepted = workItem?.timeline.some(
     ({ type }) => type === 'implementation_plan_accepted'
   )
+  const implementationComplete = workItem?.implementationRuns.some(
+    ({ status }) => status === 'completed'
+  )
   return (
     <Stack gap="xs">
-      <Text>Conversation is bound to Work Item {workItem?.name ?? workItemId}.</Text>
+      {workItem && <Text>Conversation is bound to Work Item {workItem.name}.</Text>}
       <Button
         disabled={planningAccepted || (!workItem?.promotion && !workItem?.description.trim())}
         onClick={async () => {
@@ -877,7 +887,7 @@ function PromotionControls({
           Worktree: {workItem.workspace.branch} from {workItem.workspace.baseCommit.slice(0, 12)}
         </Text>
       )}
-      {implementationPlanAccepted && workItem && !runInProgress && (
+      {implementationPlanAccepted && workItem && !runInProgress && !implementationComplete && (
         <ExecutionProfileControl
           active={active}
           onStartImplementation={onStartImplementation}
@@ -963,14 +973,19 @@ export default function ConversationView(props: ConversationViewProps): React.JS
   const runActive = run?.status === 'active'
   const runInProgress =
     run?.status === 'starting' || run?.status === 'active' || run?.status === 'paused'
+  const implementationComplete = workItem?.implementationRuns.some(
+    ({ status }) => status === 'completed'
+  )
   const implementationPlanAccepted = workItem?.timeline.some(
     ({ type }) => type === 'implementation_plan_accepted'
   )
   const blocked =
     conversation?.workItemId && implementationPlanAccepted && !runActive
-      ? run?.status === 'paused'
-        ? 'Resume the Implementation Run before sending.'
-        : 'Start an Implementation Run before sending to this Work Item.'
+      ? implementationComplete
+        ? 'Implementation is complete.'
+        : run?.status === 'paused'
+          ? 'Resume the Implementation Run before sending.'
+          : 'Start an Implementation Run before sending to this Work Item.'
       : (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
         ? 'Select an available Model Target before sending.'
         : null
@@ -982,8 +997,10 @@ export default function ConversationView(props: ConversationViewProps): React.JS
         <ConversationHeader {...props} locked={projectLocked} />
         {conversation?.implementationRun && (
           <Text size="sm">
-            Work Item {conversation.workItemId} · {stage ?? 'Implementation'} · Run{' '}
-            {conversation.implementationRun.id} · {conversation.implementationRun.status} ·{' '}
+            {workItem ? `Work Item ${workItem.name}` : 'Loading Work Item…'} ·{' '}
+            {stage ?? 'Implementation'} · Run{' '}
+            {implementationRunDisplayName(conversation.implementationRun.id)} ·{' '}
+            {conversation.implementationRun.status} ·{' '}
             {conversation.implementationRun.profile.target.modelId} ·{' '}
             {conversation.implementationRun.profile.target.effort ?? 'default effort'} ·{' '}
             {conversation.implementationRun.profile.executionLimits.wallClockMinutes} minutes
@@ -1076,7 +1093,6 @@ export default function ConversationView(props: ConversationViewProps): React.JS
             runInProgress={Boolean(runInProgress)}
             target={target}
             workItem={workItem}
-            workItemId={conversation.workItemId}
           />
         )}
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">

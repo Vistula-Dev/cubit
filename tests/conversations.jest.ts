@@ -452,6 +452,19 @@ describe('public Conversation contract', () => {
       expect((await service.load()).ok).toBe(true)
       const start = (): ReturnType<ConversationService['request']> =>
         service.request({ action: 'startImplementation', conversationId, profile })
+      const cancellable = await start()
+      expect(cancellable.ok).toBe(true)
+      await writeFile(join(workspace, 'cancelled-run.txt'), 'preserved')
+      expect(
+        await service.request({ action: 'cancelImplementation', conversationId })
+      ).toMatchObject({ ok: true, conversation: { implementationRun: { status: 'cancelled' } } })
+      const cancelled = await persistence.load()
+      expect(cancelled.ok && cancelled.value.workItems[0].implementationRuns[0].status).toBe(
+        'cancelled'
+      )
+      expect(await readFile(join(workspace, 'cancelled-run.txt'), 'utf8')).toBe('preserved')
+      await rm(join(workspace, 'cancelled-run.txt'))
+
       const started = await start()
       expect(started.ok).toBe(true)
       if (!started.ok) return
@@ -459,12 +472,13 @@ describe('public Conversation contract', () => {
       expect(started.conversation?.turns.at(-1)?.runId).toBe(
         started.conversation?.implementationRun?.id
       )
+      expect(started.conversation?.turns.at(-1)?.promptOrigin).toBe('injected')
       expect(await start()).toEqual({ ok: false, error: 'A Conversation Turn is already active.' })
-      expect(claims).toBe(1)
+      expect(claims).toBe(2)
       await service.request({ action: 'pauseImplementation', conversationId })
-      expect(releases).toBe(1)
+      expect(releases).toBe(2)
       const state = await persistence.load()
-      expect(state.ok && state.value.workItems[0].implementationRuns[0]).toMatchObject({
+      expect(state.ok && state.value.workItems[0].implementationRuns.at(-1)).toMatchObject({
         status: 'paused',
         profile
       })
@@ -485,7 +499,14 @@ describe('public Conversation contract', () => {
       expect(events.at(-1)?.conversation.turns.at(-1)?.runId).toBe(
         started.conversation?.implementationRun?.id
       )
-      expect(events.at(-1)?.conversation.turns).toHaveLength(2)
+      expect(
+        events
+          .at(-1)
+          ?.conversation.turns.filter(
+            ({ runId }) => runId === started.conversation?.implementationRun?.id
+          )
+      ).toHaveLength(2)
+      expect(events.at(-1)?.conversation.turns.at(-1)?.promptOrigin).toBe('injected')
       expect(
         await service.request({ action: 'send', conversationId, prompt: 'activity' })
       ).toMatchObject({ ok: true })
@@ -536,27 +557,21 @@ describe('public Conversation contract', () => {
         'Implement the approved Implementation Plan'
       )
       expect(reviewed.ok && reviewed.value.conversations[0].turns[0].activities).toEqual([])
-      expect(reviewed.ok && reviewed.value.conversations[0].turns[2].messages.at(-1)?.content).toBe(
+      expect(
+        reviewed.ok && reviewed.value.conversations[0].turns.map(({ promptOrigin }) => promptOrigin)
+      ).toEqual(['injected', 'injected', 'injected', 'user'])
+      expect(reviewed.ok && reviewed.value.conversations[0].turns[3].messages.at(-1)?.content).toBe(
         'Hello world'
       )
-      expect(releases).toBe(2)
+      expect(releases).toBe(3)
       expect(
         events.some(
           ({ conversation }) =>
             conversation.turns.at(-1)?.runId === started.conversation?.implementationRun?.id
         )
       ).toBe(true)
-      const nextRun = await start()
-      expect(nextRun.ok).toBe(true)
-      await writeFile(join(workspace, 'cancelled-run.txt'), 'preserved')
-      expect(
-        await service.request({ action: 'cancelImplementation', conversationId })
-      ).toMatchObject({ ok: true, conversation: { implementationRun: { status: 'cancelled' } } })
-      const cancelled = await persistence.load()
-      expect(cancelled.ok && cancelled.value.workItems[0].implementationRuns[1].status).toBe(
-        'cancelled'
-      )
-      expect(await readFile(join(workspace, 'cancelled-run.txt'), 'utf8')).toBe('preserved')
+      expect(await start()).toEqual({ ok: false, error: 'Implementation is already complete.' })
+      expect(claims).toBe(3)
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
