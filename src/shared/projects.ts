@@ -35,10 +35,6 @@ export const workItemWorkspaceSchema = z
   .strict()
 export type WorkItemWorkspace = z.infer<typeof workItemWorkspaceSchema>
 
-export const workspaceBaseSchema = z
-  .object({ commit: z.string().regex(/^[0-9a-f]{40,64}$/), subject: z.string() })
-  .strict()
-
 export const workItemSchema = z
   .object({
     id: z.uuid(),
@@ -97,14 +93,6 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       comment: z.string().trim().min(1).max(100_000)
     })
     .strict(),
-  z.object({ action: z.literal('workspaceOptions'), workItemId: z.uuid() }).strict(),
-  z
-    .object({
-      action: z.literal('createWorkspace'),
-      workItemId: z.uuid(),
-      baseCommit: z.string().regex(/^[0-9a-f]{40,64}$/)
-    })
-    .strict(),
   z
     .object({
       action: z.literal('moveWorkItem'),
@@ -117,7 +105,11 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
           'preparing_implementation_plan',
           'implementation_plan_ready',
           'implementation_plan_failed',
-          'implementation_pending'
+          'implementation_pending',
+          'implementation_paused',
+          'implementation_failed',
+          'implementation_cancelled',
+          'implementation_complete'
         ]),
       itemOrder: z.object({}).catchall(z.array(z.uuid()).max(10_000))
     })
@@ -131,10 +123,6 @@ export const projectReplySchema = z.discriminatedUnion('ok', [
     .object({
       ok: z.literal(true),
       project: projectSchema.nullable().optional(),
-      workspaceOptions: z
-        .object({ bases: z.array(workspaceBaseSchema), dirtyFiles: z.array(z.string()) })
-        .strict()
-        .optional(),
       ...stateReply
     })
     .strict(),

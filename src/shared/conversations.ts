@@ -47,6 +47,7 @@ export const conversationTurnRecordSchema = z
     id,
     messages: z.array(conversationMessageSchema).max(10_000),
     activities: z.array(conversationActivitySchema).max(10_000).default([]),
+    promptOrigin: z.enum(['user', 'injected']).default('user'),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
     createdAt: timestamp,
@@ -175,6 +176,9 @@ export const conversationRequestSchema = z.union([
       ])
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
+  z.object({ action: z.literal('pauseImplementation'), conversationId: id }).strict(),
+  z.object({ action: z.literal('resumeImplementation'), conversationId: id }).strict(),
+  z.object({ action: z.literal('cancelImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('finishImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z.object({ action: z.literal('bindWorkItem'), workItemId: id }).strict(),

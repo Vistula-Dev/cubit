@@ -45,6 +45,10 @@ type ManualWorkItemLifecycle = Exclude<
   | 'implementation_plan_ready'
   | 'implementation_plan_failed'
   | 'implementation_pending'
+  | 'implementation_paused'
+  | 'implementation_failed'
+  | 'implementation_cancelled'
+  | 'implementation_complete'
 >
 
 export class ProjectService {
@@ -72,9 +76,6 @@ export class ProjectService {
     try {
       const command = request.data
       if (command.action === 'state') return this.stateReply()
-      if (command.action === 'workspaceOptions') return this.workspaceOptions(command.workItemId)
-      if (command.action === 'createWorkspace')
-        return this.createWorkspace(command.workItemId, command.baseCommit)
       if (command.action === 'create') {
         const repository = await resolveRepository(command.repositoryLocation)
         if (!repository.ok) return projectReplySchema.parse(repository)
@@ -137,69 +138,39 @@ export class ProjectService {
           (await realpath(resolve(main, mainGit.stdout.trim())))
       )
         throw new Error('Wrong Work Item Workspace.')
-      await Promise.all([
-        executeFile('git', ['merge-base', '--is-ancestor', workItem.workspace.baseCommit, 'HEAD'], {
-          cwd: main,
-          windowsHide: true
-        }),
-        executeFile('git', ['merge-base', '--is-ancestor', workItem.workspace.baseCommit, 'HEAD'], {
-          cwd: path,
-          windowsHide: true
-        })
-      ])
+      await executeFile(
+        'git',
+        ['merge-base', '--is-ancestor', workItem.workspace.baseCommit, 'HEAD'],
+        { cwd: path, windowsHide: true }
+      )
     } catch {
       throw new Error('Work Item Workspace no longer matches its recorded branch and base.')
     }
     return repository.path
   }
 
-  private async workspaceOptions(workItemId: string): Promise<ProjectReply> {
+  async prepareWorkItemExecutionDirectory(workItemId: string): Promise<string> {
     const state = await this.persistence.load()
-    if (!state.ok) return this.failure(state.error.message)
+    if (!state.ok) throw new Error(state.error.message)
     const workItem = state.value.workItems.find(({ id }) => id === workItemId)
-    if (!workItem) return this.failure('Work Item was not found.')
+    if (!workItem) throw new Error('Work Item was not found.')
     const cwd = await this.executionDirectory(workItem.projectId)
-    const [{ stdout: history }, { stdout: status }] = await Promise.all([
-      executeFile('git', ['log', '-30', '--format=%H%x09%s'], { cwd, windowsHide: true }).catch(
-        () => ({ stdout: '' })
-      ),
-      executeFile('git', ['status', '--short', '--untracked-files=all'], {
-        cwd,
-        windowsHide: true
-      })
-    ])
-    const bases = history
-      .trim()
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => {
-        const [commit, ...subject] = line.split('\t')
-        return { commit, subject: subject.join('\t') }
-      })
-    const dirtyFiles = status.split(/\r?\n/).filter(Boolean)
-    return projectReplySchema.parse({
-      ...this.success(state.value),
-      workspaceOptions: { bases, dirtyFiles }
-    })
-  }
-
-  private async createWorkspace(workItemId: string, baseCommit: string): Promise<ProjectReply> {
-    const state = await this.persistence.load()
-    if (!state.ok) return this.failure(state.error.message)
-    const workItem = state.value.workItems.find(({ id }) => id === workItemId)
-    if (!workItem) return this.failure('Work Item was not found.')
-    if (workItem.workspace) return this.failure('Work Item Workspace already exists.')
-    const cwd = await this.executionDirectory(workItem.projectId)
-    const { stdout } = await executeFile(
+    const { stdout: status } = await executeFile(
       'git',
-      ['rev-parse', '--verify', `${baseCommit}^{commit}`],
-      {
-        cwd,
-        windowsHide: true
-      }
-    ).catch(() => ({ stdout: '' }))
-    if (stdout.trim() !== baseCommit)
-      return this.failure('Choose an existing committed base before creating a Workspace.')
+      ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
+      { cwd, windowsHide: true }
+    )
+    if (status)
+      throw new Error(
+        'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.'
+      )
+    if (workItem.workspace) return this.workItemExecutionDirectory(workItemId)
+
+    const { stdout } = await executeFile('git', ['rev-parse', '--verify', 'HEAD^{commit}'], {
+      cwd,
+      windowsHide: true
+    })
+    const baseCommit = stdout.trim()
     const path = this.persistence.workspaceDirectory(workItemId)
     const branch = `ai-agile/${workItemId}`
     await mkdir(dirname(path), { recursive: true })
@@ -218,14 +189,27 @@ export class ProjectService {
         value: {
           ...current,
           workItems: current.workItems.map((item) =>
-            item.id === workItemId ? { ...item, workspace: { baseCommit, branch } } : item
+            item.id === workItemId
+              ? {
+                  ...item,
+                  workspace: { baseCommit, branch },
+                  timeline: [
+                    ...item.timeline,
+                    createWorkItemTimelineEntry({
+                      type: 'git_worktree_created',
+                      description: 'Git Worktree created.',
+                      payload: { repositoryPath: path, branch, baseCommit }
+                    })
+                  ]
+                }
+              : item
           )
         }
       }
     })
-    return saved.ok
-      ? this.stateReply()
-      : this.failure(`Workspace was created but could not be recorded: ${saved.error.message}`)
+    if (!saved.ok)
+      throw new Error(`Workspace was created but could not be recorded: ${saved.error.message}`)
+    return this.workItemExecutionDirectory(workItemId)
   }
 
   async executionProposalContext(workItemId: string): Promise<{
@@ -238,7 +222,7 @@ export class ProjectService {
     const workItem = state.value.workItems.find(({ id }) => id === workItemId)
     if (!workItem?.assistanceMode) throw new Error('Assisted Work Item was not found.')
     return {
-      cwd: await this.workItemExecutionDirectory(workItemId),
+      cwd: await this.executionDirectory(workItem.projectId),
       workItemName: workItem.name,
       workItemDescription: workItem.description
     }
@@ -312,10 +296,7 @@ export class ProjectService {
   }
 
   private apply(
-    command: Exclude<
-      ProjectRequest,
-      { action: 'create' | 'state' | 'workspaceOptions' | 'createWorkspace' }
-    >,
+    command: Exclude<ProjectRequest, { action: 'create' | 'state' }>,
     state: PersistedAppState
   ): PersistenceResult<PersistedAppState> {
     if (command.action === 'edit') {

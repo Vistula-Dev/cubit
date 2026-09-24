@@ -1,4 +1,14 @@
-import { ActionIcon, Button, Group, Select, Stack, Text, Textarea, Title } from '@mantine/core'
+import {
+  ActionIcon,
+  Button,
+  Group,
+  NumberInput,
+  Select,
+  Stack,
+  Text,
+  Textarea,
+  Title
+} from '@mantine/core'
 import {
   ChatCircleTextIcon,
   PencilSimpleIcon,
@@ -27,12 +37,17 @@ import {
 import { BackButton } from '../components/BackButton'
 import { AssistantMarkdown } from '../components/AssistantMarkdown'
 import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
+import GitDiff from '../components/GitDiff'
 import { ModelTargetSelect } from '../components/ModelTargetSelect'
 import type { Project } from '../models/Project'
 import type { WorkItemData } from '../../../shared/projects'
-import type { ExecutionProfile } from '../../../shared/implementationRuns'
-import { WorkItemWorkspaceControl } from '../components/WorkItemWorkspaceControl'
+import {
+  implementationRunDisplayName,
+  type ExecutionProfile
+} from '../../../shared/implementationRuns'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle'
+import { getCurrentExecutionProposal } from '../../../shared/workItemTimeline'
+import type { ExecutionProposal } from '../../../shared/executionProposal'
 
 interface ConversationViewProps {
   conversationId: string | null
@@ -63,6 +78,9 @@ interface ConversationController {
   promote: (turnId: string) => Promise<void>
   acceptPlanning: () => Promise<void>
   startImplementation: (profile: ExecutionProfile) => Promise<void>
+  pauseImplementation: () => Promise<void>
+  resumeImplementation: () => Promise<void>
+  cancelImplementation: () => Promise<void>
   finishImplementation: () => Promise<void>
   respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   rename: (conversationId: string, title: string) => Promise<void>
@@ -74,6 +92,21 @@ interface ConversationController {
 
 function upsertConversation(current: Conversation[], next: Conversation): Conversation[] {
   return [next, ...current.filter(({ id }) => id !== next.id)]
+}
+
+function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
+  if (turn.promptOrigin === 'user')
+    return <Text className="whitespace-pre-wrap">{turn.prompt}</Text>
+  return (
+    <details className="rounded-md border border-foreground-secondary bg-background-secondary p-2">
+      <summary className="cursor-pointer text-sm text-foreground-secondary">
+        Show injected prompt
+      </summary>
+      <Text className="mt-2 whitespace-pre-wrap" size="sm">
+        {turn.prompt}
+      </Text>
+    </details>
+  )
 }
 
 function Turn({
@@ -89,10 +122,12 @@ function Turn({
 }): React.JSX.Element {
   return (
     <Stack gap="xs">
-      <Text fw={700}>You</Text>
-      <Text className="whitespace-pre-wrap">{turn.prompt}</Text>
+      <Text fw={700}>{turn.promptOrigin === 'user' ? 'You' : 'Application'}</Text>
+      <TurnPrompt turn={turn} />
       <Text fw={700}>Codex</Text>
-      {turn.runId && <Text size="sm">Implementation Run {turn.runId}</Text>}
+      {turn.runId && (
+        <Text size="sm">Implementation Run {implementationRunDisplayName(turn.runId)}</Text>
+      )}
       {turn.assistantText ? (
         <AssistantMarkdown content={turn.assistantText} />
       ) : (
@@ -200,6 +235,7 @@ function Composer({
   onSend,
   onStop,
   runActive,
+  stopLabel,
   skills
 }: {
   active: boolean
@@ -208,6 +244,7 @@ function Composer({
   onSend: (prompt: string) => Promise<void>
   onStop: () => Promise<void>
   runActive: boolean
+  stopLabel: string
   skills: ConversationSkill[]
 }): React.JSX.Element {
   const [prompt, setPrompt] = useState('')
@@ -247,11 +284,11 @@ function Composer({
       )}
       {active ? (
         <Button
-          aria-label="Stop active Conversation Turn"
+          aria-label={stopLabel}
           leftSection={<StopIcon aria-hidden />}
           onClick={() => void onStop()}
         >
-          Stop
+          {stopLabel}
         </Button>
       ) : (
         <Button
@@ -384,6 +421,18 @@ function useConversation(
     startImplementation: (profile) =>
       conversation
         ? request({ action: 'startImplementation', conversationId: conversation.id, profile })
+        : Promise.resolve(),
+    pauseImplementation: () =>
+      conversation
+        ? request({ action: 'pauseImplementation', conversationId: conversation.id })
+        : Promise.resolve(),
+    resumeImplementation: () =>
+      conversation
+        ? request({ action: 'resumeImplementation', conversationId: conversation.id })
+        : Promise.resolve(),
+    cancelImplementation: () =>
+      conversation
+        ? request({ action: 'cancelImplementation', conversationId: conversation.id })
         : Promise.resolve(),
     finishImplementation: () =>
       conversation
@@ -700,40 +749,48 @@ function ConversationHeader({
 function ExecutionProfileControl({
   active,
   onStartImplementation,
+  proposal,
   target
 }: {
   active: boolean
   onStartImplementation: (profile: ExecutionProfile) => Promise<void>
+  proposal: ExecutionProposal | null
   target: ConversationModelTarget | null
 }): React.JSX.Element {
-  const [accessScope, setAccessScope] = useState<ExecutionProfile['accessScope']>('workspace-write')
-  const [interactionMode, setInteractionMode] =
-    useState<ExecutionProfile['interactionMode']>('autonomous')
+  const [wallClockMinutes, setWallClockMinutes] = useState(
+    proposal?.executionLimits.wallClockMinutes ?? 90
+  )
   return (
     <Stack gap="xs">
-      <Text fw={600}>Review Execution Profile</Text>
+      <Text fw={600}>Implementation Run</Text>
+      {proposal && (
+        <Text size="sm">
+          Suggested: {proposal.modelCategory} model, {proposal.reasoningEffort} reasoning,{' '}
+          {proposal.executionLimits.wallClockMinutes} minutes
+        </Text>
+      )}
       <Text size="sm">
         Model Target: {target?.modelId ?? 'none'} · Reasoning effort: {target?.effort ?? 'default'}
       </Text>
-      <Select
+      <NumberInput
         classNames={{ input: 'bg-background text-foreground border-foreground-secondary' }}
-        label="Access Scope"
-        data={['read-only', 'workspace-write']}
-        value={accessScope}
-        onChange={(value) => setAccessScope(value as ExecutionProfile['accessScope'])}
-      />
-      <Select
-        classNames={{ input: 'bg-background text-foreground border-foreground-secondary' }}
-        label="Interaction Mode"
-        data={['autonomous', 'supervised']}
-        value={interactionMode}
-        onChange={(value) => setInteractionMode(value as ExecutionProfile['interactionMode'])}
+        label="Wall-clock limit (minutes)"
+        max={10_080}
+        min={1}
+        onChange={(value) => setWallClockMinutes(Number(value) || 1)}
+        value={wallClockMinutes}
       />
       <Button
         className="!bg-background-secondary !text-foreground"
         disabled={active || !target}
         onClick={() =>
-          target && void onStartImplementation({ target, accessScope, interactionMode })
+          target &&
+          void onStartImplementation({
+            target,
+            accessScope: 'workspace-write',
+            interactionMode: 'autonomous',
+            executionLimits: { wallClockMinutes }
+          })
         }
       >
         Start Implementation Run
@@ -742,23 +799,27 @@ function ExecutionProfileControl({
   )
 }
 
-function AcceptedImplementationResults({
-  workItem
-}: {
-  workItem: WorkItemData
-}): React.JSX.Element {
+function ImplementationResults({ workItem }: { workItem: WorkItemData }): React.JSX.Element {
   return (
     <Stack gap="xs">
-      <Text fw={600}>Accepted Implementation result</Text>
+      <Text fw={600}>Implementation results</Text>
       {workItem.implementationRuns
         .filter(({ stageResult }) => stageResult)
         .map((run) => (
           <Stack key={run.id} gap="xs">
-            <Text size="sm">Run {run.id}</Text>
+            <Text size="sm">Run {implementationRunDisplayName(run.id)}</Text>
             <AssistantMarkdown content={run.stageResult!.content} />
             <Text size="sm">
               Changed files: {run.stageResult!.changedFiles.join(', ') || 'none'}
             </Text>
+            <Text fw={600} size="sm">
+              Committed changes
+            </Text>
+            <GitDiff diff={run.stageResult!.committedDiff} empty="No committed changes." />
+            <Text fw={600} size="sm">
+              Uncommitted changes
+            </Text>
+            <GitDiff diff={run.stageResult!.workingTreeDiff} empty="No uncommitted changes." />
             {run.actionLedger.map((entry, index) => (
               <Text key={`${entry.timestamp}-${index}`} size="sm">
                 {entry.type}: {entry.title} · {entry.status}
@@ -776,25 +837,29 @@ function PromotionControls({
   active,
   onStartImplementation,
   planningAccepted,
-  runActive,
+  runInProgress,
   target,
   workItem,
-  workItemId,
   onWorkItemsChange
 }: {
   acceptPlanning: () => Promise<void>
   active: boolean
   onStartImplementation: (profile: ExecutionProfile) => Promise<void>
   planningAccepted: boolean
-  runActive: boolean
+  runInProgress: boolean
   target: ConversationModelTarget | null
   workItem: WorkItemData | null
-  workItemId: string
   onWorkItemsChange: () => Promise<void>
 }): React.JSX.Element {
+  const implementationPlanAccepted = workItem?.timeline.some(
+    ({ type }) => type === 'implementation_plan_accepted'
+  )
+  const implementationComplete = workItem?.implementationRuns.some(
+    ({ status }) => status === 'completed'
+  )
   return (
     <Stack gap="xs">
-      <Text>Conversation is bound to Work Item {workItem?.name ?? workItemId}.</Text>
+      {workItem && <Text>Conversation is bound to Work Item {workItem.name}.</Text>}
       <Button
         disabled={planningAccepted || (!workItem?.promotion && !workItem?.description.trim())}
         onClick={async () => {
@@ -815,13 +880,22 @@ function PromotionControls({
         <Text size="sm">Accepted Planning result: {workItem.promotion.planningResult.content}</Text>
       )}
       {workItem?.implementationRuns.some(({ stageResult }) => stageResult) && (
-        <AcceptedImplementationResults workItem={workItem} />
+        <ImplementationResults workItem={workItem} />
       )}
-      {workItem && <WorkItemWorkspaceControl workItem={workItem} onCreated={onWorkItemsChange} />}
-      {planningAccepted && workItem?.workspace && !runActive && (
+      {workItem?.workspace && (
+        <Text size="sm">
+          Worktree: {workItem.workspace.branch} from {workItem.workspace.baseCommit.slice(0, 12)}
+        </Text>
+      )}
+      {implementationPlanAccepted && workItem && !runInProgress && !implementationComplete && (
         <ExecutionProfileControl
           active={active}
           onStartImplementation={onStartImplementation}
+          proposal={
+            workItem.implementationRuns.length
+              ? null
+              : getCurrentExecutionProposal(workItem.timeline)
+          }
           target={target}
         />
       )}
@@ -835,6 +909,9 @@ export default function ConversationView(props: ConversationViewProps): React.JS
     active,
     acceptPlanning,
     startImplementation,
+    pauseImplementation,
+    resumeImplementation,
+    cancelImplementation,
     finishImplementation,
     respondToPermission,
     conversation,
@@ -892,10 +969,23 @@ export default function ConversationView(props: ConversationViewProps): React.JS
   }, [conversationId, project, target])
   const selectedProvider = statuses.find(({ id }) => id === target?.providerId)
   const selectedModel = selectedProvider?.models.some(({ id }) => id === target?.modelId)
-  const runActive = conversation?.implementationRun?.status === 'active'
+  const run = conversation?.implementationRun
+  const runActive = run?.status === 'active'
+  const runInProgress =
+    run?.status === 'starting' || run?.status === 'active' || run?.status === 'paused'
+  const implementationComplete = workItem?.implementationRuns.some(
+    ({ status }) => status === 'completed'
+  )
+  const implementationPlanAccepted = workItem?.timeline.some(
+    ({ type }) => type === 'implementation_plan_accepted'
+  )
   const blocked =
-    conversation?.workItemId && planningAccepted && !runActive
-      ? 'Start an Implementation Run before sending to this Work Item.'
+    conversation?.workItemId && implementationPlanAccepted && !runActive
+      ? implementationComplete
+        ? 'Implementation is complete.'
+        : run?.status === 'paused'
+          ? 'Resume the Implementation Run before sending.'
+          : 'Start an Implementation Run before sending to this Work Item.'
       : (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
         ? 'Select an available Model Target before sending.'
         : null
@@ -907,25 +997,53 @@ export default function ConversationView(props: ConversationViewProps): React.JS
         <ConversationHeader {...props} locked={projectLocked} />
         {conversation?.implementationRun && (
           <Text size="sm">
-            Work Item {conversation.workItemId} · {stage ?? 'Implementation'} · Run{' '}
-            {conversation.implementationRun.id} · {conversation.implementationRun.status} ·{' '}
+            {workItem ? `Work Item ${workItem.name}` : 'Loading Work Item…'} ·{' '}
+            {stage ?? 'Implementation'} · Run{' '}
+            {implementationRunDisplayName(conversation.implementationRun.id)} ·{' '}
+            {conversation.implementationRun.status} ·{' '}
             {conversation.implementationRun.profile.target.modelId} ·{' '}
             {conversation.implementationRun.profile.target.effort ?? 'default effort'} ·{' '}
-            {conversation.implementationRun.profile.accessScope} ·{' '}
-            {conversation.implementationRun.profile.interactionMode}
+            {conversation.implementationRun.profile.executionLimits.wallClockMinutes} minutes
           </Text>
         )}
-        {runActive && !active && (
-          <Button
-            className="!bg-background-secondary !text-foreground"
-            onClick={async () => {
-              await finishImplementation()
-              await onWorkItemsChange()
-              await refreshWorkItem()
-            }}
-          >
-            Accept Implementation result for Review
-          </Button>
+        {runInProgress && (
+          <Group>
+            {run?.status === 'paused' && (
+              <Button
+                onClick={() =>
+                  void resumeImplementation().then(async () => {
+                    await onWorkItemsChange()
+                    await refreshWorkItem()
+                  })
+                }
+              >
+                Resume Run
+              </Button>
+            )}
+            {runActive && !active && (
+              <Button
+                className="!bg-background-secondary !text-foreground"
+                onClick={async () => {
+                  await finishImplementation()
+                  await onWorkItemsChange()
+                  await refreshWorkItem()
+                }}
+              >
+                Finish Run
+              </Button>
+            )}
+            <Button
+              className="bg-danger text-foreground hover:!bg-danger"
+              onClick={() =>
+                void cancelImplementation().then(async () => {
+                  await onWorkItemsChange()
+                  await refreshWorkItem()
+                })
+              }
+            >
+              Cancel Run
+            </Button>
+          </Group>
         )}
         <ConversationHistory
           activeId={conversation?.id}
@@ -936,7 +1054,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
           onSelect={select}
         />
         <ModelTargetHeader
-          active={active || runActive}
+          active={active || Boolean(runInProgress)}
           disabled={!project}
           login={login}
           onSelect={selectTarget}
@@ -972,10 +1090,9 @@ export default function ConversationView(props: ConversationViewProps): React.JS
               await refreshWorkItem()
             }}
             planningAccepted={planningAccepted}
-            runActive={runActive}
+            runInProgress={Boolean(runInProgress)}
             target={target}
             workItem={workItem}
-            workItemId={conversation.workItemId}
           />
         )}
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
@@ -987,8 +1104,17 @@ export default function ConversationView(props: ConversationViewProps): React.JS
           blocked={blocked}
           disabled={!project}
           onSend={send}
-          onStop={stop}
+          onStop={
+            runActive
+              ? async () => {
+                  await pauseImplementation()
+                  await onWorkItemsChange()
+                  await refreshWorkItem()
+                }
+              : stop
+          }
           runActive={runActive}
+          stopLabel={runActive ? 'Pause Run' : 'Stop'}
           skills={skills}
         />
       </Stack>

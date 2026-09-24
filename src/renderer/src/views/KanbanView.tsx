@@ -48,7 +48,6 @@ interface KanbanViewProps {
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
   ) => Promise<void>
-  onWorkspaceCreated: () => Promise<void>
   onGenerateExecutionProposal: (
     workItem: WorkItem,
     provider: 'ollama' | 'lmstudio',
@@ -210,7 +209,6 @@ function KanbanView({
   onEditProject,
   onEditWorkItem,
   onMoveWorkItem,
-  onWorkspaceCreated,
   onGenerateExecutionProposal,
   onGenerateImplementationPlan,
   onOpenConversation,
@@ -269,6 +267,20 @@ function KanbanView({
               onGenerateExecutionProposal(workItem, provider, model)
             }
             onGenerateImplementationPlan={onGenerateImplementationPlan}
+            onOpenImplementation={async (workItem) => {
+              try {
+                const reply = await window.api.conversations.request({
+                  action: 'bindWorkItem',
+                  workItemId: workItem.id
+                })
+                if (!reply.ok) return reply.error
+                if (!reply.conversation) return 'Implementation Conversation could not be opened.'
+                onOpenConversation(reply.conversation.id)
+                return null
+              } catch {
+                return 'Implementation controls are unavailable.'
+              }
+            }}
             onResetWorkItem={onResetWorkItem}
             workItems={workItems}
           />
@@ -306,10 +318,6 @@ function KanbanView({
             onGenerateExecutionProposal(editingWorkItem, provider, model)
           }
           onOpenConversation={(conversationId) => onOpenConversation(conversationId)}
-          onWorkspaceCreated={async () => {
-            await onWorkspaceCreated()
-            setEditingWorkItem(null)
-          }}
           opened
           workItem={editingWorkItem}
         />

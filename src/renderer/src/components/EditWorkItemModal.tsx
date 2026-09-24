@@ -3,7 +3,6 @@ import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmati
 import { ExecutionProposalControl } from '@renderer/components/ExecutionProposalControl'
 import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
 import { WorkItemTimeline } from '@renderer/components/WorkItemTimeline'
-import { WorkItemWorkspaceControl } from '@renderer/components/WorkItemWorkspaceControl'
 import { getLatestExecutionProposal } from '@renderer/models/agentRuns'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { useState, type SubmitEvent } from 'react'
@@ -21,7 +20,6 @@ interface EditWorkItemModalProps {
     model: string
   ) => Promise<string | null>
   onOpenConversation: (conversationId: string) => void
-  onWorkspaceCreated: () => Promise<void>
   opened: boolean
   workItem: WorkItem
 }
@@ -35,7 +33,6 @@ export function EditWorkItemModal({
   onEdit,
   onGenerateExecutionProposal,
   onOpenConversation,
-  onWorkspaceCreated,
   opened,
   workItem
 }: EditWorkItemModalProps): React.JSX.Element {
@@ -123,7 +120,6 @@ export function EditWorkItemModal({
             <ExecutionProposalControl
               activeRun={activeRun}
               anotherRunActive={anotherRunActive}
-              hasWorkspace={Boolean(workItem.workspace)}
               onCancel={onCancelAgentRun}
               onGenerate={async (provider, model) => {
                 const trimmedName = name.trim()
@@ -138,7 +134,6 @@ export function EditWorkItemModal({
             />
           )}
           <WorkItemTimeline entries={workItem.timeline} />
-          <WorkItemWorkspaceControl onCreated={onWorkspaceCreated} workItem={workItem} />
           {assistanceMode && (
             <Button
               className="!bg-background-secondary !text-foreground"

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { conversationModelTargetSchema, type ConversationModelTarget } from './conversations.ts'
 import { executionProposalSchema, type ExecutionProposal } from './executionProposal.ts'
+import { executionLimitsSchema } from './executionProposal.ts'
 import { implementationPlanSchema, type ImplementationPlan } from './implementationPlan.ts'
 
 export const timelineEntryLevels = [
@@ -24,6 +25,17 @@ export const workItemTimelineEntryTypes = [
   'implementation_plan_failed',
   'implementation_plan_accepted',
   'implementation_plan_rejected',
+  'git_worktree_created',
+  'implementation_started',
+  'implementation_resumed',
+  'implementation_paused',
+  'implementation_cancelled',
+  'implementation_agent_delta',
+  'implementation_tool_used',
+  'implementation_command_run',
+  'implementation_finished',
+  'implementation_warning',
+  'implementation_error',
   'moved_to_draft',
   'moved_to_planning',
   'moved_to_implementing',
@@ -43,6 +55,17 @@ export const workItemTimelineEntryCatalog = {
   implementation_plan_failed: { label: 'Implementation Plan Failed', level: 'error' },
   implementation_plan_accepted: { label: 'Implementation Plan Accepted', level: 'decision' },
   implementation_plan_rejected: { label: 'Implementation Plan Rejected', level: 'decision' },
+  git_worktree_created: { label: 'Git Worktree Created', level: 'info' },
+  implementation_started: { label: 'Implementation Started', level: 'decision' },
+  implementation_resumed: { label: 'Implementation Resumed', level: 'decision' },
+  implementation_paused: { label: 'Implementation Paused', level: 'decision' },
+  implementation_cancelled: { label: 'Implementation Cancelled', level: 'decision' },
+  implementation_agent_delta: { label: 'Implementation Agent Delta', level: 'debug' },
+  implementation_tool_used: { label: 'Implementation Tool Used', level: 'debug' },
+  implementation_command_run: { label: 'Implementation Command Run', level: 'debug' },
+  implementation_finished: { label: 'Implementation Finished', level: 'info' },
+  implementation_warning: { label: 'Implementation Warning', level: 'warning' },
+  implementation_error: { label: 'Implementation Error', level: 'error' },
   moved_to_draft: { label: 'Moved to Draft', level: 'decision' },
   moved_to_planning: { label: 'Moved to Planning', level: 'decision' },
   moved_to_implementing: { label: 'Moved to Implementing', level: 'decision' },
@@ -68,6 +91,9 @@ const entryWithoutPayloadSchema = z
       'work_item_created',
       'execution_proposal_requested',
       'implementation_plan_accepted',
+      'implementation_resumed',
+      'implementation_paused',
+      'implementation_cancelled',
       'moved_to_draft',
       'moved_to_planning',
       'moved_to_implementing',
@@ -119,6 +145,75 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
       ...baseEntry,
       type: z.literal('implementation_plan_rejected'),
       payload: z.object({ comment: z.string().trim().min(1).max(100_000) }).strict()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('git_worktree_created'),
+      payload: z
+        .object({
+          repositoryPath: z.string().min(1).max(4096),
+          branch: z.string().min(1).max(4096),
+          baseCommit: z.string().regex(/^[0-9a-f]{40,64}$/)
+        })
+        .strict()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('implementation_started'),
+      payload: z
+        .object({ target: conversationModelTargetSchema, executionLimits: executionLimitsSchema })
+        .strict()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('implementation_agent_delta'),
+      payload: z.object({ content: z.string().max(1_000_000) }).strict()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('implementation_tool_used'),
+      payload: z
+        .object({ tool: z.string().min(1).max(500), parameters: z.string().max(1_000_000) })
+        .strict()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('implementation_command_run'),
+      payload: z
+        .object({ command: z.string().min(1).max(100_000), output: z.string().max(1_000_000) })
+        .strict()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('implementation_finished'),
+      payload: z
+        .object({ output: z.string().max(1_000_000) })
+        .strict()
+        .optional()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.enum(['implementation_warning', 'implementation_error']),
+      payload: z
+        .object({
+          message: z.string().min(1).max(1_000_000),
+          terminal: z.boolean().default(false)
+        })
+        .strict()
     })
     .strict()
 ])

@@ -36,6 +36,8 @@ type ConversationConnector = (
   target: ConversationModelTarget | null
 ) => Promise<CodexConnection>
 
+const implementationInstructions = `Work only inside the current Git worktree. You may create commits and temporary branches for this Implementation Run, but finish on its primary branch with one HEAD. Never modify, merge, rebase, or check out a branch used by another worktree. Never fetch, pull, push, create a pull request, deploy, release, or otherwise interact with a remote repository. Do not read or write files outside the current repository. Follow the supplied execution limit and stop cleanly when interrupted.`
+
 export class CodexConversation {
   readonly id: string
   readonly projectId: string
@@ -63,8 +65,6 @@ export class CodexConversation {
   >()
   private readonly runPermissions = new Set<string>()
   private permissionRunId?: string
-  private activeProfile?: ExecutionProfile
-  private activeWorkspace?: string
 
   constructor(
     projectId: string,
@@ -97,18 +97,31 @@ export class CodexConversation {
   }
 
   projection(): Conversation {
+    const seenRunIds = new Set<string>()
+    let previousTurn: ConversationTurnRecord | undefined
     return {
       ...this.record,
-      turns: this.record.turns.map((turn) => ({
-        ...turn,
-        messages: turn.messages.map((message) => ({ ...message })),
-        activities: turn.activities.map((activity) => ({ ...activity })),
-        prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
-        assistantText: turn.messages
-          .filter(({ role }) => role === 'assistant')
-          .map(({ content }) => content)
-          .join('')
-      }))
+      turns: this.record.turns.map((turn) => {
+        const legacyInjected = Boolean(
+          turn.runId &&
+          (!seenRunIds.has(turn.runId) ||
+            (previousTurn?.runId === turn.runId && previousTurn.status === 'interrupted'))
+        )
+        if (turn.runId) seenRunIds.add(turn.runId)
+        previousTurn = turn
+        return {
+          ...turn,
+          messages: turn.messages.map((message) => ({ ...message })),
+          activities: turn.activities.map((activity) => ({ ...activity })),
+          promptOrigin:
+            turn.promptOrigin === 'injected' || legacyInjected ? 'injected' : ('user' as const),
+          prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
+          assistantText: turn.messages
+            .filter(({ role }) => role === 'assistant')
+            .map(({ content }) => content)
+            .join('')
+        }
+      })
     }
   }
 
@@ -121,7 +134,7 @@ export class CodexConversation {
     cwd: string,
     connect: ConversationConnector,
     skill?: ConversationSkill & { path: string },
-    governed?: { runId: string; profile: ExecutionProfile }
+    governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' }
   ): Promise<void> {
     if (this.active) throw new Error('A Conversation Turn is already active.')
     await this.pendingProcessStop
@@ -131,6 +144,7 @@ export class CodexConversation {
       id: randomUUID(),
       messages: [this.message('user', prompt, now)],
       activities: [],
+      promptOrigin: governed?.promptOrigin ?? 'user',
       runId: governed?.runId ?? null,
       status: 'starting',
       error: null,
@@ -148,8 +162,6 @@ export class CodexConversation {
       this.record.provider.threadId = null
     if (this.permissionRunId !== governed?.runId) this.runPermissions.clear()
     this.permissionRunId = governed?.runId
-    this.activeProfile = governed?.profile
-    this.activeWorkspace = governed ? cwd : undefined
     this.outputLimitExceeded = false
     this.stopError = undefined
     this.touch(now)
@@ -176,9 +188,9 @@ export class CodexConversation {
             const policy = {
               cwd,
               sandbox: governed?.profile.accessScope ?? 'read-only',
-              approvalPolicy:
-                governed?.profile.interactionMode === 'supervised' ? 'on-request' : 'never',
+              approvalPolicy: 'never',
               serviceName: 'ai_agile',
+              ...(governed ? { developerInstructions: implementationInstructions } : {}),
               ...(connection.model ? { model: connection.model } : {}),
               ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})
             }
@@ -455,17 +467,12 @@ export class CodexConversation {
       return true
     }
     if (!('id' in message)) return false
-    const commandApproval =
-      message.method === 'item/commandExecution/requestApproval' &&
-      message.params.cwd === this.activeWorkspace &&
-      Boolean(message.params.commandActions?.length) &&
-      message.params.commandActions?.every(({ type }) => type !== 'unknown')
     const permissionKey =
       message.method === 'item/commandExecution/requestApproval'
         ? JSON.stringify([message.params.cwd, message.params.commandActions])
         : ''
-    const allowed = this.activeProfile?.interactionMode === 'supervised' && commandApproval
-    const remembered = allowed && this.runPermissions.has(permissionKey)
+    const allowed = false
+    const remembered = false
     const activity = this.addActivity(
       String(message.id),
       message.method === 'item/tool/requestUserInput' ? 'userInput' : 'permission',
@@ -504,8 +511,6 @@ export class CodexConversation {
     turn.error = message
     this.record.status = status
     this.record.error = message
-    this.activeProfile = undefined
-    this.activeWorkspace = undefined
     this.stopError = undefined
     this.stopping = false
     this.touch()

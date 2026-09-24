@@ -119,7 +119,6 @@ export function ExecutionProposalView({
           <ExecutionProposalControl
             activeRun={activeRun}
             anotherRunActive={anotherRunActive}
-            hasWorkspace={Boolean(workItem.workspace)}
             onCancel={onCancel}
             onGenerate={onGenerate}
           />

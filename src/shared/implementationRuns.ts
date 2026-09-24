@@ -1,5 +1,84 @@
 import { z } from 'zod'
+import { executionLimitsSchema } from './executionProposal.ts'
 import { providerIdSchema } from './providers.ts'
+
+const runNameAdjectives = [
+  'amber',
+  'brisk',
+  'calm',
+  'clever',
+  'copper',
+  'coral',
+  'cosmic',
+  'crisp',
+  'eager',
+  'gentle',
+  'golden',
+  'grand',
+  'happy',
+  'hidden',
+  'ivory',
+  'joyful',
+  'kind',
+  'lively',
+  'long',
+  'lucky',
+  'mellow',
+  'misty',
+  'nimble',
+  'quiet',
+  'rapid',
+  'silver',
+  'steady',
+  'sunny',
+  'swift',
+  'vivid',
+  'warm',
+  'wild'
+] as const
+
+const runNameNouns = [
+  'badger',
+  'brook',
+  'cedar',
+  'cloud',
+  'comet',
+  'crane',
+  'dawn',
+  'ember',
+  'falcon',
+  'fern',
+  'field',
+  'flower',
+  'forest',
+  'fox',
+  'garden',
+  'grove',
+  'harbor',
+  'hawk',
+  'hill',
+  'house',
+  'lake',
+  'maple',
+  'meadow',
+  'moon',
+  'oak',
+  'otter',
+  'pine',
+  'river',
+  'sparrow',
+  'star',
+  'stone',
+  'willow'
+] as const
+
+export function implementationRunDisplayName(id: string): string {
+  const compactId = id.replaceAll('-', '')
+  const adjective =
+    runNameAdjectives[Number.parseInt(compactId.slice(0, 8), 16) % runNameAdjectives.length]
+  const noun = runNameNouns[Number.parseInt(compactId.slice(8, 16), 16) % runNameNouns.length]
+  return `${adjective}_${noun}`
+}
 
 export const executionProfileSchema = z
   .object({
@@ -11,7 +90,8 @@ export const executionProfileSchema = z
       })
       .strict(),
     accessScope: z.enum(['read-only', 'workspace-write']),
-    interactionMode: z.enum(['autonomous', 'supervised'])
+    interactionMode: z.enum(['autonomous', 'supervised']),
+    executionLimits: executionLimitsSchema.default({ wallClockMinutes: 90 })
   })
   .strict()
 export type ExecutionProfile = z.infer<typeof executionProfileSchema>
@@ -20,7 +100,15 @@ export const implementationRunSchema = z
   .object({
     id: z.uuid(),
     profile: executionProfileSchema,
-    status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
+    status: z.enum([
+      'starting',
+      'active',
+      'paused',
+      'completed',
+      'interrupted',
+      'failed',
+      'cancelled'
+    ]),
     startedAt: z.iso.datetime(),
     finishedAt: z.iso.datetime().nullable(),
     turnId: z.uuid().nullable(),
@@ -28,6 +116,8 @@ export const implementationRunSchema = z
       .object({
         content: z.string().max(1_000_000),
         changedFiles: z.array(z.string().max(4096)).max(10_000),
+        committedDiff: z.string().max(10_000_000).default(''),
+        workingTreeDiff: z.string().max(10_000_000).default(''),
         acceptedAt: z.iso.datetime()
       })
       .strict()

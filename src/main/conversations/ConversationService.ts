@@ -18,8 +18,11 @@ import {
 import { skillsListSchema } from '../providers/protocol.ts'
 import type { PersistenceResult } from '../persistence/AtomicJsonFile.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
-import { createWorkItemTimelineEntry } from '../../shared/workItemTimeline.ts'
-import { getWorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
+import {
+  createWorkItemTimelineEntry,
+  getCurrentImplementationPlanVersions,
+  type WorkItemTimelineEntryInput
+} from '../../shared/workItemTimeline.ts'
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
 import type { ExecutionProfile, ImplementationRun } from '../../shared/implementationRuns.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
@@ -32,6 +35,9 @@ interface ConversationSkillCacheEntry {
 
 export class ConversationService {
   private readonly conversations = new Map<string, CodexConversation>()
+  private readonly implementationDeadlines = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly recordedActivityIds = new Set<string>()
+  private readonly recordedMessageLengths = new Map<string, number>()
   private readonly runTransitions = new Set<string>()
   private readonly skillCache = new Map<string, ConversationSkillCacheEntry>()
   private readonly skillProcesses = new WeakSet<CodexConnection['process']>()
@@ -57,7 +63,10 @@ export class ConversationService {
     private readonly releaseRun: (runId: string) => void = () => {},
     private readonly workItemDirectory: (workItemId: string) => Promise<string> = () => {
       throw new Error('Work Item Workspace is unavailable.')
-    }
+    },
+    private readonly prepareWorkItemDirectory: (
+      workItemId: string
+    ) => Promise<string> = workItemDirectory
   ) {}
 
   async load(): Promise<PersistenceResult<void>> {
@@ -87,9 +96,29 @@ export class ConversationService {
             ...state,
             workItems: state.workItems.map((item) => ({
               ...item,
+              ...(item.implementationRuns.some(
+                (run) => run.status === 'starting' || run.status === 'active'
+              )
+                ? {
+                    timeline: [
+                      ...item.timeline,
+                      createWorkItemTimelineEntry({
+                        agentRunId: item.implementationRuns.find(
+                          (run) => run.status === 'starting' || run.status === 'active'
+                        )?.id,
+                        type: 'implementation_error',
+                        description: 'Implementation Run failed after application restart.',
+                        payload: {
+                          message: 'Implementation Run interrupted by application restart.',
+                          terminal: true
+                        }
+                      })
+                    ]
+                  }
+                : {}),
               implementationRuns: item.implementationRuns.map((run) =>
                 run.status === 'starting' || run.status === 'active'
-                  ? { ...run, status: 'interrupted' as const, finishedAt: new Date().toISOString() }
+                  ? { ...run, status: 'failed' as const, finishedAt: new Date().toISOString() }
                   : run
               )
             }))
@@ -157,6 +186,12 @@ export class ConversationService {
         return await this.acceptPlanning(request.conversationId)
       if (request.action === 'startImplementation')
         return await this.startImplementation(request.conversationId, request.profile)
+      if (request.action === 'pauseImplementation')
+        return await this.pauseImplementation(request.conversationId)
+      if (request.action === 'resumeImplementation')
+        return await this.resumeImplementation(request.conversationId)
+      if (request.action === 'cancelImplementation')
+        return await this.cancelImplementation(request.conversationId)
       if (request.action === 'finishImplementation')
         return await this.finishImplementation(request.conversationId)
       const conversation: CodexConversation | undefined =
@@ -209,9 +244,7 @@ export class ConversationService {
               error: 'Conversation was deleted before the Turn could start.'
             })
           this.conversations.set(conversation.id, conversation)
-          const skillName = governed
-            ? undefined
-            : request.prompt.match(/(?:^|\s)\$([\w:-]+)(?=\s|$)/)?.[1]
+          const skillName = request.prompt.match(/(?:^|\s)\$([\w:-]+)(?=\s|$)/)?.[1]
           const skill = skillName
             ? (
                 await this.loadSkills(conversation.projectId, conversation.projection().target)
@@ -221,7 +254,7 @@ export class ConversationService {
             request.prompt,
             cwd,
             this.connect,
-            governed ? undefined : skill,
+            skill,
             governed ? { runId: governed.id, profile: governed.profile } : undefined
           )
         } finally {
@@ -235,7 +268,11 @@ export class ConversationService {
       else if (request.action === 'respondToElicitation')
         await conversation.respondToElicitation(request.activityId, request.response)
       else if (request.action === 'selectTarget') {
-        if ((await this.withRun(conversation.projection())).implementationRun?.status === 'active')
+        if (
+          ['starting', 'active', 'paused'].includes(
+            (await this.withRun(conversation.projection())).implementationRun?.status ?? ''
+          )
+        )
           throw new Error('Model Target cannot change during an active Run.')
         const target = this.targets().find(
           ({ providerId, modelId }) =>
@@ -251,7 +288,11 @@ export class ConversationService {
             ok: false,
             error: 'Active Conversations cannot be deleted.'
           })
-        if ((await this.withRun(conversation.projection())).implementationRun?.status === 'active')
+        if (
+          ['starting', 'active', 'paused'].includes(
+            (await this.withRun(conversation.projection())).implementationRun?.status ?? ''
+          )
+        )
           return conversationReplySchema.parse({
             ok: false,
             error: 'Finish the active Run before deleting this Conversation.'
@@ -273,6 +314,7 @@ export class ConversationService {
             error.message === 'Conversation was not found.' ||
             error.message === 'Choose an available Model Target.' ||
             error.message === 'Choose a supported reasoning effort.' ||
+            error.message === 'Implementation Runs require autonomous workspace-write access.' ||
             error.message === 'Model Target cannot change during an active Turn.' ||
             error.message === 'Model Target cannot change during an active Run.' ||
             error.message === 'Conversation is already bound to a Work Item.' ||
@@ -284,14 +326,19 @@ export class ConversationService {
             error.message === 'Elicitation is no longer active.' ||
             error.message === 'Permission request is no longer active.' ||
             error.message === 'Implementation Run cannot be finished now.' ||
-            error.message === 'Implementation Run has no result to accept.' ||
+            error.message === 'Implementation Run cannot be paused now.' ||
+            error.message === 'Implementation Run cannot be resumed now.' ||
+            error.message === 'Implementation Run cannot be cancelled now.' ||
             error.message === 'Start an Implementation Run before sending to this Work Item.' ||
             error.message === 'Implementation Run cannot be continued from this Conversation.' ||
             error.message === 'Implementation Run is changing. Retry this action.' ||
             error.message === 'Elicitation response is invalid.' ||
             error.message === 'An Agent Run is already active.' ||
+            error.message === 'Implementation is already complete.' ||
             error.message === 'Accept Planning before starting Implementation.' ||
-            error.message === 'Create a Work Item Workspace before starting Implementation.' ||
+            error.message === 'Accept an Implementation Plan before starting Implementation.' ||
+            error.message ===
+              'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.' ||
             error.message === 'A Conversation Turn is already active.' ||
             error.message ===
               'The selected Model Target is unavailable. Retry or choose another target.')
@@ -610,10 +657,19 @@ export class ConversationService {
     const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     const workItem = state.value.workItems.find(({ id }) => id === current.workItemId)
-    if (!workItem || !planningIsAccepted(workItem))
-      throw new Error('Accept Planning before starting Implementation.')
-    if (!workItem.workspace)
-      throw new Error('Create a Work Item Workspace before starting Implementation.')
+    const plan = approvedImplementationPlan(workItem)
+    if (!workItem || !plan)
+      throw new Error('Accept an Implementation Plan before starting Implementation.')
+    if (workItem.implementationRuns.some(({ status }) => status === 'completed'))
+      throw new Error('Implementation is already complete.')
+    if (profile.accessScope !== 'workspace-write' || profile.interactionMode !== 'autonomous')
+      throw new Error('Implementation Runs require autonomous workspace-write access.')
+    if (
+      workItem.implementationRuns.at(-1)?.status === 'active' ||
+      workItem.implementationRuns.at(-1)?.status === 'starting' ||
+      workItem.implementationRuns.at(-1)?.status === 'paused'
+    )
+      throw new Error('An Agent Run is already active.')
     const target = this.targets().find(
       ({ providerId, modelId }) =>
         providerId === profile.target.providerId && modelId === profile.target.modelId
@@ -621,7 +677,7 @@ export class ConversationService {
     if (!target) throw new Error('Choose an available Model Target.')
     if (profile.target.effort && !target.efforts?.includes(profile.target.effort))
       throw new Error('Choose a supported reasoning effort.')
-    const cwd = await this.workItemDirectory(workItem.id)
+    const cwd = await this.prepareWorkItemDirectory(workItem.id)
     const run: ImplementationRun = {
       id: randomUUID(),
       profile,
@@ -636,9 +692,14 @@ export class ConversationService {
     try {
       const saved = await this.persistence.update((state) => {
         const current = state.workItems.find(({ id }) => id === workItem.id)
+        if (current?.implementationRuns.some(({ status }) => status === 'completed'))
+          return {
+            ok: false,
+            error: { code: 'invalid' as const, message: 'Implementation is already complete.' }
+          }
         if (
           !current ||
-          !planningIsAccepted(current) ||
+          !approvedImplementationPlan(current) ||
           !current.workspace ||
           !state.conversations.some(
             ({ id, workItemId }) => id === conversationId && workItemId === current.id
@@ -657,17 +718,18 @@ export class ConversationService {
                 ? {
                     ...item,
                     implementationRuns: [...item.implementationRuns, run],
-                    ...(getWorkItemLifecycle(item.timeline) === 'review'
-                      ? {
-                          timeline: [
-                            ...item.timeline,
-                            createWorkItemTimelineEntry({
-                              type: 'moved_to_implementing',
-                              description: 'Another Implementation Run started.'
-                            })
-                          ]
+                    timeline: [
+                      ...item.timeline,
+                      createWorkItemTimelineEntry({
+                        agentRunId: run.id,
+                        type: 'implementation_started',
+                        description: 'Implementation Run started.',
+                        payload: {
+                          target: run.profile.target,
+                          executionLimits: run.profile.executionLimits
                         }
-                      : {})
+                      })
+                    ]
                   }
                 : item
             )
@@ -675,12 +737,13 @@ export class ConversationService {
         }
       })
       if (!saved.ok) throw new Error(saved.error.message)
+      this.scheduleDeadline(conversation, workItem.id, run)
       await conversation.send(
-        `Implement this Work Item in the current Work Item Workspace.\n\n${workItem.promotion?.planningResult.content ?? workItem.manualPlanningResult?.content ?? workItem.description}`,
+        `Implement the approved Implementation Plan in the current Work Item Workspace. Do not access files outside this repository, change branches outside this worktree, or interact with remotes.\n\n${plan}`,
         cwd,
         this.connect,
         undefined,
-        { runId: run.id, profile }
+        { runId: run.id, profile, promptOrigin: 'injected' }
       )
       return conversationReplySchema.parse({
         ok: true,
@@ -689,12 +752,141 @@ export class ConversationService {
       })
     } catch (error) {
       try {
-        await this.failRun(workItem.id, run.id)
+        await this.failRun(workItem.id, run.id, errorMessage(error))
       } finally {
+        this.clearDeadline(run.id)
         this.releaseRun(run.id)
       }
       throw error
     }
+  }
+
+  private async pauseImplementation(conversationId: string): Promise<ConversationReply> {
+    const conversation = this.conversations.get(conversationId)
+    const run = conversation && (await this.withRun(conversation.projection())).implementationRun
+    if (!conversation?.active || run?.status !== 'active')
+      throw new Error('Implementation Run cannot be paused now.')
+    await conversation.stop()
+    return conversationReplySchema.parse({
+      ok: true,
+      conversation: await this.withRun(conversation.projection())
+    })
+  }
+
+  private async resumeImplementation(conversationId: string): Promise<ConversationReply> {
+    const conversation = this.conversations.get(conversationId)
+    const current = conversation?.projection()
+    const run = conversation && (await this.withRun(current!)).implementationRun
+    if (!conversation || !current?.workItemId || conversation.active || run?.status !== 'paused')
+      throw new Error('Implementation Run cannot be resumed now.')
+    if (Date.now() >= this.deadline(run)) {
+      await this.failRun(
+        current.workItemId,
+        run.id,
+        'Implementation Run exceeded its wall-clock limit.'
+      )
+      throw new Error('Implementation Run cannot be resumed now.')
+    }
+    this.claimRun(run.id)
+    try {
+      const saved = await this.persistence!.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === current.workItemId
+              ? {
+                  ...item,
+                  timeline: [
+                    ...item.timeline,
+                    createWorkItemTimelineEntry({
+                      agentRunId: run.id,
+                      type: 'implementation_resumed',
+                      description: 'Implementation Run resumed.'
+                    })
+                  ],
+                  implementationRuns: item.implementationRuns.map((candidate) =>
+                    candidate.id === run.id
+                      ? { ...candidate, status: 'active' as const }
+                      : candidate
+                  )
+                }
+              : item
+          )
+        }
+      }))
+      if (!saved.ok) throw new Error(saved.error.message)
+      this.scheduleDeadline(conversation, current.workItemId, run)
+      await conversation.send(
+        'Resume the Implementation Run from the current worktree state and continue the approved Implementation Plan.',
+        await this.workItemDirectory(current.workItemId),
+        this.connect,
+        undefined,
+        { runId: run.id, profile: run.profile, promptOrigin: 'injected' }
+      )
+      return conversationReplySchema.parse({
+        ok: true,
+        conversation: await this.withRun(conversation.projection())
+      })
+    } catch (error) {
+      await this.failRun(current.workItemId, run.id, errorMessage(error))
+      this.clearDeadline(run.id)
+      this.releaseRun(run.id)
+      throw error
+    }
+  }
+
+  private async cancelImplementation(conversationId: string): Promise<ConversationReply> {
+    const conversation = this.conversations.get(conversationId)
+    const current = conversation?.projection()
+    const run = conversation && (await this.withRun(current!)).implementationRun
+    if (
+      !conversation ||
+      !current?.workItemId ||
+      !run ||
+      (run.status !== 'starting' && run.status !== 'active' && run.status !== 'paused')
+    )
+      throw new Error('Implementation Run cannot be cancelled now.')
+    const activeTurn = conversation.active
+    if (activeTurn) await conversation.stop()
+    const now = new Date().toISOString()
+    const saved = await this.persistence!.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) =>
+          item.id === current.workItemId
+            ? {
+                ...item,
+                timeline: [
+                  ...item.timeline,
+                  createWorkItemTimelineEntry(
+                    {
+                      agentRunId: run.id,
+                      type: 'implementation_cancelled',
+                      description: 'Implementation Run cancelled.'
+                    },
+                    now
+                  )
+                ],
+                implementationRuns: item.implementationRuns.map((candidate) =>
+                  candidate.id === run.id
+                    ? { ...candidate, status: 'cancelled' as const, finishedAt: now }
+                    : candidate
+                )
+              }
+            : item
+        )
+      }
+    }))
+    if (!saved.ok) throw new Error(saved.error.message)
+    this.clearDeadline(run.id)
+    if (!activeTurn) this.releaseRun(run.id)
+    await conversation.finishRun(run.id)
+    return conversationReplySchema.parse({
+      ok: true,
+      conversation: await this.withRun(conversation.projection())
+    })
   }
 
   private async finishImplementation(conversationId: string): Promise<ConversationReply> {
@@ -711,13 +903,12 @@ export class ConversationService {
         throw new Error('Implementation Run cannot be finished now.')
       const turns = current.turns.filter(({ runId }) => runId === run.id)
       const result = turns.at(-1)?.assistantText ?? ''
-      if (!result.trim()) throw new Error('Implementation Run has no result to accept.')
       const workItemState = await this.persistence!.load()
       if (!workItemState.ok) throw new Error(workItemState.error.message)
       const baseCommit = workItemState.value.workItems.find(({ id }) => id === current.workItemId)
         ?.workspace?.baseCommit
       if (!baseCommit) throw new Error('Work Item Workspace is unavailable.')
-      const changedFiles = await repositoryChanges(
+      const changes = await repositoryChanges(
         await this.workItemDirectory(current.workItemId!),
         baseCommit
       )
@@ -750,8 +941,10 @@ export class ConversationService {
                     ...item.timeline,
                     createWorkItemTimelineEntry(
                       {
-                        type: 'moved_to_review',
-                        description: 'Implementation Stage Result accepted.'
+                        agentRunId: run.id,
+                        type: 'implementation_finished',
+                        description: 'Implementation Run finished.',
+                        ...(result ? { payload: { output: result } } : {})
                       },
                       acceptedAt
                     )
@@ -763,7 +956,7 @@ export class ConversationService {
                           status: 'completed' as const,
                           finishedAt: acceptedAt,
                           actionLedger,
-                          stageResult: { content: result, changedFiles, acceptedAt }
+                          stageResult: { content: result, ...changes, acceptedAt }
                         }
                       : candidate
                   )
@@ -775,6 +968,7 @@ export class ConversationService {
       if (!saved.ok) throw new Error(saved.error.message)
       conversation.retainRunHistory(retained.turns)
       await conversation.finishRun(run.id)
+      this.clearDeadline(run.id)
       this.releaseRun(run.id)
       return conversationReplySchema.parse({
         ok: true,
@@ -801,15 +995,31 @@ export class ConversationService {
   private async updateRun(conversation: Conversation): Promise<void> {
     const turn = conversation.turns.at(-1)
     if (!this.persistence || !conversation.workItemId || !turn?.runId) return
-    const terminal = turn.status === 'failed'
-    const runStatus = terminal ? 'failed' : 'active'
     const current = await this.persistence.load()
     if (!current.ok) throw new Error(current.error.message)
     const run = current.value.workItems
       .find(({ id }) => id === conversation.workItemId)
       ?.implementationRuns.find(({ id }) => id === turn.runId)
     if (run?.finishedAt) return
-    if (run?.status === runStatus && run.turnId === turn.id) return
+    if (!run) return
+    const terminal = turn.status === 'failed'
+    const paused = turn.status === 'interrupted'
+    const runStatus = terminal ? 'failed' : paused ? 'paused' : 'active'
+    const events = this.implementationEvents(conversation, run.id)
+    if (terminal)
+      events.push({
+        agentRunId: run.id,
+        type: 'implementation_error',
+        description: 'Implementation Run failed.',
+        payload: { message: turn.error ?? 'Agent Runtime Turn failed.', terminal: true }
+      })
+    else if (paused)
+      events.push({
+        agentRunId: run.id,
+        type: 'implementation_paused',
+        description: 'Implementation Run paused.'
+      })
+    if (!events.length && run.status === runStatus && run.turnId === turn.id) return
     const saved = await this.persistence.update((state) => ({
       ok: true,
       value: {
@@ -818,6 +1028,10 @@ export class ConversationService {
           item.id === conversation.workItemId
             ? {
                 ...item,
+                timeline: [
+                  ...item.timeline,
+                  ...events.map((entry) => createWorkItemTimelineEntry(entry))
+                ],
                 implementationRuns: item.implementationRuns.map((run) =>
                   run.id === turn.runId
                     ? {
@@ -834,29 +1048,163 @@ export class ConversationService {
       }
     }))
     if (!saved.ok) throw new Error(saved.error.message)
-    if (terminal) this.releaseRun(turn.runId)
+    if (terminal || paused) {
+      if (terminal) this.clearDeadline(turn.runId)
+      this.releaseRun(turn.runId)
+    }
   }
 
-  private async failRun(workItemId: string, runId: string): Promise<void> {
-    if (!this.persistence) return
-    await this.persistence.update((state) => ({
-      ok: true,
-      value: {
-        ...state,
-        workItems: state.workItems.map((item) =>
-          item.id === workItemId
-            ? {
-                ...item,
-                implementationRuns: item.implementationRuns.map((run) =>
-                  run.id === runId
-                    ? { ...run, status: 'failed' as const, finishedAt: new Date().toISOString() }
-                    : run
-                )
-              }
-            : item
-        )
+  private implementationEvents(
+    conversation: Conversation,
+    runId: string
+  ): WorkItemTimelineEntryInput[] {
+    const events: WorkItemTimelineEntryInput[] = []
+    for (const turn of conversation.turns.filter(({ runId: id }) => id === runId)) {
+      for (const message of turn.messages.filter(({ role }) => role === 'assistant')) {
+        const previousLength = this.recordedMessageLengths.get(message.id) ?? 0
+        const content = message.content.slice(previousLength)
+        this.recordedMessageLengths.set(message.id, message.content.length)
+        if (content)
+          events.push({
+            agentRunId: runId,
+            type: 'implementation_agent_delta',
+            description: 'Implementation agent produced output.',
+            payload: { content }
+          })
       }
-    }))
+      for (const activity of turn.activities) {
+        if (this.recordedActivityIds.has(activity.id)) continue
+        if (activity.type === 'failure' && activity.status === 'inProgress') {
+          this.recordedActivityIds.add(activity.id)
+          events.push({
+            agentRunId: runId,
+            type: 'implementation_warning',
+            description: 'Implementation agent reported a warning.',
+            payload: { message: activity.detail || activity.title, terminal: false }
+          })
+          continue
+        }
+        if (
+          (activity.type === 'tool' || activity.type === 'fileChange') &&
+          activity.status === 'inProgress'
+        ) {
+          this.recordedActivityIds.add(activity.id)
+          events.push({
+            agentRunId: runId,
+            type: 'implementation_tool_used',
+            description: 'Implementation tool used.',
+            payload: { tool: activity.title, parameters: activity.detail }
+          })
+          continue
+        }
+        if (activity.status === 'inProgress' || activity.status === 'pending') continue
+        this.recordedActivityIds.add(activity.id)
+        if (activity.type === 'command')
+          events.push({
+            agentRunId: runId,
+            type: 'implementation_command_run',
+            description: 'Implementation command completed.',
+            payload: { command: activity.title, output: activity.detail }
+          })
+        else if (activity.type === 'tool' || activity.type === 'fileChange')
+          events.push({
+            agentRunId: runId,
+            type: 'implementation_tool_used',
+            description: 'Implementation tool completed.',
+            payload: { tool: activity.title, parameters: activity.detail }
+          })
+        else if (activity.type === 'failure')
+          events.push({
+            agentRunId: runId,
+            type: activity.status === 'failed' ? 'implementation_error' : 'implementation_warning',
+            description:
+              activity.status === 'failed'
+                ? 'Implementation agent reported an error.'
+                : 'Implementation agent reported a warning.',
+            payload: { message: activity.detail || activity.title, terminal: false }
+          })
+      }
+    }
+    return events
+  }
+
+  private async failRun(workItemId: string, runId: string, message: string): Promise<void> {
+    if (!this.persistence) return
+    const saved = await this.persistence.update((state) => {
+      const workItem = state.workItems.find(({ id }) => id === workItemId)
+      const run = workItem?.implementationRuns.find(({ id }) => id === runId)
+      if (!workItem || !run || run.finishedAt) return { ok: true, value: state }
+      return {
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItemId
+              ? {
+                  ...item,
+                  timeline: [
+                    ...item.timeline,
+                    createWorkItemTimelineEntry({
+                      agentRunId: runId,
+                      type: 'implementation_error',
+                      description: 'Implementation Run failed.',
+                      payload: { message, terminal: true }
+                    })
+                  ],
+                  implementationRuns: item.implementationRuns.map((candidate) =>
+                    candidate.id === runId
+                      ? {
+                          ...candidate,
+                          status: 'failed' as const,
+                          finishedAt: new Date().toISOString()
+                        }
+                      : candidate
+                  )
+                }
+              : item
+          )
+        }
+      }
+    })
+    if (!saved.ok) throw new Error(saved.error.message)
+  }
+
+  private deadline(run: ImplementationRun): number {
+    return Date.parse(run.startedAt) + run.profile.executionLimits.wallClockMinutes * 60_000
+  }
+
+  private scheduleDeadline(
+    conversation: CodexConversation,
+    workItemId: string,
+    run: ImplementationRun
+  ): void {
+    this.clearDeadline(run.id)
+    const timer = setTimeout(
+      () =>
+        void (async () => {
+          const message = 'Implementation Run exceeded its wall-clock limit.'
+          if (conversation.active) await conversation.stop(message)
+          else {
+            await this.failRun(workItemId, run.id, message)
+            this.emit(
+              conversationEventSchema.parse({
+                conversation: await this.withRun(conversation.projection())
+              })
+            )
+          }
+          this.releaseRun(run.id)
+          this.clearDeadline(run.id)
+        })().catch(() => undefined),
+      Math.max(0, this.deadline(run) - Date.now())
+    )
+    timer.unref()
+    this.implementationDeadlines.set(run.id, timer)
+  }
+
+  private clearDeadline(runId: string): void {
+    const timer = this.implementationDeadlines.get(runId)
+    if (timer) clearTimeout(timer)
+    this.implementationDeadlines.delete(runId)
   }
 
   private async persist(changed?: Conversation): Promise<void> {
@@ -884,12 +1232,23 @@ export class ConversationService {
 
 function planningIsAccepted(workItem?: WorkItemData): boolean {
   return Boolean(
-    workItem?.promotion?.planningResult.acceptedAt ?? workItem?.manualPlanningResult?.acceptedAt
+    approvedImplementationPlan(workItem) ??
+    workItem?.promotion?.planningResult.acceptedAt ??
+    workItem?.manualPlanningResult?.acceptedAt
   )
+}
+
+function approvedImplementationPlan(workItem?: WorkItemData): string | null {
+  if (!workItem?.timeline.some(({ type }) => type === 'implementation_plan_accepted')) return null
+  return getCurrentImplementationPlanVersions(workItem.timeline).at(-1)?.payload ?? null
 }
 
 function publicSkills(skills: Array<ConversationSkill & { path: string }>): ConversationSkill[] {
   return skills.map(({ name, description }) => ({ name, description }))
+}
+
+function errorMessage(error: unknown): string {
+  return (error instanceof Error ? error.message : 'Implementation Run failed.').slice(0, 300)
 }
 
 function skillCacheKey(projectId: string, target: Conversation['target']): string {
@@ -939,6 +1298,7 @@ function toRecord(conversation: Conversation): ConversationRecord {
       id: turn.id,
       messages: turn.messages,
       activities: turn.activities,
+      promptOrigin: turn.promptOrigin,
       runId: turn.runId,
       status: turn.status,
       error: turn.error,
@@ -958,13 +1318,68 @@ async function repositoryStatus(cwd: string): Promise<string[]> {
     .filter(Boolean)
 }
 
-async function repositoryChanges(cwd: string, baseCommit: string): Promise<string[]> {
-  const [diff, untracked] = await Promise.all([
+async function repositoryChanges(
+  cwd: string,
+  baseCommit: string
+): Promise<{
+  changedFiles: string[]
+  committedDiff: string
+  workingTreeDiff: string
+}> {
+  const [diff, untracked, committedDiff, unstagedDiff, stagedDiff] = await Promise.all([
     executeFile('git', ['diff', '--name-only', '-z', baseCommit], { cwd, windowsHide: true }),
     executeFile('git', ['ls-files', '--others', '--exclude-standard', '-z'], {
       cwd,
       windowsHide: true
+    }),
+    executeFile('git', ['diff', '--no-ext-diff', `${baseCommit}..HEAD`], {
+      cwd,
+      windowsHide: true,
+      maxBuffer: 10_000_000
+    }),
+    executeFile('git', ['diff', '--no-ext-diff'], {
+      cwd,
+      windowsHide: true,
+      maxBuffer: 10_000_000
+    }),
+    executeFile('git', ['diff', '--no-ext-diff', '--cached', 'HEAD'], {
+      cwd,
+      windowsHide: true,
+      maxBuffer: 10_000_000
     })
   ])
-  return [...new Set(`${diff.stdout}${untracked.stdout}`.split('\0').filter(Boolean))]
+  const untrackedFiles = untracked.stdout.split('\0').filter(Boolean)
+  const untrackedDiffs = await Promise.all(
+    untrackedFiles.map(async (file) => {
+      try {
+        return (
+          await executeFile(
+            'git',
+            ['diff', '--no-index', '--no-ext-diff', '--', '/dev/null', file],
+            {
+              cwd,
+              windowsHide: true,
+              maxBuffer: 10_000_000
+            }
+          )
+        ).stdout
+      } catch (error) {
+        if (
+          typeof error === 'object' &&
+          error !== null &&
+          'stdout' in error &&
+          typeof error.stdout === 'string'
+        )
+          return error.stdout
+        throw error
+      }
+    })
+  )
+  return {
+    changedFiles: [...new Set([...diff.stdout.split('\0').filter(Boolean), ...untrackedFiles])],
+    committedDiff: committedDiff.stdout,
+    workingTreeDiff: [stagedDiff.stdout, unstagedDiff.stdout, ...untrackedDiffs]
+      .filter(Boolean)
+      .join('\n')
+  }
 }
