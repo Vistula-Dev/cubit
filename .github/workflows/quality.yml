@@ -30,3 +30,11 @@ jobs:
       - run: pnpm build
       - name: Playwright Electron smoke test
         run: xvfb-run --auto-servernum pnpm exec playwright test --grep-invert @local-model
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-artifacts
+          path: output/playwright/test-results
+          if-no-files-found: ignore
+          retention-days: 7

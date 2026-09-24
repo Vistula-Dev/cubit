@@ -13,6 +13,7 @@ import {
 } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import type { ProviderConfig } from '../src/shared/providers'
+import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -24,6 +25,8 @@ const lines = readline.createInterface({ input: process.stdin })
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\n')
 let reviewSkillPath
 let runDirectory
+let turn = 0
+const pendingTurns = new Map()
 if (process.argv.some((argument) => argument.startsWith('model_providers.'))) process.exit(2)
 lines.on('line', (line) => {
   const request = JSON.parse(line)
@@ -42,10 +45,17 @@ lines.on('line', (line) => {
     runDirectory = request.params.cwd
     return reply({ thread: { id: request.params.threadId || 'fake-thread' } })
   }
+  if (request.method === 'turn/interrupt') {
+    for (const timer of pendingTurns.get(request.params.turnId) || []) clearTimeout(timer)
+    pendingTurns.delete(request.params.turnId)
+    reply({})
+    return send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id: request.params.turnId, status: 'interrupted' } } })
+  }
   if (request.method === 'turn/start') {
-    const implementation = request.params.input.some((item) => item.type === 'text' && item.text.startsWith('Implement this Work Item'))
+    const id = 'fake-turn-' + ++turn
+    const implementation = request.params.input.some((item) => item.type === 'text' && item.text.startsWith('Implement the approved Implementation Plan'))
     if (implementation) {
-      require('node:fs').writeFileSync(require('node:path').join(runDirectory, 'implemented.txt'), 'done')
+      require('node:fs').writeFileSync(require('node:path').join(runDirectory, 'implemented-' + turn + '.txt'), 'done')
       const git = (args) => require('node:child_process').execFileSync('git', args, { cwd: runDirectory })
       git(['add', '.'])
       git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.com', 'commit', '-m', 'implement'])
@@ -55,10 +65,15 @@ lines.on('line', (line) => {
           { type: 'skill', name: 'review', path: reviewSkillPath },
           { type: 'text', text: '$review inspect this' }
         ])) return send({ id: request.id, error: { code: -1, message: 'wrong skill input' } })
-    reply({ turn: { id: 'fake-turn', status: 'inProgress' } })
-    if (implementation) setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: 'fake-turn', item: { type: 'commandExecution', id: 'check', command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300)
-    setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: 'fake-turn', itemId: 'fake-item', delta: 'Retained response' } }), 500)
-    setTimeout(() => send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id: 'fake-turn', status: 'completed' } } }), 700)
+    reply({ turn: { id, status: 'inProgress' } })
+    const timers = []
+    if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: 'Retained response' } }), implementation ? 1000 : 500))
+    timers.push(setTimeout(() => {
+      pendingTurns.delete(id)
+      send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
+    }, implementation ? 2000 : 700))
+    pendingTurns.set(id, timers)
   }
 })
 `
@@ -99,9 +114,7 @@ function launchEnvironment(): NodeJS.ProcessEnv {
   return environment
 }
 
-test.beforeEach(async () => {
-  userData = await mkdtemp(join(tmpdir(), 'ai-agile-e2e-'))
-  await configureFakeCodex()
+async function launchApp(): Promise<void> {
   app = await electron.launch({
     args: [
       join(process.cwd(), 'out/main/index.js'),
@@ -111,11 +124,18 @@ test.beforeEach(async () => {
     env: launchEnvironment()
   })
   page = await app.firstWindow()
+}
+
+test.beforeEach(async () => {
+  userData = await mkdtemp(join(tmpdir(), 'ai-agile-e2e-'))
+  await configureFakeCodex()
+  await launchApp()
 })
 
 test.afterEach(async () => {
-  await app?.close()
-  await rm(userData, { force: true, recursive: true })
+  await app?.close().catch(() => undefined)
+  app = undefined
+  await rm(userData, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 })
 })
 
 async function openProjectCreation(): Promise<void> {
@@ -287,6 +307,7 @@ test('Conversation inserts and invokes a discovered skill with the keyboard', as
 
 test('Conversation renders safe GFM and keyboard-expandable activity', async () => {
   await app?.close()
+  app = undefined
   const projectId = randomUUID()
   const conversationId = randomUUID()
   const turnId = randomUUID()
@@ -354,15 +375,7 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
       ]
     })
   )
-  app = await electron.launch({
-    args: [
-      join(process.cwd(), 'out/main/index.js'),
-      '--disable-gpu',
-      `--user-data-dir=${userData}`
-    ],
-    env: launchEnvironment()
-  })
-  page = await app.firstWindow()
+  await launchApp()
 
   await page.getByRole('button', { name: 'Markdown project', exact: true }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
@@ -437,7 +450,9 @@ test('top-level Chat locks its Project and reopens the same Conversation from th
   await expect(page.getByRole('combobox', { name: 'Project' })).toBeEnabled()
 })
 
-test('promoted Conversation accepts Planning, runs Implementation, and enters Review with retained evidence', async () => {
+test('Implementation Run controls preserve evidence and close after successful completion', async () => {
+  await app?.close()
+  app = undefined
   const repository = join(userData, 'repository')
   await mkdir(repository)
   execFileSync('git', ['init'], { cwd: repository })
@@ -448,50 +463,132 @@ test('promoted Conversation accepts Planning, runs Implementation, and enters Re
     ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.com', 'commit', '-m', 'base'],
     { cwd: repository }
   )
-
-  await createProject(repository)
-  await page.getByRole('button', { name: /E2E project/ }).click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
-  await page.getByRole('combobox', { name: 'Model Target' }).click()
-  await page.getByRole('option', { name: /Fake Model/ }).click()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Plan a change')
-  await page.getByRole('button', { name: 'Send' }).click()
-  await expect(
-    page.getByRole('button', { name: 'Create Work Item from this design' })
-  ).toBeEnabled()
-  await page.getByRole('button', { name: 'Create Work Item from this design' }).click()
-  await expect(page.getByRole('button', { name: 'Accept Planning result' })).toBeVisible()
-  await page.getByRole('button', { name: 'Accept Planning result' }).click()
-  await expect(page.getByText('Accepted Planning result: Retained response')).toBeVisible()
-  await page.getByRole('combobox', { name: 'Committed base' }).click()
-  await page.getByRole('option', { name: /base/ }).click()
-  await page.getByRole('button', { name: 'Create Work Item Workspace' }).click()
-  await expect(page.getByRole('button', { name: 'Start Implementation Run' })).toBeEnabled()
-  await page.getByRole('button', { name: 'Start Implementation Run' }).click()
-  await expect(
-    page.getByRole('button', { name: 'Accept Implementation result for Review' })
-  ).toBeVisible()
-  await page.getByRole('button', { name: 'Accept Implementation result for Review' }).click()
-  await expect(page.getByText('Accepted Implementation result')).toBeVisible()
-  await expect(page.getByText(/· review · Run/)).toBeVisible()
-  await expect(page.getByText('command: pnpm test · completed · exit 0')).toBeVisible()
-  await expect(page.getByText('Changed files: implemented.txt')).toBeVisible()
-  await expect(
-    page.getByRole('paragraph').getByText('Plan a change', { exact: true })
-  ).toBeVisible()
-  await page.reload()
-  await page.getByRole('button', { name: /E2E project/ }).click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
-  await expect(page.getByText('Accepted Implementation result')).toBeVisible()
-  await expect(page.getByText('command: pnpm test · completed · exit 0')).toBeVisible()
-  await page.getByRole('button', { name: 'Delete Plan a change' }).click()
-  await page.getByRole('button', { name: 'View Project Board' }).click()
-  await page.getByText('Plan a change', { exact: true }).click()
-  await expect(page.getByText('Source Conversation: unavailable')).toBeVisible()
-  expect(
-    await page.evaluate(async () => {
-      const reply = await window.api.projects.request({ action: 'state' })
-      return reply.ok ? reply.workItems[0].promotion?.planningResult.content : null
+  const projectId = randomUUID()
+  const workItemId = randomUUID()
+  const conversationId = randomUUID()
+  const now = new Date().toISOString()
+  const persistence = join(userData, 'persistence')
+  await mkdir(persistence, { recursive: true })
+  await writeFile(
+    join(persistence, 'app-state.json'),
+    JSON.stringify({
+      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      projects: [
+        {
+          id: projectId,
+          name: 'E2E project',
+          description: '',
+          color: 'var(--color-foreground)',
+          repositoryLocation: repository
+        }
+      ],
+      workItems: [
+        {
+          id: workItemId,
+          projectId,
+          name: 'E2E implementation',
+          description: 'Implement the E2E change.',
+          assistanceMode: true,
+          ordering: 0,
+          timeline: [
+            createWorkItemTimelineEntry({
+              type: 'work_item_created',
+              description: 'Work Item created.'
+            }),
+            createWorkItemTimelineEntry({
+              type: 'execution_proposal_ready',
+              description: 'Execution Proposal ready.',
+              payload: {
+                difficulty: 'easy',
+                modelCategory: 'balanced',
+                reasoningEffort: 'medium',
+                rationale: 'Exercise the Implementation Run UI.',
+                uncertainty: 'low',
+                missingContext: '',
+                executionLimits: { wallClockMinutes: 30 }
+              }
+            }),
+            createWorkItemTimelineEntry({
+              type: 'implementation_plan_ready',
+              description: 'Implementation Plan ready.',
+              payload: 'Approved E2E plan.'
+            }),
+            createWorkItemTimelineEntry({
+              type: 'implementation_plan_accepted',
+              description: 'Implementation Plan accepted.'
+            })
+          ],
+          promotion: null,
+          manualPlanningResult: null,
+          workspace: null,
+          implementationRuns: []
+        }
+      ],
+      conversations: [
+        {
+          id: conversationId,
+          projectId,
+          title: 'E2E implementation',
+          titleIsCustom: true,
+          turns: [],
+          selectedTurnId: null,
+          status: 'idle',
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          provider: { threadId: null, turnId: null },
+          target: { providerId: 'codex', modelId: 'fake-model', effort: null },
+          workItemId
+        }
+      ]
     })
-  ).toBe('Retained response')
+  )
+  await launchApp()
+
+  await page.getByRole('button', { name: 'E2E project', exact: true }).click()
+  await page.getByText('Automation', { exact: true }).click()
+  await page.getByRole('tab', { name: 'Gate 1' }).click()
+  await page.getByRole('button', { name: 'Open Implementation Run' }).click()
+  await expect(page.getByText(/Provider: healthy/)).toBeVisible()
+  const start = page.getByRole('button', { name: 'Start Implementation Run' })
+  await expect(start).toBeEnabled()
+
+  await start.click()
+  await expect(page.getByRole('button', { name: 'Cancel Run' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel Run' }).click()
+  await expect(start).toBeEnabled()
+
+  await start.click()
+  await expect(page.getByText('pnpm test', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Pause Run' }).click()
+  await page.getByRole('button', { name: 'Resume Run' }).click()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  await expect(page.getByText('Show injected prompt')).toHaveCount(3)
+  await expect(page.getByText('Approved E2E plan.', { exact: false }).first()).not.toBeVisible()
+  await expect(page.getByText(/Implementation Run [a-z]+_[a-z]+/).first()).toBeVisible()
+  await expect(page.getByText(/Work Item E2E implementation/).first()).toBeVisible()
+  await page.getByRole('button', { name: 'Finish Run' }).click()
+
+  await expect(page.getByText('Implementation results')).toBeVisible()
+  await expect(page.getByLabel('Git diff')).toBeVisible()
+  await expect(
+    page.getByText('Changed files: implemented-1.txt, implemented-2.txt', { exact: true })
+  ).toBeVisible()
+  await expect(start).toHaveCount(0)
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Implementation is complete.' })
+  ).toBeVisible()
+  await expect(page.getByText(workItemId, { exact: false })).toHaveCount(0)
+  const implementation = await page.evaluate(async () => {
+    const reply = await window.api.projects.request({ action: 'state' })
+    return reply.ok
+      ? {
+          runIds: reply.workItems[0].implementationRuns.map(({ id }) => id),
+          workspace: reply.workItems[0].workspace
+        }
+      : { runIds: [], workspace: null }
+  })
+  expect(implementation.workspace).not.toBeNull()
+  for (const runId of implementation.runIds)
+    await expect(page.getByText(runId, { exact: false })).toHaveCount(0)
 })
