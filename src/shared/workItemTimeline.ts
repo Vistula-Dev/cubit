@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { checkResultSchema } from './checks.ts'
 import { conversationModelTargetSchema, type ConversationModelTarget } from './conversations.ts'
 import { executionProposalSchema, type ExecutionProposal } from './executionProposal.ts'
 import { executionLimitsSchema } from './executionProposal.ts'
@@ -34,6 +35,10 @@ export const workItemTimelineEntryTypes = [
   'implementation_tool_used',
   'implementation_command_run',
   'implementation_finished',
+  'checks_started',
+  'check_successful',
+  'check_failed',
+  'checks_complete',
   'implementation_warning',
   'implementation_error',
   'moved_to_draft',
@@ -64,6 +69,10 @@ export const workItemTimelineEntryCatalog = {
   implementation_tool_used: { label: 'Implementation Tool Used', level: 'debug' },
   implementation_command_run: { label: 'Implementation Command Run', level: 'debug' },
   implementation_finished: { label: 'Implementation Finished', level: 'info' },
+  checks_started: { label: 'Checks Started', level: 'info' },
+  check_successful: { label: 'Check Successful', level: 'debug' },
+  check_failed: { label: 'Check Failed', level: 'debug' },
+  checks_complete: { label: 'Checks Complete', level: 'info' },
   implementation_warning: { label: 'Implementation Warning', level: 'warning' },
   implementation_error: { label: 'Implementation Error', level: 'error' },
   moved_to_draft: { label: 'Moved to Draft', level: 'decision' },
@@ -94,6 +103,7 @@ const entryWithoutPayloadSchema = z
       'implementation_resumed',
       'implementation_paused',
       'implementation_cancelled',
+      'checks_started',
       'moved_to_draft',
       'moved_to_planning',
       'moved_to_implementing',
@@ -202,6 +212,26 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
         .object({ output: z.string().max(1_000_000) })
         .strict()
         .optional()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.enum(['check_successful', 'check_failed']),
+      payload: checkResultSchema
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('checks_complete'),
+      payload: z
+        .object({
+          successful: z.number().int().nonnegative(),
+          failed: z.number().int().nonnegative(),
+          cancelled: z.number().int().nonnegative()
+        })
+        .strict()
     })
     .strict(),
   z

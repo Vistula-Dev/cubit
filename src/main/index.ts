@@ -7,6 +7,7 @@ import { registerProviders } from './providers/ipc'
 import type { ProviderManager } from './providers/ProviderManager'
 import { PersistenceService } from './persistence/PersistenceService'
 import { ProjectService } from './projects/ProjectService'
+import { TerminalService } from './terminal/TerminalService'
 
 const rendererUrl = new URL(
   is.dev && process.env['ELECTRON_RENDERER_URL']
@@ -17,6 +18,7 @@ let providers: ProviderManager | undefined
 let quitting = false
 let shutdownStarted = false
 let closeConfirmed = false
+let terminals: TerminalService | undefined
 
 function confirmGovernedClose(window?: BrowserWindow): boolean {
   if (closeConfirmed || !providers?.governedRunActive) return true
@@ -69,6 +71,7 @@ function createWindow(): void {
   })
   mainWindow.webContents.on('render-process-gone', () => {
     void providers?.stopAll()
+    terminals?.closeAll()
   })
 
   // HMR for renderer base on electron-vite cli.
@@ -98,6 +101,14 @@ app.whenReady().then(async () => {
   const projects = new ProjectService(persistence)
   const trusted = (_window: BrowserWindow, url: string): boolean => url === rendererUrl
   providers = await registerProviders(app.getPath('userData'), trusted, projects, persistence)
+  terminals = new TerminalService(
+    (workItemId) => projects.terminalDirectory(workItemId),
+    (terminalEvent) => {
+      for (const window of BrowserWindow.getAllWindows())
+        if (!window.webContents.isDestroyed())
+          window.webContents.send('terminal:event', terminalEvent)
+    }
+  )
   ipcMain.handle('projects:request', (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (
@@ -122,6 +133,16 @@ app.whenReady().then(async () => {
       title: 'Choose local Git repository'
     })
     return result.canceled ? null : result.filePaths[0]
+  })
+  ipcMain.handle('terminal:request', (event, input: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !window ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !trusted(window, event.senderFrame.url)
+    )
+      throw new Error('Untrusted Terminal request.')
+    return terminals!.request(input)
   })
 
   createWindow()
@@ -148,6 +169,7 @@ app.on('before-quit', (event) => {
   if (!confirmGovernedClose(BrowserWindow.getFocusedWindow() ?? undefined)) return
   if (shutdownStarted) return
   shutdownStarted = true
+  terminals?.closeAll()
   void providers.shutdown().then(() => {
     quitting = true
     app.quit()

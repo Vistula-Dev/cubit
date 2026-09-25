@@ -175,6 +175,14 @@ test('derives Implementation Run lifecycle states', () => {
     payload: { output: 'Done.' }
   })
   assert.equal(item.lifecycleState, 'implementation_complete')
+  item.recordTimelineEntry({ type: 'checks_started', description: 'Checks started.' })
+  assert.equal(item.lifecycleState, 'checking')
+  item.recordTimelineEntry({
+    type: 'checks_complete',
+    description: 'Checks complete.',
+    payload: { successful: 0, failed: 1, cancelled: 0 }
+  })
+  assert.equal(item.lifecycleState, 'checks_failed')
 })
 
 test('keeps pre-reset events only as historical records', () => {

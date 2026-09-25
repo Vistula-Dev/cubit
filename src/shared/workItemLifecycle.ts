@@ -15,6 +15,8 @@ export const workItemLifecycleStates = [
   'implementation_paused',
   'implementation_failed',
   'implementation_cancelled',
+  'checking',
+  'checks_failed',
   'implementation_complete'
 ] as const
 
@@ -55,6 +57,12 @@ export function getWorkItemLifecycle(
         return 'implementation_paused'
       case 'implementation_finished':
         return 'implementation_complete'
+      case 'checks_started':
+        return 'checking'
+      case 'checks_complete':
+        return entry.payload.failed || entry.payload.cancelled
+          ? 'checks_failed'
+          : 'implementation_complete'
       case 'implementation_error':
         if (entry.payload.terminal) return 'implementation_failed'
         break

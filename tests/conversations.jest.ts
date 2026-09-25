@@ -335,6 +335,7 @@ describe('public Conversation contract', () => {
     const projectId = crypto.randomUUID()
     const conversationId = crypto.randomUUID()
     const workItemId = crypto.randomUUID()
+    const checkId = crypto.randomUUID()
     const now = new Date().toISOString()
     const persistence = new PersistenceService(userData)
     const events: ConversationEvent[] = []
@@ -362,7 +363,14 @@ describe('public Conversation contract', () => {
             name: 'Project',
             description: '',
             color: 'theme',
-            repositoryLocation: repository
+            repositoryLocation: repository,
+            checks: [
+              {
+                id: checkId,
+                name: 'Smoke check',
+                script: 'node -e "process.stdout.write(\'checked\')"'
+              }
+            ]
           }
         ],
         conversations: [
@@ -551,8 +559,20 @@ describe('public Conversation contract', () => {
       })
       const reviewed = await persistence.load()
       expect(reviewed.ok && reviewed.value.workItems[0].timeline.at(-1)?.type).toBe(
-        'implementation_finished'
+        'checks_complete'
       )
+      expect(
+        reviewed.ok &&
+          reviewed.value.workItems[0].timeline.find((entry) => entry.type === 'check_successful')
+      ).toMatchObject({ payload: { checkId, stdout: 'checked', outcome: 'pass' } })
+      expect(await service.request({ action: 'rerunChecks', conversationId })).toMatchObject({
+        ok: true
+      })
+      const rerun = await persistence.load()
+      expect(
+        rerun.ok &&
+          rerun.value.workItems[0].timeline.filter(({ type }) => type === 'checks_started')
+      ).toHaveLength(2)
       expect(reviewed.ok && reviewed.value.conversations[0].turns[0].messages[0].content).toContain(
         'Implement the approved Implementation Plan'
       )

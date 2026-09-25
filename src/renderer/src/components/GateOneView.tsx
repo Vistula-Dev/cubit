@@ -150,6 +150,8 @@ export function GateOneView({
           'implementation_paused',
           'implementation_failed',
           'implementation_cancelled',
+          'checking',
+          'checks_failed',
           'implementation_complete'
         ].includes(workItem.lifecycleState) && (
           <Button onClick={() => void onOpenImplementation().then(setDecisionError)} type="button">

@@ -82,6 +82,7 @@ interface ConversationController {
   resumeImplementation: () => Promise<void>
   cancelImplementation: () => Promise<void>
   finishImplementation: () => Promise<void>
+  rerunChecks: () => Promise<void>
   respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   rename: (conversationId: string, title: string) => Promise<void>
   select: (conversationId: string) => Promise<void>
@@ -437,6 +438,10 @@ function useConversation(
     finishImplementation: () =>
       conversation
         ? request({ action: 'finishImplementation', conversationId: conversation.id })
+        : Promise.resolve(),
+    rerunChecks: () =>
+      conversation
+        ? request({ action: 'rerunChecks', conversationId: conversation.id })
         : Promise.resolve(),
     respondToPermission: (activityId, decision) =>
       conversation
@@ -832,11 +837,40 @@ function ImplementationResults({ workItem }: { workItem: WorkItemData }): React.
   )
 }
 
+function RerunChecksButton({
+  disabled,
+  onRerun
+}: {
+  disabled: boolean
+  onRerun: () => Promise<void>
+}): React.JSX.Element {
+  const [running, setRunning] = useState(false)
+
+  return (
+    <Button
+      className="!bg-background-secondary !text-foreground"
+      disabled={disabled || running}
+      onClick={async () => {
+        setRunning(true)
+        try {
+          await onRerun()
+        } finally {
+          setRunning(false)
+        }
+      }}
+    >
+      {running ? 'Running checks...' : 'Re-run checks'}
+    </Button>
+  )
+}
+
 function PromotionControls({
   acceptPlanning,
   active,
+  onRerunChecks,
   onStartImplementation,
   planningAccepted,
+  projectHasChecks,
   runInProgress,
   target,
   workItem,
@@ -844,8 +878,10 @@ function PromotionControls({
 }: {
   acceptPlanning: () => Promise<void>
   active: boolean
+  onRerunChecks: () => Promise<void>
   onStartImplementation: (profile: ExecutionProfile) => Promise<void>
   planningAccepted: boolean
+  projectHasChecks: boolean
   runInProgress: boolean
   target: ConversationModelTarget | null
   workItem: WorkItemData | null
@@ -882,6 +918,10 @@ function PromotionControls({
       {workItem?.implementationRuns.some(({ stageResult }) => stageResult) && (
         <ImplementationResults workItem={workItem} />
       )}
+      {workItem &&
+        ['implementation_complete', 'checks_failed'].includes(
+          getWorkItemLifecycle(workItem.timeline)
+        ) && <RerunChecksButton disabled={!projectHasChecks} onRerun={onRerunChecks} />}
       {workItem?.workspace && (
         <Text size="sm">
           Worktree: {workItem.workspace.branch} from {workItem.workspace.baseCommit.slice(0, 12)}
@@ -913,6 +953,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
     resumeImplementation,
     cancelImplementation,
     finishImplementation,
+    rerunChecks,
     respondToPermission,
     conversation,
     conversations,
@@ -1085,11 +1126,17 @@ export default function ConversationView(props: ConversationViewProps): React.JS
               await onWorkItemsChange()
               await refreshWorkItem()
             }}
+            onRerunChecks={async () => {
+              await rerunChecks()
+              await onWorkItemsChange()
+              await refreshWorkItem()
+            }}
             onWorkItemsChange={async () => {
               await onWorkItemsChange()
               await refreshWorkItem()
             }}
             planningAccepted={planningAccepted}
+            projectHasChecks={Boolean(project?.checks.length)}
             runInProgress={Boolean(runInProgress)}
             target={target}
             workItem={workItem}
