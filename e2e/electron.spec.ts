@@ -225,6 +225,71 @@ async function createProject(repository = process.cwd()): Promise<void> {
   await dialog.getByRole('button', { name: 'Create' }).click()
 }
 
+test('workbench panels toggle with VS Code shortcuts and resize by dragging', async () => {
+  await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
+  const left = page.getByRole('complementary').filter({ hasText: 'ai-agile' })
+  const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  const terminal = page.getByRole('region', { name: 'Terminal panel' })
+  await expect(left).toBeVisible()
+  await expect(right).toBeVisible()
+
+  await page.keyboard.press('Control+b')
+  await expect(left).toHaveCount(0)
+  await page.getByRole('button', { name: 'Show left side bar (Ctrl+B)' }).click()
+  await expect(left).toBeVisible()
+
+  await page.keyboard.press('Control+Alt+b')
+  await expect(right).toHaveCount(0)
+  await page.getByRole('button', { name: 'Show right side bar (Ctrl+Alt+B)' }).click()
+  await expect(right).toBeVisible()
+
+  await page.keyboard.press('Control+Backquote')
+  await expect(terminal).toBeVisible()
+  await page.keyboard.press('Control+j')
+  await expect(terminal).toHaveCount(0)
+  await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
+
+  for (const [name, axis, distance] of [
+    ['Resize left side bar', 'x', 50],
+    ['Resize right side bar', 'x', -50],
+    ['Resize terminal panel', 'y', -50]
+  ] as const) {
+    const handle = page.getByRole('separator', { name })
+    const before = Number(await handle.getAttribute('aria-valuenow'))
+    const box = (await handle.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + (axis === 'x' ? distance : 0), y + (axis === 'y' ? distance : 0))
+    await page.mouse.up()
+    expect(Number(await handle.getAttribute('aria-valuenow'))).toBeGreaterThan(before)
+  }
+
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  for (const [name, panel, restore, edge] of [
+    ['Resize left side bar', left, 'Show left side bar (Ctrl+B)', 'left'],
+    ['Resize right side bar', right, 'Show right side bar (Ctrl+Alt+B)', 'right'],
+    ['Resize terminal panel', terminal, 'Show terminal panel (Ctrl+`)', 'bottom']
+  ] as const) {
+    const handle = page.getByRole('separator', { name })
+    const previousSize = await handle.getAttribute('aria-valuenow')
+    const box = (await handle.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(
+      edge === 'left' ? 0 : edge === 'right' ? viewport.width : x,
+      edge === 'bottom' ? viewport.height : y
+    )
+    await page.mouse.up()
+    await expect(panel).toHaveCount(0)
+    await page.getByRole('button', { name: restore }).click()
+    await expect(handle).toHaveAttribute('aria-valuenow', previousSize!)
+  }
+})
+
 test('Project creation keeps an actionable repository failure open for correction', async () => {
   await openProjectCreation()
   const dialog = page.getByRole('dialog')
