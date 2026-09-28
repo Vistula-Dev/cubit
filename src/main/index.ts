@@ -1,4 +1,4 @@
-import { app, dialog, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, dialog, shell, BrowserWindow, ipcMain, nativeTheme } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -19,6 +19,11 @@ let quitting = false
 let shutdownStarted = false
 let closeConfirmed = false
 let terminals: TerminalService | undefined
+
+interface TitleBarColors {
+  color: string
+  symbolColor: string
+}
 
 function confirmGovernedClose(window?: BrowserWindow): boolean {
   if (closeConfirmed || !providers?.governedRunActive) return true
@@ -43,6 +48,8 @@ function createWindow(): void {
     height: 670,
     show: false,
     autoHideMenuBar: true,
+    titleBarStyle: 'hidden',
+    ...(process.platform !== 'darwin' ? { titleBarOverlay: true } : {}),
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -73,6 +80,24 @@ function createWindow(): void {
     void providers?.stopAll()
     terminals?.closeAll()
   })
+  if (process.platform !== 'darwin')
+    mainWindow.webContents.on('did-finish-load', () => {
+      void mainWindow.webContents
+        .executeJavaScript(
+          `(() => {
+          const style = getComputedStyle(document.documentElement)
+          return {
+            color: style.getPropertyValue('--color-background-secondary').trim(),
+            symbolColor: style.getPropertyValue('--color-foreground-secondary').trim()
+          }
+        })()`
+        )
+        .then((colors: TitleBarColors) => {
+          if (!mainWindow.isDestroyed() && colors.color && colors.symbolColor)
+            mainWindow.setTitleBarOverlay({ ...colors, height: 36 })
+        })
+        .catch(() => undefined)
+    })
 
   // HMR for renderer base on electron-vite cli.
   // Load the remote URL for development or the local html file for production.
@@ -87,6 +112,7 @@ function createWindow(): void {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
+  nativeTheme.themeSource = 'dark'
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
 

@@ -24,7 +24,7 @@
 }
 
 body {
-  @apply min-h-screen bg-background p-6 font-sans text-foreground;
+  @apply min-h-screen bg-background font-sans text-foreground;
 }
 
 :root[data-mantine-color-scheme='dark'] {

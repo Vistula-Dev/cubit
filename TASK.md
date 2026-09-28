@@ -1,52 +1,26 @@
-# Adding checks and terminal
+# UI refactor: general layout
 
-We will be adding automated checks and an inspection terminal.
+We will start switching the UI into a new (hopefully final) concept. It will be a radical change: the application will now revolve around a single layout with changing panels. We will start by establishing the general layout without populating it yet. Don't worry if some (possibly all) information becomes transiently unavailable, we will bring it back in due course.
 
-## Automated checks
+## General concept
 
-- Checks are associated with the project.
-- At this stage, each check is a shell script (quite possibly a single command). More advanced CI setups are deferred.
-- Each check has an ID, a name (for display), and the script to execute.
-- The check is considered successful if the script exits successfully, failed if it produces an error code, cancelled if the exit code indicates so, and timed out if they cannot finish in a fixed time limit.
-  - In a multi-line script, failure in any line should cause the failure of the check, unless explicitly suppressed (e.g. through || in Bash).
+The layout should support a workbench-style interface where the user can simultaneously work with:
 
-### Lifecycle
+- left-side navigation / context list,
+- a main content view,
+- a right-side supporting panel,
+- a bottom terminal panel.
+  The goal is to make it feel like a mix of project workspace + chat + kanban + coding tool, without changing the structure shown in the sketch.
 
-- Checks should run automatically after completing an implementation run.
-- Checks should use the `checking` lifecycle state.
-- After running the checks, the item should act as before with a complete implementation.
-- Failing checks should put the item in a `checks_failed` state, allowing the user to investigate.
+## Additional details
 
-### Timeline
+- Follow the attached sketch closely. Do not invent the layout.
+- The main panel will need a navigation area on top, so reserve enough space for it.
+- The main panel must always be the visual focus.
+- All navigation actions in this layout will be confined: they will switch out a single panel rather than the entire application.
+- Keep existing views and components intact until asked to remove them.
+- The overall theme (colors, fonts, etc.) remains unchanged for now.
 
-The following timeline events are relevant:
+## Task
 
-- Checks Started (Info)
-- Check Successful (Debug)
-- Check Failed (Debug)
-- Checks Complete (Info); should contain the number of successful, failed, and cancelled checks
-
-Check Successful and Check Failed events should collect:
-
-- the exact command executed
-- the working directory
-- start and finish time
-- exit code
-- stdout
-- stderr
-- outcome (pass/fail/cancelled/timeout)
-
-Remember to keep secrets out of the timeline as much as possible.
-
-## Terminal
-
-- A terminal for a Work Item must become available once an implementation has been created and checks have run.
-- The terminal must use xterm.js. You may install it.
-- The terminal must be owned by the main process and communicate with the renderer via IPC.
-- The terminal must start inside the project directory with the primary implementation branch checked out.
-- The terminal should ideally reject commands that would clearly affect files outside the repository (e.g. cd, vim, output redirection). It should allow commands that save data to a predetermined location not set by the user (e.g. cache data).
-- The terminal should have its own view separate from conversations. The exact location is secondary since a UI reorganization is coming very soon.
-
-## Final remarks
-
-Ask any required questions before writing code. Once happy, split the process into verifiable steps and implement them one by one with human verification.
+Create the skeleton of the new layout. Ignore any temporary loss of functionality. The content of the panels is highly secondary for now, you can put anything there just to get a feel of the space. Stay subtle with this, don't clutter it too much with placeholders.

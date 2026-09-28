@@ -78,5 +78,5 @@
     "typescript": "^5.9.3",
     "vite": "^7.2.6"
   },
-  "packageManager": "pnpm@12.4.1"
+  "packageManager": "pnpm@12.7.0"
 }

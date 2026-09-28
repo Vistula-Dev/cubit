@@ -4,7 +4,7 @@ import { WorkItem } from './models/WorkItem'
 import { recordExecutionProposalRun, recordImplementationPlanRun } from './models/agentRuns'
 import KanbanView from './views/KanbanView'
 import ProjectsView from './views/ProjectsView'
-import ProviderSettings from './components/ProviderSettings'
+import WorkbenchLayout from './components/WorkbenchLayout'
 import type { AgentRunSnapshot } from '../../shared/agentRuns'
 import type { ConversationModelTarget } from '../../shared/conversations'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -525,11 +525,34 @@ function Workspace(): React.JSX.Element {
     projectId: null
   })
 
-  if (state.persistenceError) return <main role="alert">{state.persistenceError}</main>
-  if (!state.isLoaded) return <main>Loading saved state…</main>
+  const openWorkspace = (): void => setConversationSource(null)
+  const openConversations = (): void => setConversationSource('chat')
+  const renderWorkbench = (
+    content: React.ReactNode,
+    context: string,
+    currentView: 'conversations' | 'workspace'
+  ): React.JSX.Element => (
+    <WorkbenchLayout
+      context={context}
+      currentView={currentView}
+      onOpenConversations={openConversations}
+      onOpenWorkspace={openWorkspace}
+    >
+      {content}
+    </WorkbenchLayout>
+  )
+
+  if (state.persistenceError)
+    return renderWorkbench(
+      <main role="alert">{state.persistenceError}</main>,
+      'Workspace',
+      'workspace'
+    )
+  if (!state.isLoaded)
+    return renderWorkbench(<main>Loading saved state…</main>, 'Workspace', 'workspace')
 
   if (conversationSource) {
-    return (
+    return renderWorkbench(
       <ConversationWorkspace
         onBack={() => setConversationSource(null)}
         onSelectionChange={setConversationSelection}
@@ -537,12 +560,14 @@ function Workspace(): React.JSX.Element {
         refresh={state.refresh}
         selection={conversationSelection}
         source={conversationSource}
-      />
+      />,
+      project?.name ?? 'Conversations',
+      'conversations'
     )
   }
 
   if (project) {
-    return (
+    return renderWorkbench(
       <ProjectWorkspace
         onOpenConversation={(conversationId) => {
           if (conversationId || conversationSelection.projectId !== project.id)
@@ -554,27 +579,24 @@ function Workspace(): React.JSX.Element {
         }}
         project={project}
         state={state}
-      />
+      />,
+      project.name,
+      'workspace'
     )
   }
 
-  return (
+  return renderWorkbench(
     <ProjectsView
       onCreateProject={state.createProject}
-      onOpenChat={() => {
-        setConversationSource('chat')
-      }}
+      onOpenChat={openConversations}
       onOpenProject={state.setSelectedProject}
       projects={state.projects}
-    />
+    />,
+    'All projects',
+    'workspace'
   )
 }
 
 export default function App(): React.JSX.Element {
-  return (
-    <>
-      <ProviderSettings />
-      <Workspace />
-    </>
-  )
+  return <Workspace />
 }
