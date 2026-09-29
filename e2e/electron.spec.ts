@@ -464,7 +464,7 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
   await page.getByRole('main').getByRole('button', { name: 'Markdown project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
   await expect(page.getByRole('heading', { name: 'Markdown project Conversation' })).toBeVisible()
-  await page.getByRole('main').getByRole('button', { name: 'Safe output' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Safe output', exact: true }).click()
   await expect(page.getByRole('table')).toBeVisible()
   await expect(page.getByRole('checkbox')).toBeChecked()
   await expect(page.getByRole('link', { name: 'safe' })).toHaveAttribute(
@@ -511,7 +511,7 @@ test('top-level Chat locks its Project and reopens the same Conversation from th
   await expect(page.getByText('Retained response')).toBeVisible()
   await expect(page.getByText('completed', { exact: true })).toBeVisible()
   await expect(
-    page.getByRole('main').getByRole('button', { name: 'Retained route history' })
+    page.getByRole('main').getByRole('button', { name: 'Retained route history', exact: true })
   ).toHaveAttribute('data-variant', 'filled')
 
   await page.getByRole('button', { name: 'View Project Board' }).click()
@@ -526,10 +526,10 @@ test('top-level Chat locks its Project and reopens the same Conversation from th
   await page.getByRole('textbox', { name: 'Message Codex' }).fill('Second conversation')
   await send.click()
   await expect(
-    page.getByRole('main').getByRole('button', { name: 'Second conversation' })
+    page.getByRole('main').getByRole('button', { name: 'Second conversation', exact: true })
   ).toBeVisible()
   await expect(
-    page.getByRole('main').getByRole('button', { name: 'Retained route history' })
+    page.getByRole('main').getByRole('button', { name: 'Retained route history', exact: true })
   ).toBeVisible()
   await page.getByRole('main').getByRole('button', { name: 'Delete Second conversation' }).click()
   await page
