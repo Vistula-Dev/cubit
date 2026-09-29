@@ -171,7 +171,7 @@ function NewProjectForm({ onCreateProject, onCreated }: NewProjectFormProps): Re
   )
 }
 
-function NewProjectModal({
+export function NewProjectModal({
   onClose,
   onCreateProject,
   opened

@@ -1,99 +1,18 @@
-import { ActionIcon, Button, Group, Stack, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Group, Stack, Text, Tooltip } from '@mantine/core'
 import {
-  ChatCircleTextIcon,
   SidebarSimpleIcon,
   SquaresFourIcon,
   TerminalWindowIcon,
   XIcon
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
-import ProviderSettings from './ProviderSettings'
-
-type WorkbenchView = 'conversations' | 'workspace'
 const isMac = navigator.platform.startsWith('Mac')
 
 interface WorkbenchLayoutProps {
   children: React.ReactNode
+  navigation: React.ReactNode
   context: string
-  currentView: WorkbenchView
-  onOpenConversations: () => void
   onOpenWorkspace: () => void
-}
-
-function NavigationButton({
-  active,
-  children,
-  icon,
-  onClick
-}: {
-  active: boolean
-  children: React.ReactNode
-  icon: React.ReactNode
-  onClick: () => void
-}): React.JSX.Element {
-  return (
-    <Button
-      className={`justify-start ${
-        active
-          ? '!bg-background !text-foreground'
-          : '!text-foreground-secondary hover:!bg-background'
-      }`}
-      fullWidth
-      leftSection={icon}
-      onClick={onClick}
-      variant="subtle"
-    >
-      {children}
-    </Button>
-  )
-}
-
-function WorkbenchNavigation({
-  context,
-  currentView,
-  onOpenConversations,
-  onOpenWorkspace
-}: Omit<WorkbenchLayoutProps, 'children'>): React.JSX.Element {
-  return (
-    <aside
-      className="flex min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 bg-background-secondary p-3"
-      style={{ gridRow: '1 / -1' }}
-    >
-      <Text fw={700} px="xs" py="sm">
-        ai-agile
-      </Text>
-      <Stack gap="xs" mt="md">
-        <NavigationButton
-          active={currentView === 'workspace'}
-          icon={<SquaresFourIcon aria-hidden size={18} />}
-          onClick={onOpenWorkspace}
-        >
-          Workspace
-        </NavigationButton>
-        <NavigationButton
-          active={currentView === 'conversations'}
-          icon={<ChatCircleTextIcon aria-hidden size={18} />}
-          onClick={onOpenConversations}
-        >
-          Chat
-        </NavigationButton>
-      </Stack>
-      <Text c="dimmed" mt="xl" px="xs" size="xs" tt="uppercase">
-        Context
-      </Text>
-      <button
-        aria-label="Open current workspace context"
-        className="mt-2 truncate rounded-sm bg-background px-3 py-2 text-left text-sm"
-        onClick={onOpenWorkspace}
-        type="button"
-      >
-        {context}
-      </button>
-      <div className="mt-auto">
-        <ProviderSettings />
-      </div>
-    </aside>
-  )
 }
 
 function SupportingPanel({ column }: { column: number }): React.JSX.Element {
@@ -313,9 +232,8 @@ function TitleBar({
 
 export default function WorkbenchLayout({
   children,
+  navigation,
   context,
-  currentView,
-  onOpenConversations,
   onOpenWorkspace
 }: WorkbenchLayoutProps): React.JSX.Element {
   const layout = useRef<HTMLDivElement>(null)
@@ -403,14 +321,7 @@ export default function WorkbenchLayout({
           gridTemplateRows: terminalOpen ? `minmax(0, 1fr) ${terminalHeight}px` : 'minmax(0, 1fr)'
         }}
       >
-        {navigationOpen && (
-          <WorkbenchNavigation
-            context={context}
-            currentView={currentView}
-            onOpenConversations={onOpenConversations}
-            onOpenWorkspace={onOpenWorkspace}
-          />
-        )}
+        {navigationOpen && navigation}
         <section
           className="row-start-1 flex min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 bg-background"
           style={{ gridColumn: navigationOpen ? 2 : 1 }}

@@ -151,12 +151,12 @@ async function createWorkItem(prompt: string): Promise<void> {
   let dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
   await dialog.getByRole('button', { name: 'Create' }).click()
-  await page.getByRole('button', { name: /E2E project/ }).click()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
   await page.getByRole('button', { name: 'New Work Item' }).click()
   dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(prompt)
   await dialog.getByRole('button', { name: 'Create Work Item' }).click()
-  await page.getByText(prompt, { exact: true }).click()
+  await page.getByRole('main').getByText(prompt, { exact: true }).click()
 }
 
 function processTree(rootPid: number): number[] {
@@ -227,7 +227,7 @@ async function createProject(repository = process.cwd()): Promise<void> {
 
 test('workbench panels toggle with VS Code shortcuts and resize by dragging', async () => {
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
-  const left = page.getByRole('complementary').filter({ hasText: 'ai-agile' })
+  const left = page.getByRole('complementary', { name: 'Main navigation' })
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
   const terminal = page.getByRole('region', { name: 'Terminal panel' })
   await expect(left).toBeVisible()
@@ -290,6 +290,23 @@ test('workbench panels toggle with VS Code shortcuts and resize by dragging', as
   }
 })
 
+test('search shortcut and sidebar control focus the search input', async () => {
+  const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
+  const sidebarSearch = page.getByRole('textbox', { name: 'Search', exact: true })
+  await expect(sidebarSearch).toHaveAttribute(
+    'aria-keyshortcuts',
+    process.platform === 'darwin' ? 'Meta+K' : 'Control+K'
+  )
+
+  await page.keyboard.press(shortcut)
+  const searchInput = page.getByRole('dialog', { name: 'Search' }).getByRole('textbox')
+  await expect(searchInput).toBeFocused()
+  await page.keyboard.press('Escape')
+
+  await sidebarSearch.click()
+  await expect(searchInput).toBeFocused()
+})
+
 test('Project creation keeps an actionable repository failure open for correction', async () => {
   await openProjectCreation()
   const dialog = page.getByRole('dialog')
@@ -303,7 +320,7 @@ test('Project creation keeps an actionable repository failure open for correctio
 
   await repository.fill(process.cwd())
   await dialog.getByRole('button', { name: 'Create' }).click()
-  await expect(page.getByRole('button', { name: /E2E project/ })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('button', { name: 'E2E project' })).toBeVisible()
 })
 
 test('built Electron app keeps the renderer sandboxed and opens the Work Item timeline', async () => {
@@ -325,6 +342,8 @@ test('built Electron app keeps the renderer sandboxed and opens the Work Item ti
   })
 
   await createWorkItem('Open the timeline')
+  await expect(page.getByRole('heading', { name: 'Edit Work Item' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Edit Work Item' })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible()
   await expect(page.getByText('Work Item Created', { exact: true })).toBeVisible()
   await page.getByRole('switch', { name: 'Assistance mode' }).check()
@@ -341,7 +360,7 @@ test('built Electron app keeps the renderer sandboxed and opens the Work Item ti
 
 test('built app exposes the Project Conversation without renderer execution authority', async () => {
   await createProject()
-  await page.getByRole('button', { name: /E2E project/ }).click()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
 
   await page.getByRole('button', { name: 'Open Conversation' }).click()
 
@@ -354,7 +373,7 @@ test('built app exposes the Project Conversation without renderer execution auth
 
 test('Conversation inserts and invokes a discovered skill with the keyboard', async () => {
   await createProject()
-  await page.getByRole('button', { name: /E2E project/ }).click()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
   const target = page.getByRole('combobox', { name: 'Model Target' })
   await target.click()
@@ -442,10 +461,10 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
   )
   await launchApp()
 
-  await page.getByRole('button', { name: 'Markdown project', exact: true }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Markdown project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
   await expect(page.getByRole('heading', { name: 'Markdown project Conversation' })).toBeVisible()
-  await page.getByRole('button', { name: 'Safe output', exact: true }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Safe output', exact: true }).click()
   await expect(page.getByRole('table')).toBeVisible()
   await expect(page.getByRole('checkbox')).toBeChecked()
   await expect(page.getByRole('link', { name: 'safe' })).toHaveAttribute(
@@ -465,7 +484,7 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
 
 test('top-level Chat locks its Project and reopens the same Conversation from the Project', async () => {
   await createProject()
-  await page.getByRole('button', { name: 'Conversations' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Conversations', exact: true }).click()
 
   const project = page.getByRole('combobox', { name: 'Project' })
   const send = page.getByRole('button', { name: 'Send' })
@@ -485,19 +504,19 @@ test('top-level Chat locks its Project and reopens the same Conversation from th
 
   await page.reload()
 
-  await page.getByRole('button', { name: /E2E project/ }).click()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
   await expect(page.getByRole('combobox', { name: 'Model Target' })).toBeEnabled()
   await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
   await expect(page.getByText('Retained response')).toBeVisible()
   await expect(page.getByText('completed', { exact: true })).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Retained route history', exact: true })
+    page.getByRole('main').getByRole('button', { name: 'Retained route history', exact: true })
   ).toHaveAttribute('data-variant', 'filled')
 
   await page.getByRole('button', { name: 'View Project Board' }).click()
   await page.getByRole('button', { name: 'Return to My Projects' }).click()
-  await page.getByRole('button', { name: 'Conversations' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Conversations', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Project' })).toBeDisabled()
   await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
   await expect(page.getByText('Retained response')).toBeVisible()
@@ -506,12 +525,17 @@ test('top-level Chat locks its Project and reopens the same Conversation from th
   await expect(target).toBeEnabled()
   await page.getByRole('textbox', { name: 'Message Codex' }).fill('Second conversation')
   await send.click()
-  await expect(page.getByRole('button', { name: 'Second conversation', exact: true })).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Retained route history', exact: true })
+    page.getByRole('main').getByRole('button', { name: 'Second conversation', exact: true })
   ).toBeVisible()
-  await page.getByRole('button', { name: 'Delete Second conversation' }).click()
-  await page.getByRole('button', { name: 'Delete Retained route history' }).click()
+  await expect(
+    page.getByRole('main').getByRole('button', { name: 'Retained route history', exact: true })
+  ).toBeVisible()
+  await page.getByRole('main').getByRole('button', { name: 'Delete Second conversation' }).click()
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Delete Retained route history' })
+    .click()
   await expect(page.getByRole('combobox', { name: 'Project' })).toBeEnabled()
 })
 
@@ -610,7 +634,7 @@ test('Implementation Run controls preserve evidence and close after successful c
   )
   await launchApp()
 
-  await page.getByRole('button', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
   await page.getByText('Automation', { exact: true }).click()
   await page.getByRole('tab', { name: 'Gate 1' }).click()
   await page.getByRole('button', { name: 'Open Implementation Run' }).click()

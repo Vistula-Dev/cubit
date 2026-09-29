@@ -1,4 +1,5 @@
 import {
+  ActionIcon,
   Button,
   Card,
   Group,
@@ -334,7 +335,11 @@ function ProviderSettingsContent(): React.JSX.Element {
   )
 }
 
-export default function ProviderSettings(): React.JSX.Element {
+export default function ProviderSettings({
+  compact = false
+}: {
+  compact?: boolean
+}): React.JSX.Element {
   const [opened, setOpened] = useState(false)
   useEffect(() => {
     const open = (): void => setOpened(true)
@@ -343,15 +348,28 @@ export default function ProviderSettings(): React.JSX.Element {
   }, [])
   return (
     <>
-      <Group justify="flex-end" mb="md">
-        <Button
-          variant="default"
-          leftSection={<GearIcon aria-hidden size={18} />}
+      {compact ? (
+        <ActionIcon
+          aria-label="Settings"
+          aria-pressed={opened}
+          className="sidebar-button"
           onClick={() => setOpened(true)}
+          size="lg"
+          variant="subtle"
         >
-          Provider Settings
-        </Button>
-      </Group>
+          <GearIcon aria-hidden size={20} />
+        </ActionIcon>
+      ) : (
+        <Group justify="flex-end" mb="md">
+          <Button
+            variant="default"
+            leftSection={<GearIcon aria-hidden size={18} />}
+            onClick={() => setOpened(true)}
+          >
+            Provider Settings
+          </Button>
+        </Group>
+      )}
       <Modal
         opened={opened}
         onClose={() => setOpened(false)}

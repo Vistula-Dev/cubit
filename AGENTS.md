@@ -38,6 +38,7 @@ This list may be updated as the project develops, but the foundations will stay 
 - Use Phosphor for icons. Never hardcode SVG tags.
 - Use Mantine styling, but always override Mantine colors with theme colors.
 - When a button cannot be used at a given moment, prefer disabling it to making it empty.
+- Always ensure that the content and background of a button, no matter the Mantine class, are visually distinct. Double-check Mantine styling priority as required.
 
 ## Workplace rules
 

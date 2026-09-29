@@ -1,4 +1,5 @@
-import { Button, Modal, Stack, Text } from '@mantine/core'
+import { Button, Stack, Text, Title } from '@mantine/core'
+import { BackButton } from '@renderer/components/BackButton'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { ExecutionProposalControl } from '@renderer/components/ExecutionProposalControl'
 import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
@@ -8,7 +9,7 @@ import { WorkItem } from '@renderer/models/WorkItem'
 import { useState, type SubmitEvent } from 'react'
 import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
 
-interface EditWorkItemModalProps {
+interface WorkItemViewProps {
   activeRun: ExecutionProposalRunSnapshot | null
   anotherRunActive: boolean
   onCancelAgentRun: (runId: string) => void
@@ -20,11 +21,10 @@ interface EditWorkItemModalProps {
     model: string
   ) => Promise<string | null>
   onOpenConversation: (conversationId: string) => void
-  opened: boolean
   workItem: WorkItem
 }
 
-export function EditWorkItemModal({
+export default function WorkItemView({
   activeRun,
   anotherRunActive,
   onCancelAgentRun,
@@ -33,9 +33,8 @@ export function EditWorkItemModal({
   onEdit,
   onGenerateExecutionProposal,
   onOpenConversation,
-  opened,
   workItem
-}: EditWorkItemModalProps): React.JSX.Element {
+}: WorkItemViewProps): React.JSX.Element {
   const [assistanceMode, setAssistanceMode] = useState(workItem.assistanceMode)
   const [description, setDescription] = useState(workItem.description)
   const [name, setName] = useState(workItem.name)
@@ -91,13 +90,9 @@ export function EditWorkItemModal({
   }
 
   return (
-    <Modal
-      centered
-      onClose={close}
-      opened={opened}
-      removeScrollProps={{ removeScrollBar: false }}
-      title="Edit Work Item"
-    >
+    <main className="mx-auto w-full max-w-4xl">
+      <BackButton onClick={close}>View Project Board</BackButton>
+      <Title order={1}>Edit Work Item</Title>
       <form onSubmit={updateWorkItem}>
         <Stack>
           <WorkItemFormFields
@@ -133,7 +128,6 @@ export function EditWorkItemModal({
               }}
             />
           )}
-          <WorkItemTimeline entries={workItem.timeline} />
           {assistanceMode && (
             <Button
               className="!bg-background-secondary !text-foreground"
@@ -150,8 +144,9 @@ export function EditWorkItemModal({
             label="Delete Work Item"
             onDelete={onDelete}
           />
+          <WorkItemTimeline entries={workItem.timeline} />
         </Stack>
       </form>
-    </Modal>
+    </main>
   )
 }

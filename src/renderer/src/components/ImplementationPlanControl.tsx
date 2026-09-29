@@ -80,7 +80,7 @@ function useModelTargetControls(
     return () => {
       current = false
     }
-  }, [preferredTarget?.effort, preferredTarget?.modelId, preferredTarget?.providerId])
+  }, [preferredTarget])
 
   return {
     loading,
