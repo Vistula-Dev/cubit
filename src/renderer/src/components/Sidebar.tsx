@@ -1,6 +1,7 @@
 import {
   ActionIcon,
   Group,
+  Kbd,
   Menu,
   Modal,
   Popover,
@@ -405,7 +406,8 @@ function SearchModal({
   return (
     <Modal onClose={onClose} opened={opened} title="Search" size="lg">
       <TextInput
-        autoFocus
+        aria-label="Search projects, tasks, and conversations"
+        data-autofocus
         leftSection={<MagnifyingGlassIcon aria-hidden size={16} />}
         onChange={(event) => setQuery(event.currentTarget.value)}
         placeholder="Search projects, tasks, and conversations"
@@ -538,6 +540,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
       <Group gap="xs" wrap="nowrap">
         <TextInput
           aria-label="Search"
+          aria-keyshortcuts={navigator.platform.startsWith('Mac') ? 'Meta+K' : 'Control+K'}
           className="min-w-0 flex-1"
           classNames={{ input: '!border-foreground-secondary/40 !bg-background !text-foreground' }}
           leftSection={<MagnifyingGlassIcon aria-hidden size={14} />}
@@ -548,6 +551,21 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
           placeholder="Search"
           radius="xl"
           readOnly
+          rightSection={
+            <Group gap={3} pr="xs" wrap="nowrap">
+              {[navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl', 'K'].map((key) => (
+                <Kbd
+                  className="!border-foreground-secondary/40 !bg-background-secondary !text-foreground-secondary"
+                  key={key}
+                  size="xs"
+                >
+                  {key}
+                </Kbd>
+              ))}
+            </Group>
+          }
+          rightSectionPointerEvents="none"
+          rightSectionWidth={72}
           size="xs"
         />
         <Tooltip label="New Project">
