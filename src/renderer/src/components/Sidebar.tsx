@@ -1,7 +1,6 @@
 import {
   ActionIcon,
   Group,
-  Kbd,
   Menu,
   Modal,
   Popover,
@@ -551,21 +550,6 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
           placeholder="Search"
           radius="xl"
           readOnly
-          rightSection={
-            <Group gap={3} pr="xs" wrap="nowrap">
-              {[navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl', 'K'].map((key) => (
-                <Kbd
-                  className="!border-foreground-secondary/40 !bg-background-secondary !text-foreground-secondary"
-                  key={key}
-                  size="xs"
-                >
-                  {key}
-                </Kbd>
-              ))}
-            </Group>
-          }
-          rightSectionPointerEvents="none"
-          rightSectionWidth={72}
           size="xs"
         />
         <Tooltip label="New Project">
