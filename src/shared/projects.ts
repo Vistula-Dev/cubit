@@ -33,7 +33,11 @@ export const conversationPromotionSchema = z
 export type ConversationPromotion = z.infer<typeof conversationPromotionSchema>
 
 export const workItemWorkspaceSchema = z
-  .object({ baseCommit: z.string().regex(/^[0-9a-f]{40,64}$/), branch: z.string().min(1) })
+  .object({
+    baseCommit: z.string().regex(/^[0-9a-f]{40,64}$/),
+    branch: z.string().min(1),
+    approvedBranches: z.array(z.string().min(1)).optional()
+  })
   .strict()
 export type WorkItemWorkspace = z.infer<typeof workItemWorkspaceSchema>
 

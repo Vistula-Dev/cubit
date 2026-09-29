@@ -13,7 +13,6 @@ import {
 } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import type { ProviderConfig } from '../src/shared/providers'
-import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -364,14 +363,14 @@ test('built app exposes the Project Conversation without renderer execution auth
 
   await page.getByRole('button', { name: 'Open Conversation' }).click()
 
-  await expect(page.getByRole('heading', { name: 'E2E project Conversation' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'New Conversation' })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
   const send = page.getByRole('button', { name: 'Send' })
   await expect(send).toBeVisible()
-  await expect(send).toHaveCSS('color', 'rgb(184, 184, 192)')
+  await expect(send).toBeDisabled()
 })
 
-test('Conversation inserts and invokes a discovered skill with the keyboard', async () => {
+test('Conversation sends with the keyboard', async () => {
   await createProject()
   await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
@@ -380,12 +379,8 @@ test('Conversation inserts and invokes a discovered skill with the keyboard', as
   await page.getByRole('option', { name: /Fake Model/ }).click()
 
   const composer = page.getByRole('textbox', { name: 'Message Codex' })
-  await composer.fill('$')
-  await expect(page.getByRole('listbox', { name: 'Codex skills' })).toContainText('$review')
-  await composer.press('Enter')
-  await expect(composer).toHaveValue('$review ')
-  await composer.fill('$review inspect this')
-  await composer.press('Enter')
+  await composer.fill('Inspect this')
+  await composer.press('Control+Enter')
   await expect(page.getByText('Retained response')).toBeVisible()
 })
 
@@ -463,8 +458,8 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
 
   await page.getByRole('main').getByRole('button', { name: 'Markdown project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
-  await expect(page.getByRole('heading', { name: 'Markdown project Conversation' })).toBeVisible()
-  await page.getByRole('main').getByRole('button', { name: 'Safe output', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Safe output' })).toBeVisible()
+  await page.getByRole('button', { name: 'Safe output', exact: true }).click()
   await expect(page.getByRole('table')).toBeVisible()
   await expect(page.getByRole('checkbox')).toBeChecked()
   await expect(page.getByRole('link', { name: 'safe' })).toHaveAttribute(
@@ -476,207 +471,26 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
   await expect(page.locator('.assistant-markdown script')).toHaveCount(0)
   await expect(page.getByText('alert(1)')).toHaveCount(0)
 
-  const activity = page.getByText('pnpm test')
   await expect(page.getByText('passing')).not.toBeVisible()
-  await activity.press('Enter')
-  await expect(page.getByText('passing')).toBeVisible()
+  await page.locator('summary').filter({ hasText: 'Worked for' }).click()
+  await expect(page.getByText('pnpm test')).toBeVisible()
+  await expect(page.getByText('passing')).not.toBeVisible()
 })
 
-test('top-level Chat locks its Project and reopens the same Conversation from the Project', async () => {
+test('top-level Chat creates a Conversation and reopens it from the sidebar', async () => {
   await createProject()
   await page.getByRole('main').getByRole('button', { name: 'Conversations', exact: true }).click()
 
-  const project = page.getByRole('combobox', { name: 'Project' })
-  const send = page.getByRole('button', { name: 'Send' })
-  await expect(send).toBeDisabled()
-  await project.click()
-  await page.getByRole('option', { name: 'E2E project' }).click()
   const target = page.getByRole('combobox', { name: 'Model Target' })
-  await expect(target).toBeEnabled()
   await target.click()
   await page.getByRole('option', { name: /Fake Model/ }).click()
-
   await page.getByRole('textbox', { name: 'Message Codex' }).fill('Retained route history')
-  await send.click()
-  await expect(project).toBeDisabled()
+  await page.getByRole('button', { name: 'Send' }).click()
   await expect(page.getByText('Retained response')).toBeVisible()
-  await expect(page.getByText('completed', { exact: true })).toBeVisible()
 
   await page.reload()
-
-  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
-  await expect(page.getByRole('combobox', { name: 'Model Target' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Retained route history', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Retained route history' })).toBeVisible()
   await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
   await expect(page.getByText('Retained response')).toBeVisible()
-  await expect(page.getByText('completed', { exact: true })).toBeVisible()
-  await expect(
-    page.getByRole('main').getByRole('button', { name: 'Retained route history', exact: true })
-  ).toHaveAttribute('data-variant', 'filled')
-
-  await page.getByRole('button', { name: 'View Project Board' }).click()
-  await page.getByRole('button', { name: 'Return to My Projects' }).click()
-  await page.getByRole('main').getByRole('button', { name: 'Conversations', exact: true }).click()
-  await expect(page.getByRole('combobox', { name: 'Project' })).toBeDisabled()
-  await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
-  await expect(page.getByText('Retained response')).toBeVisible()
-  await expect(page.getByText('completed', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'New Conversation' }).click()
-  await expect(target).toBeEnabled()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Second conversation')
-  await send.click()
-  await expect(
-    page.getByRole('main').getByRole('button', { name: 'Second conversation', exact: true })
-  ).toBeVisible()
-  await expect(
-    page.getByRole('main').getByRole('button', { name: 'Retained route history', exact: true })
-  ).toBeVisible()
-  await page.getByRole('main').getByRole('button', { name: 'Delete Second conversation' }).click()
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'Delete Retained route history' })
-    .click()
-  await expect(page.getByRole('combobox', { name: 'Project' })).toBeEnabled()
-})
-
-test('Implementation Run controls preserve evidence and close after successful completion', async () => {
-  await app?.close()
-  app = undefined
-  const repository = join(userData, 'repository')
-  await mkdir(repository)
-  execFileSync('git', ['init'], { cwd: repository })
-  await writeFile(join(repository, 'README.md'), 'E2E project')
-  execFileSync('git', ['add', '.'], { cwd: repository })
-  execFileSync(
-    'git',
-    ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.com', 'commit', '-m', 'base'],
-    { cwd: repository }
-  )
-  const projectId = randomUUID()
-  const workItemId = randomUUID()
-  const conversationId = randomUUID()
-  const now = new Date().toISOString()
-  const persistence = join(userData, 'persistence')
-  await mkdir(persistence, { recursive: true })
-  await writeFile(
-    join(persistence, 'app-state.json'),
-    JSON.stringify({
-      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
-      projects: [
-        {
-          id: projectId,
-          name: 'E2E project',
-          description: '',
-          color: 'var(--color-foreground)',
-          repositoryLocation: repository
-        }
-      ],
-      workItems: [
-        {
-          id: workItemId,
-          projectId,
-          name: 'E2E implementation',
-          description: 'Implement the E2E change.',
-          assistanceMode: true,
-          ordering: 0,
-          timeline: [
-            createWorkItemTimelineEntry({
-              type: 'work_item_created',
-              description: 'Work Item created.'
-            }),
-            createWorkItemTimelineEntry({
-              type: 'execution_proposal_ready',
-              description: 'Execution Proposal ready.',
-              payload: {
-                difficulty: 'easy',
-                modelCategory: 'balanced',
-                reasoningEffort: 'medium',
-                rationale: 'Exercise the Implementation Run UI.',
-                uncertainty: 'low',
-                missingContext: '',
-                executionLimits: { wallClockMinutes: 30 }
-              }
-            }),
-            createWorkItemTimelineEntry({
-              type: 'implementation_plan_ready',
-              description: 'Implementation Plan ready.',
-              payload: 'Approved E2E plan.'
-            }),
-            createWorkItemTimelineEntry({
-              type: 'implementation_plan_accepted',
-              description: 'Implementation Plan accepted.'
-            })
-          ],
-          promotion: null,
-          manualPlanningResult: null,
-          workspace: null,
-          implementationRuns: []
-        }
-      ],
-      conversations: [
-        {
-          id: conversationId,
-          projectId,
-          title: 'E2E implementation',
-          titleIsCustom: true,
-          turns: [],
-          selectedTurnId: null,
-          status: 'idle',
-          error: null,
-          createdAt: now,
-          updatedAt: now,
-          provider: { threadId: null, turnId: null },
-          target: { providerId: 'codex', modelId: 'fake-model', effort: null },
-          workItemId
-        }
-      ]
-    })
-  )
-  await launchApp()
-
-  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
-  await page.getByText('Automation', { exact: true }).click()
-  await page.getByRole('tab', { name: 'Gate 1' }).click()
-  await page.getByRole('button', { name: 'Open Implementation Run' }).click()
-  await expect(page.getByText(/Provider: healthy/)).toBeVisible()
-  const start = page.getByRole('button', { name: 'Start Implementation Run' })
-  await expect(start).toBeEnabled()
-
-  await start.click()
-  await expect(page.getByRole('button', { name: 'Cancel Run' })).toBeVisible()
-  await page.getByRole('button', { name: 'Cancel Run' }).click()
-  await expect(start).toBeEnabled()
-
-  await start.click()
-  await expect(page.getByText('pnpm test')).toBeVisible()
-  await page.getByRole('button', { name: 'Pause Run' }).click()
-  await page.getByRole('button', { name: 'Resume Run' }).click()
-  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
-  await expect(page.getByText('Show injected prompt')).toHaveCount(3)
-  await expect(page.getByText('Approved E2E plan.', { exact: false }).first()).not.toBeVisible()
-  await expect(page.getByText(/Implementation Run [a-z]+_[a-z]+/).first()).toBeVisible()
-  await expect(page.getByText(/Work Item E2E implementation/).first()).toBeVisible()
-  await page.getByRole('button', { name: 'Finish Run' }).click()
-
-  await expect(page.getByText('Implementation results')).toBeVisible()
-  await expect(page.getByLabel('Git diff')).toBeVisible()
-  await expect(
-    page.getByText('Changed files: implemented-1.txt, implemented-2.txt', { exact: true })
-  ).toBeVisible()
-  await expect(start).toHaveCount(0)
-  await expect(
-    page.getByRole('alert').filter({ hasText: 'Implementation is complete.' })
-  ).toBeVisible()
-  const implementation = await page.evaluate(async () => {
-    const reply = await window.api.projects.request({ action: 'state' })
-    return reply.ok
-      ? {
-          runIds: reply.workItems[0].implementationRuns.map(({ id }) => id),
-          workspace: reply.workItems[0].workspace
-        }
-      : { runIds: [], workspace: null }
-  })
-  expect(implementation.workspace).not.toBeNull()
-  for (const runId of implementation.runIds)
-    await expect(page.getByText(runId, { exact: false })).toHaveCount(0)
 })

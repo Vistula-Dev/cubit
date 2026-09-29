@@ -457,33 +457,22 @@ function useAppState(): AppState {
 }
 
 function ConversationWorkspace({
-  onBack,
-  onConversationDeleted,
   onSelectionChange,
+  onOpenWorkItem,
   projects,
-  refresh,
-  selection,
-  source
+  selection
 }: {
-  onBack: () => void
-  onConversationDeleted: (conversationId: string) => void
   onSelectionChange: (selection: ConversationSelection) => void
+  onOpenWorkItem: (workItemId: string) => void
   projects: Project[]
-  refresh: () => Promise<void>
   selection: ConversationSelection
-  source: 'chat' | 'project'
 }): React.JSX.Element {
   return (
     <ConversationView
       conversationId={selection.conversationId}
-      onBack={onBack}
       onConversationChange={onSelectionChange}
-      onConversationDeleted={onConversationDeleted}
-      onProjectChange={(projectId) => onSelectionChange({ conversationId: null, projectId })}
-      onWorkItemsChange={refresh}
+      onOpenWorkItem={onOpenWorkItem}
       project={projects.find(({ id }) => id === selection.projectId)}
-      projects={projects}
-      source={source}
     />
   )
 }
@@ -654,6 +643,10 @@ function Workspace(): React.JSX.Element {
   }
   const openConversations = (): void => {
     setInboxOpen(false)
+    setConversationSelection({
+      conversationId: null,
+      projectId: project?.id ?? state.projects[0]?.id ?? null
+    })
     setConversationSource('chat')
   }
   const openProjectConversation = (conversationId?: string): void => {
@@ -662,6 +655,12 @@ function Workspace(): React.JSX.Element {
       setConversationSelection({ conversationId: conversationId ?? null, projectId: project.id })
     setOpenWorkItemId(null)
     setConversationSource('project')
+  }
+  const openWorkItem = (item: WorkItem): void => {
+    state.setSelectedProject(state.projects.find(({ id }) => id === item.projectId) ?? null)
+    setOpenWorkItemId(item.id)
+    setConversationSource(null)
+    setInboxOpen(false)
   }
   const navigation = (
     <Sidebar
@@ -696,12 +695,7 @@ function Workspace(): React.JSX.Element {
         setInboxOpen(false)
         setOpenWorkItemId(null)
       }}
-      onOpenWorkItem={(item) => {
-        state.setSelectedProject(state.projects.find(({ id }) => id === item.projectId) ?? null)
-        setOpenWorkItemId(item.id)
-        setConversationSource(null)
-        setInboxOpen(false)
-      }}
+      onOpenWorkItem={openWorkItem}
       onRenameConversation={(conversation) => void renameConversation(conversation)}
       projects={state.projects}
       workItems={state.workItems}
@@ -738,13 +732,13 @@ function Workspace(): React.JSX.Element {
   if (conversationSource) {
     return renderWorkbench(
       <ConversationWorkspace
-        onBack={() => setConversationSource(null)}
-        onConversationDeleted={removeConversation}
         onSelectionChange={setConversationSelection}
+        onOpenWorkItem={(workItemId) => {
+          const item = state.workItems.find(({ id }) => id === workItemId)
+          if (item) openWorkItem(item)
+        }}
         projects={state.projects}
-        refresh={state.refresh}
         selection={conversationSelection}
-        source={conversationSource}
       />,
       project?.name ?? 'Conversations'
     )

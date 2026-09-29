@@ -137,16 +137,20 @@ export class ProjectService {
         executeFile('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: path, windowsHide: true })
       ])
       if (
-        branch.stdout.trim() !== workItem.workspace.branch ||
+        !branch.stdout.trim() ||
         (await realpath(resolve(path, worktreeGit.stdout.trim()))) !==
           (await realpath(resolve(main, mainGit.stdout.trim())))
       )
         throw new Error('Wrong Work Item Workspace.')
-      await executeFile(
-        'git',
-        ['merge-base', '--is-ancestor', workItem.workspace.baseCommit, 'HEAD'],
-        { cwd: path, windowsHide: true }
+      if (
+        branch.stdout.trim() !== workItem.workspace.branch &&
+        !workItem.workspace.approvedBranches?.includes(branch.stdout.trim())
       )
+        await executeFile(
+          'git',
+          ['merge-base', '--is-ancestor', workItem.workspace.baseCommit, 'HEAD'],
+          { cwd: path, windowsHide: true }
+        )
     } catch {
       throw new Error('Work Item Workspace no longer matches its recorded branch and base.')
     }

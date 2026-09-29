@@ -41,6 +41,27 @@ export const conversationActivitySchema = z
 export type ConversationActivity = z.infer<typeof conversationActivitySchema>
 export const permissionDecisionSchema = z.enum(['allowOnce', 'allowForRun', 'deny'])
 export type PermissionDecision = z.infer<typeof permissionDecisionSchema>
+export const conversationPermissionSchema = z.enum([
+  'restricted',
+  'alwaysAsk',
+  'allowSafe',
+  'allowAll'
+])
+export type ConversationPermission = z.infer<typeof conversationPermissionSchema>
+export const conversationAttachmentSchema = z
+  .object({
+    name: z.string().min(1).max(255),
+    mimeType: z.string().max(100),
+    data: z.base64().max(14_000_000)
+  })
+  .strict()
+export type ConversationAttachment = z.infer<typeof conversationAttachmentSchema>
+const sendOptions = {
+  permission: conversationPermissionSchema.optional(),
+  branch: z.string().min(1).max(4096).optional(),
+  confirmUnownedBranch: z.boolean().optional(),
+  attachments: z.array(conversationAttachmentSchema).max(10).optional()
+}
 
 export const conversationTurnRecordSchema = z
   .object({
@@ -50,6 +71,7 @@ export const conversationTurnRecordSchema = z
     promptOrigin: z.enum(['user', 'injected']).default('user'),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
+    diff: z.string().max(10_000_000).optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
     runId: id.nullable().default(null)
@@ -164,18 +186,21 @@ export const conversationRequestSchema = z.union([
           .object({
             projectId: id,
             prompt,
-            target: conversationModelTargetSchema.optional()
+            target: conversationModelTargetSchema.optional(),
+            ...sendOptions
           })
           .strict(),
         z
           .object({
             conversationId: id,
-            prompt
+            prompt,
+            ...sendOptions
           })
           .strict()
       ])
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
+  z.object({ action: z.literal('gitContext'), projectId: id, workItemId: id.nullable() }).strict(),
   z.object({ action: z.literal('pauseImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('resumeImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('cancelImplementation'), conversationId: id }).strict(),
@@ -237,7 +262,15 @@ export const conversationReplySchema = z.discriminatedUnion('ok', [
       conversation: conversationSchema.nullable(),
       conversations: z.array(conversationSchema).optional(),
       planningAccepted: z.boolean().optional(),
-      skills: z.array(conversationSkillSchema).optional()
+      skills: z.array(conversationSkillSchema).optional(),
+      gitContext: z
+        .object({
+          worktree: z.string(),
+          currentBranch: z.string(),
+          primaryBranch: z.string(),
+          branches: z.array(z.object({ name: z.string(), owned: z.boolean() }))
+        })
+        .optional()
     })
     .strict(),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()

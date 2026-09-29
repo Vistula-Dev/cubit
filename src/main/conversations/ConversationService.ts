@@ -1,5 +1,8 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {
   conversationTitleFromPrompt,
@@ -182,6 +185,57 @@ export class ConversationService {
       })
     }
 
+    if (request.action === 'gitContext') {
+      try {
+        const state = await this.persistence?.load()
+        const workItem = state?.ok
+          ? state.value.workItems.find(
+              ({ id, projectId }) => id === request.workItemId && projectId === request.projectId
+            )
+          : undefined
+        if (request.workItemId && !workItem) throw new Error('Work Item was not found.')
+        const cwd = request.workItemId
+          ? await this.workItemDirectory(request.workItemId)
+          : await this.executionDirectory(request.projectId)
+        const currentBranch = (
+          await executeFile('git', ['branch', '--show-current'], { cwd, windowsHide: true })
+        ).stdout.trim()
+        const primaryBranch = workItem?.workspace?.branch ?? currentBranch
+        const branches = (
+          await executeFile('git', ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], {
+            cwd,
+            windowsHide: true
+          })
+        ).stdout
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean)
+        return conversationReplySchema.parse({
+          ok: true,
+          conversation: null,
+          gitContext: {
+            worktree: cwd,
+            currentBranch,
+            primaryBranch,
+            branches: await Promise.all(
+              branches.map(async (name) => ({
+                name,
+                owned:
+                  name === primaryBranch ||
+                  (await branchDescendsFrom(
+                    cwd,
+                    workItem?.workspace?.baseCommit ?? primaryBranch,
+                    name
+                  ))
+              }))
+            )
+          }
+        })
+      } catch {
+        return conversationReplySchema.parse({ ok: false, error: 'Git branches are unavailable.' })
+      }
+    }
+
     try {
       if (request.action === 'promote')
         return await this.promote(request.conversationId, request.turnId)
@@ -239,10 +293,71 @@ export class ConversationService {
             : undefined
           if (linkedWorkItem && planningIsAccepted(linkedWorkItem) && !governed)
             throw new Error('Start an Implementation Run before sending to this Work Item.')
-          const cwd =
+          let cwd =
             governed || linkedWorkItem?.workspace
               ? await this.workItemDirectory(current.workItemId!)
               : await this.executionDirectory(conversation.projectId)
+          const permission = request.permission ?? (governed ? 'allowAll' : 'restricted')
+          let temporaryWorktree: string | undefined
+          if (request.branch) {
+            await executeFile('git', ['show-ref', '--verify', `refs/heads/${request.branch}`], {
+              cwd,
+              windowsHide: true
+            })
+            const currentBranch = (
+              await executeFile('git', ['branch', '--show-current'], { cwd, windowsHide: true })
+            ).stdout.trim()
+            if (request.branch !== currentBranch && permission === 'restricted') {
+              temporaryWorktree = await mkdtemp(join(tmpdir(), 'ai-agile-branch-'))
+              await rm(temporaryWorktree, { recursive: true })
+              await executeFile(
+                'git',
+                ['worktree', 'add', '--detach', temporaryWorktree, request.branch],
+                { cwd, windowsHide: true }
+              )
+              cwd = temporaryWorktree
+            } else if (request.branch !== currentBranch) {
+              const primary = linkedWorkItem?.workspace?.branch ?? currentBranch
+              const owned =
+                request.branch === primary ||
+                (await branchDescendsFrom(
+                  cwd,
+                  linkedWorkItem?.workspace?.baseCommit ?? primary,
+                  request.branch
+                ))
+              if (!owned && !request.confirmUnownedBranch)
+                throw new Error('Switching to an unowned branch requires confirmation.')
+              await executeFile('git', ['switch', request.branch], { cwd, windowsHide: true })
+              if (!owned && linkedWorkItem?.workspace && this.persistence) {
+                const saved = await this.persistence.update((state) => ({
+                  ok: true,
+                  value: {
+                    ...state,
+                    workItems: state.workItems.map((item) =>
+                      item.id === linkedWorkItem.id && item.workspace
+                        ? {
+                            ...item,
+                            workspace: {
+                              ...item.workspace,
+                              approvedBranches: [
+                                ...new Set([
+                                  ...(item.workspace.approvedBranches ?? []),
+                                  request.branch!
+                                ])
+                              ]
+                            }
+                          }
+                        : item
+                    )
+                  }
+                }))
+                if (!saved.ok) {
+                  await executeFile('git', ['switch', currentBranch], { cwd, windowsHide: true })
+                  throw new Error(saved.error.message)
+                }
+              }
+            }
+          }
           if (wasRegistered && this.conversations.get(conversation.id) !== conversation)
             return conversationReplySchema.parse({
               ok: false,
@@ -255,13 +370,62 @@ export class ConversationService {
                 await this.loadSkills(conversation.projectId, conversation.projection().target)
               ).find(({ name }) => name === skillName)
             : undefined
-          await conversation.send(
-            request.prompt,
-            cwd,
-            this.connect,
-            skill,
-            governed ? { runId: governed.id, profile: governed.profile } : undefined
-          )
+          const beforeHead =
+            permission === 'restricted'
+              ? ''
+              : (
+                  await executeFile('git', ['rev-parse', 'HEAD'], { cwd, windowsHide: true })
+                ).stdout.trim()
+          const beforeChanges =
+            permission === 'restricted' ? null : await repositoryChanges(cwd, beforeHead)
+          try {
+            await conversation.send(
+              request.prompt,
+              cwd,
+              this.connect,
+              skill,
+              governed ? { runId: governed.id, profile: governed.profile } : undefined,
+              { permission, attachments: request.attachments }
+            )
+          } catch (error) {
+            if (temporaryWorktree)
+              await executeFile('git', ['worktree', 'remove', '--force', temporaryWorktree], {
+                cwd: await this.executionDirectory(conversation.projectId),
+                windowsHide: true
+              })
+            throw error
+          }
+          const turnCwd = cwd
+          const turnId = conversation.projection().turns.at(-1)!.id
+          void conversation
+            .whenFinished()
+            .then(async () => {
+              try {
+                if (permission !== 'restricted') {
+                  const afterChanges = await repositoryChanges(turnCwd, beforeHead)
+                  const beforeDiff = `${beforeChanges?.committedDiff ?? ''}${beforeChanges?.workingTreeDiff ?? ''}`
+                  const afterDiff = `${afterChanges.committedDiff}${afterChanges.workingTreeDiff}`
+                  const previous = new Set(beforeDiff.split(/(?=^diff --git )/m))
+                  const changed = afterDiff
+                    .split(/(?=^diff --git )/m)
+                    .filter(
+                      (section) => section.startsWith('diff --git ') && !previous.has(section)
+                    )
+                    .join('')
+                  if (changed && this.conversations.get(conversation.id) === conversation)
+                    await conversation.setTurnDiff(turnId, changed.slice(0, 10_000_000))
+                }
+              } finally {
+                if (temporaryWorktree) {
+                  const root = await this.executionDirectory(conversation.projectId)
+                  await executeFile('git', ['worktree', 'remove', '--force', temporaryWorktree], {
+                    cwd: root,
+                    windowsHide: true
+                  })
+                }
+              }
+            })
+            .catch(() => undefined)
         } finally {
           this.runTransitions.delete(conversation.id)
         }
@@ -1362,6 +1526,24 @@ type CodexConnector = (
   target: Conversation['target']
 ) => Promise<CodexConnection>
 
+async function branchDescendsFrom(cwd: string, base: string, branch: string): Promise<boolean> {
+  try {
+    await executeFile(
+      'git',
+      /^[0-9a-f]{40,64}$/.test(base)
+        ? ['merge-base', '--is-ancestor', base, branch]
+        : ['merge-base', base, branch],
+      {
+        cwd,
+        windowsHide: true
+      }
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
 function recover(record: ConversationRecord): ConversationRecord {
   const turn = record.turns.at(-1)
   if (!turn || !isConversationTurnActive(turn)) return record
@@ -1404,6 +1586,7 @@ function toRecord(conversation: Conversation): ConversationRecord {
       runId: turn.runId,
       status: turn.status,
       error: turn.error,
+      ...(turn.diff ? { diff: turn.diff } : {}),
       createdAt: turn.createdAt,
       updatedAt: turn.updatedAt
     }))
