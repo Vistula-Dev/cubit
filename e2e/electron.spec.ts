@@ -484,7 +484,7 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
 
 test('top-level Chat locks its Project and reopens the same Conversation from the Project', async () => {
   await createProject()
-  await page.getByRole('button', { name: 'Conversations' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Conversations', exact: true }).click()
 
   const project = page.getByRole('combobox', { name: 'Project' })
   const send = page.getByRole('button', { name: 'Send' })
@@ -516,7 +516,7 @@ test('top-level Chat locks its Project and reopens the same Conversation from th
 
   await page.getByRole('button', { name: 'View Project Board' }).click()
   await page.getByRole('button', { name: 'Return to My Projects' }).click()
-  await page.getByRole('button', { name: 'Conversations' }).click()
+  await page.getByRole('main').getByRole('button', { name: 'Conversations', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Project' })).toBeDisabled()
   await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
   await expect(page.getByText('Retained response')).toBeVisible()
