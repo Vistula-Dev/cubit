@@ -50,6 +50,7 @@ import { getCurrentExecutionProposal } from '../../../shared/workItemTimeline'
 import type { ExecutionProposal } from '../../../shared/executionProposal'
 
 interface ConversationViewProps {
+  onConversationDeleted?: (conversationId: string) => void
   conversationId: string | null
   onBack: () => void
   onConversationChange: (selection: ConversationSelection) => void
@@ -308,7 +309,8 @@ function Composer({
 function useConversation(
   projectId: string | undefined,
   conversationId: string | null,
-  onConversationChange: ConversationViewProps['onConversationChange']
+  onConversationChange: ConversationViewProps['onConversationChange'],
+  onConversationDeleted?: ConversationViewProps['onConversationDeleted']
 ): ConversationController {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [conversations, setConversations] = useState<Conversation[]>([])
@@ -350,6 +352,7 @@ function useConversation(
             setConversations((current) => upsertConversation(current, reply.conversation!))
           else if (input.action === 'delete')
             setConversations((current) => current.filter(({ id }) => id !== input.conversationId))
+          if (input.action === 'delete') onConversationDeleted?.(input.conversationId)
           if (input.action === 'delete' && input.conversationId === conversationId)
             onConversationChange({ conversationId: null, projectId: projectId ?? null })
         } else setError(reply.error)
@@ -357,7 +360,7 @@ function useConversation(
         setError('Conversation controls are unavailable. Open this application in Electron.')
       }
     },
-    [conversationId, onConversationChange, projectId]
+    [conversationId, onConversationChange, onConversationDeleted, projectId]
   )
 
   useEffect(() => {
@@ -944,7 +947,13 @@ function PromotionControls({
 }
 
 export default function ConversationView(props: ConversationViewProps): React.JSX.Element {
-  const { conversationId, onConversationChange, onWorkItemsChange, project } = props
+  const {
+    conversationId,
+    onConversationChange,
+    onConversationDeleted,
+    onWorkItemsChange,
+    project
+  } = props
   const {
     active,
     acceptPlanning,
@@ -969,7 +978,7 @@ export default function ConversationView(props: ConversationViewProps): React.JS
     send,
     stop,
     target
-  } = useConversation(project?.id, conversationId, onConversationChange)
+  } = useConversation(project?.id, conversationId, onConversationChange, onConversationDeleted)
   const { login, refresh, statuses } = useProviderStatuses()
   const [skills, setSkills] = useState<ConversationSkill[]>([])
   const [workItem, setWorkItem] = useState<WorkItemData | null>(null)

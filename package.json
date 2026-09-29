@@ -9,7 +9,7 @@
     "state:nuke": "node scripts/nuke-persistent-state.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint --cache .",
+    "lint": "eslint --cache src e2e tests scripts electron.vite.config.ts playwright.config.ts eslint.config.mjs jest.config.cjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "pnpm typecheck:node && pnpm typecheck:web",

@@ -13,7 +13,6 @@ import { ChatCircleTextIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { BackButton } from '@renderer/components/BackButton'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
-import { EditWorkItemModal } from '@renderer/components/EditWorkItemModal'
 import KanbanBoard from '@renderer/components/KanbanBoard'
 import { type KanbanColumnId, type KanbanItemOrder } from '@renderer/models/kanban'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
@@ -33,7 +32,6 @@ interface KanbanViewProps {
   onCancelAgentRun: (runId: string) => void
   onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => Promise<void>
   onDeleteProject: () => Promise<void>
-  onDeleteWorkItem: (workItem: WorkItem) => Promise<void>
   onDecideImplementationPlan: (
     workItem: WorkItem,
     decision: 'accept' | 'reject',
@@ -45,12 +43,6 @@ interface KanbanViewProps {
     color: string,
     checks: ProjectCheck[]
   ) => Promise<void>
-  onEditWorkItem: (
-    workItem: WorkItem,
-    name: string,
-    description: string,
-    assistanceMode: boolean
-  ) => Promise<string | null>
   onMoveWorkItem: (
     workItemId: string,
     columnId: KanbanColumnId,
@@ -66,6 +58,7 @@ interface KanbanViewProps {
     target: ConversationModelTarget
   ) => Promise<string | null>
   onOpenConversation: (conversationId?: string) => void
+  onOpenWorkItem: (workItem: WorkItem) => void
   onResetWorkItem: (workItem: WorkItem) => Promise<void>
   onReturnToProjects: () => void
   project: Project
@@ -219,14 +212,13 @@ function KanbanView({
   onCancelAgentRun,
   onCreateWorkItem,
   onDeleteProject,
-  onDeleteWorkItem,
   onDecideImplementationPlan,
   onEditProject,
-  onEditWorkItem,
   onMoveWorkItem,
   onGenerateExecutionProposal,
   onGenerateImplementationPlan,
   onOpenConversation,
+  onOpenWorkItem,
   onResetWorkItem,
   onReturnToProjects,
   project,
@@ -234,11 +226,7 @@ function KanbanView({
 }: KanbanViewProps): React.JSX.Element {
   const [creatingWorkItem, setCreatingWorkItem] = useState(false)
   const [editingProject, setEditingProject] = useState(false)
-  const [editingWorkItem, setEditingWorkItem] = useState<WorkItem | null>(null)
   const [viewMode, setViewMode] = useState<ProjectViewMode>('kanban')
-  const editingWorkItemRun = editingWorkItem
-    ? agentRuns.find(({ workItemId }) => workItemId === editingWorkItem.id)
-    : undefined
 
   return (
     <main className="mx-auto w-full max-w-7xl">
@@ -270,7 +258,7 @@ function KanbanView({
           <KanbanBoard
             onCreateWorkItem={() => setCreatingWorkItem(true)}
             onMoveWorkItem={onMoveWorkItem}
-            onOpenWorkItem={setEditingWorkItem}
+            onOpenWorkItem={onOpenWorkItem}
             workItems={workItems}
           />
         ) : viewMode === 'automation' ? (
@@ -316,30 +304,6 @@ function KanbanView({
         onCreate={onCreateWorkItem}
         opened={creatingWorkItem}
       />
-      {editingWorkItem && (
-        <EditWorkItemModal
-          activeRun={editingWorkItemRun?.kind === 'execution_proposal' ? editingWorkItemRun : null}
-          anotherRunActive={agentRuns.some(
-            ({ status, workItemId }) => status === 'running' && workItemId !== editingWorkItem.id
-          )}
-          key={editingWorkItem.id}
-          onCancelAgentRun={onCancelAgentRun}
-          onClose={() => setEditingWorkItem(null)}
-          onDelete={() => {
-            onDeleteWorkItem(editingWorkItem)
-            setEditingWorkItem(null)
-          }}
-          onEdit={(name, description, assistanceMode) =>
-            onEditWorkItem(editingWorkItem, name, description, assistanceMode)
-          }
-          onGenerateExecutionProposal={(provider, model) =>
-            onGenerateExecutionProposal(editingWorkItem, provider, model)
-          }
-          onOpenConversation={(conversationId) => onOpenConversation(conversationId)}
-          opened
-          workItem={editingWorkItem}
-        />
-      )}
     </main>
   )
 }

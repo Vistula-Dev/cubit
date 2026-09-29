@@ -45,6 +45,30 @@ body {
   --mantine-color-success: var(--color-foreground);
 }
 
+.sidebar-button {
+  @apply bg-transparent text-foreground-secondary;
+}
+
+.sidebar-button:hover,
+.sidebar-button:focus-visible {
+  @apply bg-foreground-secondary/20 text-foreground;
+}
+
+.sidebar-button[aria-current='page'],
+.sidebar-button[aria-pressed='true'] {
+  @apply bg-foreground-secondary/30 text-foreground;
+}
+
+.sidebar-button[aria-current='page']:hover,
+.sidebar-button[aria-pressed='true']:hover {
+  @apply bg-foreground-secondary/40 text-foreground;
+}
+
+.sidebar-button:disabled,
+.sidebar-button[data-disabled] {
+  @apply bg-transparent text-foreground-secondary/70;
+}
+
 .work-item-description-editor .tiptap h1,
 .work-item-description-editor .tiptap h2,
 .work-item-description-editor .tiptap h3,

@@ -325,6 +325,8 @@ test('built Electron app keeps the renderer sandboxed and opens the Work Item ti
   })
 
   await createWorkItem('Open the timeline')
+  await expect(page.getByRole('heading', { name: 'Edit Work Item' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Edit Work Item' })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible()
   await expect(page.getByText('Work Item Created', { exact: true })).toBeVisible()
   await page.getByRole('switch', { name: 'Assistance mode' }).check()
