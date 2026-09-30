@@ -404,7 +404,7 @@ export class ConversationService {
                   await executeFile('git', ['rev-parse', 'HEAD'], { cwd, windowsHide: true })
                 ).stdout.trim()
           const beforeChanges =
-            permission === 'restricted' ? null : await repositoryChanges(cwd, beforeHead)
+            permission === 'restricted' ? null : await repositoryChanges(cwd, beforeHead, true)
           try {
             await conversation.send(
               request.prompt,
@@ -436,7 +436,7 @@ export class ConversationService {
             .then(async () => {
               try {
                 if (permission !== 'restricted') {
-                  const afterChanges = await repositoryChanges(turnCwd, beforeHead)
+                  const afterChanges = await repositoryChanges(turnCwd, beforeHead, true)
                   const beforeDiff = `${beforeChanges?.committedDiff ?? ''}${beforeChanges?.workingTreeDiff ?? ''}`
                   const afterDiff = `${afterChanges.committedDiff}${afterChanges.workingTreeDiff}`
                   const previous = new Set(beforeDiff.split(/(?=^diff --git )/m))
@@ -1645,29 +1645,31 @@ async function repositoryStatus(cwd: string): Promise<string[]> {
 
 async function repositoryChanges(
   cwd: string,
-  baseCommit: string
+  baseCommit: string,
+  fullContext = false
 ): Promise<{
   changedFiles: string[]
   committedDiff: string
   workingTreeDiff: string
 }> {
+  const context = fullContext ? ['--unified=999999'] : []
   const [diff, untracked, committedDiff, unstagedDiff, stagedDiff] = await Promise.all([
     executeFile('git', ['diff', '--name-only', '-z', baseCommit], { cwd, windowsHide: true }),
     executeFile('git', ['ls-files', '--others', '--exclude-standard', '-z'], {
       cwd,
       windowsHide: true
     }),
-    executeFile('git', ['diff', '--no-ext-diff', `${baseCommit}..HEAD`], {
+    executeFile('git', ['diff', '--no-ext-diff', ...context, `${baseCommit}..HEAD`], {
       cwd,
       windowsHide: true,
       maxBuffer: 10_000_000
     }),
-    executeFile('git', ['diff', '--no-ext-diff'], {
+    executeFile('git', ['diff', '--no-ext-diff', ...context], {
       cwd,
       windowsHide: true,
       maxBuffer: 10_000_000
     }),
-    executeFile('git', ['diff', '--no-ext-diff', '--cached', 'HEAD'], {
+    executeFile('git', ['diff', '--no-ext-diff', ...context, '--cached', 'HEAD'], {
       cwd,
       windowsHide: true,
       maxBuffer: 10_000_000

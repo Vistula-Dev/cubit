@@ -104,6 +104,15 @@ function MessageActions({
   )
 }
 
+function DiffCounts({ added, removed }: { added: number; removed: number }): React.JSX.Element {
+  return (
+    <span className="inline-flex shrink-0 gap-2">
+      <span className="text-kanban-done">+{added}</span>
+      <span className="text-danger">-{removed}</span>
+    </span>
+  )
+}
+
 function TurnDiff({
   diff,
   onOpen
@@ -124,13 +133,17 @@ function TurnDiff({
       }
     })
   if (!files.length) return null
+  const added = files.reduce((sum, file) => sum + file.added, 0)
+  const removed = files.reduce((sum, file) => sum + file.removed, 0)
   return (
     <div className="mt-3 rounded-lg border border-foreground-secondary bg-background-secondary p-3">
       <Group justify="space-between">
-        <Text fw={600}>
-          {files.length} files changed +{files.reduce((sum, file) => sum + file.added, 0)} -
-          {files.reduce((sum, file) => sum + file.removed, 0)}
-        </Text>
+        <Group gap="xs">
+          <Text fw={600}>
+            {files.length} {files.length === 1 ? 'file' : 'files'} changed
+          </Text>
+          <DiffCounts added={added} removed={removed} />
+        </Group>
         <Button className="!bg-foreground !text-background" onClick={() => onOpen(diff)} size="xs">
           Open diff
         </Button>
@@ -139,15 +152,13 @@ function TurnDiff({
         <Button
           key={file.name}
           className="!text-foreground"
+          classNames={{ inner: '!w-full', label: '!flex !w-full !justify-between !gap-3' }}
           fullWidth
-          justify="space-between"
           onClick={() => onOpen(diff, file.name)}
           variant="subtle"
         >
-          {file.name}{' '}
-          <span>
-            +{file.added} -{file.removed}
-          </span>
+          <span className="truncate text-left">{file.name}</span>
+          <DiffCounts added={file.added} removed={file.removed} />
         </Button>
       ))}
     </div>
@@ -160,18 +171,18 @@ function DiffPreview({ diff, file }: { diff: string; file?: string }): React.JSX
       {diff
         .split(/(?=^diff --git )/m)
         .filter(Boolean)
-        .map((section, index) => (
-          <div
-            key={index}
-            ref={
-              section.includes(` b/${file}\n`)
-                ? (node) => node?.scrollIntoView({ block: 'start' })
-                : undefined
-            }
-          >
-            <GitDiff diff={section} empty="No diff." />
-          </div>
-        ))}
+        .map((section, index) => {
+          const name = section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? 'File'
+          return (
+            <div
+              key={index}
+              className="mb-4 min-w-0"
+              ref={file === name ? (node) => node?.scrollIntoView({ block: 'start' }) : undefined}
+            >
+              <GitDiff diff={section} empty="No diff." fileName={name} />
+            </div>
+          )
+        })}
     </>
   )
 }
@@ -600,7 +611,7 @@ export default function ConversationView({
                 panelVersion.current++
                 showSupportingPanel({
                   title: 'Git diff',
-                  content: <DiffPreview diff={diff} file={file} />
+                  content: <DiffPreview key={panelVersion.current} diff={diff} file={file} />
                 })
               }}
               onOpenAttachment={(turnId, index, name) => void openAttachment(turnId, index, name)}
