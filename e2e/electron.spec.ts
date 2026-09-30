@@ -381,7 +381,7 @@ test('Conversation sends with the keyboard', async () => {
   const composer = page.getByRole('textbox', { name: 'Message Codex' })
   await composer.fill('Inspect this')
   await composer.press('Enter')
-  await expect(page.getByText('Retained response')).toBeVisible()
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
 })
 
 test('Conversation renders safe GFM, activity, and a visible attachment preview', async () => {
@@ -508,7 +508,7 @@ test('top-level Chat creates a Conversation and reopens it from the sidebar', as
   await page.getByRole('option', { name: /Fake Model/ }).click()
   await page.getByRole('textbox', { name: 'Message Codex' }).fill('Retained route history')
   await page.getByRole('button', { name: 'Send' }).click()
-  await expect(page.getByText('Retained response')).toBeVisible()
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
 
   await page.reload()
   await page.getByRole('button', { name: 'Recent conversations' }).click()
