@@ -1,5 +1,5 @@
 import { ActionIcon, Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
-import { CopyIcon } from '@phosphor-icons/react'
+import { CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   isConversationTurnActive,
@@ -22,8 +22,11 @@ import {
 import { AssistantMarkdown } from '../components/AssistantMarkdown'
 import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
 import { ConversationComposer } from '../components/ConversationComposer'
+import { AttachmentPreview } from '../components/AttachmentPreview'
+import { useSupportingPanel } from '../components/supportingPanelContext'
 import GitDiff from '../components/GitDiff'
 import { parseGitDiff } from '../utils/parseGitDiff'
+import { formatMessageTimestamp } from '../utils/formatMessageTimestamp'
 import type { Project } from '../models/Project'
 import type { WorkItemData } from '../../../shared/projects'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle'
@@ -62,7 +65,7 @@ interface ConversationController {
 function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
   if (turn.promptOrigin === 'user') return <AssistantMarkdown content={turn.prompt} />
   return (
-    <details className="rounded-md border border-foreground-secondary bg-background-secondary p-2">
+    <details>
       <summary className="cursor-pointer text-sm text-foreground-secondary">
         Show injected prompt
       </summary>
@@ -88,9 +91,7 @@ function MessageActions({
       justify={align}
       mt="xs"
     >
-      <Text size="xs">
-        {new Date(time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-      </Text>
+      <Text size="xs">{formatMessageTimestamp(time)}</Text>
       <ActionIcon
         aria-label={`Copy ${label} message as Markdown`}
         className="!text-foreground"
@@ -153,6 +154,28 @@ function TurnDiff({
   )
 }
 
+function DiffPreview({ diff, file }: { diff: string; file?: string }): React.JSX.Element {
+  return (
+    <>
+      {diff
+        .split(/(?=^diff --git )/m)
+        .filter(Boolean)
+        .map((section, index) => (
+          <div
+            key={index}
+            ref={
+              section.includes(` b/${file}\n`)
+                ? (node) => node?.scrollIntoView({ block: 'start' })
+                : undefined
+            }
+          >
+            <GitDiff diff={section} empty="No diff." />
+          </div>
+        ))}
+    </>
+  )
+}
+
 function TurnActivity({
   turn,
   active,
@@ -206,10 +229,12 @@ function TurnActivity({
 function Turn({
   onPermission,
   onOpenDiff,
+  onOpenAttachment,
   turn
 }: {
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
+  onOpenAttachment: (turnId: string, index: number, name: string) => void
   turn: ConversationTurn
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
@@ -230,6 +255,24 @@ function Turn({
         <div className="rounded-xl bg-background-secondary px-4 py-3 text-left">
           <TurnPrompt turn={turn} />
         </div>
+        {turn.attachmentNames.length > 0 && (
+          <Group gap="xs" justify="flex-end" mt="xs">
+            {turn.attachmentNames.map((name, index) => (
+              <Anchor
+                key={`${index}-${name}`}
+                className="!max-w-full !text-foreground-secondary hover:!text-foreground"
+                component="button"
+                onClick={() => onOpenAttachment(turn.id, index, name)}
+                size="xs"
+              >
+                <span className="inline-flex items-center gap-1 break-all text-left">
+                  <PaperclipIcon className="shrink-0" size={14} />
+                  {name}
+                </span>
+              </Anchor>
+            ))}
+          </Group>
+        )}
         {turn.promptOrigin === 'user' && (
           <MessageActions
             align="flex-end"
@@ -448,9 +491,21 @@ export default function ConversationView({
 }: ConversationViewProps): React.JSX.Element {
   const { active, respondToPermission, conversation, error, selectTarget, send, stop, target } =
     useConversation(project?.id, conversationId, onConversationChange)
+  const {
+    show: showSupportingPanel,
+    replace: replaceSupportingPanel,
+    clear: clearSupportingPanel
+  } = useSupportingPanel()
   const { statuses } = useProviderStatuses()
-  const [diffView, setDiffView] = useState<{ diff: string; file?: string } | null>(null)
+  const panelVersion = useRef(0)
   const [workItem, setWorkItem] = useState<WorkItemData | null>(null)
+  useEffect(
+    () => () => {
+      panelVersion.current++
+      clearSupportingPanel()
+    },
+    [clearSupportingPanel, conversationId, project?.id]
+  )
   useEffect(() => {
     let cancelled = false
     void window.api.projects.request({ action: 'state' }).then((reply) => {
@@ -471,16 +526,19 @@ export default function ConversationView({
   const implementationPlanAccepted = workItem?.timeline.some(
     ({ type }) => type === 'implementation_plan_accepted'
   )
-  const blocked =
-    conversation?.workItemId && implementationPlanAccepted && !runActive
-      ? implementationComplete
-        ? 'Implementation is complete.'
-        : run?.status === 'paused'
-          ? 'Resume the Implementation Run before sending.'
-          : 'Start an Implementation Run before sending to this Work Item.'
-      : (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
-        ? 'Select an available Model Target before sending.'
-        : null
+  const runBlocked = Boolean(conversation?.workItemId && implementationPlanAccepted && !runActive)
+  const modelBlocked = Boolean(
+    (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
+  )
+  const blockedMessage = runBlocked
+    ? implementationComplete
+      ? null
+      : run?.status === 'paused'
+        ? 'Resume the Implementation Run before sending.'
+        : 'Start an Implementation Run before sending to this Work Item.'
+    : modelBlocked
+      ? 'Select an available Model Target before sending.'
+      : null
   const stage = workItem ? getWorkItemLifecycle(workItem.timeline) : null
   const targets: AvailableModelTarget[] = statuses.flatMap((status) =>
     status.available
@@ -494,83 +552,94 @@ export default function ConversationView({
       : []
   )
 
+  const openAttachment = async (turnId: string, index: number, name: string): Promise<void> => {
+    if (!conversation) return
+    const id = ++panelVersion.current
+    showSupportingPanel({ title: name, content: <AttachmentPreview attachment={null} loading /> })
+    try {
+      const reply = await window.api.conversations.request({
+        action: 'readAttachment',
+        conversationId: conversation.id,
+        turnId,
+        index
+      })
+      if (panelVersion.current !== id) return
+      replaceSupportingPanel({
+        title: name,
+        content: (
+          <AttachmentPreview
+            attachment={reply.ok ? (reply.attachment ?? null) : null}
+            error={reply.ok ? undefined : reply.error}
+          />
+        )
+      })
+    } catch {
+      if (panelVersion.current === id)
+        replaceSupportingPanel({
+          title: name,
+          content: <AttachmentPreview attachment={null} error="Attachment could not be opened." />
+        })
+    }
+  }
+
   return (
-    <main className="mx-auto flex w-full max-w-7xl gap-4">
-      <div className="min-w-0 flex-1">
-        <Stack>
-          <ConversationHeader
-            conversation={conversation}
-            onOpenWorkItem={onOpenWorkItem}
-            stage={stage}
-            workItem={workItem}
-          />
-          <Stack aria-live="polite">
-            {conversation?.turns.map((turn) => (
-              <Turn
-                key={turn.id}
-                onPermission={respondToPermission}
-                onOpenDiff={(diff, file) => setDiffView({ diff, file })}
-                turn={turn}
-              />
-            ))}
-          </Stack>
-          <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
-            {active ? 'Codex is streaming a response.' : 'Codex is not streaming.'}
-          </Text>
-          {error && <Text role="alert">{error}</Text>}
-          <ConversationComposer
-            active={active}
-            blocked={blocked}
-            defaultPermission={
-              run?.profile.accessScope === 'workspace-write'
-                ? run.profile.interactionMode === 'supervised'
-                  ? 'alwaysAsk'
-                  : 'allowAll'
-                : 'restricted'
-            }
-            disabled={!project}
-            projectId={project?.id}
-            workItemId={conversation?.workItemId ?? null}
-            target={target}
-            targets={targets}
-            onTarget={selectTarget}
-            onSend={send}
-            onStop={stop}
-          />
+    <main className="mx-auto w-full max-w-7xl">
+      <Stack>
+        <ConversationHeader
+          conversation={conversation}
+          onOpenWorkItem={onOpenWorkItem}
+          stage={stage}
+          workItem={workItem}
+        />
+        <Stack aria-live="polite">
+          {conversation?.turns.map((turn) => (
+            <Turn
+              key={turn.id}
+              onPermission={respondToPermission}
+              onOpenDiff={(diff, file) => {
+                panelVersion.current++
+                showSupportingPanel({
+                  title: 'Git diff',
+                  content: <DiffPreview diff={diff} file={file} />
+                })
+              }}
+              onOpenAttachment={(turnId, index, name) => void openAttachment(turnId, index, name)}
+              turn={turn}
+            />
+          ))}
         </Stack>
-      </div>
-      {diffView && (
-        <aside
-          aria-label="Git diff viewer"
-          className="max-h-screen w-1/2 min-w-0 overflow-y-auto rounded-lg bg-background-secondary p-3"
-        >
-          <Group justify="space-between">
-            <Text fw={600}>Git diff</Text>
-            <Button
-              className="!bg-background !text-foreground"
-              onClick={() => setDiffView(null)}
-              size="xs"
-            >
-              Close
-            </Button>
-          </Group>
-          {diffView.diff
-            .split(/(?=^diff --git )/m)
-            .filter(Boolean)
-            .map((section, index) => (
-              <div
-                key={index}
-                ref={
-                  section.includes(` b/${diffView.file}\n`)
-                    ? (node) => node?.scrollIntoView({ block: 'start' })
-                    : undefined
-                }
-              >
-                <GitDiff diff={section} empty="No diff." />
-              </div>
-            ))}
-        </aside>
-      )}
+        <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
+          {active ? 'Codex is streaming a response.' : 'Codex is not streaming.'}
+        </Text>
+        {error && <Text role="alert">{error}</Text>}
+        <ConversationComposer
+          active={active}
+          blocked={runBlocked || modelBlocked}
+          blockedMessage={blockedMessage}
+          defaultPermission={
+            run?.profile.accessScope === 'workspace-write'
+              ? run.profile.interactionMode === 'supervised'
+                ? 'alwaysAsk'
+                : 'allowAll'
+              : 'restricted'
+          }
+          disabled={!project}
+          projectId={project?.id}
+          workItemId={conversation?.workItemId ?? null}
+          target={target}
+          targets={targets}
+          onTarget={selectTarget}
+          onSend={send}
+          onStop={stop}
+          onPreviewAttachment={(attachment) => {
+            panelVersion.current++
+            showSupportingPanel({
+              title: attachment.name,
+              content: <AttachmentPreview attachment={attachment} />
+            })
+          }}
+        />
+      </Stack>
     </main>
   )
 }

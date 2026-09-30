@@ -352,7 +352,15 @@ export function WorkItemDescriptionEditor({
       },
       handleTextInput: handleMarkdownTextInput,
       handleKeyDown: (_view, event) => {
-        if (onSendShortcut && event.key === 'Enter' && event.ctrlKey) {
+        if (
+          onSendShortcut &&
+          event.key === 'Enter' &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.isComposing
+        ) {
           event.preventDefault()
           onSendShortcut()
           return true

@@ -234,7 +234,9 @@ describe('public Conversation contract', () => {
 
   test('marks branches descended from the primary branch as owned', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-branches-'))
+    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-worktree-labels-'))
     const projectId = crypto.randomUUID()
+    const workItemId = crypto.randomUUID()
     const git = (args: string[]): Promise<unknown> => executeFile('git', args, { cwd: repository })
     try {
       await git(['init', '-b', 'primary'])
@@ -243,20 +245,71 @@ describe('public Conversation contract', () => {
       await writeFile(join(repository, 'file.txt'), 'primary')
       await git(['add', 'file.txt'])
       await git(['commit', '-m', 'primary'])
+      const baseCommit = (
+        await executeFile('git', ['rev-parse', 'HEAD'], { cwd: repository })
+      ).stdout.trim()
       await git(['branch', 'child'])
       await git(['switch', '--orphan', 'unrelated'])
       await writeFile(join(repository, 'other.txt'), 'unrelated')
       await git(['add', 'other.txt'])
       await git(['commit', '-m', 'unrelated'])
       await git(['switch', 'primary'])
+      const persistence = new PersistenceService(userData)
+      expect(
+        (
+          await persistence.update((state) => ({
+            ok: true,
+            value: {
+              ...state,
+              projects: [
+                {
+                  id: projectId,
+                  name: 'Project',
+                  description: '',
+                  color: 'theme',
+                  repositoryLocation: repository
+                }
+              ],
+              workItems: [
+                {
+                  id: workItemId,
+                  projectId,
+                  name: 'Make todo pink',
+                  description: '',
+                  assistanceMode: true,
+                  ordering: 0,
+                  timeline: [
+                    createWorkItemTimelineEntry({
+                      type: 'work_item_created',
+                      description: 'Created.'
+                    })
+                  ],
+                  promotion: null,
+                  manualPlanningResult: null,
+                  workspace: { baseCommit, branch: 'primary' },
+                  implementationRuns: []
+                }
+              ]
+            }
+          }))
+        ).ok
+      ).toBe(true)
       const service = new ConversationService(
         async () => repository,
         async () => {
           throw new Error('Unexpected connection')
         },
-        () => {}
+        () => {},
+        persistence,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        async () => repository
       )
       const reply = await service.request({ action: 'gitContext', projectId, workItemId: null })
+      expect(reply.ok && reply.gitContext?.worktreeLabel).toBe('Current checkout')
       expect(reply.ok && reply.gitContext?.branches).toEqual(
         expect.arrayContaining([
           { name: 'primary', owned: true },
@@ -264,8 +317,11 @@ describe('public Conversation contract', () => {
           { name: 'unrelated', owned: false }
         ])
       )
+      const managed = await service.request({ action: 'gitContext', projectId, workItemId })
+      expect(managed.ok && managed.gitContext?.worktreeLabel).toBe(`${workItemId} (Make todo pink)`)
     } finally {
       await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
     }
   })
 
@@ -1230,7 +1286,8 @@ describe('public Conversation contract', () => {
       const sent = await savedService.request({
         action: 'send',
         projectId,
-        prompt: 'immediate'
+        prompt: 'immediate',
+        attachments: [{ name: 'diagram.png', mimeType: 'image/png', data: 'YQ==' }]
       })
       expect(sent.ok).toBe(true)
       if (!sent.ok || !sent.conversation) return
@@ -1256,6 +1313,7 @@ describe('public Conversation contract', () => {
           turns: [
             {
               prompt: 'immediate',
+              attachmentNames: ['diagram.png'],
               assistantText: 'Hello world',
               status: 'completed',
               messages: [
@@ -1265,6 +1323,15 @@ describe('public Conversation contract', () => {
             }
           ]
         }
+      })
+      const turnId = restored.ok ? restored.conversation?.turns[0]?.id : undefined
+      expect(turnId).toBeDefined()
+      if (!turnId) return
+      expect(
+        await restarted.request({ action: 'readAttachment', conversationId, turnId, index: 0 })
+      ).toMatchObject({
+        ok: true,
+        attachment: { name: 'diagram.png', mimeType: 'image/png', data: 'YQ==' }
       })
 
       const second = await restarted.request({ action: 'send', projectId, prompt: 'immediate' })

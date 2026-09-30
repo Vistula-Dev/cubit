@@ -384,7 +384,7 @@ test('Conversation sends with the keyboard', async () => {
   await expect(page.getByText('Retained response')).toBeVisible()
 })
 
-test('Conversation renders safe GFM and keyboard-expandable activity', async () => {
+test('Conversation renders safe GFM, activity, and a visible attachment preview', async () => {
   await app?.close()
   app = undefined
   const projectId = randomUUID()
@@ -393,6 +393,9 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
   const now = new Date().toISOString()
   const persistence = join(userData, 'persistence')
   await mkdir(persistence, { recursive: true })
+  const attachmentDirectory = join(userData, 'attachments', conversationId, turnId)
+  await mkdir(attachmentDirectory, { recursive: true })
+  await writeFile(join(attachmentDirectory, '0'), 'name,note\nAda,hello')
   await writeFile(
     join(persistence, 'app-state.json'),
     JSON.stringify({
@@ -438,6 +441,8 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
                   updatedAt: now
                 }
               ],
+              attachmentNames: ['notes.csv'],
+              attachmentMimeTypes: ['text/csv'],
               status: 'completed',
               error: null,
               createdAt: now,
@@ -475,6 +480,22 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
   await page.locator('summary').filter({ hasText: 'Worked for' }).click()
   await expect(page.getByText('pnpm test')).toBeVisible()
   await expect(page.getByText('passing')).not.toBeVisible()
+  const conversationWidth = await page
+    .getByRole('main')
+    .locator(':scope > div')
+    .first()
+    .evaluate((element) => element.clientWidth)
+  await page.getByRole('button', { name: 'notes.csv' }).click()
+  const supportingPanel = page.getByRole('complementary', { name: 'Supporting panel' })
+  await expect(supportingPanel).toContainText('notes.csv')
+  await expect(supportingPanel.getByRole('cell', { name: 'Ada' })).toBeVisible()
+  expect(
+    await page
+      .getByRole('main')
+      .locator(':scope > div')
+      .first()
+      .evaluate((element) => element.clientWidth)
+  ).toBe(conversationWidth)
 })
 
 test('top-level Chat creates a Conversation and reopens it from the sidebar', async () => {

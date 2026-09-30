@@ -16,6 +16,8 @@ interface ModelTargetSelectProps {
   targets: AvailableModelTarget[]
 }
 
+const defaultEffortValue = '__default__'
+
 function targetValue(target: Pick<ConversationModelTarget, 'providerId' | 'modelId'>): string {
   return `${target.providerId}:${target.modelId}`
 }
@@ -92,27 +94,33 @@ export function ModelTargetSelect({
           )}
           <Select
             {...conversationSelectAppearance}
+            allowDeselect={false}
             aria-label="Reasoning effort"
-            clearable
-            data={model.efforts.map((effort) => ({
-              value: effort,
-              label: effortLabel(effort, model.providerId)
-            }))}
+            data={[
+              { value: defaultEffortValue, label: 'Default' },
+              ...model.efforts.map((effort) => ({
+                value: effort,
+                label: effortLabel(effort, model.providerId)
+              }))
+            ]}
             disabled={active}
             label={showLabels ? 'Reasoning effort' : undefined}
-            onChange={(effort) => selected && onSelect({ ...selected, effort })}
-            placeholder={showLabels ? undefined : 'Effort'}
+            onChange={(effort) =>
+              selected &&
+              onSelect({ ...selected, effort: effort === defaultEffortValue ? null : effort })
+            }
+            placeholder="Default"
             style={
               showLabels
                 ? undefined
                 : {
                     width: conversationSelectWidth(
-                      selected?.effort ? effortLabel(selected.effort, model.providerId) : 'Effort',
-                      4.5
+                      selected?.effort ? effortLabel(selected.effort, model.providerId) : 'Default'
                     )
                   }
             }
-            value={selected?.effort ?? null}
+            styles={{ dropdown: { minWidth: 'max-content' } }}
+            value={selected?.effort ?? defaultEffortValue}
           />
         </>
       ) : null}

@@ -1,5 +1,7 @@
-import { ActionIcon, Button, Divider, Group, Select, Stack, Text } from '@mantine/core'
+import { ActionIcon, Button, Divider, Group, Select, Stack, Text, Tooltip } from '@mantine/core'
 import {
+  FolderOpenIcon,
+  GitBranchIcon,
   LockSimpleIcon,
   LockSimpleOpenIcon,
   PaperclipIcon,
@@ -7,6 +9,7 @@ import {
   QuestionIcon,
   ShieldCheckIcon,
   StopIcon,
+  WarningIcon,
   XIcon
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
@@ -26,7 +29,8 @@ import {
 
 interface ComposerProps {
   active: boolean
-  blocked: string | null
+  blocked: boolean
+  blockedMessage: string | null
   defaultPermission: ConversationPermission
   disabled: boolean
   projectId?: string
@@ -44,10 +48,12 @@ interface ComposerProps {
     }
   ) => Promise<void>
   onStop: () => Promise<void>
+  onPreviewAttachment: (attachment: ConversationAttachment) => void
 }
 
 type GitContext = {
   worktree: string
+  worktreeLabel: string
   currentBranch: string
   primaryBranch: string
   branches: { name: string; owned: boolean }[]
@@ -74,6 +80,7 @@ async function readAttachment(file: File): Promise<ConversationAttachment> {
 export function ConversationComposer({
   active,
   blocked,
+  blockedMessage,
   defaultPermission,
   disabled,
   projectId,
@@ -82,7 +89,8 @@ export function ConversationComposer({
   targets,
   onTarget,
   onSend,
-  onStop
+  onStop,
+  onPreviewAttachment
 }: ComposerProps): React.JSX.Element {
   const [html, setHtml] = useState('')
   const [attachments, setAttachments] = useState<ConversationAttachment[]>([])
@@ -185,17 +193,29 @@ export function ConversationComposer({
         {attachments.length > 0 && (
           <Group gap="xs" mt="xs">
             {attachments.map((file, index) => (
-              <Button
+              <Group
                 key={`${index}-${file.name}`}
-                className="!bg-background !text-foreground"
-                onClick={() =>
-                  setAttachments((current) => current.filter((_, position) => position !== index))
-                }
-                rightSection={<XIcon />}
-                size="xs"
+                className="h-8 max-w-full overflow-hidden rounded-full border border-foreground-secondary/20 bg-background"
+                gap={0}
+                wrap="nowrap"
               >
-                {file.name}
-              </Button>
+                <Button
+                  className="!h-full !rounded-none !bg-transparent !text-foreground hover:!bg-background-secondary"
+                  onClick={() => onPreviewAttachment(file)}
+                  size="xs"
+                >
+                  {file.name}
+                </Button>
+                <ActionIcon
+                  aria-label={`Remove ${file.name}`}
+                  className="!h-full !w-8 !rounded-none !border-l !border-foreground-secondary/20 !bg-transparent !text-foreground hover:!bg-background-secondary"
+                  onClick={() =>
+                    setAttachments((current) => current.filter((_, position) => position !== index))
+                  }
+                >
+                  <XIcon size={14} />
+                </ActionIcon>
+              </Group>
             ))}
           </Group>
         )}
@@ -216,31 +236,48 @@ export function ConversationComposer({
               opacity={0.4}
               orientation="vertical"
             />
-            <Select
-              {...conversationSelectAppearance}
-              aria-label="Permission level"
-              data={permissionOptions.map(({ value, label }) => ({ value, label }))}
-              disabled={active}
-              leftSection={<PermissionIcon size={16} />}
-              onChange={(value) => setPermission(value as ConversationPermission)}
-              renderOption={({ option }) => {
-                const Icon = permissionOptions.find(({ value }) => value === option.value)?.icon
-                return (
-                  <Group gap="xs">
-                    {Icon && <Icon size={16} />}
-                    {option.label}
-                  </Group>
-                )
-              }}
-              style={{
-                width: conversationSelectWidth(
-                  permissionOptions.find(({ value }) => value === permission)?.label ??
-                    'Permission',
-                  4.5
-                )
-              }}
-              value={permission}
-            />
+            <Group gap={2} wrap="nowrap">
+              <Select
+                {...conversationSelectAppearance}
+                aria-label="Permission level"
+                data={permissionOptions.map(({ value, label }) => ({ value, label }))}
+                disabled={active}
+                leftSection={<PermissionIcon size={16} />}
+                onChange={(value) => setPermission(value as ConversationPermission)}
+                renderOption={({ option }) => {
+                  const Icon = permissionOptions.find(({ value }) => value === option.value)?.icon
+                  return (
+                    <Group gap="xs">
+                      {Icon && <Icon size={16} />}
+                      {option.label}
+                    </Group>
+                  )
+                }}
+                style={{
+                  width: conversationSelectWidth(
+                    permissionOptions.find(({ value }) => value === permission)?.label ??
+                      'Permission',
+                    4.5
+                  )
+                }}
+                value={permission}
+              />
+              {permission !== 'allowAll' && (
+                <Tooltip
+                  classNames={{ tooltip: '!bg-background !text-foreground' }}
+                  label="This runtime may execute commands without an approval request; this command policy is best effort."
+                >
+                  <span
+                    aria-label="Command policy warning"
+                    className="flex size-5 cursor-help items-center justify-center text-kanban-planning"
+                    role="img"
+                    tabIndex={0}
+                  >
+                    <WarningIcon aria-hidden size={18} weight="fill" />
+                  </span>
+                </Tooltip>
+              )}
+            </Group>
           </Group>
           <Group gap="xs">
             <input
@@ -274,12 +311,6 @@ export function ConversationComposer({
             </ActionIcon>
           </Group>
         </Group>
-        {permission !== 'allowAll' && (
-          <Text className="text-foreground-secondary" size="xs">
-            This runtime may execute commands without an approval request; this command policy is
-            best effort.
-          </Text>
-        )}
       </div>
       <Group
         className="mx-3 rounded-b-lg bg-background-secondary/60 px-3 py-2"
@@ -288,10 +319,11 @@ export function ConversationComposer({
         <Select
           {...conversationSelectAppearance}
           aria-label="Worktree"
-          data={context ? [{ value: context.worktree, label: context.worktree }] : []}
+          data={context ? [{ value: context.worktree, label: context.worktreeLabel }] : []}
           disabled={!writable || !context}
+          leftSection={<FolderOpenIcon className="text-foreground-secondary" size={16} />}
           placeholder="Worktree"
-          style={{ width: conversationSelectWidth(context?.worktree ?? 'Worktree') }}
+          style={{ width: conversationSelectWidth(context?.worktreeLabel ?? 'Worktree', 4.5) }}
           value={context?.worktree ?? null}
         />
         <Select
@@ -299,15 +331,16 @@ export function ConversationComposer({
           aria-label="Branch"
           data={context?.branches.map(({ name }) => name) ?? []}
           disabled={!context || active}
+          leftSection={<GitBranchIcon className="text-foreground-secondary" size={16} />}
           onChange={setBranch}
           placeholder="Branch"
-          style={{ width: conversationSelectWidth(branch ?? 'Branch') }}
+          style={{ width: conversationSelectWidth(branch ?? 'Branch', 4.5) }}
           value={branch}
         />
       </Group>
-      {(error || blocked) && (
+      {(error || blockedMessage) && (
         <Text role="alert" size="sm">
-          {error ?? blocked}
+          {error ?? blockedMessage}
         </Text>
       )}
     </Stack>

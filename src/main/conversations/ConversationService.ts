@@ -185,6 +185,30 @@ export class ConversationService {
       })
     }
 
+    if (request.action === 'readAttachment') {
+      const turn = this.conversations
+        .get(request.conversationId)
+        ?.projection()
+        .turns.find(({ id }) => id === request.turnId)
+      const name = turn?.attachmentNames[request.index]
+      if (!name || !this.persistence)
+        return conversationReplySchema.parse({ ok: false, error: 'Attachment is unavailable.' })
+      try {
+        const data = await this.persistence.readAttachment(
+          request.conversationId,
+          request.turnId,
+          request.index
+        )
+        return conversationReplySchema.parse({
+          ok: true,
+          conversation: null,
+          attachment: { name, mimeType: turn.attachmentMimeTypes[request.index] ?? '', data }
+        })
+      } catch {
+        return conversationReplySchema.parse({ ok: false, error: 'Attachment is unavailable.' })
+      }
+    }
+
     if (request.action === 'gitContext') {
       try {
         const state = await this.persistence?.load()
@@ -194,8 +218,8 @@ export class ConversationService {
             )
           : undefined
         if (request.workItemId && !workItem) throw new Error('Work Item was not found.')
-        const cwd = request.workItemId
-          ? await this.workItemDirectory(request.workItemId)
+        const cwd = workItem?.workspace
+          ? await this.workItemDirectory(workItem.id)
           : await this.executionDirectory(request.projectId)
         const currentBranch = (
           await executeFile('git', ['branch', '--show-current'], { cwd, windowsHide: true })
@@ -215,6 +239,9 @@ export class ConversationService {
           conversation: null,
           gitContext: {
             worktree: cwd,
+            worktreeLabel: workItem?.workspace
+              ? `${workItem.id} (${workItem.name})`
+              : 'Current checkout',
             currentBranch,
             primaryBranch,
             branches: await Promise.all(
@@ -385,7 +412,14 @@ export class ConversationService {
               this.connect,
               skill,
               governed ? { runId: governed.id, profile: governed.profile } : undefined,
-              { permission, attachments: request.attachments }
+              {
+                permission,
+                attachments: request.attachments,
+                saveAttachments: this.persistence
+                  ? (turnId, attachments) =>
+                      this.persistence!.saveAttachments(conversation.id, turnId, attachments)
+                  : undefined
+              }
             )
           } catch (error) {
             if (temporaryWorktree)
@@ -468,6 +502,7 @@ export class ConversationService {
           })
         this.conversations.delete(conversation.id)
         await this.persist()
+        await this.persistence?.deleteAttachments(conversation.id)
         return conversationReplySchema.parse({ ok: true, conversation: null })
       } else if (request.action === 'stop') await conversation.stop()
       return conversationReplySchema.parse({
@@ -547,7 +582,10 @@ export class ConversationService {
     for (const [key, cache] of this.skillCache)
       if (cache.projectId === projectId) this.skillCache.delete(key)
     for (const [id, conversation] of this.conversations)
-      if (conversation.projectId === projectId) this.conversations.delete(id)
+      if (conversation.projectId === projectId) {
+        this.conversations.delete(id)
+        if (this.persistence) void this.persistence.deleteAttachments(id).catch(() => undefined)
+      }
   }
 
   private async loadSkills(
@@ -1583,6 +1621,8 @@ function toRecord(conversation: Conversation): ConversationRecord {
       messages: turn.messages,
       activities: turn.activities,
       promptOrigin: turn.promptOrigin,
+      attachmentNames: turn.attachmentNames,
+      attachmentMimeTypes: turn.attachmentMimeTypes,
       runId: turn.runId,
       status: turn.status,
       error: turn.error,

@@ -154,7 +154,11 @@ export class CodexConversation {
     connect: ConversationConnector,
     skill?: ConversationSkill & { path: string },
     governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' },
-    options: { permission?: ConversationPermission; attachments?: ConversationAttachment[] } = {}
+    options: {
+      permission?: ConversationPermission
+      attachments?: ConversationAttachment[]
+      saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>
+    } = {}
   ): Promise<void> {
     if (this.active) throw new Error('A Conversation Turn is already active.')
     await this.pendingProcessStop
@@ -165,6 +169,8 @@ export class CodexConversation {
       messages: [this.message('user', prompt, now)],
       activities: [],
       promptOrigin: governed?.promptOrigin ?? 'user',
+      attachmentNames: options.attachments?.map(({ name }) => name) ?? [],
+      attachmentMimeTypes: options.attachments?.map(({ mimeType }) => mimeType) ?? [],
       runId: governed?.runId ?? null,
       status: 'starting',
       error: null,
@@ -208,6 +214,7 @@ export class CodexConversation {
           10 * 1024 * 1024
         )
           throw new Error('Attachments exceed 10 MB in total.')
+        await options.saveAttachments?.(turn.id, options.attachments)
         this.attachmentDirectory = await mkdtemp(join(tmpdir(), 'ai-agile-attachment-'))
         for (const [index, attachment] of options.attachments.entries()) {
           const bytes = Buffer.from(attachment.data, 'base64')

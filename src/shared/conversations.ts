@@ -69,6 +69,8 @@ export const conversationTurnRecordSchema = z
     messages: z.array(conversationMessageSchema).max(10_000),
     activities: z.array(conversationActivitySchema).max(10_000).default([]),
     promptOrigin: z.enum(['user', 'injected']).default('user'),
+    attachmentNames: z.array(z.string().min(1).max(255)).max(10).default([]),
+    attachmentMimeTypes: z.array(z.string().max(100)).max(10).default([]),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
     diff: z.string().max(10_000_000).optional(),
@@ -178,6 +180,14 @@ export const conversationRequestSchema = z.union([
     .strict(),
   z.object({ action: z.literal('delete'), conversationId: id }).strict(),
   z
+    .object({
+      action: z.literal('readAttachment'),
+      conversationId: id,
+      turnId: id,
+      index: z.number().int().min(0).max(9)
+    })
+    .strict(),
+  z
     .object({ action: z.literal('send') })
     .strict()
     .and(
@@ -263,9 +273,11 @@ export const conversationReplySchema = z.discriminatedUnion('ok', [
       conversations: z.array(conversationSchema).optional(),
       planningAccepted: z.boolean().optional(),
       skills: z.array(conversationSkillSchema).optional(),
+      attachment: conversationAttachmentSchema.optional(),
       gitContext: z
         .object({
           worktree: z.string(),
+          worktreeLabel: z.string(),
           currentBranch: z.string(),
           primaryBranch: z.string(),
           branches: z.array(z.object({ name: z.string(), owned: z.boolean() }))
