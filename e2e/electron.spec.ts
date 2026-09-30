@@ -380,7 +380,7 @@ test('Conversation sends with the keyboard', async () => {
 
   const composer = page.getByRole('textbox', { name: 'Message Codex' })
   await composer.fill('Inspect this')
-  await composer.press('Control+Enter')
+  await composer.press('Enter')
   await expect(page.getByText('Retained response')).toBeVisible()
 })
 
@@ -463,8 +463,9 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
 
   await page.getByRole('main').getByRole('button', { name: 'Markdown project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await page.getByRole('button', { name: 'Recent conversations' }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Safe output' }).click()
   await expect(page.getByRole('heading', { name: 'Safe output' })).toBeVisible()
-  await page.getByRole('button', { name: 'Safe output', exact: true }).click()
   await expect(page.getByRole('table')).toBeVisible()
   await expect(page.getByRole('checkbox')).toBeChecked()
   await expect(page.getByRole('link', { name: 'safe' })).toHaveAttribute(
@@ -510,7 +511,8 @@ test('top-level Chat creates a Conversation and reopens it from the sidebar', as
   await expect(page.getByText('Retained response')).toBeVisible()
 
   await page.reload()
-  await page.getByRole('button', { name: 'Retained route history', exact: true }).click()
+  await page.getByRole('button', { name: 'Recent conversations' }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Retained route history' }).click()
   await expect(page.getByRole('heading', { name: 'Retained route history' })).toBeVisible()
   await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
   await expect(page.getByText('Retained response')).toBeVisible()
