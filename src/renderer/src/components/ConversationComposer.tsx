@@ -104,7 +104,7 @@ export function ConversationComposer({
   const fileInput = useRef<HTMLInputElement>(null)
   const writable = permission !== 'restricted'
   const branch =
-    selectedBranch ?? (writable ? context?.primaryBranch : context?.currentBranch) ?? null
+    (selectedBranch ?? (writable ? context?.primaryBranch : context?.currentBranch)) || null
 
   useEffect(() => {
     if (!projectId || active) return
