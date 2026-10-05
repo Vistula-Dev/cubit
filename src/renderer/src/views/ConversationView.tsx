@@ -321,6 +321,10 @@ function useConversation(
   onConversationChange: ConversationViewProps['onConversationChange']
 ): ConversationController {
   const [conversation, setConversation] = useState<Conversation | null>(null)
+  const currentConversation = useRef(conversation)
+  useEffect(() => {
+    currentConversation.current = conversation
+  }, [conversation])
   const [error, setError] = useState<string | null>(null)
   const [draftTarget, setDraftTarget] = useState<ConversationModelTarget | null>(null)
   const creatingRef = useRef(false)
@@ -353,7 +357,7 @@ function useConversation(
 
   useEffect(() => {
     const reset = setTimeout(() => {
-      setConversation(null)
+      setConversation((current) => (current?.id === conversationId ? current : null))
       setDraftTarget(null)
     }, 0)
     const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
@@ -361,7 +365,8 @@ function useConversation(
         setConversation(next)
     })
     const initial = setTimeout(() => {
-      if (conversationId) void request({ action: 'read', conversationId })
+      if (conversationId && currentConversation.current?.id !== conversationId)
+        void request({ action: 'read', conversationId })
     }, 0)
     return () => {
       clearTimeout(reset)

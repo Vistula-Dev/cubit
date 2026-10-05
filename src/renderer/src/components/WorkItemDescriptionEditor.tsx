@@ -341,6 +341,10 @@ export function WorkItemDescriptionEditor({
   parseMarkdownPaste = false
 }: WorkItemDescriptionEditorProps): React.JSX.Element {
   const editorContent = useRef(description)
+  const sendShortcut = useRef(onSendShortcut)
+  useEffect(() => {
+    sendShortcut.current = onSendShortcut
+  }, [onSendShortcut])
   const editor = useEditor({
     content: description,
     editorProps: {
@@ -353,7 +357,7 @@ export function WorkItemDescriptionEditor({
       handleTextInput: handleMarkdownTextInput,
       handleKeyDown: (_view, event) => {
         if (
-          onSendShortcut &&
+          sendShortcut.current &&
           event.key === 'Enter' &&
           !event.shiftKey &&
           !event.ctrlKey &&
@@ -362,7 +366,7 @@ export function WorkItemDescriptionEditor({
           !event.isComposing
         ) {
           event.preventDefault()
-          onSendShortcut()
+          sendShortcut.current()
           return true
         }
         return false
