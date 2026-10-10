@@ -289,7 +289,7 @@ test('workbench panels toggle with VS Code shortcuts and resize by dragging', as
   }
 })
 
-test('left sidebar keeps its controls visible and collapses after dragging past its minimum', async () => {
+test('left sidebar keeps its controls visible at its minimum width', async () => {
   const sidebar = page.getByRole('complementary', { name: 'Main navigation' })
   const handle = page.getByRole('separator', { name: 'Resize left side bar' })
   const box = (await handle.boundingBox())!
@@ -310,33 +310,67 @@ test('left sidebar keeps its controls visible and collapses after dragging past 
     expect(controlBox.x).toBeGreaterThanOrEqual(sidebarBox.x)
     expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(sidebarBox.x + sidebarBox.width)
   }
-  await page.mouse.move(x, y)
-  await page.mouse.down()
-  await page.mouse.move(x - 3, y)
-  await expect(handle).toHaveAttribute('aria-valuenow', '224')
-  await page.mouse.move(x - 114, y)
-  await expect(handle).toHaveAttribute('aria-valuenow', '224')
-  await page.mouse.move(x - 115, y)
-  await expect(sidebar).toHaveCount(0)
-  await expect(handle).toHaveAttribute('aria-valuenow', '0')
-  await page.mouse.move(x - 114, y)
-  await expect(sidebar).toBeVisible()
-  await expect(handle).toHaveAttribute('aria-valuenow', '224')
-  await page.mouse.move(x - 115, y)
-  await page.mouse.up()
-  await expect(sidebar).toHaveCount(0)
-  await page.getByRole('button', { name: 'Show left side bar (Ctrl+B)' }).click()
-  await expect(handle).toHaveAttribute('aria-valuenow', '224')
-  await handle.focus()
-  await page.keyboard.press('ArrowLeft')
-  await expect(handle).toHaveAttribute('aria-valuenow', '224')
-  await page.keyboard.press('Control+b')
-  await expect(sidebar).toHaveCount(0)
-  await handle.focus()
-  await page.keyboard.press('ArrowRight')
-  await expect(sidebar).toBeVisible()
-  await expect(handle).toHaveAttribute('aria-valuenow', '224')
 })
+
+for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
+  ['left', 'Main navigation', 224, 'Control+b', 'ArrowRight', 'ArrowLeft'],
+  ['right', 'Supporting panel', 160, 'Control+Alt+b', 'ArrowLeft', 'ArrowRight'],
+  ['bottom', 'Terminal panel', 120, 'Control+Backquote', 'ArrowUp', 'ArrowDown']
+] as const) {
+  test(`${side} panel snaps at half its minimum and reopens during the same drag`, async () => {
+    if (side === 'bottom')
+      await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
+    const sidebar = page.getByRole(side === 'bottom' ? 'region' : 'complementary', {
+      name: panelName
+    })
+    const handle = page.getByRole('separator', {
+      name: side === 'bottom' ? 'Resize terminal panel' : `Resize ${side} side bar`
+    })
+    const panelBox = (await sidebar.boundingBox())!
+    const box = (await handle.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    const move = (size: number): Promise<void> =>
+      side === 'bottom'
+        ? page.mouse.move(x, panelBox.y + panelBox.height - size)
+        : page.mouse.move(
+            side === 'left' ? panelBox.x + size : panelBox.x + panelBox.width - size,
+            y
+          )
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    for (const size of [minimumSize, minimumSize - 1, minimumSize / 2]) {
+      await move(size)
+      await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
+    }
+    await expect(sidebar).toHaveCSS('overflow-x', 'hidden')
+    await move(minimumSize / 2 - 1)
+    await expect(sidebar).toHaveCount(0)
+    await expect(handle).toHaveAttribute('aria-valuenow', '0')
+    await move(minimumSize / 2)
+    await expect(sidebar).toBeVisible()
+    await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
+    await move(minimumSize / 2 - 1)
+    await page.mouse.up()
+    await expect(sidebar).toHaveCount(0)
+    const edgeBox = (await handle.boundingBox())!
+    await page.mouse.move(edgeBox.x + edgeBox.width / 2, edgeBox.y + edgeBox.height / 2)
+    await page.mouse.down()
+    await move(minimumSize)
+    await page.mouse.up()
+    await expect(sidebar).toBeVisible()
+    await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
+    await handle.focus()
+    await page.keyboard.press(outwardKey)
+    await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
+    await page.keyboard.press(shortcut)
+    await expect(sidebar).toHaveCount(0)
+    await handle.focus()
+    await page.keyboard.press(inwardKey)
+    await expect(sidebar).toBeVisible()
+    await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
+  })
+}
 
 test('search shortcut and sidebar control focus the search input', async () => {
   const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
@@ -424,7 +458,26 @@ test('Conversation sends with the keyboard', async () => {
   await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
   const target = page.getByRole('combobox', { name: 'Model Target' })
+  await expect(target).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await target.hover()
+  await expect(target).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await target.click()
+  const readTriggerAppearance = (element: HTMLElement): Record<string, string> => {
+    const style = getComputedStyle(element)
+    return {
+      backgroundColor: style.backgroundColor,
+      borderRadius: style.borderRadius,
+      fontWeight: style.fontWeight,
+      boxShadow: style.boxShadow
+    }
+  }
+  const modelOpenAppearance = await target.evaluate(readTriggerAppearance)
+  expect(modelOpenAppearance.backgroundColor).toBe(
+    await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundColor)
+  )
+  expect(await target.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe(
+    'rgba(0, 0, 0, 0)'
+  )
   const search = page.getByRole('textbox', { name: 'Search models' })
   await expect(search).toBeFocused()
   const providerHeader = page
@@ -453,8 +506,10 @@ test('Conversation sends with the keyboard', async () => {
     'true'
   )
   await search.press('Escape')
+  await expect(target).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   const effort = page.getByRole('combobox', { name: 'Reasoning effort' })
   await effort.click()
+  expect(await effort.evaluate(readTriggerAppearance)).toEqual(modelOpenAppearance)
   await page.getByRole('option', { name: 'High', exact: true }).click()
   await expect(effort).toHaveValue('High')
   await target.click()
@@ -466,9 +521,12 @@ test('Conversation sends with the keyboard', async () => {
     (element) => getComputedStyle(element).backgroundColor
   )
   await permission.hover()
-  expect(
-    await permission.evaluate((element) => getComputedStyle(element).backgroundColor)
-  ).not.toBe(idleBackground)
+  expect(await permission.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+    idleBackground
+  )
+  await permission.click()
+  expect(await permission.evaluate(readTriggerAppearance)).toEqual(modelOpenAppearance)
+  await permission.press('Escape')
 
   const composer = page.getByRole('textbox', { name: 'Message Codex' })
   await composer.fill('Inspect this')

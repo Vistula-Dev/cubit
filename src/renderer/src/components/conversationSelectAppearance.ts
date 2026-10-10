@@ -1,9 +1,11 @@
+export const conversationSelectOpenClassName =
+  'aria-expanded:!bg-background aria-expanded:!font-semibold aria-expanded:!ring-0 aria-expanded:!ring-foreground-secondary/50 aria-expanded:focus-visible:!ring-0'
+
 export const conversationSelectAppearance = {
   className: '[--combobox-chevron-color:var(--color-foreground)]',
   classNames: {
-    input:
-      '!border-transparent !bg-transparent !text-foreground hover:!bg-foreground/10 aria-expanded:!bg-foreground/10 focus-visible:!ring-2 focus-visible:!ring-foreground-secondary/50 disabled:!cursor-not-allowed disabled:!opacity-50 disabled:hover:!bg-transparent',
-    dropdown: '!rounded-lg !border !border-foreground-secondary/40 !bg-background-secondary',
+    input: `!rounded-lg !border-transparent !bg-transparent !font-normal !text-foreground ${conversationSelectOpenClassName} focus-visible:!ring-2 focus-visible:!ring-foreground-secondary/50 disabled:!cursor-not-allowed disabled:!opacity-50`,
+    dropdown: '!rounded-lg !border !border-foreground-secondary/40 !bg-background',
     option:
       '!rounded-md !text-foreground hover:!bg-foreground/10 data-[combobox-selected]:!bg-foreground/10 data-[checked]:!bg-foreground/20'
   }

@@ -9,6 +9,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { SupportingPanelContext, type SupportingPanelContent } from './supportingPanelContext'
 const isMac = navigator.platform.startsWith('Mac')
 const minimumNavigationWidth = 224
+const minimumSupportWidth = 160
+const minimumTerminalHeight = 120
 
 interface WorkbenchLayoutProps {
   children: React.ReactNode
@@ -27,7 +29,7 @@ function SupportingPanel({
   return (
     <aside
       aria-label="Supporting panel"
-      className="min-h-0 overflow-auto rounded-sm border border-foreground-secondary/20 bg-background-secondary p-4"
+      className="min-h-0 overflow-x-hidden overflow-y-auto rounded-sm border border-foreground-secondary/20 bg-background-secondary p-4"
       style={{ gridColumn: column, gridRow: '1 / -1' }}
     >
       <Text fw={600}>{panel?.title ?? 'Supporting panel'}</Text>
@@ -149,6 +151,65 @@ function ResizeHandle({
       role="separator"
       style={style}
       tabIndex={0}
+    />
+  )
+}
+
+interface PanelResizeHandleProps {
+  side: 'left' | 'right' | 'bottom'
+  open: boolean
+  size: number
+  minimumSize: number
+  otherWidth: number
+  layout: React.RefObject<HTMLDivElement | null>
+  onOpenChange: (open: boolean) => void
+  onSizeChange: (size: number) => void
+  style: React.CSSProperties
+}
+
+function PanelResizeHandle({
+  side,
+  open,
+  size,
+  minimumSize,
+  otherWidth,
+  layout,
+  onOpenChange,
+  onSizeChange,
+  style
+}: PanelResizeHandleProps): React.JSX.Element {
+  const resize = (value: number): void => {
+    if (value < minimumSize / 2) {
+      onOpenChange(false)
+      return
+    }
+    const available =
+      side === 'bottom'
+        ? (layout.current?.clientHeight ?? 800) - 160
+        : (layout.current?.clientWidth ?? 1200) - otherWidth - 320
+    onOpenChange(true)
+    onSizeChange(Math.min(Math.max(value, minimumSize), Math.max(minimumSize, available)))
+  }
+  return (
+    <ResizeHandle
+      label={side === 'bottom' ? 'Resize terminal panel' : `Resize ${side} side bar`}
+      onResize={(x, y) => {
+        const bounds = layout.current?.getBoundingClientRect()
+        const distance =
+          side === 'bottom'
+            ? (bounds?.bottom ?? 0) - y
+            : side === 'left'
+              ? x - (bounds?.left ?? 0)
+              : (bounds?.right ?? 0) - x
+        resize(distance - 4)
+      }}
+      onStep={(step) => {
+        const change = side === 'left' ? step : -step
+        resize(open ? size + change : change > 0 ? minimumSize : 0)
+      }}
+      style={{ ...style, [side]: open ? size + 2 : 2 }}
+      value={open ? size : 0}
+      vertical={side !== 'bottom'}
     />
   )
 }
@@ -289,40 +350,6 @@ export default function WorkbenchLayout({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  const clamp = (value: number, min: number, max: number): number =>
-    Math.min(Math.max(value, min), max)
-  const resizeNavigation = (value: number): void => {
-    if (value < minimumNavigationWidth / 2) {
-      setNavigationOpen(false)
-      return
-    }
-    const max = Math.max(
-      minimumNavigationWidth,
-      (layout.current?.clientWidth ?? 1200) - (supportOpen ? supportWidth : 0) - 320
-    )
-    setNavigationOpen(true)
-    setNavigationWidth(clamp(value, minimumNavigationWidth, max))
-  }
-  const resizeSupport = (value: number): void => {
-    if (value < 120) {
-      setSupportOpen(false)
-      return
-    }
-    const max = Math.max(
-      160,
-      (layout.current?.clientWidth ?? 1200) - (navigationOpen ? navigationWidth : 0) - 320
-    )
-    setSupportWidth(clamp(value, 160, max))
-  }
-  const resizeTerminal = (value: number): void => {
-    if (value < 80) {
-      setTerminalOpen(false)
-      return
-    }
-    const max = Math.max(120, (layout.current?.clientHeight ?? 800) - 160)
-    setTerminalHeight(clamp(value, 120, max))
-  }
-
   return (
     <SupportingPanelContext.Provider
       value={{
@@ -364,48 +391,42 @@ export default function WorkbenchLayout({
               <TerminalPanel onClose={() => setTerminalOpen(false)} />
             </div>
           )}
-          <ResizeHandle
-            label="Resize left side bar"
-            onResize={(x) =>
-              resizeNavigation(x - (layout.current?.getBoundingClientRect().left ?? 0) - 4)
-            }
-            onStep={(step) =>
-              resizeNavigation(
-                navigationOpen ? navigationWidth + step : step > 0 ? minimumNavigationWidth : 0
-              )
-            }
-            style={{ left: navigationOpen ? navigationWidth + 2 : 2, top: 4, bottom: 4 }}
-            value={navigationOpen ? navigationWidth : 0}
-            vertical
+          <PanelResizeHandle
+            layout={layout}
+            minimumSize={minimumNavigationWidth}
+            onOpenChange={setNavigationOpen}
+            onSizeChange={setNavigationWidth}
+            open={navigationOpen}
+            otherWidth={supportOpen ? supportWidth : 0}
+            side="left"
+            size={navigationWidth}
+            style={{ top: 4, bottom: 4 }}
           />
-          {supportOpen && (
-            <ResizeHandle
-              label="Resize right side bar"
-              onResize={(x) =>
-                resizeSupport((layout.current?.getBoundingClientRect().right ?? 0) - x - 4)
-              }
-              onStep={(step) => resizeSupport(supportWidth - step)}
-              style={{ right: supportWidth + 2, top: 4, bottom: 4 }}
-              value={supportWidth}
-              vertical
-            />
-          )}
-          {terminalOpen && (
-            <ResizeHandle
-              label="Resize terminal panel"
-              onResize={(_, y) =>
-                resizeTerminal((layout.current?.getBoundingClientRect().bottom ?? 0) - y - 4)
-              }
-              onStep={(step) => resizeTerminal(terminalHeight - step)}
-              style={{
-                left: navigationOpen ? navigationWidth + 4 : 4,
-                right: supportOpen ? supportWidth + 4 : 4,
-                bottom: terminalHeight + 2
-              }}
-              value={terminalHeight}
-              vertical={false}
-            />
-          )}
+          <PanelResizeHandle
+            layout={layout}
+            minimumSize={minimumSupportWidth}
+            onOpenChange={setSupportOpen}
+            onSizeChange={setSupportWidth}
+            open={supportOpen}
+            otherWidth={navigationOpen ? navigationWidth : 0}
+            side="right"
+            size={supportWidth}
+            style={{ top: 4, bottom: 4 }}
+          />
+          <PanelResizeHandle
+            layout={layout}
+            minimumSize={minimumTerminalHeight}
+            onOpenChange={setTerminalOpen}
+            onSizeChange={setTerminalHeight}
+            open={terminalOpen}
+            otherWidth={0}
+            side="bottom"
+            size={terminalHeight}
+            style={{
+              left: navigationOpen ? navigationWidth + 4 : 4,
+              right: supportOpen ? supportWidth + 4 : 4
+            }}
+          />
         </div>
       </div>
     </SupportingPanelContext.Provider>

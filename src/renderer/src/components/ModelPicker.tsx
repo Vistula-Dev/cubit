@@ -18,6 +18,7 @@ import {
 import { useState } from 'react'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../../shared/conversations'
 import { providerIds, providerNames, type ProviderId } from '../../../shared/providers'
+import { conversationSelectOpenClassName } from './conversationSelectAppearance'
 
 interface ModelPickerProps {
   disabled: boolean
@@ -199,7 +200,7 @@ function ModelTrigger({
         onClick={onClick}
         leftSection={selected?.providerId === 'codex' ? <OpenAiLogoIcon size={18} /> : undefined}
         rightSection={<CaretDownIcon size={14} />}
-        className="!rounded-lg !border-0 !bg-background !px-3 !text-foreground hover:!bg-foreground/10 aria-expanded:!bg-foreground/20 focus-visible:!ring-2 focus-visible:!ring-foreground-secondary/50 disabled:!cursor-not-allowed disabled:!opacity-50 disabled:hover:!bg-background"
+        className={`!rounded-lg !border-0 !bg-transparent !px-3 !font-normal !text-foreground ${conversationSelectOpenClassName} focus-visible:!ring-2 focus-visible:!ring-foreground-secondary/50 disabled:!cursor-not-allowed disabled:!opacity-50`}
         style={{
           width: showLabels ? '100%' : undefined,
           maxWidth: 'min(30rem, calc(100vw - 2rem))'
