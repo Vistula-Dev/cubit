@@ -599,8 +599,12 @@ export default function ConversationView({
   }
 
   return (
-    <main className="mx-auto w-full max-w-7xl">
-      <Stack>
+    <main className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col">
+      <Stack
+        className="min-h-0 flex-1 overflow-y-auto"
+        role="region"
+        aria-label="Conversation messages"
+      >
         <ConversationHeader
           conversation={conversation}
           onOpenWorkItem={onOpenWorkItem}
@@ -628,6 +632,11 @@ export default function ConversationView({
           {active ? 'Codex is streaming a response.' : 'Codex is not streaming.'}
         </Text>
         {error && <Text role="alert">{error}</Text>}
+      </Stack>
+      <section
+        aria-label="Message composer"
+        className="mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto"
+      >
         <ConversationComposer
           active={active}
           blocked={runBlocked || modelBlocked}
@@ -655,7 +664,7 @@ export default function ConversationView({
             })
           }}
         />
-      </Stack>
+      </section>
     </main>
   )
 }

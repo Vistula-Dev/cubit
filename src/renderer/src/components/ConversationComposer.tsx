@@ -162,9 +162,9 @@ export function ConversationComposer({
   }
 
   return (
-    <Stack gap={0}>
+    <Stack gap={0} className="min-h-0 flex-1">
       <div
-        className={`rounded-xl border bg-background-secondary p-3 transition-all ${dragging ? 'border-foreground ring-4 ring-foreground/20' : 'border-transparent'}`}
+        className={`flex min-h-0 flex-1 flex-col rounded-xl border bg-background-secondary p-3 transition-all ${dragging ? 'border-foreground ring-4 ring-foreground/20' : 'border-transparent'}`}
         onPaste={(event) => {
           if (event.clipboardData.files.length) {
             event.preventDefault()
@@ -194,34 +194,36 @@ export function ConversationComposer({
           addFiles(event.dataTransfer.files)
         }}
       >
-        <WorkItemDescriptionEditor
-          description={html}
-          hideLabel
-          hideToolbar
-          label="Message"
-          onDescriptionChange={setHtml}
-          onSendShortcut={() => void send()}
-          parseMarkdownPaste
-          skillContext={
-            projectId
-              ? {
-                  projectId,
-                  target,
-                  disabled: active || disabled || blocked || sending
-                }
-              : undefined
-          }
-          placeholder="Ask Codex..."
-        />
-        <ConversationAttachments
-          items={items}
-          queue={queue}
-          disabled={active || disabled || blocked || sending}
-          dragging={dragging}
-          onBrowse={() => fileInput.current?.click()}
-          onPreview={onPreviewAttachment}
-        />
-        <Group justify="space-between" mt="sm" wrap="wrap">
+        <div className="min-h-0 overflow-y-auto">
+          <WorkItemDescriptionEditor
+            description={html}
+            hideLabel
+            hideToolbar
+            label="Message"
+            onDescriptionChange={setHtml}
+            onSendShortcut={() => void send()}
+            parseMarkdownPaste
+            skillContext={
+              projectId
+                ? {
+                    projectId,
+                    target,
+                    disabled: active || disabled || blocked || sending
+                  }
+                : undefined
+            }
+            placeholder="Ask Codex..."
+          />
+          <ConversationAttachments
+            items={items}
+            queue={queue}
+            disabled={active || disabled || blocked || sending}
+            dragging={dragging}
+            onBrowse={() => fileInput.current?.click()}
+            onPreview={onPreviewAttachment}
+          />
+        </div>
+        <Group className="shrink-0" justify="space-between" mt="sm" wrap="wrap">
           <Group gap="xs">
             <ModelTargetSelect
               active={active}
@@ -324,7 +326,7 @@ export function ConversationComposer({
         </Group>
       </div>
       <Group
-        className="mx-3 rounded-b-lg bg-background-secondary/60 px-3 py-2"
+        className="mx-3 shrink-0 rounded-b-lg bg-background-secondary/60 px-3 py-2"
         justify="space-between"
       >
         <Select

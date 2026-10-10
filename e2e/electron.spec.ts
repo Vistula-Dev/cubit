@@ -581,6 +581,48 @@ test('chat skill autocomplete inserts a chip and invokes the skill natively', as
   await expect(composer).toHaveText('')
 })
 
+test('chat composer stays at the panel bottom while messages scroll and the terminal opens', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  const main = page.getByRole('main')
+  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
+  const messages = page.getByRole('region', { name: 'Conversation messages', exact: true })
+  const expectAtBottom = async (): Promise<void> => {
+    const mainBox = (await main.boundingBox())!
+    const composerBox = (await composer.boundingBox())!
+    expect(Math.abs(mainBox.y + mainBox.height - composerBox.y - composerBox.height)).toBeLessThan(
+      2
+    )
+    await expect(page.getByRole('combobox', { name: 'Model Target' })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport({
+      ratio: 1
+    })
+  }
+  await expectAtBottom()
+  const input = page.getByRole('textbox', { name: 'Message Codex' })
+  await input.fill('A long conversation line.\n'.repeat(80))
+  await expectAtBottom()
+  await input.press('Enter')
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
+  expect(await messages.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
+    true
+  )
+  await messages.evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+  })
+  await expectAtBottom()
+  await messages.evaluate((element) => {
+    element.scrollTop = 0
+  })
+  await expectAtBottom()
+  await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
+  await expectAtBottom()
+  const composerBox = (await composer.boundingBox())!
+  const terminalBox = (await page.getByRole('region', { name: 'Terminal panel' }).boundingBox())!
+  expect(composerBox.y + composerBox.height).toBeLessThan(terminalBox.y)
+})
+
 test('slash skills stay visible while typing a hyphenated name', async () => {
   await createProject()
   await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
