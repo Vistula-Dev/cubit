@@ -9,6 +9,7 @@ import {
   QuestionIcon,
   ShieldCheckIcon,
   StopIcon,
+  UploadSimpleIcon,
   WarningIcon
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -162,38 +163,61 @@ export function ConversationComposer({
   }
 
   return (
-    <Stack gap={0} className="min-h-0 flex-1">
-      <div
-        className={`flex min-h-0 flex-1 flex-col rounded-xl border bg-background-secondary p-3 transition-all ${dragging ? 'border-foreground ring-4 ring-foreground/20' : 'border-transparent'}`}
-        onPaste={(event) => {
-          if (event.clipboardData.files.length) {
-            event.preventDefault()
-            void addFiles(event.clipboardData.files)
-          }
-        }}
-        onDragEnter={(event) => {
-          if (!event.dataTransfer.types.includes('Files')) return
+    <Stack
+      gap={0}
+      data-file-dragging={dragging || undefined}
+      className={`relative min-h-0 flex-1 rounded-xl transition-shadow ${dragging ? 'ring-2 ring-foreground/30 [&_[contenteditable]]:pointer-events-none' : ''}`}
+      onPaste={(event) => {
+        if (event.clipboardData.files.length) {
           event.preventDefault()
-          dragDepth.current++
-          if (!active && !disabled && !blocked && !sending) setDragging(true)
-        }}
-        onDragLeave={(event) => {
-          event.preventDefault()
-          dragDepth.current = Math.max(0, dragDepth.current - 1)
-          if (!dragDepth.current) setDragging(false)
-        }}
-        onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes('Files')) return
-          event.preventDefault()
-          event.dataTransfer.dropEffect = active || disabled || blocked || sending ? 'none' : 'copy'
-        }}
-        onDrop={(event) => {
-          event.preventDefault()
-          dragDepth.current = 0
-          setDragging(false)
-          addFiles(event.dataTransfer.files)
-        }}
-      >
+          void addFiles(event.clipboardData.files)
+        }
+      }}
+      onDragEnterCapture={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.stopPropagation()
+        dragDepth.current++
+        if (!active && !disabled && !blocked && !sending) setDragging(true)
+      }}
+      onDragLeaveCapture={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.stopPropagation()
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (!dragDepth.current) setDragging(false)
+      }}
+      onDragOverCapture={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.stopPropagation()
+        event.dataTransfer.dropEffect = active || disabled || blocked || sending ? 'none' : 'copy'
+      }}
+      onDropCapture={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return
+        event.preventDefault()
+        event.stopPropagation()
+        dragDepth.current = 0
+        setDragging(false)
+        addFiles(event.dataTransfer.files)
+      }}
+    >
+      {dragging && (
+        <Stack
+          role="status"
+          gap={6}
+          align="center"
+          justify="center"
+          className="pointer-events-none absolute inset-0 z-10 rounded-xl bg-background-secondary/90 text-foreground"
+        >
+          <UploadSimpleIcon aria-hidden size={28} />
+          <Text fw={600}>Drop to attach</Text>
+          <Text size="xs" className="!text-foreground-secondary">
+            10 files / 10 MB total
+          </Text>
+        </Stack>
+      )}
+      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-transparent bg-background-secondary p-3">
         <div className="min-h-0 overflow-y-auto">
           <WorkItemDescriptionEditor
             description={html}
@@ -218,8 +242,6 @@ export function ConversationComposer({
             items={items}
             queue={queue}
             disabled={active || disabled || blocked || sending}
-            dragging={dragging}
-            onBrowse={() => fileInput.current?.click()}
             onPreview={onPreviewAttachment}
           />
         </div>

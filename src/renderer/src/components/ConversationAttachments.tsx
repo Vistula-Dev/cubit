@@ -1,5 +1,5 @@
 import { ActionIcon, Button, Group, Progress, Stack, Text } from '@mantine/core'
-import { ArrowClockwiseIcon, FileIcon, UploadSimpleIcon, XIcon } from '@phosphor-icons/react'
+import { ArrowClockwiseIcon, FileIcon, XIcon } from '@phosphor-icons/react'
 import { useEffect, useRef } from 'react'
 import type { ConversationAttachment } from '../../../shared/conversations'
 import type { AttachmentQueue, QueuedAttachment } from './AttachmentQueue'
@@ -137,31 +137,16 @@ export function ConversationAttachments({
   items,
   queue,
   disabled,
-  dragging,
-  onBrowse,
   onPreview
 }: {
   items: QueuedAttachment[]
   queue: AttachmentQueue
   disabled: boolean
-  dragging: boolean
-  onBrowse: () => void
   onPreview: (attachment: ConversationAttachment) => void
 }): React.JSX.Element | null {
-  if (!dragging && items.length === 0) return null
+  if (items.length === 0) return null
   return (
     <Stack gap="xs" mt="xs">
-      {dragging && (
-        <Button
-          variant="outline"
-          disabled={disabled}
-          onClick={onBrowse}
-          leftSection={<UploadSimpleIcon />}
-          className="!h-auto !min-h-12 !whitespace-normal !border-dashed !border-foreground !bg-background !py-2 !text-foreground"
-        >
-          Drop files to attach them · 10 files / 10 MB total
-        </Button>
-      )}
       {items.length > 0 && (
         <Text size="xs" className="!text-foreground-secondary">
           {items.length} files · {items.filter(({ status }) => status === 'ready').length} ready ·

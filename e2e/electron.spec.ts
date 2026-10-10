@@ -623,6 +623,57 @@ test('chat composer stays at the panel bottom while messages scroll and the term
   expect(composerBox.y + composerBox.height).toBeLessThan(terminalBox.y)
 })
 
+test('file drag overlays the whole composer without shifting controls or reaching the editor', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
+  const input = page.getByRole('textbox', { name: 'Message Codex' })
+  const model = page.getByRole('combobox', { name: 'Model Target' })
+  const worktree = page.getByRole('combobox', { name: 'Worktree' })
+  await input.fill('Keep this draft in place.')
+  await input.evaluate((element) => {
+    element.setAttribute('data-file-drag-events', '0')
+    for (const type of ['dragover', 'drop'])
+      element.addEventListener(type, () => {
+        element.setAttribute(
+          'data-file-drag-events',
+          String(Number(element.getAttribute('data-file-drag-events')) + 1)
+        )
+      })
+  })
+  const boxes = await Promise.all(
+    [composer, input, model, worktree].map((element) => element.boundingBox())
+  )
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['A dropped note'], 'drag-note.txt', { type: 'text/plain' }))
+    return data
+  })
+  await input.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await input.dispatchEvent('dragover', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toBeVisible()
+  await expect(input).toHaveCSS('pointer-events', 'none')
+  expect(
+    await Promise.all([composer, input, model, worktree].map((element) => element.boundingBox()))
+  ).toEqual(boxes)
+  await expect(input).toHaveText('Keep this draft in place.')
+  await expect(input).toHaveAttribute('data-file-drag-events', '0')
+  await model.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await input.dispatchEvent('dragleave', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toBeVisible()
+  await model.dispatchEvent('dragleave', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toHaveCount(0)
+  await expect(input).toHaveCSS('pointer-events', 'auto')
+  await worktree.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await worktree.dispatchEvent('drop', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('drag-note.txt', { exact: true })).toBeVisible()
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  await expect(input).toHaveText('Keep this draft in place.')
+  await transfer.dispose()
+})
+
 test('slash skills stay visible while typing a hyphenated name', async () => {
   await createProject()
   await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
