@@ -318,7 +318,7 @@ describe('public Conversation contract', () => {
         ])
       )
       const managed = await service.request({ action: 'gitContext', projectId, workItemId })
-      expect(managed.ok && managed.gitContext?.worktreeLabel).toBe(`${workItemId} (Make todo pink)`)
+      expect(managed.ok && managed.gitContext?.worktreeLabel).toBe('Make todo pink')
     } finally {
       await rm(repository, { recursive: true, force: true })
       await rm(userData, { recursive: true, force: true })

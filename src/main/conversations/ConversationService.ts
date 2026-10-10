@@ -240,9 +240,7 @@ export class ConversationService {
           conversation: null,
           gitContext: {
             worktree: cwd,
-            worktreeLabel: workItem?.workspace
-              ? `${workItem.id} (${workItem.name})`
-              : 'Current checkout',
+            worktreeLabel: workItem?.workspace ? workItem.name : 'Current checkout',
             currentBranch,
             primaryBranch,
             branches: await Promise.all(

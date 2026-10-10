@@ -118,6 +118,12 @@ export function ConversationComposer({
   const writable = permission !== 'restricted'
   const branch =
     (selectedBranch ?? (writable ? context?.primaryBranch : context?.currentBranch)) || null
+  const branchOptions = context?.branches.map(({ name }) => ({
+    value: name,
+    label:
+      workItemId && name === `ai-agile/${workItemId}` ? `ai-agile/${context.worktreeLabel}` : name
+  }))
+  const branchLabel = branchOptions?.find(({ value }) => value === branch)?.label ?? branch
 
   useEffect(() => {
     if (!projectId || active) return
@@ -377,6 +383,7 @@ export function ConversationComposer({
           {...conversationSelectAppearance}
           aria-label="Worktree"
           data={context ? [{ value: context.worktree, label: context.worktreeLabel }] : []}
+          title={context?.worktree}
           disabled={!writable || !context}
           leftSection={<FolderOpenIcon className="text-foreground-secondary" size={16} />}
           placeholder="Worktree"
@@ -386,12 +393,13 @@ export function ConversationComposer({
         <Select
           {...conversationSelectAppearance}
           aria-label="Branch"
-          data={context?.branches.map(({ name }) => name) ?? []}
+          data={branchOptions ?? []}
+          title={branch ?? undefined}
           disabled={!context || active}
           leftSection={<GitBranchIcon className="text-foreground-secondary" size={16} />}
           onChange={setBranch}
           placeholder="Branch"
-          style={{ width: conversationSelectWidth(branch ?? 'Branch', 4.5) }}
+          style={{ width: conversationSelectWidth(branchLabel ?? 'Branch', 4.5) }}
           value={branch}
         />
       </Group>
