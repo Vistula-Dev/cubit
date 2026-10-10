@@ -152,7 +152,7 @@ export class CodexConversation {
     prompt: string,
     cwd: string,
     connect: ConversationConnector,
-    skill?: ConversationSkill & { path: string },
+    skills: Array<ConversationSkill & { path: string }> = [],
     governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' },
     options: {
       permission?: ConversationPermission
@@ -291,7 +291,7 @@ export class CodexConversation {
                   excludeSlashTmp: true
                 },
           input: [
-            ...(skill ? [{ type: 'skill' as const, name: skill.name, path: skill.path }] : []),
+            ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
             {
               type: 'text',
               text: attachmentPaths.length

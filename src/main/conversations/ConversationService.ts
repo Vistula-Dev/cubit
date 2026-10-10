@@ -391,12 +391,14 @@ export class ConversationService {
               error: 'Conversation was deleted before the Turn could start.'
             })
           this.conversations.set(conversation.id, conversation)
-          const skillName = request.prompt.match(/(?:^|\s)\$([\w:-]+)(?=\s|$)/)?.[1]
-          const skill = skillName
+          const skillNames = new Set(
+            [...request.prompt.matchAll(/(?:^|\s)\$([\w:-]+)(?=\s|$)/g)].map((match) => match[1])
+          )
+          const skills = skillNames.size
             ? (
                 await this.loadSkills(conversation.projectId, conversation.projection().target)
-              ).find(({ name }) => name === skillName)
-            : undefined
+              ).filter(({ name }) => skillNames.has(name))
+            : []
           const beforeHead =
             permission === 'restricted'
               ? ''
@@ -410,7 +412,7 @@ export class ConversationService {
               request.prompt,
               cwd,
               this.connect,
-              skill,
+              skills,
               governed ? { runId: governed.id, profile: governed.profile } : undefined,
               {
                 permission,

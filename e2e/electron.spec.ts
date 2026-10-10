@@ -38,7 +38,11 @@ lines.on('line', (line) => {
   if (request.method === 'account/rateLimits/read') return reply({})
   if (request.method === 'skills/list') {
     reviewSkillPath = request.params.cwds[0] + '/review/SKILL.md'
-    return reply({ data: [{ cwd: request.params.cwds[0], skills: [{ name: 'review', description: 'Review this change', path: reviewSkillPath, scope: 'repo', enabled: true }], errors: [] }] })
+    return reply({ data: [{ cwd: request.params.cwds[0], skills: [
+      { name: 'review', description: 'Review this change', path: reviewSkillPath, scope: 'repo', enabled: true },
+      { name: 'ask-matt', description: 'Ask Matt about this code', path: request.params.cwds[0] + '/ask-matt/SKILL.md', scope: 'repo', enabled: true },
+      { name: 'docs', description: 'Write documentation', path: request.params.cwds[0] + '/docs/SKILL.md', scope: 'repo', enabled: true }
+    ], errors: [] }] })
   }
   if (request.method === 'thread/start' || request.method === 'thread/resume') {
     runDirectory = request.params.cwd
@@ -62,7 +66,9 @@ lines.on('line', (line) => {
     if (request.params.input.some((item) => item.type === 'text' && item.text.startsWith('$review')) &&
         JSON.stringify(request.params.input) !== JSON.stringify([
           { type: 'skill', name: 'review', path: reviewSkillPath },
-          { type: 'text', text: '$review inspect this' }
+          ...(request.params.input.some((item) => item.type === 'text' && item.text.includes('$docs'))
+            ? [{ type: 'skill', name: 'docs', path: reviewSkillPath.replace('/review/SKILL.md', '/docs/SKILL.md') }] : []),
+          { type: 'text', text: request.params.input.some((item) => item.type === 'text' && item.text.includes('$docs')) ? '$review inspect this $docs' : '$review inspect this' }
         ])) return send({ id: request.id, error: { code: -1, message: 'wrong skill input' } })
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
@@ -482,7 +488,7 @@ test('Conversation sends with the keyboard', async () => {
   await expect(search).toBeFocused()
   const providerHeader = page
     .getByRole('group', { name: 'Codex', exact: true })
-    .locator('.mantine-Combobox-groupLabel')
+    .getByRole('button', { name: 'Codex', exact: true })
   expect(
     await providerHeader.evaluate((element) => Number(getComputedStyle(element).fontWeight))
   ).toBeGreaterThanOrEqual(600)
@@ -532,6 +538,95 @@ test('Conversation sends with the keyboard', async () => {
   await composer.fill('Inspect this')
   await composer.press('Enter')
   await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
+})
+
+test('chat skill autocomplete inserts a chip and invokes the skill natively', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  await composer.fill('$no-such-skill')
+  await expect(page.getByText('No matching skills.', { exact: true })).toBeVisible()
+  await composer.press('Escape')
+  await expect(page.getByRole('listbox', { name: 'Skills' })).toHaveCount(0)
+  await composer.fill('$rev')
+  const option = page.getByRole('option', { name: /\$review/ })
+  await expect(option).toBeVisible()
+  await expect(option).toContainText('Review this change')
+  await composer.press('ArrowDown')
+  await composer.press('Enter')
+  await expect(composer.locator('[data-skill="review"]')).toHaveText('$review')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  await composer.fill('/')
+  await expect(option).toBeVisible()
+  await composer.pressSequentially('rev')
+  await expect(option).toBeVisible()
+  await expect(page.getByRole('option', { name: /\$docs/ })).toHaveCount(0)
+  await composer.press('Enter')
+  await expect(composer.locator('[data-skill="review"]')).toHaveText('$review')
+  await composer.fill('/skill:rev')
+  await expect(option).toBeVisible()
+  await composer.press('Tab')
+  await expect(composer.locator('[data-skill="review"]')).toBeVisible()
+  await composer.press('Backspace')
+  await composer.press('Backspace')
+  await expect(composer.locator('[data-skill="review"]')).toHaveCount(0)
+  await composer.fill('$')
+  await option.click()
+  await composer.pressSequentially('inspect this $doc')
+  await page.getByRole('option', { name: /\$docs/ }).click()
+  await expect(composer.locator('[data-skill="docs"]')).toHaveText('$docs')
+  await composer.press('Enter')
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
+  await expect(composer).toHaveText('')
+})
+
+test('slash skills stay visible while typing a hyphenated name', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  await composer.focus()
+  const option = page.getByRole('option', { name: /\$ask-matt/ })
+  for (const character of '/ask-matt') {
+    await composer.pressSequentially(character)
+    await expect(option).toBeVisible()
+    await expect(option).toBeInViewport({ ratio: 1 })
+    await expect(composer).toBeFocused()
+  }
+  await composer.press('Enter')
+  await expect(composer.locator('[data-skill="ask-matt"]')).toHaveText('$ask-matt')
+})
+
+test('model harness collapse preferences survive an application restart', async () => {
+  await createProject()
+  const openModels = async (): Promise<void> => {
+    await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+    await page.getByRole('button', { name: 'Open Conversation' }).click()
+    await page.getByRole('combobox', { name: 'Model Target' }).click()
+  }
+  await openModels()
+  const header = (): ReturnType<Page['getByRole']> =>
+    page.getByRole('button', { name: 'Codex', exact: true })
+  await expect(header()).toHaveAttribute('aria-expanded', 'true')
+  await header().click()
+  await expect(header()).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('option', { name: /Fake Model/ })).toHaveCount(0)
+  await page.getByRole('textbox', { name: 'Search models' }).press('Escape')
+  await page.getByRole('combobox', { name: 'Model Target' }).click()
+  await expect(header()).toHaveAttribute('aria-expanded', 'false')
+  await app!.close()
+  await launchApp()
+  await openModels()
+  await expect(header()).toHaveAttribute('aria-expanded', 'false')
+  await header().focus()
+  await page.keyboard.press('Enter')
+  await expect(header()).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('option', { name: /Fake Model/ })).toBeVisible()
+  await app!.close()
+  await launchApp()
+  await openModels()
+  await expect(header()).toHaveAttribute('aria-expanded', 'true')
 })
 
 test('Conversation renders safe GFM, activity, and a visible attachment preview', async () => {

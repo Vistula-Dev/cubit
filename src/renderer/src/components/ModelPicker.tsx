@@ -10,6 +10,7 @@ import {
 } from '@mantine/core'
 import {
   CaretDownIcon,
+  CaretRightIcon,
   CheckIcon,
   CpuIcon,
   MagnifyingGlassIcon,
@@ -18,6 +19,7 @@ import {
 import { useState } from 'react'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../../shared/conversations'
 import { providerIds, providerNames, type ProviderId } from '../../../shared/providers'
+import { useSavedState } from '../utils/useSavedState'
 import { conversationSelectOpenClassName } from './conversationSelectAppearance'
 
 interface ModelPickerProps {
@@ -90,56 +92,122 @@ function ModelSearch({
 
 function ModelProviderHeader({
   providerId,
-  count
+  count,
+  collapsed,
+  onToggle
 }: {
   providerId: ProviderId
   count: number
+  collapsed: boolean
+  onToggle: () => void
 }): React.JSX.Element {
   const Icon = providerId === 'codex' ? OpenAiLogoIcon : CpuIcon
   return (
-    <Group justify="space-between" wrap="nowrap" className="w-full">
-      <Group gap="xs" wrap="nowrap">
-        <Icon aria-hidden size={18} />
-        <Text component="span" size="sm" fw={700}>
-          {providerNames[providerId]}
+    <Button
+      fullWidth
+      variant="subtle"
+      aria-expanded={!collapsed}
+      onClick={onToggle}
+      className="!h-auto !rounded-md !bg-background-secondary !px-3 !py-2 !text-foreground hover:!bg-foreground/10"
+      classNames={{ inner: '!justify-between', label: '!w-full' }}
+    >
+      <Group justify="space-between" wrap="nowrap" className="w-full">
+        <Group gap="xs" wrap="nowrap">
+          {collapsed ? (
+            <CaretRightIcon aria-hidden size={14} />
+          ) : (
+            <CaretDownIcon aria-hidden size={14} />
+          )}
+          <Icon aria-hidden size={18} />
+          <Text component="span" size="sm" fw={700}>
+            {providerNames[providerId]}
+          </Text>
+        </Group>
+        <Text aria-hidden component="span" size="xs" className="!text-foreground-secondary">
+          {count} {count === 1 ? 'model' : 'models'}
         </Text>
       </Group>
-      <Text aria-hidden component="span" size="xs" className="!text-foreground-secondary">
-        {count} {count === 1 ? 'model' : 'models'}
-      </Text>
-    </Group>
+    </Button>
   )
 }
 
 function ModelProviderGroup({
   providerId,
   targets,
-  selected
+  selected,
+  collapsed,
+  onToggle
 }: {
   providerId: ProviderId
   targets: AvailableModelTarget[]
   selected: ModelPickerProps['selected']
+  collapsed: boolean
+  onToggle: () => void
 }): React.JSX.Element | null {
   const models = targets.filter((target) => target.providerId === providerId)
   if (!models.length) return null
   return (
     <Combobox.Group
-      label={<ModelProviderHeader providerId={providerId} count={models.length} />}
+      label={
+        <ModelProviderHeader
+          providerId={providerId}
+          count={models.length}
+          collapsed={collapsed}
+          onToggle={onToggle}
+        />
+      }
       role="group"
       aria-label={providerNames[providerId]}
       classNames={{
-        groupLabel:
-          '!mb-1 !mt-3 !rounded-md !bg-background-secondary !px-3 !py-2 !text-sm !font-semibold !text-foreground after:!hidden'
+        group: '!block',
+        groupLabel: '!mb-1 !mt-3 !block !p-0 !text-sm !font-semibold !text-foreground after:!hidden'
       }}
     >
-      {models.map((target) => (
-        <ModelOption
-          key={targetValue(target)}
-          target={target}
-          selected={!!selected && targetValue(target) === targetValue(selected)}
+      {!collapsed &&
+        models.map((target) => (
+          <ModelOption
+            key={targetValue(target)}
+            target={target}
+            selected={!!selected && targetValue(target) === targetValue(selected)}
+          />
+        ))}
+    </Combobox.Group>
+  )
+}
+
+function ModelProviderGroups({
+  targets,
+  selected,
+  onGroupToggle
+}: {
+  targets: AvailableModelTarget[]
+  selected: ModelPickerProps['selected']
+  onGroupToggle: () => void
+}): React.JSX.Element {
+  const [collapsedProviders, setCollapsedProviders] = useSavedState<ProviderId[]>(
+    'model-picker-collapsed-providers',
+    []
+  )
+  return (
+    <>
+      {providerIds.map((providerId) => (
+        <ModelProviderGroup
+          key={providerId}
+          providerId={providerId}
+          targets={targets}
+          selected={selected}
+          collapsed={collapsedProviders.includes(providerId)}
+          onToggle={() => {
+            setCollapsedProviders((current) =>
+              current.includes(providerId)
+                ? current.filter((id) => id !== providerId)
+                : [...current, providerId]
+            )
+            onGroupToggle()
+          }}
         />
       ))}
-    </Combobox.Group>
+    </>
   )
 }
 
@@ -147,12 +215,14 @@ function ModelMenu({
   targets,
   selected,
   search,
-  onSearch
+  onSearch,
+  onGroupToggle
 }: {
   targets: AvailableModelTarget[]
   selected: ModelPickerProps['selected']
   search: string
   onSearch: (value: string) => void
+  onGroupToggle: () => void
 }): React.JSX.Element {
   const options = targets.filter((target) =>
     `${target.name} ${providerNames[target.providerId]}`
@@ -164,14 +234,11 @@ function ModelMenu({
       <ModelSearch search={search} onSearch={onSearch} />
       <ScrollArea.Autosize mah={320} type="auto">
         <Combobox.Options aria-label="Models" className="!p-2">
-          {providerIds.map((providerId) => (
-            <ModelProviderGroup
-              key={providerId}
-              providerId={providerId}
-              targets={options}
-              selected={selected}
-            />
-          ))}
+          <ModelProviderGroups
+            targets={options}
+            selected={selected}
+            onGroupToggle={onGroupToggle}
+          />
           {!options.length && (
             <Combobox.Empty className="!text-foreground-secondary">No models found</Combobox.Empty>
           )}
@@ -245,6 +312,7 @@ function ModelPickerContent(props: ModelPickerContentProps): React.JSX.Element {
           selected={props.selected}
           search={props.search}
           onSearch={props.onSearch}
+          onGroupToggle={() => props.store.resetSelectedOption()}
         />
       </Combobox>
     </Stack>

@@ -31,6 +31,7 @@ import { providerNames, type ProviderStatus } from '../../../shared/providers'
 import { Project } from '../models/Project'
 import { WorkItem } from '../models/WorkItem'
 import { getKanbanColumn } from '../models/kanban'
+import { useSavedState } from '../utils/useSavedState'
 import ProviderSettings from './ProviderSettings'
 import {
   avatarTextColor,
@@ -56,21 +57,6 @@ interface SidebarProps {
   onRenameConversation: (conversation: Conversation) => void
   projects: Project[]
   workItems: WorkItem[]
-}
-
-function saved<T>(key: string, fallback: T): T {
-  try {
-    const value = localStorage.getItem(key)
-    return value === null ? fallback : (JSON.parse(value) as T)
-  } catch {
-    return fallback
-  }
-}
-
-function useSavedState<T>(key: string, fallback: T): [T, (value: T | ((current: T) => T)) => void] {
-  const [value, setValue] = useState<T>(() => saved(key, fallback))
-  useEffect(() => localStorage.setItem(key, JSON.stringify(value)), [key, value])
-  return [value, setValue]
 }
 
 function initials(name: string): string {

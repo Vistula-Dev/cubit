@@ -36,6 +36,9 @@ import {
 import { handleMarkdownTextInput } from '@renderer/components/MarkdownTextInput'
 import { convertHtmlToMarkdown } from '@renderer/utils/convertHtmlToMarkdown'
 import { useEffect, useRef, useState, type ElementType, type ReactNode } from 'react'
+import { ConversationSkillMention } from './ConversationSkillMention'
+import { ConversationSkillMenu } from './ConversationSkillMenu'
+import type { ConversationSkillContext } from './useConversationSkills'
 
 interface WorkItemDescriptionEditorProps {
   description: string
@@ -46,6 +49,7 @@ interface WorkItemDescriptionEditorProps {
   placeholder?: string
   onSendShortcut?: () => void
   parseMarkdownPaste?: boolean
+  skillContext?: ConversationSkillContext
 }
 
 interface EditorActionProps {
@@ -340,7 +344,8 @@ export function WorkItemDescriptionEditor({
   hideToolbar = false,
   placeholder,
   onSendShortcut,
-  parseMarkdownPaste = false
+  parseMarkdownPaste = false,
+  skillContext
 }: WorkItemDescriptionEditorProps): React.JSX.Element {
   const editorContent = useRef(description)
   const sendShortcut = useRef(onSendShortcut)
@@ -392,7 +397,7 @@ export function WorkItemDescriptionEditor({
         return true
       }
     },
-    extensions: [StarterKit],
+    extensions: [StarterKit, ...(skillContext ? [ConversationSkillMention] : [])],
     immediatelyRender: false,
     onUpdate: ({ editor }) => {
       editorContent.current = editor.getHTML()
@@ -445,7 +450,17 @@ export function WorkItemDescriptionEditor({
             {placeholder}
           </span>
         )}
-        <EditorContent editor={editor} />
+        {editor && skillContext ? (
+          <ConversationSkillMenu
+            key={`${skillContext.projectId}:${skillContext.target?.providerId}:${skillContext.target?.modelId}:${skillContext.target?.effort}`}
+            editor={editor}
+            context={skillContext}
+          >
+            <EditorContent editor={editor} />
+          </ConversationSkillMenu>
+        ) : (
+          <EditorContent editor={editor} />
+        )}
       </Box>
     </Stack>
   )

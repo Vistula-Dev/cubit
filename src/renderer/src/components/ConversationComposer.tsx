@@ -202,6 +202,15 @@ export function ConversationComposer({
           onDescriptionChange={setHtml}
           onSendShortcut={() => void send()}
           parseMarkdownPaste
+          skillContext={
+            projectId
+              ? {
+                  projectId,
+                  target,
+                  disabled: active || disabled || blocked || sending
+                }
+              : undefined
+          }
           placeholder="Ask Codex..."
         />
         <ConversationAttachments
