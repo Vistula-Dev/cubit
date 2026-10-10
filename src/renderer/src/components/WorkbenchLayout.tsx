@@ -8,6 +8,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { SupportingPanelContext, type SupportingPanelContent } from './supportingPanelContext'
 const isMac = navigator.platform.startsWith('Mac')
+const minimumNavigationWidth = 224
 
 interface WorkbenchLayoutProps {
   children: React.ReactNode
@@ -252,7 +253,7 @@ export default function WorkbenchLayout({
   const [supportOpen, setSupportOpen] = useState(true)
   const [supportPanel, setSupportPanel] = useState<SupportingPanelContent | null>(null)
   const [terminalOpen, setTerminalOpen] = useState(false)
-  const [navigationWidth, setNavigationWidth] = useState(224)
+  const [navigationWidth, setNavigationWidth] = useState(minimumNavigationWidth)
   const [supportWidth, setSupportWidth] = useState(288)
   const [terminalHeight, setTerminalHeight] = useState(192)
   const showSupportingPanel = useCallback((panel: SupportingPanelContent): void => {
@@ -291,15 +292,16 @@ export default function WorkbenchLayout({
   const clamp = (value: number, min: number, max: number): number =>
     Math.min(Math.max(value, min), max)
   const resizeNavigation = (value: number): void => {
-    if (value < 120) {
+    if (value < minimumNavigationWidth / 2) {
       setNavigationOpen(false)
       return
     }
     const max = Math.max(
-      160,
+      minimumNavigationWidth,
       (layout.current?.clientWidth ?? 1200) - (supportOpen ? supportWidth : 0) - 320
     )
-    setNavigationWidth(clamp(value, 160, max))
+    setNavigationOpen(true)
+    setNavigationWidth(clamp(value, minimumNavigationWidth, max))
   }
   const resizeSupport = (value: number): void => {
     if (value < 120) {
@@ -362,18 +364,20 @@ export default function WorkbenchLayout({
               <TerminalPanel onClose={() => setTerminalOpen(false)} />
             </div>
           )}
-          {navigationOpen && (
-            <ResizeHandle
-              label="Resize left side bar"
-              onResize={(x) =>
-                resizeNavigation(x - (layout.current?.getBoundingClientRect().left ?? 0) - 4)
-              }
-              onStep={(step) => resizeNavigation(navigationWidth + step)}
-              style={{ left: navigationWidth + 2, top: 4, bottom: 4 }}
-              value={navigationWidth}
-              vertical
-            />
-          )}
+          <ResizeHandle
+            label="Resize left side bar"
+            onResize={(x) =>
+              resizeNavigation(x - (layout.current?.getBoundingClientRect().left ?? 0) - 4)
+            }
+            onStep={(step) =>
+              resizeNavigation(
+                navigationOpen ? navigationWidth + step : step > 0 ? minimumNavigationWidth : 0
+              )
+            }
+            style={{ left: navigationOpen ? navigationWidth + 2 : 2, top: 4, bottom: 4 }}
+            value={navigationOpen ? navigationWidth : 0}
+            vertical
+          />
           {supportOpen && (
             <ResizeHandle
               label="Resize right side bar"

@@ -1,0 +1,121 @@
+import type { ConversationAttachment } from '../../../shared/conversations.ts'
+
+export interface QueuedAttachment {
+  id: string
+  file: File
+  status: 'reading' | 'ready' | 'failed'
+  progress: number
+  remainingSeconds: number | null
+  attachment?: ConversationAttachment
+  error?: string
+}
+
+export class AttachmentQueue {
+  private items: QueuedAttachment[] = []
+  private readers = new Map<string, FileReader>()
+  private listeners = new Set<() => void>()
+
+  getSnapshot = (): QueuedAttachment[] => this.items
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private publish(items: QueuedAttachment[]): void {
+    this.items = items
+    this.listeners.forEach((listener) => listener())
+  }
+
+  private update(id: string, changes: Partial<QueuedAttachment>): void {
+    this.publish(this.items.map((item) => (item.id === id ? { ...item, ...changes } : item)))
+  }
+
+  add(files: File[]): void {
+    if (this.items.length + files.length > 10) throw new Error('Attach at most 10 files.')
+    if (
+      [...this.items.map(({ file }) => file), ...files].reduce(
+        (size, file) => size + file.size,
+        0
+      ) >
+      10 * 1024 * 1024
+    )
+      throw new Error('Attachments exceed 10 MB in total.')
+    if (files.some(({ name, type }) => !name || name.length > 255 || type.length > 100))
+      throw new Error('The file name or type is too long.')
+    const next: QueuedAttachment[] = files.map((file) => ({
+      id: crypto.randomUUID(),
+      file,
+      status: 'reading',
+      progress: 0,
+      remainingSeconds: null
+    }))
+    this.publish([...this.items, ...next])
+    next.forEach((item) => this.read(item))
+  }
+
+  private read(item: QueuedAttachment): void {
+    const reader = new FileReader()
+    const started = performance.now()
+    this.readers.set(item.id, reader)
+    this.update(item.id, {
+      status: 'reading',
+      progress: 0,
+      remainingSeconds: null,
+      error: undefined
+    })
+    reader.onprogress = (event) => {
+      if (!event.lengthComputable || !event.total) return
+      const elapsed = (performance.now() - started) / 1000
+      this.update(item.id, {
+        progress: Math.min(99, Math.floor((event.loaded / event.total) * 100)),
+        remainingSeconds:
+          event.loaded > 0
+            ? Math.ceil((elapsed * (event.total - event.loaded)) / event.loaded)
+            : null
+      })
+    }
+    reader.onload = () => {
+      this.readers.delete(item.id)
+      this.update(item.id, {
+        status: 'ready',
+        progress: 100,
+        remainingSeconds: 0,
+        attachment: {
+          name: item.file.name,
+          mimeType: item.file.type,
+          data: String(reader.result).split(',')[1] ?? ''
+        }
+      })
+    }
+    const fail = (): void => {
+      this.readers.delete(item.id)
+      this.update(item.id, { status: 'failed', error: `Could not read ${item.file.name}.` })
+    }
+    reader.onerror = fail
+    try {
+      reader.readAsDataURL(item.file)
+    } catch {
+      fail()
+    }
+  }
+
+  retry(id: string): void {
+    const item = this.items.find((item) => item.id === id)
+    if (item?.status === 'failed') this.read(item)
+  }
+
+  remove(id: string): void {
+    const reader = this.readers.get(id)
+    if (reader) {
+      reader.onload = reader.onerror = reader.onprogress = null
+      reader.abort()
+      this.readers.delete(id)
+    }
+    this.publish(this.items.filter((item) => item.id !== id))
+  }
+
+  clear(): void {
+    this.items.forEach(({ id }) => this.remove(id))
+  }
+}

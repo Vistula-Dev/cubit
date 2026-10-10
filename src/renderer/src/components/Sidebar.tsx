@@ -569,7 +569,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
         ref={middle}
         style={{ gridTemplateRows: `minmax(0, ${split}fr) 6px minmax(0, ${100 - split}fr)` }}
       >
-        <section aria-label="Conversations" className="min-h-0 overflow-y-auto">
+        <section aria-label="Conversations" className="min-h-0 overflow-x-hidden overflow-y-auto">
           <Group justify="space-between" pl="xs" py={4} wrap="nowrap">
             <Text fw={600} size="sm">
               Conversations
@@ -676,7 +676,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
           role="separator"
           tabIndex={0}
         />
-        <section aria-label="Projects" className="min-h-0 overflow-y-auto">
+        <section aria-label="Projects" className="min-h-0 overflow-x-hidden overflow-y-auto">
           <Text fw={600} px="xs" py={4} size="sm">
             Projects
           </Text>

@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Divider, Group, Select, Stack, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Divider, Group, Select, Stack, Text, Tooltip } from '@mantine/core'
 import {
   FolderOpenIcon,
   GitBranchIcon,
@@ -9,10 +9,11 @@ import {
   QuestionIcon,
   ShieldCheckIcon,
   StopIcon,
-  WarningIcon,
-  XIcon
+  WarningIcon
 } from '@phosphor-icons/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { AttachmentQueue } from './AttachmentQueue'
+import { ConversationAttachments } from './ConversationAttachments'
 import type {
   AvailableModelTarget,
   ConversationAttachment,
@@ -66,17 +67,6 @@ const permissionOptions = [
   { value: 'allowAll', label: 'Allow all', icon: LockSimpleOpenIcon }
 ] as const
 
-async function readAttachment(file: File): Promise<ConversationAttachment> {
-  if (file.size > 10 * 1024 * 1024) throw new Error(`${file.name} exceeds 10 MB.`)
-  const data = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`))
-    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
-    reader.readAsDataURL(file)
-  })
-  return { name: file.name, mimeType: file.type, data }
-}
-
 export function ConversationComposer({
   active,
   blocked,
@@ -93,7 +83,15 @@ export function ConversationComposer({
   onPreviewAttachment
 }: ComposerProps): React.JSX.Element {
   const [html, setHtml] = useState('')
-  const [attachments, setAttachments] = useState<ConversationAttachment[]>([])
+  const [queue] = useState(() => new AttachmentQueue())
+  const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
+  const attachments = items.flatMap(({ attachment }) => (attachment ? [attachment] : []))
+  const pendingFiles = items.some(({ status }) => status !== 'ready')
+  const [dragging, setDragging] = useState(false)
+  const dragDepth = useRef(0)
+  const sendingRef = useRef(false)
+  const [sending, setSending] = useState(false)
+  useEffect(() => () => queue.clear(), [queue])
   const [selectedPermission, setPermission] = useState<ConversationPermission | null>(null)
   const permission = selectedPermission ?? defaultPermission
   const PermissionIcon =
@@ -122,35 +120,30 @@ export function ConversationComposer({
     }
   }, [active, projectId, workItemId])
 
-  const addFiles = async (files: FileList | File[]): Promise<void> => {
+  const addFiles = (files: FileList | File[]): void => {
+    if (active || disabled || blocked || sendingRef.current) return
     try {
-      if (attachments.length + files.length > 10) throw new Error('Attach at most 10 files.')
-      if (
-        attachments.reduce((size, file) => size + Math.floor((file.data.length * 3) / 4), 0) +
-          Array.from(files).reduce((size, file) => size + file.size, 0) >
-        10 * 1024 * 1024
-      )
-        throw new Error('Attachments exceed 10 MB in total.')
-      const next = await Promise.all(Array.from(files, readAttachment))
-      setAttachments((current) => [...current, ...next])
+      queue.add(Array.from(files))
       setError(null)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not attach file.')
     }
   }
   const send = async (): Promise<void> => {
-    if (active || blocked || disabled) return
-    const prompt = await convertHtmlToMarkdown(html)
-    if (!prompt.trim() && !attachments.length) return
-    const selected = context?.branches.find(({ name }) => name === branch)
-    const confirmUnownedBranch =
-      writable && selected && !selected.owned
-        ? window.confirm(
-            `Switch to unowned branch ${selected.name}? This may carry working tree changes into that branch.`
-          )
-        : false
-    if (writable && selected && !selected.owned && !confirmUnownedBranch) return
+    if (active || blocked || disabled || pendingFiles || sendingRef.current) return
+    sendingRef.current = true
+    setSending(true)
     try {
+      const prompt = await convertHtmlToMarkdown(html)
+      if (!prompt.trim() && !attachments.length) return
+      const selected = context?.branches.find(({ name }) => name === branch)
+      const confirmUnownedBranch =
+        writable && selected && !selected.owned
+          ? window.confirm(
+              `Switch to unowned branch ${selected.name}? This may carry working tree changes into that branch.`
+            )
+          : false
+      if (writable && selected && !selected.owned && !confirmUnownedBranch) return
       await onSend(prompt.trim() || 'Please inspect the attached files.', {
         permission,
         branch: branch ?? undefined,
@@ -158,67 +151,67 @@ export function ConversationComposer({
         attachments
       })
       setHtml('')
-      setAttachments([])
+      queue.clear()
       setError(null)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Message could not be sent.')
+    } finally {
+      sendingRef.current = false
+      setSending(false)
     }
   }
 
   return (
     <Stack gap={0}>
       <div
-        className="rounded-xl bg-background-secondary p-3"
+        className={`rounded-xl border bg-background-secondary p-3 transition-all ${dragging ? 'border-foreground ring-4 ring-foreground/20' : 'border-transparent'}`}
         onPaste={(event) => {
           if (event.clipboardData.files.length) {
             event.preventDefault()
             void addFiles(event.clipboardData.files)
           }
         }}
-        onDragOver={(event) => event.preventDefault()}
+        onDragEnter={(event) => {
+          if (!event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          dragDepth.current++
+          if (!active && !disabled && !blocked && !sending) setDragging(true)
+        }}
+        onDragLeave={(event) => {
+          event.preventDefault()
+          dragDepth.current = Math.max(0, dragDepth.current - 1)
+          if (!dragDepth.current) setDragging(false)
+        }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes('Files')) return
+          event.preventDefault()
+          event.dataTransfer.dropEffect = active || disabled || blocked || sending ? 'none' : 'copy'
+        }}
         onDrop={(event) => {
           event.preventDefault()
-          void addFiles(event.dataTransfer.files)
+          dragDepth.current = 0
+          setDragging(false)
+          addFiles(event.dataTransfer.files)
         }}
       >
         <WorkItemDescriptionEditor
           description={html}
           hideLabel
+          hideToolbar
           label="Message"
           onDescriptionChange={setHtml}
           onSendShortcut={() => void send()}
           parseMarkdownPaste
           placeholder="Ask Codex..."
         />
-        {attachments.length > 0 && (
-          <Group gap="xs" mt="xs">
-            {attachments.map((file, index) => (
-              <Group
-                key={`${index}-${file.name}`}
-                className="h-8 max-w-full overflow-hidden rounded-full border border-foreground-secondary/20 bg-background"
-                gap={0}
-                wrap="nowrap"
-              >
-                <Button
-                  className="!h-full !rounded-none !bg-transparent !text-foreground hover:!bg-background-secondary"
-                  onClick={() => onPreviewAttachment(file)}
-                  size="xs"
-                >
-                  {file.name}
-                </Button>
-                <ActionIcon
-                  aria-label={`Remove ${file.name}`}
-                  className="!h-full !w-8 !rounded-none !border-l !border-foreground-secondary/20 !bg-transparent !text-foreground hover:!bg-background-secondary"
-                  onClick={() =>
-                    setAttachments((current) => current.filter((_, position) => position !== index))
-                  }
-                >
-                  <XIcon size={14} />
-                </ActionIcon>
-              </Group>
-            ))}
-          </Group>
-        )}
+        <ConversationAttachments
+          items={items}
+          queue={queue}
+          disabled={active || disabled || blocked || sending}
+          dragging={dragging}
+          onBrowse={() => fileInput.current?.click()}
+          onPreview={onPreviewAttachment}
+        />
         <Group justify="space-between" mt="sm" wrap="wrap">
           <Group gap="xs">
             <ModelTargetSelect
@@ -283,6 +276,7 @@ export function ConversationComposer({
             <input
               aria-label="Attach files"
               hidden
+              disabled={active || disabled || blocked || sending}
               multiple
               onChange={(event) => {
                 if (event.currentTarget.files) void addFiles(event.currentTarget.files)
@@ -294,15 +288,23 @@ export function ConversationComposer({
             <ActionIcon
               aria-label="Attach files"
               className="!bg-transparent !text-foreground hover:!bg-background"
+              disabled={active || disabled || blocked || sending}
               onClick={() => fileInput.current?.click()}
               variant="transparent"
             >
               <PaperclipIcon />
             </ActionIcon>
             <ActionIcon
-              aria-label={active ? 'Stop' : 'Send'}
+              aria-label={active ? 'Stop' : sending ? 'Sending' : 'Send'}
               className="!rounded-full !bg-foreground !text-background disabled:!opacity-50"
-              disabled={!active && (disabled || !!blocked || (!html.trim() && !attachments.length))}
+              disabled={
+                !active &&
+                (disabled ||
+                  blocked ||
+                  sending ||
+                  pendingFiles ||
+                  (!html.trim() && !attachments.length))
+              }
               onClick={() => void (active ? onStop() : send())}
               radius="xl"
               size="lg"

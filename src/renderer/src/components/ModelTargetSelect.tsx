@@ -1,5 +1,5 @@
 import { Divider, Group, Select } from '@mantine/core'
-import { OpenAiLogoIcon } from '@phosphor-icons/react'
+import { ModelPicker } from './ModelPicker'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../../shared/conversations'
 import {
   conversationSelectAppearance,
@@ -18,10 +18,6 @@ interface ModelTargetSelectProps {
 
 const defaultEffortValue = '__default__'
 
-function targetValue(target: Pick<ConversationModelTarget, 'providerId' | 'modelId'>): string {
-  return `${target.providerId}:${target.modelId}`
-}
-
 function effortLabel(effort: string, providerId: ConversationModelTarget['providerId']): string {
   if (providerId !== 'codex') return effort
   return effort === 'xhigh' ? 'Extra High' : effort[0].toUpperCase() + effort.slice(1)
@@ -36,51 +32,25 @@ export function ModelTargetSelect({
   selected,
   targets
 }: ModelTargetSelectProps): React.JSX.Element {
-  const selectedValue = selected ? targetValue(selected) : null
-  const model = targets.find((target) => targetValue(target) === selectedValue)
-  const options = targets.map((target) => ({
-    value: targetValue(target),
-    label: target.providerId === 'codex' ? target.name.replace(/ · Codex$/, '') : target.name
-  }))
+  const model = targets.find(
+    (target) => target.providerId === selected?.providerId && target.modelId === selected?.modelId
+  )
   const modelLabel =
-    options.find(({ value }) => value === selectedValue)?.label ??
-    (selected ? `${selected.modelId} · unavailable` : 'Select a model target')
+    (model
+      ? model.providerId === 'codex'
+        ? model.name.replace(/ · Codex$/, '')
+        : model.name
+      : null) ?? (selected ? `${selected.modelId} · unavailable` : 'Select a model target')
   return (
     <Group align="center" gap="xs" grow={showLabels} wrap="nowrap">
-      <Select
-        {...conversationSelectAppearance}
-        aria-label="Model Target"
-        data={options}
+      <ModelPicker
         disabled={active || disabled}
         id={id}
-        label={showLabels ? 'Model target' : undefined}
-        leftSection={model?.providerId === 'codex' ? <OpenAiLogoIcon size={16} /> : undefined}
-        onChange={(value) => {
-          const target = targets.find((candidate) => targetValue(candidate) === value)
-          if (target)
-            onSelect({
-              providerId: target.providerId,
-              modelId: target.modelId,
-              effort: target.defaultEffort
-            })
-        }}
-        placeholder={modelLabel}
-        renderOption={({ option }) => (
-          <Group gap="xs" wrap="nowrap">
-            {targets.find((target) => targetValue(target) === option.value)?.providerId ===
-              'codex' && <OpenAiLogoIcon size={16} />}
-            {option.label}
-          </Group>
-        )}
-        searchable
-        style={
-          showLabels
-            ? undefined
-            : {
-                width: conversationSelectWidth(modelLabel, model?.providerId === 'codex' ? 4.5 : 3)
-              }
-        }
-        value={model ? selectedValue : null}
+        label={modelLabel}
+        showLabels={showLabels}
+        selected={selected}
+        targets={targets}
+        onSelect={onSelect}
       />
       {model?.efforts?.length ? (
         <>
@@ -103,7 +73,7 @@ export function ModelTargetSelect({
                 label: effortLabel(effort, model.providerId)
               }))
             ]}
-            disabled={active}
+            disabled={active || disabled}
             label={showLabels ? 'Reasoning effort' : undefined}
             onChange={(effort) =>
               selected &&

@@ -42,6 +42,7 @@ interface WorkItemDescriptionEditorProps {
   onDescriptionChange: (description: string) => void
   label?: string
   hideLabel?: boolean
+  hideToolbar?: boolean
   placeholder?: string
   onSendShortcut?: () => void
   parseMarkdownPaste?: boolean
@@ -336,6 +337,7 @@ export function WorkItemDescriptionEditor({
   onDescriptionChange,
   label = 'Description',
   hideLabel = false,
+  hideToolbar = false,
   placeholder,
   onSendShortcut,
   parseMarkdownPaste = false
@@ -413,22 +415,24 @@ export function WorkItemDescriptionEditor({
           {label}
         </Text>
       )}
-      <Group justify="space-between" wrap="nowrap">
-        {editor && <EditorToolbar editor={editor} />}
-        <Group gap={2} wrap="nowrap">
-          <Tooltip label="Markdown is supported" styles={tooltipStyles}>
-            <span
-              aria-label="Markdown is supported"
-              className="flex size-7 cursor-help items-center justify-center text-foreground-secondary"
-              role="img"
-              tabIndex={0}
-            >
-              <MarkdownLogoIcon aria-hidden size={18} />
-            </span>
-          </Tooltip>
-          <MarkdownCopy editor={editor} />
+      {!hideToolbar && (
+        <Group justify="space-between" wrap="nowrap">
+          {editor && <EditorToolbar editor={editor} />}
+          <Group gap={2} wrap="nowrap">
+            <Tooltip label="Markdown is supported" styles={tooltipStyles}>
+              <span
+                aria-label="Markdown is supported"
+                className="flex size-7 cursor-help items-center justify-center text-foreground-secondary"
+                role="img"
+                tabIndex={0}
+              >
+                <MarkdownLogoIcon aria-hidden size={18} />
+              </span>
+            </Tooltip>
+            <MarkdownCopy editor={editor} />
+          </Group>
         </Group>
-      </Group>
+      )}
       <Box
         className="work-item-description-editor relative rounded-md bg-background-secondary"
         p="xs"

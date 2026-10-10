@@ -34,7 +34,7 @@ lines.on('line', (line) => {
   if (request.method === 'account/read')
     return reply({ account: { type: 'test' }, requiresOpenaiAuth: true })
   if (request.method === 'model/list')
-    return reply({ data: [{ model: 'fake-model', displayName: 'Fake Model', supportedReasoningEfforts: [] }], nextCursor: null })
+    return reply({ data: [{ model: 'fake-model', displayName: 'Fake Model', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'low' }], nextCursor: null })
   if (request.method === 'account/rateLimits/read') return reply({})
   if (request.method === 'skills/list') {
     reviewSkillPath = request.params.cwds[0] + '/review/SKILL.md'
@@ -289,6 +289,55 @@ test('workbench panels toggle with VS Code shortcuts and resize by dragging', as
   }
 })
 
+test('left sidebar keeps its controls visible and collapses after dragging past its minimum', async () => {
+  const sidebar = page.getByRole('complementary', { name: 'Main navigation' })
+  const handle = page.getByRole('separator', { name: 'Resize left side bar' })
+  const box = (await handle.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 32, y)
+  await page.mouse.move(x - 2, y)
+  await page.mouse.up()
+  await expect(handle).toHaveAttribute('aria-valuenow', '224')
+  for (const name of ['Conversations', 'Projects']) {
+    await expect(sidebar.getByRole('region', { name })).toHaveCSS('overflow-x', 'hidden')
+  }
+  const sidebarBox = (await sidebar.boundingBox())!
+  for (const name of ['Recent conversations', 'Grouped conversations', 'Inbox']) {
+    const controlBox = (await sidebar.getByRole('button', { name, exact: true }).boundingBox())!
+    expect(controlBox.x).toBeGreaterThanOrEqual(sidebarBox.x)
+    expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(sidebarBox.x + sidebarBox.width)
+  }
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - 3, y)
+  await expect(handle).toHaveAttribute('aria-valuenow', '224')
+  await page.mouse.move(x - 114, y)
+  await expect(handle).toHaveAttribute('aria-valuenow', '224')
+  await page.mouse.move(x - 115, y)
+  await expect(sidebar).toHaveCount(0)
+  await expect(handle).toHaveAttribute('aria-valuenow', '0')
+  await page.mouse.move(x - 114, y)
+  await expect(sidebar).toBeVisible()
+  await expect(handle).toHaveAttribute('aria-valuenow', '224')
+  await page.mouse.move(x - 115, y)
+  await page.mouse.up()
+  await expect(sidebar).toHaveCount(0)
+  await page.getByRole('button', { name: 'Show left side bar (Ctrl+B)' }).click()
+  await expect(handle).toHaveAttribute('aria-valuenow', '224')
+  await handle.focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(handle).toHaveAttribute('aria-valuenow', '224')
+  await page.keyboard.press('Control+b')
+  await expect(sidebar).toHaveCount(0)
+  await handle.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(sidebar).toBeVisible()
+  await expect(handle).toHaveAttribute('aria-valuenow', '224')
+})
+
 test('search shortcut and sidebar control focus the search input', async () => {
   const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
   const sidebarSearch = page.getByRole('textbox', { name: 'Search', exact: true })
@@ -376,7 +425,50 @@ test('Conversation sends with the keyboard', async () => {
   await page.getByRole('button', { name: 'Open Conversation' }).click()
   const target = page.getByRole('combobox', { name: 'Model Target' })
   await target.click()
+  const search = page.getByRole('textbox', { name: 'Search models' })
+  await expect(search).toBeFocused()
+  const providerHeader = page
+    .getByRole('group', { name: 'Codex', exact: true })
+    .locator('.mantine-Combobox-groupLabel')
+  expect(
+    await providerHeader.evaluate((element) => Number(getComputedStyle(element).fontWeight))
+  ).toBeGreaterThanOrEqual(600)
+  expect(
+    await providerHeader.evaluate((element) => getComputedStyle(element).backgroundColor)
+  ).not.toBe('rgba(0, 0, 0, 0)')
+  await expect(
+    page
+      .getByRole('group', { name: 'Codex', exact: true })
+      .getByRole('option', { name: /Fake Model/ })
+  ).toBeVisible()
+  await search.fill('no matching model')
+  await expect(page.getByText('No models found')).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Codex', exact: true })).toHaveCount(0)
+  await search.fill('Fake Model')
   await page.getByRole('option', { name: /Fake Model/ }).click()
+  await target.click()
+  await expect(search).toHaveValue('')
+  await expect(page.getByRole('option', { name: /Fake Model/ })).toHaveAttribute(
+    'data-combobox-active',
+    'true'
+  )
+  await search.press('Escape')
+  const effort = page.getByRole('combobox', { name: 'Reasoning effort' })
+  await effort.click()
+  await page.getByRole('option', { name: 'High', exact: true }).click()
+  await expect(effort).toHaveValue('High')
+  await target.click()
+  await page.getByRole('option', { name: /Fake Model/ }).click()
+  await expect(effort).toHaveValue('High')
+  const permission = page.getByRole('combobox', { name: 'Permission level' })
+  await page.mouse.move(0, 0)
+  const idleBackground = await permission.evaluate(
+    (element) => getComputedStyle(element).backgroundColor
+  )
+  await permission.hover()
+  expect(
+    await permission.evaluate((element) => getComputedStyle(element).backgroundColor)
+  ).not.toBe(idleBackground)
 
   const composer = page.getByRole('textbox', { name: 'Message Codex' })
   await composer.fill('Inspect this')
