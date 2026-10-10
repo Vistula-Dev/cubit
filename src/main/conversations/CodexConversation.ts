@@ -3,6 +3,11 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import {
+  getAttachmentPolicy,
+  validateAttachments,
+  type AttachmentPolicy
+} from '../../shared/attachmentPolicy.ts'
+import {
   conversationTitleFromPrompt,
   conversationTextMax,
   isConversationTurnActive,
@@ -157,6 +162,7 @@ export class CodexConversation {
     options: {
       permission?: ConversationPermission
       attachments?: ConversationAttachment[]
+      attachmentPolicy?: AttachmentPolicy
       saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>
     } = {}
   ): Promise<void> {
@@ -206,22 +212,22 @@ export class CodexConversation {
       const attachmentInputs: Array<{ type: 'image' | 'audio'; url: string }> = []
       const attachmentPaths: string[] = []
       if (options.attachments?.length) {
-        if (
-          options.attachments.reduce(
-            (size, attachment) => size + Buffer.byteLength(attachment.data, 'base64'),
-            0
-          ) >
-          10 * 1024 * 1024
+        const issue = validateAttachments(
+          options.attachments.map((attachment) => ({
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            size: Buffer.byteLength(attachment.data, 'base64')
+          })),
+          options.attachmentPolicy ?? getAttachmentPolicy()
         )
-          throw new Error('Attachments exceed 10 MB in total.')
+        if (issue) throw new Error(issue)
         await options.saveAttachments?.(turn.id, options.attachments)
         this.attachmentDirectory = await mkdtemp(join(tmpdir(), 'ai-agile-attachment-'))
         for (const [index, attachment] of options.attachments.entries()) {
           const bytes = Buffer.from(attachment.data, 'base64')
-          if (bytes.length > 10 * 1024 * 1024) throw new Error('Attachment exceeds 10 MB.')
-          if (attachment.mimeType.startsWith('image/') || attachment.mimeType.startsWith('audio/'))
+          if (attachment.mimeType.startsWith('image/'))
             attachmentInputs.push({
-              type: attachment.mimeType.startsWith('image/') ? 'image' : 'audio',
+              type: 'image',
               url: `data:${attachment.mimeType};base64,${attachment.data}`
             })
           else {

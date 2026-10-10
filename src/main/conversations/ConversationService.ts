@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { getAttachmentPolicy, validateAttachments } from '../../shared/attachmentPolicy.ts'
 import {
   conversationTitleFromPrompt,
   conversationEventSchema,
@@ -312,6 +313,20 @@ export class ConversationService {
             )
           if (selected?.effort && !target?.efforts?.includes(selected.effort))
             throw new Error('Choose a supported reasoning effort.')
+          const attachmentPolicy = getAttachmentPolicy(target?.capabilities)
+          const attachmentError = validateAttachments(
+            (request.attachments ?? []).map((attachment) => ({
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              size: Buffer.byteLength(attachment.data, 'base64')
+            })),
+            attachmentPolicy
+          )
+          if (attachmentError)
+            return conversationReplySchema.parse({
+              ok: false,
+              error: attachmentError.slice(0, 300)
+            })
           const wasRegistered = this.conversations.get(conversation.id) === conversation
           const linkedState = current.workItemId ? await this.persistence?.load() : undefined
           if (linkedState && !linkedState.ok) throw new Error(linkedState.error.message)
@@ -417,6 +432,7 @@ export class ConversationService {
               {
                 permission,
                 attachments: request.attachments,
+                attachmentPolicy,
                 saveAttachments: this.persistence
                   ? (turnId, attachments) =>
                       this.persistence!.saveAttachments(conversation.id, turnId, attachments)

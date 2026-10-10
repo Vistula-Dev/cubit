@@ -1,4 +1,9 @@
 import type { ConversationAttachment } from '../../../shared/conversations.ts'
+import {
+  getAttachmentPolicy,
+  validateAttachments,
+  type AttachmentPolicy
+} from '../../../shared/attachmentPolicy.ts'
 
 export interface QueuedAttachment {
   id: string
@@ -31,16 +36,16 @@ export class AttachmentQueue {
     this.publish(this.items.map((item) => (item.id === id ? { ...item, ...changes } : item)))
   }
 
-  add(files: File[]): void {
-    if (this.items.length + files.length > 10) throw new Error('Attach at most 10 files.')
-    if (
-      [...this.items.map(({ file }) => file), ...files].reduce(
-        (size, file) => size + file.size,
-        0
-      ) >
-      10 * 1024 * 1024
+  add(files: File[], policy: AttachmentPolicy = getAttachmentPolicy()): void {
+    const issue = validateAttachments(
+      [...this.items.map(({ file }) => file), ...files].map((file) => ({
+        name: file.name,
+        mimeType: file.type,
+        size: file.size
+      })),
+      policy
     )
-      throw new Error('Attachments exceed 10 MB in total.')
+    if (issue) throw new Error(issue)
     if (files.some(({ name, type }) => !name || name.length > 255 || type.length > 100))
       throw new Error('The file name or type is too long.')
     const next: QueuedAttachment[] = files.map((file) => ({

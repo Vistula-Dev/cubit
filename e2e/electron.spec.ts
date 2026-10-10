@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -34,7 +36,7 @@ lines.on('line', (line) => {
   if (request.method === 'account/read')
     return reply({ account: { type: 'test' }, requiresOpenaiAuth: true })
   if (request.method === 'model/list')
-    return reply({ data: [{ model: 'fake-model', displayName: 'Fake Model', supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'low' }], nextCursor: null })
+    return reply({ data: [{ model: 'fake-model', displayName: 'Fake Model', inputModalities: ['text', 'image'], supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'low' }, { model: 'text-model', displayName: 'Text Only', inputModalities: ['text'], supportedReasoningEfforts: [] }], nextCursor: null })
   if (request.method === 'account/rateLimits/read') return reply({})
   if (request.method === 'skills/list') {
     reviewSkillPath = request.params.cwds[0] + '/review/SKILL.md'
@@ -623,7 +625,7 @@ test('chat composer stays at the panel bottom while messages scroll and the term
   expect(composerBox.y + composerBox.height).toBeLessThan(terminalBox.y)
 })
 
-test('file drag overlays the whole composer without shifting controls or reaching the editor', async () => {
+test('file drag overlays only the composer input without shifting controls or reaching the editor', async () => {
   await createProject()
   await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
@@ -653,6 +655,18 @@ test('file drag overlays the whole composer without shifting controls or reachin
   await input.dispatchEvent('dragenter', { dataTransfer: transfer })
   await input.dispatchEvent('dragover', { dataTransfer: transfer })
   await expect(page.getByText('Drop to attach', { exact: true })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Drop to attach' })).toHaveText(
+    'Drop to attach'
+  )
+  const overlayBox = await page
+    .getByRole('status')
+    .filter({ hasText: 'Drop to attach' })
+    .boundingBox()
+  const modelBox = await model.boundingBox()
+  const worktreeBox = await worktree.boundingBox()
+  if (!overlayBox || !modelBox || !worktreeBox) throw new Error('Missing composer bounds')
+  expect(overlayBox.y + overlayBox.height).toBeLessThanOrEqual(modelBox.y)
+  expect(overlayBox.y + overlayBox.height).toBeLessThanOrEqual(worktreeBox.y)
   await expect(input).toHaveCSS('pointer-events', 'none')
   expect(
     await Promise.all([composer, input, model, worktree].map((element) => element.boundingBox()))
@@ -672,6 +686,220 @@ test('file drag overlays the whole composer without shifting controls or reachin
   await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
   await expect(input).toHaveText('Keep this draft in place.')
   await transfer.dispose()
+})
+
+test('model changes retain attachments and enforce capabilities in the UI and backend', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'diagram.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
+      'base64'
+    )
+  })
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await expect(send).toBeEnabled()
+  const picker = page.getByRole('combobox', { name: 'Model Target' })
+  await picker.click()
+  await page.getByRole('option', { name: /Text Only/ }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'does not support images' })).toBeVisible()
+  await expect(send).toBeDisabled()
+  await expect(page.getByText('diagram.png', { exact: true })).toBeVisible()
+  const rejected = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    const project = state.ok ? state.projects[0] : undefined
+    if (!project) throw new Error('Missing test project')
+    return window.api.conversations.request({
+      action: 'send',
+      projectId: project.id,
+      target: { providerId: 'codex', modelId: 'text-model', effort: null },
+      prompt: 'Inspect image',
+      attachments: [{ name: 'diagram.png', mimeType: 'image/png', data: 'YQ==' }]
+    })
+  })
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('does not support images')
+  })
+  await picker.click()
+  await page.getByRole('option', { name: /Fake Model/ }).click()
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  await expect(page.getByText('diagram.png', { exact: true })).toBeVisible()
+  await expect(send).toBeEnabled()
+})
+
+test('providers without image or filesystem capabilities disable attachments and reject file drops', async () => {
+  const server = createServer((request, response) => {
+    response.setHeader('Content-Type', 'application/json')
+    response.end(
+      JSON.stringify(
+        request.url === '/v1/models'
+          ? { data: [{ id: 'no-files' }] }
+          : {
+              models: [
+                {
+                  key: 'no-files',
+                  display_name: 'No Attachments',
+                  type: 'llm',
+                  capabilities: { vision: false, trained_for_tool_use: false }
+                }
+              ]
+            }
+      )
+    )
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Missing fixture port')
+  try {
+    await page.evaluate(
+      async ({ port, executable }) => {
+        await window.api.providers.request({
+          action: 'configure',
+          id: 'lmstudio',
+          config: { enabled: true, executable, home: '', port, model: '', effort: '' }
+        })
+        await window.api.providers.request({ action: 'refresh', id: 'lmstudio' })
+      },
+      { port: address.port, executable: process.execPath }
+    )
+    await createProject()
+    await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+    await page.getByRole('button', { name: 'Open Conversation' }).click()
+    await page.getByRole('combobox', { name: 'Model Target' }).click()
+    await page.getByRole('option', { name: /No Attachments/ }).click()
+    await expect(page.getByRole('button', { name: 'Attach files' })).toBeDisabled()
+    const transfer = await page.evaluateHandle(() => {
+      const data = new DataTransfer()
+      data.items.add(new File(['Test file'], 'note.txt', { type: 'text/plain' }))
+      return data
+    })
+    const input = page.getByRole('textbox', { name: 'Message Codex' })
+    await input.dispatchEvent('dragenter', { dataTransfer: transfer })
+    await expect(page.getByText('Attachments unavailable for this model')).toBeVisible()
+    await input.dispatchEvent('drop', { dataTransfer: transfer })
+    await expect(page.getByRole('alert')).toContainText('filesystem tools')
+    await transfer.dispose()
+    const rejected = await page.evaluate(async () => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error('Missing project')
+      return window.api.conversations.request({
+        action: 'send',
+        projectId: state.projects[0].id,
+        target: { providerId: 'lmstudio', modelId: 'no-files', effort: null },
+        prompt: 'Inspect file',
+        attachments: [{ name: 'note.txt', mimeType: 'text/plain', data: 'YQ==' }]
+      })
+    })
+    expect(rejected).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('filesystem tools')
+    })
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
+test('app attachment limits apply without provider limits and accepted files survive restart', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await page.locator('input[type="file"]').setInputFiles(
+    Array.from({ length: 9 }, (_, index) => ({
+      name: `note-${index}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('A note')
+    }))
+  )
+  await expect(page.getByText('Attach at most 8 files.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove note-0.txt' })).toHaveCount(0)
+  const rejected = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error('Missing project')
+    try {
+      await window.api.conversations.request({
+        action: 'send',
+        projectId: state.projects[0].id,
+        prompt: 'Inspect files',
+        attachments: Array.from({ length: 9 }, (_, index) => ({
+          name: `note-${index}.txt`,
+          mimeType: 'text/plain',
+          data: 'YQ=='
+        }))
+      })
+      return null
+    } catch (error) {
+      return String(error)
+    }
+  })
+  expect(rejected).toContain('<=8 items')
+  await page.locator('input[type="file"]').setInputFiles(
+    Array.from({ length: 8 }, (_, index) => ({
+      name: `note-${index}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('A note')
+    }))
+  )
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+  await expect(page.getByText('Ready to send', { exact: true })).toHaveCount(8)
+  const grid = page.locator('[data-attachment-grid]')
+  const originalWidth = await grid.evaluate((element) => {
+    const container = element.parentElement!
+    const previous = container.style.width
+    container.style.width = '1040px'
+    return previous
+  })
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
+    )
+    .toBe(4)
+  const cardRows = await grid
+    .locator(':scope > *')
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top))
+  expect(new Set(cardRows).size).toBe(2)
+  await grid.evaluate((element) => {
+    element.parentElement!.style.width = '680px'
+  })
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
+    )
+    .toBe(2)
+  await grid.evaluate((element, width) => {
+    element.parentElement!.style.width = width
+  }, originalWidth)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByRole('button', { name: 'Remove note-0.txt' })).toHaveCount(0)
+  await app!.close()
+  await launchApp()
+  const restored = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error('Missing project')
+    const listed = await window.api.conversations.request({
+      action: 'list',
+      projectId: state.projects[0].id
+    })
+    const conversation = listed.conversations?.[0]
+    if (!conversation) throw new Error('Missing conversation')
+    return window.api.conversations.request({
+      action: 'readAttachment',
+      conversationId: conversation.id,
+      turnId: conversation.turns[0].id,
+      index: 7
+    })
+  })
+  expect(restored).toMatchObject({
+    ok: true,
+    attachment: { name: 'note-7.txt', data: Buffer.from('A note').toString('base64') }
+  })
 })
 
 test('slash skills stay visible while typing a hyphenated name', async () => {

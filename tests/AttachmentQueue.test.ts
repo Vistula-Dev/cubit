@@ -37,16 +37,23 @@ test('attachments report progress, fail independently, retain files for retry, a
     readers[2].result = 'data:text/plain;base64,YWJj'
     readers[2].onload?.()
     assert.equal(queue.getSnapshot()[0].attachment?.data, 'YWJj')
-    queue.add(Array.from({ length: 8 }, (_, index) => new File(['x'], `${index}.txt`)))
-    assert.throws(() => queue.add([new File(['x'], 'extra.txt')]), /10 files/)
+    queue.add(Array.from({ length: 6 }, (_, index) => new File(['x'], `${index}.txt`)))
+    assert.throws(() => queue.add([new File(['x'], 'extra.txt')]), /8 files/)
+    assert.equal(queue.getSnapshot().length, 8)
     queue.clear()
     assert.equal(readers[3].aborted, true)
     readers[3].onload?.()
     assert.equal(queue.getSnapshot().length, 0)
     assert.throws(
-      () => queue.add([new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'large')]),
-      /10 MB/
+      () =>
+        queue.add([
+          new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'large.png', { type: 'image/png' })
+        ]),
+      /10 MiB/
     )
+    queue.add([new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'large')])
+    assert.equal(queue.getSnapshot().length, 1)
+    queue.clear()
   } finally {
     globalThis.FileReader = original
   }

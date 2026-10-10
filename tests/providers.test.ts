@@ -342,7 +342,13 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
       name: 'dynamic-model',
       efforts: null,
       defaultEffort: null,
-      thinking: true
+      thinking: true,
+      capabilities: {
+        images: true,
+        fileReferences: true,
+        maxContextTokens: 8192,
+        configuredContextTokens: null
+      }
     })
     assert.deepEqual(manager.conversationTargets(), [
       {
@@ -350,7 +356,13 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
         modelId: 'dynamic-model',
         name: 'dynamic-model · Ollama',
         efforts: null,
-        defaultEffort: null
+        defaultEffort: null,
+        capabilities: {
+          images: true,
+          fileReferences: true,
+          maxContextTokens: 8192,
+          configuredContextTokens: null
+        }
       }
     ])
     providerReplySchema.parse({ statuses: manager.statuses(), error: null })
@@ -389,7 +401,12 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
           ? { data: [{ id: 'local/future-model' }] }
           : {
               models: [
-                { key: 'local/future-model', display_name: 'Future model', type: 'llm' },
+                {
+                  key: 'local/future-model',
+                  display_name: 'Future model',
+                  type: 'llm',
+                  capabilities: { vision: false, trained_for_tool_use: false }
+                },
                 { key: 'local/embedding-model', display_name: 'Embedding model', type: 'embedding' }
               ]
             }
@@ -418,7 +435,14 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
         name: 'Future model',
         efforts: null,
         defaultEffort: null,
-        thinking: null
+        thinking: null,
+        capabilities: {
+          images: false,
+          fileReferences: false,
+          imageMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+          maxContextTokens: null,
+          configuredContextTokens: null
+        }
       }
     ])
     assert.deepEqual(manager.conversationTargets(), [
@@ -427,7 +451,14 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
         modelId: 'local/future-model',
         name: 'Future model · LM Studio',
         efforts: null,
-        defaultEffort: null
+        defaultEffort: null,
+        capabilities: {
+          images: false,
+          fileReferences: false,
+          imageMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+          maxContextTokens: null,
+          configuredContextTokens: null
+        }
       }
     ])
     providerReplySchema.parse({ statuses: manager.statuses(), error: null })

@@ -154,7 +154,8 @@ export class ProviderManager {
             modelId: model.id,
             name: `${model.name} · ${providerNames[status.id]}`,
             efforts: model.efforts,
-            defaultEffort: model.defaultEffort
+            defaultEffort: model.defaultEffort,
+            capabilities: model.capabilities
           }))
         : []
     )
@@ -476,7 +477,15 @@ export class ProviderManager {
           name: model.displayName,
           efforts: model.supportedReasoningEfforts.map((effort) => effort.reasoningEffort),
           defaultEffort: model.defaultReasoningEffort ?? null,
-          thinking: null
+          thinking: null,
+          capabilities: {
+            // Codex documents text + image as the compatibility default for older catalogs.
+            images: (model.inputModalities ?? ['text', 'image']).includes('image'),
+            fileReferences: true,
+            imageMimeTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+            maxContextTokens: null,
+            configuredContextTokens: null
+          }
         }))
       )
       cursor = page.nextCursor
@@ -792,7 +801,24 @@ export class ProviderManager {
         name: model.name,
         efforts: null,
         defaultEffort: null,
-        thinking: details.capabilities ? details.capabilities.includes('thinking') : null
+        thinking: details.capabilities ? details.capabilities.includes('thinking') : null,
+        capabilities: {
+          images: details.capabilities ? details.capabilities.includes('vision') : null,
+          fileReferences: details.capabilities ? details.capabilities.includes('tools') : null,
+          maxContextTokens: Object.entries(details.model_info ?? {}).reduce<number | null>(
+            (context, [key, value]) =>
+              key.endsWith('.context_length') &&
+              typeof value === 'number' &&
+              Number.isSafeInteger(value) &&
+              value > 0
+                ? context === null
+                  ? value
+                  : Math.min(context, value)
+                : context,
+            null
+          ),
+          configuredContextTokens: null
+        }
       })
     }
     runtime.status.models = models
@@ -878,7 +904,17 @@ export class ProviderManager {
         name: model.display_name,
         efforts: null,
         defaultEffort: null,
-        thinking: null
+        thinking: null,
+        capabilities: {
+          images: model.capabilities?.vision ?? null,
+          fileReferences: model.capabilities?.trained_for_tool_use ?? null,
+          imageMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+          maxContextTokens: model.max_context_length ?? null,
+          configuredContextTokens:
+            model.loaded_instances?.length === 1
+              ? (model.loaded_instances[0].config.context_length ?? null)
+              : null
+        }
       }))
     runtime.status.allowance = null
     runtime.status.allowanceFailure = 'Local LM Studio does not expose an account allowance.'

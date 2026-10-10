@@ -563,7 +563,8 @@ export default function ConversationView({
           modelId: model.id,
           name: `${model.name} · ${providerNames[status.id]}`,
           efforts: model.efforts,
-          defaultEffort: model.defaultEffort
+          defaultEffort: model.defaultEffort,
+          capabilities: model.capabilities
         }))
       : []
   )

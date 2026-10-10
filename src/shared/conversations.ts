@@ -1,4 +1,10 @@
 import { z } from 'zod'
+import {
+  attachmentMaxFileBytes,
+  attachmentMaxFiles,
+  attachmentMaxImageBytes,
+  modelCapabilitiesSchema
+} from './attachmentPolicy.ts'
 import { providerIdSchema } from './providers.ts'
 import { implementationRunSchema, executionProfileSchema } from './implementationRuns.ts'
 
@@ -52,15 +58,24 @@ export const conversationAttachmentSchema = z
   .object({
     name: z.string().min(1).max(255),
     mimeType: z.string().max(100),
-    data: z.base64().max(14_000_000)
+    data: z
+      .base64()
+      .min(1)
+      .max(4 * Math.ceil(attachmentMaxFileBytes / 3))
   })
   .strict()
+  .refine(
+    ({ mimeType, data }) =>
+      (data.length / 4) * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) <=
+      (mimeType.startsWith('image/') ? attachmentMaxImageBytes : attachmentMaxFileBytes),
+    { message: 'Attachment exceeds the file size limit.', path: ['data'] }
+  )
 export type ConversationAttachment = z.infer<typeof conversationAttachmentSchema>
 const sendOptions = {
   permission: conversationPermissionSchema.optional(),
   branch: z.string().min(1).max(4096).optional(),
   confirmUnownedBranch: z.boolean().optional(),
-  attachments: z.array(conversationAttachmentSchema).max(10).optional()
+  attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional()
 }
 
 export const conversationTurnRecordSchema = z
@@ -69,8 +84,8 @@ export const conversationTurnRecordSchema = z
     messages: z.array(conversationMessageSchema).max(10_000),
     activities: z.array(conversationActivitySchema).max(10_000).default([]),
     promptOrigin: z.enum(['user', 'injected']).default('user'),
-    attachmentNames: z.array(z.string().min(1).max(255)).max(10).default([]),
-    attachmentMimeTypes: z.array(z.string().max(100)).max(10).default([]),
+    attachmentNames: z.array(z.string().min(1).max(255)).default([]),
+    attachmentMimeTypes: z.array(z.string().max(100)).default([]),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
     diff: z.string().max(10_000_000).optional(),
@@ -117,7 +132,8 @@ export const availableModelTargetSchema = conversationModelTargetSchema
   .extend({
     name: z.string().min(1).max(200),
     efforts: z.array(z.string().min(1).max(100)).max(100).nullable(),
-    defaultEffort: z.string().min(1).max(100).nullable()
+    defaultEffort: z.string().min(1).max(100).nullable(),
+    capabilities: modelCapabilitiesSchema.optional()
   })
   .strict()
 export type AvailableModelTarget = z.infer<typeof availableModelTargetSchema>
@@ -184,7 +200,7 @@ export const conversationRequestSchema = z.union([
       action: z.literal('readAttachment'),
       conversationId: id,
       turnId: id,
-      index: z.number().int().min(0).max(9)
+      index: z.number().int().min(0)
     })
     .strict(),
   z

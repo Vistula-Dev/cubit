@@ -14,6 +14,7 @@ import {
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AttachmentQueue } from './AttachmentQueue'
+import { getAttachmentPolicy, validateAttachments } from '../../../shared/attachmentPolicy'
 import { ConversationAttachments } from './ConversationAttachments'
 import type {
   AvailableModelTarget,
@@ -86,8 +87,21 @@ export function ConversationComposer({
   const [html, setHtml] = useState('')
   const [queue] = useState(() => new AttachmentQueue())
   const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
+  const capabilities = targets.find(
+    ({ providerId, modelId }) => providerId === target?.providerId && modelId === target?.modelId
+  )?.capabilities
+  const attachmentPolicy = getAttachmentPolicy(capabilities)
+  const attachmentsAvailable =
+    !(attachmentPolicy.images === false && attachmentPolicy.fileReferences === false) &&
+    attachmentPolicy.maxFiles !== 0 &&
+    attachmentPolicy.maxFileBytes !== 0 &&
+    attachmentPolicy.maxTotalBytes !== 0
+  const attachmentError = validateAttachments(
+    items.map(({ file }) => ({ name: file.name, mimeType: file.type, size: file.size })),
+    attachmentPolicy
+  )
   const attachments = items.flatMap(({ attachment }) => (attachment ? [attachment] : []))
-  const pendingFiles = items.some(({ status }) => status !== 'ready')
+  const pendingFiles = !!attachmentError || items.some(({ status }) => status !== 'ready')
   const [dragging, setDragging] = useState(false)
   const dragDepth = useRef(0)
   const sendingRef = useRef(false)
@@ -124,7 +138,7 @@ export function ConversationComposer({
   const addFiles = (files: FileList | File[]): void => {
     if (active || disabled || blocked || sendingRef.current) return
     try {
-      queue.add(Array.from(files))
+      queue.add(Array.from(files), attachmentPolicy)
       setError(null)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not attach file.')
@@ -166,7 +180,7 @@ export function ConversationComposer({
     <Stack
       gap={0}
       data-file-dragging={dragging || undefined}
-      className={`relative min-h-0 flex-1 rounded-xl transition-shadow ${dragging ? 'ring-2 ring-foreground/30 [&_[contenteditable]]:pointer-events-none' : ''}`}
+      className={`relative min-h-0 flex-1 rounded-xl ${dragging ? '[&_[contenteditable]]:pointer-events-none' : ''}`}
       onPaste={(event) => {
         if (event.clipboardData.files.length) {
           event.preventDefault()
@@ -191,7 +205,8 @@ export function ConversationComposer({
         if (!event.dataTransfer.types.includes('Files')) return
         event.preventDefault()
         event.stopPropagation()
-        event.dataTransfer.dropEffect = active || disabled || blocked || sending ? 'none' : 'copy'
+        event.dataTransfer.dropEffect =
+          active || disabled || blocked || sending || !attachmentsAvailable ? 'none' : 'copy'
       }}
       onDropCapture={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return
@@ -202,23 +217,24 @@ export function ConversationComposer({
         addFiles(event.dataTransfer.files)
       }}
     >
-      {dragging && (
-        <Stack
-          role="status"
-          gap={6}
-          align="center"
-          justify="center"
-          className="pointer-events-none absolute inset-0 z-10 rounded-xl bg-background-secondary/90 text-foreground"
-        >
-          <UploadSimpleIcon aria-hidden size={28} />
-          <Text fw={600}>Drop to attach</Text>
-          <Text size="xs" className="!text-foreground-secondary">
-            10 files / 10 MB total
-          </Text>
-        </Stack>
-      )}
       <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-transparent bg-background-secondary p-3">
-        <div className="min-h-0 overflow-y-auto">
+        <div
+          className={`relative min-h-0 overflow-y-auto rounded-lg transition-shadow ${dragging ? 'ring-2 ring-foreground/30' : ''}`}
+        >
+          {dragging && (
+            <Stack
+              role="status"
+              gap={6}
+              align="center"
+              justify="center"
+              className="pointer-events-none absolute inset-0 z-10 rounded-lg bg-background-secondary/40 text-foreground"
+            >
+              <UploadSimpleIcon aria-hidden size={28} />
+              <Text fw={600}>
+                {attachmentsAvailable ? 'Drop to attach' : 'Attachments unavailable for this model'}
+              </Text>
+            </Stack>
+          )}
           <WorkItemDescriptionEditor
             description={html}
             hideLabel
@@ -241,6 +257,7 @@ export function ConversationComposer({
           <ConversationAttachments
             items={items}
             queue={queue}
+            policy={attachmentPolicy}
             disabled={active || disabled || blocked || sending}
             onPreview={onPreviewAttachment}
           />
@@ -309,7 +326,12 @@ export function ConversationComposer({
             <input
               aria-label="Attach files"
               hidden
-              disabled={active || disabled || blocked || sending}
+              disabled={active || disabled || blocked || sending || !attachmentsAvailable}
+              accept={
+                attachmentPolicy.fileReferences === false
+                  ? (attachmentPolicy.imageMimeTypes?.join(',') ?? 'image/*')
+                  : undefined
+              }
               multiple
               onChange={(event) => {
                 if (event.currentTarget.files) void addFiles(event.currentTarget.files)
@@ -321,7 +343,7 @@ export function ConversationComposer({
             <ActionIcon
               aria-label="Attach files"
               className="!bg-transparent !text-foreground hover:!bg-background"
-              disabled={active || disabled || blocked || sending}
+              disabled={active || disabled || blocked || sending || !attachmentsAvailable}
               onClick={() => fileInput.current?.click()}
               variant="transparent"
             >

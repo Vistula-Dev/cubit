@@ -1,8 +1,9 @@
-import { ActionIcon, Button, Group, Progress, Stack, Text } from '@mantine/core'
+import { ActionIcon, Button, Group, Progress, SimpleGrid, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, FileIcon, XIcon } from '@phosphor-icons/react'
 import { useEffect, useRef } from 'react'
 import type { ConversationAttachment } from '../../../shared/conversations'
 import type { AttachmentQueue, QueuedAttachment } from './AttachmentQueue'
+import { attachmentIssue, type AttachmentPolicy } from '../../../shared/attachmentPolicy'
 
 function FileThumbnail({ file }: { file: File }): React.JSX.Element {
   const image = useRef<HTMLImageElement>(null)
@@ -13,25 +14,33 @@ function FileThumbnail({ file }: { file: File }): React.JSX.Element {
     return () => URL.revokeObjectURL(next)
   }, [file])
   return file.type.startsWith('image/') ? (
-    <img alt={file.name} className="size-12 rounded object-cover" ref={image} />
+    <img alt={file.name} className="size-8 rounded object-cover" ref={image} />
   ) : (
-    <FileIcon aria-hidden className="size-12 text-foreground-secondary" />
+    <FileIcon aria-hidden className="size-8 text-foreground-secondary" />
   )
 }
 
-function AttachmentStatus({ item }: { item: QueuedAttachment }): React.JSX.Element {
+function AttachmentStatus({
+  item,
+  issue
+}: {
+  item: QueuedAttachment
+  issue: string | null
+}): React.JSX.Element {
   return (
     <Stack gap={4}>
       <Text
-        role={item.status === 'failed' ? 'alert' : 'status'}
+        role={issue || item.status === 'failed' ? 'alert' : 'status'}
         size="xs"
         className="!text-foreground-secondary"
       >
-        {item.status === 'failed'
-          ? item.error
-          : item.status === 'ready'
-            ? 'Ready to send'
-            : `Reading file · ${item.progress}% · ${item.remainingSeconds === null ? 'Estimating time…' : `About ${Math.max(1, item.remainingSeconds)}s remaining`}`}
+        {issue
+          ? issue
+          : item.status === 'failed'
+            ? item.error
+            : item.status === 'ready'
+              ? 'Ready to send'
+              : `Reading file · ${item.progress}% · ${item.remainingSeconds === null ? 'Estimating time…' : `About ${Math.max(1, item.remainingSeconds)}s remaining`}`}
       </Text>
       {item.status === 'reading' && (
         <Progress
@@ -44,13 +53,19 @@ function AttachmentStatus({ item }: { item: QueuedAttachment }): React.JSX.Eleme
   )
 }
 
-function AttachmentDetails({ item }: { item: QueuedAttachment }): React.JSX.Element {
+function AttachmentDetails({
+  item,
+  issue
+}: {
+  item: QueuedAttachment
+  issue: string | null
+}): React.JSX.Element {
   return (
     <Stack className="min-w-0 flex-1" gap={2}>
       <Text size="sm" truncate title={item.file.name}>
         {item.file.name}
       </Text>
-      <Text size="xs" className="!text-foreground-secondary">
+      <Text size="xs" truncate className="!text-foreground-secondary">
         {item.file.type ||
           (item.file.name.includes('.')
             ? item.file.name.split('.').at(-1)?.toUpperCase()
@@ -62,7 +77,7 @@ function AttachmentDetails({ item }: { item: QueuedAttachment }): React.JSX.Elem
             ? `${(item.file.size / 1024).toFixed(1)} KB`
             : `${(item.file.size / (1024 * 1024)).toFixed(1)} MB`}
       </Text>
-      <AttachmentStatus item={item} />
+      <AttachmentStatus item={item} issue={issue} />
     </Stack>
   )
 }
@@ -79,16 +94,14 @@ function AttachmentActions({
   return (
     <>
       {item.status === 'failed' && (
-        <Button
-          size="xs"
-          leftSection={<ArrowClockwiseIcon />}
+        <ActionIcon
           aria-label={`Retry ${item.file.name}`}
           disabled={disabled}
           onClick={() => queue.retry(item.id)}
           className="!bg-background-secondary !text-foreground"
         >
-          Retry
-        </Button>
+          <ArrowClockwiseIcon />
+        </ActionIcon>
       )}
       <ActionIcon
         aria-label={`Remove ${item.file.name}`}
@@ -104,18 +117,20 @@ function AttachmentActions({
 
 function AttachmentCard({
   item,
+  policy,
   queue,
   disabled,
   onPreview
 }: {
   item: QueuedAttachment
+  policy: AttachmentPolicy
   queue: AttachmentQueue
   disabled: boolean
   onPreview: (attachment: ConversationAttachment) => void
 }): React.JSX.Element {
   return (
     <Group
-      className="rounded-lg border border-foreground-secondary/30 bg-background p-2"
+      className="min-w-0 rounded-lg border border-foreground-secondary/30 bg-background p-2"
       gap="xs"
       wrap="nowrap"
     >
@@ -127,7 +142,13 @@ function AttachmentCard({
       >
         <FileThumbnail file={item.file} />
       </Button>
-      <AttachmentDetails item={item} />
+      <AttachmentDetails
+        item={item}
+        issue={attachmentIssue(
+          { name: item.file.name, mimeType: item.file.type, size: item.file.size },
+          policy
+        )}
+      />
       <AttachmentActions item={item} queue={queue} disabled={disabled} />
     </Group>
   )
@@ -135,35 +156,42 @@ function AttachmentCard({
 
 export function ConversationAttachments({
   items,
+  policy,
   queue,
   disabled,
   onPreview
 }: {
   items: QueuedAttachment[]
+  policy: AttachmentPolicy
   queue: AttachmentQueue
   disabled: boolean
   onPreview: (attachment: ConversationAttachment) => void
 }): React.JSX.Element | null {
   if (items.length === 0) return null
   return (
-    <Stack gap="xs" mt="xs">
-      {items.length > 0 && (
-        <Text size="xs" className="!text-foreground-secondary">
-          {items.length} files · {items.filter(({ status }) => status === 'ready').length} ready ·
-          Sent with your message
-        </Text>
-      )}
-      <Stack gap="xs" className="max-h-52 overflow-y-auto">
-        {items.map((item) => (
-          <AttachmentCard
-            key={item.id}
-            item={item}
-            queue={queue}
-            disabled={disabled}
-            onPreview={onPreview}
-          />
-        ))}
-      </Stack>
-    </Stack>
+    <SimpleGrid
+      data-attachment-grid
+      type="container"
+      cols={{
+        base: 1,
+        '480px': Math.min(items.length, 2),
+        '720px': Math.min(items.length, 3),
+        '960px': Math.min(items.length, 4)
+      }}
+      spacing="xs"
+      mt="xs"
+      className="max-h-52 overflow-y-auto"
+    >
+      {items.map((item) => (
+        <AttachmentCard
+          key={item.id}
+          item={item}
+          policy={policy}
+          queue={queue}
+          disabled={disabled}
+          onPreview={onPreview}
+        />
+      ))}
+    </SimpleGrid>
   )
 }
