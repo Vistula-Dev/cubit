@@ -2,7 +2,8 @@ import { Paper, Select, Stack, Text, Title } from '@mantine/core'
 import type { WorkItem } from '@renderer/models/WorkItem'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
+import { useTabValue } from '../components/tabContext'
 import { getCurrentWorkItemTimeline } from '../../../shared/workItemTimeline'
 
 function useWorkItemTerminal(workItem: WorkItem): React.RefObject<HTMLDivElement | null> {
@@ -120,7 +121,7 @@ export function TerminalView({ workItems }: { workItems: WorkItem[] }): React.JS
       ),
     [workItems]
   )
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useTabValue<string | null>('terminal-work-item', null)
   const selected = available.find(({ id }) => id === selectedId) ?? available[0]
 
   if (!selected)

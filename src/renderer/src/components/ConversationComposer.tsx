@@ -13,6 +13,7 @@ import {
   WarningIcon
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useTabGuard, useTabValue } from './tabContext'
 import { AttachmentQueue } from './AttachmentQueue'
 import { getAttachmentPolicy, validateAttachments } from '../../../shared/attachmentPolicy'
 import { ConversationAttachments } from './ConversationAttachments'
@@ -84,8 +85,12 @@ export function ConversationComposer({
   onStop,
   onPreviewAttachment
 }: ComposerProps): React.JSX.Element {
-  const [html, setHtml] = useState('')
-  const [queue] = useState(() => new AttachmentQueue())
+  const [html, setHtml] = useTabValue('message-html', '')
+  const [savedAttachments, setSavedAttachments] = useTabValue<ConversationAttachment[]>(
+    'message-attachments',
+    []
+  )
+  const [queue] = useState(() => new AttachmentQueue(savedAttachments))
   const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
   const capabilities = targets.find(
     ({ providerId, modelId }) => providerId === target?.providerId && modelId === target?.modelId
@@ -106,13 +111,40 @@ export function ConversationComposer({
   const dragDepth = useRef(0)
   const sendingRef = useRef(false)
   const [sending, setSending] = useState(false)
+  const saveAttachmentsRef = useRef(setSavedAttachments)
+  useEffect(() => {
+    saveAttachmentsRef.current = setSavedAttachments
+  }, [setSavedAttachments])
+  useEffect(
+    () =>
+      queue.subscribe(() => {
+        saveAttachmentsRef.current(
+          queue.getSnapshot().flatMap(({ attachment }) => (attachment ? [attachment] : []))
+        )
+      }),
+    [queue]
+  )
   useEffect(() => () => queue.clear(), [queue])
-  const [selectedPermission, setPermission] = useState<ConversationPermission | null>(null)
+  useTabGuard('message-draft', {
+    dirty:
+      !!html
+        .replace(/<[^>]*>/g, '')
+        .replace(/&nbsp;/g, '')
+        .trim() || !!items.length,
+    discard: () => {
+      setHtml('')
+      queue.clear()
+    }
+  })
+  const [selectedPermission, setPermission] = useTabValue<ConversationPermission | null>(
+    'message-permission',
+    null
+  )
   const permission = selectedPermission ?? defaultPermission
   const PermissionIcon =
     permissionOptions.find(({ value }) => value === permission)?.icon ?? LockSimpleIcon
   const [context, setContext] = useState<GitContext | null>(null)
-  const [selectedBranch, setBranch] = useState<string | null>(null)
+  const [selectedBranch, setBranch] = useTabValue<string | null>('message-branch', null)
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const writable = permission !== 'restricted'

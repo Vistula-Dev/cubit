@@ -1,3 +1,4 @@
+import { useTabActive, useTabValue } from '../components/tabContext'
 import { ActionIcon, Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { ArrowDownIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -71,12 +72,21 @@ function ConversationScrollArea({
 }): React.JSX.Element {
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
-  const [awayFromBottom, setAwayFromBottom] = useState(false)
+  const active = useTabActive()
+  const [savedScroll, setSavedScroll] = useTabValue<number | null>('conversation-scroll', null)
+  const [awayFromBottom, setAwayFromBottom] = useTabValue('conversation-away-from-bottom', false)
+  const restored = useRef(false)
   useLayoutEffect(() => {
-    if (scroll.current && !awayFromBottom) scroll.current.scrollTop = scroll.current.scrollHeight
-  }, [awayFromBottom, followKey])
+    if (!active || !scroll.current || restored.current || savedScroll === null || !followKey) return
+    scroll.current.scrollTop = savedScroll
+    restored.current = true
+  }, [active, savedScroll, followKey])
+  useLayoutEffect(() => {
+    if (active && scroll.current && !awayFromBottom)
+      scroll.current.scrollTop = scroll.current.scrollHeight
+  }, [active, awayFromBottom, followKey])
   useEffect(() => {
-    if (!scroll.current || !content.current) return
+    if (!active || !scroll.current || !content.current) return
     const viewport = scroll.current
     const observer = new ResizeObserver(() => {
       if (!awayFromBottom) viewport.scrollTop = viewport.scrollHeight
@@ -84,7 +94,7 @@ function ConversationScrollArea({
     observer.observe(viewport)
     observer.observe(content.current)
     return () => observer.disconnect()
-  }, [awayFromBottom])
+  }, [active, awayFromBottom])
   return (
     <div className="relative min-h-0 flex-1">
       <Stack
@@ -92,6 +102,8 @@ function ConversationScrollArea({
         className="h-full overflow-y-auto pr-1.5"
         onScroll={(event) => {
           const node = event.currentTarget
+          if (!active) return
+          setSavedScroll(node.scrollTop)
           setAwayFromBottom(node.scrollHeight - node.scrollTop - node.clientHeight > 48)
         }}
         ref={scroll}
@@ -383,7 +395,10 @@ function useConversation(
     currentConversation.current = conversation
   }, [conversation])
   const [error, setError] = useState<string | null>(null)
-  const [draftTarget, setDraftTarget] = useState<ConversationModelTarget | null>(null)
+  const [draftTarget, setDraftTarget] = useTabValue<ConversationModelTarget | null>(
+    'conversation-target',
+    null
+  )
   const creatingRef = useRef(false)
 
   const request = useCallback(
@@ -415,7 +430,6 @@ function useConversation(
   useEffect(() => {
     const reset = setTimeout(() => {
       setConversation((current) => (current?.id === conversationId ? current : null))
-      setDraftTarget(null)
     }, 0)
     const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
       if (next.projectId === projectId && (next.id === conversationId || creatingRef.current))
