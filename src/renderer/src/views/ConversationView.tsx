@@ -1,6 +1,6 @@
 import { ActionIcon, Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
-import { CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowDownIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   isConversationTurnActive,
   type ConversationModelTarget,
@@ -60,6 +60,63 @@ interface ConversationController {
     }
   ) => Promise<void>
   stop: () => Promise<void>
+}
+
+function ConversationScrollArea({
+  children,
+  followKey
+}: {
+  children: React.ReactNode
+  followKey?: string
+}): React.JSX.Element {
+  const scroll = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const [awayFromBottom, setAwayFromBottom] = useState(false)
+  useLayoutEffect(() => {
+    if (scroll.current && !awayFromBottom) scroll.current.scrollTop = scroll.current.scrollHeight
+  }, [awayFromBottom, followKey])
+  useEffect(() => {
+    if (!scroll.current || !content.current) return
+    const viewport = scroll.current
+    const observer = new ResizeObserver(() => {
+      if (!awayFromBottom) viewport.scrollTop = viewport.scrollHeight
+    })
+    observer.observe(viewport)
+    observer.observe(content.current)
+    return () => observer.disconnect()
+  }, [awayFromBottom])
+  return (
+    <div className="relative min-h-0 flex-1">
+      <Stack
+        aria-label="Conversation messages"
+        className="h-full overflow-y-auto pr-1.5"
+        onScroll={(event) => {
+          const node = event.currentTarget
+          setAwayFromBottom(node.scrollHeight - node.scrollTop - node.clientHeight > 48)
+        }}
+        ref={scroll}
+        role="region"
+      >
+        <Stack className="shrink-0" ref={content}>
+          {children}
+        </Stack>
+      </Stack>
+      {awayFromBottom && (
+        <ActionIcon
+          aria-label="Scroll to latest message"
+          className="absolute bottom-8 left-1/2 -translate-x-1/2 !bg-background-secondary !text-foreground-secondary hover:!bg-background-secondary/80"
+          onClick={() =>
+            scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' })
+          }
+          radius="xl"
+          size="lg"
+          variant="subtle"
+        >
+          <ArrowDownIcon aria-hidden size={18} />
+        </ActionIcon>
+      )}
+    </div>
+  )
 }
 
 function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
@@ -601,10 +658,9 @@ export default function ConversationView({
 
   return (
     <main className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col">
-      <Stack
-        className="min-h-0 flex-1 overflow-y-auto"
-        role="region"
-        aria-label="Conversation messages"
+      <ConversationScrollArea
+        key={conversation?.id ?? conversationId ?? 'new'}
+        followKey={conversation?.updatedAt}
       >
         <ConversationHeader
           conversation={conversation}
@@ -633,7 +689,7 @@ export default function ConversationView({
           {active ? 'Codex is streaming a response.' : 'Codex is not streaming.'}
         </Text>
         {error && <Text role="alert">{error}</Text>}
-      </Stack>
+      </ConversationScrollArea>
       <section
         aria-label="Message composer"
         className="mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto"

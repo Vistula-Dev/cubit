@@ -991,7 +991,8 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
                   id: randomUUID(),
                   role: 'assistant',
                   content:
-                    '| A | B |\n| - | - |\n| 1 | 2 |\n\n- [x] done\n\n[safe](https://example.com) [unsafe](javascript:alert(1)) [path](src/main.ts)\n\n<script>alert(1)</script>',
+                    '| A | B |\n| - | - |\n| 1 | 2 |\n\n- [x] done\n\n[safe](https://example.com) [unsafe](javascript:alert(1)) [path](src/main.ts)\n\n<script>alert(1)</script>' +
+                    '\n\nMore conversation content.\n\n'.repeat(80),
                   createdAt: now
                 }
               ],
@@ -1032,6 +1033,35 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
   await page.getByRole('button', { name: 'Recent conversations' }).click()
   await page.locator('[data-sidebar-row]').filter({ hasText: 'Safe output' }).click()
   await expect(page.getByRole('heading', { name: 'Safe output' })).toBeVisible()
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight))
+    .toBeGreaterThan(0)
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(5)
+  await messages
+    .locator('summary')
+    .filter({ hasText: 'Worked for' })
+    .evaluate((node) => {
+      ;(node.parentElement as HTMLDetailsElement).open = true
+    })
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(5)
+  await messages
+    .locator('summary')
+    .filter({ hasText: 'Worked for' })
+    .evaluate((node) => {
+      ;(node.parentElement as HTMLDetailsElement).open = false
+    })
+  await messages.evaluate((node) => {
+    node.scrollTop = 0
+  })
+  await page.getByRole('button', { name: 'Scroll to latest message' }).click()
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(5)
   await expect(page.getByRole('table')).toBeVisible()
   await expect(page.getByRole('checkbox')).toBeChecked()
   await expect(page.getByRole('link', { name: 'safe' })).toHaveAttribute(
