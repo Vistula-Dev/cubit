@@ -1,4 +1,10 @@
 import { z } from 'zod'
+import {
+  attachmentMaxFileBytes,
+  attachmentMaxFiles,
+  attachmentMaxImageBytes,
+  modelCapabilitiesSchema
+} from './attachmentPolicy.ts'
 import { providerIdSchema } from './providers.ts'
 import { implementationRunSchema, executionProfileSchema } from './implementationRuns.ts'
 
@@ -41,6 +47,36 @@ export const conversationActivitySchema = z
 export type ConversationActivity = z.infer<typeof conversationActivitySchema>
 export const permissionDecisionSchema = z.enum(['allowOnce', 'allowForRun', 'deny'])
 export type PermissionDecision = z.infer<typeof permissionDecisionSchema>
+export const conversationPermissionSchema = z.enum([
+  'restricted',
+  'alwaysAsk',
+  'allowSafe',
+  'allowAll'
+])
+export type ConversationPermission = z.infer<typeof conversationPermissionSchema>
+export const conversationAttachmentSchema = z
+  .object({
+    name: z.string().min(1).max(255),
+    mimeType: z.string().max(100),
+    data: z
+      .base64()
+      .min(1)
+      .max(4 * Math.ceil(attachmentMaxFileBytes / 3))
+  })
+  .strict()
+  .refine(
+    ({ mimeType, data }) =>
+      (data.length / 4) * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) <=
+      (mimeType.startsWith('image/') ? attachmentMaxImageBytes : attachmentMaxFileBytes),
+    { message: 'Attachment exceeds the file size limit.', path: ['data'] }
+  )
+export type ConversationAttachment = z.infer<typeof conversationAttachmentSchema>
+const sendOptions = {
+  permission: conversationPermissionSchema.optional(),
+  branch: z.string().min(1).max(4096).optional(),
+  confirmUnownedBranch: z.boolean().optional(),
+  attachments: z.array(conversationAttachmentSchema).max(attachmentMaxFiles).optional()
+}
 
 export const conversationTurnRecordSchema = z
   .object({
@@ -48,8 +84,11 @@ export const conversationTurnRecordSchema = z
     messages: z.array(conversationMessageSchema).max(10_000),
     activities: z.array(conversationActivitySchema).max(10_000).default([]),
     promptOrigin: z.enum(['user', 'injected']).default('user'),
+    attachmentNames: z.array(z.string().min(1).max(255)).default([]),
+    attachmentMimeTypes: z.array(z.string().max(100)).default([]),
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
+    diff: z.string().max(10_000_000).optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
     runId: id.nullable().default(null)
@@ -93,7 +132,8 @@ export const availableModelTargetSchema = conversationModelTargetSchema
   .extend({
     name: z.string().min(1).max(200),
     efforts: z.array(z.string().min(1).max(100)).max(100).nullable(),
-    defaultEffort: z.string().min(1).max(100).nullable()
+    defaultEffort: z.string().min(1).max(100).nullable(),
+    capabilities: modelCapabilitiesSchema.optional()
   })
   .strict()
 export type AvailableModelTarget = z.infer<typeof availableModelTargetSchema>
@@ -156,6 +196,14 @@ export const conversationRequestSchema = z.union([
     .strict(),
   z.object({ action: z.literal('delete'), conversationId: id }).strict(),
   z
+    .object({
+      action: z.literal('readAttachment'),
+      conversationId: id,
+      turnId: id,
+      index: z.number().int().min(0)
+    })
+    .strict(),
+  z
     .object({ action: z.literal('send') })
     .strict()
     .and(
@@ -164,18 +212,21 @@ export const conversationRequestSchema = z.union([
           .object({
             projectId: id,
             prompt,
-            target: conversationModelTargetSchema.optional()
+            target: conversationModelTargetSchema.optional(),
+            ...sendOptions
           })
           .strict(),
         z
           .object({
             conversationId: id,
-            prompt
+            prompt,
+            ...sendOptions
           })
           .strict()
       ])
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
+  z.object({ action: z.literal('gitContext'), projectId: id, workItemId: id.nullable() }).strict(),
   z.object({ action: z.literal('pauseImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('resumeImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('cancelImplementation'), conversationId: id }).strict(),
@@ -237,7 +288,17 @@ export const conversationReplySchema = z.discriminatedUnion('ok', [
       conversation: conversationSchema.nullable(),
       conversations: z.array(conversationSchema).optional(),
       planningAccepted: z.boolean().optional(),
-      skills: z.array(conversationSkillSchema).optional()
+      skills: z.array(conversationSkillSchema).optional(),
+      attachment: conversationAttachmentSchema.optional(),
+      gitContext: z
+        .object({
+          worktree: z.string(),
+          worktreeLabel: z.string(),
+          currentBranch: z.string(),
+          primaryBranch: z.string(),
+          branches: z.array(z.object({ name: z.string(), owned: z.boolean() }))
+        })
+        .optional()
     })
     .strict(),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()

@@ -1,82 +1,71 @@
-# Implementing the left sidebar
+# Rebuilding the chat view
 
-We will implement a proper version of the left sidebar. Its primary purpose will be navigation and application control.
+We will reconstruct the chat (conversation) view from the ground up into a clean, easy to use form.
 
-## Purpose
+## Structure
 
-The sidebar is the primary navigation area for:
+The conversation view will consist of:
 
-- searching the application,
-- opening and managing conversations,
-- navigating projects and tasks,
-- creating a new project,
-- seeing unread / active / attention-required states,
-- accessing persistent controls at the bottom.
+- a header section
+- a conversation space
+- a message widget
 
-## Behavior
+## Header section
 
-### Top area
+The header section will contain:
 
-- The application/workspace name is displayed on top. For now, the application only has one workspace.
-- The search field opens global search.
-- The `+` button starts New Project creation.
+- the name of the conversation
+- the name of the associated work item
+- the Kanban stage to which the conversation is related (planning/implementation/review)
+  - note that this will eventually not track the work item's state and should be tied to the conversation instead
 
-### Conversations
+## Conversation space
 
-- Conversations may either be grouped under their related project, or not grouped at all and sorted by recency; the user can switch between the 2 options
-  - In the ungrouped view, conversations should be marked with a project avatar
-  - The avatar will consist of the project color and up to 3 initials (e.g. "G" for "Game", "MP" for "My Project", and "Swa" for "Something with a Very Long Name")
-  - The avatar must not appear in the grouped view
-- Project groups can expand/collapse when enabled.
-- Clicking a conversation row opens the conversation in the main panel.
-- Conversation rows can show that an item:
-  - is unread,
-  - requires attention.
-- Unread and attention states should be indicated with symbols, not text decoration.
-- The currently open conversation has a clear selected state.
+The conversation should be displayed in the form of a continuous, text chat-like flow, with clear distinction between user and agent messages. All messages must support Markdown.
 
-### Projects
+### User messages
 
-- There is a separate Projects section below Conversations.
-- Each project can expand/collapse.
-- Expanded project shows its tasks/items.
-- Clicking a project opens the project view.
-- Clicking a task opens the task.
-- A project may expose a small secondary project-specific control/icon.
-- Current project/task is visibly selected.
+- Each user message must be displayed in a separate right-aligned rounded-rectangle box with a color distinct from the conversation background. Text in the box must be left-aligned.
+- An injected message sent on behalf of the user should be collapsed by default as it is now.
+- On hover, time of sending and a copy button should appear below.
+- The copy button should copy the message as Markdown.
 
-### Bottom controls
+### System messages
 
-Keep these fixed at the bottom:
+- Each system message must be left-aligned. There should be no background.
+- While generating, the message should show what the model is doing (e.g. running a command, using a tool). If there is nothing specific to show, it should default to "Thinking...". This intermediate text should have a subtle animation.
+- Messages from the agent during processing should appear temporarily in the output. Command and tool outputs, as well as non-emitted chain of thought, should not.
+- During generation, a timer in the format "Working for 1min 23s" should appear above the output.
+- Once the agent has finished, the intermediate output should be moved from the main view into a dropdown titled "Worked for Xmin Ys", and the status text ("Thinking..." etc.) should be removed.
+- If the conversation allows writing and the agent has edited files in the project repository, a Git diff box should appear right below the message, above the time and copy button.
+  - The diff box should be distinct from the background.
+  - The diff box should have a header, with "X files changed +Y -Z" on the left and an "Open diff" button on the right.
+  - Below the header, there should be a list of files, with the file name on the left and the Git change count (+X -Y) on the right.
+  - Clicking the Show Diff button should open a diff viewer in the right panel, making it visible if needed.
+  - Clicking a file should do the same and scroll to that file's diff.
+  - The diff viewer should use the existing diff display for now.
+- On hover, the finished agent message should display time of job finish and a copy button. This does not apply to the intermediate output.
 
-- settings,
-- usage / LLM cost,
-- inbox / notifications / forms / assignments.
+## Message widget
 
-Reserve enough space for an account button in the future.
-The controls must not scroll away with the project list.
+- The message widget will consist of a text area, a message control bar, and a Git control bar.
+- The text area and the message control bar will be contained in one rectangular box with a distinct background.
+- The Git control bar will be contained in a separate box, narrower than and directly attached to the bottom of the main box.
+- The text area will be a rich text editor with the existing controls and keyboard shortcuts. Remember that the content must be sent to the model as Markdown.
+  - While implementing this, add automatic Markdown parsing on paste to the editor.
+  - Ctrl + Enter should send the message.
+- The message control bar should contain:
+  - On the left, dropdowns for model target, reasoning effort (if available), and permission level; the settings from these must actually be used for the next response
+  - On the right, an attach file button and a send button; there should be room for more buttons to the left as they become necessary
+    - The attach file button should allow the user to attach any file that the model can accept, including text and images. The file should be sent to the model along with the next message.
+    - The widget should also support pasting an image from the clipboard and dropping a file icon, if feasible.
+- The Git control bar should contain:
+  - On the left, a worktree selector; note that worktree behavior stays unchanged; this should be disabled in read-only contexts
+  - On the right, a branch selector, defaulting to the primary branch of the worktree in read-write contexts and to the current user branch in read-only contexts
 
-## Additional notes
+## Existing elements
 
-- Follow the supplied sketch closely. Panic and do nothing if you see no sketch.
-- Conversations and Projects form the scrollable middle area.
-- The boundary of Conversations and Projects should be movable, the others should be fixed.
-- Bottom toolbar remains fixed.
-- Expanded/collapsed state should persist between sessions.
-- Selected state must be clearly stronger than hover state.
-- Secondary row actions should appear on hover where appropriate.
-- Long names should truncate cleanly and expose the full value through tooltip or equivalent.
-- Use consistent indentation for hierarchy.
-- Use one consistent status/icon system across the sidebar.
-- Do not rely on color alone for unread or attention states.
-- Keyboard navigation should support:
-  - moving between rows,
-  - opening selected items,
-  - expanding/collapsing groups,
-  - focusing search.
-- Avoid excessive separators, badges, and permanent action buttons.
-- Keep the sidebar dense and compact, similar to ClickUp/Jira.
-- Reproduce the existing concept rather than inventing new sidebar functionality.
+Anything from the existing conversation view not mentioned above is out of scope for now. If any frontend component or entity becomes redundant, remove it completely. However, do not remove any backend data flows.
 
 ## Final remarks
 

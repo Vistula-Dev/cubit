@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import { CodexConversation } from '../src/main/conversations/CodexConversation.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { conversationRequestSchema, type ConversationEvent } from '../src/shared/conversations.ts'
@@ -188,6 +189,142 @@ function createFixture(repository: string, projectId?: string): ConversationFixt
 }
 
 describe('public Conversation contract', () => {
+  test('routes safe and unsafe command approvals by permission level', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-permissions-'))
+    const child = new OwnedProcess(
+      process.execPath,
+      ['-e', fakeServer],
+      { ...process.env, GOVERNED_WORKSPACE: repository },
+      repository,
+      true,
+      () => {}
+    )
+    const events: ReturnType<CodexConversation['projection']>[] = []
+    const conversation = new CodexConversation(crypto.randomUUID(), (next) => {
+      events.push(next)
+    })
+    try {
+      await conversation.send(
+        'SUPERVISED safe',
+        repository,
+        async () => ({ process: child }),
+        undefined,
+        undefined,
+        { permission: 'allowSafe' }
+      )
+      await waitFor(() => events.at(-1)?.status === 'completed')
+      expect(events.at(-1)?.turns.at(-1)?.activities.at(-1)?.status).toBe('completed')
+      await conversation.send(
+        'SUPERVISED ask',
+        repository,
+        async () => ({ process: child }),
+        undefined,
+        undefined,
+        { permission: 'alwaysAsk' }
+      )
+      await waitFor(() => events.at(-1)?.turns.at(-1)?.activities.at(-1)?.status === 'pending')
+      const activityId = events.at(-1)!.turns.at(-1)!.activities.at(-1)!.id
+      await conversation.respondToPermission(activityId, 'allowOnce')
+      await waitFor(() => events.at(-1)?.status === 'completed')
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('marks branches descended from the primary branch as owned', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-branches-'))
+    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-worktree-labels-'))
+    const projectId = crypto.randomUUID()
+    const workItemId = crypto.randomUUID()
+    const git = (args: string[]): Promise<unknown> => executeFile('git', args, { cwd: repository })
+    try {
+      await git(['init', '-b', 'primary'])
+      await git(['config', 'user.email', 'test@example.com'])
+      await git(['config', 'user.name', 'Test'])
+      await writeFile(join(repository, 'file.txt'), 'primary')
+      await git(['add', 'file.txt'])
+      await git(['commit', '-m', 'primary'])
+      const baseCommit = (
+        await executeFile('git', ['rev-parse', 'HEAD'], { cwd: repository })
+      ).stdout.trim()
+      await git(['branch', 'child'])
+      await git(['switch', '--orphan', 'unrelated'])
+      await writeFile(join(repository, 'other.txt'), 'unrelated')
+      await git(['add', 'other.txt'])
+      await git(['commit', '-m', 'unrelated'])
+      await git(['switch', 'primary'])
+      const persistence = new PersistenceService(userData)
+      expect(
+        (
+          await persistence.update((state) => ({
+            ok: true,
+            value: {
+              ...state,
+              projects: [
+                {
+                  id: projectId,
+                  name: 'Project',
+                  description: '',
+                  color: 'theme',
+                  repositoryLocation: repository
+                }
+              ],
+              workItems: [
+                {
+                  id: workItemId,
+                  projectId,
+                  name: 'Make todo pink',
+                  description: '',
+                  assistanceMode: true,
+                  ordering: 0,
+                  timeline: [
+                    createWorkItemTimelineEntry({
+                      type: 'work_item_created',
+                      description: 'Created.'
+                    })
+                  ],
+                  promotion: null,
+                  manualPlanningResult: null,
+                  workspace: { baseCommit, branch: 'primary' },
+                  implementationRuns: []
+                }
+              ]
+            }
+          }))
+        ).ok
+      ).toBe(true)
+      const service = new ConversationService(
+        async () => repository,
+        async () => {
+          throw new Error('Unexpected connection')
+        },
+        () => {},
+        persistence,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        async () => repository
+      )
+      const reply = await service.request({ action: 'gitContext', projectId, workItemId: null })
+      expect(reply.ok && reply.gitContext?.worktreeLabel).toBe('Current checkout')
+      expect(reply.ok && reply.gitContext?.branches).toEqual(
+        expect.arrayContaining([
+          { name: 'primary', owned: true },
+          { name: 'child', owned: true },
+          { name: 'unrelated', owned: false }
+        ])
+      )
+      const managed = await service.request({ action: 'gitContext', projectId, workItemId })
+      expect(managed.ok && managed.gitContext?.worktreeLabel).toBe('Make todo pink')
+    } finally {
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   test('opens an existing assisted Work Item and implements its accepted Plan', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'ai-agile-existing-item-repository-'))
     const workspace = await mkdtemp(join(tmpdir(), 'ai-agile-existing-item-workspace-'))
@@ -1149,7 +1286,8 @@ describe('public Conversation contract', () => {
       const sent = await savedService.request({
         action: 'send',
         projectId,
-        prompt: 'immediate'
+        prompt: 'immediate',
+        attachments: [{ name: 'diagram.png', mimeType: 'image/png', data: 'YQ==' }]
       })
       expect(sent.ok).toBe(true)
       if (!sent.ok || !sent.conversation) return
@@ -1175,6 +1313,7 @@ describe('public Conversation contract', () => {
           turns: [
             {
               prompt: 'immediate',
+              attachmentNames: ['diagram.png'],
               assistantText: 'Hello world',
               status: 'completed',
               messages: [
@@ -1184,6 +1323,15 @@ describe('public Conversation contract', () => {
             }
           ]
         }
+      })
+      const turnId = restored.ok ? restored.conversation?.turns[0]?.id : undefined
+      expect(turnId).toBeDefined()
+      if (!turnId) return
+      expect(
+        await restarted.request({ action: 'readAttachment', conversationId, turnId, index: 0 })
+      ).toMatchObject({
+        ok: true,
+        attachment: { name: 'diagram.png', mimeType: 'image/png', data: 'YQ==' }
       })
 
       const second = await restarted.request({ action: 'send', projectId, prompt: 'immediate' })

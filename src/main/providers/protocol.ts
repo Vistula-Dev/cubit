@@ -290,7 +290,8 @@ export const modelsPageSchema = z.object({
         supportedReasoningEfforts: z.array(
           z.object({ reasoningEffort: z.string().min(1).max(100) })
         ),
-        defaultReasoningEffort: z.string().min(1).max(100).nullable().optional()
+        defaultReasoningEffort: z.string().min(1).max(100).nullable().optional(),
+        inputModalities: z.array(z.string().max(100)).max(100).optional()
       })
     )
     .max(1000),
@@ -342,6 +343,7 @@ export const lmStudioModelsSchema = z.object({
         capabilities: z
           .object({
             trained_for_tool_use: z.boolean().optional(),
+            vision: z.boolean().optional(),
             reasoning: z.unknown().optional()
           })
           .optional()

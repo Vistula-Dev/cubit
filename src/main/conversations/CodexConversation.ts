@@ -1,4 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import {
+  getAttachmentPolicy,
+  validateAttachments,
+  type AttachmentPolicy
+} from '../../shared/attachmentPolicy.ts'
 import {
   conversationTitleFromPrompt,
   conversationTextMax,
@@ -10,6 +18,8 @@ import {
   type ConversationRecord,
   type ConversationSkill,
   type ConversationTurnRecord,
+  type ConversationPermission,
+  type ConversationAttachment,
   type PermissionDecision
 } from '../../shared/conversations.ts'
 import {
@@ -65,6 +75,8 @@ export class CodexConversation {
   >()
   private readonly runPermissions = new Set<string>()
   private permissionRunId?: string
+  private turnPermission: ConversationPermission = 'restricted'
+  private attachmentDirectory?: string
 
   constructor(
     projectId: string,
@@ -94,6 +106,18 @@ export class CodexConversation {
 
   get active(): boolean {
     return isConversationTurnActive(this.record.turns.at(-1))
+  }
+
+  whenFinished(): Promise<void> {
+    return this.terminal ?? Promise.resolve()
+  }
+
+  async setTurnDiff(turnId: string, diff: string): Promise<void> {
+    const turn = this.record.turns.find(({ id }) => id === turnId)
+    if (!turn || isConversationTurnActive(turn)) return
+    turn.diff = diff
+    this.record.updatedAt = new Date().toISOString()
+    await this.changed()
   }
 
   projection(): Conversation {
@@ -133,8 +157,14 @@ export class CodexConversation {
     prompt: string,
     cwd: string,
     connect: ConversationConnector,
-    skill?: ConversationSkill & { path: string },
-    governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' }
+    skills: Array<ConversationSkill & { path: string }> = [],
+    governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' },
+    options: {
+      permission?: ConversationPermission
+      attachments?: ConversationAttachment[]
+      attachmentPolicy?: AttachmentPolicy
+      saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>
+    } = {}
   ): Promise<void> {
     if (this.active) throw new Error('A Conversation Turn is already active.')
     await this.pendingProcessStop
@@ -145,6 +175,8 @@ export class CodexConversation {
       messages: [this.message('user', prompt, now)],
       activities: [],
       promptOrigin: governed?.promptOrigin ?? 'user',
+      attachmentNames: options.attachments?.map(({ name }) => name) ?? [],
+      attachmentMimeTypes: options.attachments?.map(({ mimeType }) => mimeType) ?? [],
       runId: governed?.runId ?? null,
       status: 'starting',
       error: null,
@@ -162,6 +194,7 @@ export class CodexConversation {
       this.record.provider.threadId = null
     if (this.permissionRunId !== governed?.runId) this.runPermissions.clear()
     this.permissionRunId = governed?.runId
+    this.turnPermission = options.permission ?? (governed ? 'allowAll' : 'restricted')
     this.outputLimitExceeded = false
     this.stopError = undefined
     this.touch(now)
@@ -176,6 +209,34 @@ export class CodexConversation {
     this.startupController = startupController
 
     try {
+      const attachmentInputs: Array<{ type: 'image' | 'audio'; url: string }> = []
+      const attachmentPaths: string[] = []
+      if (options.attachments?.length) {
+        const issue = validateAttachments(
+          options.attachments.map((attachment) => ({
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            size: Buffer.byteLength(attachment.data, 'base64')
+          })),
+          options.attachmentPolicy ?? getAttachmentPolicy()
+        )
+        if (issue) throw new Error(issue)
+        await options.saveAttachments?.(turn.id, options.attachments)
+        this.attachmentDirectory = await mkdtemp(join(tmpdir(), 'ai-agile-attachment-'))
+        for (const [index, attachment] of options.attachments.entries()) {
+          const bytes = Buffer.from(attachment.data, 'base64')
+          if (attachment.mimeType.startsWith('image/'))
+            attachmentInputs.push({
+              type: 'image',
+              url: `data:${attachment.mimeType};base64,${attachment.data}`
+            })
+          else {
+            const path = join(this.attachmentDirectory, `${index}-${basename(attachment.name)}`)
+            await writeFile(path, bytes)
+            attachmentPaths.push(path)
+          }
+        }
+      }
       await this.changed()
       const { connection, threadId } = await (async () => {
         for (let attempt = 0; ; attempt++) {
@@ -187,8 +248,13 @@ export class CodexConversation {
             this.attachProcess(connection.process)
             const policy = {
               cwd,
-              sandbox: governed?.profile.accessScope ?? 'read-only',
-              approvalPolicy: 'never',
+              sandbox:
+                options.permission === 'restricted'
+                  ? 'read-only'
+                  : (governed?.profile.accessScope ??
+                    (options.permission ? 'workspace-write' : 'read-only')),
+              approvalPolicy:
+                options.permission && options.permission !== 'restricted' ? 'on-request' : 'never',
               serviceName: 'ai_agile',
               ...(governed ? { developerInstructions: implementationInstructions } : {}),
               ...(connection.model ? { model: connection.model } : {}),
@@ -216,9 +282,29 @@ export class CodexConversation {
         'turn/start',
         {
           threadId,
+          approvalPolicy:
+            this.turnPermission === 'restricted' || this.turnPermission === 'allowAll'
+              ? 'never'
+              : 'on-request',
+          sandboxPolicy:
+            this.turnPermission === 'restricted'
+              ? { type: 'readOnly', networkAccess: false }
+              : {
+                  type: 'workspaceWrite',
+                  writableRoots: [cwd],
+                  networkAccess: false,
+                  excludeTmpdirEnvVar: true,
+                  excludeSlashTmp: true
+                },
           input: [
-            ...(skill ? [{ type: 'skill' as const, name: skill.name, path: skill.path }] : []),
-            { type: 'text', text: prompt }
+            ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
+            {
+              type: 'text',
+              text: attachmentPaths.length
+                ? `${prompt}\n\nAttached files:\n${attachmentPaths.join('\n')}`
+                : prompt
+            },
+            ...attachmentInputs
           ],
           ...(connection.model ? { model: connection.model } : {}),
           ...(connection.effort ? { effort: connection.effort } : {})
@@ -471,12 +557,25 @@ export class CodexConversation {
       message.method === 'item/commandExecution/requestApproval'
         ? JSON.stringify([message.params.cwd, message.params.commandActions])
         : ''
-    const allowed = false
-    const remembered = false
+    const mode = this.turnPermission
+    const command = message.method === 'item/commandExecution/requestApproval'
+    const safe =
+      command &&
+      Boolean(message.params.commandActions?.length) &&
+      message.params.commandActions!.every(
+        ({ type }) => type === 'read' || type === 'listFiles' || type === 'search'
+      )
+    const remembered =
+      mode !== 'restricted' && this.runPermissions.has(permissionKey) && Boolean(permissionKey)
+    const autoApprove =
+      mode !== 'restricted' &&
+      (message.method === 'item/fileChange/requestApproval' ||
+        (command && (mode === 'allowAll' || (mode === 'allowSafe' && safe))))
+    const allowed = !remembered && !autoApprove && mode !== 'restricted' && command
     const activity = this.addActivity(
       String(message.id),
       message.method === 'item/tool/requestUserInput' ? 'userInput' : 'permission',
-      remembered ? 'completed' : allowed ? 'pending' : 'declined',
+      remembered || autoApprove ? 'completed' : allowed ? 'pending' : 'declined',
       message.method === 'item/tool/requestUserInput'
         ? 'External tool request declined'
         : remembered
@@ -486,7 +585,7 @@ export class CodexConversation {
     )
     if (activity?.status === 'pending')
       this.pendingPermissions.set(activity.id, { requestId: message.id, key: permissionKey })
-    else if (remembered) this.process?.approve(message.id)
+    else if (remembered || autoApprove) this.process?.approve(message.id)
     else this.process?.decline(message.id)
     return true
   }
@@ -512,6 +611,10 @@ export class CodexConversation {
     this.record.status = status
     this.record.error = message
     this.stopError = undefined
+    if (this.attachmentDirectory) {
+      await rm(this.attachmentDirectory, { recursive: true, force: true })
+      this.attachmentDirectory = undefined
+    }
     this.stopping = false
     this.touch()
     await this.changed()

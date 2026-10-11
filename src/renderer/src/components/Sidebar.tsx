@@ -31,6 +31,7 @@ import { providerNames, type ProviderStatus } from '../../../shared/providers'
 import { Project } from '../models/Project'
 import { WorkItem } from '../models/WorkItem'
 import { getKanbanColumn } from '../models/kanban'
+import { useSavedState } from '../utils/useSavedState'
 import ProviderSettings from './ProviderSettings'
 import {
   avatarTextColor,
@@ -56,21 +57,6 @@ interface SidebarProps {
   onRenameConversation: (conversation: Conversation) => void
   projects: Project[]
   workItems: WorkItem[]
-}
-
-function saved<T>(key: string, fallback: T): T {
-  try {
-    const value = localStorage.getItem(key)
-    return value === null ? fallback : (JSON.parse(value) as T)
-  } catch {
-    return fallback
-  }
-}
-
-function useSavedState<T>(key: string, fallback: T): [T, (value: T | ((current: T) => T)) => void] {
-  const [value, setValue] = useState<T>(() => saved(key, fallback))
-  useEffect(() => localStorage.setItem(key, JSON.stringify(value)), [key, value])
-  return [value, setValue]
 }
 
 function initials(name: string): string {
@@ -569,7 +555,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
         ref={middle}
         style={{ gridTemplateRows: `minmax(0, ${split}fr) 6px minmax(0, ${100 - split}fr)` }}
       >
-        <section aria-label="Conversations" className="min-h-0 overflow-y-auto">
+        <section aria-label="Conversations" className="min-h-0 overflow-x-hidden overflow-y-auto">
           <Group justify="space-between" pl="xs" py={4} wrap="nowrap">
             <Text fw={600} size="sm">
               Conversations
@@ -676,7 +662,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
           role="separator"
           tabIndex={0}
         />
-        <section aria-label="Projects" className="min-h-0 overflow-y-auto">
+        <section aria-label="Projects" className="min-h-0 overflow-x-hidden overflow-y-auto">
           <Text fw={600} px="xs" py={4} size="sm">
             Projects
           </Text>

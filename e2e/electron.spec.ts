@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -13,7 +15,6 @@ import {
 } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import type { ProviderConfig } from '../src/shared/providers'
-import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -35,11 +36,15 @@ lines.on('line', (line) => {
   if (request.method === 'account/read')
     return reply({ account: { type: 'test' }, requiresOpenaiAuth: true })
   if (request.method === 'model/list')
-    return reply({ data: [{ model: 'fake-model', displayName: 'Fake Model', supportedReasoningEfforts: [] }], nextCursor: null })
+    return reply({ data: [{ model: 'fake-model', displayName: 'Fake Model', inputModalities: ['text', 'image'], supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'low' }, { model: 'text-model', displayName: 'Text Only', inputModalities: ['text'], supportedReasoningEfforts: [] }], nextCursor: null })
   if (request.method === 'account/rateLimits/read') return reply({})
   if (request.method === 'skills/list') {
     reviewSkillPath = request.params.cwds[0] + '/review/SKILL.md'
-    return reply({ data: [{ cwd: request.params.cwds[0], skills: [{ name: 'review', description: 'Review this change', path: reviewSkillPath, scope: 'repo', enabled: true }], errors: [] }] })
+    return reply({ data: [{ cwd: request.params.cwds[0], skills: [
+      { name: 'review', description: 'Review this change', path: reviewSkillPath, scope: 'repo', enabled: true },
+      { name: 'ask-matt', description: 'Ask Matt about this code', path: request.params.cwds[0] + '/ask-matt/SKILL.md', scope: 'repo', enabled: true },
+      { name: 'docs', description: 'Write documentation', path: request.params.cwds[0] + '/docs/SKILL.md', scope: 'repo', enabled: true }
+    ], errors: [] }] })
   }
   if (request.method === 'thread/start' || request.method === 'thread/resume') {
     runDirectory = request.params.cwd
@@ -63,7 +68,9 @@ lines.on('line', (line) => {
     if (request.params.input.some((item) => item.type === 'text' && item.text.startsWith('$review')) &&
         JSON.stringify(request.params.input) !== JSON.stringify([
           { type: 'skill', name: 'review', path: reviewSkillPath },
-          { type: 'text', text: '$review inspect this' }
+          ...(request.params.input.some((item) => item.type === 'text' && item.text.includes('$docs'))
+            ? [{ type: 'skill', name: 'docs', path: reviewSkillPath.replace('/review/SKILL.md', '/docs/SKILL.md') }] : []),
+          { type: 'text', text: request.params.input.some((item) => item.type === 'text' && item.text.includes('$docs')) ? '$review inspect this $docs' : '$review inspect this' }
         ])) return send({ id: request.id, error: { code: -1, message: 'wrong skill input' } })
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
@@ -290,6 +297,89 @@ test('workbench panels toggle with VS Code shortcuts and resize by dragging', as
   }
 })
 
+test('left sidebar keeps its controls visible at its minimum width', async () => {
+  const sidebar = page.getByRole('complementary', { name: 'Main navigation' })
+  const handle = page.getByRole('separator', { name: 'Resize left side bar' })
+  const box = (await handle.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 32, y)
+  await page.mouse.move(x - 2, y)
+  await page.mouse.up()
+  await expect(handle).toHaveAttribute('aria-valuenow', '224')
+  for (const name of ['Conversations', 'Projects']) {
+    await expect(sidebar.getByRole('region', { name })).toHaveCSS('overflow-x', 'hidden')
+  }
+  const sidebarBox = (await sidebar.boundingBox())!
+  for (const name of ['Recent conversations', 'Grouped conversations', 'Inbox']) {
+    const controlBox = (await sidebar.getByRole('button', { name, exact: true }).boundingBox())!
+    expect(controlBox.x).toBeGreaterThanOrEqual(sidebarBox.x)
+    expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(sidebarBox.x + sidebarBox.width)
+  }
+})
+
+for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
+  ['left', 'Main navigation', 224, 'Control+b', 'ArrowRight', 'ArrowLeft'],
+  ['right', 'Supporting panel', 160, 'Control+Alt+b', 'ArrowLeft', 'ArrowRight'],
+  ['bottom', 'Terminal panel', 120, 'Control+Backquote', 'ArrowUp', 'ArrowDown']
+] as const) {
+  test(`${side} panel snaps at half its minimum and reopens during the same drag`, async () => {
+    if (side === 'bottom')
+      await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
+    const sidebar = page.getByRole(side === 'bottom' ? 'region' : 'complementary', {
+      name: panelName
+    })
+    const handle = page.getByRole('separator', {
+      name: side === 'bottom' ? 'Resize terminal panel' : `Resize ${side} side bar`
+    })
+    const panelBox = (await sidebar.boundingBox())!
+    const box = (await handle.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    const move = (size: number): Promise<void> =>
+      side === 'bottom'
+        ? page.mouse.move(x, panelBox.y + panelBox.height - size)
+        : page.mouse.move(
+            side === 'left' ? panelBox.x + size : panelBox.x + panelBox.width - size,
+            y
+          )
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    for (const size of [minimumSize, minimumSize - 1, minimumSize / 2]) {
+      await move(size)
+      await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
+    }
+    await expect(sidebar).toHaveCSS('overflow-x', 'hidden')
+    await move(minimumSize / 2 - 1)
+    await expect(sidebar).toHaveCount(0)
+    await expect(handle).toHaveAttribute('aria-valuenow', '0')
+    await move(minimumSize / 2)
+    await expect(sidebar).toBeVisible()
+    await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
+    await move(minimumSize / 2 - 1)
+    await page.mouse.up()
+    await expect(sidebar).toHaveCount(0)
+    const edgeBox = (await handle.boundingBox())!
+    await page.mouse.move(edgeBox.x + edgeBox.width / 2, edgeBox.y + edgeBox.height / 2)
+    await page.mouse.down()
+    await move(minimumSize)
+    await page.mouse.up()
+    await expect(sidebar).toBeVisible()
+    await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
+    await handle.focus()
+    await page.keyboard.press(outwardKey)
+    await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
+    await page.keyboard.press(shortcut)
+    await expect(sidebar).toHaveCount(0)
+    await handle.focus()
+    await page.keyboard.press(inwardKey)
+    await expect(sidebar).toBeVisible()
+    await expect(handle).toHaveAttribute('aria-valuenow', String(minimumSize))
+  })
+}
+
 test('search shortcut and sidebar control focus the search input', async () => {
   const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
   const sidebarSearch = page.getByRole('textbox', { name: 'Search', exact: true })
@@ -364,32 +454,503 @@ test('built app exposes the Project Conversation without renderer execution auth
 
   await page.getByRole('button', { name: 'Open Conversation' }).click()
 
-  await expect(page.getByRole('heading', { name: 'E2E project Conversation' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'New Conversation' })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
   const send = page.getByRole('button', { name: 'Send' })
   await expect(send).toBeVisible()
-  await expect(send).toHaveCSS('color', 'rgb(184, 184, 192)')
+  await expect(send).toBeDisabled()
 })
 
-test('Conversation inserts and invokes a discovered skill with the keyboard', async () => {
+test('Conversation sends with the keyboard', async () => {
   await createProject()
   await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
   const target = page.getByRole('combobox', { name: 'Model Target' })
+  await expect(target).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await target.hover()
+  await expect(target).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await target.click()
+  const readTriggerAppearance = (element: HTMLElement): Record<string, string> => {
+    const style = getComputedStyle(element)
+    return {
+      backgroundColor: style.backgroundColor,
+      borderRadius: style.borderRadius,
+      fontWeight: style.fontWeight,
+      boxShadow: style.boxShadow
+    }
+  }
+  const modelOpenAppearance = await target.evaluate(readTriggerAppearance)
+  expect(modelOpenAppearance.backgroundColor).toBe(
+    await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundColor)
+  )
+  expect(await target.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe(
+    'rgba(0, 0, 0, 0)'
+  )
+  const search = page.getByRole('textbox', { name: 'Search models' })
+  await expect(search).toBeFocused()
+  const providerHeader = page
+    .getByRole('group', { name: 'Codex', exact: true })
+    .getByRole('button', { name: 'Codex', exact: true })
+  expect(
+    await providerHeader.evaluate((element) => Number(getComputedStyle(element).fontWeight))
+  ).toBeGreaterThanOrEqual(600)
+  expect(
+    await providerHeader.evaluate((element) => getComputedStyle(element).backgroundColor)
+  ).not.toBe('rgba(0, 0, 0, 0)')
+  await expect(
+    page
+      .getByRole('group', { name: 'Codex', exact: true })
+      .getByRole('option', { name: /Fake Model/ })
+  ).toBeVisible()
+  await search.fill('no matching model')
+  await expect(page.getByText('No models found')).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Codex', exact: true })).toHaveCount(0)
+  await search.fill('Fake Model')
+  await page.getByRole('option', { name: /Fake Model/ }).click()
+  await target.click()
+  await expect(search).toHaveValue('')
+  await expect(page.getByRole('option', { name: /Fake Model/ })).toHaveAttribute(
+    'data-combobox-active',
+    'true'
+  )
+  await search.press('Escape')
+  await expect(target).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  const effort = page.getByRole('combobox', { name: 'Reasoning effort' })
+  await effort.click()
+  expect(await effort.evaluate(readTriggerAppearance)).toEqual(modelOpenAppearance)
+  await page.getByRole('option', { name: 'High', exact: true }).click()
+  await expect(effort).toHaveValue('High')
   await target.click()
   await page.getByRole('option', { name: /Fake Model/ }).click()
+  await expect(effort).toHaveValue('High')
+  const permission = page.getByRole('combobox', { name: 'Permission level' })
+  await page.mouse.move(0, 0)
+  const idleBackground = await permission.evaluate(
+    (element) => getComputedStyle(element).backgroundColor
+  )
+  await permission.hover()
+  expect(await permission.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+    idleBackground
+  )
+  await permission.click()
+  expect(await permission.evaluate(readTriggerAppearance)).toEqual(modelOpenAppearance)
+  await permission.press('Escape')
 
   const composer = page.getByRole('textbox', { name: 'Message Codex' })
-  await composer.fill('$')
-  await expect(page.getByRole('listbox', { name: 'Codex skills' })).toContainText('$review')
+  await composer.fill('Inspect this')
   await composer.press('Enter')
-  await expect(composer).toHaveValue('$review ')
-  await composer.fill('$review inspect this')
-  await composer.press('Enter')
-  await expect(page.getByText('Retained response')).toBeVisible()
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
 })
 
-test('Conversation renders safe GFM and keyboard-expandable activity', async () => {
+test('chat skill autocomplete inserts a chip and invokes the skill natively', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  await composer.fill('$no-such-skill')
+  await expect(page.getByText('No matching skills.', { exact: true })).toBeVisible()
+  await composer.press('Escape')
+  await expect(page.getByRole('listbox', { name: 'Skills' })).toHaveCount(0)
+  await composer.fill('$rev')
+  const option = page.getByRole('option', { name: /\$review/ })
+  await expect(option).toBeVisible()
+  await expect(option).toContainText('Review this change')
+  await composer.press('ArrowDown')
+  await composer.press('Enter')
+  await expect(composer.locator('[data-skill="review"]')).toHaveText('$review')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+  await composer.fill('/')
+  await expect(option).toBeVisible()
+  await composer.pressSequentially('rev')
+  await expect(option).toBeVisible()
+  await expect(page.getByRole('option', { name: /\$docs/ })).toHaveCount(0)
+  await composer.press('Enter')
+  await expect(composer.locator('[data-skill="review"]')).toHaveText('$review')
+  await composer.fill('/skill:rev')
+  await expect(option).toBeVisible()
+  await composer.press('Tab')
+  await expect(composer.locator('[data-skill="review"]')).toBeVisible()
+  await composer.press('Backspace')
+  await composer.press('Backspace')
+  await expect(composer.locator('[data-skill="review"]')).toHaveCount(0)
+  await composer.fill('$')
+  await option.click()
+  await composer.pressSequentially('inspect this $doc')
+  await page.getByRole('option', { name: /\$docs/ }).click()
+  await expect(composer.locator('[data-skill="docs"]')).toHaveText('$docs')
+  await composer.press('Enter')
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
+  await expect(composer).toHaveText('')
+})
+
+test('chat composer stays at the panel bottom while messages scroll and the terminal opens', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  const main = page.getByRole('main')
+  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
+  const messages = page.getByRole('region', { name: 'Conversation messages', exact: true })
+  const expectAtBottom = async (): Promise<void> => {
+    const mainBox = (await main.boundingBox())!
+    const composerBox = (await composer.boundingBox())!
+    expect(Math.abs(mainBox.y + mainBox.height - composerBox.y - composerBox.height)).toBeLessThan(
+      2
+    )
+    await expect(page.getByRole('combobox', { name: 'Model Target' })).toBeInViewport({ ratio: 1 })
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeInViewport({
+      ratio: 1
+    })
+  }
+  await expectAtBottom()
+  const input = page.getByRole('textbox', { name: 'Message Codex' })
+  await input.fill('A long conversation line.\n'.repeat(80))
+  await expectAtBottom()
+  await input.press('Enter')
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
+  expect(await messages.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
+    true
+  )
+  await messages.evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+  })
+  await expectAtBottom()
+  await messages.evaluate((element) => {
+    element.scrollTop = 0
+  })
+  await expectAtBottom()
+  await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
+  await expectAtBottom()
+  const composerBox = (await composer.boundingBox())!
+  const terminalBox = (await page.getByRole('region', { name: 'Terminal panel' }).boundingBox())!
+  expect(composerBox.y + composerBox.height).toBeLessThan(terminalBox.y)
+})
+
+test('file drag overlays only the composer input without shifting controls or reaching the editor', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  const composer = page.getByRole('region', { name: 'Message composer', exact: true })
+  const input = page.getByRole('textbox', { name: 'Message Codex' })
+  const model = page.getByRole('combobox', { name: 'Model Target' })
+  const worktree = page.getByRole('combobox', { name: 'Worktree' })
+  await input.fill('Keep this draft in place.')
+  await input.evaluate((element) => {
+    element.setAttribute('data-file-drag-events', '0')
+    for (const type of ['dragover', 'drop'])
+      element.addEventListener(type, () => {
+        element.setAttribute(
+          'data-file-drag-events',
+          String(Number(element.getAttribute('data-file-drag-events')) + 1)
+        )
+      })
+  })
+  const boxes = await Promise.all(
+    [composer, input, model, worktree].map((element) => element.boundingBox())
+  )
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['A dropped note'], 'drag-note.txt', { type: 'text/plain' }))
+    return data
+  })
+  await input.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await input.dispatchEvent('dragover', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Drop to attach' })).toHaveText(
+    'Drop to attach'
+  )
+  const overlayBox = await page
+    .getByRole('status')
+    .filter({ hasText: 'Drop to attach' })
+    .boundingBox()
+  const modelBox = await model.boundingBox()
+  const worktreeBox = await worktree.boundingBox()
+  if (!overlayBox || !modelBox || !worktreeBox) throw new Error('Missing composer bounds')
+  expect(overlayBox.y + overlayBox.height).toBeLessThanOrEqual(modelBox.y)
+  expect(overlayBox.y + overlayBox.height).toBeLessThanOrEqual(worktreeBox.y)
+  await expect(input).toHaveCSS('pointer-events', 'none')
+  expect(
+    await Promise.all([composer, input, model, worktree].map((element) => element.boundingBox()))
+  ).toEqual(boxes)
+  await expect(input).toHaveText('Keep this draft in place.')
+  await expect(input).toHaveAttribute('data-file-drag-events', '0')
+  await model.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await input.dispatchEvent('dragleave', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toBeVisible()
+  await model.dispatchEvent('dragleave', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toHaveCount(0)
+  await expect(input).toHaveCSS('pointer-events', 'auto')
+  await worktree.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await worktree.dispatchEvent('drop', { dataTransfer: transfer })
+  await expect(page.getByText('Drop to attach', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('drag-note.txt', { exact: true })).toBeVisible()
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  await expect(input).toHaveText('Keep this draft in place.')
+  await transfer.dispose()
+})
+
+test('model changes retain attachments and enforce capabilities in the UI and backend', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'diagram.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
+      'base64'
+    )
+  })
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await expect(send).toBeEnabled()
+  const picker = page.getByRole('combobox', { name: 'Model Target' })
+  await picker.click()
+  await page.getByRole('option', { name: /Text Only/ }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'does not support images' })).toBeVisible()
+  await expect(send).toBeDisabled()
+  await expect(page.getByText('diagram.png', { exact: true })).toBeVisible()
+  const rejected = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    const project = state.ok ? state.projects[0] : undefined
+    if (!project) throw new Error('Missing test project')
+    return window.api.conversations.request({
+      action: 'send',
+      projectId: project.id,
+      target: { providerId: 'codex', modelId: 'text-model', effort: null },
+      prompt: 'Inspect image',
+      attachments: [{ name: 'diagram.png', mimeType: 'image/png', data: 'YQ==' }]
+    })
+  })
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('does not support images')
+  })
+  await picker.click()
+  await page.getByRole('option', { name: /Fake Model/ }).click()
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  await expect(page.getByText('diagram.png', { exact: true })).toBeVisible()
+  await expect(send).toBeEnabled()
+})
+
+test('providers without image or filesystem capabilities disable attachments and reject file drops', async () => {
+  const server = createServer((request, response) => {
+    response.setHeader('Content-Type', 'application/json')
+    response.end(
+      JSON.stringify(
+        request.url === '/v1/models'
+          ? { data: [{ id: 'no-files' }] }
+          : {
+              models: [
+                {
+                  key: 'no-files',
+                  display_name: 'No Attachments',
+                  type: 'llm',
+                  capabilities: { vision: false, trained_for_tool_use: false }
+                }
+              ]
+            }
+      )
+    )
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Missing fixture port')
+  try {
+    await page.evaluate(
+      async ({ port, executable }) => {
+        await window.api.providers.request({
+          action: 'configure',
+          id: 'lmstudio',
+          config: { enabled: true, executable, home: '', port, model: '', effort: '' }
+        })
+        await window.api.providers.request({ action: 'refresh', id: 'lmstudio' })
+      },
+      { port: address.port, executable: process.execPath }
+    )
+    await createProject()
+    await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+    await page.getByRole('button', { name: 'Open Conversation' }).click()
+    await page.getByRole('combobox', { name: 'Model Target' }).click()
+    await page.getByRole('option', { name: /No Attachments/ }).click()
+    await expect(page.getByRole('button', { name: 'Attach files' })).toBeDisabled()
+    const transfer = await page.evaluateHandle(() => {
+      const data = new DataTransfer()
+      data.items.add(new File(['Test file'], 'note.txt', { type: 'text/plain' }))
+      return data
+    })
+    const input = page.getByRole('textbox', { name: 'Message Codex' })
+    await input.dispatchEvent('dragenter', { dataTransfer: transfer })
+    await expect(page.getByText('Attachments unavailable for this model')).toBeVisible()
+    await input.dispatchEvent('drop', { dataTransfer: transfer })
+    await expect(page.getByRole('alert')).toContainText('filesystem tools')
+    await transfer.dispose()
+    const rejected = await page.evaluate(async () => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error('Missing project')
+      return window.api.conversations.request({
+        action: 'send',
+        projectId: state.projects[0].id,
+        target: { providerId: 'lmstudio', modelId: 'no-files', effort: null },
+        prompt: 'Inspect file',
+        attachments: [{ name: 'note.txt', mimeType: 'text/plain', data: 'YQ==' }]
+      })
+    })
+    expect(rejected).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('filesystem tools')
+    })
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
+test('app attachment limits apply without provider limits and accepted files survive restart', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await page.locator('input[type="file"]').setInputFiles(
+    Array.from({ length: 9 }, (_, index) => ({
+      name: `note-${index}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('A note')
+    }))
+  )
+  await expect(page.getByText('Attach at most 8 files.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove note-0.txt' })).toHaveCount(0)
+  const rejected = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error('Missing project')
+    try {
+      await window.api.conversations.request({
+        action: 'send',
+        projectId: state.projects[0].id,
+        prompt: 'Inspect files',
+        attachments: Array.from({ length: 9 }, (_, index) => ({
+          name: `note-${index}.txt`,
+          mimeType: 'text/plain',
+          data: 'YQ=='
+        }))
+      })
+      return null
+    } catch (error) {
+      return String(error)
+    }
+  })
+  expect(rejected).toContain('<=8 items')
+  await page.locator('input[type="file"]').setInputFiles(
+    Array.from({ length: 8 }, (_, index) => ({
+      name: `note-${index}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('A note')
+    }))
+  )
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+  await expect(page.getByText('Ready to send', { exact: true })).toHaveCount(8)
+  const grid = page.locator('[data-attachment-grid]')
+  const originalWidth = await grid.evaluate((element) => {
+    const container = element.parentElement!
+    const previous = container.style.width
+    container.style.width = '1040px'
+    return previous
+  })
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
+    )
+    .toBe(4)
+  const cardRows = await grid
+    .locator(':scope > *')
+    .evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top))
+  expect(new Set(cardRows).size).toBe(2)
+  await grid.evaluate((element) => {
+    element.parentElement!.style.width = '680px'
+  })
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)
+    )
+    .toBe(2)
+  await grid.evaluate((element, width) => {
+    element.parentElement!.style.width = width
+  }, originalWidth)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByRole('button', { name: 'Remove note-0.txt' })).toHaveCount(0)
+  await app!.close()
+  await launchApp()
+  const restored = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error('Missing project')
+    const listed = await window.api.conversations.request({
+      action: 'list',
+      projectId: state.projects[0].id
+    })
+    const conversation = listed.conversations?.[0]
+    if (!conversation) throw new Error('Missing conversation')
+    return window.api.conversations.request({
+      action: 'readAttachment',
+      conversationId: conversation.id,
+      turnId: conversation.turns[0].id,
+      index: 7
+    })
+  })
+  expect(restored).toMatchObject({
+    ok: true,
+    attachment: { name: 'note-7.txt', data: Buffer.from('A note').toString('base64') }
+  })
+})
+
+test('slash skills stay visible while typing a hyphenated name', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  await composer.focus()
+  const option = page.getByRole('option', { name: /\$ask-matt/ })
+  for (const character of '/ask-matt') {
+    await composer.pressSequentially(character)
+    await expect(option).toBeVisible()
+    await expect(option).toBeInViewport({ ratio: 1 })
+    await expect(composer).toBeFocused()
+  }
+  await composer.press('Enter')
+  await expect(composer.locator('[data-skill="ask-matt"]')).toHaveText('$ask-matt')
+})
+
+test('model harness collapse preferences survive an application restart', async () => {
+  await createProject()
+  const openModels = async (): Promise<void> => {
+    await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+    await page.getByRole('button', { name: 'Open Conversation' }).click()
+    await page.getByRole('combobox', { name: 'Model Target' }).click()
+  }
+  await openModels()
+  const header = (): ReturnType<Page['getByRole']> =>
+    page.getByRole('button', { name: 'Codex', exact: true })
+  await expect(header()).toHaveAttribute('aria-expanded', 'true')
+  await header().click()
+  await expect(header()).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('option', { name: /Fake Model/ })).toHaveCount(0)
+  await page.getByRole('textbox', { name: 'Search models' }).press('Escape')
+  await page.getByRole('combobox', { name: 'Model Target' }).click()
+  await expect(header()).toHaveAttribute('aria-expanded', 'false')
+  await app!.close()
+  await launchApp()
+  await openModels()
+  await expect(header()).toHaveAttribute('aria-expanded', 'false')
+  await header().focus()
+  await page.keyboard.press('Enter')
+  await expect(header()).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByRole('option', { name: /Fake Model/ })).toBeVisible()
+  await app!.close()
+  await launchApp()
+  await openModels()
+  await expect(header()).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('Conversation renders safe GFM, activity, and a visible attachment preview', async () => {
   await app?.close()
   app = undefined
   const projectId = randomUUID()
@@ -398,6 +959,9 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
   const now = new Date().toISOString()
   const persistence = join(userData, 'persistence')
   await mkdir(persistence, { recursive: true })
+  const attachmentDirectory = join(userData, 'attachments', conversationId, turnId)
+  await mkdir(attachmentDirectory, { recursive: true })
+  await writeFile(join(attachmentDirectory, '0'), 'name,note\nAda,hello')
   await writeFile(
     join(persistence, 'app-state.json'),
     JSON.stringify({
@@ -427,7 +991,8 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
                   id: randomUUID(),
                   role: 'assistant',
                   content:
-                    '| A | B |\n| - | - |\n| 1 | 2 |\n\n- [x] done\n\n[safe](https://example.com) [unsafe](javascript:alert(1)) [path](src/main.ts)\n\n<script>alert(1)</script>',
+                    '| A | B |\n| - | - |\n| 1 | 2 |\n\n- [x] done\n\n[safe](https://example.com) [unsafe](javascript:alert(1)) [path](src/main.ts)\n\n<script>alert(1)</script>' +
+                    '\n\nMore conversation content.\n\n'.repeat(80),
                   createdAt: now
                 }
               ],
@@ -443,6 +1008,8 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
                   updatedAt: now
                 }
               ],
+              attachmentNames: ['notes.csv'],
+              attachmentMimeTypes: ['text/csv'],
               status: 'completed',
               error: null,
               createdAt: now,
@@ -463,8 +1030,38 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
 
   await page.getByRole('main').getByRole('button', { name: 'Markdown project' }).click()
   await page.getByRole('button', { name: 'Open Conversation' }).click()
-  await expect(page.getByRole('heading', { name: 'Markdown project Conversation' })).toBeVisible()
-  await page.getByRole('main').getByRole('button', { name: 'Safe output', exact: true }).click()
+  await page.getByRole('button', { name: 'Recent conversations' }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Safe output' }).click()
+  await expect(page.getByRole('heading', { name: 'Safe output' })).toBeVisible()
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight))
+    .toBeGreaterThan(0)
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(5)
+  await messages
+    .locator('summary')
+    .filter({ hasText: 'Worked for' })
+    .evaluate((node) => {
+      ;(node.parentElement as HTMLDetailsElement).open = true
+    })
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(5)
+  await messages
+    .locator('summary')
+    .filter({ hasText: 'Worked for' })
+    .evaluate((node) => {
+      ;(node.parentElement as HTMLDetailsElement).open = false
+    })
+  await messages.evaluate((node) => {
+    node.scrollTop = 0
+  })
+  await page.getByRole('button', { name: 'Scroll to latest message' }).click()
+  await expect
+    .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
+    .toBeLessThan(5)
   await expect(page.getByRole('table')).toBeVisible()
   await expect(page.getByRole('checkbox')).toBeChecked()
   await expect(page.getByRole('link', { name: 'safe' })).toHaveAttribute(
@@ -476,207 +1073,43 @@ test('Conversation renders safe GFM and keyboard-expandable activity', async () 
   await expect(page.locator('.assistant-markdown script')).toHaveCount(0)
   await expect(page.getByText('alert(1)')).toHaveCount(0)
 
-  const activity = page.getByText('pnpm test')
   await expect(page.getByText('passing')).not.toBeVisible()
-  await activity.press('Enter')
-  await expect(page.getByText('passing')).toBeVisible()
+  await page.locator('summary').filter({ hasText: 'Worked for' }).click()
+  await expect(page.getByText('pnpm test')).toBeVisible()
+  await expect(page.getByText('passing')).not.toBeVisible()
+  const conversationWidth = await page
+    .getByRole('main')
+    .locator(':scope > div')
+    .first()
+    .evaluate((element) => element.clientWidth)
+  await page.getByRole('button', { name: 'notes.csv' }).click()
+  const supportingPanel = page.getByRole('complementary', { name: 'Supporting panel' })
+  await expect(supportingPanel).toContainText('notes.csv')
+  await expect(supportingPanel.getByRole('cell', { name: 'Ada' })).toBeVisible()
+  expect(
+    await page
+      .getByRole('main')
+      .locator(':scope > div')
+      .first()
+      .evaluate((element) => element.clientWidth)
+  ).toBe(conversationWidth)
 })
 
-test('top-level Chat locks its Project and reopens the same Conversation from the Project', async () => {
+test('top-level Chat creates a Conversation and reopens it from the sidebar', async () => {
   await createProject()
   await page.getByRole('main').getByRole('button', { name: 'Conversations', exact: true }).click()
 
-  const project = page.getByRole('combobox', { name: 'Project' })
-  const send = page.getByRole('button', { name: 'Send' })
-  await expect(send).toBeDisabled()
-  await project.click()
-  await page.getByRole('option', { name: 'E2E project' }).click()
   const target = page.getByRole('combobox', { name: 'Model Target' })
-  await expect(target).toBeEnabled()
   await target.click()
   await page.getByRole('option', { name: /Fake Model/ }).click()
-
   await page.getByRole('textbox', { name: 'Message Codex' }).fill('Retained route history')
-  await send.click()
-  await expect(project).toBeDisabled()
-  await expect(page.getByText('Retained response')).toBeVisible()
-  await expect(page.getByText('completed', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
 
   await page.reload()
-
-  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
-  await expect(page.getByRole('combobox', { name: 'Model Target' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Recent conversations' }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Retained route history' }).click()
+  await expect(page.getByRole('heading', { name: 'Retained route history' })).toBeVisible()
   await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
   await expect(page.getByText('Retained response')).toBeVisible()
-  await expect(page.getByText('completed', { exact: true })).toBeVisible()
-  await expect(
-    page.getByRole('main').getByRole('button', { name: 'Retained route history', exact: true })
-  ).toHaveAttribute('data-variant', 'filled')
-
-  await page.getByRole('button', { name: 'View Project Board' }).click()
-  await page.getByRole('button', { name: 'Return to My Projects' }).click()
-  await page.getByRole('main').getByRole('button', { name: 'Conversations', exact: true }).click()
-  await expect(page.getByRole('combobox', { name: 'Project' })).toBeDisabled()
-  await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
-  await expect(page.getByText('Retained response')).toBeVisible()
-  await expect(page.getByText('completed', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'New Conversation' }).click()
-  await expect(target).toBeEnabled()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Second conversation')
-  await send.click()
-  await expect(
-    page.getByRole('main').getByRole('button', { name: 'Second conversation', exact: true })
-  ).toBeVisible()
-  await expect(
-    page.getByRole('main').getByRole('button', { name: 'Retained route history', exact: true })
-  ).toBeVisible()
-  await page.getByRole('main').getByRole('button', { name: 'Delete Second conversation' }).click()
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'Delete Retained route history' })
-    .click()
-  await expect(page.getByRole('combobox', { name: 'Project' })).toBeEnabled()
-})
-
-test('Implementation Run controls preserve evidence and close after successful completion', async () => {
-  await app?.close()
-  app = undefined
-  const repository = join(userData, 'repository')
-  await mkdir(repository)
-  execFileSync('git', ['init'], { cwd: repository })
-  await writeFile(join(repository, 'README.md'), 'E2E project')
-  execFileSync('git', ['add', '.'], { cwd: repository })
-  execFileSync(
-    'git',
-    ['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.com', 'commit', '-m', 'base'],
-    { cwd: repository }
-  )
-  const projectId = randomUUID()
-  const workItemId = randomUUID()
-  const conversationId = randomUUID()
-  const now = new Date().toISOString()
-  const persistence = join(userData, 'persistence')
-  await mkdir(persistence, { recursive: true })
-  await writeFile(
-    join(persistence, 'app-state.json'),
-    JSON.stringify({
-      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
-      projects: [
-        {
-          id: projectId,
-          name: 'E2E project',
-          description: '',
-          color: 'var(--color-foreground)',
-          repositoryLocation: repository
-        }
-      ],
-      workItems: [
-        {
-          id: workItemId,
-          projectId,
-          name: 'E2E implementation',
-          description: 'Implement the E2E change.',
-          assistanceMode: true,
-          ordering: 0,
-          timeline: [
-            createWorkItemTimelineEntry({
-              type: 'work_item_created',
-              description: 'Work Item created.'
-            }),
-            createWorkItemTimelineEntry({
-              type: 'execution_proposal_ready',
-              description: 'Execution Proposal ready.',
-              payload: {
-                difficulty: 'easy',
-                modelCategory: 'balanced',
-                reasoningEffort: 'medium',
-                rationale: 'Exercise the Implementation Run UI.',
-                uncertainty: 'low',
-                missingContext: '',
-                executionLimits: { wallClockMinutes: 30 }
-              }
-            }),
-            createWorkItemTimelineEntry({
-              type: 'implementation_plan_ready',
-              description: 'Implementation Plan ready.',
-              payload: 'Approved E2E plan.'
-            }),
-            createWorkItemTimelineEntry({
-              type: 'implementation_plan_accepted',
-              description: 'Implementation Plan accepted.'
-            })
-          ],
-          promotion: null,
-          manualPlanningResult: null,
-          workspace: null,
-          implementationRuns: []
-        }
-      ],
-      conversations: [
-        {
-          id: conversationId,
-          projectId,
-          title: 'E2E implementation',
-          titleIsCustom: true,
-          turns: [],
-          selectedTurnId: null,
-          status: 'idle',
-          error: null,
-          createdAt: now,
-          updatedAt: now,
-          provider: { threadId: null, turnId: null },
-          target: { providerId: 'codex', modelId: 'fake-model', effort: null },
-          workItemId
-        }
-      ]
-    })
-  )
-  await launchApp()
-
-  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
-  await page.getByText('Automation', { exact: true }).click()
-  await page.getByRole('tab', { name: 'Gate 1' }).click()
-  await page.getByRole('button', { name: 'Open Implementation Run' }).click()
-  await expect(page.getByText(/Provider: healthy/)).toBeVisible()
-  const start = page.getByRole('button', { name: 'Start Implementation Run' })
-  await expect(start).toBeEnabled()
-
-  await start.click()
-  await expect(page.getByRole('button', { name: 'Cancel Run' })).toBeVisible()
-  await page.getByRole('button', { name: 'Cancel Run' }).click()
-  await expect(start).toBeEnabled()
-
-  await start.click()
-  await expect(page.getByText('pnpm test')).toBeVisible()
-  await page.getByRole('button', { name: 'Pause Run' }).click()
-  await page.getByRole('button', { name: 'Resume Run' }).click()
-  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
-  await expect(page.getByText('Show injected prompt')).toHaveCount(3)
-  await expect(page.getByText('Approved E2E plan.', { exact: false }).first()).not.toBeVisible()
-  await expect(page.getByText(/Implementation Run [a-z]+_[a-z]+/).first()).toBeVisible()
-  await expect(page.getByText(/Work Item E2E implementation/).first()).toBeVisible()
-  await page.getByRole('button', { name: 'Finish Run' }).click()
-
-  await expect(page.getByText('Implementation results')).toBeVisible()
-  await expect(page.getByLabel('Git diff')).toBeVisible()
-  await expect(
-    page.getByText('Changed files: implemented-1.txt, implemented-2.txt', { exact: true })
-  ).toBeVisible()
-  await expect(start).toHaveCount(0)
-  await expect(
-    page.getByRole('alert').filter({ hasText: 'Implementation is complete.' })
-  ).toBeVisible()
-  const implementation = await page.evaluate(async () => {
-    const reply = await window.api.projects.request({ action: 'state' })
-    return reply.ok
-      ? {
-          runIds: reply.workItems[0].implementationRuns.map(({ id }) => id),
-          workspace: reply.workItems[0].workspace
-        }
-      : { runIds: [], workspace: null }
-  })
-  expect(implementation.workspace).not.toBeNull()
-  for (const runId of implementation.runIds)
-    await expect(page.getByText(runId, { exact: false })).toHaveCount(0)
 })

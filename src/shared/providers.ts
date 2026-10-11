@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 
 export const providerIds = ['codex', 'ollama', 'lmstudio'] as const
 export const providerIdSchema = z.enum(providerIds)
@@ -38,7 +39,8 @@ export const providerModelSchema = z
     name: label,
     efforts: z.array(label).max(100).nullable(),
     defaultEffort: label.nullable(),
-    thinking: z.boolean().nullable()
+    thinking: z.boolean().nullable(),
+    capabilities: modelCapabilitiesSchema.optional()
   })
   .strict()
 export type ProviderModel = z.infer<typeof providerModelSchema>

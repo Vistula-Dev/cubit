@@ -5,27 +5,30 @@ type PermissionHandler = (id: string, decision: PermissionDecision) => Promise<v
 
 function PermissionControls({
   activityId,
-  onPermission
+  onPermission,
+  allowForRun
 }: {
   activityId: string
   onPermission: PermissionHandler
+  allowForRun: boolean
 }): React.JSX.Element {
   return (
     <Group mt="xs">
       <Button
-        className="!bg-background-secondary !text-foreground"
+        className="!bg-foreground !text-background"
         onClick={() => void onPermission(activityId, 'allowOnce')}
       >
         Allow once
       </Button>
       <Button
-        className="!bg-background-secondary !text-foreground"
+        className="!bg-foreground !text-background"
+        disabled={!allowForRun}
         onClick={() => void onPermission(activityId, 'allowForRun')}
       >
         Allow for Run
       </Button>
       <Button
-        className="!bg-background-secondary !text-foreground"
+        className="!bg-background !text-foreground"
         onClick={() => void onPermission(activityId, 'deny')}
         variant="default"
       >
@@ -37,10 +40,12 @@ function PermissionControls({
 
 function Activity({
   activity,
-  onPermission
+  onPermission,
+  allowForRun
 }: {
   activity: ConversationActivity
   onPermission?: PermissionHandler
+  allowForRun: boolean
 }): React.JSX.Element {
   return (
     <details
@@ -62,7 +67,11 @@ function Activity({
         </Code>
       )}
       {activity.type === 'permission' && activity.status === 'pending' && onPermission && (
-        <PermissionControls activityId={activity.id} onPermission={onPermission} />
+        <PermissionControls
+          activityId={activity.id}
+          onPermission={onPermission}
+          allowForRun={allowForRun}
+        />
       )}
     </details>
   )
@@ -70,10 +79,12 @@ function Activity({
 
 export function ConversationActivityTimeline({
   activities,
-  onPermission
+  onPermission,
+  allowForRun = false
 }: {
   activities: ConversationActivity[]
   onPermission?: PermissionHandler
+  allowForRun?: boolean
 }): React.JSX.Element | null {
   if (!activities.length) return null
   return (
@@ -82,7 +93,12 @@ export function ConversationActivityTimeline({
         Activity
       </Text>
       {activities.map((activity) => (
-        <Activity activity={activity} key={activity.id} onPermission={onPermission} />
+        <Activity
+          activity={activity}
+          key={activity.id}
+          onPermission={onPermission}
+          allowForRun={allowForRun}
+        />
       ))}
     </Stack>
   )

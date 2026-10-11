@@ -1,4 +1,6 @@
 import { join } from 'node:path'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import type { ConversationAttachment } from '../../shared/conversations.ts'
 import { AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
 import {
   appStateDocumentSchema,
@@ -28,6 +30,34 @@ export class PersistenceService {
 
   workspaceDirectory(workItemId: string): string {
     return join(this.userDataPath, 'workspaces', workItemId)
+  }
+
+  private attachmentDirectory(conversationId: string): string {
+    return join(this.userDataPath, 'attachments', conversationId)
+  }
+
+  async saveAttachments(
+    conversationId: string,
+    turnId: string,
+    attachments: ConversationAttachment[]
+  ): Promise<void> {
+    const directory = join(this.attachmentDirectory(conversationId), turnId)
+    await mkdir(directory, { recursive: true })
+    await Promise.all(
+      attachments.map((attachment, index) =>
+        writeFile(join(directory, String(index)), Buffer.from(attachment.data, 'base64'))
+      )
+    )
+  }
+
+  async readAttachment(conversationId: string, turnId: string, index: number): Promise<string> {
+    return (
+      await readFile(join(this.attachmentDirectory(conversationId), turnId, String(index)))
+    ).toString('base64')
+  }
+
+  async deleteAttachments(conversationId: string): Promise<void> {
+    await rm(this.attachmentDirectory(conversationId), { recursive: true, force: true })
   }
 
   async load(): Promise<PersistenceResult<PersistedAppState>> {

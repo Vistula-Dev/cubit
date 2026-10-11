@@ -17,15 +17,48 @@ index 1111111..2222222 100644
   assert.deepEqual(
     lines.map(({ kind, oldLine, newLine }) => ({ kind, oldLine, newLine })),
     [
-      { kind: 'file', oldLine: null, newLine: null },
-      { kind: 'metadata', oldLine: null, newLine: null },
-      { kind: 'metadata', oldLine: null, newLine: null },
-      { kind: 'metadata', oldLine: null, newLine: null },
-      { kind: 'hunk', oldLine: null, newLine: null },
+      { kind: 'skip', oldLine: null, newLine: null },
       { kind: 'context', oldLine: 2, newLine: 2 },
       { kind: 'deletion', oldLine: 3, newLine: null },
       { kind: 'addition', oldLine: null, newLine: 3 },
       { kind: 'context', oldLine: 4, newLine: 4 }
     ]
   )
+  assert.equal(lines[0].content, '1 line unchanged')
+})
+
+test('summarizes gaps between diff hunks', () => {
+  const lines = parseGitDiff(`diff --git a/file b/file
+@@ -1,2 +1,2 @@
+ first
+-old
++new
+@@ -8,2 +8,2 @@
+ later
+-before
++after
+`)
+  assert.deepEqual(
+    lines.filter(({ kind }) => kind === 'skip').map(({ content }) => content),
+    ['5 lines unchanged']
+  )
+  assert.equal(
+    lines.some(({ content }) => content.startsWith('@@')),
+    false
+  )
+})
+
+test('folds full-context runs while retaining their lines', () => {
+  const context = Array.from({ length: 15 }, (_, index) => ` line ${index + 1}`).join('\n')
+  const lines = parseGitDiff(
+    `diff --git a/file b/file\n@@ -1,16 +1,16 @@\n${context}\n-old\n+new`,
+    true
+  )
+  const gap = lines.find(({ kind }) => kind === 'skip')
+  assert.equal(gap?.content, '9 lines unchanged')
+  assert.deepEqual(
+    gap?.hiddenLines?.map(({ oldLine }) => oldLine),
+    [4, 5, 6, 7, 8, 9, 10, 11, 12]
+  )
+  assert.equal(lines.at(-1)?.kind, 'addition')
 })

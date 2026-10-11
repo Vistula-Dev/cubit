@@ -1,10 +1,12 @@
 import type { Editor } from '@tiptap/core'
 import { EditorContent, useEditor } from '@tiptap/react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import StarterKit from '@tiptap/starter-kit'
 import {
   ActionIcon,
   Box,
-  Button,
   Divider,
   Group,
   Menu,
@@ -17,10 +19,11 @@ import {
 } from '@mantine/core'
 import {
   CodeBlockIcon,
+  CaretDownIcon,
   CodeIcon,
   CheckIcon,
   CopyIcon,
-  InfoIcon,
+  MarkdownLogoIcon,
   ListBulletsIcon,
   ListNumbersIcon,
   MinusIcon,
@@ -33,10 +36,20 @@ import {
 import { handleMarkdownTextInput } from '@renderer/components/MarkdownTextInput'
 import { convertHtmlToMarkdown } from '@renderer/utils/convertHtmlToMarkdown'
 import { useEffect, useRef, useState, type ElementType, type ReactNode } from 'react'
+import { ConversationSkillMention } from './ConversationSkillMention'
+import { ConversationSkillMenu } from './ConversationSkillMenu'
+import type { ConversationSkillContext } from './useConversationSkills'
 
 interface WorkItemDescriptionEditorProps {
   description: string
   onDescriptionChange: (description: string) => void
+  label?: string
+  hideLabel?: boolean
+  hideToolbar?: boolean
+  placeholder?: string
+  onSendShortcut?: () => void
+  parseMarkdownPaste?: boolean
+  skillContext?: ConversationSkillContext
 }
 
 interface EditorActionProps {
@@ -133,19 +146,22 @@ function HeadingMenu({ editor }: { editor: Editor }): React.JSX.Element {
         <Tooltip label="Heading" styles={tooltipStyles}>
           <ActionIcon
             aria-label="Heading"
-            className="hover:!bg-background-secondary"
+            className="!bg-transparent hover:!bg-background-secondary"
             onMouseDown={(event) => event.preventDefault()}
+            size="lg"
             style={{
-              backgroundColor: active ? 'var(--color-background-secondary)' : undefined,
               color: `var(--color-foreground${active ? '' : '-secondary'})`
             }}
             variant="transparent"
           >
-            <TextHIcon size={16} weight="bold" />
+            <Group gap={2} wrap="nowrap">
+              <TextHIcon size={16} weight="bold" />
+              <CaretDownIcon size={12} weight="bold" />
+            </Group>
           </ActionIcon>
         </Tooltip>
       </Menu.Target>
-      <Menu.Dropdown>
+      <Menu.Dropdown className="!border !border-foreground-secondary !bg-background-secondary">
         {([1, 2, 3, 4, 5, 6] as const).map((level) => (
           <Menu.Item
             className="hover:!bg-background-secondary"
@@ -283,16 +299,18 @@ function MarkdownCopy({ editor }: { editor: Editor | null }): React.JSX.Element 
 
   return (
     <>
-      <Button
-        c="dimmed"
-        className="hover:!bg-background-secondary"
-        leftSection={<CopyIcon size={14} />}
-        onClick={() => void copy()}
-        size="compact-xs"
-        variant="subtle"
-      >
-        Copy as Markdown
-      </Button>
+      <Tooltip label="Copy as Markdown" styles={tooltipStyles}>
+        <ActionIcon
+          aria-label="Copy as Markdown"
+          className="!text-foreground-secondary hover:!bg-background hover:!text-foreground"
+          onClick={() => void copy()}
+          onMouseDown={(event) => event.preventDefault()}
+          size="sm"
+          variant="subtle"
+        >
+          <CopyIcon size={16} />
+        </ActionIcon>
+      </Tooltip>
       <Portal>
         <Transition duration={200} mounted={Boolean(copiedAt)} transition="slide-up">
           {(styles) => (
@@ -320,18 +338,66 @@ function MarkdownCopy({ editor }: { editor: Editor | null }): React.JSX.Element 
 
 export function WorkItemDescriptionEditor({
   description,
-  onDescriptionChange
+  onDescriptionChange,
+  label = 'Description',
+  hideLabel = false,
+  hideToolbar = false,
+  placeholder,
+  onSendShortcut,
+  parseMarkdownPaste = false,
+  skillContext
 }: WorkItemDescriptionEditorProps): React.JSX.Element {
   const editorContent = useRef(description)
+  const sendShortcut = useRef(onSendShortcut)
+  useEffect(() => {
+    sendShortcut.current = onSendShortcut
+  }, [onSendShortcut])
   const editor = useEditor({
     content: description,
     editorProps: {
       attributes: {
-        class: 'min-h-24 cursor-text outline-none'
+        class: 'min-h-24 cursor-text outline-none',
+        role: 'textbox',
+        'aria-label': label === 'Message' ? 'Message Codex' : label,
+        ...(placeholder ? { 'aria-placeholder': placeholder } : {})
       },
-      handleTextInput: handleMarkdownTextInput
+      handleTextInput: handleMarkdownTextInput,
+      handleKeyDown: (_view, event) => {
+        if (
+          sendShortcut.current &&
+          event.key === 'Enter' &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.isComposing
+        ) {
+          event.preventDefault()
+          sendShortcut.current()
+          return true
+        }
+        return false
+      },
+      handlePaste: (_view, event) => {
+        if (!parseMarkdownPaste || event.clipboardData?.files.length) return false
+        const value = event.clipboardData?.getData('text/plain')
+        if (
+          !value ||
+          !/(^\s{0,3}(?:#{1,6} |[-*+] |\d+\. |> |```|\|.+\|)|\*\*|__|~~|\[[^\]]+\]\([^)]+\))/m.test(
+            value
+          )
+        )
+          return false
+        const html = renderToStaticMarkup(
+          <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+            {value}
+          </ReactMarkdown>
+        )
+        editor?.commands.insertContent(html)
+        return true
+      }
     },
-    extensions: [StarterKit],
+    extensions: [StarterKit, ...(skillContext ? [ConversationSkillMention] : [])],
     immediatelyRender: false,
     onUpdate: ({ editor }) => {
       editorContent.current = editor.getHTML()
@@ -349,43 +415,53 @@ export function WorkItemDescriptionEditor({
 
   return (
     <Stack gap={4}>
-      <Text fw={500} size="sm">
-        Description
-      </Text>
-      {editor && <EditorToolbar editor={editor} />}
-      <Box className="work-item-description-editor rounded-md bg-background-secondary" p="xs">
-        <EditorContent editor={editor} />
-      </Box>
-      <Group justify="space-between">
-        <Group gap={2}>
-          <Text c="dimmed" size="xs">
-            Markdown is supported
-          </Text>
-          <Tooltip
-            label={
-              <Stack gap={2}>
-                <Text size="sm">Markdown shortcuts</Text>
-                <Text size="xs"># heading · - list · 1. ordered list · &gt; quote</Text>
-                <Text size="xs">**bold** · *italic* · ~~strikethrough~~ · `code`</Text>
-                <Text size="xs">``` code block</Text>
-              </Stack>
-            }
-            multiline
-            styles={tooltipStyles}
-            w={360}
-          >
-            <ActionIcon
-              aria-label="Show Markdown shortcuts"
-              color="dimmed"
-              size="xs"
-              variant="subtle"
-            >
-              <InfoIcon size={14} />
-            </ActionIcon>
-          </Tooltip>
+      {!hideLabel && (
+        <Text fw={500} size="sm">
+          {label}
+        </Text>
+      )}
+      {!hideToolbar && (
+        <Group justify="space-between" wrap="nowrap">
+          {editor && <EditorToolbar editor={editor} />}
+          <Group gap={2} wrap="nowrap">
+            <Tooltip label="Markdown is supported" styles={tooltipStyles}>
+              <span
+                aria-label="Markdown is supported"
+                className="flex size-7 cursor-help items-center justify-center text-foreground-secondary"
+                role="img"
+                tabIndex={0}
+              >
+                <MarkdownLogoIcon aria-hidden size={18} />
+              </span>
+            </Tooltip>
+            <MarkdownCopy editor={editor} />
+          </Group>
         </Group>
-        <MarkdownCopy editor={editor} />
-      </Group>
+      )}
+      <Box
+        className="work-item-description-editor relative rounded-md bg-background-secondary"
+        p="xs"
+      >
+        {placeholder && editor?.isEmpty && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute left-2.5 top-2.5 text-foreground-secondary"
+          >
+            {placeholder}
+          </span>
+        )}
+        {editor && skillContext ? (
+          <ConversationSkillMenu
+            key={`${skillContext.projectId}:${skillContext.target?.providerId}:${skillContext.target?.modelId}:${skillContext.target?.effort}`}
+            editor={editor}
+            context={skillContext}
+          >
+            <EditorContent editor={editor} />
+          </ConversationSkillMenu>
+        ) : (
+          <EditorContent editor={editor} />
+        )}
+      </Box>
     </Stack>
   )
 }
