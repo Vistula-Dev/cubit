@@ -127,7 +127,7 @@ export default function WorkspaceGroupControls({
   tabs: WorkspaceTabs
 }): React.JSX.Element {
   return (
-    <Menu position="bottom-end" withinPortal>
+    <Menu position="bottom-end" transitionProps={{ duration: 0 }} withinPortal>
       <Menu.Target>
         <ActionIcon
           aria-label="Arrange tabs"
