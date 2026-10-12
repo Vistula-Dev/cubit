@@ -1,97 +1,107 @@
 import { useState } from 'react'
-import { arrayMove } from '@dnd-kit/sortable'
-import type { SupportingPanelControls, SupportingPanelSection } from './supportingPanelContext'
-import { SupportingPanelTabs, type PanelState, type PanelTabsProps } from './SupportingPanelTabs'
+import type {
+  SupportingPanelControls,
+  SupportingPanelContent,
+  SupportingPanelSection
+} from './supportingPanelContext'
+import { SupportingPanelTabs } from './SupportingPanelTabs'
+import {
+  activeTabId,
+  emptyWorkspace,
+  focusTab,
+  openTab,
+  moveTab,
+  type WorkspaceSession
+} from '../models/workspaceTabs'
+import { closeCandidates, closeWorkspaceTabs, pinTab, reopenTab } from '../models/workspaceActions'
+import type { TabStripControls } from './WorkspaceTabs'
 
 export function useSupportingTabs(
   contextKey: string,
   sections: SupportingPanelSection[],
   onShow: () => void
 ): { controls: SupportingPanelControls; tabs: React.ReactNode } {
-  const [contexts, setContexts] = useState<Record<string, PanelState>>({})
-  const initial: PanelState = {
-    panels: sections
-      .filter((section) => section.initial !== false)
-      .map(({ id }) => ({ id, sectionId: id })),
-    selected: sections.find((section) => section.initial !== false)?.id ?? null
-  }
+  const [contexts, setContexts] = useState<Record<string, WorkspaceSession>>({})
+  const idFor = (key: string): string => `support:${contextKey}:${key}`
+  const initialSections = sections.filter((section) => section.initial !== false)
+  const opened = initialSections.reduce(
+    (session, section) =>
+      openTab(session, { kind: 'supporting', entityId: section.id }, true, idFor(section.id)),
+    emptyWorkspace
+  )
+  const initial = initialSections[0] ? focusTab(opened, idFor(initialSections[0].id)) : opened
   const current = contexts[contextKey] ?? initial
-  const update = (change: (state: PanelState) => PanelState): void =>
+  const update = (change: (state: WorkspaceSession) => WorkspaceSession): void =>
     setContexts((all) => ({ ...all, [contextKey]: change(all[contextKey] ?? initial) }))
-  const close: PanelTabsProps['onClose'] = (id, mode) =>
-    update((state) => {
-      const index = state.panels.findIndex((panel) => panel.id === id)
-      const panels = state.panels.filter((panel, position) =>
-        mode === 'all'
-          ? false
-          : mode === 'others'
-            ? panel.id === id
-            : mode === 'right'
-              ? position <= index
-              : panel.id !== id
-      )
-      return {
-        panels,
-        selected: panels.some((panel) => panel.id === state.selected)
-          ? state.selected
-          : (panels[Math.max(0, index - 1)]?.id ?? panels[0]?.id ?? null)
-      }
-    })
+  const selected = activeTabId(current)
   const controls: SupportingPanelControls = {
     show: (preview) => {
-      const id = `preview:${preview.id ?? preview.title}`
-      update((state) => ({
-        panels: state.panels.some((panel) => panel.id === id)
-          ? state.panels.map((panel) => (panel.id === id ? { ...panel, preview } : panel))
-          : [...state.panels, { id, preview }],
-        selected: id
-      }))
+      const key = `preview:${preview.id ?? preview.title}`
+      update((state) => {
+        const next = openTab(state, { kind: 'supporting', entityId: key }, true, idFor(key))
+        return {
+          ...next,
+          tabs: next.tabs.map((tab) =>
+            tab.id === activeTabId(next) ? { ...tab, values: { preview } } : tab
+          )
+        }
+      })
       onShow()
     },
     replace: (preview) =>
       update((state) => ({
         ...state,
-        panels: state.panels.map((panel) =>
-          panel.id === state.selected && panel.preview ? { ...panel, preview } : panel
+        tabs: state.tabs.map((tab) =>
+          tab.id === activeTabId(state) && tab.values.preview
+            ? { ...tab, values: { preview } }
+            : tab
         )
       })),
     clear: () => {
-      if (current.selected) close(current.selected)
+      if (selected) update((state) => closeWorkspaceTabs(state, [selected]))
     }
   }
-  const panels = current.panels.flatMap((panel) => {
-    const content = panel.preview ?? sections.find((section) => section.id === panel.sectionId)
-    return content ? [{ ...content, ...panel }] : []
+  const management: TabStripControls = {
+    session: current,
+    focus: (id) => update((state) => focusTab(state, id)),
+    close: (id, scope = 'tab') =>
+      update((state) =>
+        closeWorkspaceTabs(
+          state,
+          closeCandidates(state, id, scope).map((tab) => tab.id)
+        )
+      ),
+    pin: (id) => update((state) => pinTab(state, id)),
+    promote: () => {},
+    reopen: () => update(reopenTab),
+    drop: (drag, groupId, beforeId) => {
+      if (!('tabId' in drag)) return
+      update((state) => {
+        const active = activeTabId(state)
+        const moved = moveTab(state, drag.tabId, groupId, beforeId)
+        return active ? focusTab(moved, active) : moved
+      })
+    }
+  }
+  const panels = current.tabs.flatMap((tab) => {
+    const content = tab.values.preview as SupportingPanelContent | undefined
+    const key = tab.content.kind === 'supporting' ? tab.content.entityId : null
+    const section = sections.find((section) => section.id === key)
+    const panel = content ?? section
+    return panel ? [{ ...panel, id: tab.id }] : []
   })
   return {
     controls,
     tabs: (
       <SupportingPanelTabs
         key={contextKey}
+        tabs={management}
         panels={panels}
-        selected={current.selected}
         sections={sections}
-        onSelect={(selected) => update((state) => ({ ...state, selected }))}
-        onClose={close}
-        onMove={(id, targetId) =>
-          update((state) => {
-            const from = state.panels.findIndex((panel) => panel.id === id)
-            const to = state.panels.findIndex((panel) => panel.id === targetId)
-            return from < 0 || to < 0
-              ? state
-              : { ...state, panels: arrayMove(state.panels, from, to) }
-          })
-        }
         onAdd={(section) =>
-          update((state) => {
-            const existing = state.panels.find((panel) => panel.sectionId === section.id)
-            return {
-              panels: existing
-                ? state.panels
-                : [...state.panels, { id: section.id, sectionId: section.id }],
-              selected: existing?.id ?? section.id
-            }
-          })
+          update((state) =>
+            openTab(state, { kind: 'supporting', entityId: section.id }, true, idFor(section.id))
+          )
         }
       />
     )

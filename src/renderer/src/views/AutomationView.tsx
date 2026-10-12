@@ -6,7 +6,7 @@ import { ImplementationPlanView } from '@renderer/components/ImplementationPlanV
 import { getLatestExecutionProposal } from '@renderer/models/agentRuns'
 import { getKanbanColumn } from '@renderer/models/kanban'
 import type { WorkItem } from '@renderer/models/WorkItem'
-import { useState } from 'react'
+import { useTabValue } from '../components/tabContext'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 import type { ConversationModelTarget } from '../../../shared/conversations'
 import { getCurrentImplementationPlanVersions } from '../../../shared/workItemTimeline'
@@ -133,7 +133,8 @@ function AutomationPages({
   const hasImplementationPlan = Boolean(
     getCurrentImplementationPlanVersions(workItem.timeline).length
   )
-  const [page, setPage] = useState<'execution-proposal' | 'implementation-plan' | 'gate-one'>(
+  const [page, setPage] = useTabValue<'execution-proposal' | 'implementation-plan' | 'gate-one'>(
+    `automation-page-${workItem.id}`,
     'execution-proposal'
   )
   const run = agentRuns.find(({ workItemId }) => workItemId === workItem.id)
@@ -220,7 +221,8 @@ export function AutomationView({
   workItems
 }: AutomationViewProps): React.JSX.Element {
   const assistedWorkItems = workItems.filter(({ assistanceMode }) => assistanceMode)
-  const [selectedWorkItemId, setSelectedWorkItemId] = useState<string | null>(
+  const [selectedWorkItemId, setSelectedWorkItemId] = useTabValue<string | null>(
+    'automation-work-item',
     assistedWorkItems[0]?.id ?? null
   )
   const selectedWorkItem =

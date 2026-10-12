@@ -1,5 +1,6 @@
 import { Button, Group, Paper, Stack, Text, Textarea, Title } from '@mantine/core'
 import { useEffect, useState } from 'react'
+import { useTabValue } from './tabContext'
 import {
   getCurrentExecutionProposal,
   getCurrentImplementationPlanCorrection,
@@ -47,11 +48,13 @@ function WorkItemEvidence({ workItem }: { workItem: WorkItem }): React.JSX.Eleme
 
 function GateDecisionControl({
   onDecide,
-  onError
+  onError,
+  workItemId
 }: Pick<GateOneViewProps, 'onDecide'> & {
   onError: (error: string | null) => void
+  workItemId: string
 }): React.JSX.Element {
-  const [comment, setComment] = useState('')
+  const [comment, setComment] = useTabValue(`gate-comment-${workItemId}`, '')
   const [submitting, setSubmitting] = useState(false)
 
   const decide = async (decision: 'accept' | 'reject'): Promise<void> => {
@@ -63,7 +66,9 @@ function GateDecisionControl({
     onError(null)
     setSubmitting(true)
     try {
-      onError(await onDecide(decision, rejectionComment || undefined))
+      const error = await onDecide(decision, rejectionComment || undefined)
+      onError(error)
+      if (!error) setComment('')
     } catch {
       onError('Gate 1 decision controls are unavailable.')
     } finally {
@@ -134,7 +139,11 @@ export function GateOneView({
           {plan && <AssistantMarkdown content={plan} />}
         </section>
         {ready ? (
-          <GateDecisionControl onDecide={onDecide} onError={setDecisionError} />
+          <GateDecisionControl
+            onDecide={onDecide}
+            onError={setDecisionError}
+            workItemId={workItem.id}
+          />
         ) : (
           <Text c="dimmed">
             {workItem.lifecycleState === 'implementation_pending'

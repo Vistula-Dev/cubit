@@ -4,6 +4,7 @@ import type { ConversationAPI } from '../shared/conversations'
 import type { ProjectAPI } from '../shared/projects'
 import type { TerminalAPI } from '../shared/terminal'
 import type { WorkspaceToolsAPI } from '../shared/workspaceTools'
+import type { WorkspaceWindowAPI } from '../shared/workspaceWindows'
 
 interface AppApi {
   providers: ProviderAPI
@@ -12,6 +13,7 @@ interface AppApi {
   conversations: ConversationAPI
   terminal: TerminalAPI
   workspaceTools: WorkspaceToolsAPI
+  workspace: WorkspaceWindowAPI
 }
 
 declare global {

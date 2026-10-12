@@ -1,13 +1,14 @@
-import { ActionIcon, Group, Stack, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Group, Text, Tooltip } from '@mantine/core'
 import {
   SidebarSimpleIcon,
   SquaresFourIcon,
   TerminalWindowIcon,
   XIcon
 } from '@phosphor-icons/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { SupportingPanelContext, type SupportingPanelSection } from './supportingPanelContext'
 import { useSupportingTabs } from './useSupportingTabs'
+import { useSavedState } from '../utils/useSavedState'
 const isMac = navigator.platform.startsWith('Mac')
 const minimumNavigationWidth = 224
 const minimumSupportWidth = 160
@@ -17,9 +18,9 @@ interface WorkbenchLayoutProps {
   children: React.ReactNode
   navigation: React.ReactNode
   context: string
-  onOpenWorkspace: () => void
   supportingContextKey?: string
   supportingSections?: SupportingPanelSection[]
+  hasContent: boolean
 }
 
 function SupportingPanel({
@@ -212,21 +213,6 @@ function PanelResizeHandle({
   )
 }
 
-function WorkbenchHeader({ context }: { context: string }): React.JSX.Element {
-  return (
-    <header className="flex shrink-0 items-end border-b border-foreground-secondary/20 bg-background-secondary px-5 pt-3">
-      <Stack gap={4}>
-        <Text c="dimmed" size="xs">
-          Workspace / {context}
-        </Text>
-        <Text className="border-b-2 border-foreground pb-2" fw={600} size="sm">
-          Overview
-        </Text>
-      </Stack>
-    </header>
-  )
-}
-
 function TitleBarControls({
   navigationOpen,
   supportOpen,
@@ -268,11 +254,9 @@ function TitleBarControls({
 
 function TitleBar({
   context,
-  onOpenWorkspace,
   ...controls
 }: {
   context: string
-  onOpenWorkspace: () => void
 } & React.ComponentProps<typeof TitleBarControls>): React.JSX.Element {
   return (
     <header
@@ -288,14 +272,12 @@ function TitleBar({
           ))}
         </nav>
       </div>
-      <button
-        aria-label={`Open workspace: ${context}`}
+      <div
+        aria-label={`Workspace: ${context}`}
         className="absolute left-1/2 w-64 max-w-[30vw] -translate-x-1/2 truncate rounded-sm border border-foreground-secondary/20 bg-background px-3 py-0.5 text-center text-xs text-foreground-secondary hover:text-foreground [app-region:no-drag]"
-        onClick={onOpenWorkspace}
-        type="button"
       >
         ai-agile · {context}
-      </button>
+      </div>
       <TitleBarControls {...controls} />
     </header>
   )
@@ -305,17 +287,20 @@ export default function WorkbenchLayout({
   children,
   navigation,
   context,
-  onOpenWorkspace,
   supportingContextKey = context,
+  hasContent,
   supportingSections = []
 }: WorkbenchLayoutProps): React.JSX.Element {
   const layout = useRef<HTMLDivElement>(null)
-  const [navigationOpen, setNavigationOpen] = useState(true)
-  const [supportOpen, setSupportOpen] = useState(true)
-  const [terminalOpen, setTerminalOpen] = useState(false)
-  const [navigationWidth, setNavigationWidth] = useState(minimumNavigationWidth)
-  const [supportWidth, setSupportWidth] = useState(288)
-  const [terminalHeight, setTerminalHeight] = useState(192)
+  const [navigationOpen, setNavigationOpen] = useSavedState('workspace-navigationOpen', true)
+  const [supportOpen, setSupportOpen] = useSavedState('workspace-supportOpen', true)
+  const [terminalOpen, setTerminalOpen] = useSavedState('workspace-terminalOpen', false)
+  const [navigationWidth, setNavigationWidth] = useSavedState(
+    'workspace-navigationWidth',
+    minimumNavigationWidth
+  )
+  const [supportWidth, setSupportWidth] = useSavedState('workspace-supportWidth', 288)
+  const [terminalHeight, setTerminalHeight] = useSavedState('workspace-terminalHeight', 192)
   const { controls, tabs } = useSupportingTabs(supportingContextKey, supportingSections, () =>
     setSupportOpen(true)
   )
@@ -350,7 +335,6 @@ export default function WorkbenchLayout({
         <TitleBar
           context={context}
           navigationOpen={navigationOpen}
-          onOpenWorkspace={onOpenWorkspace}
           onToggleNavigation={() => setNavigationOpen((current) => !current)}
           onToggleSupport={() => setSupportOpen((current) => !current)}
           onToggleTerminal={() => setTerminalOpen((current) => !current)}
@@ -367,11 +351,10 @@ export default function WorkbenchLayout({
         >
           {navigationOpen && navigation}
           <section
-            className="row-start-1 flex min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 bg-background"
+            className={`row-start-1 flex min-h-0 flex-col overflow-hidden rounded-sm border ${hasContent ? 'border-foreground-secondary/20 bg-background' : 'border-transparent'}`}
             style={{ gridColumn: navigationOpen ? 2 : 1 }}
           >
-            <WorkbenchHeader context={context} />
-            <section className="min-h-0 flex-1 overflow-auto p-6">{children}</section>
+            {children}
           </section>
           <SupportingPanel column={navigationOpen ? 3 : 2} hidden={!supportOpen}>
             {tabs}

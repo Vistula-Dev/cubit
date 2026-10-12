@@ -6,6 +6,7 @@ import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
 import { WorkItemTimeline } from '@renderer/components/WorkItemTimeline'
 import { getLatestExecutionProposal } from '@renderer/models/agentRuns'
 import { WorkItem } from '@renderer/models/WorkItem'
+import { useTabGuard, useTabValue } from '../components/tabContext'
 import { useState, type SubmitEvent } from 'react'
 import type { ExecutionProposalRunSnapshot } from '../../../shared/agentRuns'
 
@@ -35,22 +36,34 @@ export default function WorkItemView({
   onOpenConversation,
   workItem
 }: WorkItemViewProps): React.JSX.Element {
-  const [assistanceMode, setAssistanceMode] = useState(workItem.assistanceMode)
-  const [description, setDescription] = useState(workItem.description)
-  const [name, setName] = useState(workItem.name)
+  const [assistanceMode, setAssistanceMode] = useTabValue(
+    'work-item-assistance',
+    workItem.assistanceMode
+  )
+  const [description, setDescription] = useTabValue('work-item-description', workItem.description)
+  const [name, setName] = useTabValue('work-item-name', workItem.name)
   const [nameError, setNameError] = useState<string>()
   const [conversationError, setConversationError] = useState<string>()
   const hasExecutionProposal = Boolean(getLatestExecutionProposal(workItem))
 
-  const save = (): Promise<string | null> =>
-    onEdit(name.trim() || workItem.name, description, assistanceMode)
-
-  const close = (): void => {
-    void save().then((error) => {
-      if (error) setConversationError(error)
-      else onClose()
-    })
+  const save = async (): Promise<string | null> => {
+    if (!name.trim()) return 'Work item name is required'
+    const error = await onEdit(name.trim(), description, assistanceMode)
+    if (!error) setName(name.trim())
+    return error
   }
+  useTabGuard('work-item-edit', {
+    dirty:
+      name !== workItem.name ||
+      description !== workItem.description ||
+      assistanceMode !== workItem.assistanceMode,
+    save,
+    discard: () => {
+      setName(workItem.name)
+      setDescription(workItem.description)
+      setAssistanceMode(workItem.assistanceMode)
+    }
+  })
 
   const updateWorkItem = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
@@ -91,7 +104,7 @@ export default function WorkItemView({
 
   return (
     <main className="mx-auto w-full max-w-4xl">
-      <BackButton onClick={close}>View Project Board</BackButton>
+      <BackButton onClick={onClose}>View Project Board</BackButton>
       <Title order={1}>Edit Work Item</Title>
       <form onSubmit={updateWorkItem}>
         <Stack>

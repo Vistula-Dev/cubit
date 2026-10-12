@@ -10,7 +10,6 @@ import {
   Title
 } from '@mantine/core'
 import { ChatCircleTextIcon, PencilSimpleIcon } from '@phosphor-icons/react'
-import { BackButton } from '@renderer/components/BackButton'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import KanbanBoard from '@renderer/components/KanbanBoard'
@@ -21,7 +20,8 @@ import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 import { AutomationView } from '@renderer/views/AutomationView'
 import { TerminalView } from '@renderer/views/TerminalView'
-import { useState, type SubmitEvent } from 'react'
+import { TabContext, useTabActive, useTabGuard, useTabValue } from '../components/tabContext'
+import { useContext, useState, type SubmitEvent } from 'react'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 import type { ConversationModelTarget } from '../../../shared/conversations'
 import type { ProjectCheck } from '../../../shared/checks'
@@ -30,7 +30,11 @@ import { ProjectChecksInput } from '@renderer/components/ProjectChecksInput'
 interface KanbanViewProps {
   agentRuns: AgentRunSnapshot[]
   onCancelAgentRun: (runId: string) => void
-  onCreateWorkItem: (name: string, description: string, assistanceMode: boolean) => Promise<void>
+  onCreateWorkItem: (
+    name: string,
+    description: string,
+    assistanceMode: boolean
+  ) => Promise<string | null>
   onDeleteProject: () => Promise<void>
   onDecideImplementationPlan: (
     workItem: WorkItem,
@@ -42,7 +46,7 @@ interface KanbanViewProps {
     description: string,
     color: string,
     checks: ProjectCheck[]
-  ) => Promise<void>
+  ) => Promise<string | null>
   onMoveWorkItem: (
     workItemId: string,
     columnId: KanbanColumnId,
@@ -58,9 +62,8 @@ interface KanbanViewProps {
     target: ConversationModelTarget
   ) => Promise<string | null>
   onOpenConversation: (conversationId?: string) => void
-  onOpenWorkItem: (workItem: WorkItem) => void
+  onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
   onResetWorkItem: (workItem: WorkItem) => Promise<void>
-  onReturnToProjects: () => void
   project: Project
   workItems: WorkItem[]
 }
@@ -73,7 +76,7 @@ interface EditProjectModalProps {
     description: string,
     color: string,
     checks: ProjectCheck[]
-  ) => Promise<void>
+  ) => Promise<string | null>
   opened: boolean
   project: Project
 }
@@ -81,7 +84,6 @@ interface EditProjectModalProps {
 interface ProjectHeaderProps {
   onConversation: () => void
   onEdit: () => void
-  onReturn: () => void
   project: Project
 }
 
@@ -94,12 +96,29 @@ function EditProjectModal({
   opened,
   project
 }: EditProjectModalProps): React.JSX.Element {
-  const [name, setName] = useState(project.name)
+  const active = useTabActive()
+  const [name, setName] = useTabValue('project-name', project.name)
   const [nameError, setNameError] = useState<string>()
-  const [description, setDescription] = useState(project.description)
-  const [color, setColor] = useState(project.color)
-  const [checks, setChecks] = useState(project.checks)
+  const [description, setDescription] = useTabValue('project-description', project.description)
+  const [color, setColor] = useTabValue('project-color', project.color)
+  const [checks, setChecks] = useTabValue('project-checks', project.checks)
 
+  const dirty =
+    name !== project.name ||
+    description !== project.description ||
+    color !== project.color ||
+    JSON.stringify(checks) !== JSON.stringify(project.checks)
+  const discard = (): void => {
+    setName(project.name)
+    setDescription(project.description)
+    setColor(project.color)
+    setChecks(project.checks)
+  }
+  const save = async (): Promise<string | null> => {
+    if (!name.trim()) return 'Project name is required'
+    return onEditProject(name.trim(), description, color, checks)
+  }
+  useTabGuard('project-edit', { dirty, save, discard })
   const close = (): void => {
     setNameError(undefined)
     onClose()
@@ -112,7 +131,11 @@ function EditProjectModal({
       return
     }
 
-    await onEditProject(name, description, color, checks)
+    const error = await save()
+    if (error) {
+      setNameError(error)
+      return
+    }
     onClose()
   }
 
@@ -120,7 +143,7 @@ function EditProjectModal({
     <Modal
       centered
       onClose={close}
-      opened={opened}
+      opened={opened && active}
       removeScrollProps={{ removeScrollBar: false }}
       title="Edit Project"
     >
@@ -153,7 +176,7 @@ function EditProjectModal({
 }
 
 function ProjectDescription({ description }: { description: string }): React.JSX.Element {
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useTabValue('project-description-expanded', false)
 
   return (
     <>
@@ -175,15 +198,9 @@ function ProjectDescription({ description }: { description: string }): React.JSX
   )
 }
 
-function ProjectHeader({
-  onConversation,
-  onEdit,
-  onReturn,
-  project
-}: ProjectHeaderProps): React.JSX.Element {
+function ProjectHeader({ onConversation, onEdit, project }: ProjectHeaderProps): React.JSX.Element {
   return (
     <Stack gap="xs">
-      <BackButton onClick={onReturn}>Return to My Projects</BackButton>
       <header>
         <Group gap="xs">
           <Title order={1} style={{ color: project.color }}>
@@ -220,20 +237,26 @@ function KanbanView({
   onOpenConversation,
   onOpenWorkItem,
   onResetWorkItem,
-  onReturnToProjects,
   project,
   workItems
 }: KanbanViewProps): React.JSX.Element {
-  const [creatingWorkItem, setCreatingWorkItem] = useState(false)
-  const [editingProject, setEditingProject] = useState(false)
-  const [viewMode, setViewMode] = useState<ProjectViewMode>('kanban')
+  const [creatingWorkItem, setCreatingWorkItem] = useTabValue('creating-work-item', false)
+  const [editingProject, setEditingProject] = useTabValue('editing-project', false)
+  const [viewMode, setViewMode] = useTabValue<ProjectViewMode>('project-view', 'kanban')
+  const context = useContext(TabContext)
+  const comments = Object.entries(context?.values ?? {}).filter(
+    ([key, value]) => key.startsWith('gate-comment-') && typeof value === 'string' && value.trim()
+  )
+  useTabGuard('gate-comments', {
+    dirty: !!comments.length,
+    discard: () => comments.forEach(([key]) => context?.setValue(key, ''))
+  })
 
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader
         onConversation={() => onOpenConversation()}
         onEdit={() => setEditingProject(true)}
-        onReturn={onReturnToProjects}
         project={project}
       />
       <Group justify="flex-end" mt="md">

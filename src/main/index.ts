@@ -10,6 +10,9 @@ import { ProjectService } from './projects/ProjectService'
 import { TerminalService } from './terminal/TerminalService'
 import { WorkspaceToolsService } from './repository/WorkspaceToolsService'
 import { registerWorkspaceBrowser } from './repository/registerWorkspaceBrowser'
+import { WorkspaceWindows } from './WorkspaceWindows'
+import type { WorkspaceWindowRequest } from '../shared/workspaceWindows'
+import { projectRequestSchema } from '../shared/projects'
 
 const rendererUrl = new URL(
   is.dev && process.env['ELECTRON_RENDERER_URL']
@@ -21,6 +24,8 @@ let quitting = false
 let shutdownStarted = false
 let closeConfirmed = false
 let terminals: TerminalService | undefined
+let workspaceWindows: WorkspaceWindows | undefined
+const windowUrls = new Map<number, string>()
 
 interface TitleBarColors {
   color: string
@@ -43,11 +48,15 @@ function confirmGovernedClose(window?: BrowserWindow): boolean {
   return confirmed
 }
 
-function createWindow(): void {
+function createWindow(workspace?: WorkspaceWindowRequest): BrowserWindow {
+  const url = workspace ? `${rendererUrl}#workspace=${workspace.id}` : rendererUrl
   // Create the browser window.
   const mainWindow = new BrowserWindow({
     width: 900,
     height: 670,
+    minWidth: 400,
+    minHeight: 300,
+    ...workspace?.bounds,
     show: false,
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
@@ -61,6 +70,8 @@ function createWindow(): void {
       webviewTag: true
     }
   })
+  windowUrls.set(mainWindow.id, url)
+  mainWindow.on('closed', () => windowUrls.delete(mainWindow.id))
 
   registerWorkspaceBrowser(mainWindow)
 
@@ -68,6 +79,7 @@ function createWindow(): void {
     mainWindow.show()
   })
   mainWindow.on('close', (event) => {
+    if (workspace) return
     if (quitting || !providers?.governedRunActive) return
     event.preventDefault()
     if (confirmGovernedClose(mainWindow)) app.quit()
@@ -79,11 +91,13 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url !== rendererUrl) event.preventDefault()
+    if (url !== windowUrls.get(mainWindow.id)) event.preventDefault()
   })
   mainWindow.webContents.on('render-process-gone', () => {
-    void providers?.stopAll()
-    terminals?.closeAll()
+    if (!workspace) {
+      void providers?.stopAll()
+      terminals?.closeAll()
+    }
   })
   if (process.platform !== 'darwin')
     mainWindow.webContents.on('did-finish-load', () => {
@@ -107,10 +121,14 @@ function createWindow(): void {
   // HMR for renderer base on electron-vite cli.
   // Load the remote URL for development or the local html file for production.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    mainWindow.loadURL(url)
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    mainWindow.loadFile(
+      join(__dirname, '../renderer/index.html'),
+      workspace ? { hash: `workspace=${workspace.id}` } : {}
+    )
   }
+  return mainWindow
 }
 
 // This method will be called when Electron has finished
@@ -130,7 +148,7 @@ app.whenReady().then(async () => {
 
   const persistence = new PersistenceService(app.getPath('userData'))
   const projects = new ProjectService(persistence)
-  const trusted = (_window: BrowserWindow, url: string): boolean => url === rendererUrl
+  const trusted = (window: BrowserWindow, url: string): boolean => url === windowUrls.get(window.id)
   const workspaceTools = new WorkspaceToolsService((projectId, workItemId) =>
     projects.supportingDirectory(projectId, workItemId)
   )
@@ -153,7 +171,7 @@ app.whenReady().then(async () => {
           window.webContents.send('terminal:event', terminalEvent)
     }
   )
-  ipcMain.handle('projects:request', (event, input: unknown) => {
+  ipcMain.handle('projects:request', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (
       !window ||
@@ -161,7 +179,13 @@ app.whenReady().then(async () => {
       !trusted(window, event.senderFrame.url)
     )
       throw new Error('Untrusted Project request.')
-    return projects.request(input)
+    const reply = await projects.request(input)
+    const request = projectRequestSchema.safeParse(input)
+    if (reply.ok && request.success && request.data.action !== 'state')
+      for (const other of BrowserWindow.getAllWindows())
+        if (other.id !== window.id && trusted(other, other.webContents.getURL()))
+          other.webContents.send('workspace:projects-changed', reply)
+    return reply
   })
   ipcMain.handle('projects:selectRepository', async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -190,6 +214,13 @@ app.whenReady().then(async () => {
   })
 
   createWindow()
+  workspaceWindows = new WorkspaceWindows(app.getPath('userData'), createWindow, trusted)
+  await workspaceWindows.initialize().catch((error: unknown) => {
+    dialog.showErrorBox(
+      'Workspace windows could not be restored',
+      error instanceof Error ? error.message : 'Could not restore floating windows.'
+    )
+  })
 
   app.on('activate', function () {
     // On macOS it's common to re-create a window in the app when the
@@ -214,7 +245,10 @@ app.on('before-quit', (event) => {
   if (shutdownStarted) return
   shutdownStarted = true
   terminals?.closeAll()
-  void providers.shutdown().then(() => {
+  void Promise.all([
+    providers.shutdown(),
+    workspaceWindows?.preserveForQuit().catch(() => undefined)
+  ]).then(() => {
     quitting = true
     app.quit()
   })

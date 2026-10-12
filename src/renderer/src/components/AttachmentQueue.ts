@@ -17,6 +17,21 @@ export interface QueuedAttachment {
 
 export class AttachmentQueue {
   private items: QueuedAttachment[] = []
+
+  constructor(attachments: ConversationAttachment[] = []) {
+    this.items = attachments.map((attachment) => ({
+      id: crypto.randomUUID(),
+      file: new File(
+        [Uint8Array.from(atob(attachment.data), (character) => character.charCodeAt(0))],
+        attachment.name,
+        { type: attachment.mimeType }
+      ),
+      attachment,
+      status: 'ready',
+      progress: 100,
+      remainingSeconds: 0
+    }))
+  }
   private readers = new Map<string, FileReader>()
   private listeners = new Set<() => void>()
 
