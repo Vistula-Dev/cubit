@@ -4,7 +4,6 @@ import { WorkItem } from './models/WorkItem'
 import { recordExecutionProposalRun, recordImplementationPlanRun } from './models/agentRuns'
 import KanbanView from './views/KanbanView'
 import WorkItemView from './views/WorkItemView'
-import ProjectsView from './views/ProjectsView'
 import WorkbenchLayout from './components/WorkbenchLayout'
 import Sidebar from './components/Sidebar'
 import type { AgentRunSnapshot } from '../../shared/agentRuns'
@@ -16,6 +15,10 @@ import { getLatestImplementationPlanTarget } from '../../shared/workItemTimeline
 import type { ProjectCheck } from '../../shared/checks'
 import { NewProjectModal } from './views/ProjectsView'
 import { Stack, Text, Title } from '@mantine/core'
+import { useWorkspaceTabs, type WorkspaceTabs } from './components/useWorkspaceTabs'
+import { UnsavedTabModal } from './components/WorkspaceTabs'
+import WorkspaceEditors from './components/WorkspaceEditors'
+import { activeTabId, pruneWorkspace, type WorkspaceTab } from './models/workspaceTabs'
 
 interface AppState {
   agentRuns: AgentRunSnapshot[]
@@ -26,7 +29,7 @@ interface AppState {
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => Promise<void>
+  ) => Promise<string | null>
   deleteProject: (project: Project) => Promise<void>
   deleteWorkItem: (workItem: WorkItem) => Promise<void>
   decideImplementationPlan: (
@@ -40,7 +43,7 @@ interface AppState {
     description: string,
     color: string,
     checks: ProjectCheck[]
-  ) => Promise<void>
+  ) => Promise<string | null>
   editWorkItem: (
     workItem: WorkItem,
     name: string,
@@ -65,15 +68,12 @@ interface AppState {
   refresh: () => Promise<void>
   projects: Project[]
   persistenceError: string | null
-  selectedProject: Project | null
-  setSelectedProject: React.Dispatch<React.SetStateAction<Project | null>>
   isLoaded: boolean
   workItems: WorkItem[]
 }
 
 function useAppState(): AppState {
   const [projects, setProjects] = useState<Project[]>([])
-  const [selectedProject, setSelectedProject] = useState<Project | null>(null)
   const [workItems, setWorkItems] = useState<WorkItem[]>([])
   const [isLoaded, setIsLoaded] = useState(false)
   const [persistenceError, setPersistenceError] = useState<string | null>(null)
@@ -138,9 +138,6 @@ function useAppState(): AppState {
     workItemsRef.current = nextWorkItems
     setProjects(nextProjects)
     setWorkItems(nextWorkItems)
-    setSelectedProject((current) =>
-      current ? (nextProjects.find(({ id }) => id === current.id) ?? null) : null
-    )
     return true
   }
 
@@ -158,6 +155,7 @@ function useAppState(): AppState {
   const sendCommand = async (input: ProjectRequest): Promise<void> => {
     await sendRequest(input)
   }
+  useEffect(() => window.api.workspace.onProjectsChanged(applyReply), [])
 
   useEffect(() => {
     let isCurrent = true
@@ -196,8 +194,11 @@ function useAppState(): AppState {
     description: string,
     color: string,
     checks: ProjectCheck[]
-  ): Promise<void> =>
-    sendCommand({ action: 'edit', projectId: project.id, name, description, color, checks })
+  ): Promise<string | null> =>
+    sendRequest({ action: 'edit', projectId: project.id, name, description, color, checks }).then(
+      (reply) =>
+        reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
+    )
 
   const deleteProject = async (project: Project): Promise<void> => {
     await Promise.all(
@@ -220,14 +221,16 @@ function useAppState(): AppState {
     name: string,
     description: string,
     assistanceMode: boolean
-  ): Promise<void> =>
-    sendCommand({
+  ): Promise<string | null> =>
+    sendRequest({
       action: 'createWorkItem',
       projectId: project.id,
       name,
       description,
       assistanceMode
-    })
+    }).then((reply) =>
+      reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
+    )
 
   const editWorkItem = (
     workItem: WorkItem,
@@ -449,8 +452,6 @@ function useAppState(): AppState {
     refresh,
     projects,
     persistenceError,
-    selectedProject,
-    setSelectedProject,
     isLoaded,
     workItems
   }
@@ -484,7 +485,7 @@ function ProjectWorkspace({
   state
 }: {
   onOpenConversation: (conversationId?: string) => void
-  onOpenWorkItem: (workItem: WorkItem) => void
+  onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
   project: Project
   state: AppState
 }): React.JSX.Element {
@@ -506,7 +507,6 @@ function ProjectWorkspace({
       onOpenConversation={onOpenConversation}
       onOpenWorkItem={onOpenWorkItem}
       onResetWorkItem={state.resetWorkItem}
-      onReturnToProjects={() => state.setSelectedProject(null)}
       project={project}
       workItems={state.workItems.filter((workItem) => workItem.projectId === project.id)}
     />
@@ -536,7 +536,6 @@ function WorkItemWorkspace({
       onClose={onBack}
       onDelete={() => {
         void state.deleteWorkItem(workItem)
-        onBack()
       }}
       onEdit={(name, description, assistanceMode) =>
         state.editWorkItem(workItem, name, description, assistanceMode)
@@ -550,22 +549,43 @@ function WorkItemWorkspace({
   )
 }
 
-function Workspace(): React.JSX.Element {
-  const state = useAppState()
-  const project = state.selectedProject
-  const [conversationSource, setConversationSource] = useState<'chat' | 'project' | null>(null)
-  const [conversationSelection, setConversationSelection] = useState<ConversationSelection>({
-    conversationId: null,
-    projectId: null
-  })
+function useWorkspaceConversations(state: AppState): {
+  conversations: Conversation[]
+  loaded: boolean
+  rename: (conversation: Conversation) => Promise<void>
+  remove: (conversation: Conversation) => Promise<void>
+} {
   const [conversations, setConversations] = useState<Conversation[]>([])
-  const [openWorkItemId, setOpenWorkItemId] = useState<string | null>(null)
-  const [newProjectOpen, setNewProjectOpen] = useState(false)
-  const [inboxOpen, setInboxOpen] = useState(false)
-  const removeConversation = useCallback((conversationId: string) => {
-    setConversations((current) => current.filter(({ id }) => id !== conversationId))
-  }, [])
-  const renameConversation = async (conversation: Conversation): Promise<void> => {
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    if (!state.isLoaded) return
+    let active = true
+    void Promise.all(
+      state.projects.map(({ id: projectId }) =>
+        window.api.conversations.request({ action: 'list', projectId })
+      )
+    )
+      .then((replies) => {
+        if (!active || replies.some((reply) => !reply.ok)) return
+        setConversations(replies.flatMap((reply) => (reply.ok ? (reply.conversations ?? []) : [])))
+        setLoaded(true)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [state.isLoaded, state.projects])
+  useEffect(
+    () =>
+      window.api.conversations.onEvent(({ conversation }) => {
+        setConversations((current) => [
+          conversation,
+          ...current.filter(({ id }) => id !== conversation.id)
+        ])
+      }),
+    []
+  )
+  const rename = async (conversation: Conversation): Promise<void> => {
     const title = window.prompt('Rename Conversation', conversation.title)?.trim()
     if (!title || title === conversation.title) return
     try {
@@ -584,7 +604,7 @@ function Workspace(): React.JSX.Element {
       window.alert('Conversation controls are unavailable.')
     }
   }
-  const deleteConversation = async (conversation: Conversation): Promise<void> => {
+  const remove = async (conversation: Conversation): Promise<void> => {
     if (!window.confirm(`Delete ${conversation.title}?`)) return
     try {
       const reply = await window.api.conversations.request({
@@ -595,189 +615,223 @@ function Workspace(): React.JSX.Element {
         window.alert(reply.error)
         return
       }
-      removeConversation(conversation.id)
-      setConversationSelection((current) =>
-        current.conversationId === conversation.id
-          ? { conversationId: null, projectId: conversation.projectId }
-          : current
-      )
+      setConversations((current) => current.filter(({ id }) => id !== conversation.id))
     } catch {
       window.alert('Conversation controls are unavailable.')
     }
   }
+  return { conversations, loaded, rename, remove }
+}
 
-  useEffect(() => {
-    if (!state.isLoaded) return
-    let active = true
-    void Promise.all(
-      state.projects.map(({ id: projectId }) =>
-        window.api.conversations.request({ action: 'list', projectId })
-      )
-    )
-      .then((replies) => {
-        if (active)
-          setConversations(
-            replies.flatMap((reply) => (reply.ok ? (reply.conversations ?? []) : []))
-          )
-      })
-      .catch(() => undefined)
-    return () => {
-      active = false
-    }
-  }, [state.isLoaded, state.projects])
-  useEffect(
-    () =>
-      window.api.conversations.onEvent(({ conversation }) => {
-        setConversations((current) => [
-          conversation,
-          ...current.filter(({ id }) => id !== conversation.id)
-        ])
-      }),
-    []
+function tabTitle(tab: WorkspaceTab, state: AppState, conversations: Conversation[]): string {
+  const content = tab.content
+  switch (content.kind) {
+    case 'inbox':
+      return 'Inbox'
+    case 'project':
+      return state.projects.find(({ id }) => id === content.entityId)?.name ?? 'Project'
+    case 'workItem':
+      return state.workItems.find(({ id }) => id === content.entityId)?.name ?? 'Work Item'
+    case 'conversation':
+      return content.entityId
+        ? (conversations.find(({ id }) => id === content.entityId)?.title ?? 'Conversation')
+        : `New conversation ? ${state.projects.find(({ id }) => id === content.projectId)?.name ?? 'Project'}`
+  }
+}
+
+function WorkspaceTabContent({
+  tab,
+  tabs,
+  state
+}: {
+  tab: WorkspaceTab
+  tabs: WorkspaceTabs
+  state: AppState
+}): React.JSX.Element | null {
+  const content = tab.content
+  const onSelectionChange = useCallback(
+    (selection: ConversationSelection): void => {
+      if (selection.conversationId && selection.projectId)
+        tabs.adoptConversation(tab.id, selection.conversationId, selection.projectId)
+    },
+    [tab.id, tabs.adoptConversation]
   )
+  const openWorkItem = (item: WorkItem, permanent = false): void =>
+    tabs.open({ kind: 'workItem', entityId: item.id }, permanent, tab.id)
+  switch (content.kind) {
+    case 'inbox':
+      return (
+        <main className="mx-auto max-w-4xl">
+          <Stack>
+            <Title order={1}>Inbox</Title>
+            <Text>Items requiring attention will appear here.</Text>
+          </Stack>
+        </main>
+      )
+    case 'conversation':
+      return (
+        <ConversationWorkspace
+          onSelectionChange={onSelectionChange}
+          onOpenWorkItem={(id) => {
+            const item = state.workItems.find((item) => item.id === id)
+            if (item) openWorkItem(item)
+          }}
+          projects={state.projects}
+          selection={{ conversationId: content.entityId, projectId: content.projectId }}
+        />
+      )
+    case 'project': {
+      const project = state.projects.find(({ id }) => id === content.entityId)
+      return project ? (
+        <ProjectWorkspace
+          onOpenConversation={(id) =>
+            tabs.open(
+              { kind: 'conversation', entityId: id ?? null, projectId: project.id },
+              false,
+              tab.id
+            )
+          }
+          onOpenWorkItem={openWorkItem}
+          project={project}
+          state={state}
+        />
+      ) : null
+    }
+    case 'workItem': {
+      const item = state.workItems.find(({ id }) => id === content.entityId)
+      return item ? (
+        <WorkItemWorkspace
+          onBack={() => tabs.open({ kind: 'project', entityId: item.projectId }, false, tab.id)}
+          onOpenConversation={(id) =>
+            tabs.open(
+              { kind: 'conversation', entityId: id, projectId: item.projectId },
+              false,
+              tab.id
+            )
+          }
+          state={state}
+          workItem={item}
+        />
+      ) : null
+    }
+  }
+}
 
-  const openWorkspace = (): void => {
-    setConversationSource(null)
-    setInboxOpen(false)
-    setOpenWorkItemId(null)
-  }
-  const openConversations = (): void => {
-    setInboxOpen(false)
-    setConversationSelection({
-      conversationId: null,
-      projectId: project?.id ?? state.projects[0]?.id ?? null
-    })
-    setConversationSource('chat')
-  }
-  const openProjectConversation = (conversationId?: string): void => {
-    if (!project) return
-    if (conversationId || conversationSelection.projectId !== project.id)
-      setConversationSelection({ conversationId: conversationId ?? null, projectId: project.id })
-    setOpenWorkItemId(null)
-    setConversationSource('project')
-  }
-  const openWorkItem = (item: WorkItem): void => {
-    state.setSelectedProject(state.projects.find(({ id }) => id === item.projectId) ?? null)
-    setOpenWorkItemId(item.id)
-    setConversationSource(null)
-    setInboxOpen(false)
-  }
-  const navigation = (
+function WorkspaceNavigation({
+  state,
+  tabs,
+  conversations,
+  newProjectOpen,
+  onNewProject
+}: {
+  state: AppState
+  tabs: WorkspaceTabs
+  conversations: ReturnType<typeof useWorkspaceConversations>
+  newProjectOpen: boolean
+  onNewProject: () => void
+}): React.JSX.Element {
+  const content = tabs.session.tabs.find(({ id }) => id === activeTabId(tabs.session))?.content
+  const projectId =
+    content?.kind === 'project'
+      ? content.entityId
+      : content?.kind === 'conversation'
+        ? content.projectId
+        : content?.kind === 'workItem'
+          ? state.workItems.find(({ id }) => id === content.entityId)?.projectId
+          : null
+  return (
     <Sidebar
-      conversations={conversations}
-      currentConversationId={conversationSource ? conversationSelection.conversationId : null}
-      currentProjectId={!conversationSource && !inboxOpen ? (project?.id ?? null) : null}
-      currentWorkItemId={openWorkItemId}
-      inboxSelected={inboxOpen}
+      conversations={conversations.conversations}
+      currentConversationId={content?.kind === 'conversation' ? content.entityId : null}
+      currentProjectId={projectId ?? null}
+      currentWorkItemId={content?.kind === 'workItem' ? content.entityId : null}
+      inboxSelected={content?.kind === 'inbox'}
       newProjectSelected={newProjectOpen}
-      onDeleteConversation={(conversation) => void deleteConversation(conversation)}
-      onNewProject={() => setNewProjectOpen(true)}
-      onOpenConversation={(conversation) => {
-        state.setSelectedProject(
-          state.projects.find(({ id }) => id === conversation.projectId) ?? null
+      onDeleteConversation={(conversation) => void conversations.remove(conversation)}
+      onNewProject={onNewProject}
+      onOpenConversation={(conversation, permanent) =>
+        tabs.open(
+          { kind: 'conversation', entityId: conversation.id, projectId: conversation.projectId },
+          permanent
         )
-        setConversationSelection({
-          conversationId: conversation.id,
-          projectId: conversation.projectId
-        })
-        setOpenWorkItemId(null)
-        setInboxOpen(false)
-        setConversationSource('chat')
-      }}
-      onOpenInbox={() => {
-        setInboxOpen(true)
-        setConversationSource(null)
-        setOpenWorkItemId(null)
-      }}
-      onOpenProject={(nextProject) => {
-        state.setSelectedProject(nextProject)
-        setConversationSource(null)
-        setInboxOpen(false)
-        setOpenWorkItemId(null)
-      }}
-      onOpenWorkItem={openWorkItem}
-      onRenameConversation={(conversation) => void renameConversation(conversation)}
+      }
+      onOpenInbox={(permanent) => tabs.open({ kind: 'inbox' }, permanent)}
+      onOpenProject={(project, permanent) =>
+        tabs.open({ kind: 'project', entityId: project.id }, permanent)
+      }
+      onOpenWorkItem={(item, permanent) =>
+        tabs.open({ kind: 'workItem', entityId: item.id }, permanent)
+      }
+      onRenameConversation={(conversation) => void conversations.rename(conversation)}
       projects={state.projects}
       workItems={state.workItems}
     />
   )
-  const renderWorkbench = (content: React.ReactNode, context: string): React.JSX.Element => (
+}
+
+function Workspace(): React.JSX.Element {
+  const state = useAppState()
+  const tabs = useWorkspaceTabs()
+  const conversations = useWorkspaceConversations(state)
+  const [newProjectOpen, setNewProjectOpen] = useState(false)
+  const ready = state.isLoaded && tabs.loaded && conversations.loaded
+  useEffect(() => {
+    if (!ready) return
+    tabs.setSession((current) => {
+      const valid = current.tabs.filter(({ content }) => {
+        if (content.kind === 'inbox') return true
+        if (content.kind === 'project')
+          return state.projects.some(({ id }) => id === content.entityId)
+        if (content.kind === 'workItem')
+          return state.workItems.some(({ id }) => id === content.entityId)
+        return (
+          state.projects.some(({ id }) => id === content.projectId) &&
+          (!content.entityId ||
+            conversations.conversations.some(({ id }) => id === content.entityId))
+        )
+      })
+      if (valid.length === current.tabs.length) return current
+      return pruneWorkspace({ ...current, tabs: valid })
+    })
+  }, [ready, state.projects, state.workItems, conversations.conversations, tabs.setSession])
+  const active = tabs.session.tabs.find(({ id }) => id === activeTabId(tabs.session))
+  const title = (tab: WorkspaceTab): string => tabTitle(tab, state, conversations.conversations)
+  return (
     <>
-      <WorkbenchLayout context={context} navigation={navigation} onOpenWorkspace={openWorkspace}>
-        {content}
+      <WorkbenchLayout
+        context={active ? title(active) : 'Workspace'}
+        hasContent={ready && !!tabs.session.tabs.length}
+        navigation={
+          <WorkspaceNavigation
+            state={state}
+            tabs={tabs}
+            conversations={conversations}
+            newProjectOpen={newProjectOpen}
+            onNewProject={() => setNewProjectOpen(true)}
+          />
+        }
+      >
+        {ready && (
+          <WorkspaceEditors tabs={tabs} title={title}>
+            {(tab) => <WorkspaceTabContent tab={tab} tabs={tabs} state={state} />}
+          </WorkspaceEditors>
+        )}
       </WorkbenchLayout>
+      {(state.persistenceError || tabs.error) && (
+        <div
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-sm bg-background-secondary p-3 text-foreground"
+          role="alert"
+        >
+          {state.persistenceError ?? tabs.error}
+        </div>
+      )}
       <NewProjectModal
         onClose={() => setNewProjectOpen(false)}
         onCreateProject={state.createProject}
         opened={newProjectOpen}
       />
+      <UnsavedTabModal tabs={tabs} />
     </>
-  )
-
-  if (state.persistenceError)
-    return renderWorkbench(<main role="alert">{state.persistenceError}</main>, 'Workspace')
-  if (!state.isLoaded) return renderWorkbench(<main>Loading saved state…</main>, 'Workspace')
-
-  if (inboxOpen)
-    return renderWorkbench(
-      <main className="mx-auto max-w-4xl">
-        <Stack>
-          <Title order={1}>Inbox</Title>
-          <Text>Items requiring attention will appear here.</Text>
-        </Stack>
-      </main>,
-      'Inbox'
-    )
-
-  if (conversationSource) {
-    return renderWorkbench(
-      <ConversationWorkspace
-        onSelectionChange={setConversationSelection}
-        onOpenWorkItem={(workItemId) => {
-          const item = state.workItems.find(({ id }) => id === workItemId)
-          if (item) openWorkItem(item)
-        }}
-        projects={state.projects}
-        selection={conversationSelection}
-      />,
-      project?.name ?? 'Conversations'
-    )
-  }
-
-  const workItem = state.workItems.find(
-    ({ id, projectId }) => id === openWorkItemId && projectId === project?.id
-  )
-  if (project && workItem)
-    return renderWorkbench(
-      <WorkItemWorkspace
-        onBack={() => setOpenWorkItemId(null)}
-        onOpenConversation={openProjectConversation}
-        state={state}
-        workItem={workItem}
-      />,
-      workItem.name
-    )
-
-  if (project) {
-    return renderWorkbench(
-      <ProjectWorkspace
-        onOpenConversation={openProjectConversation}
-        onOpenWorkItem={(item) => setOpenWorkItemId(item.id)}
-        project={project}
-        state={state}
-      />,
-      project.name
-    )
-  }
-
-  return renderWorkbench(
-    <ProjectsView
-      onCreateProject={state.createProject}
-      onOpenChat={openConversations}
-      onOpenProject={state.setSelectedProject}
-      projects={state.projects}
-    />,
-    'All projects'
   )
 }
 

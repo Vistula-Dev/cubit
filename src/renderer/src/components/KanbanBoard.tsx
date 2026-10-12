@@ -42,12 +42,12 @@ import { useRef, useState } from 'react'
 interface KanbanBoardProps {
   onCreateWorkItem: () => void
   onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
-  onOpenWorkItem: (workItem: WorkItem) => void
+  onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
   workItems: WorkItem[]
 }
 
 interface KanbanCardProps {
-  onOpenWorkItem: (workItem: WorkItem) => void
+  onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
   workItem: WorkItem
 }
 
@@ -58,7 +58,7 @@ interface WorkItemDetailsProps {
 interface KanbanColumnProps {
   column: KanbanColumn
   footer?: React.ReactNode
-  onOpenWorkItem: (workItem: WorkItem) => void
+  onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
   workItems: WorkItem[]
 }
 
@@ -108,6 +108,13 @@ function KanbanCard({ onOpenWorkItem, workItem }: KanbanCardProps): React.JSX.El
           onOpenWorkItem(workItem)
         }
         pointerDownAt.current = undefined
+      }}
+      onDoubleClick={() => onOpenWorkItem(workItem, true)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          if (!event.repeat) onOpenWorkItem(workItem, event.key === 'Enter')
+        } else listeners?.onKeyDown?.(event)
       }}
       onPointerDown={(event) => {
         pointerDownAt.current = Date.now()
@@ -283,7 +290,7 @@ function useKanbanDrag(
 interface KanbanColumnsProps {
   getColumnItems: (columnId: KanbanColumnId) => WorkItem[]
   onCreateWorkItem: () => void
-  onOpenWorkItem: (workItem: WorkItem) => void
+  onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
 }
 
 function KanbanColumns({

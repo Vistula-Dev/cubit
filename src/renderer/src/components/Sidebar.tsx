@@ -32,6 +32,8 @@ import { Project } from '../models/Project'
 import { WorkItem } from '../models/WorkItem'
 import { getKanbanColumn } from '../models/kanban'
 import { useSavedState } from '../utils/useSavedState'
+import type { TabContent } from '../models/workspaceTabs'
+import { startWorkspaceDrag } from '../models/workspaceDrag'
 import ProviderSettings from './ProviderSettings'
 import {
   avatarTextColor,
@@ -50,10 +52,10 @@ interface SidebarProps {
   currentWorkItemId: string | null
   onDeleteConversation: (conversation: Conversation) => void
   onNewProject: () => void
-  onOpenConversation: (conversation: Conversation) => void
-  onOpenInbox: () => void
-  onOpenProject: (project: Project) => void
-  onOpenWorkItem: (workItem: WorkItem) => void
+  onOpenConversation: (conversation: Conversation, permanent?: boolean) => void
+  onOpenInbox: (permanent?: boolean) => void
+  onOpenProject: (project: Project, permanent?: boolean) => void
+  onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
   onRenameConversation: (conversation: Conversation) => void
   projects: Project[]
   workItems: WorkItem[]
@@ -74,6 +76,7 @@ function initials(name: string): string {
 
 function NavigationRow({
   children,
+  content,
   depth = 0,
   end,
   expanded,
@@ -84,11 +87,12 @@ function NavigationRow({
   trailing
 }: {
   children?: React.ReactNode
+  content?: TabContent
   depth?: number
   end?: React.ReactNode
   expanded?: boolean
   label: string
-  onClick: () => void
+  onClick: (permanent?: boolean) => void
   onToggle?: (open: boolean) => void
   selected?: boolean
   trailing?: React.ReactNode
@@ -100,8 +104,20 @@ function NavigationRow({
         aria-expanded={expanded}
         className={`sidebar-button flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-1 pr-1 text-left text-xs ${selected ? 'ring-1 ring-inset ring-foreground-secondary' : ''}`}
         data-sidebar-row
-        onClick={onClick}
+        draggable={!!content}
+        onDragStart={(event) => {
+          if (content) startWorkspaceDrag(event.dataTransfer, { content })
+        }}
+        onClick={() => onClick(false)}
+        onDoubleClick={() => onClick(true)}
         onKeyDown={(event) => {
+          if (event.altKey || event.ctrlKey || event.metaKey) return
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            event.stopPropagation()
+            if (!event.repeat) onClick(event.key === 'Enter')
+            return
+          }
           if (!onToggle || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return
           event.preventDefault()
           event.stopPropagation()
@@ -185,7 +201,7 @@ function ConversationRow({
   conversation: Conversation
   grouped: boolean
   onDelete: () => void
-  onOpen: () => void
+  onOpen: (permanent?: boolean) => void
   onRename: () => void
   project?: Project
   selected: boolean
@@ -195,6 +211,11 @@ function ConversationRow({
   const state = getConversationState(conversation, seen)
   return (
     <NavigationRow
+      content={{
+        kind: 'conversation',
+        entityId: conversation.id,
+        projectId: conversation.projectId
+      }}
       depth={grouped ? 2 : 0}
       end={
         state || workItem ? (
@@ -358,6 +379,8 @@ function SearchModal({
   opened: boolean
 }): React.JSX.Element {
   const [query, setQuery] = useState('')
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(closeTimer.current), [])
   const text = query.trim().toLocaleLowerCase()
   const matches = (value: string): boolean => value.toLocaleLowerCase().includes(text)
   const results = text
@@ -368,7 +391,7 @@ function SearchModal({
             id: item.id,
             label: item.name,
             kind: 'Project',
-            open: () => onOpenProject(item)
+            open: (permanent?: boolean) => onOpenProject(item, permanent)
           })),
         ...workItems
           .filter(({ name, description }) => matches(name) || matches(description))
@@ -376,7 +399,7 @@ function SearchModal({
             id: item.id,
             label: item.name,
             kind: 'Task',
-            open: () => onOpenWorkItem(item)
+            open: (permanent?: boolean) => onOpenWorkItem(item, permanent)
           })),
         ...conversations
           .filter((item) => matchesConversation(item, text))
@@ -384,7 +407,7 @@ function SearchModal({
             id: item.id,
             label: item.title,
             kind: 'Conversation',
-            open: () => onOpenConversation(item)
+            open: (permanent?: boolean) => onOpenConversation(item, permanent)
           }))
       ]
     : []
@@ -403,9 +426,11 @@ function SearchModal({
           <NavigationRow
             key={result.id}
             label={`${result.kind} · ${result.label}`}
-            onClick={() => {
-              result.open()
-              onClose()
+            onClick={(permanent) => {
+              clearTimeout(closeTimer.current)
+              result.open(permanent)
+              if (permanent) onClose()
+              else closeTimer.current = setTimeout(onClose, 350)
             }}
           />
         ))}
@@ -480,10 +505,10 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
   )
   const toggle = (items: string[], id: string, setItems: (value: string[]) => void): void =>
     setItems(items.includes(id) ? items.filter((item) => item !== id) : [...items, id])
-  const openConversation = (conversation: Conversation): void => {
+  const openConversation = (conversation: Conversation, permanent?: boolean): void => {
     const message = latestMessage(conversation)
     if (message) setSeen((current) => ({ ...current, [conversation.id]: message }))
-    onOpenConversation(conversation)
+    onOpenConversation(conversation, permanent)
   }
   useEffect(() => {
     const current = conversations.find(({ id }) => id === currentConversationId)
@@ -493,7 +518,11 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
   }, [conversations, currentConversationId, seen, setSeen])
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent): void => {
-      if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey)) {
+      if (
+        ['k', 'p'].includes(event.key.toLowerCase()) &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey
+      ) {
         event.preventDefault()
         setSearchOpen(true)
       }
@@ -525,7 +554,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
       <Group gap="xs" wrap="nowrap">
         <TextInput
           aria-label="Search"
-          aria-keyshortcuts={navigator.platform.startsWith('Mac') ? 'Meta+K' : 'Control+K'}
+          aria-keyshortcuts={navigator.platform.startsWith('Mac') ? 'Meta+P' : 'Control+P'}
           className="min-w-0 flex-1"
           classNames={{ input: '!border-foreground-secondary/40 !bg-background !text-foreground' }}
           leftSection={<MagnifyingGlassIcon aria-hidden size={14} />}
@@ -609,7 +638,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
                           grouped
                           key={conversation.id}
                           onDelete={() => onDeleteConversation(conversation)}
-                          onOpen={() => openConversation(conversation)}
+                          onOpen={(permanent) => openConversation(conversation, permanent)}
                           onRename={() => onRenameConversation(conversation)}
                           selected={currentConversationId === conversation.id}
                           seen={seen[conversation.id]}
@@ -624,7 +653,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
                   grouped={false}
                   key={conversation.id}
                   onDelete={() => onDeleteConversation(conversation)}
-                  onOpen={() => openConversation(conversation)}
+                  onOpen={(permanent) => openConversation(conversation, permanent)}
                   onRename={() => onRenameConversation(conversation)}
                   project={projects.find(({ id }) => id === conversation.projectId)}
                   selected={currentConversationId === conversation.id}
@@ -670,9 +699,10 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
             <div key={project.id}>
               <NavigationRow
                 depth={0}
+                content={{ kind: 'project', entityId: project.id }}
                 expanded={expandedProjects.includes(project.id)}
                 label={project.name}
-                onClick={() => onOpenProject(project)}
+                onClick={(permanent) => onOpenProject(project, permanent)}
                 onToggle={(open) =>
                   setExpandedProjects((items) =>
                     open
@@ -704,10 +734,11 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
                   .map((item) => (
                     <NavigationRow
                       depth={1}
+                      content={{ kind: 'workItem', entityId: item.id }}
                       end={<WorkItemStage workItem={item} />}
                       key={item.id}
                       label={item.name}
-                      onClick={() => onOpenWorkItem(item)}
+                      onClick={(permanent) => onOpenWorkItem(item, permanent)}
                       selected={currentWorkItemId === item.id}
                     />
                   ))}
@@ -751,9 +782,19 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
           <Tooltip label="Inbox">
             <ActionIcon
               aria-label="Inbox"
+              draggable
+              onDragStart={(event) =>
+                startWorkspaceDrag(event.dataTransfer, { content: { kind: 'inbox' } })
+              }
               aria-pressed={inboxSelected}
               className="sidebar-button"
-              onClick={onOpenInbox}
+              onClick={() => onOpenInbox(false)}
+              onDoubleClick={() => onOpenInbox(true)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' && event.key !== ' ') return
+                event.preventDefault()
+                if (!event.repeat) onOpenInbox(event.key === 'Enter')
+              }}
               size="lg"
               variant="subtle"
             >

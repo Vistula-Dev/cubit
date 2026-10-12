@@ -1,5 +1,5 @@
 import { Paper, Select, Stack, Text, Title } from '@mantine/core'
-import { useState } from 'react'
+import { useTabValue } from './tabContext'
 import { AssistantMarkdown } from './AssistantMarkdown'
 import { ImplementationPlanControl } from './ImplementationPlanControl'
 import { getCurrentImplementationPlanFailure } from '@renderer/models/agentRuns'
@@ -31,7 +31,10 @@ export function ImplementationPlanView({
 }: ImplementationPlanViewProps): React.JSX.Element {
   const versions = getCurrentImplementationPlanVersions(workItem.timeline)
   const latest = versions.at(-1)
-  const [selectedId, setSelectedId] = useState<string | null>(latest?.id ?? null)
+  const [selectedId, setSelectedId] = useTabValue<string | null>(
+    `plan-version-${workItem.id}`,
+    latest?.id ?? null
+  )
   const selected = versions.find(({ id }) => id === selectedId) ?? latest
   const failure = getCurrentImplementationPlanFailure(workItem)
   const preferredTarget = getLatestImplementationPlanTarget(workItem.timeline)
