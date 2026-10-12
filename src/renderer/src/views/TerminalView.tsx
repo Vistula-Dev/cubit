@@ -7,6 +7,7 @@ import { getCurrentWorkItemTimeline } from '../../../shared/workItemTimeline'
 
 function useWorkItemTerminal(workItem: WorkItem): React.RefObject<HTMLDivElement | null> {
   const host = useRef<HTMLDivElement>(null)
+  const workItemId = workItem.id
 
   useEffect(() => {
     if (!host.current) return
@@ -78,7 +79,7 @@ function useWorkItemTerminal(workItem: WorkItem): React.RefObject<HTMLDivElement
           rows
         })
     })
-    void window.api.terminal.request({ action: 'open', workItemId: workItem.id }).then((reply) => {
+    void window.api.terminal.request({ action: 'open', workItemId }).then((reply) => {
       if (!current) {
         if (reply.ok && reply.sessionId)
           void window.api.terminal.request({ action: 'close', sessionId: reply.sessionId })
@@ -100,12 +101,12 @@ function useWorkItemTerminal(workItem: WorkItem): React.RefObject<HTMLDivElement
       if (sessionId) void window.api.terminal.request({ action: 'close', sessionId })
       terminal.dispose()
     }
-  }, [workItem])
+  }, [workItemId])
 
   return host
 }
 
-function WorkItemTerminal({ workItem }: { workItem: WorkItem }): React.JSX.Element {
+export function WorkItemTerminal({ workItem }: { workItem: WorkItem }): React.JSX.Element {
   const host = useWorkItemTerminal(workItem)
   return <div aria-label={`${workItem.name} terminal`} className="h-[32rem] p-2" ref={host} />
 }

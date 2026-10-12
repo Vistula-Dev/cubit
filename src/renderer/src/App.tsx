@@ -7,6 +7,13 @@ import WorkItemView from './views/WorkItemView'
 import ProjectsView from './views/ProjectsView'
 import WorkbenchLayout from './components/WorkbenchLayout'
 import Sidebar from './components/Sidebar'
+import { KanbanOverview, KanbanAttention } from './components/KanbanSupport'
+import { conversationToolSections } from './components/conversationToolSections'
+import {
+  ConversationChanges,
+  ConversationFiles,
+  ConversationTaskContext
+} from './components/ConversationSupport'
 import type { AgentRunSnapshot } from '../../shared/agentRuns'
 import type { Conversation, ConversationModelTarget } from '../../shared/conversations'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -701,9 +708,102 @@ function Workspace(): React.JSX.Element {
       workItems={state.workItems}
     />
   )
+  const activeConversation = conversations.find(
+    ({ id }) => id === conversationSelection.conversationId
+  )
+  const activeWorkItem = state.workItems.find(({ id }) => id === activeConversation?.workItemId)
+  const activeProject = state.projects.find(({ id }) => id === conversationSelection.projectId)
+  const workspaceScope = activeProject
+    ? { projectId: activeProject.id, workItemId: activeWorkItem?.id ?? null }
+    : undefined
   const renderWorkbench = (content: React.ReactNode, context: string): React.JSX.Element => (
     <>
-      <WorkbenchLayout context={context} navigation={navigation} onOpenWorkspace={openWorkspace}>
+      <WorkbenchLayout
+        context={context}
+        navigation={navigation}
+        onOpenWorkspace={openWorkspace}
+        supportingContextKey={
+          conversationSource
+            ? `conversation:${conversationSelection.projectId}:${conversationSelection.conversationId ?? 'new'}`
+            : `workspace:${project?.id ?? 'projects'}:${openWorkItemId ?? ''}:${inboxOpen}`
+        }
+        supportingSections={
+          conversationSource
+            ? [
+                {
+                  id: 'changes',
+                  title: 'Changes',
+                  content: (
+                    <ConversationChanges
+                      conversation={activeConversation}
+                      scope={workspaceScope}
+                      hasBase={!!activeWorkItem?.workspace}
+                    />
+                  )
+                },
+                {
+                  id: 'files',
+                  title: 'Files',
+                  content: (
+                    <ConversationFiles conversation={activeConversation} scope={workspaceScope} />
+                  )
+                },
+                {
+                  id: 'task',
+                  title: 'Task context',
+                  content: (
+                    <ConversationTaskContext
+                      conversation={activeConversation}
+                      project={state.projects.find(
+                        ({ id }) => id === conversationSelection.projectId
+                      )}
+                      workItem={state.workItems.find(
+                        ({ id }) => id === activeConversation?.workItemId
+                      )}
+                      onOpenWorkItem={openWorkItem}
+                    />
+                  )
+                },
+                ...conversationToolSections({
+                  scope: workspaceScope,
+                  conversation: activeConversation,
+                  workItem: activeWorkItem,
+                  runs: state.agentRuns
+                })
+              ]
+            : project && !openWorkItemId && !inboxOpen
+              ? [
+                  {
+                    id: 'overview',
+                    title: 'Overview',
+                    content: (
+                      <KanbanOverview
+                        project={project}
+                        workItems={state.workItems.filter((item) => item.projectId === project.id)}
+                        conversations={conversations.filter(
+                          (item) => item.projectId === project.id
+                        )}
+                        agentRuns={state.agentRuns}
+                      />
+                    )
+                  },
+                  {
+                    id: 'attention',
+                    title: 'Attention',
+                    content: (
+                      <KanbanAttention
+                        workItems={state.workItems.filter((item) => item.projectId === project.id)}
+                        conversations={conversations.filter(
+                          (item) => item.projectId === project.id
+                        )}
+                        onOpenWorkItem={openWorkItem}
+                      />
+                    )
+                  }
+                ]
+              : []
+        }
+      >
         {content}
       </WorkbenchLayout>
       <NewProjectModal

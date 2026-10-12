@@ -9,6 +9,8 @@
     "editor.defaultFormatter": "esbenp.prettier-vscode"
   },
   "editor.formatOnSave": true,
+  "typescript.tsdk": "node_modules/typescript/lib",
+  "typescript.enablePromptUseWorkspaceTsdk": true,
   "chat.utilitySmallModel": "copilot/claude-haiku-4.5",
   "github.copilot.chat.commitMessageGeneration.instructions": [
     { "text": "Follow Conventional Commits: type(scope): description." },

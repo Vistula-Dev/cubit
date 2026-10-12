@@ -70,18 +70,22 @@ function DiffLines({ lines }: { lines: GitDiffLine[] }): React.JSX.Element {
 export default function GitDiff({
   diff,
   empty,
-  fileName
+  fileName,
+  initiallyOpen = true
 }: {
   diff: string
   empty: string
   fileName: string
+  initiallyOpen?: boolean
 }): React.JSX.Element {
-  const lines = parseGitDiff(diff, true)
+  const [expanded, setExpanded] = useState(initiallyOpen)
+  const lines = expanded ? parseGitDiff(diff, true) : []
   return (
     <details
       aria-label={`Git diff for ${fileName}`}
       className="min-w-0 overflow-hidden rounded-md bg-background text-xs"
-      open
+      open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary className="cursor-pointer bg-foreground-secondary/20 px-3 py-1">
         <Text span className="break-all" fw={600} size="sm">

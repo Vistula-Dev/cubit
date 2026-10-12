@@ -1,8 +1,15 @@
 import { createContext, useContext, type ReactNode } from 'react'
 
 export interface SupportingPanelContent {
+  id?: string
   title: string
   content: ReactNode
+}
+
+export interface SupportingPanelSection extends SupportingPanelContent {
+  id: string
+  initial?: boolean
+  disabledReason?: string
 }
 
 export interface SupportingPanelControls {

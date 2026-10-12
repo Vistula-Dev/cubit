@@ -8,6 +8,8 @@ import type { ProviderManager } from './providers/ProviderManager'
 import { PersistenceService } from './persistence/PersistenceService'
 import { ProjectService } from './projects/ProjectService'
 import { TerminalService } from './terminal/TerminalService'
+import { WorkspaceToolsService } from './repository/WorkspaceToolsService'
+import { registerWorkspaceBrowser } from './repository/registerWorkspaceBrowser'
 
 const rendererUrl = new URL(
   is.dev && process.env['ELECTRON_RENDERER_URL']
@@ -55,9 +57,12 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      webviewTag: true
     }
   })
+
+  registerWorkspaceBrowser(mainWindow)
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
@@ -126,6 +131,19 @@ app.whenReady().then(async () => {
   const persistence = new PersistenceService(app.getPath('userData'))
   const projects = new ProjectService(persistence)
   const trusted = (_window: BrowserWindow, url: string): boolean => url === rendererUrl
+  const workspaceTools = new WorkspaceToolsService((projectId, workItemId) =>
+    projects.supportingDirectory(projectId, workItemId)
+  )
+  ipcMain.handle('workspace-tools:request', (event, input: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !window ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !trusted(window, event.senderFrame.url)
+    )
+      throw new Error('Untrusted workspace request.')
+    return workspaceTools.request(input)
+  })
   providers = await registerProviders(app.getPath('userData'), trusted, projects, persistence)
   terminals = new TerminalService(
     (workItemId) => projects.terminalDirectory(workItemId),

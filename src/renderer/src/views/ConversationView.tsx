@@ -22,6 +22,7 @@ import {
 import { AssistantMarkdown } from '../components/AssistantMarkdown'
 import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
 import { ConversationComposer } from '../components/ConversationComposer'
+import { SavedAttachmentPreview } from '../components/ConversationSupport'
 import { AttachmentPreview } from '../components/AttachmentPreview'
 import { useSupportingPanel } from '../components/supportingPanelContext'
 import GitDiff from '../components/GitDiff'
@@ -564,21 +565,10 @@ export default function ConversationView({
 }: ConversationViewProps): React.JSX.Element {
   const { active, respondToPermission, conversation, error, selectTarget, send, stop, target } =
     useConversation(project?.id, conversationId, onConversationChange)
-  const {
-    show: showSupportingPanel,
-    replace: replaceSupportingPanel,
-    clear: clearSupportingPanel
-  } = useSupportingPanel()
+  const { show: showSupportingPanel } = useSupportingPanel()
   const { statuses } = useProviderStatuses()
   const panelVersion = useRef(0)
   const [workItem, setWorkItem] = useState<WorkItemData | null>(null)
-  useEffect(
-    () => () => {
-      panelVersion.current++
-      clearSupportingPanel()
-    },
-    [clearSupportingPanel, conversationId, project?.id]
-  )
   useEffect(() => {
     let cancelled = false
     void window.api.projects.request({ action: 'state' }).then((reply) => {
@@ -628,32 +618,13 @@ export default function ConversationView({
 
   const openAttachment = async (turnId: string, index: number, name: string): Promise<void> => {
     if (!conversation) return
-    const id = ++panelVersion.current
-    showSupportingPanel({ title: name, content: <AttachmentPreview attachment={null} loading /> })
-    try {
-      const reply = await window.api.conversations.request({
-        action: 'readAttachment',
-        conversationId: conversation.id,
-        turnId,
-        index
-      })
-      if (panelVersion.current !== id) return
-      replaceSupportingPanel({
-        title: name,
-        content: (
-          <AttachmentPreview
-            attachment={reply.ok ? (reply.attachment ?? null) : null}
-            error={reply.ok ? undefined : reply.error}
-          />
-        )
-      })
-    } catch {
-      if (panelVersion.current === id)
-        replaceSupportingPanel({
-          title: name,
-          content: <AttachmentPreview attachment={null} error="Attachment could not be opened." />
-        })
-    }
+    showSupportingPanel({
+      id: `attachment:${conversation.id}:${turnId}:${index}`,
+      title: name,
+      content: (
+        <SavedAttachmentPreview conversationId={conversation.id} turnId={turnId} index={index} />
+      )
+    })
   }
 
   return (

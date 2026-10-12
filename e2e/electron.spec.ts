@@ -15,6 +15,7 @@ import {
 } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import type { ProviderConfig } from '../src/shared/providers'
+import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -1055,9 +1056,9 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
     .evaluate((node) => {
       ;(node.parentElement as HTMLDetailsElement).open = false
     })
-  await messages.evaluate((node) => {
-    node.scrollTop = 0
-  })
+  await messages.hover()
+  await page.mouse.wheel(0, -10000)
+  await expect(page.getByRole('button', { name: 'Scroll to latest message' })).toBeVisible()
   await page.getByRole('button', { name: 'Scroll to latest message' }).click()
   await expect
     .poll(() => messages.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop))
@@ -1086,6 +1087,18 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
   const supportingPanel = page.getByRole('complementary', { name: 'Supporting panel' })
   await expect(supportingPanel).toContainText('notes.csv')
   await expect(supportingPanel.getByRole('cell', { name: 'Ada' })).toBeVisible()
+  await expect(
+    supportingPanel.getByRole('tab', { name: 'notes.csv', exact: true })
+  ).toHaveAttribute('aria-selected', 'true')
+  await supportingPanel.getByRole('button', { name: 'Close preview' }).click()
+  await supportingPanel.getByRole('tab', { name: 'Files', exact: true }).click()
+  await supportingPanel.getByRole('button', { name: 'notes.csv', exact: true }).click()
+  await expect(supportingPanel.getByRole('cell', { name: 'Ada' })).toBeVisible()
+  await supportingPanel.getByRole('tab', { name: 'Changes', exact: true }).click()
+  await expect(supportingPanel.getByText('No recorded changes yet.', { exact: true })).toBeVisible()
+  await supportingPanel.getByRole('tab', { name: 'Task context', exact: true }).click()
+  await expect(supportingPanel).toContainText('Markdown project')
+  await expect(supportingPanel).toContainText('No linked Work Item')
   expect(
     await page
       .getByRole('main')
@@ -1093,6 +1106,281 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
       .first()
       .evaluate((element) => element.clientWidth)
   ).toBe(conversationWidth)
+  await page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('button', { name: 'Markdown project', exact: true })
+    .last()
+    .click()
+  await expect(supportingPanel.getByRole('tab', { name: 'Files', exact: true })).toHaveCount(0)
+  await expect(supportingPanel.getByRole('tab', { name: 'Turn 1 diff', exact: true })).toHaveCount(
+    0
+  )
+})
+
+test('right sidebar tabs can be reordered without changing the active panel', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Open Conversation', exact: true })
+    .click()
+  const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  const tabs = right.getByRole('tab')
+  await right.getByRole('tab', { name: 'Files', exact: true }).click()
+  const changes = right.getByRole('tab', { name: 'Changes', exact: true })
+  const task = right.getByRole('tab', { name: 'Task context', exact: true })
+  const source = await changes.boundingBox()
+  const target = await task.boundingBox()
+  if (!source || !target) throw new Error('Sidebar tabs must be visible to drag')
+  await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
+  await page.mouse.up()
+  await expect(tabs).toHaveText(['Files', 'Task context', 'Changes'])
+  await expect(right.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await expect(right.getByRole('button', { name: 'package.json', exact: true })).toBeVisible()
+  await changes.focus()
+  await page.keyboard.press('Alt+ArrowLeft')
+  await expect(tabs).toHaveText(['Files', 'Changes', 'Task context'])
+  await page.getByRole('button', { name: 'Hide right side bar (Ctrl+Alt+B)' }).click()
+  await page.getByRole('button', { name: 'Show right side bar (Ctrl+Alt+B)' }).click()
+  await expect(tabs).toHaveText(['Files', 'Changes', 'Task context'])
+  await changes.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Close tabs to the right', exact: true }).click()
+  await expect(tabs).toHaveText(['Files', 'Changes'])
+})
+
+test('adding an open supporting tab selects it without creating duplicates', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Open Conversation', exact: true })
+    .click()
+  const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  for (const title of ['Changes', 'Files', 'Task context', 'Browser', 'Browser']) {
+    await right.getByRole('button', { name: 'Add supporting tab' }).click()
+    await page.getByRole('menuitem', { name: title, exact: true }).click()
+    const tab = right.getByRole('tab', { name: title, exact: true })
+    await expect(tab).toHaveCount(1)
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+  }
+  await expect(right.getByRole('tab')).toHaveText(['Changes', 'Files', 'Task context', 'Browser'])
+  await right.getByRole('button', { name: 'Close Changes', exact: true }).click()
+  await right.getByRole('button', { name: 'Add supporting tab' }).click()
+  await page.getByRole('menuitem', { name: 'Changes', exact: true }).click()
+  await expect(right.getByRole('tab', { name: 'Changes', exact: true })).toHaveCount(1)
+  await expect(right.getByRole('tab', { name: 'Changes', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+})
+
+test('closing right sidebar tabs keeps the workspace mounted', async () => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  await right.getByRole('button', { name: 'Close Overview', exact: true }).click()
+  await expect(right.getByRole('tab', { name: 'Overview', exact: true })).toHaveCount(0)
+  await expect(right.getByRole('tab', { name: 'Attention', exact: true })).toBeVisible()
+  await right.getByRole('button', { name: 'Close Attention', exact: true }).click()
+  await expect(right.getByRole('button', { name: 'Add supporting tab' })).toBeVisible()
+  await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Open Conversation', exact: true })
+    .click()
+  for (const title of ['Files', 'Changes', 'Task context']) {
+    await right.getByRole('tab', { name: title, exact: true }).click()
+    if (title === 'Files')
+      await expect(right.getByRole('button', { name: 'package.json', exact: true })).toBeVisible()
+    if (title === 'Changes')
+      await expect(right.getByText('No recorded changes yet.', { exact: true })).toBeVisible()
+    if (title === 'Task context')
+      await expect(right.getByText('No linked Work Item', { exact: true })).toBeVisible()
+    await right.getByRole('button', { name: `Close ${title}`, exact: true }).click()
+    await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
+  }
+  await right.getByRole('button', { name: 'Add supporting tab' }).click()
+  await page.getByRole('menuitem', { name: 'Changes', exact: true }).click()
+  await expect(right.getByRole('tab', { name: 'Changes', exact: true })).toBeVisible()
+  await right.getByRole('tab', { name: 'Changes', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Close all tabs', exact: true }).click()
+  await expect(right.getByRole('tab')).toHaveCount(0)
+  await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
+  await right.getByRole('button', { name: 'Add supporting tab' }).click()
+  await page.getByRole('menuitem', { name: 'Files', exact: true }).click()
+  await right.getByRole('button', { name: 'package.json', exact: true }).click()
+  await page.getByRole('button', { name: 'Hide right side bar (Ctrl+Alt+B)' }).click()
+  await page.getByRole('button', { name: 'Show right side bar (Ctrl+Alt+B)' }).click()
+  await right.getByRole('button', { name: 'Close preview', exact: true }).click()
+  await right.getByRole('tab', { name: 'Files', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Close', exact: true }).click()
+  await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('right sidebar switches from task conversation changes to Kanban overview and attention', async () => {
+  await app?.close()
+  app = undefined
+  const projectId = randomUUID()
+  const workItemId = randomUUID()
+  const conversationId = randomUUID()
+  const turnId = randomUUID()
+  const now = new Date().toISOString()
+  const persistence = join(userData, 'persistence')
+  await mkdir(persistence, { recursive: true })
+  await writeFile(
+    join(persistence, 'app-state.json'),
+    JSON.stringify({
+      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      projects: [
+        {
+          id: projectId,
+          name: 'Sidebar project',
+          description: '',
+          color: 'var(--color-foreground)',
+          repositoryLocation: process.cwd()
+        }
+      ],
+      workItems: [
+        {
+          id: workItemId,
+          projectId,
+          name: 'Review item',
+          description: '',
+          assistanceMode: false,
+          ordering: 0,
+          timeline: [
+            createWorkItemTimelineEntry({ type: 'work_item_created', description: 'Created' }),
+            createWorkItemTimelineEntry({
+              type: 'moved_to_review',
+              description: 'Ready for review'
+            })
+          ]
+        }
+      ],
+      conversations: [
+        {
+          id: conversationId,
+          projectId,
+          workItemId,
+          title: 'Task conversation',
+          titleIsCustom: true,
+          turns: [
+            {
+              id: turnId,
+              messages: [
+                { id: randomUUID(), role: 'user', content: 'Change the file', createdAt: now }
+              ],
+              activities: [],
+              status: 'completed',
+              error: null,
+              createdAt: now,
+              updatedAt: now,
+              diff: 'diff --git a/example.txt b/example.txt\n--- a/example.txt\n+++ b/example.txt\n@@ -1 +1 @@\n-before\n+after\n'
+            }
+          ],
+          selectedTurnId: turnId,
+          status: 'completed',
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          provider: { threadId: 'thread', turnId: 'turn' }
+        }
+      ]
+    })
+  )
+  await launchApp()
+  await page.getByRole('button', { name: 'Recent conversations' }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Task conversation' }).click()
+  const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  await right.getByRole('button', { name: 'Open changes from turn 1' }).click()
+  await expect(right.getByText('+after', { exact: true })).toBeVisible()
+  await right.getByRole('tab', { name: 'Changes', exact: true }).click()
+  await right.getByRole('button', { name: 'Open changes from turn 1' }).click()
+  await expect(right.getByRole('tab', { name: 'Turn 1 diff', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await right.getByRole('tab', { name: 'Task context', exact: true }).click()
+  await expect(right).toContainText('Review item')
+  await expect(right).toContainText('review')
+  await right.getByRole('tab', { name: 'Files', exact: true }).click()
+  await right.getByRole('button', { name: 'package.json', exact: true }).click()
+  await expect(right.getByRole('tabpanel')).toContainText('"name": "ai-agile"')
+  await right.getByRole('tab', { name: 'Files', exact: true }).click()
+  await right.getByRole('button', { name: 'AGENTS.md', exact: true }).click()
+  await expect(right.getByRole('tab', { name: 'package.json', exact: true })).toHaveCount(1)
+  await expect(right.getByRole('tab', { name: 'AGENTS.md', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await right.getByRole('tab', { name: 'package.json', exact: true }).click()
+  await expect(right.getByRole('tabpanel')).toContainText('"name": "ai-agile"')
+  await right.getByRole('button', { name: 'Add supporting tab' }).click()
+  await expect(page.getByRole('menuitem', { name: /Terminal/ })).toBeDisabled()
+  await page.getByRole('menuitem', { name: 'Agents', exact: true }).click()
+  await expect(right.getByText('No agent activity yet.')).toBeVisible()
+  await right.getByRole('button', { name: 'Add supporting tab' }).click()
+  await page.getByRole('menuitem', { name: 'Browser', exact: true }).click()
+  const browserServer = createServer((_request, response) => {
+    response.setHeader('Content-Type', 'text/html')
+    response.end('<h1>Sidebar browser fixture</h1>')
+  })
+  browserServer.listen(0, '127.0.0.1')
+  await once(browserServer, 'listening')
+  const address = browserServer.address()
+  if (!address || typeof address === 'string') throw new Error('Browser fixture has no address.')
+  const browserUrl = `http://127.0.0.1:${address.port}`
+  try {
+    await right.getByRole('textbox', { name: 'Browser address' }).fill(browserUrl)
+    await right.getByRole('button', { name: 'Go', exact: true }).click()
+    await expect
+      .poll(async () =>
+        app!.evaluate(async ({ webContents }, url) => {
+          const guest = webContents
+            .getAllWebContents()
+            .find(
+              (contents) => contents.getType() === 'webview' && contents.getURL().startsWith(url)
+            )
+          if (!guest) return null
+          return guest.executeJavaScript(
+            '({ text: document.body.innerText, api: typeof window.api, process: typeof process })'
+          )
+        }, browserUrl)
+      )
+      .toEqual({ text: 'Sidebar browser fixture', api: 'undefined', process: 'undefined' })
+    await right.getByRole('textbox', { name: 'Browser address' }).fill('file:///C:/Windows/win.ini')
+    await right.getByRole('button', { name: 'Go', exact: true }).click()
+    await expect(right.getByRole('alert')).toHaveText('Enter an HTTP or HTTPS address.')
+  } finally {
+    browserServer.closeAllConnections()
+    await new Promise<void>((resolve) => browserServer.close(() => resolve()))
+  }
+  await right.getByRole('tab', { name: 'Agents', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Close tabs to the right', exact: true }).click()
+  await expect(right.getByRole('tab', { name: 'Browser', exact: true })).toHaveCount(0)
+  await expect(right.getByRole('tab', { name: 'package.json', exact: true })).toHaveCount(1)
+  await page.screenshot({ path: test.info().outputPath('chat-sidebar.png') })
+  await page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('button', { name: 'Sidebar project', exact: true })
+    .last()
+    .click()
+  await expect(right.getByRole('tab', { name: 'Task context', exact: true })).toHaveCount(0)
+  await expect(right.getByRole('tab', { name: 'Turn 1 diff', exact: true })).toHaveCount(0)
+  await expect(right.getByLabel('Review Work Items')).toHaveText('1')
+  await right.getByRole('tab', { name: 'Attention', exact: true }).click()
+  await expect(right.getByText('Ready for review', { exact: true })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('kanban-sidebar.png') })
+  await right.getByRole('button', { name: 'Review item', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Review item')
 })
 
 test('top-level Chat creates a Conversation and reopens it from the sidebar', async () => {
