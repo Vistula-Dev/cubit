@@ -212,17 +212,55 @@ interface WorkspaceEditorsProps {
   children: (tab: WorkspaceTab) => React.ReactNode
 }
 
+interface EditorGroupFrameProps {
+  group: WorkspaceGroup
+  bounds: WorkspaceBounds
+  tabs: WorkspaceTabs
+  title: WorkspaceEditorsProps['title']
+}
+
+function EditorGroupToolbar({
+  group,
+  tabs,
+  title
+}: Omit<EditorGroupFrameProps, 'bounds'>): React.JSX.Element {
+  return (
+    <div className="flex h-10 shrink-0 items-center bg-background-secondary">
+      <ActionIcon
+        aria-label="Drag editor group"
+        title="Drag this editor group"
+        variant="subtle"
+        className="!bg-background-secondary !text-foreground-secondary"
+        draggable
+        onDragStart={(event) => startWorkspaceDrag(event.dataTransfer, { groupId: group.id })}
+        onDragEnd={(event) =>
+          detachOutsideWindow(
+            event,
+            tabs,
+            tabs.session.tabs.filter((tab) => tab.groupId === group.id).map(({ id }) => id)
+          )
+        }
+        size="xs"
+      >
+        <DotsSixIcon aria-hidden size={14} />
+      </ActionIcon>
+      {group.locked && (
+        <LockIcon aria-label="Locked group" className="text-foreground-secondary" size={14} />
+      )}
+      <div className="min-w-0 flex-1">
+        <WorkspaceTabStrip tabs={tabs} title={title} group={group} />
+      </div>
+      <WorkspaceGroupControls tabs={tabs} group={group} />
+    </div>
+  )
+}
+
 function EditorGroupFrame({
   group,
   bounds,
   tabs,
   title
-}: {
-  group: WorkspaceGroup
-  bounds: WorkspaceBounds
-  tabs: WorkspaceTabs
-  title: WorkspaceEditorsProps['title']
-}): React.JSX.Element {
+}: EditorGroupFrameProps): React.JSX.Element {
   return (
     <section
       aria-label="Editor group"
@@ -238,33 +276,7 @@ function EditorGroupFrame({
       className={`absolute flex min-h-0 min-w-0 flex-col border border-foreground-secondary/20 ${!tabs.session.tabs.length && !group.keepEmpty ? 'invisible' : ''} ${tabs.session.activeGroupId === group.id ? 'ring-1 ring-inset ring-foreground-secondary/40' : ''}`}
       style={regionStyle(bounds)}
     >
-      <div className="flex h-10 shrink-0 items-center bg-background-secondary">
-        <ActionIcon
-          aria-label="Drag editor group"
-          title="Drag this editor group"
-          variant="subtle"
-          className="!bg-background-secondary !text-foreground-secondary"
-          draggable
-          onDragStart={(event) => startWorkspaceDrag(event.dataTransfer, { groupId: group.id })}
-          onDragEnd={(event) =>
-            detachOutsideWindow(
-              event,
-              tabs,
-              tabs.session.tabs.filter((tab) => tab.groupId === group.id).map(({ id }) => id)
-            )
-          }
-          size="xs"
-        >
-          <DotsSixIcon aria-hidden size={14} />
-        </ActionIcon>
-        {group.locked && (
-          <LockIcon aria-label="Locked group" className="text-foreground-secondary" size={14} />
-        )}
-        <div className="min-w-0 flex-1">
-          <WorkspaceTabStrip tabs={tabs} title={title} group={group} />
-        </div>
-        <WorkspaceGroupControls tabs={tabs} group={group} />
-      </div>
+      <EditorGroupToolbar group={group} tabs={tabs} title={title} />
     </section>
   )
 }

@@ -3,14 +3,7 @@ import { DotsThreeIcon } from '@phosphor-icons/react'
 import { workspaceGroups, type SplitSide, type WorkspaceGroup } from '../models/workspaceTabs'
 import type { WorkspacePreset } from '../models/workspaceActions'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
-import { WorkspaceMenuItem as ArrangeItem } from './WorkspaceTabMenu'
-
-const splitActions: { side: SplitSide; label: string }[] = [
-  { side: 'left', label: 'Split left' },
-  { side: 'right', label: 'Split right' },
-  { side: 'top', label: 'Split above' },
-  { side: 'bottom', label: 'Split below' }
-]
+import { WorkspaceMenuItem as ArrangeItem, WorkspaceSplitActions } from './WorkspaceTabMenu'
 
 function TabOrderActions({
   siblings,
@@ -37,59 +30,15 @@ function TabOrderActions({
   )
 }
 
-function ArrangeActions({
+function GroupLayoutActions({
   group,
   tabs
 }: {
   group: WorkspaceGroup
   tabs: WorkspaceTabs
 }): React.JSX.Element {
-  const siblings = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
-  const groups = workspaceGroups(tabs.session.layout)
-  const move = (beforeId?: string, side?: SplitSide, groupId = group.id): void => {
-    if (group.activeId) tabs.drop({ tabId: group.activeId }, groupId, beforeId, side)
-  }
   return (
     <>
-      <TabOrderActions siblings={siblings} activeId={group.activeId} move={move} />
-      <Menu.Divider className="!border-foreground-secondary/20" />
-      <ArrangeItem
-        disabled={!siblings.length}
-        onClick={() => tabs.detach(siblings.map(({ id }) => id))}
-      >
-        Move Group into New Window
-      </ArrangeItem>
-      <ArrangeItem
-        disabled={!siblings.length}
-        onClick={() =>
-          tabs.detach(
-            siblings.map(({ id }) => id),
-            true
-          )
-        }
-      >
-        Copy Group into New Window
-      </ArrangeItem>
-      {splitActions.map(({ side, label }) => (
-        <ArrangeItem
-          key={side}
-          disabled={!group.activeId}
-          onClick={() =>
-            group.activeId && tabs.drop({ tabId: group.activeId }, group.id, undefined, side, true)
-          }
-        >
-          {label}
-        </ArrangeItem>
-      ))}
-      {groups.map(
-        (target, index) =>
-          target.id !== group.id && (
-            <ArrangeItem key={target.id} onClick={() => move(undefined, undefined, target.id)}>
-              Move to group {index + 1}
-            </ArrangeItem>
-          )
-      )}
-      <Menu.Divider className="!border-foreground-secondary/20" />
       <ArrangeItem onClick={() => tabs.lock(group.id)}>
         {group.locked ? 'Unlock Group' : 'Lock Group'}
       </ArrangeItem>
@@ -110,6 +59,62 @@ function ArrangeActions({
           {label}
         </ArrangeItem>
       ))}
+    </>
+  )
+}
+
+function GroupWindowActions({
+  ids,
+  tabs
+}: {
+  ids: string[]
+  tabs: WorkspaceTabs
+}): React.JSX.Element {
+  return (
+    <>
+      <ArrangeItem disabled={!ids.length} onClick={() => tabs.detach(ids)}>
+        Move Group into New Window
+      </ArrangeItem>
+      <ArrangeItem disabled={!ids.length} onClick={() => tabs.detach(ids, true)}>
+        Copy Group into New Window
+      </ArrangeItem>
+    </>
+  )
+}
+
+function ArrangeActions({
+  group,
+  tabs
+}: {
+  group: WorkspaceGroup
+  tabs: WorkspaceTabs
+}): React.JSX.Element {
+  const siblings = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
+  const groups = workspaceGroups(tabs.session.layout)
+  const move = (beforeId?: string, side?: SplitSide, groupId = group.id): void => {
+    if (group.activeId) tabs.drop({ tabId: group.activeId }, groupId, beforeId, side)
+  }
+  return (
+    <>
+      <TabOrderActions siblings={siblings} activeId={group.activeId} move={move} />
+      <Menu.Divider className="!border-foreground-secondary/20" />
+      <GroupWindowActions ids={siblings.map(({ id }) => id)} tabs={tabs} />
+      <WorkspaceSplitActions
+        tabId={group.activeId}
+        groupId={group.id}
+        tabs={tabs}
+        lowercaseLabels
+      />
+      {groups.map(
+        (target, index) =>
+          target.id !== group.id && (
+            <ArrangeItem key={target.id} onClick={() => move(undefined, undefined, target.id)}>
+              Move to group {index + 1}
+            </ArrangeItem>
+          )
+      )}
+      <Menu.Divider className="!border-foreground-secondary/20" />
+      <GroupLayoutActions group={group} tabs={tabs} />
     </>
   )
 }

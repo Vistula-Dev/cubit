@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 
 export interface TabGuard {
   dirty: boolean
+  transferError?: string
   save?: () => Promise<string | null>
   discard: () => void
 }

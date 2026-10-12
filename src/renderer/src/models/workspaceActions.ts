@@ -1,6 +1,7 @@
 import {
   closeTab,
   focusTab,
+  pruneWorkspace,
   updateLayout,
   workspaceGroups,
   type WorkspaceLayout,
@@ -153,9 +154,10 @@ export function applyPreset(session: WorkspaceSession, preset: WorkspacePreset):
           : split(groups[0], groups[1], preset === 'rows' ? 'vertical' : 'horizontal')
   const tabs = session.tabs.map((tab) => ({
     ...tab,
+    temporary: groups.some((group) => group.id === tab.groupId) ? tab.temporary : false,
     groupId: groups.some((group) => group.id === tab.groupId) ? tab.groupId : groups[0].id
   }))
-  return {
+  return pruneWorkspace({
     ...session,
     tabs,
     layout,
@@ -163,7 +165,7 @@ export function applyPreset(session: WorkspaceSession, preset: WorkspacePreset):
       ? session.activeGroupId
       : groups[0].id,
     maximizedGroupId: undefined
-  }
+  })
 }
 
 export function toggleGroupLock(session: WorkspaceSession, id: string): WorkspaceSession {

@@ -46,21 +46,18 @@ function TabCloseButton({
   )
 }
 
-function WorkspaceTabButton({
-  tab,
-  title,
-  tabs,
-  group,
-  onDrop
-}: {
+interface WorkspaceTabButtonProps {
   tab: WorkspaceTab
   title: string
   tabs: WorkspaceTabs
   group: WorkspaceGroup
   onDrop: (event: React.DragEvent<HTMLDivElement>, beforeId?: string) => void
-}): React.JSX.Element {
-  const active = group.activeId === tab.id
-  const [menuOpened, setMenuOpened] = useState(false)
+}
+
+function usePinnedTabOffset({ tab, title, tabs }: WorkspaceTabButtonProps): {
+  element: React.RefObject<HTMLDivElement | null>
+  pinnedLeft: number
+} {
   const element = useRef<HTMLDivElement>(null)
   const [pinnedLeft, setPinnedLeft] = useState(0)
   useLayoutEffect(() => {
@@ -79,6 +76,16 @@ function WorkspaceTabButton({
     update()
     return () => observer.disconnect()
   }, [tab.pinned, title, tabs.session.tabs])
+  return { element, pinnedLeft }
+}
+
+function useWorkspaceTabDrag({
+  tab,
+  tabs,
+  group,
+  onDrop
+}: WorkspaceTabButtonProps): React.HTMLAttributes<HTMLDivElement> {
+  const active = group.activeId === tab.id
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const draggedIds = useRef<string[]>([])
   const clearHover = (): void => {
@@ -94,53 +101,94 @@ function WorkspaceTabButton({
       clearHover()
     }
   }, [])
+  return {
+    onDragStart: (event) => {
+      clearHover()
+      const tabIds = tabs.session.selectedIds?.includes(tab.id)
+        ? tabs.session.tabs
+            .filter(
+              (item) => item.groupId === group.id && tabs.session.selectedIds?.includes(item.id)
+            )
+            .map(({ id }) => id)
+        : [tab.id]
+      startWorkspaceDrag(event.dataTransfer, { tabId: tab.id, tabIds })
+      draggedIds.current = tabIds
+    },
+    onDragOver: (event) => {
+      if (!event.dataTransfer.types.includes(workspaceDragType) || active || hoverTimer.current)
+        return
+      hoverTimer.current = setTimeout(() => {
+        tabs.focus(tab.id)
+        hoverTimer.current = null
+      }, 600)
+    },
+    onDragLeave: clearHover,
+    onDragEnd: (event) => {
+      clearHover()
+      detachOutsideWindow(event, tabs, draggedIds.current)
+    },
+    onDrop: (event) => {
+      clearHover()
+      const siblings = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
+      const index = siblings.findIndex(({ id }) => id === tab.id)
+      const bounds = event.currentTarget.getBoundingClientRect()
+      onDrop(
+        event,
+        event.clientX < bounds.left + bounds.width / 2 ? tab.id : siblings[index + 1]?.id
+      )
+    }
+  }
+}
+
+function WorkspaceTabLabel({
+  tab,
+  title,
+  tabs,
+  group
+}: Omit<WorkspaceTabButtonProps, 'onDrop'>): React.JSX.Element {
+  const active = group.activeId === tab.id
+  return (
+    <button
+      aria-controls={`panel-${tab.id}`}
+      aria-selected={active}
+      className={`min-w-0 flex-1 truncate px-3 py-1 text-sm text-foreground ${tab.temporary ? '!italic' : ''}`}
+      id={`tab-${tab.id}`}
+      onClick={(event) =>
+        tabs.focus(
+          tab.id,
+          event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'single'
+        )
+      }
+      onDoubleClick={() => tabs.promote(tab.id)}
+      role="tab"
+      tabIndex={active ? 0 : -1}
+      title={title}
+      type="button"
+    >
+      {title}
+    </button>
+  )
+}
+
+function WorkspaceTabButton(props: WorkspaceTabButtonProps): React.JSX.Element {
+  const { tab, title, tabs, group } = props
+  const active = group.activeId === tab.id
+  const [menuOpened, setMenuOpened] = useState(false)
+  const { element, pinnedLeft } = usePinnedTabOffset(props)
+  const dragHandlers = useWorkspaceTabDrag(props)
   return (
     <WorkspaceTabMenu tab={tab} tabs={tabs} opened={menuOpened} onChange={setMenuOpened}>
       <div
         className={`group/tab relative flex max-w-56 shrink-0 items-center border-r border-foreground-secondary/20 transition-colors hover:bg-foreground-secondary/10 ${tab.pinned ? 'sticky z-10 left-0' : ''} ${tabs.session.selectedIds?.includes(tab.id) ? 'ring-1 ring-inset ring-foreground-secondary/60' : ''} ${active ? 'border-b-2 border-b-foreground bg-background' : 'bg-background-secondary'}`}
         draggable
+        {...dragHandlers}
         ref={element}
         style={tab.pinned ? { left: pinnedLeft } : undefined}
         data-pinned-tab={tab.pinned || undefined}
         data-workspace-tab={tab.id}
-        onDragStart={(event) => {
-          clearHover()
-          const tabIds = tabs.session.selectedIds?.includes(tab.id)
-            ? tabs.session.tabs
-                .filter(
-                  (item) => item.groupId === group.id && tabs.session.selectedIds?.includes(item.id)
-                )
-                .map(({ id }) => id)
-            : [tab.id]
-          startWorkspaceDrag(event.dataTransfer, { tabId: tab.id, tabIds })
-          draggedIds.current = tabIds
-        }}
-        onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes(workspaceDragType) || active || hoverTimer.current)
-            return
-          hoverTimer.current = setTimeout(() => {
-            tabs.focus(tab.id)
-            hoverTimer.current = null
-          }, 600)
-        }}
-        onDragLeave={clearHover}
-        onDragEnd={(event) => {
-          clearHover()
-          detachOutsideWindow(event, tabs, draggedIds.current)
-        }}
         onContextMenu={(event) => {
           event.preventDefault()
           setMenuOpened(true)
-        }}
-        onDrop={(event) => {
-          clearHover()
-          const siblings = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
-          const index = siblings.findIndex(({ id }) => id === tab.id)
-          const bounds = event.currentTarget.getBoundingClientRect()
-          onDrop(
-            event,
-            event.clientX < bounds.left + bounds.width / 2 ? tab.id : siblings[index + 1]?.id
-          )
         }}
         onAuxClick={(event) => {
           if (event.button === 1) {
@@ -152,25 +200,7 @@ function WorkspaceTabButton({
           if (event.button === 1) event.preventDefault()
         }}
       >
-        <button
-          aria-controls={`panel-${tab.id}`}
-          aria-selected={active}
-          className={`min-w-0 flex-1 truncate px-3 py-1 text-sm text-foreground ${tab.temporary ? '!italic' : ''}`}
-          id={`tab-${tab.id}`}
-          onClick={(event) =>
-            tabs.focus(
-              tab.id,
-              event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'single'
-            )
-          }
-          onDoubleClick={() => tabs.promote(tab.id)}
-          role="tab"
-          tabIndex={active ? 0 : -1}
-          title={title}
-          type="button"
-        >
-          {title}
-        </button>
+        <WorkspaceTabLabel tab={tab} title={title} tabs={tabs} group={group} />
         {tab.pinned && (
           <PushPinIcon
             aria-label="Pinned tab"
@@ -200,15 +230,19 @@ function TabDropPreview({ bounds }: { bounds: TabDropPreviewBounds }): React.JSX
   )
 }
 
-export function WorkspaceTabStrip({
-  tabs,
-  title,
-  group
-}: {
+interface WorkspaceTabStripProps {
   tabs: WorkspaceTabs
   title: (tab: WorkspaceTab) => string
   group: WorkspaceGroup
-}): React.JSX.Element {
+}
+
+function useWorkspaceTabStrip({ tabs, group }: Omit<WorkspaceTabStripProps, 'title'>): {
+  strip: React.RefObject<HTMLDivElement | null>
+  preview: TabDropPreviewBounds | null
+  groupTabs: WorkspaceTab[]
+  handlers: React.HTMLAttributes<HTMLDivElement>
+  drop: (event: React.DragEvent<HTMLDivElement>, beforeId?: string) => void
+} {
   const strip = useRef<HTMLDivElement>(null)
   const [preview, setPreview] = useState<TabDropPreviewBounds | null>(null)
   useEffect(() => {
@@ -235,61 +269,70 @@ export function WorkspaceTabStrip({
     event.stopPropagation()
     tabs.drop(drag, group.id, beforeId, undefined, event.ctrlKey)
   }
+  const handlers: React.HTMLAttributes<HTMLDivElement> = {
+    onDragOver: (event) => {
+      if (!event.dataTransfer.types.includes(workspaceDragType)) return
+      event.preventDefault()
+      event.stopPropagation()
+      event.dataTransfer.dropEffect =
+        event.ctrlKey || event.dataTransfer.effectAllowed === 'copy' ? 'copy' : 'move'
+      const bounds = event.currentTarget.getBoundingClientRect()
+      if (event.clientX < bounds.left + 30) event.currentTarget.scrollLeft -= 20
+      else if (event.clientX > bounds.right - 30) event.currentTarget.scrollLeft += 20
+      const hovered = (event.target as Element).closest<HTMLElement>('[data-workspace-tab]')
+      const target =
+        hovered ??
+        [...event.currentTarget.querySelectorAll<HTMLElement>('[data-workspace-tab]')].at(-1)
+      if (!target) return
+      const tabBounds = target.getBoundingClientRect()
+      const left =
+        hovered && event.clientX < tabBounds.left + tabBounds.width / 2
+          ? tabBounds.left
+          : tabBounds.right
+      setPreview({
+        left: left - bounds.left + event.currentTarget.scrollLeft,
+        width: tabBounds.width
+      })
+    },
+    onDragLeave: (event) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPreview(null)
+    },
+    onDrop: drop,
+    onKeyDown: (event) => {
+      if (
+        !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      )
+        return
+      event.preventDefault()
+      const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
+      const index =
+        event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? buttons.length - 1
+            : (current + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
+      buttons[index]?.click()
+      buttons[index]?.focus()
+    }
+  }
+  return { strip, preview, groupTabs, handlers, drop }
+}
+
+export function WorkspaceTabStrip(props: WorkspaceTabStripProps): React.JSX.Element {
+  const { tabs, title, group } = props
+  const { strip, preview, groupTabs, handlers, drop } = useWorkspaceTabStrip(props)
   return (
     <div
       aria-label="Workspace tabs"
       className="relative flex h-10 shrink-0 overflow-x-auto overflow-y-hidden border-b border-foreground-secondary/20 bg-background-secondary [scrollbar-width:thin]"
       ref={strip}
       role="tablist"
-      onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes(workspaceDragType)) return
-        event.preventDefault()
-        event.stopPropagation()
-        event.dataTransfer.dropEffect =
-          event.ctrlKey || event.dataTransfer.effectAllowed === 'copy' ? 'copy' : 'move'
-        const bounds = event.currentTarget.getBoundingClientRect()
-        if (event.clientX < bounds.left + 30) event.currentTarget.scrollLeft -= 20
-        else if (event.clientX > bounds.right - 30) event.currentTarget.scrollLeft += 20
-        const hovered = (event.target as Element).closest<HTMLElement>('[data-workspace-tab]')
-        const target =
-          hovered ??
-          [...event.currentTarget.querySelectorAll<HTMLElement>('[data-workspace-tab]')].at(-1)
-        if (!target) return
-        const tabBounds = target.getBoundingClientRect()
-        const left =
-          hovered && event.clientX < tabBounds.left + tabBounds.width / 2
-            ? tabBounds.left
-            : tabBounds.right
-        setPreview({
-          left: left - bounds.left + event.currentTarget.scrollLeft,
-          width: tabBounds.width
-        })
-      }}
-      onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPreview(null)
-      }}
-      onDrop={drop}
-      onKeyDown={(event) => {
-        if (
-          !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) ||
-          event.altKey ||
-          event.ctrlKey ||
-          event.metaKey ||
-          event.shiftKey
-        )
-          return
-        event.preventDefault()
-        const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-        const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
-        const index =
-          event.key === 'Home'
-            ? 0
-            : event.key === 'End'
-              ? buttons.length - 1
-              : (current + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
-        buttons[index]?.click()
-        buttons[index]?.focus()
-      }}
+      {...handlers}
     >
       {groupTabs.map((tab) => (
         <WorkspaceTabButton
@@ -344,7 +387,11 @@ function UnsavedTabActions({
   )
 }
 
-export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.Element {
+function useUnsavedTabSave(tabs: WorkspaceTabs): {
+  busy: boolean
+  error: string | null
+  save: () => Promise<void>
+} {
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<{
     pending: WorkspaceTabs['pending']
@@ -375,20 +422,31 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.El
       setBusy(false)
     }
   }
-  const canSave = pending?.guards.every((guard) => guard.save)
+  return { busy, error: error ?? null, save }
+}
+
+function FloatingWindowModal({ opened }: { opened: boolean }): React.JSX.Element {
+  return (
+    <Modal
+      centered
+      opened={opened}
+      onClose={() => undefined}
+      withCloseButton={false}
+      closeOnClickOutside={false}
+      closeOnEscape={false}
+      title="Opening floating window"
+    >
+      <Text>Saving the views before opening their window…</Text>
+    </Modal>
+  )
+}
+
+export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.Element {
+  const { busy, error, save } = useUnsavedTabSave(tabs)
+  const canSave = tabs.pending?.guards.every((guard) => guard.save)
   return (
     <>
-      <Modal
-        centered
-        opened={tabs.transferring}
-        onClose={() => undefined}
-        withCloseButton={false}
-        closeOnClickOutside={false}
-        closeOnEscape={false}
-        title="Opening floating window"
-      >
-        <Text>Saving the views before opening their window…</Text>
-      </Modal>
+      <FloatingWindowModal opened={tabs.transferring} />
       <Modal
         centered
         closeOnClickOutside={!busy}
@@ -396,7 +454,7 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.El
         onClose={() => {
           if (!busy) tabs.resolve()
         }}
-        opened={!!pending}
+        opened={!!tabs.pending}
         title="Unsaved changes"
         withCloseButton={!busy}
       >

@@ -110,6 +110,19 @@ test('locked groups redirect navigation, explicitly dropped tabs may enter them,
   assert.equal(dropped.tabs.find(({ id }) => id === 'drop')?.groupId, 'main')
 })
 
+test('merging preset groups promotes moved previews and selects a view in an empty destination', () => {
+  let current = applyPreset(emptyWorkspace, 'columns')
+  const other = workspaceGroups(current.layout)[1].id
+  current = openTab(current, { kind: 'project', entityId: 'a' }, false, 'a', undefined, 'main')
+  current = openTab(current, { kind: 'project', entityId: 'b' }, false, 'b', undefined, other)
+  current.tabs[1].values = { draft: 'retain' }
+  const merged = applyPreset(current, 'single')
+  assert.equal(merged.tabs.filter(({ temporary }) => temporary).length, 1)
+  assert.deepEqual(merged.tabs[1].values, { draft: 'retain' })
+  const onlyOther = { ...current, tabs: current.tabs.filter(({ id }) => id === 'b') }
+  assert.equal(activeTabId(applyPreset(onlyOther, 'single')), 'b')
+})
+
 test('range selection and multi-tab or group drops preserve order, drafts and copy semantics', () => {
   let current = selectTab(session(), 'p', 'single')
   current = selectTab(current, 'w', 'range')

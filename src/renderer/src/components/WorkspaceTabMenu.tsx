@@ -1,5 +1,5 @@
 import { Menu } from '@mantine/core'
-import type { WorkspaceTab } from '../models/workspaceTabs'
+import type { SplitSide, WorkspaceTab } from '../models/workspaceTabs'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
 import type { TabCloseScope } from '../models/workspaceActions'
 
@@ -20,6 +20,38 @@ export function WorkspaceMenuItem({
     >
       {children}
     </Menu.Item>
+  )
+}
+
+export function WorkspaceSplitActions({
+  tabId,
+  groupId,
+  tabs,
+  lowercaseLabels = false
+}: {
+  tabId: string | null
+  groupId: string
+  tabs: WorkspaceTabs
+  lowercaseLabels?: boolean
+}): React.JSX.Element {
+  const actions: { side: SplitSide; label: string }[] = [
+    { side: 'left', label: 'Left' },
+    { side: 'right', label: 'Right' },
+    { side: 'top', label: 'Above' },
+    { side: 'bottom', label: 'Below' }
+  ]
+  return (
+    <>
+      {actions.map(({ side, label }) => (
+        <WorkspaceMenuItem
+          key={side}
+          disabled={!tabId}
+          onClick={() => tabId && tabs.drop({ tabId }, groupId, undefined, side, true)}
+        >
+          Split {lowercaseLabels ? label.toLowerCase() : label}
+        </WorkspaceMenuItem>
+      ))}
+    </>
   )
 }
 
@@ -51,19 +83,53 @@ function CloseActions({
   )
 }
 
+function TabViewActions({
+  tab,
+  tabs
+}: {
+  tab: WorkspaceTab
+  tabs: WorkspaceTabs
+}): React.JSX.Element {
+  return (
+    <>
+      <WorkspaceSplitActions tabId={tab.id} groupId={tab.groupId} tabs={tabs} />
+      <WorkspaceMenuItem onClick={() => tabs.splitInside(tab.id)}>
+        {tab.innerView ? 'Join Editor in Group' : 'Split Editor in Group'}
+      </WorkspaceMenuItem>
+      {tab.innerView && (
+        <WorkspaceMenuItem
+          onClick={() =>
+            tabs.splitInside(
+              tab.id,
+              tab.innerView?.direction === 'horizontal' ? 'vertical' : 'horizontal'
+            )
+          }
+        >
+          Toggle Split Orientation
+        </WorkspaceMenuItem>
+      )}
+      <WorkspaceMenuItem onClick={() => tabs.maximize(tab.groupId)}>
+        {tabs.session.maximizedGroupId === tab.groupId ? 'Restore Group Sizes' : 'Maximize Group'}
+      </WorkspaceMenuItem>
+    </>
+  )
+}
+
+interface WorkspaceTabMenuProps {
+  tab: WorkspaceTab
+  tabs: WorkspaceTabs
+  children: React.ReactNode
+  opened: boolean
+  onChange: (opened: boolean) => void
+}
+
 export default function WorkspaceTabMenu({
   tab,
   tabs,
   children,
   opened,
   onChange
-}: {
-  tab: WorkspaceTab
-  tabs: WorkspaceTabs
-  children: React.ReactNode
-  opened: boolean
-  onChange: (opened: boolean) => void
-}): React.JSX.Element {
+}: WorkspaceTabMenuProps): React.JSX.Element {
   return (
     <Menu
       opened={opened}
@@ -82,39 +148,7 @@ export default function WorkspaceTabMenu({
         </WorkspaceMenuItem>
         <WorkspaceMenuItem onClick={() => tabs.promote(tab.id)}>Keep Open</WorkspaceMenuItem>
         <Menu.Divider className="!border-foreground-secondary/20" />
-        {(['left', 'right', 'top', 'bottom'] as const).map((side) => (
-          <WorkspaceMenuItem
-            key={side}
-            onClick={() => tabs.drop({ tabId: tab.id }, tab.groupId, undefined, side, true)}
-          >
-            Split{' '}
-            {side === 'top'
-              ? 'Above'
-              : side === 'bottom'
-                ? 'Below'
-                : side === 'left'
-                  ? 'Left'
-                  : 'Right'}
-          </WorkspaceMenuItem>
-        ))}
-        <WorkspaceMenuItem onClick={() => tabs.splitInside(tab.id)}>
-          {tab.innerView ? 'Join Editor in Group' : 'Split Editor in Group'}
-        </WorkspaceMenuItem>
-        {tab.innerView && (
-          <WorkspaceMenuItem
-            onClick={() =>
-              tabs.splitInside(
-                tab.id,
-                tab.innerView?.direction === 'horizontal' ? 'vertical' : 'horizontal'
-              )
-            }
-          >
-            Toggle Split Orientation
-          </WorkspaceMenuItem>
-        )}
-        <WorkspaceMenuItem onClick={() => tabs.maximize(tab.groupId)}>
-          {tabs.session.maximizedGroupId === tab.groupId ? 'Restore Group Sizes' : 'Maximize Group'}
-        </WorkspaceMenuItem>
+        <TabViewActions tab={tab} tabs={tabs} />
         <Menu.Divider className="!border-foreground-secondary/20" />
         <WorkspaceMenuItem onClick={() => tabs.detach([tab.id])}>
           Move into New Window

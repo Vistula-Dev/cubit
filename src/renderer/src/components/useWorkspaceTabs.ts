@@ -84,6 +84,8 @@ export function useWorkspaceTabs(): WorkspaceTabs {
   const [actionError, setActionError] = useState<string | null>(null)
   const detaching = useRef(false)
   const [transferring, setTransferring] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const closingSave = useRef(false)
   const previewPrompt = useRef<ReturnType<typeof setTimeout> | null>(null)
   const chord = useRef(false)
   const chordTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -182,17 +184,24 @@ export function useWorkspaceTabs(): WorkspaceTabs {
   useEffect(() =>
     window.api.workspace.onCloseRequested(() => {
       if (detaching.current) return
-      protect(session.tabs, () => {
-        void saveWorkspaceSession(workspaceSessionId(), session)
-          .then(() => window.api.workspace.close())
-          .catch((error: unknown) =>
-            setActionError(
-              error instanceof Error ? error.message : 'Could not save the floating window.'
-            )
-          )
-      })
+      protect(session.tabs, () => setClosing(true))
     })
   )
+  useEffect(() => {
+    if (!closing || closingSave.current) return
+    closingSave.current = true
+    void saveWorkspaceSession(workspaceSessionId(), session)
+      .then(() => window.api.workspace.close())
+      .catch((error: unknown) =>
+        setActionError(
+          error instanceof Error ? error.message : 'Could not save the floating window.'
+        )
+      )
+      .finally(() => {
+        closingSave.current = false
+        setClosing(false)
+      })
+  }, [closing, session])
   const focus = (id: string, mode: 'single' | 'toggle' | 'range' = 'single'): void =>
     setSession((current) => selectTab(current, id, mode))
   const focusView = (id: string, inner: boolean): void =>
@@ -235,6 +244,13 @@ export function useWorkspaceTabs(): WorkspaceTabs {
     if (detaching.current || pendingRef.current) return
     const source = session.tabs.filter((tab) => ids.includes(tab.id))
     if (!source.length) return
+    const transferError = source
+      .flatMap((tab) => [...(guards.current.get(tab.id)?.values() ?? [])])
+      .find((guard) => guard.transferError)?.transferError
+    if (transferError) {
+      setActionError(transferError)
+      return
+    }
     detaching.current = true
     setTransferring(true)
     setActionError(null)

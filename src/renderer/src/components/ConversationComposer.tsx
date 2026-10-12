@@ -126,6 +126,9 @@ export function ConversationComposer({
   )
   useEffect(() => () => queue.clear(), [queue])
   useTabGuard('message-draft', {
+    transferError: items.some(({ attachment }) => !attachment)
+      ? 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
+      : undefined,
     dirty:
       !!html
         .replace(/<[^>]*>/g, '')

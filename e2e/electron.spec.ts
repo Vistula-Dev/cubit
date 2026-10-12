@@ -1623,8 +1623,72 @@ test('floating windows move drafts, share project changes, restore sessions and 
       .find((window) => window.webContents.getURL().includes('#workspace='))!
       .close()
   )
+  const sessionId = new URL(restored.url()).hash.slice('#workspace='.length)
   await restored.getByRole('button', { name: 'Discard', exact: true }).click()
   await expect.poll(() => app!.windows().length).toBe(1)
+  const savedName = await page.evaluate(async (id) => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('workspace', 1)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    try {
+      return await new Promise<unknown>((resolve, reject) => {
+        const request = database.transaction('session').objectStore('session').get(id)
+        request.onsuccess = () =>
+          resolve(
+            request.result.tabs.find((tab) => tab.content.kind === 'workItem')?.values[
+              'work-item-name'
+            ]
+          )
+        request.onerror = () => reject(request.error)
+      })
+    } finally {
+      database.close()
+    }
+  }, sessionId)
+  expect(savedName).toBe('Floating draft')
+})
+
+test('floating transfers wait for attachments before moving the conversation draft', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Keep the pending attachment')
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL
+    FileReader.prototype.readAsDataURL = function (blob): void {
+      Object.assign(window, { finishAttachmentRead: () => read.call(this, blob) })
+    }
+  })
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'pending.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Do not lose this attachment')
+  })
+  await expect(page.getByText('pending.txt', { exact: true })).toBeVisible()
+  const tab = page.getByRole('tab', { name: /New conversation/ })
+  await tab.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('Wait for attachments to finish reading')
+  expect(app!.windows()).toHaveLength(1)
+  await expect(tab).toBeVisible()
+  await page.evaluate(() => {
+    ;(window as unknown as { finishAttachmentRead: () => void }).finishAttachmentRead()
+  })
+  await expect(page.getByText('Ready to send', { exact: true })).toBeVisible()
+  await tab.click({ button: 'right' })
+  const opened = app!.waitForEvent('window')
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  const floating = await opened
+  await expect(floating.getByText('pending.txt', { exact: true })).toBeVisible()
+  await expect(floating.getByRole('textbox', { name: 'Message Codex' })).toContainText(
+    'Keep the pending attachment'
+  )
+  await expect(tab).toHaveCount(0)
 })
 
 test('workspace keyboard controls reorder, split, focus groups, maximize, pin and reopen views', async () => {
