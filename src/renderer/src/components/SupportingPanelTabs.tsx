@@ -109,6 +109,12 @@ function PanelTabLabel({ panel, onClose, onMove, onMenu }: PanelTabLabelProps): 
     <div
       ref={setNodeRef}
       onKeyDownCapture={onKeyDownCapture}
+      onAuxClick={(event) => {
+        if (event.button !== 1) return
+        event.preventDefault()
+        event.stopPropagation()
+        onClose(panel.id)
+      }}
       className="relative flex shrink-0 items-center"
       style={{
         transform: transform ? `translate3d(${transform.x}px, 0, 0)` : undefined,

@@ -1,7 +1,8 @@
-import { Button, Code, Group, Stack, Text } from '@mantine/core'
-import { FileIcon, FolderIcon } from '@phosphor-icons/react'
+﻿import { ActionIcon, Code, Group, Stack, Text } from '@mantine/core'
+import { ArrowClockwiseIcon, FolderIcon, FolderOpenIcon, FoldersIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { WorkspaceToolReply } from '../../../shared/workspaceTools'
+import { FileViewerRow } from './FileViewerRow'
 import { useSupportingPanel } from './supportingPanelContext'
 import { useWorkspaceRead } from './useWorkspaceRead'
 
@@ -10,6 +11,11 @@ export interface WorkspaceScope {
   workItemId: string | null
 }
 type WorkspaceFile = NonNullable<Extract<WorkspaceToolReply, { ok: true }>['files']>[number]
+interface FileTreeProps {
+  scope: WorkspaceScope
+  path: string
+  revision: number
+}
 
 function WorkspaceFilePreview({
   scope,
@@ -33,48 +39,53 @@ function WorkspaceFilePreview({
   )
 }
 
-function FileEntry({
+function DirectoryEntry({
   file,
   scope,
-  navigate
-}: {
-  file: WorkspaceFile
-  scope: WorkspaceScope
-  navigate: (path: string) => void
-}): React.JSX.Element {
-  const { show } = useSupportingPanel()
-  const open = (): void => {
-    if (file.directory) navigate(file.path)
-    else
-      show({
-        id: `file:${scope.projectId}:${scope.workItemId}:${file.path}`,
-        title: file.name,
-        content: <WorkspaceFilePreview scope={scope} path={file.path} />
-      })
-  }
+  revision
+}: Omit<FileTreeProps, 'path'> & { file: WorkspaceFile }): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const Icon = expanded ? FolderOpenIcon : FolderIcon
   return (
-    <Button
-      className="!justify-start !bg-background !text-foreground"
-      size="xs"
-      leftSection={
-        file.directory ? <FolderIcon aria-hidden size={16} /> : <FileIcon aria-hidden size={16} />
-      }
-      onClick={open}
-    >
-      {file.name}
-    </Button>
+    <div>
+      <FileViewerRow
+        name={file.name}
+        expanded={expanded}
+        icon={<Icon aria-hidden size={16} className="shrink-0" />}
+        onClick={() => setExpanded((value) => !value)}
+      />
+      {expanded && (
+        <div className="ml-4 border-l border-foreground-secondary/20 pl-1">
+          <FileTree scope={scope} path={file.path} revision={revision} />
+        </div>
+      )}
+    </div>
   )
 }
 
-function FileList({
-  reply,
+function FileEntry({
+  file,
   scope,
-  navigate
-}: {
-  reply: WorkspaceToolReply | null
-  scope: WorkspaceScope
-  navigate: (path: string) => void
-}): React.JSX.Element {
+  revision
+}: Omit<FileTreeProps, 'path'> & { file: WorkspaceFile }): React.JSX.Element {
+  const { show } = useSupportingPanel()
+  if (file.directory) return <DirectoryEntry file={file} scope={scope} revision={revision} />
+  return (
+    <FileViewerRow
+      name={file.name}
+      onClick={() =>
+        show({
+          id: `file:${scope.projectId}:${scope.workItemId}:${file.path}`,
+          title: file.name,
+          content: <WorkspaceFilePreview scope={scope} path={file.path} />
+        })
+      }
+    />
+  )
+}
+
+function FileTree({ scope, path, revision }: FileTreeProps): React.JSX.Element {
+  const reply = useWorkspaceRead(scope, 'files', path, revision)
   if (!reply) return <Text size="sm">Loading files…</Text>
   if (!reply.ok)
     return (
@@ -84,59 +95,39 @@ function FileList({
     )
   if (!reply.files?.length) return <Text size="sm">This folder is empty.</Text>
   return (
-    <>
+    <Stack gap={0}>
       {reply.files.map((file) => (
-        <FileEntry key={file.path} file={file} scope={scope} navigate={navigate} />
+        <FileEntry key={file.path} file={file} scope={scope} revision={revision} />
       ))}
-    </>
-  )
-}
-
-function FileNavigation({
-  path,
-  onNavigate,
-  onRefresh
-}: {
-  path: string
-  onNavigate: (path: string) => void
-  onRefresh: () => void
-}): React.JSX.Element {
-  return (
-    <>
-      <Group justify="space-between">
-        <Text size="xs" className="!text-foreground-secondary break-all">
-          {path || 'Workspace files'}
-        </Text>
-        <Button size="compact-xs" className="sidebar-button" variant="subtle" onClick={onRefresh}>
-          Refresh files
-        </Button>
-      </Group>
-      {path && (
-        <Button
-          size="xs"
-          className="sidebar-button"
-          variant="subtle"
-          onClick={() => onNavigate(path.split('/').slice(0, -1).join('/'))}
-        >
-          Parent folder
-        </Button>
-      )}
-    </>
+    </Stack>
   )
 }
 
 export function WorkspaceFiles({ scope }: { scope: WorkspaceScope }): React.JSX.Element {
-  const [path, setPath] = useState('')
   const [revision, setRevision] = useState(0)
-  const reply = useWorkspaceRead(scope, 'files', path, revision)
   return (
     <Stack gap="xs">
-      <FileNavigation
-        path={path}
-        onNavigate={setPath}
-        onRefresh={() => setRevision((value) => value + 1)}
+      <Group justify="space-between" wrap="nowrap">
+        <Group gap="xs" wrap="nowrap" className="text-foreground-secondary">
+          <FoldersIcon aria-hidden size={16} className="shrink-0" />
+          <Text size="xs">Workspace files</Text>
+        </Group>
+        <ActionIcon
+          aria-label="Refresh files"
+          size="sm"
+          className="sidebar-button shrink-0"
+          variant="subtle"
+          onClick={() => setRevision((value) => value + 1)}
+        >
+          <ArrowClockwiseIcon aria-hidden size={16} />
+        </ActionIcon>
+      </Group>
+      <FileTree
+        key={`${scope.projectId}:${scope.workItemId}`}
+        scope={scope}
+        path=""
+        revision={revision}
       />
-      <FileList reply={reply} scope={scope} navigate={setPath} />
     </Stack>
   )
 }

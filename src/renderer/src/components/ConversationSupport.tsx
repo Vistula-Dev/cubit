@@ -1,12 +1,14 @@
-import { Button, Group, Stack, Text } from '@mantine/core'
-import { FileIcon, GitDiffIcon } from '@phosphor-icons/react'
+import { Badge, Button, Divider, Group, Stack, Text } from '@mantine/core'
+import { CpuIcon, FoldersIcon, GitDiffIcon, PaperclipIcon, type Icon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import type { Conversation, ConversationReply } from '../../../shared/conversations'
 import { providerNames } from '../../../shared/providers'
 import type { Project } from '../models/Project'
 import type { WorkItem } from '../models/WorkItem'
+import { getKanbanColumn } from '../models/kanban'
 import { AttachmentPreview } from './AttachmentPreview'
 import GitDiff from './GitDiff'
+import { FileTypeIcon, FileViewerRow } from './FileViewerRow'
 import { useSupportingPanel } from './supportingPanelContext'
 import { WorkspaceFiles, type WorkspaceScope } from './WorkspaceFiles'
 import { WorkspaceDiff } from './WorkspaceDiff'
@@ -45,12 +47,21 @@ export function SavedAttachmentPreview({
   )
 }
 
-function ContextField({ label, value }: { label: string; value: string }): React.JSX.Element {
+function ContextField({
+  label,
+  value,
+  icon: Icon
+}: {
+  label: string
+  value: string
+  icon?: Icon
+}): React.JSX.Element {
   return (
     <Stack gap={2}>
-      <Text className="!text-foreground-secondary" size="xs">
-        {label}
-      </Text>
+      <Group gap="xs" wrap="nowrap" className="text-foreground-secondary">
+        {Icon && <Icon aria-hidden size={16} className="shrink-0" />}
+        <Text size="xs">{label}</Text>
+      </Group>
       <Text className="break-all" size="sm">
         {value}
       </Text>
@@ -62,12 +73,6 @@ function RunContext({ conversation }: { conversation?: Conversation }): React.JS
   const run = conversation?.implementationRun
   return (
     <>
-      {conversation?.target && (
-        <ContextField
-          label="Model"
-          value={`${providerNames[conversation.target.providerId]} · ${conversation.target.modelId}`}
-        />
-      )}
       <ContextField label="Run status" value={run?.status ?? 'No Implementation Run'} />
       {run && (
         <ContextField
@@ -76,6 +81,41 @@ function RunContext({ conversation }: { conversation?: Conversation }): React.JS
         />
       )}
     </>
+  )
+}
+
+function TaskContextHeading({
+  project,
+  workItem
+}: {
+  project?: Project
+  workItem?: WorkItem
+}): React.JSX.Element {
+  const column = workItem ? getKanbanColumn(workItem.lifecycleState) : undefined
+  return (
+    <Stack gap="xs">
+      {project && (
+        <Text size="xs" className="!text-foreground-secondary">
+          {project.name}
+        </Text>
+      )}
+      {workItem && column && (
+        <>
+          <Text size="lg" fw={600} className="!text-foreground break-words">
+            {workItem.name}
+          </Text>
+          <Badge
+            className="self-start"
+            style={{
+              backgroundColor: column.badgeColor ?? column.color,
+              color: 'var(--color-foreground)'
+            }}
+          >
+            {workItem.lifecycleState}
+          </Badge>
+        </>
+      )}
+    </Stack>
   )
 }
 
@@ -92,12 +132,18 @@ export function ConversationTaskContext({
 }): React.JSX.Element {
   return (
     <Stack gap="sm">
-      <ContextField label="Project" value={project?.name ?? 'No project selected'} />
-      <ContextField label="Work Item" value={workItem?.name ?? 'No linked Work Item'} />
-      {workItem && <ContextField label="Stage" value={workItem.lifecycleState} />}
-      {project && <ContextField label="Repository" value={project.repositoryLocation} />}
-      {workItem?.workspace && <ContextField label="Branch" value={workItem.workspace.branch} />}
-      <RunContext conversation={conversation} />
+      {(project || workItem) && <TaskContextHeading project={project} workItem={workItem} />}
+      {project?.repositoryLocation && (
+        <ContextField label="Repository" value={project.repositoryLocation} icon={FoldersIcon} />
+      )}
+      {conversation?.target && (
+        <ContextField
+          label="Model target"
+          icon={CpuIcon}
+          value={`${providerNames[conversation.target.providerId]} · ${conversation.target.modelId}`}
+        />
+      )}
+      {conversation && <RunContext conversation={conversation} />}
       {workItem && (
         <Button
           className="!bg-background !text-foreground hover:!bg-foreground-secondary/20"
@@ -111,6 +157,43 @@ export function ConversationTaskContext({
   )
 }
 
+function ChangesByTurn({ conversation }: { conversation?: Conversation }): React.JSX.Element {
+  const { show } = useSupportingPanel()
+  const changes =
+    conversation?.turns.flatMap((turn, index) =>
+      turn.diff?.trim() ? [{ turn, number: index + 1 }] : []
+    ) ?? []
+  return (
+    <details>
+      <summary className="cursor-pointer text-foreground-secondary">
+        <Text span size="sm">
+          Changes by turn
+        </Text>
+      </summary>
+      <Stack gap="xs" mt="xs">
+        {!changes.length && <Text size="sm">No recorded changes yet.</Text>}
+        {changes.map(({ turn, number }) => (
+          <Button
+            className="!bg-background !text-foreground hover:!bg-foreground-secondary/20"
+            key={turn.id}
+            leftSection={<GitDiffIcon aria-hidden size={16} />}
+            onClick={() =>
+              show({
+                id: `turn:${conversation!.id}:${turn.id}`,
+                title: `Turn ${number} diff`,
+                content: <GitDiff diff={turn.diff!} empty="No diff." fileName={`Turn ${number}`} />
+              })
+            }
+            size="xs"
+          >
+            Open changes from turn {number}
+          </Button>
+        ))}
+      </Stack>
+    </details>
+  )
+}
+
 export function ConversationChanges({
   conversation,
   scope,
@@ -120,35 +203,10 @@ export function ConversationChanges({
   scope?: WorkspaceScope
   hasBase?: boolean
 }): React.JSX.Element {
-  const { show } = useSupportingPanel()
-  const changes =
-    conversation?.turns.flatMap((turn, index) =>
-      turn.diff?.trim() ? [{ turn, number: index + 1 }] : []
-    ) ?? []
   return (
     <Stack gap="xs">
       {scope && <WorkspaceDiff scope={scope} hasBase={hasBase} />}
-      <Text className="!text-foreground-secondary" size="xs">
-        Recorded changes by conversation turn
-      </Text>
-      {!changes.length && <Text size="sm">No recorded changes yet.</Text>}
-      {changes.map(({ turn, number }) => (
-        <Button
-          className="!bg-background !text-foreground hover:!bg-foreground-secondary/20"
-          key={turn.id}
-          leftSection={<GitDiffIcon aria-hidden size={16} />}
-          onClick={() =>
-            show({
-              id: `turn:${conversation!.id}:${turn.id}`,
-              title: `Turn ${number} diff`,
-              content: <GitDiff diff={turn.diff!} empty="No diff." fileName={`Turn ${number}`} />
-            })
-          }
-          size="xs"
-        >
-          Open changes from turn {number}
-        </Button>
-      ))}
+      <ChangesByTurn conversation={conversation} />
     </Stack>
   )
 }
@@ -161,34 +219,33 @@ function AttachmentList({ conversation }: { conversation?: Conversation }): Reac
     ) ?? []
   return (
     <Stack gap="xs">
-      <Text className="!text-foreground-secondary" size="xs">
-        Conversation attachments
-      </Text>
+      <Group gap="xs" wrap="nowrap" className="text-foreground-secondary">
+        <PaperclipIcon aria-hidden size={16} className="shrink-0" />
+        <Text size="xs">Conversation attachments</Text>
+      </Group>
       {!attachments.length && <Text size="sm">No attachments in this conversation.</Text>}
-      {attachments.map(({ turnId, name, index }) => (
-        <Button
-          className="!justify-start !bg-background !text-foreground hover:!bg-foreground-secondary/20"
-          key={`${turnId}:${index}`}
-          leftSection={<FileIcon aria-hidden size={16} />}
-          onClick={() =>
-            show({
-              id: `attachment:${conversation!.id}:${turnId}:${index}`,
-              title: name,
-              content: (
-                <SavedAttachmentPreview
-                  key={`${conversation!.id}:${turnId}:${index}`}
-                  conversationId={conversation!.id}
-                  turnId={turnId}
-                  index={index}
-                />
-              )
-            })
-          }
-          size="xs"
-        >
-          {name}
-        </Button>
-      ))}
+      <Stack gap={0}>
+        {attachments.map(({ turnId, name, index }) => (
+          <FileViewerRow
+            name={name}
+            key={`${turnId}:${index}`}
+            onClick={() =>
+              show({
+                id: `attachment:${conversation!.id}:${turnId}:${index}`,
+                title: name,
+                content: (
+                  <SavedAttachmentPreview
+                    key={`${conversation!.id}:${turnId}:${index}`}
+                    conversationId={conversation!.id}
+                    turnId={turnId}
+                    index={index}
+                  />
+                )
+              })
+            }
+          />
+        ))}
+      </Stack>
     </Stack>
   )
 }
@@ -204,6 +261,7 @@ export function ConversationFiles({
   return (
     <Stack gap="xs">
       {scope && <WorkspaceFiles scope={scope} />}
+      {scope && <Divider className="!border-foreground-secondary/20" />}
       <AttachmentList conversation={conversation} />
       {changedFiles.length > 0 && (
         <Text className="!text-foreground-secondary" mt="sm" size="xs">
@@ -212,7 +270,7 @@ export function ConversationFiles({
       )}
       {changedFiles.map((name) => (
         <Group gap="xs" key={name} wrap="nowrap">
-          <FileIcon aria-hidden size={14} />
+          <FileTypeIcon name={name} size={14} />
           <Text className="break-all" size="xs">
             {name}
           </Text>

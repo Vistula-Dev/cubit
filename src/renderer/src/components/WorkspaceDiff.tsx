@@ -1,4 +1,5 @@
-import { Button, Group, Select, Stack, Text } from '@mantine/core'
+import { ActionIcon, Group, Select, Stack, Text } from '@mantine/core'
+import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import type { WorkspaceToolReply } from '../../../shared/workspaceTools'
 import type { WorkspaceScope } from './WorkspaceFiles'
@@ -55,9 +56,15 @@ function DiffControls({
           }
         }}
       />
-      <Button size="compact-xs" className="sidebar-button" variant="subtle" onClick={onRefresh}>
-        Refresh diff
-      </Button>
+      <ActionIcon
+        aria-label="Refresh diff"
+        size="sm"
+        className="sidebar-button shrink-0"
+        variant="subtle"
+        onClick={onRefresh}
+      >
+        <ArrowClockwiseIcon aria-hidden size={16} />
+      </ActionIcon>
     </Group>
   )
 }

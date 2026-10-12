@@ -1,10 +1,37 @@
-import { Button, Group, Stack, Text } from '@mantine/core'
+import { Card, Group, Stack, Text } from '@mantine/core'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 import type { Conversation } from '../../../shared/conversations'
 import type { Project } from '../models/Project'
 import type { WorkItem } from '../models/WorkItem'
 import { kanbanColumns } from '../models/kanban'
-import { getBoardAttentionItems } from './boardAttention'
+import { getBoardAttentionItems, type BoardAttentionItem } from './boardAttention'
+
+function AttentionCard({
+  workItem,
+  reason,
+  onOpenWorkItem
+}: BoardAttentionItem & {
+  onOpenWorkItem: (workItem: WorkItem) => void
+}): React.JSX.Element {
+  return (
+    <Card
+      component="button"
+      type="button"
+      aria-label={workItem.name}
+      className="!border-foreground-secondary/20 !bg-background !text-foreground cursor-pointer text-left hover:!bg-foreground-secondary/20 focus-visible:outline-2 focus-visible:outline-foreground"
+      padding="sm"
+      withBorder
+      onClick={() => onOpenWorkItem(workItem)}
+    >
+      <Text component="span" size="xs" fw={600}>
+        {workItem.name}
+      </Text>
+      <Text component="span" className="!text-foreground-secondary" size="xs" mt={2}>
+        {reason}
+      </Text>
+    </Card>
+  )
+}
 
 function KanbanStageCounts({ workItems }: { workItems: WorkItem[] }): React.JSX.Element {
   return (
@@ -83,18 +110,12 @@ export function KanbanAttention({
       </Text>
       {!items.length && <Text size="sm">No Work Items need attention.</Text>}
       {items.map(({ workItem, reason }) => (
-        <Stack gap={2} key={workItem.id}>
-          <Button
-            className="!bg-background !text-foreground hover:!bg-foreground-secondary/20"
-            onClick={() => onOpenWorkItem(workItem)}
-            size="xs"
-          >
-            {workItem.name}
-          </Button>
-          <Text className="!text-foreground-secondary" size="xs">
-            {reason}
-          </Text>
-        </Stack>
+        <AttentionCard
+          key={workItem.id}
+          workItem={workItem}
+          reason={reason}
+          onOpenWorkItem={onOpenWorkItem}
+        />
       ))}
     </Stack>
   )

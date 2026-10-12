@@ -1098,7 +1098,9 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
   await expect(supportingPanel.getByText('No recorded changes yet.', { exact: true })).toBeVisible()
   await supportingPanel.getByRole('tab', { name: 'Task context', exact: true }).click()
   await expect(supportingPanel).toContainText('Markdown project')
-  await expect(supportingPanel).toContainText('No linked Work Item')
+  await expect(
+    supportingPanel.getByRole('button', { name: 'Open Work Item', exact: true })
+  ).toHaveCount(0)
   expect(
     await page
       .getByRole('main')
@@ -1179,6 +1181,45 @@ test('adding an open supporting tab selects it without creating duplicates', asy
   )
 })
 
+test('workspace folders expand inline and start collapsed', async () => {
+  await createProject()
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Open Conversation', exact: true })
+    .click()
+  const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  await right.getByRole('tab', { name: 'Files', exact: true }).click()
+  const src = right.getByRole('button', { name: 'src', exact: true })
+  const renderer = right.getByRole('button', { name: 'renderer', exact: true })
+  await expect(src).toHaveAttribute('aria-expanded', 'false')
+  await expect(renderer).toHaveCount(0)
+  await src.click()
+  await expect(src).toHaveAttribute('aria-expanded', 'true')
+  await expect(renderer).toHaveAttribute('aria-expanded', 'false')
+  await expect(right.getByRole('button', { name: 'package.json', exact: true })).toBeVisible()
+  await src.click()
+  await expect(renderer).toHaveCount(0)
+  const refresh = right.getByRole('button', { name: 'Refresh files', exact: true })
+  await expect(refresh).toHaveText('')
+  await refresh.click()
+  await expect(src).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('middle click closes active and inactive right sidebar tabs', async () => {
+  await createProject()
+  await page.getByRole('main').getByRole('button', { name: 'E2E project' }).click()
+  const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  const overview = right.getByRole('tab', { name: 'Overview', exact: true })
+  const attention = right.getByRole('tab', { name: 'Attention', exact: true })
+  await overview.click()
+  await attention.click({ button: 'middle' })
+  await expect(attention).toHaveCount(0)
+  await expect(overview).toHaveAttribute('aria-selected', 'true')
+  await overview.click({ button: 'middle' })
+  await expect(right.getByRole('tab')).toHaveCount(0)
+  await expect(right.getByRole('button', { name: 'Add supporting tab' })).toBeVisible()
+})
+
 test('closing right sidebar tabs keeps the workspace mounted', async () => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -1202,7 +1243,9 @@ test('closing right sidebar tabs keeps the workspace mounted', async () => {
     if (title === 'Changes')
       await expect(right.getByText('No recorded changes yet.', { exact: true })).toBeVisible()
     if (title === 'Task context')
-      await expect(right.getByText('No linked Work Item', { exact: true })).toBeVisible()
+      await expect(right.getByRole('button', { name: 'Open Work Item', exact: true })).toHaveCount(
+        0
+      )
     await right.getByRole('button', { name: `Close ${title}`, exact: true }).click()
     await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
   }
