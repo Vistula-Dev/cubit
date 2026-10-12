@@ -6,6 +6,7 @@ export type TabContent =
 
 export interface WorkspaceTab {
   id: string
+  groupId: string
   content: TabContent
   temporary: boolean
   values: Record<string, unknown>
@@ -13,10 +14,96 @@ export interface WorkspaceTab {
 
 export interface WorkspaceSession {
   tabs: WorkspaceTab[]
+  layout: WorkspaceLayout
+  activeGroupId: string
+}
+
+export interface WorkspaceGroup {
+  kind: 'group'
+  id: string
   activeId: string | null
 }
 
-export const emptyWorkspace: WorkspaceSession = { tabs: [], activeId: null }
+export interface WorkspaceSplit {
+  kind: 'split'
+  id: string
+  direction: 'horizontal' | 'vertical'
+  ratio: number
+  first: WorkspaceLayout
+  second: WorkspaceLayout
+}
+
+export type WorkspaceLayout = WorkspaceGroup | WorkspaceSplit
+export type SplitSide = 'left' | 'right' | 'top' | 'bottom'
+
+export const emptyWorkspace: WorkspaceSession = {
+  tabs: [],
+  layout: { kind: 'group', id: 'main', activeId: null },
+  activeGroupId: 'main'
+}
+
+export function workspaceGroups(layout: WorkspaceLayout): WorkspaceGroup[] {
+  return layout.kind === 'group'
+    ? [layout]
+    : [...workspaceGroups(layout.first), ...workspaceGroups(layout.second)]
+}
+
+export function activeTabId(session: WorkspaceSession): string | null {
+  return (
+    workspaceGroups(session.layout).find(({ id }) => id === session.activeGroupId)?.activeId ?? null
+  )
+}
+
+export function updateLayout(
+  layout: WorkspaceLayout,
+  id: string,
+  update: (node: WorkspaceLayout) => WorkspaceLayout
+): WorkspaceLayout {
+  if (layout.id === id) return update(layout)
+  return layout.kind === 'group'
+    ? layout
+    : {
+        ...layout,
+        first: updateLayout(layout.first, id, update),
+        second: updateLayout(layout.second, id, update)
+      }
+}
+
+export function focusTab(session: WorkspaceSession, id: string): WorkspaceSession {
+  const tab = session.tabs.find((tab) => tab.id === id)
+  if (!tab) return session
+  return {
+    ...session,
+    activeGroupId: tab.groupId,
+    layout: updateLayout(session.layout, tab.groupId, (node) => ({ ...node, activeId: id }))
+  }
+}
+
+export function pruneWorkspace(session: WorkspaceSession): WorkspaceSession {
+  const prune = (node: WorkspaceLayout): WorkspaceLayout | null => {
+    if (node.kind === 'group') {
+      const tabs = session.tabs.filter(({ groupId }) => groupId === node.id)
+      return tabs.length
+        ? {
+            ...node,
+            activeId: tabs.some(({ id }) => id === node.activeId) ? node.activeId : tabs[0].id
+          }
+        : null
+    }
+    const first = prune(node.first)
+    const second = prune(node.second)
+    return first && second ? { ...node, first, second } : (first ?? second)
+  }
+  const layout = prune(session.layout) ?? emptyWorkspace.layout
+  const groups = workspaceGroups(layout)
+  return {
+    ...session,
+    layout,
+    activeGroupId: groups.some(({ id }) => id === session.activeGroupId)
+      ? session.activeGroupId
+      : groups[0].id
+  }
+}
 
 export function contentKey(content: TabContent): string {
   return content.kind === 'inbox'
@@ -31,8 +118,10 @@ export function openTab(
   content: TabContent,
   permanent: boolean,
   id: string,
-  sourceId?: string
+  sourceId?: string,
+  groupId = session.activeGroupId
 ): WorkspaceSession {
+  if (!workspaceGroups(session.layout).some(({ id }) => id === groupId)) return session
   if (sourceId)
     session = {
       ...session,
@@ -40,48 +129,145 @@ export function openTab(
     }
   const existing = session.tabs.find((tab) => contentKey(tab.content) === contentKey(content))
   if (existing)
-    return {
-      tabs: session.tabs.map((tab) =>
-        tab.id === existing.id && permanent ? { ...tab, temporary: false } : tab
-      ),
-      activeId: existing.id
-    }
-  const tab: WorkspaceTab = { id, content, temporary: !permanent, values: {} }
+    return focusTab(
+      {
+        ...session,
+        tabs: session.tabs.map((tab) =>
+          tab.id === existing.id && permanent ? { ...tab, temporary: false } : tab
+        )
+      },
+      existing.id
+    )
+  const tab: WorkspaceTab = { id, groupId, content, temporary: !permanent, values: {} }
   const temporary = session.tabs.findIndex((tab) => tab.temporary)
   const tabs = [...session.tabs]
   if (!permanent && temporary >= 0) tabs.splice(temporary, 1, tab)
   else tabs.push(tab)
-  return { tabs, activeId: id }
+  return pruneWorkspace(focusTab({ ...session, tabs }, id))
 }
 
 export function closeTab(session: WorkspaceSession, id: string): WorkspaceSession {
-  const index = session.tabs.findIndex((tab) => tab.id === id)
+  const tab = session.tabs.find((tab) => tab.id === id)
+  if (!tab) return session
+  const siblings = session.tabs.filter(({ groupId }) => groupId === tab.groupId)
+  const index = siblings.findIndex((tab) => tab.id === id)
   const tabs = session.tabs.filter((tab) => tab.id !== id)
-  return {
+  const remaining = siblings.filter((tab) => tab.id !== id)
+  return pruneWorkspace({
+    ...session,
     tabs,
-    activeId:
-      session.activeId === id
-        ? (tabs[Math.min(index, tabs.length - 1)]?.id ?? null)
-        : session.activeId
-  }
+    layout: updateLayout(session.layout, tab.groupId, (node) =>
+      node.kind === 'group' && node.activeId === id
+        ? { ...node, activeId: remaining[Math.min(index, remaining.length - 1)]?.id ?? null }
+        : node
+    )
+  })
 }
 
 export function selectAdjacentTab(session: WorkspaceSession, direction: number): WorkspaceSession {
-  if (!session.tabs.length) return session
-  const index = session.tabs.findIndex((tab) => tab.id === session.activeId)
-  return {
-    ...session,
-    activeId: session.tabs[(index + direction + session.tabs.length) % session.tabs.length].id
+  const tabs = session.tabs.filter(({ groupId }) => groupId === session.activeGroupId)
+  if (!tabs.length) return session
+  const index = tabs.findIndex((tab) => tab.id === activeTabId(session))
+  return focusTab(session, tabs[(index + direction + tabs.length) % tabs.length].id)
+}
+
+export function moveTab(
+  session: WorkspaceSession,
+  id: string,
+  groupId: string,
+  beforeId?: string,
+  side?: SplitSide,
+  newGroupId = crypto.randomUUID()
+): WorkspaceSession {
+  const tab = session.tabs.find((tab) => tab.id === id)
+  if (!tab || !workspaceGroups(session.layout).some(({ id }) => id === groupId) || beforeId === id)
+    return session
+  if (
+    side &&
+    tab.groupId === groupId &&
+    session.tabs.filter((tab) => tab.groupId === groupId).length === 1
+  )
+    return session
+  let layout = session.layout
+  const siblings = session.tabs.filter(({ groupId }) => groupId === tab.groupId)
+  const sourceIndex = siblings.findIndex((item) => item.id === id)
+  const remaining = siblings.filter((item) => item.id !== id)
+  layout = updateLayout(layout, tab.groupId, (node) =>
+    node.kind === 'group' && node.activeId === id
+      ? { ...node, activeId: remaining[Math.min(sourceIndex, remaining.length - 1)]?.id ?? null }
+      : node
+  )
+  if (side) {
+    const group: WorkspaceGroup = { kind: 'group', id: newGroupId, activeId: id }
+    layout = updateLayout(layout, groupId, (node) => ({
+      kind: 'split',
+      id: `${newGroupId}-split`,
+      direction: side === 'left' || side === 'right' ? 'horizontal' : 'vertical',
+      ratio: 0.5,
+      first: side === 'left' || side === 'top' ? group : node,
+      second: side === 'left' || side === 'top' ? node : group
+    }))
+    groupId = newGroupId
   }
+  const tabs = session.tabs.filter((tab) => tab.id !== id)
+  const index = beforeId
+    ? tabs.findIndex((tab) => tab.id === beforeId && tab.groupId === groupId)
+    : -1
+  tabs.splice(index < 0 ? tabs.length : index, 0, { ...tab, groupId, temporary: false })
+  return pruneWorkspace(focusTab({ ...session, tabs, layout }, id))
 }
 
 export function restoreWorkspace(value: unknown): WorkspaceSession {
   if (!value || typeof value !== 'object' || !('tabs' in value) || !Array.isArray(value.tabs))
     return emptyWorkspace
-  const keys = new Set<string>()
   const ids = new Set<string>()
   let temporary = false
   const tabs: WorkspaceTab[] = []
+  const layoutIds = new Set<string>()
+  const restoreLayout = (value: unknown, depth = 0): WorkspaceLayout | null => {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      depth > 20 ||
+      !('kind' in value) ||
+      !('id' in value) ||
+      typeof value.id !== 'string' ||
+      layoutIds.has(value.id)
+    )
+      return null
+    layoutIds.add(value.id)
+    if (value.kind === 'group')
+      return {
+        kind: 'group',
+        id: value.id,
+        activeId: 'activeId' in value && typeof value.activeId === 'string' ? value.activeId : null
+      }
+    if (
+      value.kind !== 'split' ||
+      !('first' in value) ||
+      !('second' in value) ||
+      !('direction' in value) ||
+      !['horizontal', 'vertical'].includes(String(value.direction))
+    )
+      return null
+    const first = restoreLayout(value.first, depth + 1)
+    const second = restoreLayout(value.second, depth + 1)
+    if (!first || !second) return null
+    return {
+      kind: 'split',
+      id: value.id,
+      direction: value.direction as WorkspaceSplit['direction'],
+      ratio:
+        'ratio' in value && typeof value.ratio === 'number' && Number.isFinite(value.ratio)
+          ? Math.max(0.1, Math.min(0.9, value.ratio))
+          : 0.5,
+      first,
+      second
+    }
+  }
+  const restoredLayout = 'layout' in value ? restoreLayout(value.layout) : null
+  const layout = restoredLayout ?? emptyWorkspace.layout
+  const groupIds = new Set(workspaceGroups(layout).map(({ id }) => id))
   for (const tab of value.tabs) {
     if (
       !tab ||
@@ -101,23 +287,34 @@ export function restoreWorkspace(value: unknown): WorkspaceSession {
         (content.entityId === null || typeof content.entityId === 'string'))
     ))
       continue
-    const key = contentKey(content)
-    if (keys.has(key) || ids.has(tab.id)) continue
-    keys.add(key)
+    if (ids.has(tab.id)) continue
     ids.add(tab.id)
     const isTemporary = tab.temporary === true && !temporary
     temporary ||= isTemporary
     tabs.push({
       id: tab.id,
+      groupId:
+        typeof tab.groupId === 'string' && groupIds.has(tab.groupId)
+          ? tab.groupId
+          : workspaceGroups(layout)[0].id,
       content,
       temporary: isTemporary,
       values:
         tab.values && typeof tab.values === 'object' && !Array.isArray(tab.values) ? tab.values : {}
     })
   }
-  const activeId =
+  const legacyActiveId =
     'activeId' in value && typeof value.activeId === 'string' && ids.has(value.activeId)
       ? value.activeId
       : (tabs[0]?.id ?? null)
-  return { tabs, activeId }
+  let session = pruneWorkspace({
+    tabs,
+    layout,
+    activeGroupId:
+      'activeGroupId' in value && typeof value.activeGroupId === 'string'
+        ? value.activeGroupId
+        : workspaceGroups(layout)[0].id
+  })
+  if (!restoredLayout && legacyActiveId) session = focusTab(session, legacyActiveId)
+  return session
 }

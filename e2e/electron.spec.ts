@@ -1178,6 +1178,73 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
   await expect(page.getByRole('heading', { name: 'Retained route history' })).toBeVisible()
   await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
   await expect(page.getByText('Retained response')).toBeVisible()
+  const editor = page.getByRole('textbox', { name: 'Message Codex' })
+  await editor.fill('Draft retained while arranging tabs')
+  const originalTab = tabs.getByRole('tab', { name: 'Retained route history', exact: true })
+  const originalId = await originalTab.getAttribute('id')
+  if (!originalId) throw new Error('Missing original tab')
+  await page
+    .locator('[data-sidebar-row]')
+    .filter({ hasText: 'Retained route history' })
+    .dragTo(originalTab, { targetPosition: { x: 5, y: 10 } })
+  await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(1)
+  await expect(page.getByRole('tab')).toHaveCount(3)
+  await expect(editor).toBeEmpty()
+  const copy = page.getByRole('tab', { name: 'Retained route history', exact: true }).first()
+  const copiedPane = page.getByRole('tabpanel', { name: 'Retained route history', exact: true })
+  const paneBox = await copiedPane.boundingBox()
+  if (!paneBox) throw new Error('Missing conversation pane')
+  await copy.dragTo(copiedPane, { targetPosition: { x: paneBox.width - 5, y: paneBox.height / 2 } })
+  await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(2)
+  await expect(page.getByText('Retained response')).toHaveCount(2)
+  await expect(
+    page
+      .locator(`[id="panel-${originalId.slice(4)}"]`)
+      .getByRole('textbox', { name: 'Message Codex' })
+  ).toContainText('Draft retained while arranging tabs')
+  await page.reload()
+  await expect(page.getByRole('tab', { name: 'Retained route history', exact: true })).toHaveCount(
+    2
+  )
+  await expect(page.getByText('Retained response')).toHaveCount(2)
+  await page
+    .getByRole('button', { name: 'Close Retained route history', exact: true })
+    .last()
+    .click()
+  await expect(page.getByRole('tab', { name: 'Retained route history', exact: true })).toHaveCount(
+    1
+  )
+  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toContainText(
+    'Draft retained while arranging tabs'
+  )
+  const remainingPane = page.getByRole('tabpanel', { name: 'Retained route history', exact: true })
+  const remainingBox = await remainingPane.boundingBox()
+  if (!remainingBox) throw new Error('Missing remaining conversation pane')
+  await page.keyboard.down('Control')
+  try {
+    await page
+      .getByRole('tab', { name: 'Retained route history', exact: true })
+      .dragTo(remainingPane, {
+        targetPosition: { x: remainingBox.width - 5, y: remainingBox.height / 2 }
+      })
+  } finally {
+    await page.keyboard.up('Control')
+  }
+  await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('tab', { name: 'Retained route history', exact: true })).toHaveCount(
+    2
+  )
+  const secondPane = page
+    .getByRole('tabpanel', { name: 'Retained route history', exact: true })
+    .last()
+  await expect(secondPane.getByRole('textbox', { name: 'Message Codex' })).toBeEmpty()
+  await secondPane
+    .getByRole('textbox', { name: 'Message Codex' })
+    .fill('Shared conversation update')
+  await secondPane.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(
+    page.locator('p').getByText('Shared conversation update', { exact: true })
+  ).toHaveCount(2)
 })
 
 test('workspace tabs replace previews, deduplicate entities and support keyboard and middle-click closing', async () => {
@@ -1271,6 +1338,134 @@ test('work item tabs protect unsaved edits with save, discard and cancel and ret
     .getByRole('button', { name: /Saved item/ })
     .press('Enter')
   await expect(name).toHaveValue('Saved item')
+})
+
+test('sidebar drops open tabs in an empty workspace and tab dragging reorders them', async () => {
+  await createProject()
+  const project = page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+  const strip = page.getByRole('tablist', { name: 'Workspace tabs' })
+  await project.dragTo(page.getByLabel('Workspace editors'), { targetPosition: { x: 100, y: 150 } })
+  await expect(strip.getByRole('tab')).toHaveText(['E2E project'])
+  await expect(strip.getByRole('tab')).not.toHaveClass(/italic/)
+  await page.getByRole('button', { name: 'Inbox', exact: true }).dragTo(strip)
+  await expect(strip.getByRole('tab')).toHaveText(['E2E project', 'Inbox'])
+  const projectTab = strip.getByRole('tab', { name: 'E2E project', exact: true })
+  const tabBox = await projectTab.locator('..').boundingBox()
+  if (!tabBox) throw new Error('Missing project tab')
+  const dragData = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer()
+    transfer.setData('application/x-ai-agile-tab', JSON.stringify({ tabId: 'preview' }))
+    transfer.effectAllowed = 'copyMove'
+    return transfer
+  })
+  await projectTab.dispatchEvent('dragover', {
+    dataTransfer: dragData,
+    clientX: tabBox.x + 2,
+    clientY: tabBox.y + 10
+  })
+  const preview = strip.locator('[data-tab-drop-preview]')
+  await expect(preview).toBeVisible()
+  const previewBox = await preview.boundingBox()
+  expect(previewBox?.width).toBeCloseTo(tabBox.width, 0)
+  expect(previewBox?.height).toBeGreaterThan(30)
+  expect(previewBox?.x).toBeCloseTo(tabBox.x, 0)
+  await projectTab.dispatchEvent('dragover', {
+    dataTransfer: dragData,
+    clientX: tabBox.x + tabBox.width - 2,
+    clientY: tabBox.y + 10
+  })
+  await expect
+    .poll(async () => (await preview.boundingBox())?.x)
+    .toBeCloseTo(tabBox.x + tabBox.width, 0)
+  await page.evaluate(() => window.dispatchEvent(new Event('dragend')))
+  await expect(preview).toHaveCount(0)
+  await dragData.dispose()
+  await strip
+    .getByRole('tab', { name: 'Inbox' })
+    .dragTo(strip.getByRole('tab', { name: 'E2E project', exact: true }), {
+      targetPosition: { x: 2, y: 10 }
+    })
+  await expect(strip.getByRole('tab')).toHaveText(['Inbox', 'E2E project'])
+  await app!.close()
+  await launchApp()
+  await expect(page.getByRole('tablist').getByRole('tab')).toHaveText(['Inbox', 'E2E project'])
+})
+
+test('dragging creates equal nested splits, retains mounted drafts, resizes and restores groups', async () => {
+  await createWorkItem('Split item')
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('Draft across splits')
+  await name.evaluate((element) => {
+    Object.assign(window, { retainedTabInput: element })
+  })
+  await page.getByRole('button', { name: 'Inbox', exact: true }).dragTo(page.getByRole('tablist'))
+  const inboxPane = page.getByRole('tabpanel', { name: 'Inbox' })
+  const inboxBox = await inboxPane.boundingBox()
+  if (!inboxBox) throw new Error('Missing inbox pane')
+  await page
+    .getByRole('tab', { name: 'Split item', exact: true })
+    .dragTo(inboxPane, { targetPosition: { x: inboxBox.width - 8, y: inboxBox.height / 2 } })
+  const groups = page.getByRole('region', { name: 'Editor group', exact: true })
+  await expect(groups).toHaveCount(2)
+  const first = await groups.nth(0).boundingBox()
+  const second = await groups.nth(1).boundingBox()
+  expect(first?.width).toBeCloseTo(second?.width ?? 0, 0)
+  await expect(inboxPane).toBeVisible()
+  await expect(name).toHaveValue('Draft across splits')
+  expect(
+    await name.evaluate(
+      (element) => element === (window as Window & { retainedTabInput?: Element }).retainedTabInput
+    )
+  ).toBe(true)
+  const workPane = page.getByRole('tabpanel', { name: 'Split item', exact: true })
+  const box = await workPane.boundingBox()
+  if (!box) throw new Error('Missing work item pane')
+  await page
+    .getByRole('tab', { name: 'Inbox', exact: true })
+    .dragTo(workPane, { targetPosition: { x: box.width / 2, y: box.height - 8 } })
+  await expect(groups).toHaveCount(3)
+  const handles = page.getByRole('separator', { name: 'Resize editor groups' })
+  await expect(handles).toHaveCount(2)
+  await handles.nth(0).press('ArrowRight')
+  await expect(handles.nth(0)).toHaveAttribute('aria-valuenow', '55')
+  await app!.close()
+  await launchApp()
+  await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(3)
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Draft across splits'
+  )
+  await expect(
+    page.getByRole('separator', { name: 'Resize editor groups' }).nth(0)
+  ).toHaveAttribute('aria-valuenow', '55')
+  await page
+    .getByRole('tab', { name: 'Inbox', exact: true })
+    .dragTo(page.getByRole('tablist').nth(0))
+  await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(2)
+  await page.getByRole('tab', { name: 'Split item', exact: true }).click()
+  await page.keyboard.press('Control+F4')
+  await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toBeVisible()
+  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(1)
+})
+
+test('arrange controls reorder, split and move tabs using the keyboard', async () => {
+  await createProject()
+  const project = page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+  await project.press('Enter')
+  await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
+  await page.getByRole('button', { name: 'Arrange tabs' }).press('Enter')
+  await page.getByRole('menuitem', { name: 'Move tab left', exact: true }).press('Enter')
+  await expect(page.getByRole('tablist').getByRole('tab')).toHaveText(['Inbox', 'E2E project'])
+  await page.getByRole('button', { name: 'Arrange tabs' }).press('Enter')
+  await page.getByRole('menuitem', { name: 'Split below', exact: true }).press('Enter')
+  await expect(page.getByRole('tablist')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Arrange tabs' }).nth(1).press('Enter')
+  await page.getByRole('menuitem', { name: 'Move to group 1', exact: true }).press('Enter')
+  await expect(page.getByRole('tablist')).toHaveCount(1)
 })
 
 test('workspace restores tab order, selection, work item drafts, scroll and panel preferences', async () => {

@@ -47,6 +47,19 @@ using the [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server)
 the [Ollama local API](https://docs.ollama.com/api/introduction), and the
 [LM Studio OpenAI-compatible API](https://lmstudio.ai/docs/developer/openai-compat).
 
+## Workspace tabs
+
+Drag a Project, Work Item, Conversation, or Inbox from the sidebar into the central workspace to
+open a permanent tab. Drag tabs along a tab strip to reorder them, or into another group to move
+them. Drop near the left, right, top, or bottom edge of a view to create a 50–50 split.
+Sidebar drops open a separate view, even when that item is already open. Hold Ctrl while dragging
+a tab to copy its view. Views share the same underlying item, with separate drafts and scroll positions.
+
+Each group keeps its own selected tab. Resize the dividers with the mouse or arrow keys;
+double-click a divider to restore equal sizes. The **Arrange tabs** menu provides keyboard-accessible
+reordering, splitting, and moving between groups. Empty groups collapse automatically. Tab drafts,
+group selections, and split proportions are restored when the application reopens.
+
 ## Recommended IDE Setup
 
 - [VSCode](https://code.visualstudio.com/) + [ESLint](https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint) + [Prettier](https://marketplace.visualstudio.com/items?itemName=esbenp.prettier-vscode)

@@ -17,7 +17,6 @@ interface WorkbenchLayoutProps {
   children: React.ReactNode
   navigation: React.ReactNode
   context: string
-  tabs: React.ReactNode
   hasContent: boolean
 }
 
@@ -290,7 +289,6 @@ export default function WorkbenchLayout({
   children,
   navigation,
   context,
-  tabs,
   hasContent
 }: WorkbenchLayoutProps): React.JSX.Element {
   const layout = useRef<HTMLDivElement>(null)
@@ -365,10 +363,9 @@ export default function WorkbenchLayout({
         >
           {navigationOpen && navigation}
           <section
-            className={`row-start-1 flex min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 bg-background ${hasContent ? '' : 'invisible'}`}
+            className={`row-start-1 flex min-h-0 flex-col overflow-hidden rounded-sm border ${hasContent ? 'border-foreground-secondary/20 bg-background' : 'border-transparent'}`}
             style={{ gridColumn: navigationOpen ? 2 : 1 }}
           >
-            {tabs}
             {children}
           </section>
           {supportOpen && <SupportingPanel column={navigationOpen ? 3 : 2} panel={supportPanel} />}

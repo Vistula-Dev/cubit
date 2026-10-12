@@ -9,7 +9,13 @@ import {
   useRef,
   useState
 } from 'react'
-import type { WorkspaceTab } from '../models/workspaceTabs'
+import {
+  activeTabId,
+  workspaceGroups,
+  type WorkspaceGroup,
+  type WorkspaceTab
+} from '../models/workspaceTabs'
+import { readWorkspaceDrag, startWorkspaceDrag, workspaceDragType } from '../models/workspaceDrag'
 import { TabContext, type TabControls } from './tabContext'
 import {
   SupportingPanelContext,
@@ -41,16 +47,32 @@ function TabCloseButton({
 function WorkspaceTabButton({
   tab,
   title,
-  tabs
+  tabs,
+  group,
+  onDrop
 }: {
   tab: WorkspaceTab
   title: string
   tabs: WorkspaceTabs
+  group: WorkspaceGroup
+  onDrop: (event: React.DragEvent<HTMLDivElement>, beforeId?: string) => void
 }): React.JSX.Element {
-  const active = tabs.session.activeId === tab.id
+  const active = group.activeId === tab.id
   return (
     <div
-      className={`group/tab flex max-w-56 shrink-0 items-center border-r border-foreground-secondary/20 transition-colors hover:bg-foreground-secondary/10 ${active ? 'border-b-2 border-b-foreground bg-background' : 'bg-background-secondary'}`}
+      className={`group/tab relative flex max-w-56 shrink-0 items-center border-r border-foreground-secondary/20 transition-colors hover:bg-foreground-secondary/10 ${active ? 'border-b-2 border-b-foreground bg-background' : 'bg-background-secondary'}`}
+      draggable
+      data-workspace-tab={tab.id}
+      onDragStart={(event) => startWorkspaceDrag(event.dataTransfer, { tabId: tab.id })}
+      onDrop={(event) => {
+        const siblings = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
+        const index = siblings.findIndex(({ id }) => id === tab.id)
+        const bounds = event.currentTarget.getBoundingClientRect()
+        onDrop(
+          event,
+          event.clientX < bounds.left + bounds.width / 2 ? tab.id : siblings[index + 1]?.id
+        )
+      }}
       onAuxClick={(event) => {
         if (event.button === 1) {
           event.preventDefault()
@@ -64,7 +86,7 @@ function WorkspaceTabButton({
       <button
         aria-controls={`panel-${tab.id}`}
         aria-selected={active}
-        className={`min-w-0 flex-1 truncate px-3 py-2 text-sm text-foreground ${tab.temporary ? '!italic' : ''}`}
+        className={`min-w-0 flex-1 truncate px-3 py-1 text-sm text-foreground ${tab.temporary ? '!italic' : ''}`}
         id={`tab-${tab.id}`}
         onClick={() => tabs.focus(tab.id)}
         onDoubleClick={() => tabs.promote(tab.id)}
@@ -80,25 +102,91 @@ function WorkspaceTabButton({
   )
 }
 
+interface TabDropPreviewBounds {
+  left: number
+  width: number
+}
+
+function TabDropPreview({ bounds }: { bounds: TabDropPreviewBounds }): React.JSX.Element {
+  return (
+    <div
+      aria-hidden
+      data-tab-drop-preview
+      className="pointer-events-none absolute inset-y-0 z-30 border border-dashed border-foreground-secondary/60 bg-foreground-secondary/20"
+      style={bounds}
+    />
+  )
+}
+
 export function WorkspaceTabStrip({
   tabs,
-  title
+  title,
+  group
 }: {
   tabs: WorkspaceTabs
   title: (tab: WorkspaceTab) => string
+  group: WorkspaceGroup
 }): React.JSX.Element {
   const strip = useRef<HTMLDivElement>(null)
+  const [preview, setPreview] = useState<TabDropPreviewBounds | null>(null)
+  useEffect(() => {
+    const clear = (): void => setPreview(null)
+    window.addEventListener('dragend', clear)
+    window.addEventListener('drop', clear)
+    return () => {
+      window.removeEventListener('dragend', clear)
+      window.removeEventListener('drop', clear)
+    }
+  }, [])
+  const groupTabs = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
+  const tabOrder = groupTabs.map(({ id }) => id).join('\0')
   useEffect(() => {
     strip.current
       ?.querySelector('[aria-selected="true"]')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [tabs.session.activeId])
+  }, [group.activeId, tabOrder])
+  const drop = (event: React.DragEvent<HTMLDivElement>, beforeId?: string): void => {
+    setPreview(null)
+    const drag = readWorkspaceDrag(event.dataTransfer)
+    if (!drag) return
+    event.preventDefault()
+    event.stopPropagation()
+    tabs.drop(drag, group.id, beforeId, undefined, event.ctrlKey)
+  }
   return (
     <div
       aria-label="Workspace tabs"
-      className="flex shrink-0 overflow-x-auto border-b border-foreground-secondary/20 bg-background-secondary"
+      className="relative flex h-10 shrink-0 overflow-x-auto overflow-y-hidden border-b border-foreground-secondary/20 bg-background-secondary [scrollbar-width:thin]"
       ref={strip}
       role="tablist"
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes(workspaceDragType)) return
+        event.preventDefault()
+        event.stopPropagation()
+        event.dataTransfer.dropEffect =
+          event.ctrlKey || event.dataTransfer.effectAllowed === 'copy' ? 'copy' : 'move'
+        const bounds = event.currentTarget.getBoundingClientRect()
+        if (event.clientX < bounds.left + 30) event.currentTarget.scrollLeft -= 20
+        else if (event.clientX > bounds.right - 30) event.currentTarget.scrollLeft += 20
+        const hovered = (event.target as Element).closest<HTMLElement>('[data-workspace-tab]')
+        const target =
+          hovered ??
+          [...event.currentTarget.querySelectorAll<HTMLElement>('[data-workspace-tab]')].at(-1)
+        if (!target) return
+        const tabBounds = target.getBoundingClientRect()
+        const left =
+          hovered && event.clientX < tabBounds.left + tabBounds.width / 2
+            ? tabBounds.left
+            : tabBounds.right
+        setPreview({
+          left: left - bounds.left + event.currentTarget.scrollLeft,
+          width: tabBounds.width
+        })
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPreview(null)
+      }}
+      onDrop={drop}
       onKeyDown={(event) => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || event.altKey) return
         event.preventDefault()
@@ -114,9 +202,17 @@ export function WorkspaceTabStrip({
         buttons[index]?.focus()
       }}
     >
-      {tabs.session.tabs.map((tab) => (
-        <WorkspaceTabButton key={tab.id} tab={tab} tabs={tabs} title={title(tab)} />
+      {groupTabs.map((tab) => (
+        <WorkspaceTabButton
+          key={tab.id}
+          tab={tab}
+          tabs={tabs}
+          title={title(tab)}
+          group={group}
+          onDrop={drop}
+        />
       ))}
+      {preview && <TabDropPreview bounds={preview} />}
     </div>
   )
 }
@@ -281,14 +377,18 @@ function useTabControls(tab: WorkspaceTab, tabs: WorkspaceTabs, active: boolean)
 export function WorkspaceTabPane({
   tab,
   tabs,
-  children
+  children,
+  style
 }: {
   tab: WorkspaceTab
   tabs: WorkspaceTabs
   children: React.ReactNode
+  style: React.CSSProperties
 }): React.JSX.Element {
-  const active = tabs.session.activeId === tab.id
-  const supportingPanel = useTabSupportingPanel(active)
+  const active =
+    workspaceGroups(tabs.session.layout).find(({ id }) => id === tab.groupId)?.activeId === tab.id
+  const focused = activeTabId(tabs.session) === tab.id
+  const supportingPanel = useTabSupportingPanel(focused)
   const controls = useTabControls(tab, tabs, active)
   const pane = useRef<HTMLDivElement>(null)
   const restored = useRef(false)
@@ -302,7 +402,15 @@ export function WorkspaceTabPane({
       <SupportingPanelContext.Provider value={supportingPanel}>
         <div
           aria-labelledby={`tab-${tab.id}`}
-          className="min-h-0 flex-1 overflow-auto p-6"
+          className="absolute min-h-0 min-w-0 overflow-auto bg-background p-6"
+          data-workspace-group={tab.groupId}
+          style={style}
+          onFocusCapture={() => {
+            if (!focused) tabs.focus(tab.id)
+          }}
+          onPointerDownCapture={() => {
+            if (!focused) tabs.focus(tab.id)
+          }}
           hidden={!active}
           id={`panel-${tab.id}`}
           ref={pane}

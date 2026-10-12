@@ -16,8 +16,9 @@ import type { ProjectCheck } from '../../shared/checks'
 import { NewProjectModal } from './views/ProjectsView'
 import { Stack, Text, Title } from '@mantine/core'
 import { useWorkspaceTabs, type WorkspaceTabs } from './components/useWorkspaceTabs'
-import { UnsavedTabModal, WorkspaceTabPane, WorkspaceTabStrip } from './components/WorkspaceTabs'
-import type { WorkspaceTab } from './models/workspaceTabs'
+import { UnsavedTabModal } from './components/WorkspaceTabs'
+import WorkspaceEditors from './components/WorkspaceEditors'
+import { activeTabId, pruneWorkspace, type WorkspaceTab } from './models/workspaceTabs'
 
 interface AppState {
   agentRuns: AgentRunSnapshot[]
@@ -728,7 +729,7 @@ function WorkspaceNavigation({
   newProjectOpen: boolean
   onNewProject: () => void
 }): React.JSX.Element {
-  const content = tabs.session.tabs.find(({ id }) => id === tabs.session.activeId)?.content
+  const content = tabs.session.tabs.find(({ id }) => id === activeTabId(tabs.session))?.content
   const projectId =
     content?.kind === 'project'
       ? content.entityId
@@ -789,16 +790,10 @@ function Workspace(): React.JSX.Element {
         )
       })
       if (valid.length === current.tabs.length) return current
-      const index = current.tabs.findIndex(({ id }) => id === current.activeId)
-      return {
-        tabs: valid,
-        activeId: valid.some(({ id }) => id === current.activeId)
-          ? current.activeId
-          : (valid[Math.min(index, valid.length - 1)]?.id ?? null)
-      }
+      return pruneWorkspace({ ...current, tabs: valid })
     })
   }, [ready, state.projects, state.workItems, conversations.conversations, tabs.setSession])
-  const active = tabs.session.tabs.find(({ id }) => id === tabs.session.activeId)
+  const active = tabs.session.tabs.find(({ id }) => id === activeTabId(tabs.session))
   const title = (tab: WorkspaceTab): string => tabTitle(tab, state, conversations.conversations)
   return (
     <>
@@ -814,14 +809,12 @@ function Workspace(): React.JSX.Element {
             onNewProject={() => setNewProjectOpen(true)}
           />
         }
-        tabs={<WorkspaceTabStrip tabs={tabs} title={title} />}
       >
-        {ready &&
-          tabs.session.tabs.map((tab) => (
-            <WorkspaceTabPane key={tab.id} tab={tab} tabs={tabs}>
-              <WorkspaceTabContent tab={tab} tabs={tabs} state={state} />
-            </WorkspaceTabPane>
-          ))}
+        {ready && (
+          <WorkspaceEditors tabs={tabs} title={title}>
+            {(tab) => <WorkspaceTabContent tab={tab} tabs={tabs} state={state} />}
+          </WorkspaceEditors>
+        )}
       </WorkbenchLayout>
       {(state.persistenceError || tabs.error) && (
         <div

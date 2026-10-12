@@ -32,6 +32,8 @@ import { Project } from '../models/Project'
 import { WorkItem } from '../models/WorkItem'
 import { getKanbanColumn } from '../models/kanban'
 import { useSavedState } from '../utils/useSavedState'
+import type { TabContent } from '../models/workspaceTabs'
+import { startWorkspaceDrag } from '../models/workspaceDrag'
 import ProviderSettings from './ProviderSettings'
 import {
   avatarTextColor,
@@ -74,6 +76,7 @@ function initials(name: string): string {
 
 function NavigationRow({
   children,
+  content,
   depth = 0,
   end,
   expanded,
@@ -84,6 +87,7 @@ function NavigationRow({
   trailing
 }: {
   children?: React.ReactNode
+  content?: TabContent
   depth?: number
   end?: React.ReactNode
   expanded?: boolean
@@ -100,6 +104,10 @@ function NavigationRow({
         aria-expanded={expanded}
         className={`sidebar-button flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-1 pr-1 text-left text-xs ${selected ? 'ring-1 ring-inset ring-foreground-secondary' : ''}`}
         data-sidebar-row
+        draggable={!!content}
+        onDragStart={(event) => {
+          if (content) startWorkspaceDrag(event.dataTransfer, { content })
+        }}
         onClick={() => onClick(false)}
         onDoubleClick={() => onClick(true)}
         onKeyDown={(event) => {
@@ -203,6 +211,11 @@ function ConversationRow({
   const state = getConversationState(conversation, seen)
   return (
     <NavigationRow
+      content={{
+        kind: 'conversation',
+        entityId: conversation.id,
+        projectId: conversation.projectId
+      }}
       depth={grouped ? 2 : 0}
       end={
         state || workItem ? (
@@ -682,6 +695,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
             <div key={project.id}>
               <NavigationRow
                 depth={0}
+                content={{ kind: 'project', entityId: project.id }}
                 expanded={expandedProjects.includes(project.id)}
                 label={project.name}
                 onClick={(permanent) => onOpenProject(project, permanent)}
@@ -716,6 +730,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
                   .map((item) => (
                     <NavigationRow
                       depth={1}
+                      content={{ kind: 'workItem', entityId: item.id }}
                       end={<WorkItemStage workItem={item} />}
                       key={item.id}
                       label={item.name}
@@ -763,6 +778,10 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
           <Tooltip label="Inbox">
             <ActionIcon
               aria-label="Inbox"
+              draggable
+              onDragStart={(event) =>
+                startWorkspaceDrag(event.dataTransfer, { content: { kind: 'inbox' } })
+              }
               aria-pressed={inboxSelected}
               className="sidebar-button"
               onClick={() => onOpenInbox(false)}

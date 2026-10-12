@@ -2,12 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   closeTab,
   contentKey,
+  activeTabId,
+  focusTab,
   openTab,
   selectAdjacentTab,
   type TabContent,
   type WorkspaceTab,
   type WorkspaceSession
 } from '../models/workspaceTabs'
+import type { SplitSide } from '../models/workspaceTabs'
+import { dropWorkspaceTab, type WorkspaceDrag } from '../models/workspaceDrag'
 import { useWorkspaceSession } from '../utils/useWorkspaceSession'
 import type { TabGuard } from './tabContext'
 
@@ -24,6 +28,13 @@ export interface WorkspaceTabs {
   open: (content: TabContent, permanent?: boolean, sourceId?: string) => void
   close: (id: string) => void
   focus: (id: string) => void
+  drop: (
+    drag: WorkspaceDrag,
+    groupId: string,
+    beforeId?: string,
+    side?: SplitSide,
+    copy?: boolean
+  ) => void
   promote: (id: string) => void
   adoptConversation: (id: string, entityId: string, projectId: string) => void
   pending: PendingTabAction | null
@@ -108,7 +119,17 @@ export function useWorkspaceTabs(): WorkspaceTabs {
       () => setSession((current) => closeTab(current, id))
     )
   }
-  const focus = (id: string): void => setSession((current) => ({ ...current, activeId: id }))
+  const focus = (id: string): void => setSession((current) => focusTab(current, id))
+  const drop = (
+    drag: WorkspaceDrag,
+    groupId: string,
+    beforeId?: string,
+    side?: SplitSide,
+    copy = false
+  ): void => {
+    if (pendingRef.current) return
+    setSession((current) => dropWorkspaceTab(current, drag, groupId, beforeId, side, copy))
+  }
   const promote = (id: string): void =>
     setSession((current) => ({
       ...current,
@@ -117,18 +138,6 @@ export function useWorkspaceTabs(): WorkspaceTabs {
   const adoptConversation = useCallback(
     (id: string, entityId: string, projectId: string): void => {
       setSession((current) => {
-        const existing = current.tabs.find(
-          (tab) =>
-            tab.id !== id &&
-            tab.content.kind === 'conversation' &&
-            tab.content.entityId === entityId
-        )
-        if (existing)
-          return {
-            ...current,
-            tabs: current.tabs.filter((tab) => tab.id !== id),
-            activeId: existing.id
-          }
         return {
           ...current,
           tabs: current.tabs.map((tab) =>
@@ -157,10 +166,10 @@ export function useWorkspaceTabs(): WorkspaceTabs {
         (event.ctrlKey || event.metaKey) &&
         !event.altKey &&
         !event.shiftKey &&
-        session.activeId
+        activeTabId(session)
       ) {
         event.preventDefault()
-        close(session.activeId)
+        close(activeTabId(session)!)
       } else if (
         event.altKey &&
         !event.ctrlKey &&
@@ -180,6 +189,7 @@ export function useWorkspaceTabs(): WorkspaceTabs {
     open,
     close,
     focus,
+    drop,
     promote,
     adoptConversation,
     pending,
