@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { workspaceWindowRequestSchema, type WorkspaceWindowAPI } from '../shared/workspaceWindows'
 import {
   agentRunReplySchema,
   agentRunRequestSchema,
@@ -27,10 +28,29 @@ interface AppApi {
   projects: ProjectAPI
   conversations: ConversationAPI
   terminal: TerminalAPI
+  workspace: WorkspaceWindowAPI
 }
 
 // Custom APIs for renderer
 const api: AppApi = {
+  workspace: {
+    open: (request) =>
+      ipcRenderer.invoke('workspace:open-window', workspaceWindowRequestSchema.parse(request)),
+    close: () => ipcRenderer.invoke('workspace:close-window'),
+    onCloseRequested: (listener) => {
+      const receive = (): void => listener()
+      ipcRenderer.on('workspace:close-requested', receive)
+      return () => ipcRenderer.removeListener('workspace:close-requested', receive)
+    },
+    onProjectsChanged: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        const result = projectReplySchema.safeParse(value)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('workspace:projects-changed', receive)
+      return () => ipcRenderer.removeListener('workspace:projects-changed', receive)
+    }
+  },
   projects: {
     request: async (request) => {
       const input = projectRequestSchema.parse(request)

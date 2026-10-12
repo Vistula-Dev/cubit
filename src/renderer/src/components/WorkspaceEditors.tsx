@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { readWorkspaceDrag, workspaceDragType } from '../models/workspaceDrag'
+import { ActionIcon } from '@mantine/core'
+import { DotsSixIcon, LockIcon } from '@phosphor-icons/react'
+import { readWorkspaceDrag, startWorkspaceDrag, workspaceDragType } from '../models/workspaceDrag'
 import {
   splitSide,
   workspaceRegions,
@@ -16,6 +18,7 @@ import {
 import { WorkspaceTabPane, WorkspaceTabStrip } from './WorkspaceTabs'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
 import WorkspaceGroupControls from './WorkspaceGroupControls'
+import { detachOutsideWindow } from './workspaceDragHandlers'
 
 const tabStripHeight = 40
 const regionInset = 2
@@ -230,16 +233,74 @@ function EditorGroupFrame({
           .join(' ') || undefined
       }
       data-workspace-group={group.id}
-      className={`absolute flex min-h-0 min-w-0 flex-col border border-foreground-secondary/20 ${!tabs.session.tabs.length ? 'invisible' : ''} ${tabs.session.activeGroupId === group.id ? 'ring-1 ring-inset ring-foreground-secondary/40' : ''}`}
+      hidden={!!tabs.session.maximizedGroupId && tabs.session.maximizedGroupId !== group.id}
+      onPointerDown={() => tabs.setSession((current) => ({ ...current, activeGroupId: group.id }))}
+      className={`absolute flex min-h-0 min-w-0 flex-col border border-foreground-secondary/20 ${!tabs.session.tabs.length && !group.keepEmpty ? 'invisible' : ''} ${tabs.session.activeGroupId === group.id ? 'ring-1 ring-inset ring-foreground-secondary/40' : ''}`}
       style={regionStyle(bounds)}
     >
       <div className="flex h-10 shrink-0 items-center bg-background-secondary">
+        <ActionIcon
+          aria-label="Drag editor group"
+          title="Drag this editor group"
+          variant="subtle"
+          className="!bg-background-secondary !text-foreground-secondary"
+          draggable
+          onDragStart={(event) => startWorkspaceDrag(event.dataTransfer, { groupId: group.id })}
+          onDragEnd={(event) =>
+            detachOutsideWindow(
+              event,
+              tabs,
+              tabs.session.tabs.filter((tab) => tab.groupId === group.id).map(({ id }) => id)
+            )
+          }
+          size="xs"
+        >
+          <DotsSixIcon aria-hidden size={14} />
+        </ActionIcon>
+        {group.locked && (
+          <LockIcon aria-label="Locked group" className="text-foreground-secondary" size={14} />
+        )}
         <div className="min-w-0 flex-1">
           <WorkspaceTabStrip tabs={tabs} title={title} group={group} />
         </div>
         <WorkspaceGroupControls tabs={tabs} group={group} />
       </div>
     </section>
+  )
+}
+
+function TabViews({
+  tab,
+  tabs,
+  bounds,
+  children
+}: {
+  tab: WorkspaceTab
+  tabs: WorkspaceTabs
+  bounds: WorkspaceBounds
+  children: WorkspaceEditorsProps['children']
+}): React.JSX.Element {
+  const primary = regionStyle(bounds, true)
+  const secondary = { ...primary }
+  if (tab.innerView?.direction === 'horizontal') {
+    primary.width = secondary.width = `calc(${bounds.width / 2}% - ${regionInset * 2}px)`
+    secondary.left = `calc(${bounds.left + bounds.width / 2}% + ${regionInset}px)`
+  } else if (tab.innerView) {
+    primary.height =
+      secondary.height = `calc(${bounds.height / 2}% - ${tabStripHeight / 2 + regionInset * 2}px)`
+    secondary.top = `calc(${bounds.top + bounds.height / 2}% + ${tabStripHeight / 2 + regionInset}px)`
+  }
+  return (
+    <>
+      <WorkspaceTabPane key={tab.id} tab={tab} tabs={tabs} style={primary}>
+        {children(tab)}
+      </WorkspaceTabPane>
+      {tab.innerView && (
+        <WorkspaceTabPane key={`${tab.id}-inner`} tab={tab} tabs={tabs} style={secondary} inner>
+          {children(tab)}
+        </WorkspaceTabPane>
+      )}
+    </>
   )
 }
 
@@ -268,14 +329,9 @@ function EditorContents({
         const region = groups.find(({ node }) => node.id === tab.groupId)
         return (
           region && (
-            <WorkspaceTabPane
-              key={tab.id}
-              tab={tab}
-              tabs={tabs}
-              style={regionStyle(region.bounds, true)}
-            >
-              {children(tab)}
-            </WorkspaceTabPane>
+            <TabViews key={tab.id} tab={tab} tabs={tabs} bounds={region.bounds}>
+              {children}
+            </TabViews>
           )
         )
       })}
@@ -287,7 +343,13 @@ export default function WorkspaceEditors(props: WorkspaceEditorsProps): React.JS
   const { tabs } = props
   const container = useRef<HTMLDivElement>(null)
   const regions = workspaceRegions(tabs.session.layout)
-  const groups = regions.filter((region) => region.node.kind === 'group')
+  const groups = regions
+    .filter((region) => region.node.kind === 'group')
+    .map((region) =>
+      region.node.id === tabs.session.maximizedGroupId
+        ? { ...region, bounds: { left: 0, top: 0, width: 100, height: 100 } }
+        : region
+    )
   const { placement, handlers } = useWorkspaceDrop(tabs, container, groups)
   return (
     <div
@@ -300,7 +362,8 @@ export default function WorkspaceEditors(props: WorkspaceEditorsProps): React.JS
       <EditorContents {...props} groups={groups} />
       {regions.map(
         ({ node, bounds }) =>
-          node.kind === 'split' && (
+          node.kind === 'split' &&
+          !tabs.session.maximizedGroupId && (
             <SplitHandle
               key={node.id}
               split={node}

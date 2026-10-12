@@ -1,5 +1,5 @@
 import { ActionIcon, Button, Group, Modal, Stack, Text } from '@mantine/core'
-import { XIcon } from '@phosphor-icons/react'
+import { PushPinIcon, XIcon } from '@phosphor-icons/react'
 import {
   useCallback,
   useContext,
@@ -23,6 +23,8 @@ import {
   type SupportingPanelControls
 } from './supportingPanelContext'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
+import WorkspaceTabMenu from './WorkspaceTabMenu'
+import { detachOutsideWindow } from './workspaceDragHandlers'
 
 function TabCloseButton({
   title,
@@ -58,47 +60,127 @@ function WorkspaceTabButton({
   onDrop: (event: React.DragEvent<HTMLDivElement>, beforeId?: string) => void
 }): React.JSX.Element {
   const active = group.activeId === tab.id
+  const [menuOpened, setMenuOpened] = useState(false)
+  const element = useRef<HTMLDivElement>(null)
+  const [pinnedLeft, setPinnedLeft] = useState(0)
+  useLayoutEffect(() => {
+    if (!tab.pinned || !element.current?.parentElement) return
+    const parent = element.current.parentElement
+    const update = (): void => {
+      let offset = 0
+      for (const sibling of parent.querySelectorAll<HTMLElement>('[data-pinned-tab]')) {
+        if (sibling === element.current) break
+        offset += sibling.offsetWidth
+      }
+      setPinnedLeft(offset)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(parent)
+    update()
+    return () => observer.disconnect()
+  }, [tab.pinned, title, tabs.session.tabs])
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const draggedIds = useRef<string[]>([])
+  const clearHover = (): void => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current)
+    hoverTimer.current = null
+  }
+  useEffect(() => {
+    window.addEventListener('dragend', clearHover)
+    window.addEventListener('drop', clearHover)
+    return () => {
+      window.removeEventListener('dragend', clearHover)
+      window.removeEventListener('drop', clearHover)
+      clearHover()
+    }
+  }, [])
   return (
-    <div
-      className={`group/tab relative flex max-w-56 shrink-0 items-center border-r border-foreground-secondary/20 transition-colors hover:bg-foreground-secondary/10 ${active ? 'border-b-2 border-b-foreground bg-background' : 'bg-background-secondary'}`}
-      draggable
-      data-workspace-tab={tab.id}
-      onDragStart={(event) => startWorkspaceDrag(event.dataTransfer, { tabId: tab.id })}
-      onDrop={(event) => {
-        const siblings = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
-        const index = siblings.findIndex(({ id }) => id === tab.id)
-        const bounds = event.currentTarget.getBoundingClientRect()
-        onDrop(
-          event,
-          event.clientX < bounds.left + bounds.width / 2 ? tab.id : siblings[index + 1]?.id
-        )
-      }}
-      onAuxClick={(event) => {
-        if (event.button === 1) {
+    <WorkspaceTabMenu tab={tab} tabs={tabs} opened={menuOpened} onChange={setMenuOpened}>
+      <div
+        className={`group/tab relative flex max-w-56 shrink-0 items-center border-r border-foreground-secondary/20 transition-colors hover:bg-foreground-secondary/10 ${tab.pinned ? 'sticky z-10 left-0' : ''} ${tabs.session.selectedIds?.includes(tab.id) ? 'ring-1 ring-inset ring-foreground-secondary/60' : ''} ${active ? 'border-b-2 border-b-foreground bg-background' : 'bg-background-secondary'}`}
+        draggable
+        ref={element}
+        style={tab.pinned ? { left: pinnedLeft } : undefined}
+        data-pinned-tab={tab.pinned || undefined}
+        data-workspace-tab={tab.id}
+        onDragStart={(event) => {
+          clearHover()
+          const tabIds = tabs.session.selectedIds?.includes(tab.id)
+            ? tabs.session.tabs
+                .filter(
+                  (item) => item.groupId === group.id && tabs.session.selectedIds?.includes(item.id)
+                )
+                .map(({ id }) => id)
+            : [tab.id]
+          startWorkspaceDrag(event.dataTransfer, { tabId: tab.id, tabIds })
+          draggedIds.current = tabIds
+        }}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes(workspaceDragType) || active || hoverTimer.current)
+            return
+          hoverTimer.current = setTimeout(() => {
+            tabs.focus(tab.id)
+            hoverTimer.current = null
+          }, 600)
+        }}
+        onDragLeave={clearHover}
+        onDragEnd={(event) => {
+          clearHover()
+          detachOutsideWindow(event, tabs, draggedIds.current)
+        }}
+        onContextMenu={(event) => {
           event.preventDefault()
-          tabs.close(tab.id)
-        }
-      }}
-      onMouseDown={(event) => {
-        if (event.button === 1) event.preventDefault()
-      }}
-    >
-      <button
-        aria-controls={`panel-${tab.id}`}
-        aria-selected={active}
-        className={`min-w-0 flex-1 truncate px-3 py-1 text-sm text-foreground ${tab.temporary ? '!italic' : ''}`}
-        id={`tab-${tab.id}`}
-        onClick={() => tabs.focus(tab.id)}
-        onDoubleClick={() => tabs.promote(tab.id)}
-        role="tab"
-        tabIndex={active ? 0 : -1}
-        title={title}
-        type="button"
+          setMenuOpened(true)
+        }}
+        onDrop={(event) => {
+          clearHover()
+          const siblings = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
+          const index = siblings.findIndex(({ id }) => id === tab.id)
+          const bounds = event.currentTarget.getBoundingClientRect()
+          onDrop(
+            event,
+            event.clientX < bounds.left + bounds.width / 2 ? tab.id : siblings[index + 1]?.id
+          )
+        }}
+        onAuxClick={(event) => {
+          if (event.button === 1) {
+            event.preventDefault()
+            tabs.close(tab.id)
+          }
+        }}
+        onMouseDown={(event) => {
+          if (event.button === 1) event.preventDefault()
+        }}
       >
-        {title}
-      </button>
-      <TabCloseButton title={title} onClose={() => tabs.close(tab.id)} />
-    </div>
+        <button
+          aria-controls={`panel-${tab.id}`}
+          aria-selected={active}
+          className={`min-w-0 flex-1 truncate px-3 py-1 text-sm text-foreground ${tab.temporary ? '!italic' : ''}`}
+          id={`tab-${tab.id}`}
+          onClick={(event) =>
+            tabs.focus(
+              tab.id,
+              event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'single'
+            )
+          }
+          onDoubleClick={() => tabs.promote(tab.id)}
+          role="tab"
+          tabIndex={active ? 0 : -1}
+          title={title}
+          type="button"
+        >
+          {title}
+        </button>
+        {tab.pinned && (
+          <PushPinIcon
+            aria-label="Pinned tab"
+            className="shrink-0 text-foreground-secondary"
+            size={14}
+          />
+        )}
+        <TabCloseButton title={title} onClose={() => tabs.close(tab.id)} />
+      </div>
+    </WorkspaceTabMenu>
   )
 }
 
@@ -188,7 +270,14 @@ export function WorkspaceTabStrip({
       }}
       onDrop={drop}
       onKeyDown={(event) => {
-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || event.altKey) return
+        if (
+          !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        )
+          return
         event.preventDefault()
         const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
         const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
@@ -288,27 +377,40 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.El
   }
   const canSave = pending?.guards.every((guard) => guard.save)
   return (
-    <Modal
-      centered
-      closeOnClickOutside={!busy}
-      closeOnEscape={!busy}
-      onClose={() => {
-        if (!busy) tabs.resolve()
-      }}
-      opened={!!pending}
-      title="Unsaved changes"
-      withCloseButton={!busy}
-    >
-      <Stack>
-        <Text>
-          {canSave
-            ? 'Save changes before closing or replacing this tab?'
-            : 'Discard the unsaved draft before closing or replacing this tab?'}
-        </Text>
-        {error && <Text role="alert">{error}</Text>}
-        <UnsavedTabActions tabs={tabs} busy={busy} onSave={() => void save()} />
-      </Stack>
-    </Modal>
+    <>
+      <Modal
+        centered
+        opened={tabs.transferring}
+        onClose={() => undefined}
+        withCloseButton={false}
+        closeOnClickOutside={false}
+        closeOnEscape={false}
+        title="Opening floating window"
+      >
+        <Text>Saving the views before opening their window…</Text>
+      </Modal>
+      <Modal
+        centered
+        closeOnClickOutside={!busy}
+        closeOnEscape={!busy}
+        onClose={() => {
+          if (!busy) tabs.resolve()
+        }}
+        opened={!!pending}
+        title="Unsaved changes"
+        withCloseButton={!busy}
+      >
+        <Stack>
+          <Text>
+            {canSave
+              ? 'Save changes before closing or replacing this tab?'
+              : 'Discard the unsaved draft before closing or replacing this tab?'}
+          </Text>
+          {error && <Text role="alert">{error}</Text>}
+          <UnsavedTabActions tabs={tabs} busy={busy} onSave={() => void save()} />
+        </Stack>
+      </Modal>
+    </>
   )
 }
 
@@ -346,31 +448,46 @@ function useTabSupportingPanel(active: boolean): SupportingPanelControls | null 
   )
 }
 
-function useTabControls(tab: WorkspaceTab, tabs: WorkspaceTabs, active: boolean): TabControls {
+function useTabControls(
+  tab: WorkspaceTab,
+  tabs: WorkspaceTabs,
+  active: boolean,
+  inner = false
+): TabControls {
   const setValue = useCallback<TabControls['setValue']>(
     (key, value) => {
       tabs.setSession((current) => {
         const target = current.tabs.find(({ id }) => id === tab.id)
         if (!target) return current
-        const next = typeof value === 'function' ? value(target.values[key]) : value
-        if (Object.is(next, target.values[key])) return current
+        const values = inner ? (target.innerView?.values ?? {}) : target.values
+        const next = typeof value === 'function' ? value(values[key]) : value
+        if (Object.is(next, values[key])) return current
         return {
           ...current,
           tabs: current.tabs.map((item) =>
-            item.id === tab.id ? { ...item, values: { ...item.values, [key]: next } } : item
+            item.id === tab.id
+              ? inner && item.innerView
+                ? { ...item, innerView: { ...item.innerView, values: { ...values, [key]: next } } }
+                : { ...item, values: { ...values, [key]: next } }
+              : item
           )
         }
       })
     },
-    [tab.id, tabs.setSession]
+    [tab.id, tabs.setSession, inner]
   )
   const registerGuard = useCallback<TabControls['registerGuard']>(
-    (key, guard) => tabs.registerGuard(tab.id, key, guard),
-    [tab.id, tabs.registerGuard]
+    (key, guard) => tabs.registerGuard(tab.id, inner ? `inner:${key}` : key, guard),
+    [tab.id, tabs.registerGuard, inner]
   )
   return useMemo(
-    () => ({ active, values: tab.values, setValue, registerGuard }),
-    [active, tab.values, setValue, registerGuard]
+    () => ({
+      active,
+      values: inner ? (tab.innerView?.values ?? {}) : tab.values,
+      setValue,
+      registerGuard
+    }),
+    [active, tab.values, tab.innerView?.values, setValue, registerGuard, inner]
   )
 }
 
@@ -378,25 +495,32 @@ export function WorkspaceTabPane({
   tab,
   tabs,
   children,
-  style
+  style,
+  inner = false
 }: {
   tab: WorkspaceTab
   tabs: WorkspaceTabs
   children: React.ReactNode
   style: React.CSSProperties
+  inner?: boolean
 }): React.JSX.Element {
   const active =
-    workspaceGroups(tabs.session.layout).find(({ id }) => id === tab.groupId)?.activeId === tab.id
-  const focused = activeTabId(tabs.session) === tab.id
+    workspaceGroups(tabs.session.layout).find(({ id }) => id === tab.groupId)?.activeId ===
+      tab.id &&
+    (!tabs.session.maximizedGroupId || tabs.session.maximizedGroupId === tab.groupId)
+  const focused =
+    activeTabId(tabs.session) === tab.id &&
+    (inner ? tabs.session.innerFocusedId === tab.id : tabs.session.innerFocusedId !== tab.id)
   const supportingPanel = useTabSupportingPanel(focused)
-  const controls = useTabControls(tab, tabs, active)
+  const controls = useTabControls(tab, tabs, active, inner)
   const pane = useRef<HTMLDivElement>(null)
   const restored = useRef(false)
   useEffect(() => {
     if (!active || !pane.current || restored.current) return
-    pane.current.scrollTop = typeof tab.values.scrollTop === 'number' ? tab.values.scrollTop : 0
+    pane.current.scrollTop =
+      typeof controls.values.scrollTop === 'number' ? controls.values.scrollTop : 0
     restored.current = true
-  }, [active, tab.values.scrollTop])
+  }, [active, controls.values.scrollTop])
   return (
     <TabContext.Provider value={controls}>
       <SupportingPanelContext.Provider value={supportingPanel}>
@@ -406,13 +530,13 @@ export function WorkspaceTabPane({
           data-workspace-group={tab.groupId}
           style={style}
           onFocusCapture={() => {
-            if (!focused) tabs.focus(tab.id)
+            if (!focused) tabs.focusView(tab.id, inner)
           }}
           onPointerDownCapture={() => {
-            if (!focused) tabs.focus(tab.id)
+            if (!focused) tabs.focusView(tab.id, inner)
           }}
           hidden={!active}
-          id={`panel-${tab.id}`}
+          id={`panel-${tab.id}${inner ? '-inner' : ''}`}
           ref={pane}
           role="tabpanel"
           tabIndex={0}

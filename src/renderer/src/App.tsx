@@ -155,6 +155,7 @@ function useAppState(): AppState {
   const sendCommand = async (input: ProjectRequest): Promise<void> => {
     await sendRequest(input)
   }
+  useEffect(() => window.api.workspace.onProjectsChanged(applyReply), [])
 
   useEffect(() => {
     let isCurrent = true

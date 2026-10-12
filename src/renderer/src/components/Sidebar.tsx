@@ -518,7 +518,11 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
   }, [conversations, currentConversationId, seen, setSeen])
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent): void => {
-      if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey)) {
+      if (
+        ['k', 'p'].includes(event.key.toLowerCase()) &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey
+      ) {
         event.preventDefault()
         setSearchOpen(true)
       }
@@ -550,7 +554,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
       <Group gap="xs" wrap="nowrap">
         <TextInput
           aria-label="Search"
-          aria-keyshortcuts={navigator.platform.startsWith('Mac') ? 'Meta+K' : 'Control+K'}
+          aria-keyshortcuts={navigator.platform.startsWith('Mac') ? 'Meta+P' : 'Control+P'}
           className="min-w-0 flex-1"
           classNames={{ input: '!border-foreground-secondary/40 !bg-background !text-foreground' }}
           leftSection={<MagnifyingGlassIcon aria-hidden size={14} />}

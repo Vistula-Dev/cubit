@@ -60,6 +60,45 @@ double-click a divider to restore equal sizes. The **Arrange tabs** menu provide
 reordering, splitting, and moving between groups. Empty groups collapse automatically. Tab drafts,
 group selections, and split proportions are restored when the application reopens.
 
+Right-click a tab for pinning, closing other/right/all tabs, reopening the last closed tab,
+splitting, maximizing its group, or moving/copying it into a floating window. Pinned tabs stay
+at the front and survive bulk close commands. Ctrl-click selects multiple tabs; Shift-click
+selects a range. Drag selected tabs together, or use the group handle to drag the whole group.
+Hover over a tab while dragging to activate it.
+
+Split commands copy the view, including when it is the group's only tab. **Split Editor in Group**
+shows two independent views inside one tab; its menu can change orientation or join them again.
+Joining protects the secondary view's unsaved draft and leaves the primary draft intact.
+The **Arrange tabs** menu also offers locked groups and Single, Two Columns, Two Rows,
+Three Columns, and 2×2 Grid layouts. Ordinary navigation opens elsewhere when a group is locked;
+explicit drops can still enter it. Each group has its own preview slot.
+
+Drag a tab or group outside the app to detach it, or use its window menu commands. Floating
+windows save their own tabs and drafts, restore their position after restarting, and receive
+live Conversation and Project updates. Moving a view saves it before removing the original.
+
+Keyboard controls (Ctrl also accepts Cmd where applicable):
+Ctrl+P opens search. Ctrl+K starts an editor-command chord when a tab is active; in an empty
+workspace, it retains the previous search shortcut.
+
+| Shortcut                                | Action                                        |
+| --------------------------------------- | --------------------------------------------- |
+| Ctrl+W / Ctrl+F4                        | Close the current tab                         |
+| Ctrl+Shift+T                            | Reopen the last closed tab                    |
+| Ctrl+Tab / Ctrl+Shift+Tab               | Next / previous tab                           |
+| Ctrl+PageDown / Ctrl+PageUp             | Next / previous tab                           |
+| Ctrl+Shift+PageDown / Ctrl+Shift+PageUp | Move tab right / left                         |
+| Ctrl+1…9                                | Focus an editor group                         |
+| Ctrl+Alt+Arrow                          | Focus the neighboring group                   |
+| Ctrl+\\                                 | Copy the current view into a right split      |
+| Ctrl+K, Ctrl+Arrow                      | Move the current tab to the neighboring group |
+| Ctrl+K, M                               | Toggle maximized group                        |
+| Ctrl+K, W                               | Close unpinned tabs in the current group      |
+| Ctrl+K, Shift+Enter                     | Toggle pinning                                |
+| Ctrl+K, O                               | Copy the view into a floating window          |
+| Ctrl+K, Ctrl+Shift+\\                   | Toggle split inside the current tab           |
+| Ctrl+K, Left / Right                    | Focus the first / second in-tab view          |
+
 ## Recommended IDE Setup
 
 - [VSCode](https://code.visualstudio.com/) + [ESLint](https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint) + [Prettier](https://marketplace.visualstudio.com/items?itemName=esbenp.prettier-vscode)

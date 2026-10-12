@@ -9,6 +9,8 @@ export interface WorkspaceTab {
   groupId: string
   content: TabContent
   temporary: boolean
+  pinned?: boolean
+  innerView?: { direction: 'horizontal' | 'vertical'; values: Record<string, unknown> }
   values: Record<string, unknown>
 }
 
@@ -16,12 +18,18 @@ export interface WorkspaceSession {
   tabs: WorkspaceTab[]
   layout: WorkspaceLayout
   activeGroupId: string
+  selectedIds?: string[]
+  closedTabs?: WorkspaceTab[]
+  maximizedGroupId?: string
+  innerFocusedId?: string
 }
 
 export interface WorkspaceGroup {
   kind: 'group'
   id: string
   activeId: string | null
+  locked?: boolean
+  keepEmpty?: boolean
 }
 
 export interface WorkspaceSplit {
@@ -75,6 +83,9 @@ export function focusTab(session: WorkspaceSession, id: string): WorkspaceSessio
   return {
     ...session,
     activeGroupId: tab.groupId,
+    ...(session.maximizedGroupId && session.maximizedGroupId !== tab.groupId
+      ? { maximizedGroupId: tab.groupId }
+      : {}),
     layout: updateLayout(session.layout, tab.groupId, (node) => ({ ...node, activeId: id }))
   }
 }
@@ -83,10 +94,12 @@ export function pruneWorkspace(session: WorkspaceSession): WorkspaceSession {
   const prune = (node: WorkspaceLayout): WorkspaceLayout | null => {
     if (node.kind === 'group') {
       const tabs = session.tabs.filter(({ groupId }) => groupId === node.id)
-      return tabs.length
+      return tabs.length || node.keepEmpty
         ? {
             ...node,
-            activeId: tabs.some(({ id }) => id === node.activeId) ? node.activeId : tabs[0].id
+            activeId: tabs.some(({ id }) => id === node.activeId)
+              ? node.activeId
+              : (tabs[0]?.id ?? null)
           }
         : null
     }
@@ -99,6 +112,9 @@ export function pruneWorkspace(session: WorkspaceSession): WorkspaceSession {
   return {
     ...session,
     layout,
+    ...(session.maximizedGroupId && !groups.some(({ id }) => id === session.maximizedGroupId)
+      ? { maximizedGroupId: undefined }
+      : {}),
     activeGroupId: groups.some(({ id }) => id === session.activeGroupId)
       ? session.activeGroupId
       : groups[0].id
@@ -122,12 +138,34 @@ export function openTab(
   groupId = session.activeGroupId
 ): WorkspaceSession {
   if (!workspaceGroups(session.layout).some(({ id }) => id === groupId)) return session
+  const groups = workspaceGroups(session.layout)
+  if (groups.find(({ id }) => id === groupId)?.locked) {
+    const unlocked = groups.find((group) => !group.locked)
+    if (unlocked) groupId = unlocked.id
+    else {
+      groupId = `${id}-group`
+      session = {
+        ...session,
+        layout: {
+          kind: 'split',
+          id: `${id}-split`,
+          direction: 'horizontal',
+          ratio: 0.5,
+          first: session.layout,
+          second: { kind: 'group', id: groupId, activeId: null }
+        }
+      }
+    }
+  }
   if (sourceId)
     session = {
       ...session,
       tabs: session.tabs.map((tab) => (tab.id === sourceId ? { ...tab, temporary: false } : tab))
     }
-  const existing = session.tabs.find((tab) => contentKey(tab.content) === contentKey(content))
+  const existing =
+    session.tabs.find(
+      (tab) => tab.groupId === groupId && contentKey(tab.content) === contentKey(content)
+    ) ?? session.tabs.find((tab) => contentKey(tab.content) === contentKey(content))
   if (existing)
     return focusTab(
       {
@@ -139,7 +177,7 @@ export function openTab(
       existing.id
     )
   const tab: WorkspaceTab = { id, groupId, content, temporary: !permanent, values: {} }
-  const temporary = session.tabs.findIndex((tab) => tab.temporary)
+  const temporary = session.tabs.findIndex((tab) => tab.temporary && tab.groupId === groupId)
   const tabs = [...session.tabs]
   if (!permanent && temporary >= 0) tabs.splice(temporary, 1, tab)
   else tabs.push(tab)
@@ -156,6 +194,9 @@ export function closeTab(session: WorkspaceSession, id: string): WorkspaceSessio
   return pruneWorkspace({
     ...session,
     tabs,
+    ...(session.selectedIds
+      ? { selectedIds: session.selectedIds.filter((selected) => selected !== id) }
+      : {}),
     layout: updateLayout(session.layout, tab.groupId, (node) =>
       node.kind === 'group' && node.activeId === id
         ? { ...node, activeId: remaining[Math.min(index, remaining.length - 1)]?.id ?? null }
@@ -214,6 +255,7 @@ export function moveTab(
     ? tabs.findIndex((tab) => tab.id === beforeId && tab.groupId === groupId)
     : -1
   tabs.splice(index < 0 ? tabs.length : index, 0, { ...tab, groupId, temporary: false })
+  tabs.sort((first, second) => Number(!!second.pinned) - Number(!!first.pinned))
   return pruneWorkspace(focusTab({ ...session, tabs, layout }, id))
 }
 
@@ -221,7 +263,7 @@ export function restoreWorkspace(value: unknown): WorkspaceSession {
   if (!value || typeof value !== 'object' || !('tabs' in value) || !Array.isArray(value.tabs))
     return emptyWorkspace
   const ids = new Set<string>()
-  let temporary = false
+  const temporaryGroups = new Set<string>()
   const tabs: WorkspaceTab[] = []
   const layoutIds = new Set<string>()
   const restoreLayout = (value: unknown, depth = 0): WorkspaceLayout | null => {
@@ -240,7 +282,9 @@ export function restoreWorkspace(value: unknown): WorkspaceSession {
       return {
         kind: 'group',
         id: value.id,
-        activeId: 'activeId' in value && typeof value.activeId === 'string' ? value.activeId : null
+        activeId: 'activeId' in value && typeof value.activeId === 'string' ? value.activeId : null,
+        ...('locked' in value && value.locked === true ? { locked: true } : {}),
+        ...('keepEmpty' in value && value.keepEmpty === true ? { keepEmpty: true } : {})
       }
     if (
       value.kind !== 'split' ||
@@ -289,16 +333,26 @@ export function restoreWorkspace(value: unknown): WorkspaceSession {
       continue
     if (ids.has(tab.id)) continue
     ids.add(tab.id)
-    const isTemporary = tab.temporary === true && !temporary
-    temporary ||= isTemporary
+    const groupId =
+      typeof tab.groupId === 'string' && groupIds.has(tab.groupId)
+        ? tab.groupId
+        : workspaceGroups(layout)[0].id
+    const isTemporary = tab.temporary === true && !tab.pinned && !temporaryGroups.has(groupId)
+    if (isTemporary) temporaryGroups.add(groupId)
     tabs.push({
       id: tab.id,
-      groupId:
-        typeof tab.groupId === 'string' && groupIds.has(tab.groupId)
-          ? tab.groupId
-          : workspaceGroups(layout)[0].id,
+      groupId,
       content,
       temporary: isTemporary,
+      ...(tab.pinned === true ? { pinned: true } : {}),
+      ...(tab.innerView &&
+      typeof tab.innerView === 'object' &&
+      ['horizontal', 'vertical'].includes(tab.innerView.direction) &&
+      tab.innerView.values &&
+      typeof tab.innerView.values === 'object' &&
+      !Array.isArray(tab.innerView.values)
+        ? { innerView: { direction: tab.innerView.direction, values: tab.innerView.values } }
+        : {}),
       values:
         tab.values && typeof tab.values === 'object' && !Array.isArray(tab.values) ? tab.values : {}
     })
@@ -316,5 +370,13 @@ export function restoreWorkspace(value: unknown): WorkspaceSession {
         : workspaceGroups(layout)[0].id
   })
   if (!restoredLayout && legacyActiveId) session = focusTab(session, legacyActiveId)
+  if ('closedTabs' in value && Array.isArray(value.closedTabs))
+    session.closedTabs = restoreWorkspace({ tabs: value.closedTabs.slice(-20) }).tabs
+  if (
+    'maximizedGroupId' in value &&
+    typeof value.maximizedGroupId === 'string' &&
+    groupIds.has(value.maximizedGroupId)
+  )
+    session.maximizedGroupId = value.maximizedGroupId
   return session
 }

@@ -1,7 +1,9 @@
 import { ActionIcon, Menu } from '@mantine/core'
 import { DotsThreeIcon } from '@phosphor-icons/react'
 import { workspaceGroups, type SplitSide, type WorkspaceGroup } from '../models/workspaceTabs'
+import type { WorkspacePreset } from '../models/workspaceActions'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
+import { WorkspaceMenuItem as ArrangeItem } from './WorkspaceTabMenu'
 
 const splitActions: { side: SplitSide; label: string }[] = [
   { side: 'left', label: 'Split left' },
@@ -9,26 +11,6 @@ const splitActions: { side: SplitSide; label: string }[] = [
   { side: 'top', label: 'Split above' },
   { side: 'bottom', label: 'Split below' }
 ]
-
-function ArrangeItem({
-  disabled,
-  onClick,
-  children
-}: {
-  disabled?: boolean
-  onClick: () => void
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <Menu.Item
-      className="!text-foreground hover:!bg-background"
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {children}
-    </Menu.Item>
-  )
-}
 
 function TabOrderActions({
   siblings,
@@ -71,11 +53,30 @@ function ArrangeActions({
     <>
       <TabOrderActions siblings={siblings} activeId={group.activeId} move={move} />
       <Menu.Divider className="!border-foreground-secondary/20" />
+      <ArrangeItem
+        disabled={!siblings.length}
+        onClick={() => tabs.detach(siblings.map(({ id }) => id))}
+      >
+        Move Group into New Window
+      </ArrangeItem>
+      <ArrangeItem
+        disabled={!siblings.length}
+        onClick={() =>
+          tabs.detach(
+            siblings.map(({ id }) => id),
+            true
+          )
+        }
+      >
+        Copy Group into New Window
+      </ArrangeItem>
       {splitActions.map(({ side, label }) => (
         <ArrangeItem
           key={side}
-          disabled={siblings.length < 2}
-          onClick={() => move(undefined, side)}
+          disabled={!group.activeId}
+          onClick={() =>
+            group.activeId && tabs.drop({ tabId: group.activeId }, group.id, undefined, side, true)
+          }
         >
           {label}
         </ArrangeItem>
@@ -88,6 +89,27 @@ function ArrangeActions({
             </ArrangeItem>
           )
       )}
+      <Menu.Divider className="!border-foreground-secondary/20" />
+      <ArrangeItem onClick={() => tabs.lock(group.id)}>
+        {group.locked ? 'Unlock Group' : 'Lock Group'}
+      </ArrangeItem>
+      <ArrangeItem onClick={() => tabs.maximize(group.id)}>
+        {tabs.session.maximizedGroupId === group.id ? 'Restore Group Sizes' : 'Maximize Group'}
+      </ArrangeItem>
+      <Menu.Label className="!text-foreground-secondary">Editor Layout</Menu.Label>
+      {(
+        [
+          { preset: 'single', label: 'Single Group' },
+          { preset: 'columns', label: 'Two Columns' },
+          { preset: 'rows', label: 'Two Rows' },
+          { preset: 'threeColumns', label: 'Three Columns' },
+          { preset: 'grid', label: 'Grid (2 × 2)' }
+        ] satisfies { preset: WorkspacePreset; label: string }[]
+      ).map(({ preset, label }) => (
+        <ArrangeItem key={preset} onClick={() => tabs.preset(preset)}>
+          {label}
+        </ArrangeItem>
+      ))}
     </>
   )
 }
@@ -105,7 +127,6 @@ export default function WorkspaceGroupControls({
         <ActionIcon
           aria-label="Arrange tabs"
           className="!bg-background-secondary !text-foreground hover:!bg-background"
-          disabled={!group.activeId}
           variant="subtle"
         >
           <DotsThreeIcon aria-hidden size={18} />

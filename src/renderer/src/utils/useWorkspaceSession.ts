@@ -11,6 +11,27 @@ function openDatabase(): Promise<IDBDatabase> {
   })
 }
 
+export function workspaceSessionId(): string {
+  const match = /^#workspace=([0-9a-f-]{36})$/i.exec(window.location.hash)
+  return match?.[1] ?? 'current'
+}
+
+export async function saveWorkspaceSession(id: string, session: WorkspaceSession): Promise<void> {
+  const database = await openDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction('session', 'readwrite')
+      transaction.objectStore('session').put(session, id)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () =>
+        reject(new Error('Could not save the workspace. Keep the original view open and retry.'))
+      transaction.onabort = () => reject(new Error('Workspace save was interrupted.'))
+    })
+  } finally {
+    database.close()
+  }
+}
+
 export function useWorkspaceSession(): {
   session: WorkspaceSession
   setSession: React.Dispatch<React.SetStateAction<WorkspaceSession>>
@@ -30,7 +51,7 @@ export function useWorkspaceSession(): {
           return
         }
         const transaction = db.transaction('session', 'readonly')
-        const request = transaction.objectStore('session').get('current')
+        const request = transaction.objectStore('session').get(workspaceSessionId())
         transaction.oncomplete = () => {
           if (cancelled) {
             db.close()
@@ -53,7 +74,7 @@ export function useWorkspaceSession(): {
   useEffect(() => {
     if (!database || !loaded) return
     const transaction = database.transaction('session', 'readwrite')
-    transaction.objectStore('session').put(session, 'current')
+    transaction.objectStore('session').put(session, workspaceSessionId())
     transaction.oncomplete = () => setError(null)
     transaction.onerror = () =>
       setError(
