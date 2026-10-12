@@ -65,6 +65,14 @@ export function reopenTab(session: WorkspaceSession): WorkspaceSession {
   const history = session.closedTabs ?? []
   const tab = history.at(-1)
   if (!tab) return session
+  const existing = session.tabs.find(
+    (item) =>
+      item.id === tab.id ||
+      (tab.content.kind === 'supporting' &&
+        item.content.kind === 'supporting' &&
+        item.content.entityId === tab.content.entityId)
+  )
+  if (existing) return { ...focusTab(session, existing.id), closedTabs: history.slice(0, -1) }
   const groupId = workspaceGroups(session.layout).some(({ id }) => id === tab.groupId)
     ? tab.groupId
     : session.activeGroupId

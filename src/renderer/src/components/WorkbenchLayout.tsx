@@ -5,9 +5,10 @@ import {
   TerminalWindowIcon,
   XIcon
 } from '@phosphor-icons/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
+import { SupportingPanelContext, type SupportingPanelSection } from './supportingPanelContext'
+import { useSupportingTabs } from './useSupportingTabs'
 import { useSavedState } from '../utils/useSavedState'
-import { SupportingPanelContext, type SupportingPanelContent } from './supportingPanelContext'
 const isMac = navigator.platform.startsWith('Mac')
 const minimumNavigationWidth = 224
 const minimumSupportWidth = 160
@@ -17,30 +18,27 @@ interface WorkbenchLayoutProps {
   children: React.ReactNode
   navigation: React.ReactNode
   context: string
+  supportingContextKey?: string
+  supportingSections?: SupportingPanelSection[]
   hasContent: boolean
 }
 
 function SupportingPanel({
   column,
-  panel
+  children,
+  hidden
 }: {
   column: number
-  panel: SupportingPanelContent | null
+  children: React.ReactNode
+  hidden: boolean
 }): React.JSX.Element {
   return (
     <aside
       aria-label="Supporting panel"
       className="min-h-0 overflow-x-hidden overflow-y-auto rounded-sm border border-foreground-secondary/20 bg-background-secondary p-4"
-      style={{ gridColumn: column, gridRow: '1 / -1' }}
+      style={{ gridColumn: column, gridRow: '1 / -1', display: hidden ? 'none' : undefined }}
     >
-      <Text fw={600}>{panel?.title ?? 'Supporting panel'}</Text>
-      {panel ? (
-        <div className="mt-3 min-w-0">{panel.content}</div>
-      ) : (
-        <Text c="dimmed" mt="xs" size="sm">
-          Select something in the workspace to see related details here.
-        </Text>
-      )}
+      {children}
     </aside>
   )
 }
@@ -289,12 +287,13 @@ export default function WorkbenchLayout({
   children,
   navigation,
   context,
-  hasContent
+  supportingContextKey = context,
+  hasContent,
+  supportingSections = []
 }: WorkbenchLayoutProps): React.JSX.Element {
   const layout = useRef<HTMLDivElement>(null)
   const [navigationOpen, setNavigationOpen] = useSavedState('workspace-navigationOpen', true)
   const [supportOpen, setSupportOpen] = useSavedState('workspace-supportOpen', true)
-  const [supportPanel, setSupportPanel] = useState<SupportingPanelContent | null>(null)
   const [terminalOpen, setTerminalOpen] = useSavedState('workspace-terminalOpen', false)
   const [navigationWidth, setNavigationWidth] = useSavedState(
     'workspace-navigationWidth',
@@ -302,14 +301,9 @@ export default function WorkbenchLayout({
   )
   const [supportWidth, setSupportWidth] = useSavedState('workspace-supportWidth', 288)
   const [terminalHeight, setTerminalHeight] = useSavedState('workspace-terminalHeight', 192)
-  const showSupportingPanel = useCallback((panel: SupportingPanelContent): void => {
-    setSupportPanel(panel)
+  const { controls, tabs } = useSupportingTabs(supportingContextKey, supportingSections, () =>
     setSupportOpen(true)
-  }, [])
-  const replaceSupportingPanel = useCallback((panel: SupportingPanelContent): void => {
-    setSupportPanel(panel)
-  }, [])
-  const clearSupportingPanel = useCallback((): void => setSupportPanel(null), [])
+  )
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -336,13 +330,7 @@ export default function WorkbenchLayout({
   }, [])
 
   return (
-    <SupportingPanelContext.Provider
-      value={{
-        show: showSupportingPanel,
-        replace: replaceSupportingPanel,
-        clear: clearSupportingPanel
-      }}
-    >
+    <SupportingPanelContext.Provider value={controls}>
       <div className="flex h-screen flex-col overflow-hidden bg-background">
         <TitleBar
           context={context}
@@ -368,7 +356,9 @@ export default function WorkbenchLayout({
           >
             {children}
           </section>
-          {supportOpen && <SupportingPanel column={navigationOpen ? 3 : 2} panel={supportPanel} />}
+          <SupportingPanel column={navigationOpen ? 3 : 2} hidden={!supportOpen}>
+            {tabs}
+          </SupportingPanel>
           {terminalOpen && (
             <div style={{ gridColumn: navigationOpen ? 2 : 1, gridRow: 2 }}>
               <TerminalPanel onClose={() => setTerminalOpen(false)} />

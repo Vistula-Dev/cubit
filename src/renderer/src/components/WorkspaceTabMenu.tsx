@@ -55,27 +55,31 @@ export function WorkspaceSplitActions({
   )
 }
 
-function CloseActions({
+export function CloseActions({
   tab,
-  tabs
+  tabs,
+  supporting
 }: {
   tab: WorkspaceTab
-  tabs: WorkspaceTabs
+  tabs: Pick<WorkspaceTabs, 'session' | 'close' | 'reopen'>
+  supporting?: boolean
 }): React.JSX.Element {
   const actions: { scope: TabCloseScope; label: string }[] = [
     { scope: 'tab', label: 'Close' },
-    { scope: 'others', label: 'Close Others' },
-    { scope: 'right', label: 'Close to the Right' },
+    { scope: 'others', label: supporting ? 'Close other tabs' : 'Close Others' },
+    { scope: 'right', label: supporting ? 'Close tabs to the right' : 'Close to the Right' },
     { scope: 'group', label: 'Close Group Tabs' },
-    { scope: 'all', label: 'Close All' }
+    { scope: 'all', label: supporting ? 'Close all tabs' : 'Close All' }
   ]
   return (
     <>
-      {actions.map(({ scope, label }) => (
-        <WorkspaceMenuItem key={scope} onClick={() => tabs.close(tab.id, scope)}>
-          {label}
-        </WorkspaceMenuItem>
-      ))}
+      {actions
+        .filter(({ scope }) => !supporting || scope !== 'group')
+        .map(({ scope, label }) => (
+          <WorkspaceMenuItem key={scope} onClick={() => tabs.close(tab.id, scope)}>
+            {label}
+          </WorkspaceMenuItem>
+        ))}
       <WorkspaceMenuItem disabled={!tabs.session.closedTabs?.length} onClick={tabs.reopen}>
         Reopen Closed Tab
       </WorkspaceMenuItem>
@@ -117,7 +121,8 @@ function TabViewActions({
 
 interface WorkspaceTabMenuProps {
   tab: WorkspaceTab
-  tabs: WorkspaceTabs
+  tabs: Pick<WorkspaceTabs, 'session' | 'close' | 'reopen' | 'pin' | 'promote'>
+  workspace?: WorkspaceTabs
   children: React.ReactNode
   opened: boolean
   onChange: (opened: boolean) => void
@@ -126,6 +131,7 @@ interface WorkspaceTabMenuProps {
 export default function WorkspaceTabMenu({
   tab,
   tabs,
+  workspace,
   children,
   opened,
   onChange
@@ -146,17 +152,27 @@ export default function WorkspaceTabMenu({
         <WorkspaceMenuItem onClick={() => tabs.pin(tab.id)}>
           {tab.pinned ? 'Unpin Tab' : 'Pin Tab'}
         </WorkspaceMenuItem>
-        <WorkspaceMenuItem onClick={() => tabs.promote(tab.id)}>Keep Open</WorkspaceMenuItem>
-        <Menu.Divider className="!border-foreground-secondary/20" />
-        <TabViewActions tab={tab} tabs={tabs} />
-        <Menu.Divider className="!border-foreground-secondary/20" />
-        <WorkspaceMenuItem onClick={() => tabs.detach([tab.id])}>
-          Move into New Window
-        </WorkspaceMenuItem>
-        <WorkspaceMenuItem onClick={() => tabs.detach([tab.id], true)}>
-          Copy into New Window
-        </WorkspaceMenuItem>
-        <CloseActions tab={tab} tabs={tabs} />
+        {workspace && (
+          <WorkspaceMenuItem onClick={() => tabs.promote(tab.id)}>Keep Open</WorkspaceMenuItem>
+        )}
+        {workspace && (
+          <>
+            <Menu.Divider className="!border-foreground-secondary/20" />
+            <TabViewActions tab={tab} tabs={workspace} />
+            <Menu.Divider className="!border-foreground-secondary/20" />
+          </>
+        )}
+        {workspace && (
+          <WorkspaceMenuItem onClick={() => workspace.detach([tab.id])}>
+            Move into New Window
+          </WorkspaceMenuItem>
+        )}
+        {workspace && (
+          <WorkspaceMenuItem onClick={() => workspace.detach([tab.id], true)}>
+            Copy into New Window
+          </WorkspaceMenuItem>
+        )}
+        <CloseActions tab={tab} tabs={tabs} supporting={!workspace} />
       </Menu.Dropdown>
     </Menu>
   )

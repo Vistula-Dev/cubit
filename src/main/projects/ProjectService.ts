@@ -220,6 +220,24 @@ export class ProjectService {
     return this.workItemExecutionDirectory(workItemId)
   }
 
+  async supportingDirectory(
+    projectId: string,
+    workItemId: string | null
+  ): Promise<{ path: string; baseCommit?: string }> {
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const workItem = state.value.workItems.find(
+      (item) => item.id === workItemId && item.projectId === projectId
+    )
+    if (workItemId && !workItem) throw new Error('Work Item was not found in this Project.')
+    return workItem?.workspace
+      ? {
+          path: await this.workItemExecutionDirectory(workItem.id),
+          baseCommit: workItem.workspace.baseCommit
+        }
+      : { path: await this.executionDirectory(projectId) }
+  }
+
   async terminalDirectory(workItemId: string): Promise<string> {
     const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)

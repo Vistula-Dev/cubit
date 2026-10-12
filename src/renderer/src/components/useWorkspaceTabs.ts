@@ -341,6 +341,16 @@ export function useWorkspaceTabs(): WorkspaceTabs {
   useEffect(() => {
     const handleKey = (event: KeyboardEvent): void => {
       if (['Control', 'Meta', 'Alt', 'Shift'].includes(event.key)) return
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        ['ArrowLeft', 'ArrowRight'].includes(event.key) &&
+        event.target instanceof Element &&
+        event.target.closest('[data-supporting-tabs]')
+      )
+        return
       if (pendingRef.current || document.querySelector('[role="dialog"]')) return
       const command = event.ctrlKey || event.metaKey
       const consume = (): void => {

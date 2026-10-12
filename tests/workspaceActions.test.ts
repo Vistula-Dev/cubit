@@ -183,3 +183,19 @@ test('directional group navigation follows the spatial grid rather than tab orde
   assert.equal(adjacentGroup(current, 'left'), undefined)
   assert.equal(adjacentGroup({ ...current, activeGroupId: groups[3].id }, 'top'), groups[1].id)
 })
+
+test('supporting tabs share opening and closing rules without reopening duplicates', () => {
+  const content = { kind: 'supporting' as const, entityId: 'changes' }
+  let current = openTab(emptyWorkspace, content, true, 'changes')
+  current = openTab(current, content, true, 'duplicate')
+  assert.equal(current.tabs.length, 1)
+  assert.equal(activeTabId(current), 'changes')
+  current = closeWorkspaceTabs(current, ['changes'])
+  assert.equal(current.tabs.length, 0)
+  current = openTab(current, content, true, 'new-changes')
+  current = reopenTab(current)
+  assert.equal(current.tabs.length, 1)
+  assert.equal(activeTabId(current), 'new-changes')
+  assert.equal(current.closedTabs?.length, 0)
+  assert.equal(restoreWorkspace(current).tabs[0].content.kind, 'supporting')
+})

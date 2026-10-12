@@ -18,6 +18,7 @@ import { Stack, Text, Title } from '@mantine/core'
 import { useWorkspaceTabs, type WorkspaceTabs } from './components/useWorkspaceTabs'
 import { UnsavedTabModal } from './components/WorkspaceTabs'
 import WorkspaceEditors from './components/WorkspaceEditors'
+import { workspaceSupportingSections } from './components/workspaceSupportingSections'
 import { activeTabId, pruneWorkspace, type WorkspaceTab } from './models/workspaceTabs'
 
 interface AppState {
@@ -626,6 +627,8 @@ function useWorkspaceConversations(state: AppState): {
 function tabTitle(tab: WorkspaceTab, state: AppState, conversations: Conversation[]): string {
   const content = tab.content
   switch (content.kind) {
+    case 'supporting':
+      return 'Supporting panel'
     case 'inbox':
       return 'Inbox'
     case 'project':
@@ -659,6 +662,8 @@ function WorkspaceTabContent({
   const openWorkItem = (item: WorkItem, permanent = false): void =>
     tabs.open({ kind: 'workItem', entityId: item.id }, permanent, tab.id)
   switch (content.kind) {
+    case 'supporting':
+      return null
     case 'inbox':
       return (
         <main className="mx-auto max-w-4xl">
@@ -779,6 +784,7 @@ function Workspace(): React.JSX.Element {
     if (!ready) return
     tabs.setSession((current) => {
       const valid = current.tabs.filter(({ content }) => {
+        if (content.kind === 'supporting') return false
         if (content.kind === 'inbox') return true
         if (content.kind === 'project')
           return state.projects.some(({ id }) => id === content.entityId)
@@ -800,6 +806,15 @@ function Workspace(): React.JSX.Element {
     <>
       <WorkbenchLayout
         context={active ? title(active) : 'Workspace'}
+        supportingContextKey={active?.id ?? 'empty'}
+        supportingSections={workspaceSupportingSections({
+          tab: active,
+          projects: state.projects,
+          workItems: state.workItems,
+          conversations: conversations.conversations,
+          runs: state.agentRuns,
+          onOpenWorkItem: (item) => tabs.open({ kind: 'workItem', entityId: item.id }, true)
+        })}
         hasContent={ready && !!tabs.session.tabs.length}
         navigation={
           <WorkspaceNavigation

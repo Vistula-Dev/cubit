@@ -248,7 +248,7 @@ function EditorGroupToolbar({
         <LockIcon aria-label="Locked group" className="text-foreground-secondary" size={14} />
       )}
       <div className="min-w-0 flex-1">
-        <WorkspaceTabStrip tabs={tabs} title={title} group={group} />
+        <WorkspaceTabStrip workspace={tabs} tabs={tabs} title={title} group={group} />
       </div>
       <WorkspaceGroupControls tabs={tabs} group={group} />
     </div>

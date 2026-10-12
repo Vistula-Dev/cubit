@@ -2,7 +2,7 @@ import type { WorkspaceTabs } from './useWorkspaceTabs'
 
 export function detachOutsideWindow(
   event: React.DragEvent<HTMLElement>,
-  tabs: WorkspaceTabs,
+  tabs: Pick<WorkspaceTabs, 'detach'>,
   ids: string[]
 ): void {
   if (event.dataTransfer.dropEffect !== 'none') return

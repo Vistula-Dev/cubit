@@ -17,25 +17,25 @@ import {
 } from '../models/workspaceTabs'
 import { readWorkspaceDrag, startWorkspaceDrag, workspaceDragType } from '../models/workspaceDrag'
 import { TabContext, type TabControls } from './tabContext'
-import {
-  SupportingPanelContext,
-  type SupportingPanelContent,
-  type SupportingPanelControls
-} from './supportingPanelContext'
+import { SupportingPanelContext, type SupportingPanelControls } from './supportingPanelContext'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
 import WorkspaceTabMenu from './WorkspaceTabMenu'
+import { TabStripScrollButtons } from './TabStripOverflow'
+import { useTabStripOverflow, type TabScrollEdges } from './useTabStripOverflow'
 import { detachOutsideWindow } from './workspaceDragHandlers'
 
 function TabCloseButton({
   title,
+  label,
   onClose
 }: {
   title: string
+  label?: string
   onClose: () => void
 }): React.JSX.Element {
   return (
     <ActionIcon
-      aria-label={`Close ${title}`}
+      aria-label={label ?? `Close ${title}`}
       className="!bg-transparent !text-foreground-secondary !opacity-0 transition-opacity group-hover/tab:!opacity-100 focus-visible:!opacity-100 hover:!bg-background-secondary"
       onClick={onClose}
       size="sm"
@@ -46,10 +46,17 @@ function TabCloseButton({
   )
 }
 
+export type TabStripControls = Pick<
+  WorkspaceTabs,
+  'session' | 'close' | 'focus' | 'promote' | 'drop' | 'pin' | 'reopen'
+>
+
 interface WorkspaceTabButtonProps {
   tab: WorkspaceTab
   title: string
-  tabs: WorkspaceTabs
+  tabs: TabStripControls
+  workspace?: WorkspaceTabs
+  dragType?: string
   group: WorkspaceGroup
   onDrop: (event: React.DragEvent<HTMLDivElement>, beforeId?: string) => void
 }
@@ -83,6 +90,8 @@ function useWorkspaceTabDrag({
   tab,
   tabs,
   group,
+  workspace,
+  dragType = workspaceDragType,
   onDrop
 }: WorkspaceTabButtonProps): React.HTMLAttributes<HTMLDivElement> {
   const active = group.activeId === tab.id
@@ -111,11 +120,17 @@ function useWorkspaceTabDrag({
             )
             .map(({ id }) => id)
         : [tab.id]
-      startWorkspaceDrag(event.dataTransfer, { tabId: tab.id, tabIds })
+      startWorkspaceDrag(event.dataTransfer, { tabId: tab.id, tabIds }, dragType)
+      if (!workspace) event.dataTransfer.effectAllowed = 'move'
       draggedIds.current = tabIds
     },
     onDragOver: (event) => {
-      if (!event.dataTransfer.types.includes(workspaceDragType) || active || hoverTimer.current)
+      if (
+        !event.dataTransfer.types.includes(dragType) ||
+        !workspace ||
+        active ||
+        hoverTimer.current
+      )
         return
       hoverTimer.current = setTimeout(() => {
         tabs.focus(tab.id)
@@ -125,7 +140,7 @@ function useWorkspaceTabDrag({
     onDragLeave: clearHover,
     onDragEnd: (event) => {
       clearHover()
-      detachOutsideWindow(event, tabs, draggedIds.current)
+      if (workspace) detachOutsideWindow(event, workspace, draggedIds.current)
     },
     onDrop: (event) => {
       clearHover()
@@ -144,14 +159,15 @@ function WorkspaceTabLabel({
   tab,
   title,
   tabs,
-  group
+  group,
+  workspace
 }: Omit<WorkspaceTabButtonProps, 'onDrop'>): React.JSX.Element {
   const active = group.activeId === tab.id
   return (
     <button
       aria-controls={`panel-${tab.id}`}
       aria-selected={active}
-      className={`min-w-0 flex-1 truncate px-3 py-1 text-sm text-foreground ${tab.temporary ? '!italic' : ''}`}
+      className={`min-w-0 flex-1 truncate py-1 ${workspace ? 'px-3 text-sm' : 'px-2 text-xs'} text-foreground ${tab.temporary ? '!italic' : ''}`}
       id={`tab-${tab.id}`}
       onClick={(event) =>
         tabs.focus(
@@ -171,15 +187,21 @@ function WorkspaceTabLabel({
 }
 
 function WorkspaceTabButton(props: WorkspaceTabButtonProps): React.JSX.Element {
-  const { tab, title, tabs, group } = props
+  const { tab, title, tabs, group, workspace } = props
   const active = group.activeId === tab.id
   const [menuOpened, setMenuOpened] = useState(false)
   const { element, pinnedLeft } = usePinnedTabOffset(props)
   const dragHandlers = useWorkspaceTabDrag(props)
   return (
-    <WorkspaceTabMenu tab={tab} tabs={tabs} opened={menuOpened} onChange={setMenuOpened}>
+    <WorkspaceTabMenu
+      tab={tab}
+      tabs={tabs}
+      workspace={workspace}
+      opened={menuOpened}
+      onChange={setMenuOpened}
+    >
       <div
-        className={`group/tab relative flex max-w-56 shrink-0 items-center border-r border-foreground-secondary/20 transition-colors hover:bg-foreground-secondary/10 ${tab.pinned ? 'sticky z-10 left-0' : ''} ${tabs.session.selectedIds?.includes(tab.id) ? 'ring-1 ring-inset ring-foreground-secondary/60' : ''} ${active ? 'border-b-2 border-b-foreground bg-background' : 'bg-background-secondary'}`}
+        className={`group/tab relative flex ${workspace ? 'max-w-56' : 'max-w-36'} shrink-0 items-center border-r border-foreground-secondary/20 transition-colors hover:bg-foreground-secondary/10 ${tab.pinned ? 'sticky z-10 left-0' : ''} ${tabs.session.selectedIds?.includes(tab.id) ? 'ring-1 ring-inset ring-foreground-secondary/60' : ''} ${active ? 'border-b-2 border-b-foreground bg-background' : 'bg-background-secondary'}`}
         draggable
         {...dragHandlers}
         ref={element}
@@ -200,7 +222,13 @@ function WorkspaceTabButton(props: WorkspaceTabButtonProps): React.JSX.Element {
           if (event.button === 1) event.preventDefault()
         }}
       >
-        <WorkspaceTabLabel tab={tab} title={title} tabs={tabs} group={group} />
+        <WorkspaceTabLabel
+          tab={tab}
+          title={title}
+          tabs={tabs}
+          group={group}
+          workspace={workspace}
+        />
         {tab.pinned && (
           <PushPinIcon
             aria-label="Pinned tab"
@@ -208,7 +236,17 @@ function WorkspaceTabButton(props: WorkspaceTabButtonProps): React.JSX.Element {
             size={14}
           />
         )}
-        <TabCloseButton title={title} onClose={() => tabs.close(tab.id)} />
+        <TabCloseButton
+          title={title}
+          label={
+            !workspace &&
+            tab.content.kind === 'supporting' &&
+            tab.content.entityId.startsWith('preview:')
+              ? 'Close preview'
+              : undefined
+          }
+          onClose={() => tabs.close(tab.id)}
+        />
       </div>
     </WorkspaceTabMenu>
   )
@@ -231,12 +269,19 @@ function TabDropPreview({ bounds }: { bounds: TabDropPreviewBounds }): React.JSX
 }
 
 interface WorkspaceTabStripProps {
-  tabs: WorkspaceTabs
+  tabs: TabStripControls
+  workspace?: WorkspaceTabs
   title: (tab: WorkspaceTab) => string
   group: WorkspaceGroup
+  dragType?: string
+  supporting?: boolean
 }
 
-function useWorkspaceTabStrip({ tabs, group }: Omit<WorkspaceTabStripProps, 'title'>): {
+function useWorkspaceTabStrip({
+  tabs,
+  group,
+  dragType = workspaceDragType
+}: Omit<WorkspaceTabStripProps, 'title'>): {
   strip: React.RefObject<HTMLDivElement | null>
   preview: TabDropPreviewBounds | null
   groupTabs: WorkspaceTab[]
@@ -263,7 +308,7 @@ function useWorkspaceTabStrip({ tabs, group }: Omit<WorkspaceTabStripProps, 'tit
   }, [group.activeId, tabOrder])
   const drop = (event: React.DragEvent<HTMLDivElement>, beforeId?: string): void => {
     setPreview(null)
-    const drag = readWorkspaceDrag(event.dataTransfer)
+    const drag = readWorkspaceDrag(event.dataTransfer, dragType)
     if (!drag) return
     event.preventDefault()
     event.stopPropagation()
@@ -271,11 +316,14 @@ function useWorkspaceTabStrip({ tabs, group }: Omit<WorkspaceTabStripProps, 'tit
   }
   const handlers: React.HTMLAttributes<HTMLDivElement> = {
     onDragOver: (event) => {
-      if (!event.dataTransfer.types.includes(workspaceDragType)) return
+      if (!event.dataTransfer.types.includes(dragType)) return
       event.preventDefault()
       event.stopPropagation()
       event.dataTransfer.dropEffect =
-        event.ctrlKey || event.dataTransfer.effectAllowed === 'copy' ? 'copy' : 'move'
+        event.dataTransfer.effectAllowed !== 'move' &&
+        (event.ctrlKey || event.dataTransfer.effectAllowed === 'copy')
+          ? 'copy'
+          : 'move'
       const bounds = event.currentTarget.getBoundingClientRect()
       if (event.clientX < bounds.left + 30) event.currentTarget.scrollLeft -= 20
       else if (event.clientX > bounds.right - 30) event.currentTarget.scrollLeft += 20
@@ -299,6 +347,17 @@ function useWorkspaceTabStrip({ tabs, group }: Omit<WorkspaceTabStripProps, 'tit
     },
     onDrop: drop,
     onKeyDown: (event) => {
+      if (event.altKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        const siblings = tabs.session.tabs.filter((tab) => tab.groupId === group.id)
+        const index = siblings.findIndex((tab) => document.activeElement?.id === 'tab-' + tab.id)
+        const target = index + (event.key === 'ArrowLeft' ? -1 : 1)
+        if (index < 0 || target < 0 || target >= siblings.length) return
+        event.preventDefault()
+        event.stopPropagation()
+        const before = event.key === 'ArrowLeft' ? siblings[target]?.id : siblings[target + 1]?.id
+        tabs.drop({ tabId: siblings[index].id }, group.id, before)
+        return
+      }
       if (
         !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) ||
         event.altKey ||
@@ -323,29 +382,53 @@ function useWorkspaceTabStrip({ tabs, group }: Omit<WorkspaceTabStripProps, 'tit
   return { strip, preview, groupTabs, handlers, drop }
 }
 
+function tabOverflowStyle(edges: TabScrollEdges): React.CSSProperties {
+  const opaque = 'var(--color-foreground)'
+  return {
+    maskImage:
+      'linear-gradient(to right, ' +
+      (edges.left ? 'transparent' : opaque) +
+      ', ' +
+      opaque +
+      ' 12px, ' +
+      opaque +
+      ' calc(100% - 12px), ' +
+      (edges.right ? 'transparent' : opaque) +
+      ')'
+  }
+}
+
 export function WorkspaceTabStrip(props: WorkspaceTabStripProps): React.JSX.Element {
-  const { tabs, title, group } = props
+  const { tabs, title, group, workspace, supporting, dragType } = props
   const { strip, preview, groupTabs, handlers, drop } = useWorkspaceTabStrip(props)
+  const edges = useTabStripOverflow(strip, !!supporting, groupTabs.map(({ id }) => id).join('\0'))
   return (
-    <div
-      aria-label="Workspace tabs"
-      className="relative flex h-10 shrink-0 overflow-x-auto overflow-y-hidden border-b border-foreground-secondary/20 bg-background-secondary [scrollbar-width:thin]"
-      ref={strip}
-      role="tablist"
-      {...handlers}
-    >
-      {groupTabs.map((tab) => (
-        <WorkspaceTabButton
-          key={tab.id}
-          tab={tab}
-          tabs={tabs}
-          title={title(tab)}
-          group={group}
-          onDrop={drop}
-        />
-      ))}
-      {preview && <TabDropPreview bounds={preview} />}
-    </div>
+    <>
+      <div
+        style={supporting ? tabOverflowStyle(edges) : undefined}
+        data-supporting-tabs={supporting || undefined}
+        aria-label={supporting ? 'Right sidebar tabs' : 'Workspace tabs'}
+        className={`relative flex h-10 min-w-0 flex-1 shrink-0 overflow-x-auto overflow-y-hidden border-b border-foreground-secondary/20 bg-background-secondary ${supporting ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : '[scrollbar-width:thin]'}`}
+        ref={strip}
+        role="tablist"
+        {...handlers}
+      >
+        {groupTabs.map((tab) => (
+          <WorkspaceTabButton
+            key={tab.id}
+            tab={tab}
+            tabs={tabs}
+            workspace={workspace}
+            dragType={dragType}
+            title={title(tab)}
+            group={group}
+            onDrop={drop}
+          />
+        ))}
+        {preview && <TabDropPreview bounds={preview} />}
+      </div>
+      {supporting && <TabStripScrollButtons viewport={strip} edges={edges} />}
+    </>
   )
 }
 
@@ -474,35 +557,26 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.El
 
 function useTabSupportingPanel(active: boolean): SupportingPanelControls | null {
   const parent = useContext(SupportingPanelContext)
-  const panel = useRef<SupportingPanelContent | null>(null)
   const activeRef = useRef(active)
   useLayoutEffect(() => {
     activeRef.current = active
   }, [active])
-  useEffect(() => {
-    if (!active) return
-    if (panel.current) parent?.replace(panel.current)
-    else parent?.clear()
-  }, [active, parent?.replace, parent?.clear])
   return useMemo(
     () =>
       parent
         ? {
             show: (content) => {
-              panel.current = content
               if (activeRef.current) parent.show(content)
             },
             replace: (content) => {
-              panel.current = content
               if (activeRef.current) parent.replace(content)
             },
             clear: () => {
-              panel.current = null
               if (activeRef.current) parent.clear()
             }
           }
         : null,
-    [parent?.show, parent?.replace, parent?.clear]
+    [parent]
   )
 }
 

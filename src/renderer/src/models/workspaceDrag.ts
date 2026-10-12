@@ -13,9 +13,13 @@ export const workspaceDragType = 'application/x-ai-agile-tab'
 export type WorkspaceDrag =
   { tabId: string; tabIds?: string[] } | { groupId: string } | { content: TabContent }
 
-export function startWorkspaceDrag(transfer: DataTransfer, value: WorkspaceDrag): void {
+export function startWorkspaceDrag(
+  transfer: DataTransfer,
+  value: WorkspaceDrag,
+  type = workspaceDragType
+): void {
   transfer.effectAllowed = 'content' in value ? 'copy' : 'copyMove'
-  transfer.setData(workspaceDragType, JSON.stringify(value))
+  transfer.setData(type, JSON.stringify(value))
 }
 
 export function dropWorkspaceTab(
@@ -66,9 +70,12 @@ export function dropWorkspaceTab(
   return moveTab(focusTab(opened, id), id, groupId, beforeId, side, newGroupId)
 }
 
-export function readWorkspaceDrag(transfer: DataTransfer): WorkspaceDrag | null {
+export function readWorkspaceDrag(
+  transfer: DataTransfer,
+  type = workspaceDragType
+): WorkspaceDrag | null {
   try {
-    const value: unknown = JSON.parse(transfer.getData(workspaceDragType))
+    const value: unknown = JSON.parse(transfer.getData(type))
     if (!value || typeof value !== 'object') return null
     if ('groupId' in value && typeof value.groupId === 'string') return { groupId: value.groupId }
     if ('tabId' in value && typeof value.tabId === 'string')

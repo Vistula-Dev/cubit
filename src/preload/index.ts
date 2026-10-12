@@ -1,6 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { workspaceWindowRequestSchema, type WorkspaceWindowAPI } from '../shared/workspaceWindows'
 import {
+  workspaceToolRequestSchema,
+  workspaceToolReplySchema,
+  type WorkspaceToolsAPI
+} from '../shared/workspaceTools'
+import {
   agentRunReplySchema,
   agentRunRequestSchema,
   agentRunSnapshotSchema,
@@ -28,11 +33,21 @@ interface AppApi {
   projects: ProjectAPI
   conversations: ConversationAPI
   terminal: TerminalAPI
+  workspaceTools: WorkspaceToolsAPI
   workspace: WorkspaceWindowAPI
 }
 
 // Custom APIs for renderer
 const api: AppApi = {
+  workspaceTools: {
+    request: async (request) =>
+      workspaceToolReplySchema.parse(
+        await ipcRenderer.invoke(
+          'workspace-tools:request',
+          workspaceToolRequestSchema.parse(request)
+        )
+      )
+  },
   workspace: {
     open: (request) =>
       ipcRenderer.invoke('workspace:open-window', workspaceWindowRequestSchema.parse(request)),

@@ -3,6 +3,7 @@ import type { ProviderAPI } from '../shared/providers'
 import type { ConversationAPI } from '../shared/conversations'
 import type { ProjectAPI } from '../shared/projects'
 import type { TerminalAPI } from '../shared/terminal'
+import type { WorkspaceToolsAPI } from '../shared/workspaceTools'
 import type { WorkspaceWindowAPI } from '../shared/workspaceWindows'
 
 interface AppApi {
@@ -11,6 +12,7 @@ interface AppApi {
   projects: ProjectAPI
   conversations: ConversationAPI
   terminal: TerminalAPI
+  workspaceTools: WorkspaceToolsAPI
   workspace: WorkspaceWindowAPI
 }
 
