@@ -131,7 +131,12 @@ async function launchApp(): Promise<void> {
     ],
     env: launchEnvironment()
   })
-  page = await app.firstWindow()
+  await app.firstWindow()
+  // Restored floating windows can finish loading before the main window.
+  await expect
+    .poll(() => app!.windows().some((window) => window.url().endsWith('/index.html')))
+    .toBe(true)
+  page = app.windows().find((window) => window.url().endsWith('/index.html'))!
 }
 
 test.beforeEach(async () => {
