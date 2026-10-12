@@ -136,6 +136,7 @@ export function ConversationTaskContext({
       {project?.repositoryLocation && (
         <ContextField label="Repository" value={project.repositoryLocation} icon={FoldersIcon} />
       )}
+      {workItem?.workspace && <ContextField label="Branch" value={workItem.workspace.branch} />}
       {conversation?.target && (
         <ContextField
           label="Model target"
