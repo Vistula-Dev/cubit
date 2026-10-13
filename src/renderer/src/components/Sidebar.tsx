@@ -746,18 +746,20 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
             shadow="md"
             withArrow
           >
-            <Popover.Target>
-              <ActionIcon
-                aria-label="Usage"
-                aria-pressed={usageOpen}
-                className="sidebar-button"
-                onClick={() => setUsageOpen((open) => !open)}
-                size="lg"
-                variant="subtle"
-              >
-                <CoinsIcon aria-hidden size={20} />
-              </ActionIcon>
-            </Popover.Target>
+            <Tooltip label="Usage">
+              <Popover.Target>
+                <ActionIcon
+                  aria-label="Usage"
+                  aria-pressed={usageOpen}
+                  className="sidebar-button"
+                  onClick={() => setUsageOpen((open) => !open)}
+                  size="lg"
+                  variant="subtle"
+                >
+                  <CoinsIcon aria-hidden size={20} />
+                </ActionIcon>
+              </Popover.Target>
+            </Tooltip>
             <Popover.Dropdown className="!border-foreground-secondary/20 !bg-background-secondary !text-foreground">
               <UsagePanel opened={usageOpen} />
             </Popover.Dropdown>

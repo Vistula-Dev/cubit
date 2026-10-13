@@ -13,7 +13,8 @@ import {
   Tabs,
   Text,
   TextInput,
-  Title
+  Title,
+  Tooltip
 } from '@mantine/core'
 import { ArrowClockwiseIcon, GearIcon, PlayIcon, StopIcon } from '@phosphor-icons/react'
 import UsageLimit from './UsageLimit'
@@ -561,16 +562,18 @@ export default function ProviderSettings({
   return (
     <>
       {compact ? (
-        <ActionIcon
-          aria-label="Settings"
-          aria-pressed={opened}
-          className="sidebar-button"
-          onClick={() => setOpened(true)}
-          size="lg"
-          variant="subtle"
-        >
-          <GearIcon aria-hidden size={20} />
-        </ActionIcon>
+        <Tooltip label="Settings">
+          <ActionIcon
+            aria-label="Settings"
+            aria-pressed={opened}
+            className="sidebar-button"
+            onClick={() => setOpened(true)}
+            size="lg"
+            variant="subtle"
+          >
+            <GearIcon aria-hidden size={20} />
+          </ActionIcon>
+        </Tooltip>
       ) : (
         <Group justify="flex-end" mb="md">
           <Button
