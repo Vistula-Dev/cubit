@@ -208,6 +208,7 @@ test('settings UI and JSON share a local file, recover from invalid external edi
   await expect(json).toHaveValue(JSON.stringify(document))
   await modal.getByRole('tab', { name: 'Settings', exact: true }).click()
   await modal.getByRole('button', { name: 'Reset to default', exact: true }).click()
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
   await app!.close()
   app = undefined
@@ -217,6 +218,54 @@ test('settings UI and JSON share a local file, recover from invalid external edi
     async () => (await window.api.settings.request({ action: 'read' })).settings
   )
   expect(restored['sidebar.groupByProject']).toBe(false)
+})
+
+test('preferences share a save button and confirm unsaved changes on close', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const search = modal.getByRole('textbox', { name: 'Search settings' })
+  await search.fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('18')
+  await search.fill('Terminal font size')
+  await modal.getByRole('textbox', { name: 'Terminal font size', exact: true }).fill('20')
+  await search.fill('UI font size')
+  await expect(modal.getByRole('textbox', { name: 'UI font size', exact: true })).toHaveValue('18')
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
+  await expect(modal.getByRole('button', { name: 'Save', exact: true })).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  const confirmation = page.getByRole('dialog', { name: 'Unsaved settings', exact: true })
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(modal).toBeVisible()
+  await expect(modal.getByRole('textbox', { name: 'UI font size', exact: true })).toHaveValue('18')
+  await page.keyboard.press('Escape')
+  await confirmation.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(modal).not.toBeVisible()
+  const saved = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).settings
+  )
+  expect(saved['appearance.fontSize']).toBe(18)
+  expect(saved['terminal.fontSize']).toBe(20)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await search.fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('19')
+  await page.keyboard.press('Escape')
+  await confirmation.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(modal).not.toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('18px')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await search.fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('21')
+  const path = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).path
+  )
+  await writeFile(path, '{broken')
+  await expect(modal.getByRole('alert').first()).toContainText('Invalid settings JSON')
+  await page.keyboard.press('Escape')
+  await confirmation.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(confirmation.getByRole('alert')).toBeVisible()
+  await expect(confirmation.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
+  await expect(modal).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('18px')
 })
 
 async function openProjectCreation(): Promise<void> {

@@ -4,7 +4,6 @@ import {
   Button,
   Card,
   Group,
-  Modal,
   NumberInput,
   Select,
   SimpleGrid,
@@ -518,7 +517,7 @@ function ProviderCards({
   )
 }
 
-function ProviderSettingsContent(): React.JSX.Element {
+function ProviderSettingsContent({ onClose }: { onClose: () => void }): React.JSX.Element {
   const [search, setSearch] = useState('')
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -541,6 +540,7 @@ function ProviderSettingsContent(): React.JSX.Element {
   }, [send])
   return (
     <SettingsContent
+      onClose={onClose}
       search={search}
       onSearch={setSearch}
       providers={<ProviderCards statuses={statuses} error={error} search={search} send={send} />}
@@ -585,16 +585,7 @@ export default function ProviderSettings({
           </Button>
         </Group>
       )}
-      <Modal
-        opened={opened}
-        onClose={() => setOpened(false)}
-        title="Settings"
-        styles={{ close: { color: 'var(--color-foreground)' } }}
-        size="xl"
-        removeScrollProps={{ removeScrollBar: false }}
-      >
-        {opened && <ProviderSettingsContent />}
-      </Modal>
+      {opened && <ProviderSettingsContent onClose={() => setOpened(false)} />}
     </>
   )
 }
