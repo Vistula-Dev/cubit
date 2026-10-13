@@ -4,7 +4,6 @@ import {
   Menu,
   Modal,
   Popover,
-  Progress,
   Stack,
   Text,
   TextInput,
@@ -36,6 +35,7 @@ import { useSettings } from '../utils/useSettings'
 import type { TabContent } from '../models/workspaceTabs'
 import { startWorkspaceDrag } from '../models/workspaceDrag'
 import ProviderSettings from './ProviderSettings'
+import UsageLimit from './UsageLimit'
 import {
   avatarTextColor,
   getConversationState,
@@ -267,38 +267,6 @@ function ConversationRow({
       )}
       {!grouped && !project && <ChatCircleTextIcon aria-hidden className="shrink-0" size={14} />}
     </NavigationRow>
-  )
-}
-
-function UsageLimit({
-  name,
-  resetsAt,
-  usedPercent
-}: {
-  name: string
-  resetsAt?: number | null
-  usedPercent: number
-}): React.JSX.Element {
-  const detail = `${name}: ${usedPercent}% used`
-  return (
-    <Stack gap={2}>
-      <Text size="sm">{name}</Text>
-      <Tooltip label={detail}>
-        <div aria-label={detail} role="group" tabIndex={0}>
-          <Progress
-            aria-label={detail}
-            classNames={{ root: '!bg-background' }}
-            color="var(--color-foreground-secondary)"
-            value={Math.min(100, usedPercent)}
-          />
-        </div>
-      </Tooltip>
-      {resetsAt != null && (
-        <Text c="dimmed" size="xs">
-          Resets {new Date(resetsAt * 1000).toLocaleString()}
-        </Text>
-      )}
-    </Stack>
   )
 }
 

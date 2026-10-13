@@ -3,7 +3,10 @@
 Open **Settings** using the sidebar gear. Search for a preference, edit its value,
 then select **Save**, or use **Reset to default**. Provider controls remain in the
 same screen, including model discovery, default models, reasoning effort, and
-encrypted credential management.
+encrypted credential management. The **Providers** tab has a separate card for
+each provider, health indicators, remaining-quota bars with reset times, and
+expandable connection and credential details. Bars are omitted when a provider
+does not report usage.
 
 The **JSON** tab edits the same `settings.json` used by the UI. **Open Settings
 JSON** opens that file in the operating system's associated editor. The Settings

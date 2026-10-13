@@ -38,7 +38,10 @@ lines.on('line', (line) => {
     return reply({ account: { type: 'test' }, requiresOpenaiAuth: true })
   if (request.method === 'model/list')
     return reply({ data: [{ model: 'fake-model', displayName: 'Fake Model', inputModalities: ['text', 'image'], supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'low' }, { model: 'text-model', displayName: 'Text Only', inputModalities: ['text'], supportedReasoningEfforts: [] }], nextCursor: null })
-  if (request.method === 'account/rateLimits/read') return reply({})
+  if (request.method === 'account/rateLimits/read') return reply({ rateLimits: {
+    primary: { usedPercent: 14, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 7200 },
+    secondary: { usedPercent: 2, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 604800 }
+  } })
   if (request.method === 'skills/list') {
     reviewSkillPath = request.params.cwds[0] + '/review/SKILL.md'
     return reply({ data: [{ cwd: request.params.cwds[0], skills: [
@@ -223,6 +226,47 @@ async function openProjectCreation(): Promise<void> {
     .getByRole('textbox', { name: 'Name', exact: true })
     .fill('E2E project')
 }
+
+test('provider settings show remaining quota, keep drafts between providers, and expose readable controls', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 1050))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
+  await expect(
+    modal.getByRole('progressbar', { name: 'codex primary · 5 hours remaining allowance' })
+  ).toHaveAttribute('aria-valuenow', '86')
+  await expect(
+    modal.getByRole('progressbar', { name: 'codex secondary · 7 days remaining allowance' })
+  ).toHaveAttribute('aria-valuenow', '98')
+  await expect(modal.getByRole('button', { name: 'Save settings', exact: true })).toBeDisabled()
+  await modal
+    .getByRole('tabpanel', { name: 'Codex', exact: true })
+    .getByText('Connection settings', { exact: true })
+    .click()
+  const home = modal.getByRole('textbox', { name: 'Codex home', exact: true })
+  await home.fill('unsaved-home')
+  await modal.getByRole('tab', { name: 'Ollama', exact: true }).click()
+  await expect(modal.getByRole('progressbar')).toHaveCount(0)
+  await expect(modal.getByRole('button', { name: 'Start / connect', exact: true })).toBeDisabled()
+  await modal.getByRole('tab', { name: 'Codex', exact: true }).click()
+  await expect(home).toHaveValue('unsaved-home')
+  await home.fill('')
+  const colors = await home.evaluate((node) => ({
+    input: getComputedStyle(node).backgroundColor,
+    card: getComputedStyle(node.closest('.provider-settings')!).backgroundColor,
+    border: getComputedStyle(node).borderTopWidth
+  }))
+  expect(colors.input).not.toBe(colors.card)
+  expect(colors.border).toBe('1px')
+  await modal
+    .getByRole('tabpanel', { name: 'Codex', exact: true })
+    .getByText('Connection settings', { exact: true })
+    .click()
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'provider-settings.png')
+  })
+})
 
 async function createWorkItem(prompt: string): Promise<void> {
   await openProjectCreation()

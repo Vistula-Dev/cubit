@@ -281,7 +281,7 @@ interface SettingsContentProps {
   onSearch: (value: string) => void
 }
 
-function SettingsPanels({ providers, search, onSearch }: SettingsContentProps): React.JSX.Element {
+function SettingsPanels({ providers, search }: SettingsContentProps): React.JSX.Element {
   const { reply } = useSettings()
   const matches = fields.filter((field) =>
     `${field.key} ${field.label} ${field.description}`.toLowerCase().includes(search.toLowerCase())
@@ -296,23 +296,21 @@ function SettingsPanels({ providers, search, onSearch }: SettingsContentProps): 
     >
       <Tabs.List>
         <Tabs.Tab value="ui">Settings</Tabs.Tab>
+        <Tabs.Tab value="providers">Providers</Tabs.Tab>
         <Tabs.Tab value="json">JSON</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="ui" pt="md">
         <Stack>
-          <TextInput
-            label="Search settings"
-            value={search}
-            onChange={(event) => onSearch(event.currentTarget.value)}
-          />
           {matches.map((field) => (
             <PreferenceControl
               key={`${field.key}:${JSON.stringify(reply.settings[field.key])}`}
               field={field}
             />
           ))}
-          {providers}
         </Stack>
+      </Tabs.Panel>
+      <Tabs.Panel value="providers" pt="md">
+        {providers}
       </Tabs.Panel>
       <Tabs.Panel value="json" pt="md">
         <SettingsJson />
@@ -334,6 +332,12 @@ export default function SettingsContent(props: SettingsContentProps): React.JSX.
         </Button>
       </Group>
       {reply.error && <Text role="alert">{reply.error}</Text>}
+      <TextInput
+        label="Search settings"
+        placeholder="Search preferences or providers…"
+        value={props.search}
+        onChange={(event) => props.onSearch(event.currentTarget.value)}
+      />
       <SettingsPanels {...props} />
     </Stack>
   )
