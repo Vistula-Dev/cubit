@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { settingsRequestSchema, settingsReplySchema, type SettingsAPI } from '../shared/settings'
 import { workspaceWindowRequestSchema, type WorkspaceWindowAPI } from '../shared/workspaceWindows'
 import {
   workspaceToolRequestSchema,
@@ -28,6 +29,7 @@ import {
 } from '../shared/terminal'
 
 interface AppApi {
+  settings: SettingsAPI
   providers: ProviderAPI
   agentRuns: AgentRunAPI
   projects: ProjectAPI
@@ -39,6 +41,20 @@ interface AppApi {
 
 // Custom APIs for renderer
 const api: AppApi = {
+  settings: {
+    request: async (request) =>
+      settingsReplySchema.parse(
+        await ipcRenderer.invoke('settings:request', settingsRequestSchema.parse(request))
+      ),
+    onChanged: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, input: unknown): void => {
+        const result = settingsReplySchema.safeParse(input)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('settings:changed', receive)
+      return () => ipcRenderer.removeListener('settings:changed', receive)
+    }
+  },
   workspaceTools: {
     request: async (request) =>
       workspaceToolReplySchema.parse(

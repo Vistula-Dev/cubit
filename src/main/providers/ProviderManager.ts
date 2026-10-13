@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
+import type { AppSettings } from '../../shared/settings.ts'
 import {
   agentRunSnapshotSchema,
   type AgentRunSnapshot,
@@ -162,8 +163,10 @@ export class ProviderManager {
   }
 
   defaultConversationTarget(): ConversationModelTarget | null {
-    const config = this.store.config('codex')
-    const available = this.conversationTargets().filter(({ providerId }) => providerId === 'codex')
+    const provider =
+      this.store.settings?.snapshot().settings['conversation.defaultProvider'] ?? 'codex'
+    const config = this.store.config(provider)
+    const available = this.conversationTargets().filter(({ providerId }) => providerId === provider)
     const target = available.find(({ modelId }) => modelId === config.model) ?? available[0]
     if (!target) return null
     return {
@@ -181,8 +184,24 @@ export class ProviderManager {
   }
 
   async configure(id: ProviderId, config: ProviderConfig): Promise<void> {
+    await this.validateConfiguration(id, config)
+    if (!this.store.settings) await this.prepareConfiguration(id, this.store.config(id), config)
+    await this.store.configure(id, config)
+    await this.discover(id)
+  }
+
+  async prepareSettings(previous: AppSettings, next: AppSettings): Promise<void> {
+    const changed = providerIds.filter(
+      (id) => JSON.stringify(previous.providers[id]) !== JSON.stringify(next.providers[id])
+    )
+    for (const id of changed) await this.validateConfiguration(id, next.providers[id])
+    for (const id of changed)
+      await this.prepareConfiguration(id, previous.providers[id], next.providers[id])
+  }
+
+  private async validateConfiguration(id: ProviderId, config: ProviderConfig): Promise<void> {
     const runtime = this.runtimes[id]
-    if (this.shuttingDown || runtime.operation)
+    if (this.shuttingDown || runtime.operation || this.governedRunActive)
       throw new Error('Provider is busy. Stop it before changing settings.')
     if (
       id === 'codex' &&
@@ -204,7 +223,14 @@ export class ProviderManager {
         config.model !== this.store.config(id).model)
     )
       throw new Error('Choose a reasoning effort supported by the selected model.')
-    const previous = this.store.config(id)
+  }
+
+  private async prepareConfiguration(
+    id: ProviderId,
+    previous: ProviderConfig,
+    config: ProviderConfig
+  ): Promise<void> {
+    const runtime = this.runtimes[id]
     const reconnect =
       config.enabled !== previous.enabled ||
       config.executable !== previous.executable ||
@@ -214,9 +240,7 @@ export class ProviderManager {
       throw new Error('Provider is busy while a Conversation Turn is active.')
     if (reconnect) await this.stop(id)
     if (reconnect && id !== 'codex') await this.stop('codex')
-    await this.store.configure(id, config)
     if (reconnect) runtime.status.models = []
-    await this.discover(id)
   }
 
   agentRunSnapshots(): AgentRunSnapshot[] {

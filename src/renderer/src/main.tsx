@@ -4,6 +4,7 @@ import { colorsTuple, createTheme, MantineProvider } from '@mantine/core'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import { SettingsProvider } from './components/SettingsProvider'
 
 const theme = createTheme({
   black: 'var(--color-background)',
@@ -16,7 +17,9 @@ const theme = createTheme({
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MantineProvider forceColorScheme="dark" theme={theme}>
-      <App />
+      <SettingsProvider>
+        <App />
+      </SettingsProvider>
     </MantineProvider>
   </StrictMode>
 )

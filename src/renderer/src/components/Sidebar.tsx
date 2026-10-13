@@ -32,6 +32,7 @@ import { Project } from '../models/Project'
 import { WorkItem } from '../models/WorkItem'
 import { getKanbanColumn } from '../models/kanban'
 import { useSavedState } from '../utils/useSavedState'
+import { useSettings } from '../utils/useSettings'
 import type { TabContent } from '../models/workspaceTabs'
 import { startWorkspaceDrag } from '../models/workspaceDrag'
 import ProviderSettings from './ProviderSettings'
@@ -485,7 +486,11 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
     projects,
     workItems
   } = props
-  const [grouped, setGrouped] = useSavedState('sidebar-grouped', true)
+  const { reply: settingsReply, request: settingsRequest } = useSettings()
+  const grouped = settingsReply.settings['sidebar.groupByProject']
+  const setGrouped = (value: boolean): void => {
+    void settingsRequest({ action: 'patch', patch: { 'sidebar.groupByProject': value } })
+  }
   const [expandedConversations, setExpandedConversations] = useSavedState<string[]>(
     'sidebar-conversation-groups',
     []
@@ -495,7 +500,11 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
     []
   )
   const [seen, setSeen] = useSavedState<Record<string, string>>('sidebar-seen-messages', {})
-  const [split, setSplit] = useSavedState('sidebar-split', 50)
+  const [dragSplit, setDragSplit] = useState<number | null>(null)
+  const split = dragSplit ?? settingsReply.settings['sidebar.split']
+  const setSplit = (value: number): void => {
+    void settingsRequest({ action: 'patch', patch: { 'sidebar.split': value } })
+  }
   const [searchOpen, setSearchOpen] = useState(false)
   const [usageOpen, setUsageOpen] = useState(false)
   const middle = useRef<HTMLDivElement>(null)
@@ -674,13 +683,14 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
             }
           }}
           onPointerDown={(event) => {
+            setDragSplit(split)
             event.currentTarget.setPointerCapture(event.pointerId)
             event.preventDefault()
           }}
           onPointerMove={(event) => {
             if (event.currentTarget.hasPointerCapture(event.pointerId) && middle.current) {
               const box = middle.current.getBoundingClientRect()
-              setSplit(
+              setDragSplit(
                 Math.max(
                   15,
                   Math.min(85, Math.round(((event.clientY - box.top) / box.height) * 100))
@@ -688,6 +698,13 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
               )
             }
           }}
+          onPointerUp={(event) => {
+            if (dragSplit !== null) setSplit(dragSplit)
+            setDragSplit(null)
+            if (event.currentTarget.hasPointerCapture(event.pointerId))
+              event.currentTarget.releasePointerCapture(event.pointerId)
+          }}
+          onPointerCancel={() => setDragSplit(null)}
           role="separator"
           tabIndex={0}
         />

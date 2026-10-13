@@ -13,9 +13,11 @@ import {
   Title
 } from '@mantine/core'
 import { GearIcon } from '@phosphor-icons/react'
+import SettingsContent from './SettingsContent'
 import { useCallback, useEffect, useState } from 'react'
 import {
   providerNames,
+  defaultProviderConfig,
   type ProviderConfig,
   type ProviderRequest,
   type ProviderStatus
@@ -226,6 +228,20 @@ function ProviderConfigForm({ status, send }: StatusProps): React.JSX.Element {
         <Button type="submit" disabled={status.busy}>
           Save settings
         </Button>
+        <Button
+          className="!bg-background-secondary !text-foreground"
+          variant="default"
+          disabled={status.busy}
+          onClick={() =>
+            void send({
+              action: 'configure',
+              id: status.id,
+              config: defaultProviderConfig(status.id)
+            })
+          }
+        >
+          Reset provider settings
+        </Button>
       </Stack>
     </form>
   )
@@ -301,7 +317,41 @@ function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
   )
 }
 
+function ProviderCards({
+  statuses,
+  error,
+  search,
+  send
+}: {
+  statuses: ProviderStatus[]
+  error: string | null
+  search: string
+  send: SendRequest
+}): React.JSX.Element {
+  return (
+    <Stack>
+      <Text size="sm" c="dimmed">
+        Configure each runtime independently. Refresh connects to inspect models and health.
+        Existing Ollama and LM Studio servers remain running when disconnected.
+      </Text>
+      {error && <Text role="alert">{error}</Text>}
+      {statuses
+        .filter(
+          (status) =>
+            !search ||
+            `providers ${providerNames[status.id]} enabled executable path home port default model reasoning effort`
+              .toLowerCase()
+              .includes(search.toLowerCase())
+        )
+        .map((status) => (
+          <ProviderCard key={status.id} status={status} send={send} />
+        ))}
+    </Stack>
+  )
+}
+
 function ProviderSettingsContent(): React.JSX.Element {
+  const [search, setSearch] = useState('')
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
   const [error, setError] = useState<string | null>(null)
   const send = useCallback(async (request: ProviderRequest): Promise<void> => {
@@ -322,16 +372,11 @@ function ProviderSettingsContent(): React.JSX.Element {
     }
   }, [send])
   return (
-    <Stack>
-      <Text size="sm" c="dimmed">
-        Configure each runtime independently. Refresh connects to inspect models and health.
-        Existing Ollama and LM Studio servers remain running when disconnected.
-      </Text>
-      {error && <Text role="alert">{error}</Text>}
-      {statuses.map((status) => (
-        <ProviderCard key={status.id} status={status} send={send} />
-      ))}
-    </Stack>
+    <SettingsContent
+      search={search}
+      onSearch={setSearch}
+      providers={<ProviderCards statuses={statuses} error={error} search={search} send={send} />}
+    />
   )
 }
 
@@ -366,14 +411,14 @@ export default function ProviderSettings({
             leftSection={<GearIcon aria-hidden size={18} />}
             onClick={() => setOpened(true)}
           >
-            Provider Settings
+            Settings
           </Button>
         </Group>
       )}
       <Modal
         opened={opened}
         onClose={() => setOpened(false)}
-        title="Provider Settings"
+        title="Settings"
         styles={{ close: { color: 'var(--color-foreground)' } }}
         size="xl"
         removeScrollProps={{ removeScrollBar: false }}

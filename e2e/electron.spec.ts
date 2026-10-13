@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -149,6 +149,71 @@ test.afterEach(async () => {
   await app?.close().catch(() => undefined)
   app = undefined
   await rm(userData, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 })
+})
+
+test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('textbox', { name: 'Search settings' }).fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('18')
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('18px')
+  const settingsPath = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).path
+  )
+  const document = JSON.parse(await readFile(settingsPath, 'utf8'))
+  expect(document['appearance.fontSize']).toBe(18)
+  expect(document.providers.codex.model).toBe('fake-model')
+  expect(document.credential).toBeUndefined()
+  const floatingId = randomUUID()
+  await page.evaluate((id) => window.api.workspace.open({ id }), floatingId)
+  await expect
+    .poll(() => app!.windows().some((window) => window.url().endsWith(`#workspace=${floatingId}`)))
+    .toBe(true)
+  const floating = app!
+    .windows()
+    .find((window) => window.url().endsWith(`#workspace=${floatingId}`))!
+  await expect
+    .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
+    .toBe('18px')
+  await modal.getByRole('tab', { name: 'JSON', exact: true }).click()
+  const json = modal.getByRole('textbox', { name: 'Settings JSON' })
+  document['appearance.fontSize'] = 20
+  document['sidebar.groupByProject'] = false
+  await json.fill(JSON.stringify(document, null, 2))
+  await modal.getByRole('button', { name: 'Save JSON', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('20px')
+  await expect
+    .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
+    .toBe('20px')
+  const unsavedJson = JSON.stringify({ ...document, 'terminal.fontSize': 22 })
+  await json.fill(unsavedJson)
+  await modal.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await modal.getByRole('tab', { name: 'JSON', exact: true }).click()
+  await expect(json).toHaveValue(unsavedJson)
+  await writeFile(settingsPath, '{broken')
+  await expect(modal.getByRole('alert').first()).toContainText('Invalid settings JSON')
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('20px')
+  document['appearance.fontSize'] = 19
+  await writeFile(settingsPath, JSON.stringify(document))
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('19px')
+  await expect
+    .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
+    .toBe('19px')
+  await expect(modal.getByRole('button', { name: 'Save JSON', exact: true })).toBeDisabled()
+  await modal.getByRole('button', { name: 'Reload JSON', exact: true }).click()
+  await expect(json).toHaveValue(JSON.stringify(document))
+  await modal.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await modal.getByRole('button', { name: 'Reset to default', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
+  await app!.close()
+  app = undefined
+  await launchApp()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
+  const restored = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).settings
+  )
+  expect(restored['sidebar.groupByProject']).toBe(false)
 })
 
 async function openProjectCreation(): Promise<void> {
