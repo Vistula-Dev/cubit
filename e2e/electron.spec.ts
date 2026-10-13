@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -38,7 +38,10 @@ lines.on('line', (line) => {
     return reply({ account: { type: 'test' }, requiresOpenaiAuth: true })
   if (request.method === 'model/list')
     return reply({ data: [{ model: 'fake-model', displayName: 'Fake Model', inputModalities: ['text', 'image'], supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }], defaultReasoningEffort: 'low' }, { model: 'text-model', displayName: 'Text Only', inputModalities: ['text'], supportedReasoningEfforts: [] }], nextCursor: null })
-  if (request.method === 'account/rateLimits/read') return reply({})
+  if (request.method === 'account/rateLimits/read') return reply({ rateLimits: {
+    primary: { usedPercent: 14, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 7200 },
+    secondary: { usedPercent: 2, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 604800 }
+  } })
   if (request.method === 'skills/list') {
     reviewSkillPath = request.params.cwds[0] + '/review/SKILL.md'
     return reply({ data: [{ cwd: request.params.cwds[0], skills: [
@@ -151,6 +154,120 @@ test.afterEach(async () => {
   await rm(userData, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 })
 })
 
+test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('textbox', { name: 'Search settings' }).fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('18')
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('18px')
+  const settingsPath = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).path
+  )
+  const document = JSON.parse(await readFile(settingsPath, 'utf8'))
+  expect(document['appearance.fontSize']).toBe(18)
+  expect(document.providers.codex.model).toBe('fake-model')
+  expect(document.credential).toBeUndefined()
+  const floatingId = randomUUID()
+  await page.evaluate((id) => window.api.workspace.open({ id }), floatingId)
+  await expect
+    .poll(() => app!.windows().some((window) => window.url().endsWith(`#workspace=${floatingId}`)))
+    .toBe(true)
+  const floating = app!
+    .windows()
+    .find((window) => window.url().endsWith(`#workspace=${floatingId}`))!
+  await expect
+    .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
+    .toBe('18px')
+  await modal.getByRole('tab', { name: 'JSON', exact: true }).click()
+  const json = modal.getByRole('textbox', { name: 'Settings JSON' })
+  document['appearance.fontSize'] = 20
+  document['sidebar.groupByProject'] = false
+  await json.fill(JSON.stringify(document, null, 2))
+  await modal.getByRole('button', { name: 'Save JSON', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('20px')
+  await expect
+    .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
+    .toBe('20px')
+  const unsavedJson = JSON.stringify({ ...document, 'terminal.fontSize': 22 })
+  await json.fill(unsavedJson)
+  await modal.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await modal.getByRole('tab', { name: 'JSON', exact: true }).click()
+  await expect(json).toHaveValue(unsavedJson)
+  await writeFile(settingsPath, '{broken')
+  await expect(modal.getByRole('alert').first()).toContainText('Invalid settings JSON')
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('20px')
+  document['appearance.fontSize'] = 19
+  await writeFile(settingsPath, JSON.stringify(document))
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('19px')
+  await expect
+    .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
+    .toBe('19px')
+  await expect(modal.getByRole('button', { name: 'Save JSON', exact: true })).toBeDisabled()
+  await modal.getByRole('button', { name: 'Reload JSON', exact: true }).click()
+  await expect(json).toHaveValue(JSON.stringify(document))
+  await modal.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await modal.getByRole('button', { name: 'Reset to default', exact: true }).click()
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
+  await app!.close()
+  app = undefined
+  await launchApp()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
+  const restored = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).settings
+  )
+  expect(restored['sidebar.groupByProject']).toBe(false)
+})
+
+test('preferences share a save button and confirm unsaved changes on close', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const search = modal.getByRole('textbox', { name: 'Search settings' })
+  await search.fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('18')
+  await search.fill('Terminal font size')
+  await modal.getByRole('textbox', { name: 'Terminal font size', exact: true }).fill('20')
+  await search.fill('UI font size')
+  await expect(modal.getByRole('textbox', { name: 'UI font size', exact: true })).toHaveValue('18')
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
+  await expect(modal.getByRole('button', { name: 'Save', exact: true })).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  const confirmation = page.getByRole('dialog', { name: 'Unsaved settings', exact: true })
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(modal).toBeVisible()
+  await expect(modal.getByRole('textbox', { name: 'UI font size', exact: true })).toHaveValue('18')
+  await page.keyboard.press('Escape')
+  await confirmation.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(modal).not.toBeVisible()
+  const saved = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).settings
+  )
+  expect(saved['appearance.fontSize']).toBe(18)
+  expect(saved['terminal.fontSize']).toBe(20)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await search.fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('19')
+  await page.keyboard.press('Escape')
+  await confirmation.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(modal).not.toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('18px')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await search.fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('21')
+  const path = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).path
+  )
+  await writeFile(path, '{broken')
+  await expect(modal.getByRole('alert').first()).toContainText('Invalid settings JSON')
+  await page.keyboard.press('Escape')
+  await confirmation.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(confirmation.getByRole('alert')).toBeVisible()
+  await expect(confirmation.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
+  await expect(modal).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('18px')
+})
+
 async function openProjectCreation(): Promise<void> {
   await page.getByRole('button', { name: 'Create project' }).click()
   await page
@@ -158,6 +275,47 @@ async function openProjectCreation(): Promise<void> {
     .getByRole('textbox', { name: 'Name', exact: true })
     .fill('E2E project')
 }
+
+test('provider settings show remaining quota, keep drafts between providers, and expose readable controls', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 1050))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
+  await expect(
+    modal.getByRole('progressbar', { name: 'codex primary · 5 hours remaining allowance' })
+  ).toHaveAttribute('aria-valuenow', '86')
+  await expect(
+    modal.getByRole('progressbar', { name: 'codex secondary · 7 days remaining allowance' })
+  ).toHaveAttribute('aria-valuenow', '98')
+  await expect(modal.getByRole('button', { name: 'Save settings', exact: true })).toBeDisabled()
+  await modal
+    .getByRole('tabpanel', { name: 'Codex', exact: true })
+    .getByText('Connection settings', { exact: true })
+    .click()
+  const home = modal.getByRole('textbox', { name: 'Codex home', exact: true })
+  await home.fill('unsaved-home')
+  await modal.getByRole('tab', { name: 'Ollama', exact: true }).click()
+  await expect(modal.getByRole('progressbar')).toHaveCount(0)
+  await expect(modal.getByRole('button', { name: 'Start / connect', exact: true })).toBeDisabled()
+  await modal.getByRole('tab', { name: 'Codex', exact: true }).click()
+  await expect(home).toHaveValue('unsaved-home')
+  await home.fill('')
+  const colors = await home.evaluate((node) => ({
+    input: getComputedStyle(node).backgroundColor,
+    card: getComputedStyle(node.closest('.provider-settings')!).backgroundColor,
+    border: getComputedStyle(node).borderTopWidth
+  }))
+  expect(colors.input).not.toBe(colors.card)
+  expect(colors.border).toBe('1px')
+  await modal
+    .getByRole('tabpanel', { name: 'Codex', exact: true })
+    .getByText('Connection settings', { exact: true })
+    .click()
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'provider-settings.png')
+  })
+})
 
 async function createWorkItem(prompt: string): Promise<void> {
   await openProjectCreation()

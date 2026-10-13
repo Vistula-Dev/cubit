@@ -4,7 +4,6 @@ import {
   Menu,
   Modal,
   Popover,
-  Progress,
   Stack,
   Text,
   TextInput,
@@ -32,9 +31,11 @@ import { Project } from '../models/Project'
 import { WorkItem } from '../models/WorkItem'
 import { getKanbanColumn } from '../models/kanban'
 import { useSavedState } from '../utils/useSavedState'
+import { useSettings } from '../utils/useSettings'
 import type { TabContent } from '../models/workspaceTabs'
 import { startWorkspaceDrag } from '../models/workspaceDrag'
 import ProviderSettings from './ProviderSettings'
+import UsageLimit from './UsageLimit'
 import {
   avatarTextColor,
   getConversationState,
@@ -269,38 +270,6 @@ function ConversationRow({
   )
 }
 
-function UsageLimit({
-  name,
-  resetsAt,
-  usedPercent
-}: {
-  name: string
-  resetsAt?: number | null
-  usedPercent: number
-}): React.JSX.Element {
-  const detail = `${name}: ${usedPercent}% used`
-  return (
-    <Stack gap={2}>
-      <Text size="sm">{name}</Text>
-      <Tooltip label={detail}>
-        <div aria-label={detail} role="group" tabIndex={0}>
-          <Progress
-            aria-label={detail}
-            classNames={{ root: '!bg-background' }}
-            color="var(--color-foreground-secondary)"
-            value={Math.min(100, usedPercent)}
-          />
-        </div>
-      </Tooltip>
-      {resetsAt != null && (
-        <Text c="dimmed" size="xs">
-          Resets {new Date(resetsAt * 1000).toLocaleString()}
-        </Text>
-      )}
-    </Stack>
-  )
-}
-
 function UsagePanel({ opened }: { opened: boolean }): React.JSX.Element {
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
   useEffect(() => {
@@ -485,7 +454,11 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
     projects,
     workItems
   } = props
-  const [grouped, setGrouped] = useSavedState('sidebar-grouped', true)
+  const { reply: settingsReply, request: settingsRequest } = useSettings()
+  const grouped = settingsReply.settings['sidebar.groupByProject']
+  const setGrouped = (value: boolean): void => {
+    void settingsRequest({ action: 'patch', patch: { 'sidebar.groupByProject': value } })
+  }
   const [expandedConversations, setExpandedConversations] = useSavedState<string[]>(
     'sidebar-conversation-groups',
     []
@@ -495,7 +468,11 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
     []
   )
   const [seen, setSeen] = useSavedState<Record<string, string>>('sidebar-seen-messages', {})
-  const [split, setSplit] = useSavedState('sidebar-split', 50)
+  const [dragSplit, setDragSplit] = useState<number | null>(null)
+  const split = dragSplit ?? settingsReply.settings['sidebar.split']
+  const setSplit = (value: number): void => {
+    void settingsRequest({ action: 'patch', patch: { 'sidebar.split': value } })
+  }
   const [searchOpen, setSearchOpen] = useState(false)
   const [usageOpen, setUsageOpen] = useState(false)
   const middle = useRef<HTMLDivElement>(null)
@@ -674,13 +651,14 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
             }
           }}
           onPointerDown={(event) => {
+            setDragSplit(split)
             event.currentTarget.setPointerCapture(event.pointerId)
             event.preventDefault()
           }}
           onPointerMove={(event) => {
             if (event.currentTarget.hasPointerCapture(event.pointerId) && middle.current) {
               const box = middle.current.getBoundingClientRect()
-              setSplit(
+              setDragSplit(
                 Math.max(
                   15,
                   Math.min(85, Math.round(((event.clientY - box.top) / box.height) * 100))
@@ -688,6 +666,13 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
               )
             }
           }}
+          onPointerUp={(event) => {
+            if (dragSplit !== null) setSplit(dragSplit)
+            setDragSplit(null)
+            if (event.currentTarget.hasPointerCapture(event.pointerId))
+              event.currentTarget.releasePointerCapture(event.pointerId)
+          }}
+          onPointerCancel={() => setDragSplit(null)}
           role="separator"
           tabIndex={0}
         />
@@ -761,18 +746,20 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
             shadow="md"
             withArrow
           >
-            <Popover.Target>
-              <ActionIcon
-                aria-label="Usage"
-                aria-pressed={usageOpen}
-                className="sidebar-button"
-                onClick={() => setUsageOpen((open) => !open)}
-                size="lg"
-                variant="subtle"
-              >
-                <CoinsIcon aria-hidden size={20} />
-              </ActionIcon>
-            </Popover.Target>
+            <Tooltip label="Usage">
+              <Popover.Target>
+                <ActionIcon
+                  aria-label="Usage"
+                  aria-pressed={usageOpen}
+                  className="sidebar-button"
+                  onClick={() => setUsageOpen((open) => !open)}
+                  size="lg"
+                  variant="subtle"
+                >
+                  <CoinsIcon aria-hidden size={20} />
+                </ActionIcon>
+              </Popover.Target>
+            </Tooltip>
             <Popover.Dropdown className="!border-foreground-secondary/20 !bg-background-secondary !text-foreground">
               <UsagePanel opened={usageOpen} />
             </Popover.Dropdown>

@@ -4,10 +4,15 @@ import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { useEffect, useMemo, useRef } from 'react'
 import { useTabValue } from '../components/tabContext'
+import { useSettings } from '../utils/useSettings'
 import { getCurrentWorkItemTimeline } from '../../../shared/workItemTimeline'
 
 function useWorkItemTerminal(workItem: WorkItem): React.RefObject<HTMLDivElement | null> {
   const host = useRef<HTMLDivElement>(null)
+  const terminalRef = useRef<Terminal | null>(null)
+  const {
+    reply: { settings }
+  } = useSettings()
   const workItemId = workItem.id
 
   useEffect(() => {
@@ -22,6 +27,7 @@ function useWorkItemTerminal(workItem: WorkItem): React.RefObject<HTMLDivElement
         foreground: style.getPropertyValue('--color-foreground').trim()
       }
     })
+    terminalRef.current = terminal
     terminal.open(host.current)
     let current = true
     let sessionId: string | undefined
@@ -101,8 +107,19 @@ function useWorkItemTerminal(workItem: WorkItem): React.RefObject<HTMLDivElement
       resize.dispose()
       if (sessionId) void window.api.terminal.request({ action: 'close', sessionId })
       terminal.dispose()
+      terminalRef.current = null
     }
   }, [workItemId])
+
+  useEffect(() => {
+    if (terminalRef.current)
+      terminalRef.current.options = {
+        fontFamily: settings['terminal.fontFamily'],
+        fontSize: settings['terminal.fontSize'],
+        cursorBlink: settings['terminal.cursorBlink'],
+        scrollback: settings['terminal.scrollback']
+      }
+  }, [settings, workItemId])
 
   return host
 }

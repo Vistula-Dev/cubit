@@ -1,21 +1,27 @@
 import {
   ActionIcon,
+  Badge,
   Button,
   Card,
   Group,
-  Modal,
   NumberInput,
   Select,
+  SimpleGrid,
   Stack,
   Switch,
+  Tabs,
   Text,
   TextInput,
-  Title
+  Title,
+  Tooltip
 } from '@mantine/core'
-import { GearIcon } from '@phosphor-icons/react'
-import { useCallback, useEffect, useState } from 'react'
+import { ArrowClockwiseIcon, GearIcon, PlayIcon, StopIcon } from '@phosphor-icons/react'
+import UsageLimit from './UsageLimit'
+import SettingsContent from './SettingsContent'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
   providerNames,
+  defaultProviderConfig,
   type ProviderConfig,
   type ProviderRequest,
   type ProviderStatus
@@ -31,7 +37,52 @@ interface ConfigProps extends StatusProps {
   setDraft: (config: ProviderConfig) => void
 }
 
+const secondaryButton =
+  '!border-foreground-secondary/30 !bg-background !text-foreground hover:!bg-foreground-secondary/10'
+const primaryButton = '!bg-foreground !text-background hover:!bg-foreground/90'
+
+function ProviderHealth({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
+  const label = status.busy
+    ? 'Checking…'
+    : !status.config.enabled
+      ? 'Disabled'
+      : status.available
+        ? 'Available'
+        : status.health === 'unavailable'
+          ? 'Needs attention'
+          : 'Not checked'
+  return (
+    <Badge
+      variant="light"
+      className={`!normal-case ${status.available ? '!bg-kanban-done/20' : status.health === 'unavailable' ? '!bg-danger/20' : '!bg-foreground-secondary/15'} !text-foreground`}
+    >
+      {label}
+    </Badge>
+  )
+}
+
+function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
+  return (
+    <Group justify="space-between" align="flex-start">
+      <Stack gap={4}>
+        <Title order={3} size="h4">
+          {providerNames[status.id]}
+        </Title>
+        <Text size="xs" className="text-foreground-secondary">
+          {status.version ? `v${status.version} · ` : ''}
+          {status.models.length} models
+          {status.id === 'codex' &&
+            status.authenticated !== null &&
+            ` · ${status.authenticated ? 'Signed in' : 'Sign-in required'}`}
+        </Text>
+      </Stack>
+      <ProviderHealth status={status} />
+    </Group>
+  )
+}
+
 function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
+  if (status.id !== 'codex' && !status.allowance) return <></>
   const buckets =
     status.allowance?.rateLimitsByLimitId ??
     (status.allowance?.rateLimits ? { codex: status.allowance.rateLimits } : {})
@@ -42,15 +93,21 @@ function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Ele
   )
   return (
     <Stack gap="xs">
-      <Text fw={600}>Allowance</Text>
+      <Text size="sm" fw={600}>
+        Usage limits
+      </Text>
       {windows.length ? (
         windows.map((window) => (
-          <Text key={window.id} size="sm">
-            {window.id}: {window.usedPercent}% used
-            {window.windowDurationMins != null && ` / ${window.windowDurationMins} minutes`}
-            {window.resetsAt != null &&
-              ` · resets ${new Date(window.resetsAt * 1000).toLocaleString()}`}
-          </Text>
+          <UsageLimit
+            key={window.id}
+            name={
+              window.windowDurationMins != null
+                ? `${window.id} · ${window.windowDurationMins % 1440 === 0 ? `${window.windowDurationMins / 1440} days` : window.windowDurationMins % 60 === 0 ? `${window.windowDurationMins / 60} hours` : `${window.windowDurationMins} minutes`}`
+                : window.id
+            }
+            usedPercent={window.usedPercent}
+            resetsAt={window.resetsAt}
+          />
         ))
       ) : (
         <Text size="sm" c="dimmed">
@@ -64,9 +121,6 @@ function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Ele
 function ProviderDiagnostics({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
   return (
     <Stack gap="xs" aria-live="polite">
-      <Text>
-        Health: {status.health} · {status.available ? 'Available' : 'Not available'}
-      </Text>
       <Text size="sm">
         Runtime: {status.running ? 'Running' : 'Stopped'} ·{' '}
         {status.connection === 'owned'
@@ -78,19 +132,6 @@ function ProviderDiagnostics({ status }: Pick<StatusProps, 'status'>): React.JSX
       <Text size="sm" className="break-all">
         Discovered executable: {status.executable ?? 'Not found'}
       </Text>
-      <Text size="sm">
-        Version: {status.version ?? 'Not checked'} · Models: {status.models.length}
-      </Text>
-      {status.id === 'codex' && (
-        <Text size="sm">
-          Authentication:{' '}
-          {status.authenticated === null
-            ? 'Not checked'
-            : status.authenticated
-              ? 'Signed in'
-              : 'Sign-in required'}
-        </Text>
-      )}
       {status.checkedAt && (
         <Text size="sm" c="dimmed">
           Last check: {new Date(status.checkedAt).toLocaleString()}
@@ -102,8 +143,22 @@ function ProviderDiagnostics({ status }: Pick<StatusProps, 'status'>): React.JSX
           {status.lastFailure.message}
         </Text>
       )}
-      <AllowanceStatus status={status} />
     </Stack>
+  )
+}
+
+function ProviderDisclosure({
+  title,
+  children
+}: {
+  title: string
+  children: ReactNode
+}): React.JSX.Element {
+  return (
+    <details className="rounded-md border border-foreground-secondary/20 p-3">
+      <summary className="cursor-pointer text-sm text-foreground-secondary">{title}</summary>
+      <div className="pt-3">{children}</div>
+    </details>
   )
 }
 
@@ -123,39 +178,56 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
     )
   }
   return (
-    <>
+    <Stack gap="xs">
       <TextInput
         label="Codex home"
+        placeholder="Use default Codex home"
         description="Leave empty to use your normal Codex login and configuration."
         value={draft.home}
         onChange={(event) => setDraft({ ...draft, home: event.currentTarget.value })}
       />
-      <Button variant="default" onClick={() => void send({ action: 'selectHome', id: status.id })}>
+      <Button
+        className={secondaryButton}
+        size="xs"
+        variant="default"
+        disabled={status.busy}
+        onClick={() => void send({ action: 'selectHome', id: status.id })}
+      >
         Choose Codex home
       </Button>
-    </>
+    </Stack>
+  )
+}
+
+function ProviderEnabled({
+  draft,
+  setDraft
+}: Pick<ConfigProps, 'draft' | 'setDraft'>): React.JSX.Element {
+  return (
+    <Switch
+      label="Enabled"
+      description="Allow this provider to be used in the app."
+      styles={{
+        track: {
+          backgroundColor: draft.enabled
+            ? 'var(--color-foreground-secondary)'
+            : 'var(--color-background)',
+          borderColor: 'var(--color-foreground-secondary)'
+        },
+        thumb: { backgroundColor: 'var(--color-foreground)' }
+      }}
+      checked={draft.enabled}
+      onChange={(event) => setDraft({ ...draft, enabled: event.currentTarget.checked })}
+    />
   )
 }
 
 function RuntimeConfig({ status, draft, setDraft, send }: ConfigProps): React.JSX.Element {
   return (
     <>
-      <Switch
-        label="Enabled"
-        styles={{
-          track: {
-            backgroundColor: draft.enabled
-              ? 'var(--color-foreground-secondary)'
-              : 'var(--color-background)',
-            borderColor: 'var(--color-foreground-secondary)'
-          },
-          thumb: { backgroundColor: 'var(--color-foreground)' }
-        }}
-        checked={draft.enabled}
-        onChange={(event) => setDraft({ ...draft, enabled: event.currentTarget.checked })}
-      />
       <TextInput
         label="Executable path"
+        placeholder="Auto-detect executable"
         description="Leave empty for automatic discovery. No shell commands or arguments."
         value={draft.executable}
         onChange={(event) => setDraft({ ...draft, executable: event.currentTarget.value })}
@@ -163,11 +235,20 @@ function RuntimeConfig({ status, draft, setDraft, send }: ConfigProps): React.JS
       <Group>
         <Button
           variant="default"
+          className={secondaryButton}
+          size="xs"
+          disabled={status.busy}
           onClick={() => void send({ action: 'selectExecutable', id: status.id })}
         >
           Choose executable
         </Button>
-        <Button variant="default" onClick={() => void send({ action: 'discover', id: status.id })}>
+        <Button
+          className={secondaryButton}
+          size="xs"
+          variant="default"
+          disabled={status.busy}
+          onClick={() => void send({ action: 'discover', id: status.id })}
+        >
           Discover
         </Button>
       </Group>
@@ -179,7 +260,7 @@ function RuntimeConfig({ status, draft, setDraft, send }: ConfigProps): React.JS
 function ModelConfig({ status, draft, setDraft }: Omit<ConfigProps, 'send'>): React.JSX.Element {
   const model = status.models.find((model) => model.id === draft.model)
   return (
-    <>
+    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
       <Select
         label="Default model"
         placeholder={draft.model ? `Saved: ${draft.model} (refresh to verify)` : 'Provider default'}
@@ -207,7 +288,7 @@ function ModelConfig({ status, draft, setDraft }: Omit<ConfigProps, 'send'>): Re
             ` Thinking: ${model.thinking ? 'supported' : 'not supported'}.`}
         </Text>
       )}
-    </>
+    </SimpleGrid>
   )
 }
 
@@ -220,12 +301,35 @@ function ProviderConfigForm({ status, send }: StatusProps): React.JSX.Element {
         void send({ action: 'configure', id: status.id, config: draft })
       }}
     >
-      <Stack>
-        <RuntimeConfig status={status} draft={draft} setDraft={setDraft} send={send} />
+      <Stack gap="md">
+        <ProviderEnabled draft={draft} setDraft={setDraft} />
         <ModelConfig status={status} draft={draft} setDraft={setDraft} />
-        <Button type="submit" disabled={status.busy}>
-          Save settings
-        </Button>
+        <ProviderDisclosure title="Connection settings">
+          <RuntimeConfig status={status} draft={draft} setDraft={setDraft} send={send} />
+        </ProviderDisclosure>
+        <Group justify="space-between" mt="xs">
+          <Button
+            className={primaryButton}
+            type="submit"
+            disabled={status.busy || JSON.stringify(draft) === JSON.stringify(status.config)}
+          >
+            Save settings
+          </Button>
+          <Button
+            className={secondaryButton}
+            variant="default"
+            disabled={status.busy}
+            onClick={() =>
+              void send({
+                action: 'configure',
+                id: status.id,
+                config: defaultProviderConfig(status.id)
+              })
+            }
+          >
+            Reset provider settings
+          </Button>
+        </Group>
       </Stack>
     </form>
   )
@@ -239,8 +343,8 @@ function CredentialControls({ status, send }: StatusProps): React.JSX.Element {
         {status.hasCredential ? 'Stored with OS encryption' : 'Using your existing Codex login'}
       </Text>
       <Text size="sm" c="dimmed">
-        Import a text file containing only an API key. Main reads and encrypts it; the key never
-        enters this screen. The source file is not changed.
+        Import an API key from a text file. It is encrypted on this device; the source file is
+        unchanged.
       </Text>
       {!status.secureStorage && (
         <Text size="sm">OS credential storage is unavailable. Key import is disabled.</Text>
@@ -248,6 +352,7 @@ function CredentialControls({ status, send }: StatusProps): React.JSX.Element {
       <Group>
         <Button
           variant="default"
+          className={secondaryButton}
           disabled={status.busy || !status.secureStorage}
           onClick={() => void send({ action: 'importCredential', id: status.id })}
         >
@@ -255,6 +360,7 @@ function CredentialControls({ status, send }: StatusProps): React.JSX.Element {
         </Button>
         <Button
           variant="default"
+          className={secondaryButton}
           disabled={status.busy || !status.hasCredential}
           onClick={() => void send({ action: 'clearCredential', id: status.id })}
         >
@@ -265,43 +371,154 @@ function CredentialControls({ status, send }: StatusProps): React.JSX.Element {
   )
 }
 
-function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
-  const name = providerNames[status.id]
+function ProviderActions({ status, send }: StatusProps): React.JSX.Element {
   return (
-    <Card withBorder padding="lg">
-      <Stack>
-        <Title order={3}>{name}</Title>
+    <Group gap="xs">
+      <Button
+        className={secondaryButton}
+        size="xs"
+        leftSection={<ArrowClockwiseIcon size={15} aria-hidden />}
+        disabled={!status.config.enabled || status.busy}
+        onClick={() => void send({ action: 'refresh', id: status.id })}
+      >
+        {status.busy ? 'Checking…' : 'Refresh status and models'}
+      </Button>
+      <Button
+        className={secondaryButton}
+        size="xs"
+        leftSection={<PlayIcon size={15} aria-hidden />}
+        disabled={!status.config.enabled || status.busy}
+        onClick={() => void send({ action: 'start', id: status.id })}
+      >
+        Start / connect
+      </Button>
+      <Button
+        className={secondaryButton}
+        size="xs"
+        leftSection={<StopIcon size={15} aria-hidden />}
+        disabled={!status.busy && !status.running && status.connection === 'stopped'}
+        onClick={() => void send({ action: 'stop', id: status.id })}
+      >
+        {status.busy ? 'Cancel' : status.connection === 'external' ? 'Disconnect' : 'Stop'}
+      </Button>
+    </Group>
+  )
+}
+
+function ProviderDetails({ status, send }: StatusProps): React.JSX.Element {
+  return (
+    <Stack gap="sm">
+      <ProviderDisclosure title="Connection details">
         <ProviderDiagnostics status={status} />
-        <Group>
-          <Button
-            disabled={!status.config.enabled || status.busy}
-            onClick={() => void send({ action: 'refresh', id: status.id })}
+      </ProviderDisclosure>
+      {status.id === 'codex' && (
+        <ProviderDisclosure title="API key & authentication">
+          <CredentialControls status={status} send={send} />
+        </ProviderDisclosure>
+      )}
+    </Stack>
+  )
+}
+
+function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
+  return (
+    <Card
+      withBorder
+      padding="lg"
+      className="provider-settings !border-foreground-secondary/20 !bg-background-secondary"
+    >
+      <Stack gap="lg">
+        <ProviderHeader status={status} />
+        <AllowanceStatus status={status} />
+        {status.health === 'unavailable' && status.lastFailure && (
+          <Text
+            role="alert"
+            size="sm"
+            className="rounded-md border border-danger/40 bg-danger/10 p-3 text-foreground"
           >
-            {status.busy ? 'Checking…' : 'Refresh status and models'}
-          </Button>
-          <Button
-            variant="default"
-            disabled={!status.config.enabled || status.busy}
-            onClick={() => void send({ action: 'start', id: status.id })}
-          >
-            Start / connect
-          </Button>
-          <Button
-            variant="default"
-            disabled={!status.busy && !status.running && status.connection === 'stopped'}
-            onClick={() => void send({ action: 'stop', id: status.id })}
-          >
-            {status.busy ? 'Cancel' : status.connection === 'external' ? 'Disconnect' : 'Stop'}
-          </Button>
-        </Group>
+            {status.lastFailure.message}
+          </Text>
+        )}
+        <ProviderActions status={status} send={send} />
         <ProviderConfigForm key={JSON.stringify(status.config)} status={status} send={send} />
-        {status.id === 'codex' && <CredentialControls status={status} send={send} />}
+        <ProviderDetails status={status} send={send} />
       </Stack>
     </Card>
   )
 }
 
-function ProviderSettingsContent(): React.JSX.Element {
+function ProviderTabs({
+  statuses,
+  send
+}: {
+  statuses: ProviderStatus[]
+  send: SendRequest
+}): React.JSX.Element {
+  const [selected, setSelected] = useState<string | null>('codex')
+  const current = statuses.some(({ id }) => id === selected) ? selected : (statuses[0]?.id ?? null)
+  if (!statuses.length)
+    return (
+      <Text size="sm" className="text-foreground-secondary">
+        No providers match this search.
+      </Text>
+    )
+  return (
+    <Tabs
+      value={current}
+      onChange={setSelected}
+      variant="pills"
+      classNames={{ tab: '!text-foreground data-[active]:!bg-foreground-secondary/20' }}
+    >
+      <Tabs.List mb="md">
+        {statuses.map((status) => (
+          <Tabs.Tab key={status.id} value={status.id}>
+            {providerNames[status.id]}
+          </Tabs.Tab>
+        ))}
+      </Tabs.List>
+      {statuses.map((status) => (
+        <Tabs.Panel key={status.id} value={status.id}>
+          <ProviderCard status={status} send={send} />
+        </Tabs.Panel>
+      ))}
+    </Tabs>
+  )
+}
+
+function ProviderCards({
+  statuses,
+  error,
+  search,
+  send
+}: {
+  statuses: ProviderStatus[]
+  error: string | null
+  search: string
+  send: SendRequest
+}): React.JSX.Element {
+  return (
+    <Stack>
+      <Text size="sm" c="dimmed">
+        Configure each runtime independently. Refresh connects to inspect models and health.
+        Existing Ollama and LM Studio servers remain running when disconnected.
+      </Text>
+      {error && <Text role="alert">{error}</Text>}
+      <ProviderTabs
+        statuses={statuses.filter(
+          (status) =>
+            !search ||
+            `providers ${providerNames[status.id]} enabled executable path home port default model reasoning effort`
+              .toLowerCase()
+              .includes(search.toLowerCase())
+        )}
+        send={send}
+      />
+    </Stack>
+  )
+}
+
+function ProviderSettingsContent({ onClose }: { onClose: () => void }): React.JSX.Element {
+  const [search, setSearch] = useState('')
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
   const [error, setError] = useState<string | null>(null)
   const send = useCallback(async (request: ProviderRequest): Promise<void> => {
@@ -322,16 +539,12 @@ function ProviderSettingsContent(): React.JSX.Element {
     }
   }, [send])
   return (
-    <Stack>
-      <Text size="sm" c="dimmed">
-        Configure each runtime independently. Refresh connects to inspect models and health.
-        Existing Ollama and LM Studio servers remain running when disconnected.
-      </Text>
-      {error && <Text role="alert">{error}</Text>}
-      {statuses.map((status) => (
-        <ProviderCard key={status.id} status={status} send={send} />
-      ))}
-    </Stack>
+    <SettingsContent
+      onClose={onClose}
+      search={search}
+      onSearch={setSearch}
+      providers={<ProviderCards statuses={statuses} error={error} search={search} send={send} />}
+    />
   )
 }
 
@@ -349,16 +562,18 @@ export default function ProviderSettings({
   return (
     <>
       {compact ? (
-        <ActionIcon
-          aria-label="Settings"
-          aria-pressed={opened}
-          className="sidebar-button"
-          onClick={() => setOpened(true)}
-          size="lg"
-          variant="subtle"
-        >
-          <GearIcon aria-hidden size={20} />
-        </ActionIcon>
+        <Tooltip label="Settings">
+          <ActionIcon
+            aria-label="Settings"
+            aria-pressed={opened}
+            className="sidebar-button"
+            onClick={() => setOpened(true)}
+            size="lg"
+            variant="subtle"
+          >
+            <GearIcon aria-hidden size={20} />
+          </ActionIcon>
+        </Tooltip>
       ) : (
         <Group justify="flex-end" mb="md">
           <Button
@@ -366,20 +581,11 @@ export default function ProviderSettings({
             leftSection={<GearIcon aria-hidden size={18} />}
             onClick={() => setOpened(true)}
           >
-            Provider Settings
+            Settings
           </Button>
         </Group>
       )}
-      <Modal
-        opened={opened}
-        onClose={() => setOpened(false)}
-        title="Provider Settings"
-        styles={{ close: { color: 'var(--color-foreground)' } }}
-        size="xl"
-        removeScrollProps={{ removeScrollBar: false }}
-      >
-        {opened && <ProviderSettingsContent />}
-      </Modal>
+      {opened && <ProviderSettingsContent onClose={() => setOpened(false)} />}
     </>
   )
 }

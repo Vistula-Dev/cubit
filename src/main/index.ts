@@ -13,6 +13,9 @@ import { registerWorkspaceBrowser } from './repository/registerWorkspaceBrowser'
 import { WorkspaceWindows } from './WorkspaceWindows'
 import type { WorkspaceWindowRequest } from '../shared/workspaceWindows'
 import { projectRequestSchema } from '../shared/projects'
+import { SettingsStore } from './settings/SettingsStore'
+import { registerSettings } from './settings/registerSettings'
+import { providerIds } from '../shared/providers'
 
 const rendererUrl = new URL(
   is.dev && process.env['ELECTRON_RENDERER_URL']
@@ -149,6 +152,10 @@ app.whenReady().then(async () => {
   const persistence = new PersistenceService(app.getPath('userData'))
   const projects = new ProjectService(persistence)
   const trusted = (window: BrowserWindow, url: string): boolean => url === windowUrls.get(window.id)
+  const settings = new SettingsStore(app.getPath('userData'))
+  await settings.load()
+  registerSettings(settings, trusted)
+  app.on('will-quit', () => settings.close())
   const workspaceTools = new WorkspaceToolsService((projectId, workItemId) =>
     projects.supportingDirectory(projectId, workItemId)
   )
@@ -162,7 +169,20 @@ app.whenReady().then(async () => {
       throw new Error('Untrusted workspace request.')
     return workspaceTools.request(input)
   })
-  providers = await registerProviders(app.getPath('userData'), trusted, projects, persistence)
+  providers = await registerProviders(
+    app.getPath('userData'),
+    trusted,
+    projects,
+    persistence,
+    settings
+  )
+  settings.beforeChange = (previous, next) => providers!.prepareSettings(previous, next)
+  settings.afterChange = async (previous, next) => {
+    for (const id of providerIds)
+      if (JSON.stringify(previous.providers[id]) !== JSON.stringify(next.providers[id]))
+        await providers!.discover(id)
+  }
+  settings.watch()
   terminals = new TerminalService(
     (workItemId) => projects.terminalDirectory(workItemId),
     (terminalEvent) => {

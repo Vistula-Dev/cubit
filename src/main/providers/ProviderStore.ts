@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
+import type { SettingsStore } from '../settings/SettingsStore.ts'
 import {
   defaultProviderConfig,
   providerConfigSchema,
@@ -34,17 +35,19 @@ export class ProviderStore {
   private directory: string
   private storage: CredentialStorage
   private secrets = new Set<string>()
+  readonly settings?: SettingsStore
 
-  constructor(directory: string, storage: CredentialStorage) {
+  constructor(directory: string, storage: CredentialStorage, settings?: SettingsStore) {
     this.directory = directory
     this.storage = storage
+    this.settings = settings
   }
 
   async load(): Promise<void> {
     try {
-      this.data = savedSchema.parse(
-        JSON.parse(await readFile(join(this.directory, 'providers.json'), 'utf8'))
-      )
+      const document = JSON.parse(await readFile(join(this.directory, 'providers.json'), 'utf8'))
+      this.data = savedSchema.parse(this.settings ? { ...this.data, ...document } : document)
+      if (this.settings && this.settings.snapshot().error === null) await this.save((data) => data)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
         throw new Error(
@@ -63,7 +66,7 @@ export class ProviderStore {
     return this.data.credential !== null
   }
   config(id: ProviderId): ProviderConfig {
-    return { ...this.data[id] }
+    return { ...(this.settings?.snapshot().settings.providers[id] ?? this.data[id]) }
   }
 
   credential(): string | null {
@@ -80,6 +83,7 @@ export class ProviderStore {
   }
 
   async configure(id: ProviderId, config: ProviderConfig): Promise<void> {
+    if (this.settings) return this.settings.patch({ providers: { [id]: config } })
     await this.save((data) => ({ ...data, [id]: providerConfigSchema.parse(config) }))
   }
 
@@ -103,7 +107,11 @@ export class ProviderStore {
       const next = update(this.data)
       await mkdir(this.directory, { recursive: true })
       const file = join(this.directory, 'providers.json')
-      await writeFile(`${file}.tmp`, JSON.stringify(next, null, 2), { mode: 0o600 })
+      await writeFile(
+        `${file}.tmp`,
+        JSON.stringify(this.settings ? { credential: next.credential } : next, null, 2),
+        { mode: 0o600 }
+      )
       await rename(`${file}.tmp`, file)
       this.data = next
     })

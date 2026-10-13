@@ -1,0 +1,600 @@
+import {
+  ActionIcon,
+  Box,
+  Button,
+  Group,
+  Modal,
+  NumberInput,
+  Select,
+  Stack,
+  Switch,
+  Tabs,
+  Text,
+  Textarea,
+  TextInput,
+  Tooltip
+} from '@mantine/core'
+import {
+  ArrowCounterClockwiseIcon,
+  ArrowSquareOutIcon,
+  BracketsCurlyIcon,
+  MagnifyingGlassIcon,
+  QuestionIcon
+} from '@phosphor-icons/react'
+import { useId, useState, type ReactNode } from 'react'
+import { z } from 'zod'
+import {
+  defaultSettings,
+  preferenceSchema,
+  type PreferenceKey,
+  type Preferences
+} from '../../../shared/settings'
+import { providerNames } from '../../../shared/providers'
+import { useSettings } from '../utils/useSettings'
+import { FileTypeIcon } from './FileViewerRow'
+import { usePreferenceDraft, type PreferenceDraft } from '../utils/usePreferenceDraft'
+
+interface PreferenceField {
+  key: PreferenceKey
+  label: string
+  description: string
+  step?: number
+}
+const fields: PreferenceField[] = [
+  {
+    key: 'appearance.fontFamily',
+    label: 'UI font family',
+    description: 'Font family or comma-separated fallback list.'
+  },
+  {
+    key: 'appearance.fontSize',
+    label: 'UI font size',
+    description: 'Base text size in pixels.'
+  },
+  {
+    key: 'appearance.zoom',
+    label: 'UI zoom',
+    description: 'Scale the entire interface. 1 means 100%.',
+    step: 0.05
+  },
+  {
+    key: 'sidebar.groupByProject',
+    label: 'Group conversations by project',
+    description: 'Use project groups instead of a flat list.'
+  },
+  {
+    key: 'sidebar.split',
+    label: 'Sidebar conversation space',
+    description: 'Percentage of sidebar space reserved for conversations.'
+  },
+  {
+    key: 'terminal.fontFamily',
+    label: 'Terminal font family',
+    description: 'A monospace font is recommended.'
+  },
+  {
+    key: 'terminal.fontSize',
+    label: 'Terminal font size',
+    description: 'Terminal text size in pixels.'
+  },
+  {
+    key: 'terminal.cursorBlink',
+    label: 'Terminal cursor blinking',
+    description: 'Blink the cursor in open terminals.'
+  },
+  {
+    key: 'terminal.scrollback',
+    label: 'Terminal scrollback',
+    description: 'Maximum retained lines above the visible terminal.'
+  },
+  {
+    key: 'conversation.defaultProvider',
+    label: 'Default conversation provider',
+    description:
+      'New conversations use this provider’s default model and reasoning effort. Existing selections are retained.'
+  }
+]
+const buttonClass = '!bg-background-secondary !text-foreground !border-foreground-secondary/30'
+const preferenceSections = {
+  appearance: 'Appearance',
+  sidebar: 'Sidebar',
+  terminal: 'Terminal',
+  conversation: 'Conversations'
+}
+
+interface PreferenceInputProps {
+  id: string
+  field: PreferenceField
+  value: Preferences[PreferenceKey]
+  onChange: (value: Preferences[PreferenceKey]) => void
+}
+
+function BooleanPreference({
+  id,
+  field,
+  value,
+  onChange
+}: PreferenceInputProps): React.JSX.Element {
+  return (
+    <Switch
+      id={id}
+      aria-label={field.label}
+      checked={value === true}
+      onChange={(event) => onChange(event.currentTarget.checked)}
+      styles={{
+        track: {
+          backgroundColor: value
+            ? 'var(--color-foreground-secondary)'
+            : 'var(--color-background-secondary)',
+          borderColor: 'var(--color-foreground-secondary)'
+        },
+        thumb: { backgroundColor: 'var(--color-foreground)' }
+      }}
+    />
+  )
+}
+
+function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): React.JSX.Element {
+  const props = { id, 'aria-label': field.label }
+  const constraints = z.toJSONSchema(preferenceSchema.shape[field.key])
+  if (typeof value === 'boolean')
+    return <BooleanPreference id={id} field={field} value={value} onChange={onChange} />
+  if (typeof value === 'number')
+    return (
+      <NumberInput
+        {...props}
+        min={constraints.minimum}
+        max={constraints.maximum}
+        step={field.step ?? 1}
+        allowDecimal={field.step !== undefined}
+        value={value}
+        onChange={(next) => {
+          if (typeof next === 'number') onChange(next)
+        }}
+      />
+    )
+  if (field.key === 'conversation.defaultProvider')
+    return (
+      <Select
+        {...props}
+        data={Object.entries(providerNames).map(([value, label]) => ({ value, label }))}
+        value={value}
+        onChange={(next) => {
+          if (next) onChange(next)
+        }}
+      />
+    )
+  return (
+    <TextInput {...props} value={value} onChange={(event) => onChange(event.currentTarget.value)} />
+  )
+}
+
+function PreferenceIcon({
+  label,
+  children,
+  disabled,
+  onClick
+}: {
+  label: string
+  children: ReactNode
+  disabled?: boolean
+  onClick?: () => void
+}): React.JSX.Element {
+  return (
+    <Tooltip
+      label={label}
+      multiline
+      maw={320}
+      events={{ hover: true, focus: true, touch: true }}
+      classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
+    >
+      <span className="inline-flex" tabIndex={disabled ? 0 : undefined}>
+        <ActionIcon
+          aria-label={label}
+          size="sm"
+          variant="subtle"
+          className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary hover:!text-foreground"
+          disabled={disabled}
+          onClick={onClick}
+        >
+          {children}
+        </ActionIcon>
+      </span>
+    </Tooltip>
+  )
+}
+
+function PreferenceHeader({
+  id,
+  field,
+  resetDisabled,
+  onReset
+}: {
+  id: string
+  field: PreferenceField
+  resetDisabled: boolean
+  onReset: () => void
+}): React.JSX.Element {
+  return (
+    <Group justify="space-between" wrap="nowrap" gap="xs">
+      <Group gap={4}>
+        <Text component="label" htmlFor={id} size="sm" fw={500}>
+          {field.label}
+        </Text>
+        <PreferenceIcon label={field.description}>
+          <QuestionIcon size={16} aria-hidden />
+        </PreferenceIcon>
+        <PreferenceIcon label={field.key}>
+          <BracketsCurlyIcon size={16} aria-hidden />
+        </PreferenceIcon>
+      </Group>
+      <PreferenceIcon label="Reset to default" disabled={resetDisabled} onClick={onReset}>
+        <ArrowCounterClockwiseIcon size={16} aria-hidden />
+      </PreferenceIcon>
+    </Group>
+  )
+}
+
+function PreferenceControl({
+  field,
+  value,
+  onChange,
+  saving
+}: Omit<PreferenceInputProps, 'id'> & { saving: boolean }): React.JSX.Element {
+  const id = useId()
+  const valid = preferenceSchema.shape[field.key].safeParse(value).success
+  return (
+    <Box
+      component="fieldset"
+      disabled={saving}
+      className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
+    >
+      <PreferenceHeader
+        id={id}
+        field={field}
+        resetDisabled={saving || value === defaultSettings[field.key]}
+        onReset={() => onChange(defaultSettings[field.key])}
+      />
+      <PreferenceInput id={id} field={field} value={value} onChange={onChange} />
+      {!valid && <Text role="alert">Enter a valid value before saving.</Text>}
+    </Box>
+  )
+}
+
+interface JsonDraft {
+  text: string
+  expectedText: string
+}
+
+function JsonActions({
+  draft,
+  setDraft,
+  saving,
+  onSave
+}: {
+  draft: JsonDraft
+  setDraft: (draft: JsonDraft) => void
+  saving: boolean
+  onSave: () => void
+}): React.JSX.Element {
+  const { reply, request } = useSettings()
+  return (
+    <Group>
+      <Button
+        className={buttonClass}
+        disabled={saving || draft.text === reply.text || draft.expectedText !== reply.text}
+        onClick={onSave}
+      >
+        Save JSON
+      </Button>
+      <Button
+        className={buttonClass}
+        disabled={saving}
+        onClick={() =>
+          void request({ action: 'read' }).then((next) =>
+            setDraft({ text: next.text, expectedText: next.text })
+          )
+        }
+      >
+        Reload JSON
+      </Button>
+    </Group>
+  )
+}
+
+function JsonEditor({
+  draft,
+  setDraft,
+  saving,
+  onSave
+}: {
+  draft: JsonDraft
+  setDraft: (draft: JsonDraft) => void
+  saving: boolean
+  onSave: () => void
+}): React.JSX.Element {
+  const { reply } = useSettings()
+  return (
+    <Stack>
+      <Text size="sm">
+        Edit the same settings file used by the UI. Omitted settings use application defaults.
+      </Text>
+      <Textarea
+        label="Settings JSON"
+        disabled={saving}
+        autosize
+        minRows={16}
+        maxRows={28}
+        styles={{ input: { fontFamily: 'monospace' } }}
+        value={draft.text}
+        onChange={(event) => setDraft({ ...draft, text: event.currentTarget.value })}
+      />
+      {draft.expectedText !== reply.text && (
+        <Text role="alert">
+          The settings file changed. Reload before saving, or copy your edits first.
+        </Text>
+      )}
+      <JsonActions draft={draft} setDraft={setDraft} saving={saving} onSave={onSave} />
+    </Stack>
+  )
+}
+
+function SettingsJson(): React.JSX.Element {
+  const { reply, request } = useSettings()
+  const [edit, setEdit] = useState<JsonDraft | null>(null)
+  const draft =
+    edit && edit.text !== edit.expectedText ? edit : { text: reply.text, expectedText: reply.text }
+  const [saving, setSaving] = useState(false)
+  const save = async (): Promise<void> => {
+    setSaving(true)
+    const next = await request({ action: 'write', ...draft })
+    if (!next.error) setEdit(null)
+    setSaving(false)
+  }
+  return <JsonEditor draft={draft} setDraft={setEdit} saving={saving} onSave={() => void save()} />
+}
+
+interface SettingsContentProps {
+  providers: ReactNode
+  search: string
+  onSearch: (value: string) => void
+  onClose: () => void
+}
+
+interface PreferenceSectionProps {
+  label: string
+  fields: PreferenceField[]
+  draft: PreferenceDraft
+}
+
+function PreferenceSection({ label, fields, draft }: PreferenceSectionProps): React.JSX.Element {
+  return (
+    <Stack
+      component="section"
+      aria-label={label}
+      gap="lg"
+      className="border-t border-foreground-secondary/20 pt-4 first:border-0 first:pt-0"
+    >
+      <Text component="h3" size="sm" fw={600}>
+        {label}
+      </Text>
+      {fields.map((field) => (
+        <PreferenceControl
+          key={field.key}
+          field={field}
+          value={draft.values[field.key]}
+          onChange={(value) => draft.change(field.key, value)}
+          saving={draft.saving}
+        />
+      ))}
+    </Stack>
+  )
+}
+
+function PreferenceList({
+  search,
+  draft
+}: {
+  search: string
+  draft: PreferenceDraft
+}): React.JSX.Element {
+  const sections = Object.entries(preferenceSections)
+    .map(([prefix, label]) => ({
+      label,
+      fields: fields.filter(
+        (field) =>
+          field.key.startsWith(`${prefix}.`) &&
+          `${field.key} ${field.label} ${field.description}`
+            .toLowerCase()
+            .includes(search.toLowerCase())
+      )
+    }))
+    .filter((section) => section.fields.length > 0)
+  return (
+    <Stack gap="lg">
+      {sections.map((section) => (
+        <PreferenceSection key={section.label} {...section} draft={draft} />
+      ))}
+    </Stack>
+  )
+}
+
+function SettingsPanels({
+  providers,
+  search,
+  draft
+}: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
+  return (
+    <Tabs
+      defaultValue="ui"
+      classNames={{
+        tab: '!text-foreground data-[active]:!border-foreground-secondary',
+        list: '!border-foreground-secondary/30'
+      }}
+    >
+      <Tabs.List>
+        <Tabs.Tab value="ui">Settings</Tabs.Tab>
+        <Tabs.Tab value="providers">Providers</Tabs.Tab>
+        <Tabs.Tab value="json">JSON</Tabs.Tab>
+      </Tabs.List>
+      <Tabs.Panel value="ui" pt="md">
+        <Stack>
+          <PreferenceList search={search} draft={draft} />
+          <Group justify="flex-end">
+            <Button
+              className={buttonClass}
+              disabled={!draft.dirty || !draft.valid || draft.saving}
+              loading={draft.saving}
+              onClick={() => void draft.save()}
+            >
+              Save
+            </Button>
+          </Group>
+        </Stack>
+      </Tabs.Panel>
+      <Tabs.Panel value="providers" pt="md">
+        {providers}
+      </Tabs.Panel>
+      <Tabs.Panel value="json" pt="md">
+        <SettingsJson />
+      </Tabs.Panel>
+    </Tabs>
+  )
+}
+
+function SettingsHeader(props: SettingsContentProps): React.JSX.Element {
+  const { reply, request } = useSettings()
+  return (
+    <Stack>
+      <Group justify="space-between">
+        <Group gap="xs" wrap="nowrap" className="min-w-0 text-foreground-secondary">
+          <FileTypeIcon name={reply.path} />
+          <Text size="xs" className="break-all text-foreground-secondary">
+            {reply.path}
+          </Text>
+        </Group>
+        <Button
+          variant="subtle"
+          size="xs"
+          className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary hover:!text-foreground"
+          rightSection={<ArrowSquareOutIcon size={14} aria-hidden />}
+          onClick={() => void request({ action: 'openFile' })}
+        >
+          Open Settings JSON
+        </Button>
+      </Group>
+      {reply.error && <Text role="alert">{reply.error}</Text>}
+      <TextInput
+        aria-label="Search settings"
+        classNames={{
+          input:
+            '!border-foreground-secondary/40 !bg-background !text-foreground placeholder:!text-foreground-secondary'
+        }}
+        leftSection={<MagnifyingGlassIcon aria-hidden size={16} />}
+        radius="xl"
+        placeholder="Search preferences or providers…"
+        value={props.search}
+        onChange={(event) => props.onSearch(event.currentTarget.value)}
+      />
+    </Stack>
+  )
+}
+
+function SettingsBody(props: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
+  return (
+    <Stack>
+      <SettingsHeader {...props} />
+      <SettingsPanels {...props} />
+    </Stack>
+  )
+}
+
+interface ConfirmationActionsProps {
+  draft: PreferenceDraft
+  onCancel: () => void
+  onClose: () => void
+}
+
+function ConfirmationActions({
+  draft,
+  onCancel,
+  onClose
+}: ConfirmationActionsProps): React.JSX.Element {
+  return (
+    <Group justify="flex-end">
+      <Button className={buttonClass} disabled={draft.saving} onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button className={buttonClass} disabled={draft.saving} onClick={onClose}>
+        Discard
+      </Button>
+      <Button
+        className={buttonClass}
+        disabled={!draft.valid || draft.saving}
+        loading={draft.saving}
+        onClick={() =>
+          void draft.save().then((saved) => {
+            if (saved) onClose()
+          })
+        }
+      >
+        Save
+      </Button>
+    </Group>
+  )
+}
+
+function UnsavedConfirmation({
+  opened,
+  draft,
+  onCancel,
+  onClose
+}: ConfirmationActionsProps & { opened: boolean }): React.JSX.Element {
+  const { reply } = useSettings()
+  return (
+    <Modal
+      opened={opened}
+      onClose={onCancel}
+      title="Unsaved settings"
+      closeOnEscape={!draft.saving}
+      closeOnClickOutside={!draft.saving}
+      withCloseButton={!draft.saving}
+    >
+      <Stack>
+        <Text>Save your changes before closing settings?</Text>
+        {reply.error && <Text role="alert">{reply.error}</Text>}
+        <ConfirmationActions draft={draft} onCancel={onCancel} onClose={onClose} />
+      </Stack>
+    </Modal>
+  )
+}
+
+export default function SettingsContent(props: SettingsContentProps): React.JSX.Element {
+  const draft = usePreferenceDraft()
+  const [confirmClose, setConfirmClose] = useState(false)
+  const close = (): void => {
+    if (draft.saving) return
+    if (draft.dirty) setConfirmClose(true)
+    else props.onClose()
+  }
+  return (
+    <>
+      <Modal
+        opened
+        onClose={close}
+        title="Settings"
+        size="xl"
+        styles={{ close: { color: 'var(--color-foreground)' } }}
+        removeScrollProps={{ removeScrollBar: false }}
+      >
+        <SettingsBody {...props} draft={draft} />
+      </Modal>
+      <UnsavedConfirmation
+        opened={confirmClose}
+        draft={draft}
+        onCancel={() => setConfirmClose(false)}
+        onClose={props.onClose}
+      />
+    </>
+  )
+}

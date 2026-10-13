@@ -22,14 +22,16 @@ import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ProjectService } from '../projects/ProjectService.ts'
 import { ProviderManager } from './ProviderManager.ts'
 import { ProviderStore } from './ProviderStore.ts'
+import type { SettingsStore } from '../settings/SettingsStore.ts'
 
 export async function registerProviders(
   directory: string,
   trusted: (window: BrowserWindow, url: string) => boolean,
   projects: ProjectService,
-  persistence: PersistenceService
+  persistence: PersistenceService,
+  settings?: SettingsStore
 ): Promise<ProviderManager> {
-  const store = new ProviderStore(directory, safeStorage)
+  const store = new ProviderStore(directory, safeStorage, settings)
   const manager = new ProviderManager(store)
   const conversations = new ConversationService(
     (projectId) => projects.executionDirectory(projectId),

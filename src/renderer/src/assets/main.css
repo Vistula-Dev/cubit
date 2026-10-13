@@ -49,6 +49,18 @@ body {
   @apply bg-transparent text-foreground-secondary;
 }
 
+.provider-settings .mantine-Input-input {
+  @apply !rounded-md !border !border-solid !border-foreground-secondary/30 !bg-background !text-foreground;
+}
+
+.provider-settings .mantine-Input-input:focus {
+  @apply !border-foreground-secondary;
+}
+
+.provider-settings .mantine-Input-input:disabled {
+  @apply !text-foreground-secondary;
+}
+
 .sidebar-button:hover,
 .sidebar-button:focus-visible {
   @apply bg-foreground-secondary/20 text-foreground;
