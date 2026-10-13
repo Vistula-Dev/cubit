@@ -236,3 +236,29 @@ body {
   color: var(--color-foreground);
   text-decoration: underline;
 }
+
+.work-item-description-controls {
+  visibility: hidden;
+  min-height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.work-item-description-controls > * {
+  flex-shrink: 0;
+}
+.work-item-inline-description:focus-within .work-item-description-controls {
+  visibility: visible;
+}
+.work-item-layout {
+  container-type: inline-size;
+}
+.work-item-sections {
+  display: grid;
+  gap: 2rem;
+}
+@container (min-width: 800px) {
+  .work-item-sections {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}

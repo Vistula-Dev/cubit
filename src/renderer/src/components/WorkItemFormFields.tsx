@@ -1,4 +1,6 @@
-import { Switch, TextInput } from '@mantine/core'
+import { useSettings } from '../utils/useSettings'
+import { TextInput } from '@mantine/core'
+import { WorkItemAssistanceToggle } from './WorkItemAssistanceToggle'
 import { WorkItemDescriptionEditor } from '@renderer/components/WorkItemDescriptionEditor'
 
 interface WorkItemFormFieldsProps {
@@ -22,6 +24,7 @@ export function WorkItemFormFields({
   onDescriptionChange,
   onNameChange
 }: WorkItemFormFieldsProps): React.JSX.Element {
+  const { reply } = useSettings()
   return (
     <>
       <TextInput
@@ -33,18 +36,13 @@ export function WorkItemFormFields({
       />
       <WorkItemDescriptionEditor
         description={description}
+        hideToolbar={!reply.settings['workItem.richTextControls']}
         onDescriptionChange={onDescriptionChange}
       />
-      <Switch
+      <WorkItemAssistanceToggle
         checked={assistanceMode}
         disabled={assistanceModeDisabled}
-        label="Assistance mode"
-        onChange={(event) => onAssistanceModeChange(event.currentTarget.checked)}
-        styles={{
-          track: {
-            backgroundColor: assistanceMode ? 'var(--color-kanban-running)' : undefined
-          }
-        }}
+        onChange={onAssistanceModeChange}
       />
     </>
   )

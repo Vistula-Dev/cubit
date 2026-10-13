@@ -1,0 +1,31 @@
+import { Switch } from '@mantine/core'
+
+interface WorkItemAssistanceToggleProps {
+  checked: boolean
+  disabled?: boolean
+  onChange: (checked: boolean) => void
+}
+
+export function WorkItemAssistanceToggle({
+  checked,
+  disabled,
+  onChange
+}: WorkItemAssistanceToggleProps): React.JSX.Element {
+  return (
+    <Switch
+      checked={checked}
+      disabled={disabled}
+      label="Assistance mode"
+      onChange={(event) => onChange(event.currentTarget.checked)}
+      styles={{
+        track: {
+          backgroundColor: checked
+            ? 'var(--color-kanban-running)'
+            : 'var(--color-background-secondary)',
+          borderColor: 'var(--color-foreground-secondary)'
+        },
+        thumb: { backgroundColor: 'var(--color-foreground)' }
+      }}
+    />
+  )
+}
