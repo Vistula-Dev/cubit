@@ -384,6 +384,7 @@ export class ProjectService {
       }
     }
     if (command.action === 'createWorkItem') {
+      const lifecycleState = command.assistanceMode ? 'draft' : command.lifecycleState
       if (!state.projects.some(({ id }) => id === command.projectId))
         return {
           ok: false as const,
@@ -395,7 +396,7 @@ export class ProjectService {
           ...state.workItems
             .filter(
               ({ projectId, timeline }) =>
-                projectId === command.projectId && getWorkItemLifecycle(timeline) === 'draft'
+                projectId === command.projectId && getWorkItemLifecycle(timeline) === lifecycleState
             )
             .map(({ ordering: itemOrdering }) => itemOrdering)
         ) + 1
@@ -410,7 +411,10 @@ export class ProjectService {
           createWorkItemTimelineEntry({
             type: 'work_item_created',
             description: 'Work Item created.'
-          })
+          }),
+          ...(lifecycleState === 'draft'
+            ? []
+            : [createWorkItemTimelineEntry(moveTimelineEntry(lifecycleState))])
         ],
         promotion: null,
         manualPlanningResult: null,

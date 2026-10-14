@@ -10,7 +10,7 @@ import type { AgentRunSnapshot } from '../../shared/agentRuns'
 import type { Conversation, ConversationModelTarget } from '../../shared/conversations'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ConversationView, { type ConversationSelection } from './views/ConversationView'
-import type { ProjectReply, ProjectRequest } from '../../shared/projects'
+import type { CreateWorkItemRequest, ProjectReply, ProjectRequest } from '../../shared/projects'
 import { getLatestImplementationPlanTarget } from '../../shared/workItemTimeline'
 import type { ProjectCheck } from '../../shared/checks'
 import { NewProjectModal } from './views/ProjectsView'
@@ -25,12 +25,7 @@ interface AppState {
   agentRuns: AgentRunSnapshot[]
   cancelAgentRun: (runId: string) => void
   createProject: (request: ProjectRequest) => Promise<string | null>
-  createWorkItem: (
-    project: Project,
-    name: string,
-    description: string,
-    assistanceMode: boolean
-  ) => Promise<string | null>
+  createWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>
   deleteProject: (project: Project) => Promise<void>
   deleteWorkItem: (workItem: WorkItem) => Promise<void>
   decideImplementationPlan: (
@@ -217,19 +212,8 @@ function useAppState(): AppState {
     await sendCommand({ action: 'deleteWorkItem', workItemId: workItem.id })
   }
 
-  const createWorkItem = (
-    project: Project,
-    name: string,
-    description: string,
-    assistanceMode: boolean
-  ): Promise<string | null> =>
-    sendRequest({
-      action: 'createWorkItem',
-      projectId: project.id,
-      name,
-      description,
-      assistanceMode
-    }).then((reply) =>
+  const createWorkItem = (request: CreateWorkItemRequest): Promise<string | null> =>
+    sendRequest(request).then((reply) =>
       reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
     )
 
@@ -494,9 +478,8 @@ function ProjectWorkspace({
     <KanbanView
       agentRuns={state.agentRuns}
       onCancelAgentRun={state.cancelAgentRun}
-      onCreateWorkItem={(name, description, assistanceMode) =>
-        state.createWorkItem(project, name, description, assistanceMode)
-      }
+      onCreateWorkItem={state.createWorkItem}
+      projects={state.projects}
       onDeleteProject={() => state.deleteProject(project)}
       onDecideImplementationPlan={state.decideImplementationPlan}
       onEditProject={(name, description, color, checks) =>

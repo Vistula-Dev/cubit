@@ -668,6 +668,10 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
     .getByRole('switch', { name: 'Work item rich text controls', exact: true })
     .uncheck()
   await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).not.toHaveAttribute(
+    'data-loading',
+    'true'
+  )
   await page.keyboard.press('Escape')
   await expect(settings).toHaveCount(0)
   await details.getByRole('button', { name: 'E2E project', exact: true }).click()
@@ -2617,4 +2621,64 @@ test('supporting tabs retain context and provide scrollbar-free overflow navigat
   await expect
     .poll(() => right.getByRole('tablist').evaluate((element) => element.scrollLeft))
     .toBe(0)
+})
+
+test('work item creator selects project and status, and assistance resets status to Draft', async () => {
+  await createWorkItem('Existing item')
+  await openProjectCreation()
+  const projectModal = page.getByRole('dialog')
+  await projectModal.getByRole('textbox', { name: 'Name', exact: true }).fill('Other project')
+  await projectModal.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
+  await projectModal.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(projectModal).toHaveCount(0)
+  const otherProjectId = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    return state.ok ? state.projects.find(({ name }) => name === 'Other project')?.id : undefined
+  })
+  expect(otherProjectId).toBeTruthy()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await page.getByRole('button', { name: 'New Work Item', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'New Work Item', exact: true })
+  await expect(modal.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(
+    'E2E project'
+  )
+  const status = modal.getByRole('button', { name: 'Starting status', exact: true })
+  await expect(status).toHaveText('Draft')
+  await status.click()
+  await page.getByRole('menuitem', { name: 'Completed', exact: true }).click()
+  await expect(status).toHaveText('Completed')
+  const assistance = modal.getByRole('switch', { name: 'Assistance mode', exact: true })
+  await assistance.check()
+  await expect(status).toHaveText('Draft')
+  await expect(status).toBeDisabled()
+  await assistance.uncheck()
+  await expect(status).toHaveText('Draft')
+  await expect(status).toBeEnabled()
+  await status.click()
+  await page.getByRole('menuitem', { name: 'Review', exact: true }).click()
+  await modal.getByRole('combobox', { name: 'Project', exact: true }).click()
+  await page.getByRole('option', { name: 'Other project', exact: true }).click()
+  await modal.getByRole('textbox', { name: 'Name', exact: true }).fill('Selected project item')
+  await modal.getByRole('button', { name: 'Create Work Item', exact: true }).click()
+  await expect(modal).toHaveCount(0)
+  const persisted = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(persisted.ok).toBe(true)
+  if (persisted.ok) {
+    const item = persisted.workItems.find(({ name }) => name === 'Selected project item')!
+    expect(item.projectId).toBe(otherProjectId)
+    expect(item.timeline.at(-1)?.type).toBe('moved_to_review')
+  }
+  await page.getByRole('button', { name: 'New Work Item', exact: true }).click()
+  await expect(modal.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(
+    'E2E project'
+  )
+  await expect(status).toHaveText('Draft')
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(process.cwd(), 'output', 'playwright', 'work-item-creator.png')
+  })
 })

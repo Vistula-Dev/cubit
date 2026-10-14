@@ -1,3 +1,4 @@
+import { getWorkItemLifecycle } from '../src/shared/workItemLifecycle.ts'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
@@ -306,4 +307,82 @@ test('renderer contracts accept Project identity but reject arbitrary execution 
     }).success,
     true
   )
+})
+
+test('creation routes initial statuses to the selected project and orders items within their status', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-starting-status-'))
+  try {
+    const projects = new ProjectService(new PersistenceService(directory))
+    const createProject = (name: string): ReturnType<ProjectService['request']> =>
+      projects.request({
+        action: 'create',
+        name,
+        description: '',
+        color: 'var(--color-project-1)',
+        repositoryLocation: process.cwd()
+      })
+    const first = await createProject('First')
+    const second = await createProject('Second')
+    assert.ok(first.ok && second.ok)
+    if (!first.ok || !second.ok) return
+    for (const lifecycleState of [
+      'draft',
+      'planning',
+      'implementing',
+      'review',
+      'completed'
+    ] as const) {
+      for (let index = 0; index < 2; index++) {
+        const name = `${lifecycleState} ${index}`
+        const reply = await projects.request({
+          action: 'createWorkItem',
+          projectId: second.project.id,
+          name,
+          description: '',
+          assistanceMode: false,
+          lifecycleState
+        })
+        assert.ok(reply.ok)
+        if (!reply.ok) continue
+        const item = reply.workItems.find((item) => item.name === name)!
+        assert.equal(item.projectId, second.project.id)
+        assert.equal(getWorkItemLifecycle(item.timeline), lifecycleState)
+        assert.equal(item.ordering, index)
+        assert.equal(
+          reply.workItems.some((item) => item.projectId === first.project.id),
+          false
+        )
+      }
+    }
+    const assisted = await projects.request({
+      action: 'createWorkItem',
+      projectId: second.project.id,
+      name: 'Assisted',
+      description: '',
+      assistanceMode: true,
+      lifecycleState: 'completed'
+    })
+    assert.ok(assisted.ok)
+    if (assisted.ok)
+      assert.equal(
+        getWorkItemLifecycle(assisted.workItems.find((item) => item.name === 'Assisted')!.timeline),
+        'draft'
+      )
+    const defaulted = projectRequestSchema.parse({
+      action: 'createWorkItem',
+      projectId: second.project.id,
+      name: 'Default',
+      description: '',
+      assistanceMode: false
+    })
+    assert.ok(defaulted.action === 'createWorkItem')
+    if (defaulted.action === 'createWorkItem') assert.equal(defaulted.lifecycleState, 'draft')
+    assert.equal(
+      projectRequestSchema.safeParse({ ...defaulted, lifecycleState: 'implementation_failed' })
+        .success,
+      false
+    )
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })

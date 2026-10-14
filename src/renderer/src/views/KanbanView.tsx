@@ -1,3 +1,4 @@
+import type { CreateWorkItemRequest } from '../../../shared/projects'
 import {
   ActionIcon,
   Box,
@@ -30,11 +31,8 @@ import { ProjectChecksInput } from '@renderer/components/ProjectChecksInput'
 interface KanbanViewProps {
   agentRuns: AgentRunSnapshot[]
   onCancelAgentRun: (runId: string) => void
-  onCreateWorkItem: (
-    name: string,
-    description: string,
-    assistanceMode: boolean
-  ) => Promise<string | null>
+  onCreateWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>
+  projects: Project[]
   onDeleteProject: () => Promise<void>
   onDecideImplementationPlan: (
     workItem: WorkItem,
@@ -238,6 +236,7 @@ function KanbanView({
   onOpenWorkItem,
   onResetWorkItem,
   project,
+  projects,
   workItems
 }: KanbanViewProps): React.JSX.Element {
   const [creatingWorkItem, setCreatingWorkItem] = useTabValue('creating-work-item', false)
@@ -325,6 +324,8 @@ function KanbanView({
       <CreateWorkItemModal
         onClose={() => setCreatingWorkItem(false)}
         onCreate={onCreateWorkItem}
+        projectId={project.id}
+        projects={projects}
         opened={creatingWorkItem}
       />
     </main>

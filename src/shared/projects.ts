@@ -74,6 +74,14 @@ const stateReply = {
   workItems: z.array(workItemSchema)
 }
 
+export const workItemStartingStates = [
+  'draft',
+  'planning',
+  'implementing',
+  'review',
+  'completed'
+] as const
+
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
     .omit({ id: true, checks: true })
@@ -82,7 +90,11 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
   projectFields.extend({ action: z.literal('edit'), projectId: z.uuid() }).strict(),
   z.object({ action: z.literal('delete'), projectId: z.uuid() }).strict(),
   z
-    .object({ action: z.literal('createWorkItem'), projectId: z.uuid() })
+    .object({
+      action: z.literal('createWorkItem'),
+      projectId: z.uuid(),
+      lifecycleState: z.enum(workItemStartingStates).default('draft')
+    })
     .extend(workItemFields.shape)
     .strict(),
   z
@@ -124,6 +136,8 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('state') }).strict()
 ])
+export type CreateWorkItemRequest = Extract<ProjectRequest, { action: 'createWorkItem' }>
+
 export type ProjectRequest = z.infer<typeof projectRequestSchema>
 
 export const projectReplySchema = z.discriminatedUnion('ok', [

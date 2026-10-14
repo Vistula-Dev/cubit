@@ -1,5 +1,5 @@
 import { useSettings } from '../utils/useSettings'
-import { TextInput } from '@mantine/core'
+import { WorkItemNameInput } from './WorkItemNameInput'
 import { WorkItemAssistanceToggle } from './WorkItemAssistanceToggle'
 import { WorkItemDescriptionEditor } from '@renderer/components/WorkItemDescriptionEditor'
 
@@ -9,6 +9,7 @@ interface WorkItemFormFieldsProps {
   description: string
   name: string
   nameError?: string
+  statusPicker: React.ReactNode
   onAssistanceModeChange: (assistanceMode: boolean) => void
   onDescriptionChange: (description: string) => void
   onNameChange: (name: string) => void
@@ -20,6 +21,7 @@ export function WorkItemFormFields({
   description,
   name,
   nameError,
+  statusPicker,
   onAssistanceModeChange,
   onDescriptionChange,
   onNameChange
@@ -27,15 +29,13 @@ export function WorkItemFormFields({
   const { reply } = useSettings()
   return (
     <>
-      <TextInput
-        error={nameError}
-        label="Name"
-        onChange={(event) => onNameChange(event.currentTarget.value)}
-        required
-        value={name}
-      />
+      <WorkItemNameInput error={nameError} onChange={onNameChange} required value={name} />
+      {statusPicker}
       <WorkItemDescriptionEditor
         description={description}
+        hideLabel
+        inline
+        placeholder="Describe the work item"
         hideToolbar={!reply.settings['workItem.richTextControls']}
         onDescriptionChange={onDescriptionChange}
       />
