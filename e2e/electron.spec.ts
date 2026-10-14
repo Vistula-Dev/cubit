@@ -668,6 +668,10 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
     .getByRole('switch', { name: 'Work item rich text controls', exact: true })
     .uncheck()
   await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).not.toHaveAttribute(
+    'data-loading',
+    'true'
+  )
   await page.keyboard.press('Escape')
   await expect(settings).toHaveCount(0)
   await details.getByRole('button', { name: 'E2E project', exact: true }).click()
