@@ -1,4 +1,5 @@
-import { Badge, Button, Stack, Text, Textarea, UnstyledButton } from '@mantine/core'
+import { WorkItemNameInput } from '@renderer/components/WorkItemNameInput'
+import { Badge, Button, Stack, Text, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { WorkItemAssistanceToggle } from '@renderer/components/WorkItemAssistanceToggle'
 import { WorkItemDescriptionEditor } from '@renderer/components/WorkItemDescriptionEditor'
@@ -51,30 +52,6 @@ function usePlanningConversation(
   return { conversationError, opening, openConversation }
 }
 
-function WorkItemName({ editor }: { editor: WorkItemEditor }): React.JSX.Element {
-  return (
-    <Textarea
-      aria-label="Name"
-      autosize
-      minRows={1}
-      value={editor.name}
-      onChange={(event) => editor.setName(event.currentTarget.value)}
-      onBlur={() => void editor.save()}
-      styles={{
-        input: {
-          fontSize: '2.25rem',
-          fontWeight: 700,
-          lineHeight: 1.2,
-          backgroundColor: 'transparent',
-          borderColor: 'transparent',
-          padding: 0
-        }
-      }}
-      className="[&_textarea:focus]:!border-foreground-secondary"
-    />
-  )
-}
-
 function WorkItemDetailsFields({
   editor,
   workItem
@@ -88,7 +65,11 @@ function WorkItemDetailsFields({
   )!
   return (
     <>
-      <WorkItemName editor={editor} />
+      <WorkItemNameInput
+        value={editor.name}
+        onChange={editor.setName}
+        onBlur={() => void editor.save()}
+      />
       <Badge className="self-start !text-foreground" style={{ backgroundColor: column.color }}>
         {workItem.lifecycleState.replaceAll('_', ' ')}
       </Badge>
