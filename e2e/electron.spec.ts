@@ -14,6 +14,7 @@ import {
   type Page
 } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
+import type { WorkItemData } from '../src/shared/projects'
 import type { ProviderConfig } from '../src/shared/providers'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 
@@ -603,20 +604,159 @@ test('built Electron app keeps the renderer sandboxed and opens the Work Item ti
   })
 
   await createWorkItem('Open the timeline')
-  await expect(page.getByRole('heading', { name: 'Edit Work Item' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Open the timeline'
+  )
   await expect(page.getByRole('dialog', { name: 'Edit Work Item' })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible()
   await expect(page.getByText('Work Item Created', { exact: true })).toBeVisible()
   await page.getByRole('switch', { name: 'Assistance mode' }).check()
-  await expect(page.getByRole('combobox', { name: 'Provider', exact: true })).toBeVisible()
-  await expect(page.getByRole('combobox', { name: 'Model', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Generate execution proposal' })).toBeDisabled()
-  await page.getByRole('button', { name: 'Update Work Item' }).click()
+  await expect
+    .poll(async () => {
+      const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+      return state.ok && state.workItems[0].assistanceMode
+    })
+    .toBe(true)
+  await page
+    .getByRole('region', { name: 'Work item details', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
   await page.getByText('Automation', { exact: true }).click()
   await expect(page.getByRole('navigation', { name: 'Assisted Work Items' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Execution proposal' })).toBeVisible()
   await expect(page.getByText('No execution proposal has been generated yet.')).toBeVisible()
   await closeAndCheckProcesses()
+})
+
+test('work item edits autosave, reserve controls, stack in narrow panes and confirm deletion in a modal', async () => {
+  await createWorkItem('Editable item')
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  const timeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  const description = details.getByRole('textbox', { name: 'Description', exact: true })
+  const persisted = async (): Promise<WorkItemData> =>
+    page.evaluate(async () => {
+      const reply = await window.api.projects.request({ action: 'state' })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.workItems[0]
+    })
+  await expect(details.getByRole('button', { name: 'Bold', exact: true })).toBeHidden()
+  await name.fill('  Saved item  ')
+  await description.focus()
+  await expect.poll(async () => (await persisted()).name).toBe('Saved item')
+  await expect(name).toHaveValue('Saved item')
+  await expect(details.getByRole('button', { name: 'Bold', exact: true })).toBeVisible()
+  const before = await description.boundingBox()
+  await description.fill('A saved description')
+  await name.focus()
+  await expect.poll(async () => (await persisted()).description).toContain('A saved description')
+  await expect(details.getByRole('button', { name: 'Copy as Markdown' })).toBeHidden()
+  expect((await description.boundingBox())!.y).toBe(before!.y)
+  await name.fill('')
+  await description.focus()
+  await expect(details.getByRole('alert')).toHaveText('Work item name is required')
+  expect((await persisted()).name).toBe('Saved item')
+  await name.fill('Saved item')
+  await name.blur()
+  await expect(details.getByRole('alert')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings
+    .getByRole('textbox', { name: 'Search settings' })
+    .fill('Work item rich text controls')
+  await settings
+    .getByRole('switch', { name: 'Work item rich text controls', exact: true })
+    .uncheck()
+  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+  await details.getByRole('button', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('button', { name: 'New Work Item', exact: true }).click()
+  const creation = page.getByRole('dialog', { name: 'New Work Item', exact: true })
+  await expect(creation.getByRole('button', { name: 'Bold', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: 'Saved item', exact: true }).click()
+  await description.focus()
+  await expect(details.getByRole('button', { name: 'Bold', exact: true })).toHaveCount(0)
+  await description.fill('')
+  await description.pressSequentially('**Markdown** ')
+  await expect(description.locator('strong')).toHaveText('Markdown')
+  await name.focus()
+  await expect
+    .poll(async () => (await persisted()).description)
+    .toMatch(/<strong>Markdown\s*<\/strong>/)
+  await page.evaluate(() =>
+    window.api.settings.request({ action: 'patch', patch: { 'workItem.richTextControls': true } })
+  )
+  await name.blur()
+  await page.setViewportSize({ width: 2200, height: 1000 })
+  await expect
+    .poll(async () => (await timeline.boundingBox())!.x > (await details.boundingBox())!.x)
+    .toBe(true)
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'work-item-wide.png') })
+  await page.setViewportSize({ width: 800, height: 1000 })
+  await expect
+    .poll(async () => (await timeline.boundingBox())!.y > (await details.boundingBox())!.y)
+    .toBe(true)
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'work-item-narrow.png')
+  })
+  await details.getByRole('button', { name: 'Delete Work Item', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Delete Work Item', exact: true })
+  await expect(modal).toContainText('Delete this work item permanently?')
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect((await persisted()).name).toBe('Saved item')
+  await expect(details.getByRole('button', { name: 'Start planning', exact: true })).toBeDisabled()
+  await details.getByRole('switch', { name: 'Assistance mode' }).check()
+  await expect.poll(async () => (await persisted()).assistanceMode).toBe(true)
+  await details.getByRole('button', { name: 'Start planning', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+})
+
+test('work item timeline filters levels and keeps details collapsed', async () => {
+  await createWorkItem('Timeline levels')
+  await app!.close()
+  app = undefined
+  const path = join(userData, 'persistence', 'app-state.json')
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  document.workItems[0].timeline.push(
+    createWorkItemTimelineEntry({
+      type: 'implementation_tool_used',
+      description: 'Debug detail',
+      payload: { tool: 'test', parameters: '{}' }
+    }),
+    createWorkItemTimelineEntry({ type: 'implementation_finished', description: 'Info detail' }),
+    createWorkItemTimelineEntry({
+      type: 'implementation_warning',
+      description: 'Warning detail',
+      payload: { message: 'Warning' }
+    }),
+    createWorkItemTimelineEntry({
+      type: 'implementation_error',
+      description: 'Error detail',
+      payload: { message: 'Error' }
+    }),
+    createWorkItemTimelineEntry({ type: 'moved_to_complete', description: 'Decision detail' })
+  )
+  await writeFile(path, JSON.stringify(document))
+  await launchApp()
+  const timeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
+  await expect(timeline.locator('li')).toHaveCount(5)
+  await expect(timeline.getByText('Implementation Tool Used', { exact: true })).toHaveCount(0)
+  await expect(timeline.getByText('Info detail', { exact: true })).toBeHidden()
+  await timeline
+    .locator('li')
+    .filter({ hasText: 'Implementation Finished' })
+    .locator('summary')
+    .click()
+  await expect(timeline.getByText('Info detail', { exact: true })).toBeVisible()
+  await timeline.getByRole('combobox', { name: 'Minimum event level' }).click()
+  await page.getByRole('option', { name: 'Debug', exact: true }).click()
+  await expect(timeline.locator('li')).toHaveCount(6)
+  await timeline.getByRole('combobox', { name: 'Minimum event level' }).click()
+  await page.getByRole('option', { name: 'Error', exact: true }).click()
+  await expect(timeline.locator('li')).toHaveCount(3)
+  await expect(page.getByRole('button', { name: 'Start planning', exact: true })).toHaveCount(0)
 })
 
 test('built app exposes the Project Conversation without renderer execution authority', async () => {
@@ -1822,46 +1962,32 @@ test('workspace tabs replace previews, deduplicate entities and support keyboard
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).not.toBeVisible()
 })
 
-test('work item tabs protect unsaved edits with save, discard and cancel and retain failed saves', async () => {
+test('work item tabs protect invalid unsaved edits with save, discard and cancel', async () => {
   await createWorkItem('Original item')
   const name = page.getByRole('textbox', { name: 'Name', exact: true })
   const strip = page.getByRole('tablist', { name: 'Workspace tabs' })
-  await name.fill('Unsaved item')
-  await page.getByRole('button', { name: 'Inbox', exact: true }).dblclick()
-  await expect(strip.getByRole('tab')).toHaveCount(3)
-  await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Close Inbox', exact: true }).click()
-  await expect(name).toHaveValue('Unsaved item')
-  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
-  let dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
-  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeVisible()
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(name).toHaveValue('Unsaved item')
   await name.fill('')
+  await page.keyboard.press('Control+w')
+  const dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(name).toHaveValue('')
   await page.getByRole('button', { name: 'Close Original item', exact: true }).click()
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('name is required')
   await expect(strip.getByRole('tab', { name: 'Original item', exact: true })).toBeVisible()
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await name.fill('Saved item')
-  await page.getByRole('button', { name: 'Inbox', exact: true }).click()
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
-  await expect(strip.getByRole('tab', { name: 'Inbox' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
   await page.getByRole('button', { name: 'Expand E2E project', exact: true }).click()
   await page
     .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: /Saved item/ })
-    .click()
-  await expect(name).toHaveValue('Saved item')
-  await name.fill('Discard me')
-  await page.getByRole('button', { name: 'Close Saved item', exact: true }).click()
-  dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
-  await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
-  await page
-    .getByRole('region', { name: 'Projects', exact: true })
-    .getByRole('button', { name: /Saved item/ })
+    .getByRole('button', { name: /Original item/ })
     .press('Enter')
-  await expect(name).toHaveValue('Saved item')
+  await expect(name).toHaveValue('Original item')
+  await name.fill('Saved item')
+  await name.blur()
+  await expect(strip.getByRole('tab', { name: 'Saved item', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Close Saved item', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
 })
 
 test('sidebar drops open tabs in an empty workspace and tab dragging reorders them', async () => {
@@ -1934,7 +2060,7 @@ test('dragging creates equal nested splits, retains mounted drafts, resizes and 
   const inboxBox = await inboxPane.boundingBox()
   if (!inboxBox) throw new Error('Missing inbox pane')
   await page
-    .getByRole('tab', { name: 'Split item', exact: true })
+    .getByRole('tab', { name: /Split item|Draft across splits/ })
     .dragTo(inboxPane, { targetPosition: { x: inboxBox.width - 8, y: inboxBox.height / 2 } })
   const groups = page.getByRole('region', { name: 'Editor group', exact: true })
   await expect(groups).toHaveCount(2)
@@ -1948,7 +2074,7 @@ test('dragging creates equal nested splits, retains mounted drafts, resizes and 
       (element) => element === (window as Window & { retainedTabInput?: Element }).retainedTabInput
     )
   ).toBe(true)
-  const workPane = page.getByRole('tabpanel', { name: 'Split item', exact: true })
+  const workPane = page.getByRole('tabpanel', { name: /Split item|Draft across splits/ })
   const box = await workPane.boundingBox()
   if (!box) throw new Error('Missing work item pane')
   await page
@@ -1972,10 +2098,9 @@ test('dragging creates equal nested splits, retains mounted drafts, resizes and 
     .getByRole('tab', { name: 'Inbox', exact: true })
     .dragTo(page.getByRole('tablist', { name: 'Workspace tabs' }).nth(0))
   await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(2)
-  await page.getByRole('tab', { name: 'Split item', exact: true }).click()
+  await page.getByRole('tab', { name: /Split item|Draft across splits/ }).click()
   await page.keyboard.press('Control+F4')
-  await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toBeVisible()
-  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toHaveCount(0)
   await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(1)
 })
 
@@ -2017,7 +2142,7 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
   ])
   await page.keyboard.press('Control+Shift+t')
   await expect(page.getByRole('tab', { name: 'Menu item', exact: true })).toBeVisible()
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Unsaved menu draft')
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('')
   await page.getByRole('tab', { name: 'Menu item', exact: true }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Close All', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toBeVisible()
@@ -2036,23 +2161,23 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
 test('split commands copy sole tabs, layouts preserve mounted drafts, and inner splits guard joining', async () => {
   await createWorkItem('Inner item')
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Primary draft')
-  const item = page.getByRole('tab', { name: 'Inner item', exact: true })
+  const item = page.getByRole('tab', { name: /Inner item|Primary draft/ })
   await item.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Split Editor in Group', exact: true }).click()
   const names = page.getByRole('textbox', { name: 'Name', exact: true })
   await expect(names).toHaveCount(2)
-  await names.last().fill('Secondary draft')
+  await names.last().fill('')
   await item.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Join Editor in Group', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toBeVisible()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await page.reload()
   await expect(names.first()).toHaveValue('Primary draft')
-  await expect(names.last()).toHaveValue('Secondary draft')
+  await expect(names.last()).toHaveValue('')
   await item.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Split Right', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(2)
-  await expect(page.getByRole('tab', { name: 'Inner item', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('tab', { name: /Inner item|Primary draft/ })).toHaveCount(2)
   await page.getByRole('button', { name: 'Arrange tabs', exact: true }).last().click()
   await page.getByRole('menuitem', { name: 'Maximize Group', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(1)
@@ -2061,7 +2186,7 @@ test('split commands copy sole tabs, layouts preserve mounted drafts, and inner 
   await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(2)
   await expect(names.first()).toHaveValue('Primary draft')
   await page
-    .getByRole('tab', { name: 'Inner item', exact: true })
+    .getByRole('tab', { name: /Inner item|Primary draft/ })
     .first()
     .click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Join Editor in Group', exact: true }).click()
@@ -2141,7 +2266,8 @@ test('floating windows move drafts, share project changes, restore sessions and 
     'Floating draft'
   )
   await expect(page.getByRole('tab', { name: 'Floating item', exact: true })).toHaveCount(0)
-  await floating.getByRole('button', { name: 'Update Work Item', exact: true }).click()
+  await floating.getByRole('textbox', { name: 'Name', exact: true }).focus()
+  await floating.getByRole('textbox', { name: 'Name', exact: true }).blur()
   await expect(page.getByText('Floating draft', { exact: true }).first()).toBeVisible()
   await floating.getByRole('tab', { name: 'Floating draft', exact: true }).click()
   await floating.getByRole('textbox', { name: 'Name', exact: true }).fill('Restored floating draft')
@@ -2294,13 +2420,13 @@ test('workspace keyboard controls reorder, split, focus groups, maximize, pin an
 test('workspace restores tab order, selection, work item drafts, scroll and panel preferences', async () => {
   await createWorkItem('Restore item')
   const strip = page.getByRole('tablist', { name: 'Workspace tabs' })
-  await strip.getByRole('tab', { name: 'Restore item', exact: true }).dblclick()
+  await strip.getByRole('tab', { name: /Restore item|Retained draft/ }).dblclick()
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Retained draft')
   const description = page.getByRole('textbox', { name: 'Description', exact: true })
   await description.fill(Array.from({ length: 35 }, (_, index) => `Draft line ${index}`).join('\n'))
   const pane = page
     .getByRole('tabpanel')
-    .filter({ has: page.getByRole('heading', { name: 'Edit Work Item' }) })
+    .filter({ has: page.getByRole('region', { name: 'Work item details', exact: true }) })
   await pane.evaluate((element) => {
     element.scrollTop = 180
   })
@@ -2313,13 +2439,17 @@ test('workspace restores tab order, selection, work item drafts, scroll and pane
   const width = await resize.getAttribute('aria-valuenow')
   await page.keyboard.press('Control+Alt+b')
   await page.keyboard.press('Control+j')
-  await strip.getByRole('tab', { name: 'Restore item', exact: true }).click()
+  await strip.getByRole('tab', { name: /Restore item|Retained draft/ }).click()
   await app!.close()
   await launchApp()
   const restoredStrip = page.getByRole('tablist', { name: 'Workspace tabs' })
-  await expect(restoredStrip.getByRole('tab')).toHaveText(['E2E project', 'Restore item', 'Inbox'])
+  await expect(restoredStrip.getByRole('tab')).toHaveText([
+    'E2E project',
+    'Retained draft',
+    'Inbox'
+  ])
   await expect(
-    restoredStrip.getByRole('tab', { name: 'Restore item', exact: true })
+    restoredStrip.getByRole('tab', { name: /Restore item|Retained draft/ })
   ).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
     'Retained draft'
@@ -2338,7 +2468,7 @@ test('workspace restores tab order, selection, work item drafts, scroll and pane
   ).toBeVisible()
   const restoredPane = page
     .getByRole('tabpanel')
-    .filter({ has: page.getByRole('heading', { name: 'Edit Work Item' }) })
+    .filter({ has: page.getByRole('region', { name: 'Work item details', exact: true }) })
   await expect.poll(() => restoredPane.evaluate((element) => element.scrollTop)).toBe(scroll)
 })
 
@@ -2415,13 +2545,16 @@ test('main-view navigation promotes the source preview before opening or focusin
     'font-style',
     'normal'
   )
-  await expect(tabs.getByRole('tab', { name: 'Navigation source', exact: true })).toHaveCSS(
+  await expect(tabs.getByRole('tab', { name: /Navigation source|Keep this draft/ })).toHaveCSS(
     'font-style',
     'italic'
   )
   await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Keep this draft')
-  await page.getByRole('button', { name: 'View Project Board' }).click()
-  await expect(tabs.getByRole('tab', { name: 'Navigation source', exact: true })).toHaveCSS(
+  await page
+    .getByRole('region', { name: 'Work item details', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await expect(tabs.getByRole('tab', { name: /Navigation source|Keep this draft/ })).toHaveCSS(
     'font-style',
     'normal'
   )
@@ -2430,7 +2563,7 @@ test('main-view navigation promotes the source preview before opening or focusin
     'true'
   )
   await expect(page.getByRole('dialog', { name: 'Unsaved changes' })).toHaveCount(0)
-  await tabs.getByRole('tab', { name: 'Navigation source', exact: true }).click()
+  await tabs.getByRole('tab', { name: /Navigation source|Keep this draft/ }).click()
   await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
     'Keep this draft'
   )

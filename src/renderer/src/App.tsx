@@ -520,29 +520,21 @@ function WorkItemWorkspace({
   state,
   workItem
 }: {
-  onBack: () => void
+  onBack: (permanent?: boolean) => void
   onOpenConversation: (conversationId: string) => void
   state: AppState
   workItem: WorkItem
 }): React.JSX.Element {
-  const run = state.agentRuns.find(({ workItemId }) => workItemId === workItem.id)
   return (
     <WorkItemView
-      activeRun={run?.kind === 'execution_proposal' ? run : null}
-      anotherRunActive={state.agentRuns.some(
-        ({ status, workItemId }) => status === 'running' && workItemId !== workItem.id
-      )}
       key={workItem.id}
-      onCancelAgentRun={state.cancelAgentRun}
+      projectName={state.projects.find(({ id }) => id === workItem.projectId)?.name ?? 'Project'}
       onClose={onBack}
       onDelete={() => {
         void state.deleteWorkItem(workItem)
       }}
       onEdit={(name, description, assistanceMode) =>
         state.editWorkItem(workItem, name, description, assistanceMode)
-      }
-      onGenerateExecutionProposal={(provider, model) =>
-        state.generateExecutionProposal(workItem, provider, model)
       }
       onOpenConversation={onOpenConversation}
       workItem={workItem}
@@ -706,7 +698,9 @@ function WorkspaceTabContent({
       const item = state.workItems.find(({ id }) => id === content.entityId)
       return item ? (
         <WorkItemWorkspace
-          onBack={() => tabs.open({ kind: 'project', entityId: item.projectId }, false, tab.id)}
+          onBack={(permanent = false) =>
+            tabs.open({ kind: 'project', entityId: item.projectId }, permanent, tab.id)
+          }
           onOpenConversation={(id) =>
             tabs.open(
               { kind: 'conversation', entityId: id, projectId: item.projectId },

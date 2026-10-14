@@ -46,6 +46,7 @@ interface WorkItemDescriptionEditorProps {
   label?: string
   hideLabel?: boolean
   hideToolbar?: boolean
+  inline?: boolean
   placeholder?: string
   onSendShortcut?: () => void
   parseMarkdownPaste?: boolean
@@ -342,6 +343,7 @@ export function WorkItemDescriptionEditor({
   label = 'Description',
   hideLabel = false,
   hideToolbar = false,
+  inline = false,
   placeholder,
   onSendShortcut,
   parseMarkdownPaste = false,
@@ -414,14 +416,19 @@ export function WorkItemDescriptionEditor({
   }, [description, editor])
 
   return (
-    <Stack gap={4}>
+    <Stack gap={4} className={inline ? 'work-item-inline-description' : undefined}>
       {!hideLabel && (
         <Text fw={500} size="sm">
           {label}
         </Text>
       )}
+      {inline && hideToolbar && <Box h={28} aria-hidden />}
       {!hideToolbar && (
-        <Group justify="space-between" wrap="nowrap">
+        <Group
+          className={inline ? 'work-item-description-controls' : undefined}
+          justify="space-between"
+          wrap="nowrap"
+        >
           {editor && <EditorToolbar editor={editor} />}
           <Group gap={2} wrap="nowrap">
             <Tooltip label="Markdown is supported" styles={tooltipStyles}>
@@ -439,7 +446,7 @@ export function WorkItemDescriptionEditor({
         </Group>
       )}
       <Box
-        className="work-item-description-editor relative rounded-md bg-background-secondary"
+        className={`work-item-description-editor relative rounded-md ${inline ? 'bg-background focus-within:bg-background-secondary' : 'bg-background-secondary'}`}
         p="xs"
       >
         {placeholder && editor?.isEmpty && (

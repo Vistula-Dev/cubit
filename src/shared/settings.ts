@@ -17,6 +17,7 @@ export const preferenceSchema = z
     'terminal.fontSize': z.number().int().min(8).max(32).default(15),
     'terminal.cursorBlink': z.boolean().default(true),
     'terminal.scrollback': z.number().int().min(0).max(100000).default(1000),
+    'workItem.richTextControls': z.boolean().default(true),
     'conversation.defaultProvider': z.enum(providerIds).default('codex')
   })
   .strict()

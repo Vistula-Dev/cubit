@@ -1,44 +1,54 @@
-# Adding the tab system
+# Improving the work item view
 
-We will add a tab system to the main panel.
+We will be improving the existing work item view/editor.
 
-## Tab content
+## Structure
 
-- The main panel will use tabs to allow the user to easily switch between multiple views.
-- In principle, anything that can be displayed in the main panel should be valid tab content. In particular, a tab may contain:
-  - A chat conversation
-  - A project Kanban board
-  - A work item view
-- Each tab contains a single logical item; for instance, 2 different work items will generally create 2 tabs (respecting persistence).
-- There must be no main panel content outside tabs.
+The work item view should be composed of 2 main parts:
 
-## Tab behavior
+- work item details
+- work item timeline
 
-This is based on the tabs in VS Code. You can use reliable information and code from it as guidance.
+The 2 parts should stack horizontally if there is enough space, and vertically if not.
 
-- There should be up to 1 temporary tab and unlimited persistent tabs.
-- The content of the temporary tab changes with each action that affects it.
-- Permanent tabs must never change what they display.
+You should have an image for reference. Complain if you don't see it. This is a design from another app, and it is not binding in any way. The instructions here override it.
 
-### User interaction
+### Work item details
 
-- Single-clicking a navigation item opens the relevant view in the temporary tab.
-  - If there is no temporary tab already open, one should appear.
-- Double-clicking a navigation item opens the relevant view in a permanent tab.
-  - Navigating to an item with the keyboard has the same effect.
-- The user can close tabs with the close button, middle-click, or Ctrl/Cmd+F4
-- The user can navigate between tabs by clicking on them or using Alt+arrows.
-- Closing all tabs is a legitimate action. The main panel should visually disappear (but keep reserving space) if there is nothing to show.
-- If navigation is caused by a link or button inside a view, the source view should be promoted to a permanent tab if not already in one, and the destination view should open in the temporary tab.
+The details section should contain the following, top to bottom:
 
-## Tab appearance
+- Small muted project name, doubling as the link to the project board
+  - Remember to respect tab navigation rules
+- Extra large work item name
+  - This is both a display and an editor, so it should blend with the background when not interacted with
+- Status badge
+- Description
+  - Ditto
+  - The rich text and copy controls should only appear when the user is editing, but always reserve space to prevent jumping.
+- Assistance mode toggle
+- A "Start planning" button
+  - It's a surprise tool that will help us later, don't worry too much about what it should do
+  - It should only be displayed if the work item is in draft
+- Delete button, which opens a confirmation modal (the content for the modal already exists)
 
-- Tab navigation will use the navigation space deliberately left free above the main panel.
-- Each tab must always display the name of the relevant entity (conversation, work item, project), truncated if needed.
-- Tabs must only show the close (X) button when they are hovered.
-- The tab whose content is currently displayed should be clearly marked.
-- Tabs should form a single horizontal row. If there is not enough space on the screen, they should become horizontally scrollable.
-  - When that happens, the program must autoscroll on navigation in case the new selected tab would be off the screen.
+Anything not listed is not needed at this stage
+
+### Work item timeline
+
+- The timeline should be displayed as a continuous, metro-like flow, starting from creation and ending at completion
+- There should be a line on the left hand side, with a station (circle) for each event
+- Events should be displayed without a visible card
+- Event name should be vertically aligned with the station, and have foreground color
+- Event time should appear below the name in smaller, muted text
+- Event details should be collapsible and collapsed by default
+- Event level should be indicated by station color only (gray for debug, white for info, yellow for warning, red for error, blue for decision, green for fate)
+- The timeline should have a dropdown on top to select the lowest level to display, defaulting to "info"
+
+## Other business
+
+- Add a configuration option to enable/disable rich text controls in work item descriptions
+  - This should not disable formatting support or Markdown recognition, only hide the buttons
+- Add the corresponding entry in the settings
 
 ## Final remarks
 

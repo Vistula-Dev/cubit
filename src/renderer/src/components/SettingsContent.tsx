@@ -42,6 +42,12 @@ interface PreferenceField {
 }
 const fields: PreferenceField[] = [
   {
+    key: 'workItem.richTextControls',
+    label: 'Work item rich text controls',
+    description:
+      'Show formatting buttons in work item descriptions. Formatting and Markdown remain supported.'
+  },
+  {
     key: 'appearance.fontFamily',
     label: 'UI font family',
     description: 'Font family or comma-separated fallback list.'
@@ -98,6 +104,7 @@ const buttonClass = '!bg-background-secondary !text-foreground !border-foregroun
 const preferenceSections = {
   appearance: 'Appearance',
   sidebar: 'Sidebar',
+  workItem: 'Work Items',
   terminal: 'Terminal',
   conversation: 'Conversations'
 }
