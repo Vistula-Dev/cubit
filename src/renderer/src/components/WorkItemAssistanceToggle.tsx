@@ -21,8 +21,8 @@ export function WorkItemAssistanceToggle({
         track: {
           backgroundColor: checked
             ? 'var(--color-kanban-running)'
-            : 'var(--color-background-secondary)',
-          borderColor: 'var(--color-foreground-secondary)'
+            : 'color-mix(in srgb, var(--color-foreground-secondary) 20%, var(--color-background))',
+          border: '1px solid var(--color-foreground-secondary)'
         },
         thumb: { backgroundColor: 'var(--color-foreground)' }
       }}

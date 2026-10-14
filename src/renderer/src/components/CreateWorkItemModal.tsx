@@ -1,7 +1,7 @@
 import type { CreateWorkItemRequest, ProjectData } from '../../../shared/projects'
 import { WorkItemStatusPicker } from './WorkItemStatusPicker'
 import { Button, Modal, Select, Stack } from '@mantine/core'
-import { CaretDownIcon } from '@phosphor-icons/react'
+import { CaretDownIcon, XIcon } from '@phosphor-icons/react'
 import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
 import { useTabActive, useTabGuard, useTabValue } from './tabContext'
 import { useState, type SubmitEvent } from 'react'
@@ -26,6 +26,7 @@ function ProjectPicker({
   return (
     <Select
       aria-label="Project"
+      label="Project"
       className="self-start max-w-full"
       styles={{
         input: { fieldSizing: 'content', width: 'auto', maxWidth: '100%' },
@@ -43,7 +44,7 @@ function ProjectPicker({
       rightSection={<CaretDownIcon aria-hidden size={14} className="text-foreground-secondary" />}
       rightSectionPointerEvents="none"
       classNames={{
-        input: '!bg-background !text-foreground-secondary !border-transparent',
+        input: '!bg-background !text-foreground !border-foreground-secondary/30',
         dropdown: '!bg-background !border-foreground-secondary',
         option: '!text-foreground hover:!bg-background-secondary'
       }}
@@ -180,6 +181,16 @@ export function CreateWorkItemModal(props: CreateWorkItemModalProps): React.JSX.
       opened={props.opened && active}
       removeScrollProps={{ removeScrollBar: false }}
       title="New Work Item"
+      padding="lg"
+      radius="lg"
+      overlayProps={{ color: 'var(--color-background)', backgroundOpacity: 0.8, blur: 4 }}
+      closeButtonProps={{ icon: <XIcon aria-hidden size={18} /> }}
+      classNames={{
+        content: 'create-work-item-modal',
+        header: 'create-work-item-modal-header',
+        title: '!text-lg !font-semibold',
+        close: '!text-foreground hover:!bg-foreground-secondary/20'
+      }}
     >
       <form onSubmit={creator.createWorkItem}>
         <Stack gap="lg">
@@ -190,7 +201,7 @@ export function CreateWorkItemModal(props: CreateWorkItemModalProps): React.JSX.
           />
           <CreationFields creator={creator} />
           <Button
-            className="self-start !bg-foreground !text-background"
+            className="self-end !bg-foreground !text-background hover:!bg-foreground-secondary disabled:!bg-background disabled:!text-foreground-secondary"
             disabled={
               !creator.name.trim() ||
               !props.projects.some(({ id }) => id === creator.selectedProjectId)

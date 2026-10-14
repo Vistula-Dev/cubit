@@ -49,6 +49,39 @@ body {
   @apply bg-transparent text-foreground-secondary;
 }
 
+.create-work-item-modal {
+  @apply !border !border-solid !border-foreground-secondary/30 !bg-background-secondary;
+  box-shadow: 0 24px 80px var(--color-background);
+}
+
+.create-work-item-modal-header {
+  @apply !mb-6 !border-b !border-foreground-secondary/20 !bg-background-secondary !pb-4;
+}
+
+.create-work-item-modal textarea {
+  @apply !rounded-md !border !border-solid !border-foreground-secondary/30 !bg-background !p-3 !text-2xl;
+}
+
+.create-work-item-modal textarea:focus {
+  @apply !border-foreground-secondary;
+}
+
+.create-work-item-modal .work-item-description-editor {
+  @apply border border-foreground-secondary/30 bg-background;
+}
+
+.create-work-item-modal .work-item-description-editor:focus-within {
+  @apply border-foreground-secondary;
+}
+
+.create-work-item-modal .work-item-inline-description {
+  @apply gap-2;
+}
+
+.create-work-item-modal .mantine-Switch-root {
+  @apply border-t border-foreground-secondary/20 pt-5;
+}
+
 .provider-settings .mantine-Input-input {
   @apply !rounded-md !border !border-solid !border-foreground-secondary/30 !bg-background !text-foreground;
 }
