@@ -174,7 +174,7 @@ export function ConversationComposer({
     return () => {
       cancelled = true
     }
-  }, [active, projectId, workItemId])
+  }, [active, projectId, workItemId, setBranch])
 
   const addFiles = (files: FileList | File[]): void => {
     if (active || disabled || blocked || sendingRef.current) return

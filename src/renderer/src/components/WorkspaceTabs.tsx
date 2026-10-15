@@ -586,9 +586,10 @@ function useTabControls(
   active: boolean,
   inner = false
 ): TabControls {
+  const { setSession, registerGuard: registerTabGuard } = tabs
   const setValue = useCallback<TabControls['setValue']>(
     (key, value) => {
-      tabs.setSession((current) => {
+      setSession((current) => {
         const target = current.tabs.find(({ id }) => id === tab.id)
         if (!target) return current
         const values = inner ? (target.innerView?.values ?? {}) : target.values
@@ -606,11 +607,11 @@ function useTabControls(
         }
       })
     },
-    [tab.id, tabs.setSession, inner]
+    [tab.id, setSession, inner]
   )
   const registerGuard = useCallback<TabControls['registerGuard']>(
-    (key, guard) => tabs.registerGuard(tab.id, inner ? `inner:${key}` : key, guard),
-    [tab.id, tabs.registerGuard, inner]
+    (key, guard) => registerTabGuard(tab.id, inner ? `inner:${key}` : key, guard),
+    [tab.id, registerTabGuard, inner]
   )
   return useMemo(
     () => ({

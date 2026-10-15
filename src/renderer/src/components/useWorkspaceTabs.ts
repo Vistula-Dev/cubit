@@ -341,6 +341,7 @@ export function useWorkspaceTabs(): WorkspaceTabs {
   useEffect(() => {
     const handleKey = (event: KeyboardEvent): void => {
       if (['Control', 'Meta', 'Alt', 'Shift'].includes(event.key)) return
+      if (event.target instanceof Element && event.target.closest('[data-terminal-panel]')) return
       if (
         event.altKey &&
         !event.ctrlKey &&

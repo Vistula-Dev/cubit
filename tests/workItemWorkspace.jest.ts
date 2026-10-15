@@ -44,6 +44,18 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
     if (!created.ok) return
     const workItemId = created.workItems[0].id
 
+    assert.deepEqual(await projects.supportingDirectory(project.project!.id, null), {
+      path: repository
+    })
+    assert.deepEqual(await projects.supportingDirectory(project.project!.id, workItemId), {
+      path: repository
+    })
+    await assert.rejects(
+      projects.supportingDirectory(crypto.randomUUID(), workItemId),
+      /not found in this Project/
+    )
+    const originalBranch = (await git(['symbolic-ref', '--short', 'HEAD'])).stdout.trim()
+
     await writeFile(join(repository, 'tracked.txt'), 'dirty')
     await writeFile(join(repository, 'untracked.txt'), 'dirty')
     await assert.rejects(
@@ -81,6 +93,11 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
       }
     })
 
+    assert.deepEqual(await projects.supportingDirectory(project.project!.id, workItemId), {
+      path: workspace,
+      baseCommit
+    })
+    assert.equal((await git(['symbolic-ref', '--short', 'HEAD'])).stdout.trim(), originalBranch)
     await writeFile(join(workspace, 'tracked.txt'), 'implementation')
     assert.equal(await projects.prepareWorkItemExecutionDirectory(workItemId), workspace)
     assert.equal((await git(['status', '--short'])).stdout, '')
