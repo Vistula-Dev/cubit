@@ -317,7 +317,7 @@ export default function WorkbenchLayout({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [setNavigationOpen, setSupportOpen, setTerminalOpen])
 
   return (
     <SupportingPanelContext.Provider value={controls}>

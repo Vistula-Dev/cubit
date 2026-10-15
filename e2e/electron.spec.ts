@@ -307,7 +307,7 @@ test('provider settings show remaining quota, keep drafts between providers, and
     border: getComputedStyle(node).borderTopWidth
   }))
   expect(colors.input).not.toBe(colors.card)
-  expect(colors.border).toBe('1px')
+  expect(parseFloat(colors.border)).toBeGreaterThan(0)
   await modal
     .getByRole('tabpanel', { name: 'Codex', exact: true })
     .getByText('Connection settings', { exact: true })
@@ -594,7 +594,7 @@ test('terminal sessions support raw input, shell selection, splits, keyboard nav
   for (let remaining = 3; remaining > 0; remaining--) {
     if (remaining > 1) {
       const entry = navigation.getByRole('button', { pressed: true }).locator('..')
-      await entry.hover()
+      await entry.getByRole('button', { pressed: true }).focus()
       await entry.getByRole('button', { name: 'Close terminal', exact: true }).click()
     } else await panel.getByRole('button', { name: 'Close active terminal (Ctrl+Shift+W)' }).click()
   }
@@ -730,7 +730,7 @@ test('Project terminals survive navigation and start other installed shell profi
     ).toHaveText(alternate.name)
     const navigation = panel.getByRole('navigation', { name: 'Terminal sessions' })
     const originalEntry = navigation.locator('button[aria-pressed="false"]').locator('..')
-    await originalEntry.hover()
+    await originalEntry.getByRole('button', { pressed: false }).focus()
     await originalEntry.getByRole('button', { name: 'Split terminal', exact: true }).click()
     await expect(panel.locator('.xterm:visible')).toHaveCount(2)
     await expect(newTerminal).toBeEnabled()

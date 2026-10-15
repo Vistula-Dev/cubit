@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { ZodType } from 'zod'
 import type { PersistenceSchemaVersion } from './schemas'
 
@@ -106,7 +107,23 @@ export class AtomicJsonFile<T extends VersionedDocument> {
       } finally {
         await file.close()
       }
-      await rename(temporaryPath, this.path)
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await rename(temporaryPath, this.path)
+          break
+        } catch (error) {
+          if (
+            process.platform !== 'win32' ||
+            attempt >= 5 ||
+            !isRecord(error) ||
+            typeof error.code !== 'string' ||
+            !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)
+          )
+            throw error
+          // Windows can briefly lock the destination while another process reads it.
+          await delay(20 * (attempt + 1))
+        }
+      }
       return { ok: true, value: undefined }
     } catch {
       await rm(temporaryPath, { force: true }).catch(() => undefined)
