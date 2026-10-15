@@ -10,7 +10,7 @@ import {
   TerminalWindowIcon,
   XIcon
 } from '@phosphor-icons/react'
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react'
 import '@xterm/xterm/css/xterm.css'
 import type { TerminalScope } from '../../../shared/terminal'
 import type { TerminalInstance } from '../models/TerminalInstance'
@@ -438,74 +438,75 @@ function useTerminalKeyboard(
   props: TerminalPanelProps,
   root: React.RefObject<HTMLElement | null>
 ): void {
-  useEffect(() => {
+  const handleKey = useEffectEvent((event: KeyboardEvent): void => {
     if (!props.scope) return
-    const handle = (event: KeyboardEvent): void => {
-      const inPanel = event.target instanceof Node && !!root.current?.contains(event.target)
-      const paneId =
-        event.target instanceof Element
-          ? event.target.closest<HTMLElement>('[data-terminal-id]')?.dataset.terminalId
-          : undefined
-      const active =
-        terminals.groups.flatMap(({ panes }) => panes).find(({ id }) => id === paneId) ??
-        terminals.active
-      const control = event.ctrlKey || event.metaKey
-      let action: (() => void) | undefined
-      if (control && event.shiftKey && !event.altKey) {
-        if (event.code === 'Backquote')
-          action = () => {
-            props.onOpen()
-            void terminals.create()
-          }
-        else if (event.code === 'Digit5' && props.open) action = () => void terminals.create(true)
-        else if (event.code === 'KeyJ' && props.open) action = props.onMaximize
-        else if (inPanel) {
-          if (event.code === 'KeyW')
-            action = () => {
-              if (active) terminals.close(active)
-            }
-          else if (event.code === 'KeyC')
-            action = () => {
-              void active?.copy()
-            }
-          else if (event.code === 'KeyV')
-            action = () => {
-              void active?.paste()
-            }
-          else if (event.code === 'KeyA') action = () => active?.terminal.selectAll()
-          else if (event.code === 'KeyK')
-            action = () => {
-              void active?.clear()
-            }
-          else if (event.code === 'BracketLeft') action = () => terminals.cycle(-1, true)
-          else if (event.code === 'BracketRight') action = () => terminals.cycle(1, true)
-          else if (event.code === 'Home') action = () => active?.terminal.scrollToTop()
-          else if (event.code === 'End') action = () => active?.terminal.scrollToBottom()
-          else if (event.code === 'ArrowUp') action = () => active?.jump(-1)
-          else if (event.code === 'ArrowDown') action = () => active?.jump(1)
+    const inPanel = event.target instanceof Node && !!root.current?.contains(event.target)
+    const paneId =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>('[data-terminal-id]')?.dataset.terminalId
+        : undefined
+    const active =
+      terminals.groups.flatMap(({ panes }) => panes).find(({ id }) => id === paneId) ??
+      terminals.active
+    const control = event.ctrlKey || event.metaKey
+    let action: (() => void) | undefined
+    if (control && event.shiftKey && !event.altKey) {
+      if (event.code === 'Backquote')
+        action = () => {
+          props.onOpen()
+          void terminals.create()
         }
-      } else if (
-        props.open &&
-        control &&
-        !event.shiftKey &&
-        !event.altKey &&
-        (event.code === 'KeyJ' || event.code === 'Backquote')
-      ) {
-        action = props.onClose
-      } else if (inPanel && (event.code === 'PageUp' || event.code === 'PageDown')) {
-        const step = event.code === 'PageUp' ? -1 : 1
-        if (control && !event.shiftKey && !event.altKey) action = () => terminals.cycle(step)
-        else if (event.shiftKey && !control && !event.altKey)
-          action = () => active?.terminal.scrollPages(step)
+      else if (event.code === 'Digit5' && props.open) action = () => void terminals.create(true)
+      else if (event.code === 'KeyJ' && props.open) action = props.onMaximize
+      else if (inPanel) {
+        if (event.code === 'KeyW')
+          action = () => {
+            if (active) terminals.close(active)
+          }
+        else if (event.code === 'KeyC')
+          action = () => {
+            void active?.copy()
+          }
+        else if (event.code === 'KeyV')
+          action = () => {
+            void active?.paste()
+          }
+        else if (event.code === 'KeyA') action = () => active?.terminal.selectAll()
+        else if (event.code === 'KeyK')
+          action = () => {
+            void active?.clear()
+          }
+        else if (event.code === 'BracketLeft') action = () => terminals.cycle(-1, true)
+        else if (event.code === 'BracketRight') action = () => terminals.cycle(1, true)
+        else if (event.code === 'Home') action = () => active?.terminal.scrollToTop()
+        else if (event.code === 'End') action = () => active?.terminal.scrollToBottom()
+        else if (event.code === 'ArrowUp') action = () => active?.jump(-1)
+        else if (event.code === 'ArrowDown') action = () => active?.jump(1)
       }
-      if (!action) return
-      event.preventDefault()
-      event.stopImmediatePropagation()
-      action()
+    } else if (
+      props.open &&
+      control &&
+      !event.shiftKey &&
+      !event.altKey &&
+      (event.code === 'KeyJ' || event.code === 'Backquote')
+    ) {
+      action = props.onClose
+    } else if (inPanel && (event.code === 'PageUp' || event.code === 'PageDown')) {
+      const step = event.code === 'PageUp' ? -1 : 1
+      if (control && !event.shiftKey && !event.altKey) action = () => terminals.cycle(step)
+      else if (event.shiftKey && !control && !event.altKey)
+        action = () => active?.terminal.scrollPages(step)
     }
+    if (!action) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    action()
+  })
+  useEffect(() => {
+    const handle = (event: KeyboardEvent): void => handleKey(event)
     window.addEventListener('keydown', handle, true)
     return () => window.removeEventListener('keydown', handle, true)
-  }, [terminals, props, root])
+  }, [])
 }
 
 function TerminalGroups({

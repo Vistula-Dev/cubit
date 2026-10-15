@@ -714,6 +714,40 @@ test('terminal close shortcut targets the focused pane before focus state commit
   await expect(panel.locator('.xterm[data-retained-terminal="first"]')).toBeVisible()
 })
 
+test('terminal close shortcut sees a new pane during its initial focus effect', async () => {
+  await createAndOpenProject()
+  await page.keyboard.press('Control+Backquote')
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  const ready = panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
+  await expect(ready).toBeEnabled()
+  const retainedId = await panel.locator('[data-terminal-id]').getAttribute('data-terminal-id')
+  await page.evaluate((retainedId) => {
+    const nativeFocus = HTMLElement.prototype.focus
+    HTMLElement.prototype.focus = function (options?: FocusOptions): void {
+      nativeFocus.call(this, options)
+      const paneId = this.closest<HTMLElement>('[data-terminal-id]')?.dataset.terminalId
+      if (!this.matches('.xterm-helper-textarea') || !paneId || paneId === retainedId) return
+      HTMLElement.prototype.focus = nativeFocus
+      document.documentElement.dataset.closeOnPaneFocus = 'dispatched'
+      this.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'W',
+          code: 'KeyW',
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true
+        })
+      )
+    }
+  }, retainedId)
+  await page.keyboard.press('Control+Shift+5')
+  await expect(page.locator('html')).toHaveAttribute('data-close-on-pane-focus', 'dispatched')
+  await expect(ready).toBeEnabled()
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await expect(panel.locator(`[data-terminal-id="${retainedId}"] .xterm`)).toBeVisible()
+})
+
 test('Project terminals survive navigation and start other installed shell profiles', async () => {
   await createAndOpenProject()
   const panel = page.getByRole('region', { name: 'Terminal panel' })
