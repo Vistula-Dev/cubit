@@ -496,7 +496,7 @@ test('terminal sessions support raw input, shell selection, splits, keyboard nav
   })
   const panel = page.getByRole('region', { name: 'Terminal panel' })
   const input = (): ReturnType<Page['locator']> =>
-    panel.locator('.xterm-helper-textarea:visible').last()
+    panel.locator('.xterm:visible .xterm-helper-textarea').last()
   const newTerminal = panel.getByRole('button', {
     name: 'New terminal (Ctrl+Shift+`)',
     exact: true
@@ -646,7 +646,7 @@ for (const shellName of ['cmd', 'pwsh', 'powershell']) {
       shellName === 'cmd'
         ? `echo ${[...token].map((character) => `^${character}`).join('')}`
         : `Write-Output ('${token.slice(0, 6)}' + '${token.slice(6)}')`
-    const input = panel.locator('.xterm-helper-textarea:visible')
+    const input = panel.locator('.xterm:visible .xterm-helper-textarea')
     const occurrences = (token: string): Promise<number> =>
       page.evaluate(
         (value) =>
@@ -693,7 +693,16 @@ test('terminal close shortcut targets the focused pane before focus state commit
   await page.keyboard.press('Control+Shift+5')
   await expect(panel.locator('.xterm:visible')).toHaveCount(2)
   await expect(ready).toBeEnabled()
-  const inputs = panel.locator('.xterm-helper-textarea:visible')
+  const splitPaneId = await panel
+    .locator('[data-terminal-id]:visible')
+    .last()
+    .getAttribute('data-terminal-id')
+  // xterm's IME input can remain 0x0 until its cursor is laid out.
+  await page.addStyleTag({
+    content: `[data-terminal-id="${splitPaneId}"] .xterm-helper-textarea { width: 0 !important; height: 0 !important; }`
+  })
+  const inputs = panel.locator('.xterm:visible .xterm-helper-textarea')
+  await expect(inputs).toHaveCount(2)
   await inputs.first().focus()
   await expect(inputs.first()).toBeFocused()
   await inputs.last().evaluate((element) => {
@@ -810,9 +819,9 @@ test('Project terminals survive navigation and start other installed shell profi
         .locator('button[aria-pressed="false"]')
         .innerText()
     )
-    await panel.locator('.xterm-helper-textarea:visible').last().press('Control+Shift+W')
+    await panel.locator('.xterm:visible .xterm-helper-textarea').last().press('Control+Shift+W')
     await navigation.getByRole('button', { name: alternate.name, exact: true }).click()
-    const input = panel.locator('.xterm-helper-textarea:visible')
+    const input = panel.locator('.xterm:visible .xterm-helper-textarea')
     await input.pressSequentially('echo AI_AGILE_ALTERNATE_SHELL')
     await input.press('Enter')
     if (alternate.name === 'pwsh' || alternate.name === 'powershell') {
