@@ -77,6 +77,7 @@ function TerminalPane({
   return (
     <div
       aria-label={`${instance.shell.name} terminal`}
+      data-terminal-id={instance.id}
       className="min-h-0 min-w-0 flex-1 overflow-hidden p-2"
       onFocusCapture={onFocus}
       ref={host}
@@ -441,6 +442,13 @@ function useTerminalKeyboard(
     if (!props.scope) return
     const handle = (event: KeyboardEvent): void => {
       const inPanel = event.target instanceof Node && !!root.current?.contains(event.target)
+      const paneId =
+        event.target instanceof Element
+          ? event.target.closest<HTMLElement>('[data-terminal-id]')?.dataset.terminalId
+          : undefined
+      const active =
+        terminals.groups.flatMap(({ panes }) => panes).find(({ id }) => id === paneId) ??
+        terminals.active
       const control = event.ctrlKey || event.metaKey
       let action: (() => void) | undefined
       if (control && event.shiftKey && !event.altKey) {
@@ -454,27 +462,27 @@ function useTerminalKeyboard(
         else if (inPanel) {
           if (event.code === 'KeyW')
             action = () => {
-              if (terminals.active) terminals.close(terminals.active)
+              if (active) terminals.close(active)
             }
           else if (event.code === 'KeyC')
             action = () => {
-              void terminals.active?.copy()
+              void active?.copy()
             }
           else if (event.code === 'KeyV')
             action = () => {
-              void terminals.active?.paste()
+              void active?.paste()
             }
-          else if (event.code === 'KeyA') action = () => terminals.active?.terminal.selectAll()
+          else if (event.code === 'KeyA') action = () => active?.terminal.selectAll()
           else if (event.code === 'KeyK')
             action = () => {
-              void terminals.active?.clear()
+              void active?.clear()
             }
           else if (event.code === 'BracketLeft') action = () => terminals.cycle(-1, true)
           else if (event.code === 'BracketRight') action = () => terminals.cycle(1, true)
-          else if (event.code === 'Home') action = () => terminals.active?.terminal.scrollToTop()
-          else if (event.code === 'End') action = () => terminals.active?.terminal.scrollToBottom()
-          else if (event.code === 'ArrowUp') action = () => terminals.active?.jump(-1)
-          else if (event.code === 'ArrowDown') action = () => terminals.active?.jump(1)
+          else if (event.code === 'Home') action = () => active?.terminal.scrollToTop()
+          else if (event.code === 'End') action = () => active?.terminal.scrollToBottom()
+          else if (event.code === 'ArrowUp') action = () => active?.jump(-1)
+          else if (event.code === 'ArrowDown') action = () => active?.jump(1)
         }
       } else if (
         props.open &&
@@ -488,7 +496,7 @@ function useTerminalKeyboard(
         const step = event.code === 'PageUp' ? -1 : 1
         if (control && !event.shiftKey && !event.altKey) action = () => terminals.cycle(step)
         else if (event.shiftKey && !control && !event.altKey)
-          action = () => terminals.active?.terminal.scrollPages(step)
+          action = () => active?.terminal.scrollPages(step)
       }
       if (!action) return
       event.preventDefault()

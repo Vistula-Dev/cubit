@@ -682,6 +682,38 @@ for (const shellName of ['cmd', 'pwsh', 'powershell']) {
   })
 }
 
+test('terminal close shortcut targets the focused pane before focus state commits', async () => {
+  await createAndOpenProject()
+  await page.keyboard.press('Control+Backquote')
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  const ready = panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
+  await expect(ready).toBeEnabled()
+  await panel
+    .locator('.xterm')
+    .evaluate((element) => element.setAttribute('data-retained-terminal', 'first'))
+  await page.keyboard.press('Control+Shift+5')
+  await expect(panel.locator('.xterm:visible')).toHaveCount(2)
+  await expect(ready).toBeEnabled()
+  const inputs = panel.locator('.xterm-helper-textarea:visible')
+  await inputs.first().focus()
+  await expect(inputs.first()).toBeFocused()
+  await inputs.last().evaluate((element) => {
+    ;(element as HTMLTextAreaElement).focus()
+    element.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'W',
+        code: 'KeyW',
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true
+      })
+    )
+  })
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await expect(panel.locator('.xterm[data-retained-terminal="first"]')).toBeVisible()
+})
+
 test('Project terminals survive navigation and start other installed shell profiles', async () => {
   await createAndOpenProject()
   const panel = page.getByRole('region', { name: 'Terminal panel' })
