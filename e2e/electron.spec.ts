@@ -400,7 +400,16 @@ async function createProject(repository = process.cwd()): Promise<void> {
   await dialog.getByRole('button', { name: 'Create' }).click()
 }
 
+async function createAndOpenProject(): Promise<void> {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+}
+
 test('workbench panels toggle with VS Code shortcuts and resize by dragging', async () => {
+  await createAndOpenProject()
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
   const left = page.getByRole('complementary', { name: 'Main navigation' })
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
@@ -441,6 +450,18 @@ test('workbench panels toggle with VS Code shortcuts and resize by dragging', as
     expect(Number(await handle.getAttribute('aria-valuenow'))).toBeGreaterThan(before)
   }
 
+  const bottomHandle = page.getByRole('separator', { name: 'Resize terminal panel' })
+  const restoredHeight = await bottomHandle.getAttribute('aria-valuenow')
+  const topSnap = (await bottomHandle.boundingBox())!
+  await page.mouse.move(topSnap.x + topSnap.width / 2, topSnap.y + topSnap.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(topSnap.x + topSnap.width / 2, 38)
+  await page.mouse.up()
+  await expect(terminal.getByRole('button', { name: 'Restore panel (Ctrl+Shift+J)' })).toBeVisible()
+  expect((await terminal.boundingBox())!.y).toBeLessThan(55)
+  await terminal.getByRole('button', { name: 'Restore panel (Ctrl+Shift+J)' }).click()
+  await expect(bottomHandle).toHaveAttribute('aria-valuenow', restoredHeight!)
+
   const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
   for (const [name, panel, restore, edge] of [
     ['Resize left side bar', left, 'Show left side bar (Ctrl+B)', 'left'],
@@ -463,6 +484,302 @@ test('workbench panels toggle with VS Code shortcuts and resize by dragging', as
     await page.getByRole('button', { name: restore }).click()
     await expect(handle).toHaveAttribute('aria-valuenow', previousSize!)
   }
+})
+
+test('terminal sessions support raw input, shell selection, splits, keyboard navigation and panel lifetime', async () => {
+  await createAndOpenProject()
+  await page.evaluate(() => {
+    const state = window as unknown as { terminalTestEvents: { sessionId: string; data: string }[] }
+    state.terminalTestEvents = []
+    window.api.terminal.onEvent((event) => state.terminalTestEvents.push(event))
+  })
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  const input = (): ReturnType<Page['locator']> =>
+    panel.locator('.xterm-helper-textarea:visible').last()
+  const newTerminal = panel.getByRole('button', {
+    name: 'New terminal (Ctrl+Shift+`)',
+    exact: true
+  })
+  const output = (): Promise<string> =>
+    page.evaluate(() =>
+      (window as unknown as { terminalTestEvents: { data: string }[] }).terminalTestEvents
+        .map(({ data }) => data)
+        .join('')
+    )
+  await page.keyboard.press('Control+Backquote')
+  await expect(panel).toBeVisible()
+  const panelBorder = await page
+    .getByRole('complementary', { name: 'Supporting panel' })
+    .evaluate((element) => getComputedStyle(element).borderTopWidth)
+  await expect(panel).toHaveCSS('border-top-width', panelBorder)
+  await expect(newTerminal).toBeEnabled()
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await expect(panel.getByRole('navigation', { name: 'Terminal sessions' })).toHaveCount(0)
+  await panel.locator('span[tabindex="0"]').hover()
+  await expect(page.getByRole('tooltip')).toContainText('Starting directory:')
+  await expect(page.getByRole('tooltip')).toContainText('Rich integration:')
+  await page.mouse.move(0, 0)
+  await input().pressSequentially('echo AI_AGILE_TERMINAL_FIRST')
+  await input().press('Enter')
+  await expect.poll(output).toContain('AI_AGILE_TERMINAL_FIRST')
+  await input().press('ArrowUp')
+  await input().press('Enter')
+  await expect
+    .poll(async () => (await output()).split('AI_AGILE_TERMINAL_FIRST').length)
+    .toBeGreaterThan(2)
+  await page.keyboard.press('Control+Shift+5')
+  await expect(panel.locator('.xterm:visible')).toHaveCount(2)
+  await expect(newTerminal).toBeEnabled()
+  await expect(panel.getByRole('navigation', { name: 'Terminal sessions' })).toBeVisible()
+  const navigationBox = (await panel
+    .getByRole('navigation', { name: 'Terminal sessions' })
+    .boundingBox())!
+  const terminalBox = (await panel.locator('.xterm:visible').last().boundingBox())!
+  expect(navigationBox.x).toBeGreaterThanOrEqual(terminalBox.x + terminalBox.width)
+  const navigation = panel.getByRole('navigation', { name: 'Terminal sessions' })
+  await expect(navigation.getByRole('group', { name: 'Split terminal group' })).toHaveCount(1)
+  const terminalNames = await navigation.getByRole('button').allTextContents()
+  expect(terminalNames.every((name) => !/^\d+:/.test(name))).toBe(true)
+  const spacing = await navigation.evaluate((element) => {
+    const style = getComputedStyle(element)
+    return [style.paddingLeft, style.paddingRight, style.marginLeft, style.marginRight].map(
+      parseFloat
+    )
+  })
+  expect(spacing.slice(0, 3).every((value) => value > 0)).toBe(true)
+  expect(spacing[3]).toBe(0)
+  const activeBefore = await navigation
+    .getByRole('button', { pressed: true })
+    .evaluate((element) =>
+      Array.from(element.parentElement!.parentElement!.children).indexOf(element.parentElement!)
+    )
+  await input().press('Control+Shift+BracketLeft')
+  await expect
+    .poll(() =>
+      navigation
+        .getByRole('button', { pressed: true })
+        .evaluate((element) =>
+          Array.from(element.parentElement!.parentElement!.children).indexOf(element.parentElement!)
+        )
+    )
+    .not.toBe(activeBefore)
+  const hoveredEntry = navigation.getByRole('button', { pressed: true }).locator('..')
+  await expect(
+    hoveredEntry.getByRole('button', { name: 'Split terminal', exact: true })
+  ).toBeHidden()
+  await hoveredEntry.hover()
+  await expect(
+    hoveredEntry.getByRole('button', { name: 'Split terminal', exact: true })
+  ).toBeVisible()
+  await expect(
+    hoveredEntry.getByRole('button', { name: 'Close terminal', exact: true })
+  ).toBeVisible()
+  await expect(
+    panel.getByRole('button', { name: 'Split terminal (Ctrl+Shift+5)', exact: true })
+  ).toHaveCount(0)
+  await page.screenshot({ path: 'output/playwright/terminal-split-navigation.png' })
+  await page.keyboard.press('Control+Shift+Backquote')
+  await expect(newTerminal).toBeEnabled()
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await input().press('Control+PageUp')
+  await expect(panel.locator('.xterm:visible')).toHaveCount(2)
+  await page.keyboard.press('Control+Shift+j')
+  await expect(panel.getByRole('button', { name: 'Restore panel (Ctrl+Shift+J)' })).toBeVisible()
+  await page.keyboard.press('Control+Shift+j')
+  await page.keyboard.press('Control+Backquote')
+  await expect(panel).toBeHidden()
+  await page.keyboard.press('Control+Backquote')
+  await expect(panel.locator('.xterm:visible')).toHaveCount(2)
+  await expect.poll(output).toContain('AI_AGILE_TERMINAL_FIRST')
+  for (let remaining = 3; remaining > 0; remaining--) {
+    if (remaining > 1) {
+      const entry = navigation.getByRole('button', { pressed: true }).locator('..')
+      await entry.hover()
+      await entry.getByRole('button', { name: 'Close terminal', exact: true }).click()
+    } else await panel.getByRole('button', { name: 'Close active terminal (Ctrl+Shift+W)' }).click()
+  }
+  await expect(panel).toBeHidden()
+  await page.keyboard.press('Control+Backquote')
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await expect(newTerminal).toBeEnabled()
+  await input().pressSequentially('exit')
+  await input().press('Enter')
+  await expect(panel).toBeHidden()
+})
+
+for (const shellName of ['cmd', 'pwsh', 'powershell']) {
+  test(`clearing ${shellName} keeps the next command near the top for keyboard and menu actions`, async () => {
+    test.skip(process.platform !== 'win32', 'Regression for the Windows ConPTY screen buffer.')
+    await createAndOpenProject()
+    await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 900))
+    await page.evaluate(() => {
+      const state = window as unknown as { clearOutput: string }
+      state.clearOutput = ''
+      window.api.terminal.onEvent(({ data }) => {
+        state.clearOutput += data
+      })
+    })
+    await page.keyboard.press('Control+Backquote')
+    const panel = page.getByRole('region', { name: 'Terminal panel' })
+    await expect(
+      panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
+    ).toBeEnabled()
+    const profiles = await page.evaluate(() => window.api.terminal.request({ action: 'shells' }))
+    const profile = profiles.ok
+      ? profiles.shells?.find(({ name }) => name === shellName)
+      : undefined
+    test.skip(!profile, `${shellName} is not installed.`)
+    if (profiles.ok && profile?.id !== profiles.shells?.[0]?.id) {
+      await panel.getByRole('button', { name: 'Select shell for new terminal' }).click()
+      await page.getByRole('menuitem', { name: shellName, exact: true }).click()
+      await expect(
+        panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
+      ).toBeEnabled()
+      await expect
+        .poll(() => page.evaluate(() => (window as unknown as { clearOutput: string }).clearOutput))
+        .toContain(']133;A')
+    }
+    const command = (token: string): string =>
+      shellName === 'cmd'
+        ? `echo ${[...token].map((character) => `^${character}`).join('')}`
+        : `Write-Output ('${token.slice(0, 6)}' + '${token.slice(6)}')`
+    const input = panel.locator('.xterm-helper-textarea:visible')
+    const occurrences = (token: string): Promise<number> =>
+      page.evaluate(
+        (value) =>
+          (window as unknown as { clearOutput: string }).clearOutput.split(value).length - 1,
+        token
+      )
+    const cursorRow = (): Promise<number> =>
+      input.evaluate((element) => parseFloat(element.style.top) / parseFloat(element.style.height))
+    for (const method of ['keyboard', 'menu']) {
+      for (let index = 0; index < 6; index++) {
+        const token = `BEFORE_${method}_${index}`
+        await input.pressSequentially(command(token))
+        await input.press('Enter')
+        await expect.poll(() => occurrences(token)).toBeGreaterThanOrEqual(1)
+      }
+      const token = `AFTER_${method}`
+      const nextCommand = command(token)
+      // Exercise PSReadLine's input preservation as well as clearing an empty prompt.
+      const prefix = shellName === 'cmd' ? '' : nextCommand.slice(0, 8)
+      await input.pressSequentially(prefix)
+      if (method === 'keyboard') await input.press('Control+Shift+K')
+      else {
+        await panel
+          .getByRole('button', { name: 'Terminal commands and keyboard shortcuts' })
+          .click()
+        await page.getByRole('menuitem', { name: 'Clear terminal', exact: false }).click()
+      }
+      await input.pressSequentially(nextCommand.slice(prefix.length))
+      await expect.poll(cursorRow).toBeLessThanOrEqual(1)
+      await input.press('Enter')
+      await expect.poll(() => occurrences(token)).toBeGreaterThanOrEqual(1)
+      await expect.poll(cursorRow).toBeLessThanOrEqual(3)
+    }
+  })
+}
+
+test('Project terminals survive navigation and start other installed shell profiles', async () => {
+  await createAndOpenProject()
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  const newTerminal = panel.getByRole('button', {
+    name: 'New terminal (Ctrl+Shift+`)',
+    exact: true
+  })
+  await page.keyboard.press('Control+Shift+Backquote')
+  await expect(newTerminal).toBeEnabled()
+  const firstTerminal = panel.locator('.xterm:visible')
+  await firstTerminal.evaluate((element) => element.setAttribute('data-retained-terminal', 'first'))
+  await openProjectCreation()
+  await page
+    .getByRole('dialog')
+    .getByRole('textbox', { name: 'Name', exact: true })
+    .fill('Other project')
+  await page
+    .getByRole('dialog')
+    .getByRole('textbox', { name: 'Local repository folder' })
+    .fill(process.cwd())
+  await page.getByRole('dialog').getByRole('button', { name: 'Create', exact: true }).click()
+  const projects = page.getByRole('region', { name: 'Projects', exact: true })
+  await projects.getByRole('button', { name: 'Other project', exact: true }).dblclick()
+  await expect(newTerminal).toBeEnabled()
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await expect(panel.locator('.xterm[data-retained-terminal="first"]')).toBeHidden()
+  await projects.getByRole('button', { name: 'E2E project', exact: true }).click()
+  await expect(panel.locator('.xterm[data-retained-terminal="first"]')).toBeVisible()
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await page.evaluate(() => {
+    const state = window as unknown as { terminalProfileOutput: string }
+    state.terminalProfileOutput = ''
+    window.api.terminal.onEvent(({ data }) => {
+      state.terminalProfileOutput += data
+    })
+  })
+  const shells = await page.evaluate(() => window.api.terminal.request({ action: 'shells' }))
+  expect(shells.ok).toBe(true)
+  const alternate = shells.ok ? shells.shells?.[1] : undefined
+  if (alternate) {
+    await panel.getByRole('button', { name: 'Select shell for new terminal' }).click()
+    await page.getByRole('menuitem', { name: alternate.name, exact: true }).click()
+    await expect(newTerminal).toBeEnabled()
+    await expect(
+      panel
+        .getByRole('navigation', { name: 'Terminal sessions' })
+        .getByRole('button', { pressed: true })
+    ).toHaveText(alternate.name)
+    const navigation = panel.getByRole('navigation', { name: 'Terminal sessions' })
+    const originalEntry = navigation.locator('button[aria-pressed="false"]').locator('..')
+    await originalEntry.hover()
+    await originalEntry.getByRole('button', { name: 'Split terminal', exact: true }).click()
+    await expect(panel.locator('.xterm:visible')).toHaveCount(2)
+    await expect(newTerminal).toBeEnabled()
+    await expect(
+      navigation
+        .getByRole('group', { name: 'Split terminal group' })
+        .getByRole('button', { pressed: true })
+    ).toHaveText(
+      await navigation
+        .getByRole('group', { name: 'Split terminal group' })
+        .locator('button[aria-pressed="false"]')
+        .innerText()
+    )
+    await panel.locator('.xterm-helper-textarea:visible').last().press('Control+Shift+W')
+    await navigation.getByRole('button', { name: alternate.name, exact: true }).click()
+    const input = panel.locator('.xterm-helper-textarea:visible')
+    await input.pressSequentially('echo AI_AGILE_ALTERNATE_SHELL')
+    await input.press('Enter')
+    if (alternate.name === 'pwsh' || alternate.name === 'powershell') {
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => (window as unknown as { terminalProfileOutput: string }).terminalProfileOutput
+          )
+        )
+        .toContain(']133;A')
+      await panel.locator('span[tabindex="0"]').hover()
+      await expect(
+        page.getByRole('tooltip').filter({ hasText: 'Rich integration: Available' }).first()
+      ).toBeVisible()
+      await page.mouse.move(0, 0)
+      await input.pressSequentially('1..80 | ForEach-Object { "scroll $_" }')
+      await input.press('Enter')
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => (window as unknown as { terminalProfileOutput: string }).terminalProfileOutput
+          )
+        )
+        .toContain('scroll 80')
+    }
+    await input.press('Control+Shift+Home')
+    await input.press('Control+Shift+End')
+    await input.press('Control+Shift+K')
+    await input.press('Control+Shift+W')
+    await expect(panel.locator('.xterm[data-retained-terminal="first"]')).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'E2E project', exact: true })).toBeVisible()
+  }
+  await page.screenshot({ path: 'output/playwright/terminal-panel.png' })
 })
 
 test('left sidebar keeps its controls visible at its minimum width', async () => {
@@ -494,6 +811,7 @@ for (const [side, panelName, minimumSize, shortcut, inwardKey, outwardKey] of [
   ['bottom', 'Terminal panel', 120, 'Control+Backquote', 'ArrowUp', 'ArrowDown']
 ] as const) {
   test(`${side} panel snaps at half its minimum and reopens during the same drag`, async () => {
+    if (side === 'bottom') await createAndOpenProject()
     if (side === 'bottom')
       await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
     const sidebar = page.getByRole(side === 'bottom' ? 'region' : 'complementary', {
@@ -1758,7 +2076,7 @@ test('right sidebar switches from task conversation changes to Kanban overview a
   await right.getByRole('tab', { name: 'package.json', exact: true }).click()
   await expect(right.getByRole('tabpanel')).toContainText('"name": "ai-agile"')
   await right.getByRole('button', { name: 'Add supporting tab' }).click()
-  await expect(page.getByRole('menuitem', { name: /Terminal/ })).toBeDisabled()
+  await expect(page.getByRole('menuitem', { name: /Terminal/ })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'Agents', exact: true }).click()
   await expect(right.getByText('No agent activity yet.')).toBeVisible()
   await right.getByRole('button', { name: 'Add supporting tab' }).click()

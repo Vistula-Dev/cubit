@@ -20,7 +20,6 @@ import { Project } from '@renderer/models/Project'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 import { AutomationView } from '@renderer/views/AutomationView'
-import { TerminalView } from '@renderer/views/TerminalView'
 import { TabContext, useTabActive, useTabGuard, useTabValue } from '../components/tabContext'
 import { useContext, useState, type SubmitEvent } from 'react'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
@@ -85,7 +84,7 @@ interface ProjectHeaderProps {
   project: Project
 }
 
-type ProjectViewMode = 'kanban' | 'automation' | 'terminal'
+type ProjectViewMode = 'kanban' | 'automation'
 
 function EditProjectModal({
   onClose,
@@ -263,8 +262,7 @@ function KanbanView({
           aria-label="Project view"
           data={[
             { label: 'Kanban', value: 'kanban' },
-            { label: 'Automation', value: 'automation' },
-            { label: 'Terminal', value: 'terminal' }
+            { label: 'Automation', value: 'automation' }
           ]}
           onChange={(value) => setViewMode(value as ProjectViewMode)}
           styles={{
@@ -283,7 +281,7 @@ function KanbanView({
             onOpenWorkItem={onOpenWorkItem}
             workItems={workItems}
           />
-        ) : viewMode === 'automation' ? (
+        ) : (
           <AutomationView
             agentRuns={agentRuns}
             hasRepository={Boolean(project.repositoryLocation)}
@@ -310,8 +308,6 @@ function KanbanView({
             onResetWorkItem={onResetWorkItem}
             workItems={workItems}
           />
-        ) : (
-          <TerminalView workItems={workItems} />
         )}
       </Box>
       <EditProjectModal

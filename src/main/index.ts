@@ -184,7 +184,8 @@ app.whenReady().then(async () => {
   }
   settings.watch()
   terminals = new TerminalService(
-    (workItemId) => projects.terminalDirectory(workItemId),
+    async ({ projectId, workItemId }) =>
+      (await projects.supportingDirectory(projectId, workItemId)).path,
     (terminalEvent) => {
       for (const window of BrowserWindow.getAllWindows())
         if (!window.webContents.isDestroyed())
