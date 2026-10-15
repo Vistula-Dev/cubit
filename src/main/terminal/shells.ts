@@ -1,4 +1,4 @@
-import { access, readFile } from 'node:fs/promises'
+import { access, readFile, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { powerShellIntegration } from './powerShellIntegration.ts'
 import { basename, delimiter, join } from 'node:path'
@@ -24,6 +24,7 @@ export async function discoverShells(): Promise<ShellProfile[]> {
         '/bin/sh'
       ]
   const profiles: ShellProfile[] = []
+  const seen = new Set<string>()
   for (const candidate of candidates) {
     if (!candidate || candidate.startsWith('#') || !candidate.trim()) continue
     const locations =
@@ -38,10 +39,11 @@ export async function discoverShells(): Promise<ShellProfile[]> {
         ))
       )
         continue
-      if (
-        !profiles.some((profile) => profile.executable.toLowerCase() === executable.toLowerCase())
-      ) {
-        const name = basename(executable).replace(/\.exe$/i, '')
+      const name = basename(executable).replace(/\.exe$/i, '')
+      const canonical = await realpath(executable)
+      const identity = windows ? canonical.toLowerCase() : `${name}:${canonical}`
+      if (!seen.has(identity)) {
+        seen.add(identity)
         profiles.push({
           id: executable,
           executable,

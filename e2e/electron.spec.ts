@@ -548,12 +548,14 @@ test('terminal sessions support raw input, shell selection, splits, keyboard nav
   })
   expect(spacing.slice(0, 3).every((value) => value > 0)).toBe(true)
   expect(spacing[3]).toBe(0)
+  await input().focus()
+  await expect(input()).toBeFocused()
   const activeBefore = await navigation
     .getByRole('button', { pressed: true })
     .evaluate((element) =>
       Array.from(element.parentElement!.parentElement!.children).indexOf(element.parentElement!)
     )
-  await input().press('Control+Shift+BracketLeft')
+  await page.keyboard.press('Control+Shift+BracketLeft')
   await expect
     .poll(() =>
       navigation

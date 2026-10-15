@@ -440,7 +440,7 @@ function useTerminalKeyboard(
   useEffect(() => {
     if (!props.scope) return
     const handle = (event: KeyboardEvent): void => {
-      const inPanel = !!root.current?.contains(document.activeElement)
+      const inPanel = event.target instanceof Node && !!root.current?.contains(event.target)
       const control = event.ctrlKey || event.metaKey
       let action: (() => void) | undefined
       if (control && event.shiftKey && !event.altKey) {
