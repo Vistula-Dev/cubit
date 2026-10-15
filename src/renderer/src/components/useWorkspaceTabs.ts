@@ -403,7 +403,7 @@ export function useWorkspaceTabs(): WorkspaceTabs {
           return
         }
       }
-      if (command && event.key.toLowerCase() === 'k' && id) {
+      if (command && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k' && id) {
         consume()
         chord.current = true
         chordTimer.current = setTimeout(() => {
