@@ -107,8 +107,18 @@ workspace, it retains the previous search shortcut.
 
 ### Install
 
+pnpm installs and uses the project's Node.js 22 runtime, matching CI. This also avoids
+the Node.js 26 ZIP extraction issue that can leave Electron partially installed on Linux.
+
 ```bash
 $ pnpm install
+```
+
+If an earlier install left `pnpm dev` failing with `Error: Electron uninstall`, restore
+the executable after installing the project runtime:
+
+```bash
+$ pnpm rebuild electron
 ```
 
 ### Development
