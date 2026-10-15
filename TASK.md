@@ -1,27 +1,22 @@
-# Improving the work item creator
+# Improving the search modal
 
-We will be improving the work item creation modal.
+We will be improving the search modal.
 
 ## Appearance
 
-Work item creation will stay in a modal. The modal will be stylistically similar to the work item details section for existing work items.
-
-In particular, the modal will contain, top to bottom:
-
-- A project picker, defaulting to the project from which it was opened
-- A name entry with a clear placeholder, blended with the background
-- A status badge picker
-  - If assistance mode is disabled, this uses a dropdown to select the starting status (draft/planning/implementing/review/complete)
-  - The default value is always "draft"
-  - If assistance mode is enabled, this is locked to "draft"
-- A description editor with a placeholder, blended into the background
-  - Rich text controls, if enabled, should behave identically to the work item details view
-- The assistance mode toggle
-- The "create work item" button
+- Remove the superfluous "Search" header and the X button.
+- Make the placeholder in the text entry muted, keeping user input foreground.
+- Each result should consist of an icon indicating its type (project/conversation/work item), followed by its name in foreground color.
+- If the match was in the content rather than the name, there should be a contextual snippet below the name line.
+  - In that case, the matching string should be highlighted.
+  - The context should be roughly 3 words on either side of the hit, and be surrounded by ellipses unless it hits the beginning/end of the relevant content.
+- Add a selector to choose whether to search projects only, conversations only, work items only, or all three, defaulting to all three. It should be to the right of the text entry and primarily use icons.
 
 ## Behavior
 
-The behavior stays mostly unchanged, except project and starting state information must be correctly routed.
+- The current behavior is mostly correct.
+- If practical, implement basic fuzzy search (i.e., "hell wld" should find "hello world" since all characters appear in the correct order). Globs, regex, and other advanced search grammars are out of scope.
+- Make sure Ctrl+K always opens search, at least when no other modals are open.
 
 ## Final remarks
 

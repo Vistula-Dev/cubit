@@ -1,5 +1,10 @@
 import { useState } from 'react'
-import { settingsPatchSchema, type PreferenceKey, type Preferences } from '../../../shared/settings'
+import {
+  defaultSettings,
+  settingsPatchSchema,
+  type PreferenceKey,
+  type Preferences
+} from '../../../shared/settings'
 import { useSettings } from './useSettings'
 
 export interface PreferenceDraft {
@@ -15,7 +20,7 @@ export function usePreferenceDraft(): PreferenceDraft {
   const { reply, request } = useSettings()
   const [edits, setEdits] = useState<Partial<Preferences>>({})
   const [saving, setSaving] = useState(false)
-  const values = { ...reply.settings, ...edits }
+  const values = { ...defaultSettings, ...reply.settings, ...edits }
   const patch = Object.fromEntries(
     Object.entries(edits).filter(([key, value]) => value !== reply.settings[key as PreferenceKey])
   ) as Partial<Preferences>

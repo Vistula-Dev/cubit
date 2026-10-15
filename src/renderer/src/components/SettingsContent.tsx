@@ -42,6 +42,12 @@ interface PreferenceField {
 }
 const fields: PreferenceField[] = [
   {
+    key: 'search.fuzzy',
+    label: 'Fuzzy search by default',
+    description:
+      'Enable fuzzy matching whenever search opens. The search toggle can override this for the current search.'
+  },
+  {
     key: 'workItem.richTextControls',
     label: 'Work item rich text controls',
     description:
@@ -104,6 +110,7 @@ const buttonClass = '!bg-background-secondary !text-foreground !border-foregroun
 const preferenceSections = {
   appearance: 'Appearance',
   sidebar: 'Sidebar',
+  search: 'Search',
   workItem: 'Work Items',
   terminal: 'Terminal',
   conversation: 'Conversations'
@@ -144,7 +151,7 @@ function BooleanPreference({
 function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): React.JSX.Element {
   const props = { id, 'aria-label': field.label }
   const constraints = z.toJSONSchema(preferenceSchema.shape[field.key])
-  if (typeof value === 'boolean')
+  if (constraints.type === 'boolean' || typeof value === 'boolean')
     return <BooleanPreference id={id} field={field} value={value} onChange={onChange} />
   if (typeof value === 'number')
     return (

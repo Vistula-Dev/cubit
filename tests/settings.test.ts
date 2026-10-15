@@ -16,12 +16,15 @@ test('settings validate known keys, use defaults, and patch without resetting ot
     await store.load()
     assert.deepEqual(store.snapshot().settings, defaultSettings)
     assert.equal(store.snapshot().settings['workItem.richTextControls'], true)
-    await store.patch({ 'workItem.richTextControls': false })
+    assert.equal(store.snapshot().settings['search.fuzzy'], true)
+    await store.patch({ 'workItem.richTextControls': false, 'search.fuzzy': false })
+    await assert.rejects(store.patch({ 'search.fuzzy': 'yes' }))
     await Promise.all([
       store.patch({ 'appearance.fontSize': 18 }),
       store.patch({ 'terminal.fontSize': 20 }),
       store.patch({ providers: { ollama: { ...defaultProviderConfig('ollama'), port: 11435 } } })
     ])
+    assert.equal(store.snapshot().settings['search.fuzzy'], false)
     assert.equal(store.snapshot().settings['workItem.richTextControls'], false)
     assert.equal(store.snapshot().settings['appearance.fontSize'], 18)
     assert.equal(store.snapshot().settings['terminal.fontSize'], 20)
