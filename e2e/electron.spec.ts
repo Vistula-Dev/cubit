@@ -17,6 +17,7 @@ import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import type { WorkItemData } from '../src/shared/projects'
 import type { ProviderConfig } from '../src/shared/providers'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
+import { expectTerminalRetained, rememberTerminal } from './terminalRetention'
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -688,9 +689,7 @@ test('terminal close shortcut targets the focused pane before focus state commit
   const panel = page.getByRole('region', { name: 'Terminal panel' })
   const ready = panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
   await expect(ready).toBeEnabled()
-  await panel
-    .locator('.xterm')
-    .evaluate((element) => element.setAttribute('data-retained-terminal', 'first'))
+  const retained = await rememberTerminal(page, panel)
   await page.keyboard.press('Control+Shift+5')
   await expect(panel.locator('.xterm:visible')).toHaveCount(2)
   await expect(ready).toBeEnabled()
@@ -711,7 +710,7 @@ test('terminal close shortcut targets the focused pane before focus state commit
     )
   })
   await expect(panel.locator('.xterm:visible')).toHaveCount(1)
-  await expect(panel.locator('.xterm[data-retained-terminal="first"]')).toBeVisible()
+  await expectTerminalRetained(page, retained)
 })
 
 test('terminal close shortcut sees a new pane during its initial focus effect', async () => {
@@ -757,8 +756,7 @@ test('Project terminals survive navigation and start other installed shell profi
   })
   await page.keyboard.press('Control+Shift+Backquote')
   await expect(newTerminal).toBeEnabled()
-  const firstTerminal = panel.locator('.xterm:visible')
-  await firstTerminal.evaluate((element) => element.setAttribute('data-retained-terminal', 'first'))
+  const retained = await rememberTerminal(page, panel)
   await openProjectCreation()
   await page
     .getByRole('dialog')
@@ -773,9 +771,9 @@ test('Project terminals survive navigation and start other installed shell profi
   await projects.getByRole('button', { name: 'Other project', exact: true }).dblclick()
   await expect(newTerminal).toBeEnabled()
   await expect(panel.locator('.xterm:visible')).toHaveCount(1)
-  await expect(panel.locator('.xterm[data-retained-terminal="first"]')).toBeHidden()
+  await expect(retained.pane).toBeHidden()
   await projects.getByRole('button', { name: 'E2E project', exact: true }).click()
-  await expect(panel.locator('.xterm[data-retained-terminal="first"]')).toBeVisible()
+  await expectTerminalRetained(page, retained)
   await expect(panel.locator('.xterm:visible')).toHaveCount(1)
   await page.evaluate(() => {
     const state = window as unknown as { terminalProfileOutput: string }
@@ -844,7 +842,7 @@ test('Project terminals survive navigation and start other installed shell profi
     await input.press('Control+Shift+End')
     await input.press('Control+Shift+K')
     await input.press('Control+Shift+W')
-    await expect(panel.locator('.xterm[data-retained-terminal="first"]')).toBeVisible()
+    await expectTerminalRetained(page, retained)
     await expect(page.getByRole('tab', { name: 'E2E project', exact: true })).toBeVisible()
   }
   await page.screenshot({ path: 'output/playwright/terminal-panel.png' })
