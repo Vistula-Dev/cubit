@@ -1,11 +1,8 @@
-import { ActionIcon, Group, Text, Tooltip } from '@mantine/core'
-import {
-  SidebarSimpleIcon,
-  SquaresFourIcon,
-  TerminalWindowIcon,
-  XIcon
-} from '@phosphor-icons/react'
-import { useEffect, useRef } from 'react'
+import { ActionIcon, Group, Tooltip } from '@mantine/core'
+import { SidebarSimpleIcon, SquaresFourIcon, TerminalWindowIcon } from '@phosphor-icons/react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import TerminalPanel from './TerminalPanel'
+import type { TerminalScope } from '../../../shared/terminal'
 import { SupportingPanelContext, type SupportingPanelSection } from './supportingPanelContext'
 import { useSupportingTabs } from './useSupportingTabs'
 import { useSavedState } from '../utils/useSavedState'
@@ -20,6 +17,7 @@ interface WorkbenchLayoutProps {
   context: string
   supportingContextKey?: string
   supportingSections?: SupportingPanelSection[]
+  terminalScope?: TerminalScope
   hasContent: boolean
 }
 
@@ -43,51 +41,25 @@ function SupportingPanel({
   )
 }
 
-function TerminalPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
-  return (
-    <section
-      aria-label="Terminal panel"
-      className="h-full overflow-hidden rounded-sm border border-foreground-secondary/20 bg-background-secondary"
-    >
-      <Group className="border-b border-foreground-secondary/20 px-4 py-2" justify="space-between">
-        <Group gap="xs">
-          <TerminalWindowIcon aria-hidden size={17} />
-          <Text fw={600} size="sm">
-            Terminal
-          </Text>
-        </Group>
-        <ActionIcon
-          aria-label="Hide terminal panel"
-          className="!text-foreground-secondary hover:!bg-background"
-          onClick={onClose}
-          variant="subtle"
-        >
-          <XIcon aria-hidden size={16} />
-        </ActionIcon>
-      </Group>
-      <Text c="dimmed" p="md" size="sm">
-        No terminal session is open.
-      </Text>
-    </section>
-  )
-}
-
 function PanelToggle({
   active,
   icon,
   label,
-  onClick
+  onClick,
+  disabled
 }: {
   active: boolean
   icon: React.ReactNode
   label: string
   onClick: () => void
+  disabled?: boolean
 }): React.JSX.Element {
   return (
     <Tooltip label={label}>
       <ActionIcon
         aria-label={label}
         aria-pressed={active}
+        disabled={disabled}
         className={
           active
             ? '!bg-background !text-foreground'
@@ -184,7 +156,7 @@ function PanelResizeHandle({
     }
     const available =
       side === 'bottom'
-        ? (layout.current?.clientHeight ?? 800) - 160
+        ? (layout.current?.clientHeight ?? 800) - 8
         : (layout.current?.clientWidth ?? 1200) - otherWidth - 320
     onOpenChange(true)
     onSizeChange(Math.min(Math.max(value, minimumSize), Math.max(minimumSize, available)))
@@ -217,6 +189,7 @@ function TitleBarControls({
   navigationOpen,
   supportOpen,
   terminalOpen,
+  terminalAvailable,
   onToggleNavigation,
   onToggleSupport,
   onToggleTerminal
@@ -224,6 +197,7 @@ function TitleBarControls({
   navigationOpen: boolean
   supportOpen: boolean
   terminalOpen: boolean
+  terminalAvailable: boolean
   onToggleNavigation: () => void
   onToggleSupport: () => void
   onToggleTerminal: () => void
@@ -244,6 +218,7 @@ function TitleBarControls({
       />
       <PanelToggle
         active={terminalOpen}
+        disabled={!terminalAvailable}
         icon={<TerminalWindowIcon aria-hidden size={18} />}
         label={`${terminalOpen ? 'Hide' : 'Show'} terminal panel (Ctrl+\`)`}
         onClick={onToggleTerminal}
@@ -289,9 +264,18 @@ export default function WorkbenchLayout({
   context,
   supportingContextKey = context,
   hasContent,
+  terminalScope,
   supportingSections = []
 }: WorkbenchLayoutProps): React.JSX.Element {
   const layout = useRef<HTMLDivElement>(null)
+  const [layoutHeight, setLayoutHeight] = useState(800)
+  useEffect(() => {
+    const element = layout.current
+    if (!element) return
+    const observer = new ResizeObserver(() => setLayoutHeight(element.clientHeight))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
   const [navigationOpen, setNavigationOpen] = useSavedState('workspace-navigationOpen', true)
   const [supportOpen, setSupportOpen] = useSavedState('workspace-supportOpen', true)
   const [terminalOpen, setTerminalOpen] = useSavedState('workspace-terminalOpen', false)
@@ -300,6 +284,12 @@ export default function WorkbenchLayout({
     minimumNavigationWidth
   )
   const [supportWidth, setSupportWidth] = useSavedState('workspace-supportWidth', 288)
+  const [terminalMaximized, setTerminalMaximized] = useSavedState(
+    'workspace-terminalMaximized',
+    false
+  )
+  const closeTerminal = useCallback(() => setTerminalOpen(false), [setTerminalOpen])
+  const panelVisible = terminalOpen && !!terminalScope
   const [terminalHeight, setTerminalHeight] = useSavedState('workspace-terminalHeight', 192)
   const { controls, tabs } = useSupportingTabs(supportingContextKey, supportingSections, () =>
     setSupportOpen(true)
@@ -327,7 +317,7 @@ export default function WorkbenchLayout({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [setNavigationOpen, setSupportOpen, setTerminalOpen])
 
   return (
     <SupportingPanelContext.Provider value={controls}>
@@ -339,14 +329,19 @@ export default function WorkbenchLayout({
           onToggleSupport={() => setSupportOpen((current) => !current)}
           onToggleTerminal={() => setTerminalOpen((current) => !current)}
           supportOpen={supportOpen}
-          terminalOpen={terminalOpen}
+          terminalOpen={panelVisible}
+          terminalAvailable={!!terminalScope}
         />
         <div
           className="relative grid min-h-0 flex-1 gap-1 overflow-hidden p-1"
           ref={layout}
           style={{
             gridTemplateColumns: `${navigationOpen ? `${navigationWidth}px ` : ''}minmax(0, 1fr)${supportOpen ? ` ${supportWidth}px` : ''}`,
-            gridTemplateRows: terminalOpen ? `minmax(0, 1fr) ${terminalHeight}px` : 'minmax(0, 1fr)'
+            gridTemplateRows: panelVisible
+              ? terminalMaximized
+                ? '0px minmax(0, 1fr)'
+                : `minmax(0, 1fr) ${terminalHeight}px`
+              : 'minmax(0, 1fr)'
           }}
         >
           {navigationOpen && navigation}
@@ -359,11 +354,23 @@ export default function WorkbenchLayout({
           <SupportingPanel column={navigationOpen ? 3 : 2} hidden={!supportOpen}>
             {tabs}
           </SupportingPanel>
-          {terminalOpen && (
-            <div style={{ gridColumn: navigationOpen ? 2 : 1, gridRow: 2 }}>
-              <TerminalPanel onClose={() => setTerminalOpen(false)} />
-            </div>
-          )}
+          <div
+            className="min-h-0 overflow-hidden"
+            style={{
+              gridColumn: navigationOpen ? 2 : 1,
+              gridRow: 2,
+              display: panelVisible ? undefined : 'none'
+            }}
+          >
+            <TerminalPanel
+              scope={terminalScope}
+              open={panelVisible}
+              maximized={terminalMaximized}
+              onClose={closeTerminal}
+              onOpen={() => setTerminalOpen(true)}
+              onMaximize={() => setTerminalMaximized((current) => !current)}
+            />
+          </div>
           <PanelResizeHandle
             layout={layout}
             minimumSize={minimumNavigationWidth}
@@ -390,12 +397,17 @@ export default function WorkbenchLayout({
             layout={layout}
             minimumSize={minimumTerminalHeight}
             onOpenChange={setTerminalOpen}
-            onSizeChange={setTerminalHeight}
-            open={terminalOpen}
+            onSizeChange={(height) => {
+              const available = layout.current?.clientHeight ?? 800
+              setTerminalMaximized(height >= available - 40)
+              if (height < available - 40) setTerminalHeight(height)
+            }}
+            open={panelVisible}
             otherWidth={0}
             side="bottom"
-            size={terminalHeight}
+            size={panelVisible && terminalMaximized ? layoutHeight - 8 : terminalHeight}
             style={{
+              visibility: terminalScope ? undefined : 'hidden',
               left: navigationOpen ? navigationWidth + 4 : 4,
               right: supportOpen ? supportWidth + 4 : 4
             }}

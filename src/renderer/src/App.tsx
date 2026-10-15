@@ -626,13 +626,14 @@ function WorkspaceTabContent({
   tabs: WorkspaceTabs
   state: AppState
 }): React.JSX.Element | null {
+  const { adoptConversation } = tabs
   const content = tab.content
   const onSelectionChange = useCallback(
     (selection: ConversationSelection): void => {
       if (selection.conversationId && selection.projectId)
-        tabs.adoptConversation(tab.id, selection.conversationId, selection.projectId)
+        adoptConversation(tab.id, selection.conversationId, selection.projectId)
     },
-    [tab.id, tabs.adoptConversation]
+    [tab.id, adoptConversation]
   )
   const openWorkItem = (item: WorkItem, permanent = false): void =>
     tabs.open({ kind: 'workItem', entityId: item.id }, permanent, tab.id)
@@ -754,12 +755,13 @@ function WorkspaceNavigation({
 function Workspace(): React.JSX.Element {
   const state = useAppState()
   const tabs = useWorkspaceTabs()
+  const { setSession } = tabs
   const conversations = useWorkspaceConversations(state)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const ready = state.isLoaded && tabs.loaded && conversations.loaded
   useEffect(() => {
     if (!ready) return
-    tabs.setSession((current) => {
+    setSession((current) => {
       const valid = current.tabs.filter(({ content }) => {
         if (content.kind === 'supporting') return false
         if (content.kind === 'inbox') return true
@@ -776,13 +778,33 @@ function Workspace(): React.JSX.Element {
       if (valid.length === current.tabs.length) return current
       return pruneWorkspace({ ...current, tabs: valid })
     })
-  }, [ready, state.projects, state.workItems, conversations.conversations, tabs.setSession])
+  }, [ready, state.projects, state.workItems, conversations.conversations, setSession])
   const active = tabs.session.tabs.find(({ id }) => id === activeTabId(tabs.session))
+  const content = active?.content
+  const activeConversation =
+    content?.kind === 'conversation'
+      ? conversations.conversations.find(({ id }) => id === content.entityId)
+      : undefined
+  const terminalWorkItem = state.workItems.find(
+    ({ id }) =>
+      id === (content?.kind === 'workItem' ? content.entityId : activeConversation?.workItemId)
+  )
+  const terminalProjectId =
+    content?.kind === 'project'
+      ? content.entityId
+      : content?.kind === 'conversation'
+        ? content.projectId
+        : terminalWorkItem?.projectId
+  const terminalProject = state.projects.find(({ id }) => id === terminalProjectId)
+  const terminalScope = terminalProject?.repositoryLocation
+    ? { projectId: terminalProject.id, workItemId: terminalWorkItem?.id ?? null }
+    : undefined
   const title = (tab: WorkspaceTab): string => tabTitle(tab, state, conversations.conversations)
   return (
     <>
       <WorkbenchLayout
         context={active ? title(active) : 'Workspace'}
+        terminalScope={terminalScope}
         supportingContextKey={active?.id ?? 'empty'}
         supportingSections={workspaceSupportingSections({
           tab: active,

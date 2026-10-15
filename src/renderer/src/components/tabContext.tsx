@@ -28,19 +28,20 @@ export function useTabValue<T>(
   const [local, setLocal] = useState(fallback)
   const value =
     context && key in context.values ? (context.values[key] as T) : context ? fallback : local
+  const setContextValue = context?.setValue
   const setValue = useCallback(
     (next: T | ((current: T) => T)): void => {
-      if (!context) {
+      if (!setContextValue) {
         setLocal(next)
         return
       }
-      context.setValue(key, (current: unknown) =>
+      setContextValue(key, (current: unknown) =>
         typeof next === 'function'
           ? (next as (current: T) => T)((current === undefined ? fallback : current) as T)
           : next
       )
     },
-    [context, fallback, key]
+    [setContextValue, fallback, key]
   )
   return [value, setValue]
 }

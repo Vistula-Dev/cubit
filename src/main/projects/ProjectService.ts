@@ -18,7 +18,6 @@ import {
   getCurrentExecutionProposal,
   getCurrentImplementationPlanCorrection,
   getCurrentImplementationPlanVersions,
-  getCurrentWorkItemTimeline,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
 import {
@@ -236,22 +235,6 @@ export class ProjectService {
           baseCommit: workItem.workspace.baseCommit
         }
       : { path: await this.executionDirectory(projectId) }
-  }
-
-  async terminalDirectory(workItemId: string): Promise<string> {
-    const state = await this.persistence.load()
-    if (!state.ok) throw new Error(state.error.message)
-    const workItem = state.value.workItems.find(({ id }) => id === workItemId)
-    const currentTimeline = workItem ? getCurrentWorkItemTimeline(workItem.timeline) : []
-    if (
-      !workItem ||
-      !['implementation_complete', 'checks_failed'].includes(
-        getWorkItemLifecycle(workItem.timeline)
-      ) ||
-      currentTimeline.at(-1)?.type !== 'checks_complete'
-    )
-      throw new Error('The terminal becomes available after Implementation checks finish.')
-    return this.workItemExecutionDirectory(workItemId)
   }
 
   async executionProposalContext(workItemId: string): Promise<{

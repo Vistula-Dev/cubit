@@ -58,7 +58,7 @@ function conversationSections(context: WorkspaceSupportingContext): SupportingPa
         />
       )
     },
-    ...conversationToolSections({ scope, conversation, workItem, runs })
+    ...conversationToolSections({ scope, conversation, runs })
   ]
 }
 
