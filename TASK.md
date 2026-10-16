@@ -1,38 +1,30 @@
-# Improving the search modal
+# Improving the project view
 
-We will be improving the search modal.
+We will be improving the project view.
 
-## General behavior
+## Appearance and composition
 
-- The terminal will be located in the bottom panel only.
-- The terminal will be available in any context where the project is known.
-- The terminal will act like a normal user terminal, with no restrictions beyond those imposed by the operating system.
-- The terminal will offer multiple shells, as available on the machine.
+- Remove the "Open conversation" button
+- Remove the "Kanban/automation" switch
+  - Kanban should be the only view for now
+- Move the "New work item" button outside the "Backlog" category.
+  - Make it a proper button above the Kanban columns, aligned to the left.
+- Reduce vertical padding on column headers.
+- Add a work item counter to columns. Make it a white circle/pill with the number inside. The number should be in the column's color.
 
-- Remove the superfluous "Search" header and the X button.
-- Make the placeholder in the text entry muted, keeping user input foreground.
-- Each result should consist of an icon indicating its type (project/conversation/work item), followed by its name in foreground color.
-- If the match was in the content rather than the name, there should be a contextual snippet below the name line.
-  - In that case, the matching string should be highlighted.
-  - The context should be roughly 3 words on either side of the hit, and be surrounded by ellipses unless it hits the beginning/end of the relevant content.
-- Add a selector to choose whether to search projects only, conversations only, work items only, or all three, defaulting to all three. It should be to the right of the text entry and primarily use icons.
+### Column collapsing
 
-- There should be a brief description of the active terminal.
-- It should be possible to open multiple terminals of different kinds.
-  - Terminal navigation should only appear when more than 1 terminal is active.
-- It should be possible to create a split terminal view.
-- It should be possible to close the active terminal.
-  - Closing all terminals should close the panel, and opening the panel should start a terminal if none is present.
-- It should be possible to navigate and clear the active terminal.
-- It should be possible to enlarge and close the bottom panel.
-  - Stretching the bottom panel should snap at the top, similar to how side panels snap at the sides.
-- Disregard the tab navigation from VS Code (Problems/Output/etc.), it is out of scope for the time being.
+- Add a collapse button to column headers.
+- The button should only be visible on hover.
+- The button should collapse the column to a vertical stripe.
+- The collapsed column should display its name and WI counter rotated clockwise to fit.
+- Clicking the collapsed column should uncollapse it.
+- When a column is collapsed, other columns should move to the left to compensate, but not increase their size.
+- In the vertical layout (narrow screen), the category should simply collapse to its header with anything below moving up accordingly.
 
-## Appearance
+## Other business
 
-- The current behavior is mostly correct.
-- If practical, implement basic fuzzy search (i.e., "hell wld" should find "hello world" since all characters appear in the correct order). Globs, regex, and other advanced search grammars are out of scope.
-- Make sure Ctrl+K always opens search, at least when no other modals are open.
+Change the project editor to be a tab instead of a modal. Make it match the design and behavior of the work item editor, except for the timeline. Try your best with the checks section but it's not too important at this stage.
 
 ## Final remarks
 

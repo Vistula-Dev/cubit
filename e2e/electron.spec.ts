@@ -14,10 +14,11 @@ import {
   type Page
 } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
-import type { WorkItemData } from '../src/shared/projects'
+import type { ProjectData, WorkItemData } from '../src/shared/projects'
 import type { ProviderConfig } from '../src/shared/providers'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { expectTerminalRetained, rememberTerminal } from './terminalRetention'
+import { restoreProjectConversation } from './restoreProjectConversation'
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -1079,10 +1080,10 @@ test('built Electron app keeps the renderer sandboxed and opens the Work Item ti
     .getByRole('region', { name: 'Work item details', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  await page.getByText('Automation', { exact: true }).click()
-  await expect(page.getByRole('navigation', { name: 'Assisted Work Items' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Execution proposal' })).toBeVisible()
-  await expect(page.getByText('No execution proposal has been generated yet.')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Backlog column', exact: true })).toContainText(
+    'Open the timeline'
+  )
+  await expect(page.getByRole('radio', { name: 'Automation', exact: true })).toHaveCount(0)
   await closeAndCheckProcesses()
 })
 
@@ -1221,14 +1222,14 @@ test('work item timeline filters levels and keeps details collapsed', async () =
   await expect(page.getByRole('button', { name: 'Start planning', exact: true })).toHaveCount(0)
 })
 
-test('built app exposes the Project Conversation without renderer execution authority', async () => {
+test('built app restores the Project Conversation without renderer execution authority', async () => {
   await createProject()
   await page
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
 
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
 
   await expect(page.getByRole('heading', { name: 'New Conversation' })).toBeVisible()
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
@@ -1243,7 +1244,7 @@ test('Conversation sends with the keyboard', async () => {
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
   const target = page.getByRole('combobox', { name: 'Model Target' })
   await expect(target).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await target.hover()
@@ -1327,7 +1328,7 @@ test('chat skill autocomplete inserts a chip and invokes the skill natively', as
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
   const composer = page.getByRole('textbox', { name: 'Message Codex' })
   await composer.fill('$no-such-skill')
   await expect(page.getByText('No matching skills.', { exact: true })).toBeVisible()
@@ -1371,7 +1372,7 @@ test('chat composer stays at the panel bottom while messages scroll and the term
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
   const main = page.getByRole('main')
   const composer = page.getByRole('region', { name: 'Message composer', exact: true })
   const messages = page.getByRole('region', { name: 'Conversation messages', exact: true })
@@ -1431,7 +1432,7 @@ test('file drag overlays only the composer input without shifting controls or re
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
   const composer = page.getByRole('region', { name: 'Message composer', exact: true })
   const input = page.getByRole('textbox', { name: 'Message Codex' })
   const model = page.getByRole('combobox', { name: 'Model Target' })
@@ -1498,7 +1499,7 @@ test('model changes retain attachments and enforce capabilities in the UI and ba
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
   await page.locator('input[type="file"]').setInputFiles({
     name: 'diagram.png',
     mimeType: 'image/png',
@@ -1580,7 +1581,7 @@ test('providers without image or filesystem capabilities disable attachments and
       .getByRole('region', { name: 'Projects', exact: true })
       .getByRole('button', { name: 'E2E project', exact: true })
       .click()
-    await page.getByRole('button', { name: 'Open Conversation' }).click()
+    await restoreProjectConversation(page)
     await page.getByRole('combobox', { name: 'Model Target' }).click()
     await page.getByRole('option', { name: /No Attachments/ }).click()
     await expect(page.getByRole('button', { name: 'Attach files' })).toBeDisabled()
@@ -1622,7 +1623,7 @@ test('app attachment limits apply without provider limits and accepted files sur
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
   await page.locator('input[type="file"]').setInputFiles(
     Array.from({ length: 9 }, (_, index) => ({
       name: `note-${index}.txt`,
@@ -1721,7 +1722,7 @@ test('slash skills stay visible while typing a hyphenated name', async () => {
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
   const composer = page.getByRole('textbox', { name: 'Message Codex' })
   await composer.focus()
   const option = page.getByRole('option', { name: /\$ask-matt/ })
@@ -1742,7 +1743,7 @@ test('model harness collapse preferences survive an application restart', async 
       .getByRole('region', { name: 'Projects', exact: true })
       .getByRole('button', { name: 'E2E project', exact: true })
       .click()
-    await page.getByRole('button', { name: 'Open Conversation' }).click()
+    await restoreProjectConversation(page)
     await page.getByRole('combobox', { name: 'Model Target' }).click()
   }
   await openModels()
@@ -1851,7 +1852,7 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'Markdown project', exact: true })
     .click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
   await page.getByRole('button', { name: 'Recent conversations' }).click()
   await page.locator('[data-sidebar-row]').filter({ hasText: 'Safe output' }).click()
   await expect(page.getByRole('heading', { name: 'Safe output' })).toBeVisible()
@@ -1949,10 +1950,7 @@ test('right sidebar tabs can be reordered without changing the active panel', as
     .getByRole('button', { name: 'E2E project', exact: true })
     .last()
     .click()
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'Open Conversation', exact: true })
-    .click()
+  await restoreProjectConversation(page)
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
   const tabs = right.getByRole('tab')
   await right.getByRole('tab', { name: 'Files', exact: true }).click()
@@ -1991,10 +1989,7 @@ test('adding an open supporting tab selects it without creating duplicates', asy
     .getByRole('button', { name: 'E2E project', exact: true })
     .last()
     .click()
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'Open Conversation', exact: true })
-    .click()
+  await restoreProjectConversation(page)
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
   for (const title of ['Changes', 'Files', 'Task context', 'Browser', 'Browser']) {
     await right.getByRole('button', { name: 'Add supporting tab' }).click()
@@ -2021,10 +2016,7 @@ test('workspace folders expand inline and start collapsed', async () => {
     .getByRole('button', { name: 'E2E project', exact: true })
     .last()
     .click()
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'Open Conversation', exact: true })
-    .click()
+  await restoreProjectConversation(page)
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
   await right.getByRole('tab', { name: 'Files', exact: true }).click()
   const src = right.getByRole('button', { name: 'src', exact: true })
@@ -2078,10 +2070,7 @@ test('closing right sidebar tabs keeps the workspace mounted', async () => {
   await right.getByRole('button', { name: 'Close Attention', exact: true }).click()
   await expect(right.getByRole('button', { name: 'Add supporting tab' })).toBeVisible()
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'Open Conversation', exact: true })
-    .click()
+  await restoreProjectConversation(page)
   for (const title of ['Files', 'Changes', 'Task context']) {
     await right.getByRole('tab', { name: title, exact: true }).click()
     if (title === 'Files')
@@ -2281,7 +2270,7 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
 
   const target = page.getByRole('combobox', { name: 'Model Target' })
   await target.click()
@@ -2786,7 +2775,7 @@ test('floating transfers wait for attachments before moving the conversation dra
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .dblclick()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
   await page.getByRole('textbox', { name: 'Message Codex' }).fill('Keep the pending attachment')
   await page.evaluate(() => {
     const read = FileReader.prototype.readAsDataURL
@@ -2940,7 +2929,7 @@ test('conversation drafts and attachments survive restart and offer discard with
     .getByRole('region', { name: 'Projects', exact: true })
     .getByRole('button', { name: 'E2E project', exact: true })
     .dblclick()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await restoreProjectConversation(page)
   const message = page.getByRole('textbox', { name: 'Message Codex' })
   await message.fill('Keep this draft')
   await page.locator('input[type=file]').setInputFiles({
@@ -3030,9 +3019,9 @@ test('main-view navigation promotes the source preview before opening or focusin
     'Keep this draft'
   )
   await tabs.getByRole('tab', { name: 'E2E project', exact: true }).click()
-  await page.getByRole('button', { name: 'Open Conversation' }).click()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
   await expect(tabs.getByRole('tab')).toHaveCount(3)
-  await expect(tabs.getByRole('tab', { name: /New conversation/ })).toHaveCSS(
+  await expect(tabs.getByRole('tab', { name: 'Edit E2E project', exact: true })).toHaveCSS(
     'font-style',
     'italic'
   )
@@ -3042,10 +3031,7 @@ test('supporting tabs retain context and provide scrollbar-free overflow navigat
   await createProject()
   const navigation = page.getByRole('complementary', { name: 'Main navigation' })
   await navigation.getByRole('button', { name: 'E2E project', exact: true }).last().click()
-  await page
-    .getByRole('main')
-    .getByRole('button', { name: 'Open Conversation', exact: true })
-    .click()
+  await restoreProjectConversation(page)
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
   await right.getByRole('button', { name: 'Add supporting tab' }).click()
   await page.getByRole('menuitem', { name: 'Browser', exact: true }).click()
@@ -3139,4 +3125,100 @@ test('work item creator selects project and status, and assistance resets status
     animations: 'disabled',
     path: join(process.cwd(), 'output', 'playwright', 'work-item-creator.png')
   })
+})
+
+test('project Kanban counts and collapses columns without widening their neighbors', async () => {
+  await createWorkItem('Counted work item')
+  await page
+    .getByRole('region', { name: 'Work item details', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await page.setViewportSize({ width: 2200, height: 1000 })
+  const backlog = page.getByRole('region', { name: 'Backlog column', exact: true })
+  const planning = page.getByRole('region', { name: 'Planning column', exact: true })
+  const running = page.getByRole('region', { name: 'In progress column', exact: true })
+  await expect(backlog).toContainText('Backlog1')
+  await expect(planning).toContainText('Planning0')
+  await expect(page.getByRole('button', { name: 'Open Conversation', exact: true })).toHaveCount(0)
+  const create = await page
+    .getByRole('button', { name: 'New Work Item', exact: true })
+    .boundingBox()
+  const before = (await planning.boundingBox())!
+  const neighbor = (await running.boundingBox())!
+  expect(create!.y + create!.height).toBeLessThanOrEqual(before.y)
+  await planning.hover()
+  await planning.getByRole('button', { name: 'Collapse Planning column' }).click()
+  await expect(planning.getByRole('button', { name: 'Expand Planning column' })).toBeVisible()
+  expect((await planning.boundingBox())!.width).toBeLessThan(before.width)
+  expect((await running.boundingBox())!.width).toBeCloseTo(neighbor.width, 0)
+  expect((await running.boundingBox())!.x).toBeLessThan(neighbor.x)
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'kanban-wide-collapsed.png')
+  })
+  await page.reload()
+  await expect(planning.getByRole('button', { name: 'Expand Planning column' })).toBeVisible()
+  await planning.getByRole('button', { name: 'Expand Planning column' }).click()
+  await page.setViewportSize({ width: 900, height: 1000 })
+  const runningBefore = (await running.boundingBox())!.y
+  await planning.hover()
+  await planning.getByRole('button', { name: 'Collapse Planning column' }).click()
+  expect((await running.boundingBox())!.y).toBeLessThan(runningBefore)
+  expect((await planning.boundingBox())!.height).toBeLessThan(50)
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'kanban-narrow-collapsed.png')
+  })
+  await planning.getByRole('button', { name: 'Expand Planning column' }).click()
+  await expect(planning.getByRole('button', { name: 'Collapse Planning column' })).toBeVisible()
+})
+
+test('project editor opens a tab, autosaves fields and checks, and protects invalid drafts', async () => {
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const details = page.getByRole('region', { name: 'Project details', exact: true })
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  const description = details.getByRole('textbox', { name: 'Description', exact: true })
+  const persisted = async (): Promise<ProjectData> =>
+    page.evaluate(async () => {
+      const reply = await window.api.projects.request({ action: 'state' })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.projects[0]
+    })
+  await expect(page.getByRole('tab', { name: 'Edit E2E project', exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Edit Project' })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Work item timeline' })).toHaveCount(0)
+  await name.fill('  Updated project  ')
+  await description.focus()
+  await expect.poll(async () => (await persisted()).name).toBe('Updated project')
+  await expect(name).toHaveValue('Updated project')
+  await description.fill('Project description')
+  await name.focus()
+  await expect.poll(async () => (await persisted()).description).toContain('Project description')
+  await details.getByRole('button', { name: 'Add check', exact: true }).click()
+  await details.getByRole('textbox', { name: 'Check 1 name' }).fill('  Typecheck  ')
+  await details.getByRole('textbox', { name: 'Shell script' }).fill('  pnpm typecheck  ')
+  await name.focus()
+  await expect.poll(async () => (await persisted()).checks[0]?.name).toBe('Typecheck')
+  await expect.poll(async () => (await persisted()).checks[0]?.script).toBe('pnpm typecheck')
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'project-editor.png') })
+  await name.fill('')
+  await description.focus()
+  await expect(details.getByRole('alert')).toHaveText('Project name is required')
+  await page.getByRole('button', { name: 'Close Edit Updated project', exact: true }).click()
+  const unsaved = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await expect(unsaved).toBeVisible()
+  await unsaved.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(name).toHaveValue('')
+  expect((await persisted()).name).toBe('Updated project')
+  await name.fill('Updated project')
+  await name.blur()
+  await expect(details.getByRole('alert')).toHaveCount(0)
+  await details.getByRole('button', { name: 'Remove Typecheck' }).click()
+  await name.focus()
+  await expect.poll(async () => (await persisted()).checks.length).toBe(0)
+  await details.getByRole('button', { name: 'Delete Project', exact: true }).click()
+  const deletion = page.getByRole('dialog', { name: 'Delete Project', exact: true })
+  await expect(deletion).toContainText('all associated work items and runs')
+  await deletion.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await details.getByRole('button', { name: 'Updated project', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Updated project', exact: true })).toBeVisible()
 })

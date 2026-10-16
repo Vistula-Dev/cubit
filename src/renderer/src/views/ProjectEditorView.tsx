@@ -1,0 +1,115 @@
+import type { ReactNode } from 'react'
+import { Group, Stack, Text, UnstyledButton } from '@mantine/core'
+import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
+import { ProjectChecksInput } from '../components/ProjectChecksInput'
+import { ProjectColorInput } from '../components/ProjectColorInput'
+import { WorkItemDescriptionEditor } from '../components/WorkItemDescriptionEditor'
+import { WorkItemNameInput } from '../components/WorkItemNameInput'
+import type { Project } from '../models/Project'
+import { useSettings } from '../utils/useSettings'
+import { useProjectEditor, type EditProject, type ProjectEditor } from './useProjectEditor'
+
+interface ProjectEditorViewProps {
+  project: Project
+  onBack: (permanent?: boolean) => void
+  onDelete: () => Promise<void>
+  onEdit: EditProject
+}
+
+function ProjectEditorSection({
+  editor,
+  children
+}: {
+  editor: ProjectEditor
+  children: ReactNode
+}): React.JSX.Element {
+  return (
+    <div
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) void editor.save()
+      }}
+    >
+      {children}
+    </div>
+  )
+}
+
+function ProjectEditorFields({ editor }: { editor: ProjectEditor }): React.JSX.Element {
+  const { reply } = useSettings()
+  return (
+    <>
+      <Group wrap="nowrap" align="start">
+        <div className="min-w-0 flex-1">
+          <WorkItemNameInput
+            placeholder="Project name"
+            value={editor.draft.name}
+            onChange={(name) => editor.update({ name })}
+            onBlur={() => void editor.save()}
+          />
+        </div>
+        <ProjectColorInput
+          color={editor.draft.color}
+          onChange={(color) => {
+            editor.update({ color })
+            void editor.save()
+          }}
+        />
+      </Group>
+      <ProjectEditorSection editor={editor}>
+        <WorkItemDescriptionEditor
+          description={editor.draft.description}
+          onDescriptionChange={(description) => editor.update({ description })}
+          hideLabel
+          inline
+          hideToolbar={!reply.settings['workItem.richTextControls']}
+        />
+      </ProjectEditorSection>
+      <ProjectEditorSection editor={editor}>
+        <ProjectChecksInput
+          checks={editor.draft.checks}
+          onChange={(checks) => {
+            const removed = checks.length < editor.draft.checks.length
+            editor.update({ checks })
+            if (removed) void editor.save()
+          }}
+        />
+      </ProjectEditorSection>
+    </>
+  )
+}
+
+export default function ProjectEditorView({
+  project,
+  onBack,
+  onDelete,
+  onEdit
+}: ProjectEditorViewProps): React.JSX.Element {
+  const editor = useProjectEditor(project, onEdit)
+  return (
+    <main className="mx-auto w-full max-w-7xl p-4">
+      <Stack component="section" aria-label="Project details" gap="lg">
+        <UnstyledButton
+          className="self-start text-sm !text-foreground-secondary hover:underline"
+          onClick={() => onBack(false)}
+          onDoubleClick={() => onBack(true)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              onBack(true)
+            }
+          }}
+        >
+          {project.name}
+        </UnstyledButton>
+        <ProjectEditorFields editor={editor} />
+        {editor.error && <Text role="alert">{editor.error}</Text>}
+        <DeleteConfirmationControl
+          modal
+          confirmationText="Delete this project permanently? This will also discard all associated work items and runs."
+          label="Delete Project"
+          onDelete={onDelete}
+        />
+      </Stack>
+    </main>
+  )
+}

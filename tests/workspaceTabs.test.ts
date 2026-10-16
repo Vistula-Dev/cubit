@@ -239,3 +239,16 @@ test('legacy sessions migrate without losing selection, previews or drafts; corr
   })
   assert.deepEqual(recovered, migrated)
 })
+
+test('project editor tabs are distinct from Kanban, deduplicated and restored with drafts', () => {
+  const content: TabContent = { kind: 'projectEditor', entityId: 'p' }
+  let session = openTab(emptyWorkspace, project, false, 'board')
+  session = openTab(session, content, false, 'editor', 'board')
+  session.tabs[1].values = { 'project-draft': { name: 'Unsaved project' } }
+  session.tabs[0].values = { 'collapsed-columns': ['planning'] }
+  session = openTab(session, content, true, 'duplicate')
+  assert.equal(session.tabs.length, 2)
+  assert.equal(session.tabs[0].temporary, false)
+  assert.equal(activeTabId(session), 'editor')
+  assert.deepEqual(restoreWorkspace(JSON.parse(JSON.stringify(session))), session)
+})
