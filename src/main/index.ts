@@ -2,7 +2,7 @@ import { app, dialog, shell, BrowserWindow, ipcMain, nativeTheme } from 'electro
 import { join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import icon from '../../resources/icon.png?asset'
+import icon from '../../resources/favicon.png?asset'
 import { registerProviders } from './providers/ipc'
 import type { ProviderManager } from './providers/ProviderManager'
 import { PersistenceService } from './persistence/PersistenceService'
@@ -16,6 +16,12 @@ import { projectRequestSchema } from '../shared/projects'
 import { SettingsStore } from './settings/SettingsStore'
 import { registerSettings } from './settings/registerSettings'
 import { providerIds } from '../shared/providers'
+
+app.setName('Cubit')
+app.setPath(
+  'userData',
+  app.commandLine.getSwitchValue('user-data-dir') || join(app.getPath('appData'), 'cubit')
+)
 
 const rendererUrl = new URL(
   is.dev && process.env['ELECTRON_RENDERER_URL']
@@ -64,7 +70,7 @@ function createWindow(workspace?: WorkspaceWindowRequest): BrowserWindow {
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
     ...(process.platform !== 'darwin' ? { titleBarOverlay: true } : {}),
-    ...(process.platform === 'linux' ? { icon } : {}),
+    icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -140,7 +146,7 @@ function createWindow(workspace?: WorkspaceWindowRequest): BrowserWindow {
 app.whenReady().then(async () => {
   nativeTheme.themeSource = 'dark'
   // Set app user model id for windows
-  electronApp.setAppUserModelId('com.electron')
+  electronApp.setAppUserModelId('com.cubit.app')
 
   // Default open or close DevTools by F12 in development
   // and ignore CommandOrControl + R in production.

@@ -1,6 +1,6 @@
-# AI-Agile
+# Cubit
 
-AI-Agile coordinates human-guided software work with agentic execution inside a project's
+Cubit coordinates human-guided software work with agentic execution inside a project's
 canonical workspace.
 
 ## Language
@@ -176,7 +176,7 @@ Permission Request state. The renderer sends validated commands and displays que
 _Avoid_: Renderer-owned execution state, duplicated authority
 
 **Connect First**:
-AI-Agile connects to externally managed Model Provider servers by default. It manages a server only
+Cubit connects to externally managed Model Provider servers by default. It manages a server only
 when the adapter can prove ownership of that exact instance.
 _Avoid_: Inferred daemon ownership, stopping an external server
 

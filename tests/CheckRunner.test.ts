@@ -6,7 +6,7 @@ import test from 'node:test'
 import { CheckRunner } from '../src/main/checks/CheckRunner.ts'
 
 test('runs checks in order-sensitive shell mode and captures evidence', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-check-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-check-'))
   const runner = new CheckRunner()
   const script =
     "node -e \"process.exit(7)\"\nnode -e \"require('fs').writeFileSync('should-not-exist', 'bad')\""

@@ -25,7 +25,7 @@ export async function startCodexReadOnlyProcess(
   metadata: LocalModelMetadata,
   signal: AbortSignal
 ): Promise<CodexReadOnlyProcess> {
-  const home = await mkdtemp(join(tmpdir(), 'ai-agile-readonly-'))
+  const home = await mkdtemp(join(tmpdir(), 'cubit-readonly-'))
   const catalog = join(home, 'models.json')
   await writeFile(
     catalog,

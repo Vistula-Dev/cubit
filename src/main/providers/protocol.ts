@@ -17,7 +17,7 @@ export const rpcMessageSchema = z.union([
 ])
 export const initializeSchema = z.object({ userAgent: z.string().max(1000) })
 export const codexInitializeParams = {
-  clientInfo: { name: 'ai_agile', title: 'AI Agile', version: '1.0.0' },
+  clientInfo: { name: 'cubit', title: 'Cubit', version: '1.0.0' },
   capabilities: { experimentalApi: true, requestAttestation: false }
 } as const
 export const loginStartSchema = z.object({

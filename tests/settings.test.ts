@@ -10,7 +10,7 @@ import { defaultSettings, settingsRequestSchema, settingsSchema } from '../src/s
 import { defaultProviderConfig } from '../src/shared/providers.ts'
 
 test('settings validate known keys, use defaults, and patch without resetting other preferences', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-settings-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {
     const store = new SettingsStore(directory)
     await store.load()
@@ -46,7 +46,7 @@ test('settings validate known keys, use defaults, and patch without resetting ot
 })
 
 test('JSON edits reject conflicts and invalid values without changing the file; omitted keys reset to defaults', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-settings-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {
     const store = new SettingsStore(directory)
     await store.load()
@@ -73,7 +73,7 @@ test('JSON edits reject conflicts and invalid values without changing the file; 
 })
 
 test('external edits notify subscribers, keep last valid settings on errors, and recover after repair', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-settings-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   const store = new SettingsStore(directory)
   try {
     await store.load()
@@ -101,7 +101,7 @@ test('external edits notify subscribers, keep last valid settings on errors, and
 })
 
 test('migration keeps provider choices and encrypted credentials separate, with no duplicate provider settings', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-settings-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {
     const storage = {
       isEncryptionAvailable: () => true,
@@ -138,7 +138,7 @@ test('migration keeps provider choices and encrypted credentials separate, with 
 })
 
 test('rejected runtime changes preserve accepted settings and malformed startup files remain recoverable', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-settings-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {
     const store = new SettingsStore(directory)
     await store.load()

@@ -11,8 +11,6 @@ const configDirectory =
 
 if (!configDirectory) throw new Error('Could not locate the user configuration directory.')
 
-for (const appName of ['Electron', 'ai-agile']) {
-  const persistenceDirectory = join(configDirectory, appName, 'persistence')
-  rmSync(persistenceDirectory, { recursive: true, force: true })
-  console.log(`Removed persistent state: ${persistenceDirectory}`)
-}
+const persistenceDirectory = join(configDirectory, 'cubit', 'persistence')
+rmSync(persistenceDirectory, { recursive: true, force: true })
+console.log(`Removed persistent state: ${persistenceDirectory}`)

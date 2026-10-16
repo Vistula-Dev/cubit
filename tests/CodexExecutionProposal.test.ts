@@ -79,15 +79,15 @@ const fakeServer = String.raw`
       }});
     }
     if (message.method === 'thread/start') {
-      const provider = message.params.config?.model_providers?.ai_agile_ollama;
+      const provider = message.params.config?.model_providers?.cubit_ollama;
       const valid = message.params.cwd === process.cwd() &&
         message.params.sandbox === 'read-only' &&
         message.params.approvalPolicy === 'on-request' &&
         message.params.ephemeral === true &&
         message.params.model === 'local-model' &&
-        message.params.modelProvider === 'ai_agile_ollama' &&
+        message.params.modelProvider === 'cubit_ollama' &&
         message.params.personality === 'none' &&
-        message.params.threadSource === 'ai-agile-execution-proposal' &&
+        message.params.threadSource === 'cubit-execution-proposal' &&
         message.params.baseInstructions === undefined &&
         message.params.developerInstructions.includes('The task has two turns') &&
         message.params.config.project_doc_max_bytes === 0 &&
@@ -96,7 +96,7 @@ const fakeServer = String.raw`
       return send(valid
         ? { id: message.id, result: { thread: {
             id: 'thread-1', cwd: process.cwd(), model: 'local-model',
-            modelProvider: 'ai_agile_ollama'
+            modelProvider: 'cubit_ollama'
           } } }
         : { id: message.id, error: { code: -1, message: 'invalid thread' } });
     }
@@ -168,7 +168,7 @@ const input = {
 }
 
 test('runs inspect and estimate turns through Codex and records relevant repository tool calls', async () => {
-  const repository = await mkdtemp(join(tmpdir(), 'ai-agile-codex-proposal-'))
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-codex-proposal-'))
   const child = new OwnedProcess(
     process.execPath,
     ['-e', fakeServer],
@@ -202,7 +202,7 @@ test('runs inspect and estimate turns through Codex and records relevant reposit
 })
 
 test('rejects a proposal when the model does not inspect the repository', async () => {
-  const repository = await mkdtemp(join(tmpdir(), 'ai-agile-codex-proposal-'))
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-codex-proposal-'))
   const child = new OwnedProcess(
     process.execPath,
     ['-e', fakeServer],
@@ -227,7 +227,7 @@ test('rejects a proposal when the model does not inspect the repository', async 
 })
 
 test('declines POSIX reads outside the repository', async () => {
-  const repository = await mkdtemp(join(tmpdir(), 'ai-agile-codex-proposal-'))
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-codex-proposal-'))
   const child = new OwnedProcess(
     process.execPath,
     ['-e', fakeServer],
@@ -252,7 +252,7 @@ test('declines POSIX reads outside the repository', async () => {
 })
 
 test('declines PowerShell provider reads outside the repository', async () => {
-  const repository = await mkdtemp(join(tmpdir(), 'ai-agile-codex-proposal-'))
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-codex-proposal-'))
   const child = new OwnedProcess(
     process.execPath,
     ['-e', fakeServer],

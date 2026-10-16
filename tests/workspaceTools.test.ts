@@ -8,7 +8,7 @@ import test from 'node:test'
 import { WorkspaceToolsService } from '../src/main/repository/WorkspaceToolsService.ts'
 
 test('workspace tools browse files, reject escaping paths, and read live Git scopes', async () => {
-  const temporary = await mkdtemp(join(tmpdir(), 'ai-agile-tools-'))
+  const temporary = await mkdtemp(join(tmpdir(), 'cubit-tools-'))
   const root = join(temporary, 'repo')
   await mkdir(root)
   const git = (...args: string[]): string =>
@@ -69,7 +69,7 @@ test('workspace tools browse files, reject escaping paths, and read live Git sco
   } finally {
     // The junction must be removed before recursively removing its parent fixture.
     assert.equal(resolve(dirname(temporary)), resolve(tmpdir()))
-    assert.ok(basename(temporary).startsWith('ai-agile-tools-'))
+    assert.ok(basename(temporary).startsWith('cubit-tools-'))
     await unlink(join(root, 'escape')).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error
     })

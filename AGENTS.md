@@ -1,4 +1,4 @@
-# ai-agile
+# Cubit
 
 In this project we are developing an application to unify task management with agentic coding workflows.
 

@@ -146,7 +146,7 @@ async function launchApp(): Promise<void> {
 }
 
 test.beforeEach(async () => {
-  userData = await mkdtemp(join(tmpdir(), 'ai-agile-e2e-'))
+  userData = await mkdtemp(join(tmpdir(), 'cubit-e2e-'))
   await configureFakeCodex()
   await launchApp()
 })
@@ -155,6 +155,16 @@ test.afterEach(async () => {
   await app?.close().catch(() => undefined)
   app = undefined
   await rm(userData, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 })
+})
+
+test('Cubit branding is visible and the explicit data directory is preserved', async () => {
+  await expect(page).toHaveTitle('Cubit')
+  const logo = page.getByRole('img', { name: 'Cubit', exact: true })
+  await expect(logo).toBeVisible()
+  expect(await logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+  await expect(page.getByRole('banner', { name: 'Window title bar' })).toContainText('Cubit')
+  expect(await app!.evaluate(({ app }) => app.getName())).toBe('Cubit')
+  expect(await app!.evaluate(({ app }) => app.getPath('userData'))).toBe(userData)
 })
 
 test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {
@@ -521,13 +531,13 @@ test('terminal sessions support raw input, shell selection, splits, keyboard nav
   await expect(page.getByRole('tooltip')).toContainText('Starting directory:')
   await expect(page.getByRole('tooltip')).toContainText('Rich integration:')
   await page.mouse.move(0, 0)
-  await input().pressSequentially('echo AI_AGILE_TERMINAL_FIRST')
+  await input().pressSequentially('echo cubit_TERMINAL_FIRST')
   await input().press('Enter')
-  await expect.poll(output).toContain('AI_AGILE_TERMINAL_FIRST')
+  await expect.poll(output).toContain('cubit_TERMINAL_FIRST')
   await input().press('ArrowUp')
   await input().press('Enter')
   await expect
-    .poll(async () => (await output()).split('AI_AGILE_TERMINAL_FIRST').length)
+    .poll(async () => (await output()).split('cubit_TERMINAL_FIRST').length)
     .toBeGreaterThan(2)
   await page.keyboard.press('Control+Shift+5')
   await expect(panel.locator('.xterm:visible')).toHaveCount(2)
@@ -594,7 +604,7 @@ test('terminal sessions support raw input, shell selection, splits, keyboard nav
   await expect(panel).toBeHidden()
   await page.keyboard.press('Control+Backquote')
   await expect(panel.locator('.xterm:visible')).toHaveCount(2)
-  await expect.poll(output).toContain('AI_AGILE_TERMINAL_FIRST')
+  await expect.poll(output).toContain('cubit_TERMINAL_FIRST')
   for (let remaining = 3; remaining > 0; remaining--) {
     if (remaining > 1) {
       const entry = navigation.getByRole('button', { pressed: true }).locator('..')
@@ -823,7 +833,7 @@ test('Project terminals survive navigation and start other installed shell profi
     await panel.locator('.xterm:visible .xterm-helper-textarea').last().press('Control+Shift+W')
     await navigation.getByRole('button', { name: alternate.name, exact: true }).click()
     const input = panel.locator('.xterm:visible .xterm-helper-textarea')
-    await input.pressSequentially('echo AI_AGILE_ALTERNATE_SHELL')
+    await input.pressSequentially('echo cubit_ALTERNATE_SHELL')
     await input.press('Enter')
     if (alternate.name === 'pwsh' || alternate.name === 'powershell') {
       await expect
@@ -2194,7 +2204,7 @@ test('right sidebar switches from task conversation changes to Kanban overview a
   await expect(right).toContainText('review')
   await right.getByRole('tab', { name: 'Files', exact: true }).click()
   await right.getByRole('button', { name: 'package.json', exact: true }).click()
-  await expect(right.getByRole('tabpanel')).toContainText('"name": "ai-agile"')
+  await expect(right.getByRole('tabpanel')).toContainText('"name": "cubit"')
   await right.getByRole('tab', { name: 'Files', exact: true }).click()
   await right.getByRole('button', { name: 'AGENTS.md', exact: true }).click()
   await expect(right.getByRole('tab', { name: 'package.json', exact: true })).toHaveCount(1)
@@ -2203,7 +2213,7 @@ test('right sidebar switches from task conversation changes to Kanban overview a
     'true'
   )
   await right.getByRole('tab', { name: 'package.json', exact: true }).click()
-  await expect(right.getByRole('tabpanel')).toContainText('"name": "ai-agile"')
+  await expect(right.getByRole('tabpanel')).toContainText('"name": "cubit"')
   await right.getByRole('button', { name: 'Add supporting tab' }).click()
   await expect(page.getByRole('menuitem', { name: /Terminal/ })).toHaveCount(0)
   await page.getByRole('menuitem', { name: 'Agents', exact: true }).click()
@@ -2457,7 +2467,7 @@ test('sidebar drops open tabs in an empty workspace and tab dragging reorders th
   if (!tabBox) throw new Error('Missing project tab')
   const dragData = await page.evaluateHandle(() => {
     const transfer = new DataTransfer()
-    transfer.setData('application/x-ai-agile-tab', JSON.stringify({ tabId: 'preview' }))
+    transfer.setData('application/x-cubit-tab', JSON.stringify({ tabId: 'preview' }))
     transfer.effectAllowed = 'copyMove'
     return transfer
   })
@@ -2691,7 +2701,7 @@ test('multi-selection drags tabs together, group handles move whole groups, and 
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(1)
   const data = await page.evaluateHandle(() => {
     const transfer = new DataTransfer()
-    transfer.setData('application/x-ai-agile-tab', JSON.stringify({ tabId: 'hover' }))
+    transfer.setData('application/x-cubit-tab', JSON.stringify({ tabId: 'hover' }))
     return transfer
   })
   await page

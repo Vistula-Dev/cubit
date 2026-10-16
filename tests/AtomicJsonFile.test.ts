@@ -9,7 +9,7 @@ import { z } from 'zod'
 import { AtomicJsonFile } from '../src/main/persistence/AtomicJsonFile.ts'
 
 test('atomically saves validated documents and preserves corrupt data', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-'))
   const schemaVersion = { major: 1, minor: 1 }
   const documentSchema = z.object({
     schemaVersion: z.object({ major: z.number(), minor: z.number() }),
@@ -58,7 +58,7 @@ test(
     skip: process.platform !== 'win32'
   },
   async (context) => {
-    const directory = await mkdtemp(join(tmpdir(), 'ai-agile-'))
+    const directory = await mkdtemp(join(tmpdir(), 'cubit-'))
     const schemaVersion = { major: 1, minor: 1 }
     const schema = z.object({
       schemaVersion: z.object({ major: z.number(), minor: z.number() }),

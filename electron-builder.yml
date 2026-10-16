@@ -1,18 +1,15 @@
-appId: com.electron.app
-productName: ai-agile
+appId: com.cubit.app
+productName: Cubit
 directories:
   buildResources: build
 files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - out/**
+  - resources/**
+  - package.json
 asarUnpack:
   - resources/**
 win:
-  executableName: ai-agile
+  executableName: cubit
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}

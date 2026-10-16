@@ -9,7 +9,7 @@ test(
   'Linux shell discovery deduplicates executable aliases with the same invocation name',
   { skip: process.platform !== 'linux' },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'ai-agile-shells-'))
+    const directory = await mkdtemp(join(tmpdir(), 'cubit-shells-'))
     const originalShell = process.env.SHELL
     try {
       const alias = join(directory, 'sh')

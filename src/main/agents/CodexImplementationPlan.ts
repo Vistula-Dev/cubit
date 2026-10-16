@@ -62,7 +62,7 @@ export async function runCodexImplementationPlan(
           }
         : undefined,
       runId: input.runId,
-      threadSource: 'ai-agile-implementation-plan',
+      threadSource: 'cubit-implementation-plan',
       workItemId: input.workItemId
     },
     signal,

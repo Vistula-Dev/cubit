@@ -18,7 +18,7 @@ interface FakeShell {
 }
 
 test('interactive terminals pass raw input and output, preserve startup output, resize, exit and close independently', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-terminal-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-terminal-'))
   const events: TerminalEvent[] = []
   const children: FakeShell[] = []
   const openedScopes: TerminalScope[] = []

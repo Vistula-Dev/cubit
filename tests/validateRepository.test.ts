@@ -10,7 +10,7 @@ import { validateRepository } from '../src/main/repository/validateRepository.ts
 const execFileAsync = promisify(execFile)
 
 test('requires an existing Git working directory', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-'))
   try {
     assert.ok(await validateRepository(directory))
     await execFileAsync('git', ['init', directory])

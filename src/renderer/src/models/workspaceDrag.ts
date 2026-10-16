@@ -8,7 +8,7 @@ import {
   type WorkspaceSession
 } from './workspaceTabs.ts'
 
-export const workspaceDragType = 'application/x-ai-agile-tab'
+export const workspaceDragType = 'application/x-cubit-tab'
 
 export type WorkspaceDrag =
   { tabId: string; tabIds?: string[] } | { groupId: string } | { content: TabContent }

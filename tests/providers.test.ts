@@ -88,7 +88,7 @@ test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; mi
 })
 
 test('read-only Agent Run startup reports a safe directory error', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-run-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-run-'))
   const manager = new ProviderManager(new ProviderStore(directory, storage))
   try {
     await assert.rejects(
@@ -132,7 +132,7 @@ test('read-only Agent Run startup reports a safe directory error', async () => {
 })
 
 test('provider settings persist independently; credentials are encrypted and redacted, insecure storage fails closed', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-store-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-store-'))
   try {
     const store = new ProviderStore(directory, storage)
     await store.load()
@@ -232,7 +232,7 @@ test('invalid and oversized JSON-lines terminate the subprocess and reject pendi
 
 test('spawn failure is bounded and safe', async () => {
   const child = new OwnedProcess(
-    join(tmpdir(), 'missing-ai-agile-executable'),
+    join(tmpdir(), 'missing-cubit-executable'),
     [],
     process.env,
     tmpdir(),
@@ -287,7 +287,7 @@ test('stopping a runtime also terminates its child processes', async () => {
 })
 
 test('Ollama discovery validates HTTP models, does not invent efforts, and leaves an external server running', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-ollama-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-ollama-'))
   let invalid = false
   let hanging = false
   const server = createServer((request, response) => {
@@ -392,7 +392,7 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
 })
 
 test('LM Studio loads dynamic models from localhost and leaves an external server running', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-lmstudio-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-lmstudio-'))
   const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json')
     response.end(

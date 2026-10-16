@@ -1,30 +1,26 @@
-# Improving the project view
+# Adding the brand
 
-We will be improving the project view.
+We will add a proper brand to the application.
 
-## Appearance and composition
+## Current state
 
-- Remove the "Open conversation" button
-- Remove the "Kanban/automation" switch
-  - Kanban should be the only view for now
-- Move the "New work item" button outside the "Backlog" category.
-  - Make it a proper button above the Kanban columns, aligned to the left.
-- Reduce vertical padding on column headers.
-- Add a work item counter to columns. Make it a white circle/pill with the number inside. The number should be in the column's color.
+Instead of a proper name, the application uses the placeholder "ai-agile".
 
-### Column collapsing
+## The brand
 
-- Add a collapse button to column headers.
-- The button should only be visible on hover.
-- The button should collapse the column to a vertical stripe.
-- The collapsed column should display its name and WI counter rotated clockwise to fit.
-- Clicking the collapsed column should uncollapse it.
-- When a column is collapsed, other columns should move to the left to compensate, but not increase their size.
-- In the vertical layout (narrow screen), the category should simply collapse to its header with anything below moving up accordingly.
+The name of the application shall be Cubit. The logo is located at resources/favicon.png. The colors remain unchanged.
 
-## Other business
+## Places to change
 
-Change the project editor to be a tab instead of a modal. Make it match the design and behavior of the work item editor, except for the timeline. Try your best with the checks section but it's not too important at this stage.
+- Where a human-readable name is needed, replace both "AI Agile" and "ai-agile" with "Cubit".
+- Where a machine-readable name is needed (code, data, file paths), use "cubit" instead.
+- For the left sidebar, use the logo available at resources/banner.png. Scale it to use approximately as much space as the placeholder.
+- For the application icon, replace the Electron logo with the branded one.
+- The names "AI Agile", "ai-agile", and any other spellings should not remain anywhere in the UI or the codebase.
+
+## Transition
+
+You must not create any legacy code to read existing saved JSONs. Provide a transition guide instead. This app is pre-alpha and has literally 2 users, nobody will suffer.
 
 ## Final remarks
 
