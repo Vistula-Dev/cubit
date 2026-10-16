@@ -295,3 +295,43 @@ body {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 }
+
+.kanban-layout {
+  container-type: inline-size;
+}
+.kanban-columns {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.kanban-expand {
+  padding: 6px 8px;
+}
+@container (min-width: 1000px) {
+  .kanban-columns {
+    flex-direction: row;
+    align-items: stretch;
+  }
+  .kanban-column {
+    flex: 0 0 calc((100% - 3.75rem) / 6);
+  }
+  .kanban-column-collapsed {
+    flex-basis: 2.5rem;
+    min-height: 12rem;
+  }
+  .kanban-expand {
+    height: 100%;
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 8px 0;
+  }
+  .kanban-collapsed-label {
+    position: absolute;
+    top: 8px;
+    left: calc(50% + 10px);
+    transform: rotate(90deg);
+    transform-origin: top left;
+  }
+}

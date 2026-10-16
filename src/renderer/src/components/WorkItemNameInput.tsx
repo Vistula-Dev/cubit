@@ -4,12 +4,14 @@ interface WorkItemNameInputProps {
   error?: string
   onBlur?: () => void
   onChange: (name: string) => void
+  placeholder?: string
   required?: boolean
   value: string
 }
 
 export function WorkItemNameInput({
   onChange,
+  placeholder = 'Work item name',
   ...props
 }: WorkItemNameInputProps): React.JSX.Element {
   return (
@@ -18,7 +20,7 @@ export function WorkItemNameInput({
       aria-label="Name"
       autosize
       minRows={1}
-      placeholder="Work item name"
+      placeholder={placeholder}
       onChange={(event) => onChange(event.currentTarget.value)}
       styles={{
         input: {

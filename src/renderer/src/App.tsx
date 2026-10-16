@@ -3,6 +3,7 @@ import { type KanbanColumnId, type KanbanItemOrder } from './models/kanban'
 import { WorkItem } from './models/WorkItem'
 import { recordExecutionProposalRun, recordImplementationPlanRun } from './models/agentRuns'
 import KanbanView from './views/KanbanView'
+import ProjectEditorView from './views/ProjectEditorView'
 import WorkItemView from './views/WorkItemView'
 import WorkbenchLayout from './components/WorkbenchLayout'
 import Sidebar from './components/Sidebar'
@@ -464,33 +465,23 @@ function ConversationWorkspace({
 }
 
 function ProjectWorkspace({
-  onOpenConversation,
+  onEditProject,
   onOpenWorkItem,
   project,
   state
 }: {
-  onOpenConversation: (conversationId?: string) => void
+  onEditProject: () => void
   onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
   project: Project
   state: AppState
 }): React.JSX.Element {
   return (
     <KanbanView
-      agentRuns={state.agentRuns}
-      onCancelAgentRun={state.cancelAgentRun}
       onCreateWorkItem={state.createWorkItem}
       projects={state.projects}
-      onDeleteProject={() => state.deleteProject(project)}
-      onDecideImplementationPlan={state.decideImplementationPlan}
-      onEditProject={(name, description, color, checks) =>
-        state.editProject(project, name, description, color, checks)
-      }
-      onGenerateExecutionProposal={state.generateExecutionProposal}
-      onGenerateImplementationPlan={state.generateImplementationPlan}
+      onEditProject={onEditProject}
       onMoveWorkItem={state.moveWorkItem}
-      onOpenConversation={onOpenConversation}
       onOpenWorkItem={onOpenWorkItem}
-      onResetWorkItem={state.resetWorkItem}
       project={project}
       workItems={state.workItems.filter((workItem) => workItem.projectId === project.id)}
     />
@@ -606,6 +597,8 @@ function tabTitle(tab: WorkspaceTab, state: AppState, conversations: Conversatio
       return 'Supporting panel'
     case 'inbox':
       return 'Inbox'
+    case 'projectEditor':
+      return `Edit ${state.projects.find(({ id }) => id === content.entityId)?.name ?? 'Project'}`
     case 'project':
       return state.projects.find(({ id }) => id === content.entityId)?.name ?? 'Project'
     case 'workItem':
@@ -665,16 +658,27 @@ function WorkspaceTabContent({
       const project = state.projects.find(({ id }) => id === content.entityId)
       return project ? (
         <ProjectWorkspace
-          onOpenConversation={(id) =>
-            tabs.open(
-              { kind: 'conversation', entityId: id ?? null, projectId: project.id },
-              false,
-              tab.id
-            )
+          onEditProject={() =>
+            tabs.open({ kind: 'projectEditor', entityId: project.id }, false, tab.id)
           }
           onOpenWorkItem={openWorkItem}
           project={project}
           state={state}
+        />
+      ) : null
+    }
+    case 'projectEditor': {
+      const project = state.projects.find(({ id }) => id === content.entityId)
+      return project ? (
+        <ProjectEditorView
+          project={project}
+          onBack={(permanent = false) =>
+            tabs.open({ kind: 'project', entityId: project.id }, permanent, tab.id)
+          }
+          onDelete={() => state.deleteProject(project)}
+          onEdit={(name, description, color, checks) =>
+            state.editProject(project, name, description, color, checks)
+          }
         />
       ) : null
     }
@@ -715,7 +719,7 @@ function WorkspaceNavigation({
 }): React.JSX.Element {
   const content = tabs.session.tabs.find(({ id }) => id === activeTabId(tabs.session))?.content
   const projectId =
-    content?.kind === 'project'
+    content?.kind === 'project' || content?.kind === 'projectEditor'
       ? content.entityId
       : content?.kind === 'conversation'
         ? content.projectId
@@ -765,7 +769,7 @@ function Workspace(): React.JSX.Element {
       const valid = current.tabs.filter(({ content }) => {
         if (content.kind === 'supporting') return false
         if (content.kind === 'inbox') return true
-        if (content.kind === 'project')
+        if (content.kind === 'project' || content.kind === 'projectEditor')
           return state.projects.some(({ id }) => id === content.entityId)
         if (content.kind === 'workItem')
           return state.workItems.some(({ id }) => id === content.entityId)
@@ -790,7 +794,7 @@ function Workspace(): React.JSX.Element {
       id === (content?.kind === 'workItem' ? content.entityId : activeConversation?.workItemId)
   )
   const terminalProjectId =
-    content?.kind === 'project'
+    content?.kind === 'project' || content?.kind === 'projectEditor'
       ? content.entityId
       : content?.kind === 'conversation'
         ? content.projectId

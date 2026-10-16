@@ -21,8 +21,8 @@ import {
   useSortable,
   verticalListSortingStrategy
 } from '@dnd-kit/sortable'
-import { GearSixIcon, PlusIcon } from '@phosphor-icons/react'
-import { Badge, Button, Card, Group, Stack, Text } from '@mantine/core'
+import { GearSixIcon, CaretLeftIcon } from '@phosphor-icons/react'
+import { ActionIcon, Badge, Card, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import {
   kanbanColumns,
   type KanbanColumn,
@@ -38,9 +38,9 @@ import {
 } from '@renderer/models/kanban'
 import { WorkItem } from '@renderer/models/WorkItem'
 import { useRef, useState } from 'react'
+import { useTabValue } from './tabContext'
 
 interface KanbanBoardProps {
-  onCreateWorkItem: () => void
   onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
   onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
   workItems: WorkItem[]
@@ -57,7 +57,8 @@ interface WorkItemDetailsProps {
 
 interface KanbanColumnProps {
   column: KanbanColumn
-  footer?: React.ReactNode
+  collapsed: boolean
+  onToggle: () => void
   onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
   workItems: WorkItem[]
 }
@@ -133,34 +134,102 @@ function KanbanCard({ onOpenWorkItem, workItem }: KanbanCardProps): React.JSX.El
   )
 }
 
+function ColumnLabel({
+  column,
+  count
+}: {
+  column: KanbanColumn
+  count: number
+}): React.JSX.Element {
+  return (
+    <span className="flex items-center gap-2 whitespace-nowrap font-bold">
+      {column.name}
+      <span
+        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-foreground px-1 text-xs"
+        style={{ color: column.color }}
+      >
+        {count}
+      </span>
+    </span>
+  )
+}
+
+function ColumnHeader({
+  column,
+  count,
+  onToggle
+}: {
+  column: KanbanColumn
+  count: number
+  onToggle: () => void
+}): React.JSX.Element {
+  return (
+    <Group
+      className="group rounded-t-md !text-foreground"
+      gap={4}
+      justify="space-between"
+      px="xs"
+      py={6}
+      wrap="nowrap"
+      style={{ backgroundColor: column.color }}
+    >
+      <ColumnLabel column={column} count={count} />
+      <ActionIcon
+        aria-label={`Collapse ${column.name} column`}
+        aria-expanded={true}
+        className="shrink-0 !bg-transparent !text-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        onClick={onToggle}
+        size="xs"
+        variant="transparent"
+      >
+        <CaretLeftIcon aria-hidden />
+      </ActionIcon>
+    </Group>
+  )
+}
+
 function KanbanColumn({
   column,
-  footer,
+  collapsed,
+  onToggle,
   onOpenWorkItem,
   workItems
 }: KanbanColumnProps): React.JSX.Element {
   const { isOver, setNodeRef } = useDroppable({ id: column.id })
-
   return (
     <section
-      className={`min-h-48 rounded-md ${isOver ? 'bg-background-secondary' : ''}`}
+      aria-label={`${column.name} column`}
+      className={`kanban-column min-w-0 rounded-md ${collapsed ? 'kanban-column-collapsed' : 'min-h-48'} ${isOver ? 'bg-background-secondary' : ''}`}
       ref={setNodeRef}
     >
-      <Text className="rounded-t-md font-bold" p="md" style={{ backgroundColor: column.color }}>
-        {column.name}
-      </Text>
-      <SortableContext
-        id={column.id}
-        items={workItems.map(({ id }) => id)}
-        strategy={verticalListSortingStrategy}
-      >
-        <Stack gap="xs" p="xs" pb={footer ? 'xs' : 'xl'}>
-          {workItems.map((workItem) => (
-            <KanbanCard key={workItem.id} onOpenWorkItem={onOpenWorkItem} workItem={workItem} />
-          ))}
-        </Stack>
-      </SortableContext>
-      {footer}
+      {collapsed ? (
+        <UnstyledButton
+          aria-label={`Expand ${column.name} column`}
+          aria-expanded={false}
+          className="kanban-expand w-full rounded-md !text-foreground"
+          style={{ backgroundColor: column.color }}
+          onClick={onToggle}
+        >
+          <span className="kanban-collapsed-label">
+            <ColumnLabel column={column} count={workItems.length} />
+          </span>
+        </UnstyledButton>
+      ) : (
+        <>
+          <ColumnHeader column={column} count={workItems.length} onToggle={onToggle} />
+          <SortableContext
+            id={column.id}
+            items={workItems.map(({ id }) => id)}
+            strategy={verticalListSortingStrategy}
+          >
+            <Stack gap="xs" p="xs" pb="xl">
+              {workItems.map((workItem) => (
+                <KanbanCard key={workItem.id} onOpenWorkItem={onOpenWorkItem} workItem={workItem} />
+              ))}
+            </Stack>
+          </SortableContext>
+        </>
+      )}
     </section>
   )
 }
@@ -289,45 +358,36 @@ function useKanbanDrag(
 
 interface KanbanColumnsProps {
   getColumnItems: (columnId: KanbanColumnId) => WorkItem[]
-  onCreateWorkItem: () => void
   onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
 }
 
-function KanbanColumns({
-  getColumnItems,
-  onCreateWorkItem,
-  onOpenWorkItem
-}: KanbanColumnsProps): React.JSX.Element {
+function KanbanColumns({ getColumnItems, onOpenWorkItem }: KanbanColumnsProps): React.JSX.Element {
+  const [collapsed, setCollapsed] = useTabValue<KanbanColumnId[]>('collapsed-columns', [])
   return (
-    <div className="grid gap-3 xl:grid-cols-6">
-      {kanbanColumns.map((column) => (
-        <KanbanColumn
-          column={column}
-          footer={
-            column.id === 'backlog' ? (
-              <Button
-                className="hover:!bg-background-secondary"
-                c="dimmed"
-                fullWidth
-                leftSection={<PlusIcon aria-hidden size={16} />}
-                onClick={onCreateWorkItem}
-                variant="transparent"
-              >
-                New Work Item
-              </Button>
-            ) : undefined
-          }
-          key={column.id}
-          onOpenWorkItem={onOpenWorkItem}
-          workItems={getColumnItems(column.id)}
-        />
-      ))}
+    <div className="kanban-layout">
+      <div className="kanban-columns">
+        {kanbanColumns.map((column) => (
+          <KanbanColumn
+            column={column}
+            collapsed={collapsed.includes(column.id)}
+            onToggle={() =>
+              setCollapsed((current) =>
+                current.includes(column.id)
+                  ? current.filter((id) => id !== column.id)
+                  : [...current, column.id]
+              )
+            }
+            key={column.id}
+            onOpenWorkItem={onOpenWorkItem}
+            workItems={getColumnItems(column.id)}
+          />
+        ))}
+      </div>
     </div>
   )
 }
 
 function KanbanBoard({
-  onCreateWorkItem,
   onMoveWorkItem,
   onOpenWorkItem,
   workItems
@@ -345,7 +405,6 @@ function KanbanBoard({
     >
       <KanbanColumns
         getColumnItems={drag.getColumnItems}
-        onCreateWorkItem={onCreateWorkItem}
         onOpenWorkItem={(workItem) => {
           if (drag.draggedWorkItemIdRef.current !== workItem.id) onOpenWorkItem(workItem)
         }}

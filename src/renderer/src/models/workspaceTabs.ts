@@ -1,5 +1,6 @@
 export type TabContent =
   | { kind: 'project'; entityId: string }
+  | { kind: 'projectEditor'; entityId: string }
   | { kind: 'workItem'; entityId: string }
   | { kind: 'conversation'; entityId: string | null; projectId: string }
   | { kind: 'inbox' }
@@ -326,6 +327,7 @@ export function restoreWorkspace(value: unknown): WorkspaceSession {
     if (!(
       content.kind === 'inbox' ||
       ((content.kind === 'project' ||
+        content.kind === 'projectEditor' ||
         content.kind === 'workItem' ||
         content.kind === 'supporting') &&
         typeof content.entityId === 'string') ||
