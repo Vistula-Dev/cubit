@@ -1,14 +1,4 @@
-import {
-  ActionIcon,
-  Group,
-  Menu,
-  Modal,
-  Popover,
-  Stack,
-  Text,
-  TextInput,
-  Tooltip
-} from '@mantine/core'
+import { ActionIcon, Group, Menu, Popover, Stack, Text, TextInput, Tooltip } from '@mantine/core'
 import {
   BellIcon,
   CaretDownIcon,
@@ -36,11 +26,11 @@ import type { TabContent } from '../models/workspaceTabs'
 import { startWorkspaceDrag } from '../models/workspaceDrag'
 import ProviderSettings from './ProviderSettings'
 import UsageLimit from './UsageLimit'
+import SearchModal from './SearchModal'
 import {
   avatarTextColor,
   getConversationState,
   latestMessage,
-  matchesConversation,
   type SidebarConversationState
 } from './sidebarState'
 
@@ -326,89 +316,6 @@ function UsagePanel({ opened }: { opened: boolean }): React.JSX.Element {
   )
 }
 
-function SearchModal({
-  conversations,
-  onClose,
-  onOpenConversation,
-  onOpenProject,
-  onOpenWorkItem,
-  opened,
-  projects,
-  workItems
-}: Pick<
-  SidebarProps,
-  | 'conversations'
-  | 'onOpenConversation'
-  | 'onOpenProject'
-  | 'onOpenWorkItem'
-  | 'projects'
-  | 'workItems'
-> & {
-  onClose: () => void
-  opened: boolean
-}): React.JSX.Element {
-  const [query, setQuery] = useState('')
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => () => clearTimeout(closeTimer.current), [])
-  const text = query.trim().toLocaleLowerCase()
-  const matches = (value: string): boolean => value.toLocaleLowerCase().includes(text)
-  const results = text
-    ? [
-        ...projects
-          .filter(({ name, description }) => matches(name) || matches(description))
-          .map((item) => ({
-            id: item.id,
-            label: item.name,
-            kind: 'Project',
-            open: (permanent?: boolean) => onOpenProject(item, permanent)
-          })),
-        ...workItems
-          .filter(({ name, description }) => matches(name) || matches(description))
-          .map((item) => ({
-            id: item.id,
-            label: item.name,
-            kind: 'Task',
-            open: (permanent?: boolean) => onOpenWorkItem(item, permanent)
-          })),
-        ...conversations
-          .filter((item) => matchesConversation(item, text))
-          .map((item) => ({
-            id: item.id,
-            label: item.title,
-            kind: 'Conversation',
-            open: (permanent?: boolean) => onOpenConversation(item, permanent)
-          }))
-      ]
-    : []
-  return (
-    <Modal onClose={onClose} opened={opened} title="Search" size="lg">
-      <TextInput
-        aria-label="Search projects, tasks, and conversations"
-        data-autofocus
-        leftSection={<MagnifyingGlassIcon aria-hidden size={16} />}
-        onChange={(event) => setQuery(event.currentTarget.value)}
-        placeholder="Search projects, tasks, and conversations"
-        value={query}
-      />
-      <Stack gap={2} mt="sm">
-        {results.map((result) => (
-          <NavigationRow
-            key={result.id}
-            label={`${result.kind} · ${result.label}`}
-            onClick={(permanent) => {
-              clearTimeout(closeTimer.current)
-              result.open(permanent)
-              if (permanent) onClose()
-              else closeTimer.current = setTimeout(onClose, 350)
-            }}
-          />
-        ))}
-        {text && !results.length && <Text size="sm">No results</Text>}
-      </Stack>
-    </Modal>
-  )
-}
-
 function ConversationModeButton({
   icon,
   label,
@@ -504,8 +411,8 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
         setSearchOpen(true)
       }
     }
-    window.addEventListener('keydown', onShortcut)
-    return () => window.removeEventListener('keydown', onShortcut)
+    window.addEventListener('keydown', onShortcut, true)
+    return () => window.removeEventListener('keydown', onShortcut, true)
   }, [])
   return (
     <aside

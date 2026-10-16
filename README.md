@@ -111,6 +111,13 @@ workspace, it retains the previous search shortcut.
 $ pnpm install
 ```
 
+If an earlier install left `pnpm dev` failing with `Error: Electron uninstall`, restore
+the executable after installing the updated dependencies:
+
+```bash
+$ pnpm rebuild electron
+```
+
 ### Development
 
 ```bash

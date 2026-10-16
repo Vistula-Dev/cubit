@@ -2,6 +2,8 @@ shamefullyHoist: true
 
 overrides:
   react-remove-scroll: 2.6.3
+  # yauzl 2 can silently truncate Electron extraction on newer Node.js versions.
+  extract-zip>yauzl: 3.4.0
 
 allowBuilds:
   '@parcel/watcher': true

@@ -1,6 +1,6 @@
-# Improving the terminal
+# Improving the search modal
 
-We will be improving the terminal.
+We will be improving the search modal.
 
 ## General behavior
 
@@ -9,11 +9,13 @@ We will be improving the terminal.
 - The terminal will act like a normal user terminal, with no restrictions beyond those imposed by the operating system.
 - The terminal will offer multiple shells, as available on the machine.
 
-## Specific behavior
-
-There is a copy of the VS Code directory at C:\GitHub\vscode. Set up the terminal panel to match the behavior there as closely as possible within our setup. Omit options that are not useful or hard to implement in our application.
-
-In particular:
+- Remove the superfluous "Search" header and the X button.
+- Make the placeholder in the text entry muted, keeping user input foreground.
+- Each result should consist of an icon indicating its type (project/conversation/work item), followed by its name in foreground color.
+- If the match was in the content rather than the name, there should be a contextual snippet below the name line.
+  - In that case, the matching string should be highlighted.
+  - The context should be roughly 3 words on either side of the hit, and be surrounded by ellipses unless it hits the beginning/end of the relevant content.
+- Add a selector to choose whether to search projects only, conversations only, work items only, or all three, defaulting to all three. It should be to the right of the text entry and primarily use icons.
 
 - There should be a brief description of the active terminal.
 - It should be possible to open multiple terminals of different kinds.
@@ -28,7 +30,9 @@ In particular:
 
 ## Appearance
 
-The terminal should match the design of our application. The active terminal should fill the space available to it, without a visible box or border.
+- The current behavior is mostly correct.
+- If practical, implement basic fuzzy search (i.e., "hell wld" should find "hello world" since all characters appear in the correct order). Globs, regex, and other advanced search grammars are out of scope.
+- Make sure Ctrl+K always opens search, at least when no other modals are open.
 
 ## Final remarks
 

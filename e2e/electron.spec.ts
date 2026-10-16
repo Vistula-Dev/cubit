@@ -949,13 +949,78 @@ test('search shortcut and sidebar control focus the search input', async () => {
     process.platform === 'darwin' ? 'Meta+P' : 'Control+P'
   )
 
+  await page.evaluate(() => {
+    document.addEventListener('keydown', (event) => event.stopPropagation(), { once: true })
+  })
   await page.keyboard.press(shortcut)
   const searchInput = page.getByRole('dialog', { name: 'Search' }).getByRole('textbox')
   await expect(searchInput).toBeFocused()
+  const searchDialog = page.getByRole('dialog', { name: 'Search' })
+  await expect(searchDialog.getByRole('heading')).toHaveCount(0)
+  await expect(searchDialog.getByRole('button', { name: 'Close' })).toHaveCount(0)
+  await expect(searchDialog.getByRole('button', { name: 'Search all types' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  for (const name of ['Search projects', 'Search work items', 'Search conversations']) {
+    await searchDialog.getByRole('button', { name, exact: true }).click()
+    await expect(searchDialog.getByRole('button', { name, exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+  }
+  await searchDialog.getByRole('button', { name: 'Search all types' }).click()
   await page.keyboard.press('Escape')
 
   await sidebarSearch.click()
   await expect(searchInput).toBeFocused()
+})
+
+test('search fuzzy toggle resets to the saved preference on every opening', async () => {
+  await page.evaluate(async (repositoryLocation) => {
+    const reply = await window.api.projects.request({
+      action: 'create',
+      name: 'Hello world',
+      description: '',
+      color: 'var(--color-foreground)',
+      repositoryLocation
+    })
+    if (reply.error) throw new Error(reply.error)
+  }, process.cwd())
+  await page.reload()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const section = settings.getByRole('region', { name: 'Search', exact: true })
+  const preference = section.getByRole('switch', { name: 'Fuzzy search by default' })
+  await expect(preference).toBeChecked()
+  await preference.uncheck()
+  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await page.keyboard.press('Escape')
+
+  const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
+  const fuzzy = page
+    .getByRole('dialog', { name: 'Search', exact: true })
+    .getByRole('button', { name: 'Fuzzy search', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Search', exact: true })
+  const result = dialog.getByRole('button', { name: 'Hello world' })
+  for (const preferred of [false, true]) {
+    await page.evaluate(async (value) => {
+      await window.api.settings.request({ action: 'patch', patch: { 'search.fuzzy': value } })
+    }, preferred)
+    await page.keyboard.press(shortcut)
+    await expect(fuzzy).toHaveAttribute('aria-pressed', String(preferred))
+    await dialog.getByRole('textbox').fill('hell wld')
+    await expect(result).toHaveCount(preferred ? 1 : 0)
+    await fuzzy.click()
+    await expect(fuzzy).toHaveAttribute('aria-pressed', String(!preferred))
+    await expect(result).toHaveCount(preferred ? 0 : 1)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press(shortcut)
+    await expect(fuzzy).toHaveAttribute('aria-pressed', String(preferred))
+    await expect(result).toHaveCount(preferred ? 1 : 0)
+    await page.keyboard.press('Escape')
+  }
 })
 
 test('Project creation keeps an actionable repository failure open for correction', async () => {
@@ -2768,7 +2833,7 @@ test('workspace keyboard controls reorder, split, focus groups, maximize, pin an
     'aria-selected',
     'true'
   )
-  await page.keyboard.press('Control+p')
+  await page.keyboard.press('Control+k')
   await expect(page.getByRole('dialog', { name: 'Search' }).getByRole('textbox')).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -2789,27 +2854,27 @@ test('workspace keyboard controls reorder, split, focus groups, maximize, pin an
   await expect(page.getByRole('region', { name: 'Editor group', exact: true }).first()).toHaveClass(
     /ring-1/
   )
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('Control+Shift+k')
   await page.keyboard.press('Control+ArrowRight')
   await expect(
     page.getByRole('tablist', { name: 'Workspace tabs' }).first().getByRole('tab')
   ).toHaveText(['Inbox'])
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('Control+Shift+k')
   await page.keyboard.press('m')
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(1)
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('Control+Shift+k')
   await page.keyboard.press('m')
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(2)
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('Control+Shift+k')
   await page.keyboard.press('Shift+Enter')
   await expect(page.locator('[aria-label="Pinned tab"]')).toHaveCount(1)
   await page.keyboard.press('Control+w')
   await page.keyboard.press('Control+Shift+t')
   await expect(page.getByRole('tab', { name: 'E2E project', exact: true })).toHaveCount(2)
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('Control+Shift+k')
   await page.keyboard.press('Control+Shift+Backslash')
   await expect(page.getByRole('tabpanel', { name: 'E2E project', exact: true })).toHaveCount(2)
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('Control+Shift+k')
   await page.keyboard.press('ArrowRight')
   await expect(page.locator('[id$="-inner"][role="tabpanel"]')).toBeFocused()
 })
