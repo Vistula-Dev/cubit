@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { executionLimitsSchema } from './executionProposal.ts'
+import { executionLimitsSchema } from './difficultyEstimate.ts'
 import { providerIdSchema } from './providers.ts'
 
 const runNameAdjectives = [

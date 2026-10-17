@@ -1,11 +1,11 @@
-import type { ExecutionProposal } from '../../shared/executionProposal.ts'
+import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import {
   implementationPlanSections,
   type ImplementationPlan
 } from '../../shared/implementationPlan.ts'
 
 export interface ImplementationPlanPromptInput {
-  executionProposal: ExecutionProposal
+  difficultyEstimate: DifficultyEstimate
   previousPlan?: ImplementationPlan
   rejectionComment?: string
   workItemDescription: string
@@ -47,7 +47,7 @@ Use these exact level-two headings in this order:
 
 ${requiredSections}
 
-If the Execution Proposal marks the task absurd, explain why in Scope and omit every other section. Otherwise include every heading, even when an allowed-empty section has no entries.
+If the Difficulty Estimate marks the task absurd, explain why in Scope and omit every other section. Otherwise include every heading, even when an allowed-empty section has no entries.
 
 Stay within the Work Item scope. Do not invent features. Ground the plan in actual repository entities, paths, patterns, and checks. Do not implement the Work Item.
 
@@ -57,7 +57,7 @@ function promptEvidence(input: ImplementationPlanPromptInput): string {
   return JSON.stringify(
     {
       workItem: { name: input.workItemName, description: input.workItemDescription },
-      executionProposal: input.executionProposal,
+      difficultyEstimate: input.difficultyEstimate,
       ...(input.previousPlan && input.rejectionComment
         ? {
             correction: {
@@ -83,13 +83,13 @@ export function buildImplementationPlanPrompt(input: ImplementationPlanPromptInp
 }
 
 function minimumImplementationSteps(input: ImplementationPlanPromptInput): number {
-  if (input.executionProposal.difficulty === 'trivial') return 1
-  if (input.executionProposal.difficulty === 'easy') return 2
+  if (input.difficultyEstimate.difficulty === 'trivial') return 1
+  if (input.difficultyEstimate.difficulty === 'easy') return 2
   return 3
 }
 
 function localPlanContract(input: ImplementationPlanPromptInput): string {
-  if (input.executionProposal.difficulty === 'absurd')
+  if (input.difficultyEstimate.difficulty === 'absurd')
     return `Return only this structure:\n\n## Scope\nExplain why the task is ungrounded using the Work Item and repository evidence. Do not add other sections.`
 
   return `Return only this structure, replacing every instruction with repository-grounded content:
@@ -144,7 +144,7 @@ export function localImplementationPlanQualityIssues(
     name: heading[1]
   }))
   const expected =
-    input.executionProposal.difficulty === 'absurd' ? ['Scope'] : [...implementationPlanSections]
+    input.difficultyEstimate.difficulty === 'absurd' ? ['Scope'] : [...implementationPlanSections]
   const issues: string[] = []
 
   if (plan.slice(0, headings[0]?.index ?? plan.length).trim())
@@ -153,7 +153,7 @@ export function localImplementationPlanQualityIssues(
     issues.push(
       `Use each required level-two heading exactly once and in order: ${expected.join(', ')}.`
     )
-  if (input.executionProposal.difficulty === 'absurd') {
+  if (input.difficultyEstimate.difficulty === 'absurd') {
     if (!sections[0]?.content) issues.push('Explain the repository-grounded conclusion in Scope.')
     return issues
   }

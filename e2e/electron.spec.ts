@@ -1,3 +1,4 @@
+import { implementationPlanSections } from '../src/shared/implementationPlan'
 import { execFileSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -65,6 +66,7 @@ lines.on('line', (line) => {
   }
   if (request.method === 'turn/start') {
     const id = 'fake-turn-' + ++turn
+    const planResponse = request.params.input.find((item) => item.type === 'text' && item.text.startsWith('PLAN_RESPONSE:'))?.text.slice('PLAN_RESPONSE:'.length)
     const implementation = request.params.input.some((item) => item.type === 'text' && item.text.startsWith('Implement the approved Implementation Plan'))
     if (implementation) {
       require('node:fs').writeFileSync(require('node:path').join(runDirectory, 'implemented-' + turn + '.txt'), 'done')
@@ -82,7 +84,7 @@ lines.on('line', (line) => {
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: 'Retained response' } }), implementation ? 1000 : 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: planResponse || 'Retained response' } }), implementation ? 1000 : 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
@@ -1179,10 +1181,36 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   await expect(modal).toContainText('Delete this work item permanently?')
   await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect((await persisted()).name).toBe('Saved item')
-  await expect(details.getByRole('button', { name: 'Start planning', exact: true })).toBeDisabled()
+  await expect(details.getByRole('button', { name: 'Start planning', exact: true })).toHaveCount(0)
+  const conversations = details.getByRole('region', { name: 'Conversations', exact: true })
+  const planningCard = conversations.getByRole('button', { name: 'Open planning conversation' })
+  await expect(conversations).toHaveCount(0)
   await details.getByRole('switch', { name: 'Assistance mode' }).check()
   await expect.poll(async () => (await persisted()).assistanceMode).toBe(true)
+  await expect(conversations).toHaveCount(0)
+  const beforePlanning = (await persisted()).timeline
   await details.getByRole('button', { name: 'Start planning', exact: true }).click()
+  const planningModal = page.getByRole('dialog', { name: 'Start planning', exact: true })
+  await expect(planningModal.getByText('Difficulty estimate', { exact: true })).toBeVisible()
+  await expect(planningModal.getByText('Planning', { exact: true })).toBeVisible()
+  await planningModal.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect((await persisted()).timeline).toEqual(beforePlanning)
+  await expect(details).toBeVisible()
+  const bound = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return window.api.conversations.request({
+      action: 'bindWorkItem',
+      workItemId: state.workItems[0].id
+    })
+  })
+  expect(bound.ok && bound.conversation?.turns).toEqual([])
+  await expect(planningCard).toBeEnabled()
+  await details.getByRole('switch', { name: 'Assistance mode' }).uncheck()
+  await expect(conversations).toHaveCount(0)
+  await details.getByRole('switch', { name: 'Assistance mode' }).check()
+  await expect(planningCard).toBeEnabled()
+  await planningCard.click()
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
 })
 
@@ -1374,6 +1402,43 @@ test('chat skill autocomplete inserts a chip and invokes the skill natively', as
   await composer.press('Enter')
   await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
   await expect(composer).toHaveText('')
+})
+
+test('message lists hide the placeholder and Shift+Enter continues or exits the list', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  const placeholder = page.getByText('Ask Codex...', { exact: true })
+  for (const [marker, tag] of [
+    ['- ', 'ul'],
+    ['1. ', 'ol']
+  ]) {
+    await composer.fill('')
+    await expect(placeholder).toBeVisible()
+    await composer.pressSequentially(marker)
+    await expect(composer.locator(`${tag} > li`)).toHaveCount(1)
+    await expect(placeholder).toBeHidden()
+    await composer.press('Shift+Enter')
+    await expect(composer.locator(tag)).toHaveCount(0)
+    await expect(placeholder).toBeVisible()
+    await composer.pressSequentially(marker)
+    await composer.pressSequentially('First item')
+    await composer.press('Shift+Enter')
+    await expect(composer.locator(`${tag} > li`)).toHaveCount(2)
+    await composer.pressSequentially('Second item')
+    await composer.press('Shift+Enter')
+    await expect(composer.locator(`${tag} > li`)).toHaveCount(3)
+    await composer.press('Shift+Enter')
+    await expect(composer.locator(`${tag} > li`)).toHaveCount(2)
+    await composer.pressSequentially('Outside the list')
+    await expect(composer.locator(':scope > p').first()).toHaveText('Outside the list')
+    await composer.press('Shift+Enter')
+    await expect(composer.locator(':scope > p').first().locator('br')).toHaveCount(2)
+  }
 })
 
 test('chat composer stays at the panel bottom while messages scroll and the terminal opens', async () => {
@@ -3231,4 +3296,167 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
   await deletion.getByRole('button', { name: 'Cancel', exact: true }).click()
   await details.getByRole('button', { name: 'Updated project', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Updated project', exact: true })).toBeVisible()
+})
+
+test('planning proposals, estimate details and saved versions share the conversation sidebar', async () => {
+  await createWorkItem('Planning sidebar')
+  await page.getByRole('switch', { name: 'Assistance mode' }).check()
+  const bound = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return window.api.conversations.request({
+      action: 'bindWorkItem',
+      workItemId: state.workItems[0].id
+    })
+  })
+  expect(bound.ok).toBe(true)
+  await app!.close()
+  app = undefined
+  const path = join(userData, 'persistence', 'app-state.json')
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  const workItem = document.workItems[0]
+  const conversation = document.conversations[0]
+  const target = { providerId: 'codex', modelId: 'fake-model', effort: 'low' } as const
+  const estimate = {
+    difficulty: 'easy',
+    rationale: 'Scoped repository change.',
+    modelCategory: 'balanced',
+    reasoningEffort: 'low',
+    uncertainty: 'low',
+    missingContext: 'Ask about layout.',
+    executionLimits: { wallClockMinutes: 30 }
+  } as const
+  const requestedAt = new Date(Date.now() - 2000).toISOString()
+  const now = new Date().toISOString()
+  const content = implementationPlanSections
+    .map(
+      (heading) =>
+        `## ${heading}\n\n${heading === 'Implementation steps' ? '1. Implement and verify the scoped change.\n'.repeat(40) : `Concrete ${heading} details.`}`
+    )
+    .join('\n\n')
+  workItem.timeline.push(
+    createWorkItemTimelineEntry(
+      {
+        type: 'planning_requested',
+        description: 'Planning requested.',
+        payload: { estimateTarget: target, planningTarget: target }
+      },
+      requestedAt
+    ),
+    createWorkItemTimelineEntry({
+      type: 'planning_started',
+      description: 'Planning started.',
+      payload: estimate
+    }),
+    createWorkItemTimelineEntry({
+      type: 'implementation_plan_accepted',
+      description: 'Previous plan accepted.',
+      payload: { content: content + '\nPrevious version.', proposalId: randomUUID(), version: 1 }
+    })
+  )
+  const turnId = randomUUID()
+  conversation.turns = [
+    {
+      id: turnId,
+      messages: [
+        { id: randomUUID(), role: 'user', content: 'Refine this plan.', createdAt: now },
+        {
+          id: randomUUID(),
+          role: 'assistant',
+          content: 'Implementation plan created.',
+          createdAt: now
+        }
+      ],
+      activities: [],
+      status: 'completed',
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      runId: null,
+      implementationPlan: content
+    }
+  ]
+  conversation.selectedTurnId = turnId
+  conversation.turns.push({
+    id: randomUUID(),
+    messages: [{ id: randomUUID(), role: 'user', content: 'Refine this plan.', createdAt: now }],
+    activities: [],
+    status: 'interrupted',
+    error: 'Conversation Turn interrupted by application restart.',
+    createdAt: now,
+    updatedAt: now,
+    runId: null
+  })
+  conversation.status = 'interrupted'
+  conversation.target = target
+  await writeFile(path, JSON.stringify(document))
+  await launchApp()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Planning sidebar' }).click()
+  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+  const retry = page.getByRole('button', { name: 'Retry planning', exact: true })
+  await expect(retry).toBeEnabled()
+  await retry.click()
+  await expect(retry).toHaveCount(0)
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  const estimateWidget = page.getByRole('region', { name: 'Difficulty estimate', exact: true })
+  await expect(estimateWidget.getByText('Difficulty', { exact: true })).toBeVisible()
+  await expect(estimateWidget.getByText('Scoped repository change.', { exact: true })).toBeHidden()
+  await estimateWidget.locator('summary').click()
+  await expect(estimateWidget.getByText('Scoped repository change.', { exact: true })).toBeVisible()
+  const actions = page.getByRole('group', { name: 'Implementation plan actions', exact: true })
+  await expect(actions.getByRole('button')).toHaveCount(2)
+  await expect(
+    page.getByRole('main').getByRole('heading', { name: 'Scope', exact: true })
+  ).toHaveCount(0)
+  await page.getByRole('button', { name: 'Open implementation plan', exact: true }).click()
+  const supporting = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const viewer = supporting.getByLabel('Implementation plan viewer', { exact: true })
+  await expect(viewer.getByText('Proposal', { exact: true })).toBeVisible()
+  const regenerated = `${content}\n\nRegenerated implementation details.`
+  const sent = await page.evaluate(
+    ({ conversationId, content }) =>
+      window.api.conversations.request({
+        action: 'send',
+        conversationId,
+        prompt: `PLAN_RESPONSE:${content}`
+      }),
+    { conversationId: conversation.id, content: regenerated }
+  )
+  expect(sent.ok).toBe(true)
+  await expect(
+    viewer.getByText('Regenerated implementation details.', { exact: true })
+  ).toBeVisible()
+  const listSpacing = await viewer.locator('ol').evaluate((list) => {
+    const style = getComputedStyle(list)
+    const canvas = document.createElement('canvas')
+    const context = canvas.getContext('2d')!
+    context.font = style.font
+    return {
+      padding: parseFloat(style.paddingInlineStart),
+      markerWidth: context.measureText(`${list.children.length}. `).width
+    }
+  })
+  expect(listSpacing.padding).toBeGreaterThanOrEqual(listSpacing.markerWidth)
+  const accept = viewer.getByRole('button', { name: 'Accept implementation plan', exact: true })
+  await expect(accept).toBeInViewport()
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'planning-proposal.png')
+  })
+  await accept.click()
+  await expect(viewer.getByText('Version 2', { exact: true })).toBeVisible()
+  await expect(
+    viewer.getByRole('button', { name: 'Accept implementation plan', exact: true })
+  ).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'Open implementation plan', exact: true })
+  ).toHaveCount(0)
+  await supporting.getByRole('tab', { name: 'Implementation plans', exact: true }).click()
+  const plans = supporting.getByRole('region', { name: 'Implementation plans', exact: true })
+  await expect(plans.getByRole('button')).toHaveCount(2)
+  await expect(plans.getByRole('button').first()).toContainText('Version 2')
+  await expect(plans.getByRole('button').last()).toContainText('Version 1')
+  await plans.getByRole('button').last().click()
+  await expect(supporting.getByText('Version 1', { exact: true })).toBeVisible()
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(state.ok && state.workItems[0].implementationRuns).toEqual([])
 })

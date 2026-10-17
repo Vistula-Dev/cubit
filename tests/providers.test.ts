@@ -92,8 +92,8 @@ test('read-only Agent Run startup reports a safe directory error', async () => {
   const manager = new ProviderManager(new ProviderStore(directory, storage))
   try {
     await assert.rejects(
-      manager.startExecutionProposal({
-        action: 'startExecutionProposal',
+      manager.startDifficultyEstimate({
+        action: 'startDifficultyEstimate',
         runId: crypto.randomUUID(),
         workItemId: crypto.randomUUID(),
         workItemName: 'Estimate a task',
@@ -111,7 +111,7 @@ test('read-only Agent Run startup reports a safe directory error', async () => {
         workItemId: crypto.randomUUID(),
         workItemName: 'Plan a task',
         workItemDescription: 'Use repository evidence.',
-        executionProposal: {
+        difficultyEstimate: {
           difficulty: 'easy',
           modelCategory: 'balanced',
           reasoningEffort: 'medium',

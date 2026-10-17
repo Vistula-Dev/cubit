@@ -20,8 +20,13 @@ export function getBoardAttentionItems(
       ? 'Conversation needs attention'
       : getKanbanColumn(stage).id === 'attention'
         ? stage.replaceAll('_', ' ')
-        : stage === 'implementation_plan_ready'
-          ? 'Implementation Plan awaiting acceptance'
+        : workItem.timeline.findLast(
+              ({ type }) =>
+                type === 'planning_failed' ||
+                type === 'planning_requested' ||
+                type === 'implementation_plan_accepted'
+            )?.type === 'planning_failed'
+          ? 'Planning failed'
           : stage === 'implementation_complete' || stage === 'review'
             ? 'Ready for review'
             : null

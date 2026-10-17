@@ -33,7 +33,7 @@ function SupportingPanel({
   return (
     <aside
       aria-label="Supporting panel"
-      className="min-h-0 overflow-x-hidden overflow-y-auto rounded-sm border border-foreground-secondary/20 bg-background-secondary p-4"
+      className="flex min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 bg-background-secondary p-4"
       style={{ gridColumn: column, gridRow: '1 / -1', display: hidden ? 'none' : undefined }}
     >
       {children}

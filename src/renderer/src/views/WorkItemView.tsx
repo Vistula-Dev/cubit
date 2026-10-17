@@ -1,9 +1,11 @@
+import { StartPlanningModal } from '../components/StartPlanningModal'
 import { WorkItemNameInput } from '@renderer/components/WorkItemNameInput'
 import { Badge, Button, Stack, Text, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { WorkItemAssistanceToggle } from '@renderer/components/WorkItemAssistanceToggle'
 import { WorkItemDescriptionEditor } from '@renderer/components/WorkItemDescriptionEditor'
 import { WorkItemTimeline } from '@renderer/components/WorkItemTimeline'
+import { WorkItemConversations } from '@renderer/components/WorkItemConversations'
 import type { WorkItem } from '@renderer/models/WorkItem'
 import { kanbanColumns } from '@renderer/models/kanban'
 import { useSettings } from '../utils/useSettings'
@@ -15,41 +17,51 @@ interface WorkItemViewProps {
   onDelete: () => void
   onEdit: (name: string, description: string, assistanceMode: boolean) => Promise<string | null>
   onOpenConversation: (conversationId: string) => void
+  planningConversationId: string | null
   projectName: string
   workItem: WorkItem
 }
 
 interface PlanningConversationControls {
+  modalOpened: boolean
+  closeModal: () => void
+  started: (id: string) => void
   conversationError: string | undefined
   opening: boolean
-  openConversation: () => Promise<void>
+  openConversation: (conversationId?: string) => Promise<void>
 }
 
 function usePlanningConversation(
   editor: WorkItemEditor,
-  workItem: WorkItem,
   onOpenConversation: (id: string) => void
 ): PlanningConversationControls {
   const [conversationError, setConversationError] = useState<string>()
+  const [modalOpened, setModalOpened] = useState(false)
   const [opening, setOpening] = useState(false)
-  const openConversation = async (): Promise<void> => {
+  const openConversation = async (conversationId?: string): Promise<void> => {
     setOpening(true)
     setConversationError(undefined)
     try {
       if (await editor.save()) return
-      const reply = await window.api.conversations.request({
-        action: 'bindWorkItem',
-        workItemId: workItem.id
-      })
-      if (reply.ok && reply.conversation) onOpenConversation(reply.conversation.id)
-      else setConversationError(reply.ok ? 'Conversation could not be opened.' : reply.error)
+      if (conversationId) onOpenConversation(conversationId)
+      else setModalOpened(true)
     } catch {
       setConversationError('Conversation controls are unavailable.')
     } finally {
       setOpening(false)
     }
   }
-  return { conversationError, opening, openConversation }
+  return {
+    conversationError,
+    opening,
+    openConversation,
+    modalOpened,
+    closeModal: () => setModalOpened(false),
+    started: (id) => {
+      setModalOpened(false)
+      onOpenConversation(id)
+    }
+  }
 }
 
 function WorkItemDetailsFields({
@@ -109,11 +121,10 @@ function WorkItemActions({
 }): React.JSX.Element {
   return (
     <>
-      {workItem.lifecycleState === 'draft' && (
+      {workItem.assistanceMode && workItem.lifecycleState === 'draft' && (
         <Button
           className="self-start !bg-foreground !text-background"
-          disabled={controls.opening || !workItem.assistanceMode}
-          title={!workItem.assistanceMode ? 'Enable assistance mode to start planning' : undefined}
+          disabled={controls.opening}
           onClick={() => void controls.openConversation()}
         >
           Start planning
@@ -136,11 +147,12 @@ function WorkItemDetails({
   onClose,
   onDelete,
   onOpenConversation,
+  planningConversationId,
   projectName,
   workItem,
   editor
 }: Omit<WorkItemViewProps, 'onEdit'> & { editor: WorkItemEditor }): React.JSX.Element {
-  const controls = usePlanningConversation(editor, workItem, onOpenConversation)
+  const controls = usePlanningConversation(editor, onOpenConversation)
   return (
     <Stack component="section" aria-label="Work item details" className="min-w-0" gap="lg">
       <UnstyledButton
@@ -156,7 +168,19 @@ function WorkItemDetails({
       >
         {projectName}
       </UnstyledButton>
+      {controls.modalOpened && (
+        <StartPlanningModal
+          workItemId={workItem.id}
+          onClose={controls.closeModal}
+          onStarted={controls.started}
+        />
+      )}
       <WorkItemDetailsFields editor={editor} workItem={workItem} />
+      <WorkItemConversations
+        assistanceMode={workItem.assistanceMode}
+        planningConversationId={planningConversationId}
+        onOpenConversation={(id) => void controls.openConversation(id)}
+      />
       <WorkItemActions
         workItem={workItem}
         onDelete={onDelete}

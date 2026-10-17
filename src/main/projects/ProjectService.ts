@@ -15,19 +15,22 @@ import {
 import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 import {
   createWorkItemTimelineEntry,
-  getCurrentExecutionProposal,
+  getCurrentDifficultyEstimate,
   getCurrentImplementationPlanCorrection,
-  getCurrentImplementationPlanVersions,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
 import {
   type AgentRunSnapshot,
-  executionProposalRunEntries,
+  difficultyEstimateRunEntries,
   implementationPlanRunEntries
 } from '../../shared/agentRuns.ts'
-import type { ExecutionProposal } from '../../shared/executionProposal.ts'
+import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { ImplementationPlan } from '../../shared/implementationPlan.ts'
-import type { ConversationModelTarget } from '../../shared/conversations.ts'
+import {
+  isConversationTurnActive,
+  type ConversationModelTarget
+} from '../../shared/conversations.ts'
+import { isPlanningEstimatePending } from '../../shared/planning.ts'
 import {
   PersistenceService,
   type PersistedAppState,
@@ -39,11 +42,7 @@ const executeFile = promisify(execFile)
 type RepositoryResult = { ok: true; path: string } | { ok: false; error: string }
 type ManualWorkItemLifecycle = Exclude<
   WorkItemLifecycle,
-  | 'execution_proposal'
-  | 'execution_proposal_failed'
-  | 'preparing_implementation_plan'
-  | 'implementation_plan_ready'
-  | 'implementation_plan_failed'
+  | 'planning_completed'
   | 'implementation_pending'
   | 'implementation_paused'
   | 'implementation_failed'
@@ -57,6 +56,7 @@ export class ProjectService {
   private readonly persistence: PersistenceService
   private conversationActivity: (projectId: string) => Promise<boolean> | boolean = () => false
   private projectDeleted: (projectId: string) => void = () => {}
+  private workItemDeleted: (workItemId: string) => void = () => {}
 
   constructor(persistence: PersistenceService) {
     this.persistence = persistence
@@ -68,6 +68,10 @@ export class ProjectService {
 
   setProjectDeleted(callback: (projectId: string) => void): void {
     this.projectDeleted = callback
+  }
+
+  setWorkItemDeleted(callback: (workItemId: string) => void): void {
+    this.workItemDeleted = callback
   }
 
   async request(input: unknown): Promise<ProjectReply> {
@@ -101,6 +105,7 @@ export class ProjectService {
 
       const saved = await this.persistence.update((state) => this.apply(command, state))
       if (saved.ok && command.action === 'delete') this.projectDeleted(command.projectId)
+      if (saved.ok && command.action === 'deleteWorkItem') this.workItemDeleted(command.workItemId)
       return saved.ok
         ? this.stateReply(command.action === 'edit' ? command.projectId : undefined)
         : this.failure(saved.error.message)
@@ -237,7 +242,7 @@ export class ProjectService {
       : { path: await this.executionDirectory(projectId) }
   }
 
-  async executionProposalContext(workItemId: string): Promise<{
+  async difficultyEstimateContext(workItemId: string): Promise<{
     cwd: string
     workItemName: string
     workItemDescription: string
@@ -257,7 +262,7 @@ export class ProjectService {
     cwd: string
     workItemName: string
     workItemDescription: string
-    executionProposal: ExecutionProposal
+    difficultyEstimate: DifficultyEstimate
     previousPlan?: ImplementationPlan
     rejectionComment?: string
   }> {
@@ -265,21 +270,14 @@ export class ProjectService {
     if (!state.ok) throw new Error(state.error.message)
     const workItem = state.value.workItems.find(({ id }) => id === workItemId)
     if (!workItem?.assistanceMode) throw new Error('Assisted Work Item was not found.')
-    const executionProposal = getCurrentExecutionProposal(workItem.timeline)
-    if (!executionProposal) throw new Error('A valid Execution Proposal is required.')
-    const lifecycle = getWorkItemLifecycle(workItem.timeline)
+    const difficultyEstimate = getCurrentDifficultyEstimate(workItem.timeline)
+    if (!difficultyEstimate) throw new Error('A valid Difficulty Estimate is required.')
     const correction = getCurrentImplementationPlanCorrection(workItem.timeline)
-    if (
-      lifecycle !== 'execution_proposal' &&
-      lifecycle !== 'implementation_plan_failed' &&
-      !(lifecycle === 'preparing_implementation_plan' && correction)
-    )
-      throw new Error('An Implementation Plan cannot be requested in the current state.')
     return {
       cwd: await this.executionDirectory(workItem.projectId),
       workItemName: workItem.name,
       workItemDescription: workItem.description,
-      executionProposal,
+      difficultyEstimate,
       ...(correction ?? {})
     }
   }
@@ -292,8 +290,8 @@ export class ProjectService {
       const workItem = state.workItems.find(({ id }) => id === snapshot.workItemId)
       if (!workItem?.assistanceMode) return { ok: true, value: state }
       const entries = (
-        snapshot.kind === 'execution_proposal'
-          ? executionProposalRunEntries(workItem, snapshot)
+        snapshot.kind === 'difficulty_estimate'
+          ? difficultyEstimateRunEntries(workItem, snapshot)
           : implementationPlanRunEntries(workItem, snapshot, implementationPlanTarget)
       ).map((entry) => createWorkItemTimelineEntry(entry))
       if (!entries.length) return { ok: true, value: state }
@@ -449,11 +447,29 @@ export class ProjectService {
           ok: false as const,
           error: { code: 'invalid' as const, message: 'Stop the active Implementation Run first.' }
         }
+      if (
+        isPlanningEstimatePending(deleting) ||
+        state.conversations.some(
+          (conversation) =>
+            conversation.workItemId === deleting.id &&
+            isConversationTurnActive(conversation.turns.at(-1))
+        )
+      )
+        return {
+          ok: false as const,
+          error: {
+            code: 'invalid' as const,
+            message: 'Stop the active planning conversation first.'
+          }
+        }
       return {
         ok: true as const,
         value: {
           ...state,
-          workItems: state.workItems.filter(({ id }) => id !== command.workItemId)
+          workItems: state.workItems.filter(({ id }) => id !== command.workItemId),
+          conversations: state.conversations.filter(
+            ({ workItemId }) => workItemId !== command.workItemId
+          )
         }
       }
     }
@@ -506,44 +522,11 @@ export class ProjectService {
       command.action === 'acceptImplementationPlan' ||
       command.action === 'rejectImplementationPlan'
     ) {
-      const workItem = state.workItems.find(({ id }) => id === command.workItemId)
-      if (!workItem)
-        return {
-          ok: false as const,
-          error: { code: 'invalid' as const, message: 'Work Item was not found.' }
-        }
-      if (
-        getWorkItemLifecycle(workItem.timeline) !== 'implementation_plan_ready' ||
-        !getCurrentExecutionProposal(workItem.timeline) ||
-        !getCurrentImplementationPlanVersions(workItem.timeline).length
-      )
-        return {
-          ok: false as const,
-          error: { code: 'invalid' as const, message: 'Gate 1 is not ready for a decision.' }
-        }
-      const decision: WorkItemTimelineEntryInput =
-        command.action === 'acceptImplementationPlan'
-          ? {
-              type: 'implementation_plan_accepted',
-              description: 'Implementation Plan accepted.'
-            }
-          : {
-              type: 'implementation_plan_rejected',
-              description: 'Implementation Plan rejected.',
-              payload: { comment: command.comment }
-            }
       return {
-        ok: true as const,
-        value: {
-          ...state,
-          workItems: state.workItems.map((item) =>
-            item.id === workItem.id
-              ? {
-                  ...item,
-                  timeline: [...item.timeline, createWorkItemTimelineEntry(decision)]
-                }
-              : item
-          )
+        ok: false as const,
+        error: {
+          code: 'invalid' as const,
+          message: 'Review and accept the proposal in the planning Conversation.'
         }
       }
     }

@@ -14,14 +14,14 @@ import {
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { agentRunRequestSchema, implementationPlanRunEntries } from '../src/shared/agentRuns.ts'
 import { implementationPlanSections } from '../src/shared/implementationPlan.ts'
-import type { ExecutionProposal } from '../src/shared/executionProposal.ts'
+import type { DifficultyEstimate } from '../src/shared/difficultyEstimate.ts'
 import {
   createWorkItemTimelineEntry,
   getLatestImplementationPlanTarget,
   type WorkItemTimelineEntry
 } from '../src/shared/workItemTimeline.ts'
 
-const proposal: ExecutionProposal = {
+const proposal: DifficultyEstimate = {
   difficulty: 'medium',
   modelCategory: 'balanced',
   reasoningEffort: 'medium',
@@ -157,7 +157,7 @@ const fakeServer = String.raw`
 `
 
 const promptInput = {
-  executionProposal: proposal,
+  difficultyEstimate: proposal,
   previousPlan,
   rejectionComment,
   workItemDescription: 'Add Implementation Plans.',
@@ -193,7 +193,7 @@ test('validates Plan requests and records each run transition once', () => {
   }
   assert.equal(agentRunRequestSchema.safeParse(request).success, true)
   assert.equal(
-    agentRunRequestSchema.safeParse({ ...request, executionProposal: proposal }).success,
+    agentRunRequestSchema.safeParse({ ...request, difficultyEstimate: proposal }).success,
     false
   )
 

@@ -54,7 +54,8 @@ export async function registerProviders(
     (runId) => manager.claimImplementationRun(runId),
     (runId) => manager.releaseImplementationRun(runId),
     (workItemId) => projects.workItemExecutionDirectory(workItemId),
-    (workItemId) => projects.prepareWorkItemExecutionDirectory(workItemId)
+    (workItemId) => projects.prepareWorkItemExecutionDirectory(workItemId),
+    (input, signal) => manager.estimateDifficulty(input, signal)
   )
   manager.setBeforeShutdown(() => conversations.flush())
   manager.setConversationActivity(() => conversations.hasActiveTurn())
@@ -62,6 +63,7 @@ export async function registerProviders(
     (projectId) => conversations.hasActiveTurn(projectId) || manager.governedRunActive
   )
   projects.setProjectDeleted((projectId) => conversations.deleteProject(projectId))
+  projects.setWorkItemDeleted((workItemId) => conversations.deleteWorkItem(workItemId))
   await conversations.load()
   manager.onCodexExit(() => void conversations.processStopped())
   let loadFailure: string | null = null
@@ -200,29 +202,13 @@ export async function registerProviders(
         error: 'Invalid Agent Run request.',
         runs: manager.agentRunSnapshots()
       })
-    let canRecordFailure = false
     try {
-      if (request.data.action === 'startExecutionProposal') {
-        const context = await projects.executionProposalContext(request.data.workItemId)
-        canRecordFailure = true
-        await manager.startExecutionProposal({
-          ...request.data,
-          ...context
-        })
-      } else if (request.data.action === 'startImplementationPlan') {
-        const context = await projects.implementationPlanContext(request.data.workItemId)
-        await projects.recordAgentRun(
-          {
-            kind: 'implementation_plan',
-            runId: request.data.runId,
-            workItemId: request.data.workItemId,
-            status: 'running'
-          },
-          request.data.target
-        )
-        canRecordFailure = true
-        await manager.startImplementationPlan({ ...request.data, ...context })
-      } else if (request.data.action === 'cancel') await manager.cancelAgentRun(request.data.runId)
+      if (
+        request.data.action === 'startDifficultyEstimate' ||
+        request.data.action === 'startImplementationPlan'
+      )
+        throw new Error('Start planning from the Work Item to choose both stage models.')
+      if (request.data.action === 'cancel') await manager.cancelAgentRun(request.data.runId)
       else if (request.data.action === 'discard')
         await manager.discardAgentRuns(request.data.workItemId)
       return agentRunReplySchema.parse({
@@ -231,24 +217,6 @@ export async function registerProviders(
         runs: manager.agentRunSnapshots()
       })
     } catch (error) {
-      if (
-        canRecordFailure &&
-        (request.data.action === 'startExecutionProposal' ||
-          request.data.action === 'startImplementationPlan')
-      )
-        await projects
-          .recordAgentRun({
-            kind:
-              request.data.action === 'startExecutionProposal'
-                ? 'execution_proposal'
-                : 'implementation_plan',
-            runId: request.data.runId,
-            workItemId: request.data.workItemId,
-            status: 'failed',
-            message:
-              error instanceof Error ? error.message.slice(0, 300) : 'Agent Run could not start.'
-          })
-          .catch(() => undefined)
       return agentRunReplySchema.parse({
         accepted: false,
         error: error instanceof Error ? error.message.slice(0, 300) : 'Agent Run could not start.',

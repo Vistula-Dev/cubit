@@ -7,7 +7,7 @@ export const executionLimitsSchema = z
   .strict()
 export type ExecutionLimits = z.infer<typeof executionLimitsSchema>
 
-export const executionProposalSchema = z
+export const difficultyEstimateSchema = z
   .object({
     difficulty: z
       .enum(['trivial', 'easy', 'medium', 'high', 'very_high', 'monumental', 'absurd'])
@@ -44,4 +44,4 @@ export const executionProposalSchema = z
   })
   .strict()
 
-export type ExecutionProposal = z.infer<typeof executionProposalSchema>
+export type DifficultyEstimate = z.infer<typeof difficultyEstimateSchema>

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { conversationModelTargetSchema, type ConversationModelTarget } from './conversations.ts'
-import { executionProposalSchema } from './executionProposal.ts'
+import { difficultyEstimateSchema } from './difficultyEstimate.ts'
 import { implementationPlanSchema } from './implementationPlan.ts'
 import type { WorkItemTimelineEntry, WorkItemTimelineEntryInput } from './workItemTimeline.ts'
 
@@ -13,7 +13,7 @@ export const agentRunRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('discard'), workItemId }).strict(),
   z
     .object({
-      action: z.literal('startExecutionProposal'),
+      action: z.literal('startDifficultyEstimate'),
       runId,
       workItemId,
       provider: localProvider,
@@ -31,32 +31,32 @@ export const agentRunRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('cancel'), runId }).strict()
 ])
 export type AgentRunRequest = z.infer<typeof agentRunRequestSchema>
-export type ExecutionProposalRunRequest = Extract<
+export type DifficultyEstimateRunRequest = Extract<
   AgentRunRequest,
-  { action: 'startExecutionProposal' }
+  { action: 'startDifficultyEstimate' }
 >
 export type ImplementationPlanRunRequest = Extract<
   AgentRunRequest,
   { action: 'startImplementationPlan' }
 >
 
-const executionProposalRun = { kind: z.literal('execution_proposal'), runId, workItemId }
+const difficultyEstimateRun = { kind: z.literal('difficulty_estimate'), runId, workItemId }
 const implementationPlanRun = { kind: z.literal('implementation_plan'), runId, workItemId }
 const failureMessage = z.string().min(1).max(300)
 
-export const executionProposalRunSnapshotSchema = z.discriminatedUnion('status', [
-  z.object({ ...executionProposalRun, status: z.literal('running') }).strict(),
+export const difficultyEstimateRunSnapshotSchema = z.discriminatedUnion('status', [
+  z.object({ ...difficultyEstimateRun, status: z.literal('running') }).strict(),
   z
     .object({
-      ...executionProposalRun,
+      ...difficultyEstimateRun,
       status: z.literal('completed'),
-      result: executionProposalSchema
+      result: difficultyEstimateSchema
     })
     .strict(),
   z
-    .object({ ...executionProposalRun, status: z.literal('failed'), message: failureMessage })
+    .object({ ...difficultyEstimateRun, status: z.literal('failed'), message: failureMessage })
     .strict(),
-  z.object({ ...executionProposalRun, status: z.literal('interrupted') }).strict()
+  z.object({ ...difficultyEstimateRun, status: z.literal('interrupted') }).strict()
 ])
 export const implementationPlanRunSnapshotSchema = z.discriminatedUnion('status', [
   z.object({ ...implementationPlanRun, status: z.literal('running') }).strict(),
@@ -77,11 +77,11 @@ export const implementationPlanRunSnapshotSchema = z.discriminatedUnion('status'
   z.object({ ...implementationPlanRun, status: z.literal('interrupted') }).strict()
 ])
 export const agentRunSnapshotSchema = z.union([
-  executionProposalRunSnapshotSchema,
+  difficultyEstimateRunSnapshotSchema,
   implementationPlanRunSnapshotSchema
 ])
 export type AgentRunSnapshot = z.infer<typeof agentRunSnapshotSchema>
-export type ExecutionProposalRunSnapshot = z.infer<typeof executionProposalRunSnapshotSchema>
+export type DifficultyEstimateRunSnapshot = z.infer<typeof difficultyEstimateRunSnapshotSchema>
 export type ImplementationPlanRunSnapshot = z.infer<typeof implementationPlanRunSnapshotSchema>
 
 interface AgentRunWorkItem {
@@ -90,9 +90,9 @@ interface AgentRunWorkItem {
   timeline: readonly WorkItemTimelineEntry[]
 }
 
-export function executionProposalRunEntries(
+export function difficultyEstimateRunEntries(
   workItem: AgentRunWorkItem,
-  snapshot: ExecutionProposalRunSnapshot
+  snapshot: DifficultyEstimateRunSnapshot
 ): WorkItemTimelineEntryInput[] {
   if (!workItem.assistanceMode || workItem.id !== snapshot.workItemId) return []
   const runEntries = workItem.timeline.filter(({ agentRunId }) => agentRunId === snapshot.runId)
@@ -111,26 +111,26 @@ export function executionProposalRunEntries(
         {
           agentRunId: snapshot.runId,
           type: 'execution_proposal_requested',
-          description: 'Execution proposal requested.'
+          description: 'Difficulty estimate requested.'
         }
       ]
   if (snapshot.status === 'completed')
     entries.push({
       agentRunId: snapshot.runId,
       type: 'execution_proposal_ready',
-      description: 'Execution proposal is ready.',
+      description: 'Difficulty estimate is ready.',
       payload: snapshot.result
     })
   else if (snapshot.status === 'failed' || snapshot.status === 'interrupted')
     entries.push({
       agentRunId: snapshot.runId,
       type: 'execution_proposal_failed',
-      description: 'Execution proposal generation failed.',
+      description: 'Difficulty estimate generation failed.',
       payload: {
         message:
           snapshot.status === 'failed'
             ? snapshot.message
-            : 'Execution proposal generation was cancelled.'
+            : 'Difficulty estimate generation was cancelled.'
       }
     })
   return entries

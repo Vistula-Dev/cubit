@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { conversationModelTargetSchema } from './conversations.ts'
 import { defaultProviderConfig, providerConfigSchema, providerIds } from './providers.ts'
 
 export const preferenceSchema = z
@@ -19,6 +20,8 @@ export const preferenceSchema = z
     'terminal.cursorBlink': z.boolean().default(true),
     'terminal.scrollback': z.number().int().min(0).max(100000).default(1000),
     'workItem.richTextControls': z.boolean().default(true),
+    'planning.estimateTarget': conversationModelTargetSchema.nullable().default(null),
+    'planning.planningTarget': conversationModelTargetSchema.nullable().default(null),
     'conversation.defaultProvider': z.enum(providerIds).default('codex')
   })
   .strict()

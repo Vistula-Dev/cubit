@@ -1,5 +1,14 @@
+import { implementationPlanSections } from '../src/shared/implementationPlan.ts'
+import { workItemSchema } from '../src/shared/projects.ts'
+import {
+  getPlanningProposal,
+  getSavedPlans,
+  isPlanningEstimatePending
+} from '../src/shared/planning.ts'
+import { getWorkItemLifecycle } from '../src/shared/workItemLifecycle.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +17,7 @@ import { ConversationService } from '../src/main/conversations/ConversationServi
 import { CodexConversation } from '../src/main/conversations/CodexConversation.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
+import { ProjectService } from '../src/main/projects/ProjectService.ts'
 import { conversationRequestSchema, type ConversationEvent } from '../src/shared/conversations.ts'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
 
@@ -71,6 +81,31 @@ const fakeServer = String.raw`
         } });
       if (prompt === 'selected' && (message.params.model !== 'configured-model' || message.params.effort !== 'high'))
         return send({ id: message.id, error: { code: -3, message: 'wrong target' } });
+      if (prompt.startsWith('PLAN_RESPONSE:')) {
+        if (message.params.sandboxPolicy.type !== 'readOnly')
+          return send({ id: message.id, error: { code: -6, message: 'planning must be read only' } });
+        send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
+        send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'plan', delta: prompt.slice('PLAN_RESPONSE:'.length) } });
+        send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } });
+        return;
+      }
+      if (prompt.startsWith('long command')) {
+        send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
+        const params = { threadId: message.params.threadId, turnId: id };
+        send({ method: 'item/commandExecution/outputDelta', params: { ...params, itemId: 'long-command', delta: 'Repository files read.' } });
+        send({ method: 'item/completed', params: { ...params, item: { type: 'commandExecution', id: 'long-command', command: 'Read files '.repeat(100), status: 'completed', aggregatedOutput: 'Repository files read.', exitCode: 0 } } });
+        if (prompt.endsWith('HOLD')) return;
+        send({ method: 'item/agentMessage/delta', params: { ...params, itemId: 'answer', delta: 'What should the initial tab be called?' } });
+        send({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id, status: 'completed' } } });
+        return;
+      }
+      if (prompt === 'paragraphs') {
+        send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
+        for (const [itemId, delta] of [['first', 'Hello '], ['first', 'world'], ['second', 'Another '], ['second', 'message.']])
+          send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId, delta } });
+        send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } });
+        return;
+      }
       if (prompt === 'immediate') {
         return process.stdout.write([
           { id: message.id, result: { turn: { id, status: 'inProgress' } } },
@@ -793,7 +828,11 @@ describe('public Conversation contract', () => {
 
       const accepted = await service.request({
         action: 'acceptPlanning',
-        conversationId: sent.conversation.id
+        conversationId: sent.conversation.id,
+        proposalId: events
+          .at(-1)!
+          .conversation.turns.at(-1)!
+          .messages.find(({ role }) => role === 'assistant')!.id
       })
       expect(accepted.ok).toBe(true)
       await service.request({ action: 'delete', conversationId: sent.conversation.id })
@@ -806,11 +845,11 @@ describe('public Conversation contract', () => {
         promotion: {
           sourceConversationId: sent.conversation.id,
           dirtyFiles: ['?? dirty.txt'],
-          planningResult: { content: 'Hello world', acceptedAt: expect.any(String) }
+          planningResult: { content: 'Hello world', acceptedAt: null }
         },
         timeline: [
           { type: 'work_item_created' },
-          { type: 'moved_to_implementing', description: 'Planning Stage Result accepted.' }
+          { type: 'implementation_plan_accepted', payload: { content: 'Hello world', version: 1 } }
         ]
       })
       expect(state.value.conversations).toEqual([])
@@ -990,6 +1029,40 @@ describe('public Conversation contract', () => {
       })
       expect(read.ok && read.conversation?.turns).toHaveLength(1)
       expect(connections).toBe(1)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('separates agent messages into paragraphs while keeping their streamed chunks together', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-paragraphs-'))
+    const { child, events, service } = createFixture(repository)
+    try {
+      const reply = await service.request({
+        action: 'send',
+        projectId: crypto.randomUUID(),
+        prompt: 'paragraphs'
+      })
+      expect(reply.ok).toBe(true)
+      if (!reply.ok || !reply.conversation) throw new Error('Conversation did not start.')
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      const turn = events.at(-1)!.conversation.turns[0]
+      expect(turn.assistantText).toBe('Hello world\n\nAnother message.')
+      expect(turn.messages.find(({ role }) => role === 'assistant')?.content).toBe(
+        turn.assistantText
+      )
+      await service.request({
+        action: 'send',
+        conversationId: reply.conversation.id,
+        prompt: 'immediate'
+      })
+      await waitFor(
+        () =>
+          events.at(-1)?.conversation.turns.length === 2 &&
+          events.at(-1)?.conversation.status === 'completed'
+      )
+      expect(events.at(-1)!.conversation.turns[1].assistantText).toBe('Hello world')
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
@@ -1498,4 +1571,614 @@ describe('public Conversation contract', () => {
       await rm(repository, { recursive: true, force: true })
     }
   })
+})
+
+test('long command titles cannot poison conversation state, stopping or shutdown', async () => {
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-long-command-'))
+  const { child, service, events } = createFixture(repository)
+  try {
+    const started = await service.request({
+      action: 'send',
+      projectId: crypto.randomUUID(),
+      prompt: 'long command HOLD'
+    })
+    if (!started.ok || !started.conversation) throw new Error('Conversation did not start.')
+    const conversationId = started.conversation.id
+    await waitFor(() => events.at(-1)?.conversation.turns[0].activities[0]?.status === 'completed')
+    expect(events.at(-1)?.conversation.turns[0].activities[0].title).toHaveLength(500)
+    const stopped = await service.request({ action: 'stop', conversationId })
+    expect(stopped.ok && stopped.conversation?.status).toBe('interrupted')
+    expect(
+      (await service.request({ action: 'send', conversationId, prompt: 'long command' })).ok
+    ).toBe(true)
+    await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+    expect(events.at(-1)?.conversation.turns.at(-1)?.assistantText).toBe(
+      'What should the initial tab be called?'
+    )
+    await service.flush()
+    expect(child.running).toBe(true)
+  } finally {
+    await child.stop()
+    await rm(repository, { recursive: true, force: true })
+  }
+})
+
+test('a failed terminal save still releases completion waiters', async () => {
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-terminal-save-'))
+  const { child } = createFixture(repository)
+  const conversation = new CodexConversation(crypto.randomUUID(), (state) => {
+    if (state.status === 'completed') throw new Error('Disk unavailable.')
+  })
+  try {
+    await conversation
+      .send('long command', repository, async () => ({ process: child }))
+      .catch(() => undefined)
+    expect(
+      await Promise.race([
+        conversation.whenFinished().then(() => true),
+        delay(500).then(() => false)
+      ])
+    ).toBe(true)
+    await conversation.send('stop', repository, async () => ({ process: child }))
+    await conversation.stop()
+    expect(conversation.projection().status).toBe('interrupted')
+    await conversation.flush()
+  } finally {
+    await child.stop()
+    await rm(repository, { recursive: true, force: true })
+  }
+})
+
+test('deleting a Work Item removes its bound conversation and attachments without affecting other conversations', async () => {
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-delete-bound-'))
+  const userData = await mkdtemp(join(tmpdir(), 'cubit-delete-bound-state-'))
+  const persistence = new PersistenceService(userData)
+  const projects = new ProjectService(persistence)
+  const { child, events } = createFixture(repository)
+  const projectId = crypto.randomUUID()
+  const workItemId = crypto.randomUUID()
+  const target = { providerId: 'codex', modelId: 'test-model', effort: null } as const
+  const conversations = new ConversationService(
+    async () => repository,
+    async () => ({ process: child }),
+    (event) => events.push(event),
+    persistence,
+    () => [{ ...target, name: 'Test model', efforts: null, defaultEffort: null }]
+  )
+  projects.setWorkItemDeleted((id) => conversations.deleteWorkItem(id))
+  await persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: [
+        {
+          id: projectId,
+          name: 'Project',
+          description: '',
+          color: 'theme',
+          repositoryLocation: repository,
+          checks: []
+        }
+      ],
+      workItems: [
+        workItemSchema.parse({
+          id: workItemId,
+          projectId,
+          name: 'Planning item',
+          description: 'Plan this.',
+          assistanceMode: true,
+          ordering: 0,
+          timeline: [
+            createWorkItemTimelineEntry({
+              type: 'planning_requested',
+              description: 'Requested.',
+              payload: { estimateTarget: target, planningTarget: target }
+            })
+          ]
+        })
+      ]
+    }
+  }))
+  try {
+    const bound = await conversations.request({ action: 'bindWorkItem', workItemId })
+    if (!bound.ok || !bound.conversation) throw new Error('Conversation was not bound.')
+    const conversationId = bound.conversation.id
+    expect(await projects.request({ action: 'deleteWorkItem', workItemId })).toMatchObject({
+      ok: false
+    })
+    await persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) => ({
+          ...item,
+          timeline: [
+            ...item.timeline,
+            createWorkItemTimelineEntry({
+              type: 'planning_started',
+              description: 'Estimated.',
+              payload: {
+                difficulty: 'easy',
+                rationale: 'Small change.',
+                modelCategory: 'balanced',
+                reasoningEffort: 'low',
+                uncertainty: 'low',
+                missingContext: '',
+                executionLimits: { wallClockMinutes: 30 }
+              }
+            })
+          ]
+        }))
+      }
+    }))
+    expect(
+      (await conversations.request({ action: 'send', conversationId, prompt: 'stop' })).ok
+    ).toBe(true)
+    expect(await projects.request({ action: 'deleteWorkItem', workItemId })).toMatchObject({
+      ok: false
+    })
+    expect((await conversations.request({ action: 'stop', conversationId })).ok).toBe(true)
+    const unrelated = await conversations.request({
+      action: 'send',
+      projectId,
+      prompt: 'immediate'
+    })
+    if (!unrelated.ok || !unrelated.conversation)
+      throw new Error('Unrelated conversation did not start.')
+    await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+    await persistence.saveAttachments(conversationId, crypto.randomUUID(), [
+      { name: 'note.txt', mimeType: 'text/plain', data: 'YQ==' }
+    ])
+    const beforeDeletion = await persistence.load()
+    if (!beforeDeletion.ok) throw new Error('State could not be read.')
+    const orphan = beforeDeletion.value.conversations.find(({ id }) => id === conversationId)!
+    expect((await projects.request({ action: 'deleteWorkItem', workItemId })).ok).toBe(true)
+    expect(await conversations.request({ action: 'read', conversationId })).toMatchObject({
+      ok: true,
+      conversation: null
+    })
+    const listed = await conversations.request({ action: 'list', projectId })
+    expect(listed.ok && listed.conversations?.map(({ id }) => id)).toEqual([
+      unrelated.conversation.id
+    ])
+    const saved = await persistence.load()
+    expect(saved.ok && saved.value.conversations.map(({ id }) => id)).toEqual([
+      unrelated.conversation.id
+    ])
+    expect(saved.ok && saved.value.workItems).toEqual([])
+    await waitFor(() => !existsSync(join(userData, 'attachments', conversationId)))
+    expect(
+      (await conversations.request({ action: 'send', conversationId, prompt: 'Do not resurrect' }))
+        .ok
+    ).toBe(false)
+    await persistence.update((state) => ({
+      ok: true,
+      value: { ...state, conversations: [...state.conversations, orphan] }
+    }))
+    expect((await conversations.load()).ok).toBe(true)
+    expect(await conversations.request({ action: 'read', conversationId })).toMatchObject({
+      ok: true,
+      conversation: null
+    })
+    const repaired = await persistence.load()
+    expect(repaired.ok && repaired.value.conversations.map(({ id }) => id)).toEqual([
+      unrelated.conversation.id
+    ])
+  } finally {
+    await child.stop()
+    await conversations.flush()
+    await rm(repository, { recursive: true, force: true })
+    await rm(userData, { recursive: true, force: true })
+  }
+})
+
+describe('conversational planning', () => {
+  test('starts explicitly, estimates before conversation, versions revised plans, and keeps implementation idle', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-planning-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-planning-state-'))
+    const projectId = crypto.randomUUID()
+    const workItemId = crypto.randomUUID()
+    const target = { providerId: 'codex', modelId: 'planning-model', effort: 'high' } as const
+    const estimateTarget = { ...target, modelId: 'estimate-model', effort: 'low' }
+    const persistence = new PersistenceService(userData)
+    const { child, events } = createFixture(repository)
+    let releaseEstimate!: () => void
+    const estimateGate = new Promise<void>((resolve) => {
+      releaseEstimate = resolve
+    })
+    let estimates = 0
+    let claimed: string | null = null
+    await persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        projects: [
+          {
+            id: projectId,
+            name: 'Project',
+            description: '',
+            color: 'theme',
+            repositoryLocation: repository,
+            checks: []
+          }
+        ],
+        workItems: [
+          workItemSchema.parse({
+            id: workItemId,
+            projectId,
+            name: 'Plan this',
+            description: 'Clarify and plan this task.',
+            assistanceMode: true,
+            ordering: 0,
+            timeline: [
+              createWorkItemTimelineEntry({ type: 'work_item_created', description: 'Created.' })
+            ]
+          })
+        ]
+      }
+    }))
+    const service = new ConversationService(
+      async () => repository,
+      async () => ({ process: child }),
+      (event) => events.push(event),
+      persistence,
+      () => [
+        { ...target, name: 'Planning model', efforts: ['high', 'low'], defaultEffort: 'high' },
+        {
+          ...estimateTarget,
+          name: 'Estimate model',
+          efforts: ['high', 'low'],
+          defaultEffort: 'low'
+        }
+      ],
+      () => target,
+      undefined,
+      (id) => {
+        if (claimed) throw new Error('An Agent Run is already active.')
+        claimed = id
+      },
+      (id) => {
+        if (claimed === id) claimed = null
+      },
+      undefined,
+      undefined,
+      async (input, signal) => {
+        estimates++
+        expect(input.target).toEqual(estimateTarget)
+        await estimateGate
+        signal.throwIfAborted()
+        return {
+          difficulty: 'easy',
+          rationale: 'Small scoped change.',
+          modelCategory: 'balanced',
+          reasoningEffort: 'low',
+          uncertainty: 'low',
+          missingContext: '',
+          executionLimits: { wallClockMinutes: 30 }
+        }
+      }
+    )
+    const readState = async (): Promise<ReturnType<typeof workItemSchema.parse>> => {
+      const state = await persistence.load()
+      if (!state.ok) throw new Error(state.error.message)
+      return state.value.workItems[0]
+    }
+    try {
+      await service.load()
+      const bound = await service.request({ action: 'bindWorkItem', workItemId })
+      expect(bound.ok && bound.conversation?.turns).toEqual([])
+      expect(estimates).toBe(0)
+      if (bound.ok && bound.conversation)
+        expect(
+          (
+            await service.request({
+              action: 'send',
+              conversationId: bound.conversation.id,
+              prompt: 'Start implicitly'
+            })
+          ).ok
+        ).toBe(false)
+      expect((await readState()).timeline.map(({ type }) => type)).toEqual(['work_item_created'])
+      expect(
+        (
+          await service.request({
+            action: 'startPlanning',
+            workItemId,
+            estimateTarget: { ...estimateTarget, effort: 'invalid' },
+            planningTarget: target
+          })
+        ).ok
+      ).toBe(false)
+      expect(estimates).toBe(0)
+      const started = await service.request({
+        action: 'startPlanning',
+        workItemId,
+        estimateTarget,
+        planningTarget: target
+      })
+      if (!started.ok || !started.conversation) throw new Error('Planning did not start.')
+      const conversationId = started.conversation.id
+      await waitFor(() => estimates === 1)
+      expect(isPlanningEstimatePending(await readState())).toBe(true)
+      expect(started.conversation.turns).toHaveLength(0)
+      expect(
+        (
+          await service.request({
+            action: 'startPlanning',
+            workItemId,
+            estimateTarget,
+            planningTarget: target
+          })
+        ).ok
+      ).toBe(false)
+      releaseEstimate()
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed' && claimed === null)
+      const initial = events.at(-1)!.conversation
+      expect(initial.turns[0].promptOrigin).toBe('injected')
+      expect(initial.turns[0].prompt).toContain('Clarify and plan this task.')
+      expect(initial.target).toEqual(target)
+      expect((await readState()).timeline.map(({ type }) => type)).toEqual([
+        'work_item_created',
+        'planning_requested',
+        'planning_started'
+      ])
+      expect(getPlanningProposal(initial, await readState())).toBeNull()
+      expect(
+        (await service.request({ action: 'send', conversationId, prompt: 'long command HOLD' })).ok
+      ).toBe(true)
+      await waitFor(
+        () => events.at(-1)?.conversation.turns.at(-1)?.activities[0]?.status === 'completed'
+      )
+      const interrupted = await service.request({ action: 'stop', conversationId })
+      expect(interrupted.ok && interrupted.conversation?.status).toBe('interrupted')
+      expect((await readState()).timeline.at(-1)?.type).toBe('planning_failed')
+      expect(estimates).toBe(1)
+      const plan = implementationPlanSections
+        .map((heading) => `## ${heading}\n\nConcrete ${heading} content.`)
+        .join('\n\n')
+      const sendPlan = async (
+        content: string,
+        confirmation = 'I have created the implementation plan.'
+      ): Promise<string> => {
+        const before = events.at(-1)!.conversation.turns.length
+        const sent = await service.request({
+          action: 'send',
+          conversationId,
+          prompt: `PLAN_RESPONSE:${confirmation ? confirmation + '\n\n' : ''}${content}`,
+          permission: 'allowAll'
+        })
+        expect(sent.ok).toBe(true)
+        await waitFor(
+          () =>
+            events.at(-1)!.conversation.turns.length > before &&
+            events.at(-1)?.conversation.status === 'completed'
+        )
+        const turn = events.at(-1)!.conversation.turns.at(-1)!
+        expect(turn.implementationPlan).toBe(content)
+        expect(turn.assistantText).toBe(confirmation || 'Implementation plan created.')
+        expect(turn.messages.find(({ role }) => role === 'assistant')?.content).not.toContain(
+          '## Scope'
+        )
+        const persisted = await persistence.load()
+        expect(
+          persisted.ok && persisted.value.conversations[0].turns.at(-1)?.implementationPlan
+        ).toBe(content)
+        return turn.id
+      }
+      const proposalId = await sendPlan(plan, '')
+      expect(estimates).toBe(1)
+      expect(
+        (await service.request({ action: 'acceptPlanning', conversationId, proposalId: 'stale' }))
+          .ok
+      ).toBe(false)
+      const decisions = await Promise.all([
+        service.request({ action: 'acceptPlanning', conversationId, proposalId }),
+        service.request({ action: 'acceptPlanning', conversationId, proposalId })
+      ])
+      expect(decisions.filter(({ ok }) => ok)).toHaveLength(1)
+      expect(getWorkItemLifecycle((await readState()).timeline)).toBe('planning_completed')
+      const afterAcceptance = await service.request({ action: 'read', conversationId })
+      expect(afterAcceptance.ok && afterAcceptance.planningAccepted).toBe(true)
+      expect(getSavedPlans(await readState()).map(({ content }) => content)).toEqual([plan])
+      const repeatedId = await sendPlan(plan)
+      expect(
+        (
+          await service.request({
+            action: 'acceptPlanning',
+            conversationId,
+            proposalId: repeatedId
+          })
+        ).ok
+      ).toBe(false)
+      const revised = `${plan}\n\nRevised assumptions.`
+      const revisedId = await sendPlan(revised)
+      expect(
+        (await service.request({ action: 'acceptPlanning', conversationId, proposalId: revisedId }))
+          .ok
+      ).toBe(true)
+      expect(getSavedPlans(await readState()).map(({ version }) => version)).toEqual([1, 2])
+      expect((await readState()).implementationRuns).toEqual([])
+      expect(
+        (await readState()).timeline.some(({ type }) => type === 'implementation_started')
+      ).toBe(false)
+      const restored = new ConversationService(
+        async () => repository,
+        async () => ({ process: child }),
+        () => {},
+        persistence
+      )
+      await restored.load()
+      const restoredReply = await restored.request({ action: 'read', conversationId })
+      expect(restoredReply.ok).toBe(true)
+      expect(restoredReply.ok && restoredReply.conversation?.turns.at(-1)?.implementationPlan).toBe(
+        revised
+      )
+      expect(getSavedPlans(await readState())).toHaveLength(2)
+    } finally {
+      releaseEstimate()
+      await service.flush()
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+})
+
+test('planning cancellation, estimate errors and restart recovery never start the conversation automatically', async () => {
+  const userData = await mkdtemp(join(tmpdir(), 'cubit-planning-interruption-'))
+  const projectId = crypto.randomUUID()
+  const workItemId = crypto.randomUUID()
+  const target = { providerId: 'codex', modelId: 'planner', effort: null } as const
+  const persistence = new PersistenceService(userData)
+  const events: ConversationEvent[] = []
+  let estimates = 0
+  let connections = 0
+  let released = 0
+  let retryChild: OwnedProcess | undefined
+  await persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: [
+        {
+          id: projectId,
+          name: 'Project',
+          description: '',
+          color: 'theme',
+          repositoryLocation: process.cwd(),
+          checks: []
+        }
+      ],
+      workItems: [
+        workItemSchema.parse({
+          id: workItemId,
+          projectId,
+          name: 'Work',
+          description: '',
+          assistanceMode: true,
+          ordering: 0,
+          timeline: [
+            createWorkItemTimelineEntry({ type: 'work_item_created', description: 'Created.' })
+          ]
+        })
+      ]
+    }
+  }))
+  const service = new ConversationService(
+    async () => process.cwd(),
+    async () => {
+      connections++
+      if (retryChild) return { process: retryChild }
+      throw new Error('Must not connect.')
+    },
+    (event) => events.push(event),
+    persistence,
+    () => [{ ...target, name: 'Planner', efforts: null, defaultEffort: null }],
+    () => target,
+    undefined,
+    () => {},
+    () => {
+      released++
+    },
+    undefined,
+    undefined,
+    async (_input, signal) => {
+      estimates++
+      if (estimates === 3)
+        return {
+          difficulty: 'easy',
+          rationale: 'Scoped change.',
+          modelCategory: 'balanced',
+          reasoningEffort: 'low',
+          uncertainty: 'low',
+          missingContext: '',
+          executionLimits: { wallClockMinutes: 30 }
+        }
+      if (estimates > 1) throw new Error('Estimate provider unavailable.')
+      await new Promise<void>((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true })
+      )
+      throw new Error('Cancelled')
+    }
+  )
+  const item = async (): Promise<ReturnType<typeof workItemSchema.parse>> => {
+    const state = await persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    return state.value.workItems[0]
+  }
+  try {
+    await service.load()
+    const reply = await service.request({
+      action: 'startPlanning',
+      workItemId,
+      estimateTarget: target,
+      planningTarget: target
+    })
+    if (!reply.ok || !reply.conversation) throw new Error('Planning did not start.')
+    await waitFor(() => estimates === 1)
+    expect(
+      (await service.request({ action: 'stop', conversationId: reply.conversation.id })).ok
+    ).toBe(true)
+    await waitFor(() => released === 1)
+    expect(isPlanningEstimatePending(await item())).toBe(false)
+    expect((await item()).timeline.at(-1)).toMatchObject({
+      type: 'planning_failed',
+      payload: { message: 'Planning was cancelled.' }
+    })
+    expect(
+      (
+        await service.request({
+          action: 'startPlanning',
+          workItemId,
+          estimateTarget: target,
+          planningTarget: target
+        })
+      ).ok
+    ).toBe(true)
+    await waitFor(() => released === 2)
+    expect((await item()).timeline.at(-1)).toMatchObject({
+      type: 'planning_failed',
+      payload: { message: 'Estimate provider unavailable.' }
+    })
+    await persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((workItem) => ({
+          ...workItem,
+          timeline: [
+            ...workItem.timeline,
+            createWorkItemTimelineEntry({
+              type: 'planning_requested',
+              description: 'Requested before restart.',
+              payload: { estimateTarget: target, planningTarget: target }
+            })
+          ]
+        }))
+      }
+    }))
+    await service.load()
+    expect(isPlanningEstimatePending(await item())).toBe(false)
+    expect((await item()).timeline.at(-1)?.type).toBe('planning_failed')
+    expect(estimates).toBe(2)
+    expect(connections).toBe(0)
+    expect(getWorkItemLifecycle((await item()).timeline)).toBe('planning')
+    retryChild = createFixture(process.cwd()).child
+    const previous = (await item()).timeline.findLast(
+      (entry) => entry.type === 'planning_requested'
+    )!
+    expect(
+      (await service.request({ action: 'startPlanning', workItemId, ...previous.payload })).ok
+    ).toBe(true)
+    expect(isPlanningEstimatePending(await item())).toBe(true)
+    await waitFor(() => released === 3)
+    expect(estimates).toBe(3)
+    expect(connections).toBe(1)
+    expect((await item()).timeline.at(-1)?.type).toBe('planning_started')
+    expect(events.at(-1)?.conversation.status).toBe('completed')
+  } finally {
+    await service.flush()
+    await retryChild?.stop()
+    await rm(userData, { recursive: true, force: true })
+  }
 })

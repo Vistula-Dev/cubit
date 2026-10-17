@@ -1,8 +1,8 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { executionProposalSchema } from '../src/shared/executionProposal.ts'
+import { difficultyEstimateSchema } from '../src/shared/difficultyEstimate.ts'
 
-test('validates the complete execution proposal contract', () => {
+test('validates the complete difficulty estimate contract', () => {
   const proposal = {
     difficulty: 'medium',
     modelCategory: 'balanced',
@@ -13,13 +13,13 @@ test('validates the complete execution proposal contract', () => {
     executionLimits: { wallClockMinutes: 30 }
   }
 
-  assert.equal(executionProposalSchema.safeParse(proposal).success, true)
+  assert.equal(difficultyEstimateSchema.safeParse(proposal).success, true)
   assert.equal(
-    executionProposalSchema.safeParse({ ...proposal, difficulty: 'absurd' }).success,
+    difficultyEstimateSchema.safeParse({ ...proposal, difficulty: 'absurd' }).success,
     true
   )
   assert.equal(
-    executionProposalSchema.safeParse({
+    difficultyEstimateSchema.safeParse({
       ...proposal,
       difficulty: 'unknown',
       executionLimits: { wallClockMinutes: 0 }

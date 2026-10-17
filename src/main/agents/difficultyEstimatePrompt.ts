@@ -1,9 +1,9 @@
-interface ExecutionProposalWorkItemInput {
+interface DifficultyEstimateWorkItemInput {
   workItemName: string
   workItemDescription: string
 }
 
-export const executionProposalInstructions = `Estimate the complete effort to implement a software Work Item. Produce an estimate, not an implementation plan.
+export const difficultyEstimateInstructions = `Estimate the complete effort to implement a software Work Item. Produce an estimate, not an implementation plan.
 
 The task has two turns:
 1. Inspection: use the shell tool. First run "git ls-files", then always make another shell call to read at least one tracked file relevant to the Work Item or the project's purpose. Even if the Work Item appears unrelated or absurd, read project overview or domain files to verify that conclusion. Make real tool calls; never print or describe a command instead of calling the tool. Do not estimate yet.
@@ -53,13 +53,13 @@ const estimateCalibration = `Final calibration before returning JSON:
 - Make the labels agree with the rationale. If the rationale says the implementation is minimal or straightforward, follows existing patterns, and identifies no complicating mechanic, do not select medium-or-higher difficulty or a strong-or-higher model. This does not imply low uncertainty when behavior or acceptance criteria remain unspecified.
 - Before using low uncertainty or empty missingContext, identify whether unresolved choices about representation, behavior, scope, compatibility, or validation could change implementation or tests. Familiarity with the feature does not answer product decisions.`
 
-export function buildExecutionProposalInspectionPrompt(
-  selection: ExecutionProposalWorkItemInput
+export function buildDifficultyEstimateInspectionPrompt(
+  selection: DifficultyEstimateWorkItemInput
 ): string {
-  return `Inspection turn. Inspect the repository for this Work Item now. Use the shell tool to run git ls-files, then always make another shell call to read at least one tracked file. If it appears unrelated or absurd, read project overview or domain files to verify that conclusion. Do not estimate or return proposal JSON yet.\n\n${buildExecutionProposalPrompt(selection)}`
+  return `Inspection turn. Inspect the repository for this Work Item now. Use the shell tool to run git ls-files, then always make another shell call to read at least one tracked file. If it appears unrelated or absurd, read project overview or domain files to verify that conclusion. Do not estimate or return estimate JSON yet.\n\n${buildDifficultyEstimatePrompt(selection)}`
 }
 
-export function buildExecutionProposalPrompt(selection: ExecutionProposalWorkItemInput): string {
+export function buildDifficultyEstimatePrompt(selection: DifficultyEstimateWorkItemInput): string {
   return JSON.stringify(
     {
       workItem: {
@@ -72,8 +72,8 @@ export function buildExecutionProposalPrompt(selection: ExecutionProposalWorkIte
   )
 }
 
-export function buildExecutionProposalEstimatePrompt(
-  selection: ExecutionProposalWorkItemInput
+export function buildDifficultyEstimateResultPrompt(
+  selection: DifficultyEstimateWorkItemInput
 ): string {
-  return `Estimate turn. Use the repository evidence you inspected. ${estimateCalibration}\nReturn only the proposal JSON object.\n\n${buildExecutionProposalPrompt(selection)}`
+  return `Estimate turn. Use the repository evidence you inspected. ${estimateCalibration}\nReturn only the estimate JSON object.\n\n${buildDifficultyEstimatePrompt(selection)}`
 }

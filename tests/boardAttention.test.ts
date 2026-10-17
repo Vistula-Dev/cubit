@@ -10,7 +10,7 @@ test('board attention includes decisions and failures without flagging ordinary 
   review.recordTimelineEntry({ type: 'moved_to_review', description: 'Ready for review' })
   const failed = new WorkItem('project', 'Failed', '', true, 2)
   failed.recordTimelineEntry({
-    type: 'execution_proposal_failed',
+    type: 'planning_failed',
     description: 'Failed',
     payload: { message: 'Failed' }
   })

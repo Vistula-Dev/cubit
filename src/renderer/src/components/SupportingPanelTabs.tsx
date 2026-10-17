@@ -57,7 +57,7 @@ export function SupportingPanelTabs({
   const group = workspaceGroups(tabs.session.layout)[0]
   return (
     <>
-      <div className="sticky top-0 z-10 flex items-center gap-1 bg-background-secondary pb-2">
+      <div className="z-10 flex shrink-0 items-center gap-1 bg-background-secondary pb-2">
         {!!panels.length && (
           <WorkspaceTabStrip
             tabs={tabs}
@@ -71,23 +71,25 @@ export function SupportingPanelTabs({
         )}
         <AddPanelMenu sections={sections} onAdd={onAdd} />
       </div>
-      {panels.map(({ id, content }) => (
-        <div
-          key={id}
-          id={`panel-${id}`}
-          role="tabpanel"
-          aria-labelledby={`tab-${id}`}
-          hidden={group.activeId !== id}
-          className="pt-2"
-        >
-          {content}
-        </div>
-      ))}
-      {!panels.length && (
-        <Text size="sm" mt="sm">
-          Open a supporting tab to inspect this workspace.
-        </Text>
-      )}
+      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+        {panels.map(({ id, content }) => (
+          <div
+            key={id}
+            id={`panel-${id}`}
+            role="tabpanel"
+            aria-labelledby={`tab-${id}`}
+            hidden={group.activeId !== id}
+            className="h-full min-h-0 pt-2"
+          >
+            {content}
+          </div>
+        ))}
+        {!panels.length && (
+          <Text size="sm" mt="sm">
+            Open a supporting tab to inspect this workspace.
+          </Text>
+        )}
+      </div>
     </>
   )
 }

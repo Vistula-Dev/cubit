@@ -1,7 +1,7 @@
 import { Project } from './models/Project'
 import { type KanbanColumnId, type KanbanItemOrder } from './models/kanban'
 import { WorkItem } from './models/WorkItem'
-import { recordExecutionProposalRun, recordImplementationPlanRun } from './models/agentRuns'
+import { recordDifficultyEstimateRun, recordImplementationPlanRun } from './models/agentRuns'
 import KanbanView from './views/KanbanView'
 import ProjectEditorView from './views/ProjectEditorView'
 import WorkItemView from './views/WorkItemView'
@@ -12,7 +12,6 @@ import type { Conversation, ConversationModelTarget } from '../../shared/convers
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ConversationView, { type ConversationSelection } from './views/ConversationView'
 import type { CreateWorkItemRequest, ProjectReply, ProjectRequest } from '../../shared/projects'
-import { getLatestImplementationPlanTarget } from '../../shared/workItemTimeline'
 import type { ProjectCheck } from '../../shared/checks'
 import { NewProjectModal } from './views/ProjectsView'
 import { Stack, Text, Title } from '@mantine/core'
@@ -29,11 +28,6 @@ interface AppState {
   createWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>
   deleteProject: (project: Project) => Promise<void>
   deleteWorkItem: (workItem: WorkItem) => Promise<void>
-  decideImplementationPlan: (
-    workItem: WorkItem,
-    decision: 'accept' | 'reject',
-    comment?: string
-  ) => Promise<string | null>
   editProject: (
     project: Project,
     name: string,
@@ -46,15 +40,6 @@ interface AppState {
     name: string,
     description: string,
     assistanceMode: boolean
-  ) => Promise<string | null>
-  generateExecutionProposal: (
-    workItem: WorkItem,
-    provider: 'ollama' | 'lmstudio',
-    model: string
-  ) => Promise<string | null>
-  generateImplementationPlan: (
-    workItem: WorkItem,
-    target: ConversationModelTarget
   ) => Promise<string | null>
   moveWorkItem: (
     workItemId: string,
@@ -87,8 +72,8 @@ function useAppState(): AppState {
         snapshot
       ])
       const recorded =
-        snapshot.kind === 'execution_proposal'
-          ? recordExecutionProposalRun(workItem, snapshot)
+        snapshot.kind === 'difficulty_estimate'
+          ? recordDifficultyEstimateRun(workItem, snapshot)
           : recordImplementationPlanRun(workItem, snapshot, implementationPlanTarget)
       if (!recorded) return
       const nextWorkItems = [...workItemsRef.current]
@@ -153,6 +138,17 @@ function useAppState(): AppState {
     await sendRequest(input)
   }
   useEffect(() => window.api.workspace.onProjectsChanged(applyReply), [])
+  useEffect(
+    () =>
+      window.api.conversations.onEvent(({ conversation }) => {
+        if (conversation.workItemId && conversation.status !== 'active')
+          void window.api.projects
+            .request({ action: 'state' })
+            .then(applyReply)
+            .catch(() => undefined)
+      }),
+    []
+  )
 
   useEffect(() => {
     let isCurrent = true
@@ -210,7 +206,8 @@ function useAppState(): AppState {
 
   const deleteWorkItem = async (workItem: WorkItem): Promise<void> => {
     await window.api.agentRuns.request({ action: 'discard', workItemId: workItem.id })
-    await sendCommand({ action: 'deleteWorkItem', workItemId: workItem.id })
+    const reply = await sendRequest({ action: 'deleteWorkItem', workItemId: workItem.id })
+    if (reply && !reply.ok) setPersistenceError(reply.error)
   }
 
   const createWorkItem = (request: CreateWorkItemRequest): Promise<string | null> =>
@@ -268,151 +265,6 @@ function useAppState(): AppState {
     await sendCommand({ action: 'resetWorkItem', workItemId: workItem.id })
   }
 
-  const generateExecutionProposal = async (
-    workItem: WorkItem,
-    provider: 'ollama' | 'lmstudio',
-    model: string
-  ): Promise<string | null> => {
-    const project = projectsRef.current.find(({ id }) => id === workItem.projectId)
-    if (!workItem.assistanceMode || !project?.repositoryLocation)
-      return 'This assisted Work Item needs a project repository.'
-    const runId = crypto.randomUUID()
-    receiveAgentRun({
-      kind: 'execution_proposal',
-      runId,
-      workItemId: workItem.id,
-      status: 'running'
-    })
-    try {
-      const reply = await window.api.agentRuns.request({
-        action: 'startExecutionProposal',
-        runId,
-        workItemId: workItem.id,
-        provider,
-        model
-      })
-      reply.runs.forEach((snapshot) => receiveAgentRun(snapshot))
-      if (reply.accepted) return null
-      const message = reply.error ?? 'Execution proposal generation could not start.'
-      receiveAgentRun({
-        kind: 'execution_proposal',
-        runId,
-        workItemId: workItem.id,
-        status: 'failed',
-        message
-      })
-      return message
-    } catch {
-      const message = 'Agent Run controls are unavailable. Open this application in Electron.'
-      receiveAgentRun({
-        kind: 'execution_proposal',
-        runId,
-        workItemId: workItem.id,
-        status: 'failed',
-        message
-      })
-      return message
-    }
-  }
-
-  const generateImplementationPlan = async (
-    workItem: WorkItem,
-    target: ConversationModelTarget
-  ): Promise<string | null> => {
-    const project = projectsRef.current.find(({ id }) => id === workItem.projectId)
-    if (!workItem.assistanceMode || !project?.repositoryLocation)
-      return 'This assisted Work Item needs a project repository.'
-    const runId = crypto.randomUUID()
-    receiveAgentRun(
-      {
-        kind: 'implementation_plan',
-        runId,
-        workItemId: workItem.id,
-        status: 'running'
-      },
-      target
-    )
-    try {
-      const reply = await window.api.agentRuns.request({
-        action: 'startImplementationPlan',
-        runId,
-        workItemId: workItem.id,
-        target
-      })
-      reply.runs.forEach((snapshot) => receiveAgentRun(snapshot))
-      if (reply.accepted) return null
-      const message = reply.error ?? 'Implementation plan generation could not start.'
-      receiveAgentRun({
-        kind: 'implementation_plan',
-        runId,
-        workItemId: workItem.id,
-        status: 'failed',
-        message
-      })
-      return message
-    } catch {
-      const message = 'Agent Run controls are unavailable. Open this application in Electron.'
-      receiveAgentRun({
-        kind: 'implementation_plan',
-        runId,
-        workItemId: workItem.id,
-        status: 'failed',
-        message
-      })
-      return message
-    }
-  }
-
-  const decideImplementationPlan = async (
-    workItem: WorkItem,
-    decision: 'accept' | 'reject',
-    comment?: string
-  ): Promise<string | null> => {
-    if (decision === 'accept') {
-      const reply = await sendRequest({
-        action: 'acceptImplementationPlan',
-        workItemId: workItem.id
-      })
-      return reply?.ok ? null : (reply?.error ?? 'Gate 1 decision controls are unavailable.')
-    }
-    try {
-      const { runs } = await window.api.agentRuns.request({ action: 'status' })
-      if (runs.some(({ status }) => status === 'running'))
-        return 'Another Agent Run is active. Wait for it to finish before rejecting this plan.'
-    } catch {
-      return 'Agent Run controls are unavailable. Open this application in Electron.'
-    }
-
-    const target = getLatestImplementationPlanTarget(workItem.timeline)
-    let targetAvailable = false
-    if (target)
-      try {
-        const { statuses } = await window.api.providers.request({ action: 'status' })
-        const model = statuses
-          .find(({ id, available }) => id === target.providerId && available)
-          ?.models.find(({ id }) => id === target.modelId)
-        targetAvailable = Boolean(
-          model && (!target.effort || model.efforts?.includes(target.effort))
-        )
-      } catch {
-        targetAvailable = false
-      }
-
-    const reply = await sendRequest({
-      action: 'rejectImplementationPlan',
-      workItemId: workItem.id,
-      comment: comment ?? ''
-    })
-    if (!reply?.ok) return reply?.error ?? 'Gate 1 decision controls are unavailable.'
-    if (!target)
-      return 'Plan rejected, but its model configuration was not recorded. Select an available model on the Implementation Plan tab.'
-    if (!targetAvailable)
-      return 'Plan rejected, but the previous model configuration is no longer available. Select an available model on the Implementation Plan tab.'
-
-    const currentWorkItem = workItemsRef.current.find(({ id }) => id === workItem.id) ?? workItem
-    return generateImplementationPlan(currentWorkItem, target)
-  }
-
   const cancelAgentRun = (runId: string): void => {
     void window.api.agentRuns
       .request({ action: 'cancel', runId })
@@ -428,11 +280,8 @@ function useAppState(): AppState {
     createWorkItem,
     deleteProject,
     deleteWorkItem,
-    decideImplementationPlan,
     editProject,
     editWorkItem,
-    generateExecutionProposal,
-    generateImplementationPlan,
     moveWorkItem,
     resetWorkItem,
     refresh,
@@ -491,11 +340,13 @@ function ProjectWorkspace({
 function WorkItemWorkspace({
   onBack,
   onOpenConversation,
+  planningConversationId,
   state,
   workItem
 }: {
   onBack: (permanent?: boolean) => void
   onOpenConversation: (conversationId: string) => void
+  planningConversationId: string | null
   state: AppState
   workItem: WorkItem
 }): React.JSX.Element {
@@ -511,6 +362,7 @@ function WorkItemWorkspace({
         state.editWorkItem(workItem, name, description, assistanceMode)
       }
       onOpenConversation={onOpenConversation}
+      planningConversationId={planningConversationId}
       workItem={workItem}
     />
   )
@@ -613,11 +465,13 @@ function tabTitle(tab: WorkspaceTab, state: AppState, conversations: Conversatio
 function WorkspaceTabContent({
   tab,
   tabs,
-  state
+  state,
+  conversations
 }: {
   tab: WorkspaceTab
   tabs: WorkspaceTabs
   state: AppState
+  conversations: Conversation[]
 }): React.JSX.Element | null {
   const { adoptConversation } = tabs
   const content = tab.content
@@ -686,6 +540,9 @@ function WorkspaceTabContent({
       const item = state.workItems.find(({ id }) => id === content.entityId)
       return item ? (
         <WorkItemWorkspace
+          planningConversationId={
+            conversations.find(({ workItemId }) => workItemId === item.id)?.id ?? null
+          }
           onBack={(permanent = false) =>
             tabs.open({ kind: 'project', entityId: item.projectId }, permanent, tab.id)
           }
@@ -831,7 +688,14 @@ function Workspace(): React.JSX.Element {
       >
         {ready && (
           <WorkspaceEditors tabs={tabs} title={title}>
-            {(tab) => <WorkspaceTabContent tab={tab} tabs={tabs} state={state} />}
+            {(tab) => (
+              <WorkspaceTabContent
+                tab={tab}
+                tabs={tabs}
+                state={state}
+                conversations={conversations.conversations}
+              />
+            )}
           </WorkspaceEditors>
         )}
       </WorkbenchLayout>

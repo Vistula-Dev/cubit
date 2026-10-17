@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { runCodexExecutionProposal } from '../src/main/agents/CodexExecutionProposal.ts'
+import { runCodexDifficultyEstimate } from '../src/main/agents/CodexDifficultyEstimate.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 
 const proposal = {
@@ -87,7 +87,7 @@ const fakeServer = String.raw`
         message.params.model === 'local-model' &&
         message.params.modelProvider === 'cubit_ollama' &&
         message.params.personality === 'none' &&
-        message.params.threadSource === 'cubit-execution-proposal' &&
+        message.params.threadSource === 'cubit-difficulty-estimate' &&
         message.params.baseInstructions === undefined &&
         message.params.developerInstructions.includes('The task has two turns') &&
         message.params.config.project_doc_max_bytes === 0 &&
@@ -105,7 +105,7 @@ const fakeServer = String.raw`
       const metadata = message.params.responsesapiClientMetadata;
       const validMetadata = metadata?.agent_run_id === 'run-1' &&
         metadata?.work_item_id === 'work-item-1' &&
-        metadata?.purpose === 'execution_proposal';
+        metadata?.purpose === 'difficulty_estimate';
       if (!validMetadata || message.params.threadId !== 'thread-1')
         return send({ id: message.id, error: { code: -2, message: 'invalid metadata' } });
       if (text.startsWith('Inspection turn.')) {
@@ -178,13 +178,13 @@ test('runs inspect and estimate turns through Codex and records relevant reposit
     () => {}
   )
   try {
-    const result = await runCodexExecutionProposal(
+    const result = await runCodexDifficultyEstimate(
       child,
       { ...input, cwd: repository, workItemName: 'Change the proposal generator' },
       new AbortController().signal
     )
 
-    assert.equal(result.proposal.difficulty, 'medium')
+    assert.equal(result.estimate.difficulty, 'medium')
     assert.deepEqual(
       result.toolCalls.flatMap(({ commandActions }) => commandActions.map(({ type }) => type)),
       ['unknown', 'unknown']
@@ -213,7 +213,7 @@ test('rejects a proposal when the model does not inspect the repository', async 
   )
   try {
     await assert.rejects(
-      runCodexExecutionProposal(
+      runCodexDifficultyEstimate(
         child,
         { ...input, cwd: repository, workItemName: 'Skip repository tools' },
         new AbortController().signal
@@ -238,7 +238,7 @@ test('declines POSIX reads outside the repository', async () => {
   )
   try {
     await assert.rejects(
-      runCodexExecutionProposal(
+      runCodexDifficultyEstimate(
         child,
         { ...input, cwd: repository, workItemName: 'Escape repository' },
         new AbortController().signal
@@ -263,7 +263,7 @@ test('declines PowerShell provider reads outside the repository', async () => {
   )
   try {
     await assert.rejects(
-      runCodexExecutionProposal(
+      runCodexDifficultyEstimate(
         child,
         { ...input, cwd: repository, workItemName: 'Read environment' },
         new AbortController().signal

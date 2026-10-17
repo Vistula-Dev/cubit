@@ -368,12 +368,19 @@ export function WorkItemDescriptionEditor({
         if (
           sendShortcut.current &&
           event.key === 'Enter' &&
-          !event.shiftKey &&
           !event.ctrlKey &&
           !event.altKey &&
           !event.metaKey &&
           !event.isComposing
         ) {
+          if (event.shiftKey) {
+            if (!editor?.isActive('listItem')) return false
+            const handled = editor.state.selection.$from.parent.content.size
+              ? editor.commands.splitListItem('listItem')
+              : editor.commands.liftListItem('listItem')
+            if (handled) event.preventDefault()
+            return handled
+          }
           event.preventDefault()
           sendShortcut.current()
           return true
@@ -449,14 +456,16 @@ export function WorkItemDescriptionEditor({
         className={`work-item-description-editor relative rounded-md ${inline ? 'bg-background focus-within:bg-background-secondary' : 'bg-background-secondary'}`}
         p="xs"
       >
-        {placeholder && editor?.isEmpty && (
-          <span
-            aria-hidden
-            className="pointer-events-none absolute left-2.5 top-2.5 text-foreground-secondary"
-          >
-            {placeholder}
-          </span>
-        )}
+        {placeholder &&
+          editor?.isEmpty &&
+          editor.state.doc.content.content.every((node) => node.type.name === 'paragraph') && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute left-2.5 top-2.5 text-foreground-secondary"
+            >
+              {placeholder}
+            </span>
+          )}
         {editor && skillContext ? (
           <ConversationSkillMenu
             key={`${skillContext.projectId}:${skillContext.target?.providerId}:${skillContext.target?.modelId}:${skillContext.target?.effort}`}

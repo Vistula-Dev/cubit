@@ -37,6 +37,14 @@ test('settings validate known keys, use defaults, and patch without resetting ot
     )
     assert.equal(settingsSchema.safeParse({ credential: 'secret' }).success, false)
     assert.equal(settingsSchema.safeParse({ 'terminal.scrollback': 1.5 }).success, false)
+    const estimateTarget = { providerId: 'ollama', modelId: 'estimate', effort: null } as const
+    const planningTarget = { providerId: 'codex', modelId: 'planner', effort: 'high' } as const
+    await store.patch({
+      'planning.estimateTarget': estimateTarget,
+      'planning.planningTarget': planningTarget
+    })
+    assert.deepEqual(store.snapshot().settings['planning.estimateTarget'], estimateTarget)
+    assert.deepEqual(store.snapshot().settings['planning.planningTarget'], planningTarget)
     const restored = new SettingsStore(directory)
     await restored.load()
     assert.deepEqual(restored.snapshot().settings, store.snapshot().settings)

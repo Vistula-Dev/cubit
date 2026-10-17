@@ -1,3 +1,17 @@
+import { PlanningEstimate } from '../components/PlanningEstimate'
+import {
+  PlanActionGroup,
+  PlanMessageLink,
+  RetryPlanningButton
+} from '../components/ImplementationPlans'
+import { usePlanningContext } from '../utils/usePlanningContext'
+import {
+  canContinuePlanning,
+  getPlanningProposal,
+  getPlanningMessage,
+  extractImplementationPlan,
+  isPlanningEstimatePending
+} from '../../../shared/planning'
 import { useTabActive, useTabValue } from '../components/tabContext'
 import { ActionIcon, Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { ArrowDownIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
@@ -307,16 +321,52 @@ function TurnActivity({
   )
 }
 
+function TurnResponse({
+  turn,
+  conversation,
+  onOpenDiff
+}: {
+  turn: ConversationTurn
+  conversation?: Conversation
+  onOpenDiff: (diff: string, file?: string) => void
+}): React.JSX.Element {
+  const active = isConversationTurnActive(turn)
+  const planning = conversation && !turn.runId
+  const assistantText = planning ? getPlanningMessage(turn) : turn.assistantText
+  const plan =
+    planning && (turn.implementationPlan ?? extractImplementationPlan(turn.assistantText))
+  return (
+    <>
+      {assistantText ? (
+        !active && plan && conversation ? (
+          <PlanMessageLink conversation={conversation} planId={turn.id} message={assistantText} />
+        ) : (
+          <AssistantMarkdown content={assistantText} />
+        )
+      ) : (
+        !active && <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
+      )}
+      {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
+      {turn.error && <Text role="alert">{turn.error}</Text>}
+      {!active && assistantText && (
+        <MessageActions content={assistantText} label="agent" time={turn.updatedAt} />
+      )}
+    </>
+  )
+}
+
 function Turn({
   onPermission,
   onOpenDiff,
   onOpenAttachment,
-  turn
+  turn,
+  conversation
 }: {
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
   onOpenAttachment: (turnId: string, index: number, name: string) => void
   turn: ConversationTurn
+  conversation?: Conversation
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
   const [now, setNow] = useState(() => Date.now())
@@ -370,16 +420,7 @@ function Turn({
           onPermission={onPermission}
           turn={turn}
         />
-        {turn.assistantText ? (
-          <AssistantMarkdown content={turn.assistantText} />
-        ) : (
-          !active && <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
-        )}
-        {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
-        {turn.error && <Text role="alert">{turn.error}</Text>}
-        {!active && turn.assistantText && (
-          <MessageActions content={turn.assistantText} label="agent" time={turn.updatedAt} />
-        )}
+        <TurnResponse turn={turn} conversation={conversation} onOpenDiff={onOpenDiff} />
       </div>
     </Stack>
   )
@@ -582,40 +623,18 @@ export default function ConversationView({
   const { show: showSupportingPanel } = useSupportingPanel()
   const { statuses } = useProviderStatuses()
   const panelVersion = useRef(0)
-  const [workItem, setWorkItem] = useState<WorkItemData | null>(null)
-  useEffect(() => {
-    let cancelled = false
-    void window.api.projects.request({ action: 'state' }).then((reply) => {
-      if (!cancelled && reply.ok)
-        setWorkItem(reply.workItems.find(({ id }) => id === conversation?.workItemId) ?? null)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [conversation?.workItemId])
+  const { workItem } = usePlanningContext(conversation)
+  const proposal = workItem ? getPlanningProposal(conversation, workItem) : null
+  const planningBlocked = Boolean(
+    workItem && !conversation?.implementationRun && !canContinuePlanning(workItem)
+  )
+  const estimatePending = workItem ? isPlanningEstimatePending(workItem) : false
   const selectedProvider = statuses.find(({ id }) => id === target?.providerId)
   const selectedModel = selectedProvider?.models.some(({ id }) => id === target?.modelId)
   const run = conversation?.implementationRun
-  const runActive = run?.status === 'active'
-  const implementationComplete = workItem?.implementationRuns.some(
-    ({ status }) => status === 'completed'
-  )
-  const implementationPlanAccepted = workItem?.timeline.some(
-    ({ type }) => type === 'implementation_plan_accepted'
-  )
-  const runBlocked = Boolean(conversation?.workItemId && implementationPlanAccepted && !runActive)
   const modelBlocked = Boolean(
     (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
   )
-  const blockedMessage = runBlocked
-    ? implementationComplete
-      ? null
-      : run?.status === 'paused'
-        ? 'Resume the Implementation Run before sending.'
-        : 'Start an Implementation Run before sending to this Work Item.'
-    : modelBlocked
-      ? 'Select an available Model Target before sending.'
-      : null
   const stage = workItem ? getWorkItemLifecycle(workItem.timeline) : null
   const targets: AvailableModelTarget[] = statuses.flatMap((status) =>
     status.available
@@ -653,10 +672,12 @@ export default function ConversationView({
           stage={stage}
           workItem={workItem}
         />
+        {workItem && <PlanningEstimate workItem={workItem} />}
         <Stack aria-live="polite">
           {conversation?.turns.map((turn) => (
             <Turn
               key={turn.id}
+              conversation={workItem && conversation ? conversation : undefined}
               onPermission={respondToPermission}
               onOpenDiff={(diff, file) => {
                 panelVersion.current++
@@ -679,10 +700,26 @@ export default function ConversationView({
         aria-label="Message composer"
         className="mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto"
       >
+        {conversation && proposal && (
+          <PlanActionGroup conversation={conversation} proposalId={proposal.id} />
+        )}
+        {workItem &&
+          !run &&
+          !planningBlocked &&
+          ['failed', 'interrupted'].includes(conversation?.turns.at(-1)?.status ?? '') && (
+            <RetryPlanningButton
+              disabled={active || estimatePending || modelBlocked}
+              retry={() =>
+                send(
+                  'Please retry the interrupted planning turn. Use our conversation and repository findings so far, resolve any outstanding questions with me, and finish generating the implementation plan using the required framework. Do not implement it.',
+                  { permission: 'restricted', attachments: [] }
+                )
+              }
+            />
+          )}
         <ConversationComposer
-          active={active}
-          blocked={runBlocked || modelBlocked}
-          blockedMessage={blockedMessage}
+          active={active || estimatePending}
+          blocked={modelBlocked || planningBlocked}
           defaultPermission={
             run?.profile.accessScope === 'workspace-write'
               ? run.profile.interactionMode === 'supervised'
