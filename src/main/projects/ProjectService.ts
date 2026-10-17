@@ -179,7 +179,7 @@ export class ProjectService {
     })
     const baseCommit = stdout.trim()
     const path = this.persistence.workspaceDirectory(workItemId)
-    const branch = `ai-agile/${workItemId}`
+    const branch = `cubit/${workItemId}`
     await mkdir(dirname(path), { recursive: true })
     await executeFile('git', ['worktree', 'add', '-b', branch, path, baseCommit], {
       cwd,

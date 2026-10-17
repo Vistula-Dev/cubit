@@ -49,7 +49,7 @@ JSON-lines JSON-RPC over stdio. Ollama and LM Studio use HTTP bound to `127.0.0.
 If no server is listening, the main process can start `ollama serve` or
 `lms server start`. Ollama's owned process can be stopped; LM Studio is treated as
 external after startup because the CLI does not provide a verifiable instance
-identity, so ai-agile never stops it without proof of ownership.
+identity, so Cubit never stops it without proof of ownership.
 
 Imported Codex API keys are encrypted by Electron `safeStorage` before they are
 written to `providers.json`. A key is decrypted only in the main process for the
@@ -93,7 +93,7 @@ Execution proposals route Ollama and LM Studio models through an isolated Codex 
 harness. Each run gets a temporary Codex home and an exact model-catalog entry built from the
 provider's context-window metadata. Apps, plugins, skills, web search, image viewing, user-input,
 and multi-agent tools are disabled, leaving only Codex's shell execution pair. Ollama or LM Studio
-still loads and samples the model; it no longer receives a proposal request directly from ai-agile.
+still loads and samples the model; it no longer receives a proposal request directly from Cubit.
 
 The first Turn requires the model to list tracked files and read the source, tests, configuration,
 or documentation relevant to the Work Item. Codex runs in its read-only sandbox; on every host, the

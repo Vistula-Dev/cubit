@@ -222,7 +222,7 @@ export class CodexConversation {
         )
         if (issue) throw new Error(issue)
         await options.saveAttachments?.(turn.id, options.attachments)
-        this.attachmentDirectory = await mkdtemp(join(tmpdir(), 'ai-agile-attachment-'))
+        this.attachmentDirectory = await mkdtemp(join(tmpdir(), 'cubit-attachment-'))
         for (const [index, attachment] of options.attachments.entries()) {
           const bytes = Buffer.from(attachment.data, 'base64')
           if (attachment.mimeType.startsWith('image/'))
@@ -255,7 +255,7 @@ export class CodexConversation {
                     (options.permission ? 'workspace-write' : 'read-only')),
               approvalPolicy:
                 options.permission && options.permission !== 'restricted' ? 'on-request' : 'never',
-              serviceName: 'ai_agile',
+              serviceName: 'cubit',
               ...(governed ? { developerInstructions: implementationInstructions } : {}),
               ...(connection.model ? { model: connection.model } : {}),
               ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})

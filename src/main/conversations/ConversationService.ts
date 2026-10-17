@@ -348,7 +348,7 @@ export class ConversationService {
               await executeFile('git', ['branch', '--show-current'], { cwd, windowsHide: true })
             ).stdout.trim()
             if (request.branch !== currentBranch && permission === 'restricted') {
-              temporaryWorktree = await mkdtemp(join(tmpdir(), 'ai-agile-branch-'))
+              temporaryWorktree = await mkdtemp(join(tmpdir(), 'cubit-branch-'))
               await rm(temporaryWorktree, { recursive: true })
               await executeFile(
                 'git',

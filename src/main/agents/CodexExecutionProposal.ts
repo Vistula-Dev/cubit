@@ -48,7 +48,7 @@ export async function runCodexExecutionProposal(
       purpose: 'execution_proposal',
       resultPrompt: buildExecutionProposalEstimatePrompt(input),
       runId: input.runId,
-      threadSource: 'ai-agile-execution-proposal',
+      threadSource: 'cubit-execution-proposal',
       workItemId: input.workItemId
     },
     signal,

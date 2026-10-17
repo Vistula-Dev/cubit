@@ -15,6 +15,7 @@ import {
   WarningCircleIcon
 } from '@phosphor-icons/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import banner from '../../../../resources/banner.png'
 import type { Conversation } from '../../../shared/conversations'
 import { providerNames, type ProviderStatus } from '../../../shared/providers'
 import { Project } from '../models/Project'
@@ -432,9 +433,11 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
         ]?.focus()
       }}
     >
-      <Text fw={700} px="xs" py={4} size="md" ta="center">
-        AI Agile
-      </Text>
+      <img
+        alt="Cubit"
+        className="mx-auto mt-2 mb-4 h-6 w-auto shrink-0 object-contain"
+        src={banner}
+      />
       <Group gap="xs" wrap="nowrap">
         <TextInput
           aria-label="Search"

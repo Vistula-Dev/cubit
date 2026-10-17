@@ -66,7 +66,7 @@ export function SupportingPanelTabs({
               panels.find((panel) => panel.id === tab.id)?.title ?? 'Supporting panel'
             }
             supporting
-            dragType="application/x-ai-agile-supporting-tab"
+            dragType="application/x-cubit-supporting-tab"
           />
         )}
         <AddPanelMenu sections={sections} onAdd={onAdd} />

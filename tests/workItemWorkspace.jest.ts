@@ -10,7 +10,7 @@ import { ProjectService } from '../src/main/projects/ProjectService.ts'
 const execute = promisify(execFile)
 
 test('Implementation creates one Work Item Workspace from a clean canonical HEAD', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-workspace-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-workspace-'))
   const repository = join(directory, 'repository')
   const persistence = new PersistenceService(join(directory, 'app'))
   const projects = new ProjectService(persistence)
@@ -79,7 +79,7 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
     if (!state.ok) return
     assert.deepEqual(state.workItems[0].workspace, {
       baseCommit,
-      branch: `ai-agile/${workItemId}`
+      branch: `cubit/${workItemId}`
     })
     assert.deepEqual(state.workItems[0].timeline.at(-1), {
       id: state.workItems[0].timeline.at(-1)!.id,
@@ -88,7 +88,7 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
       description: 'Git Worktree created.',
       payload: {
         repositoryPath: workspace,
-        branch: `ai-agile/${workItemId}`,
+        branch: `cubit/${workItemId}`,
         baseCommit
       }
     })

@@ -59,7 +59,7 @@ export async function runCodexReadOnly(
 ): Promise<CodexReadOnlyRunResult> {
   const local = input.provider !== 'codex'
   if (local && input.port === undefined) throw new Error('Local model port is required.')
-  const modelProvider = local ? `ai_agile_${input.provider}` : 'openai'
+  const modelProvider = local ? `cubit_${input.provider}` : 'openai'
   const { thread } = await process.request(
     'thread/start',
     {
@@ -85,7 +85,7 @@ export async function runCodexReadOnly(
       modelProvider,
       personality: 'none',
       sandbox: 'read-only',
-      serviceName: 'ai_agile',
+      serviceName: 'cubit',
       threadSource: input.threadSource
     },
     readOnlyThreadStartSchema,

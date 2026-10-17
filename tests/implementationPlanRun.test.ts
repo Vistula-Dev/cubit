@@ -70,9 +70,9 @@ const fakeServer = String.raw`
     if (message.method === 'thread/start') {
       const local = message.params.model === 'local-model';
       const providerValid = local
-        ? message.params.modelProvider === 'ai_agile_ollama' &&
-          message.params.config.model_providers.ai_agile_ollama.base_url === 'http://127.0.0.1:11434/v1' &&
-          message.params.config.model_providers.ai_agile_ollama.wire_api === 'responses'
+        ? message.params.modelProvider === 'cubit_ollama' &&
+          message.params.config.model_providers.cubit_ollama.base_url === 'http://127.0.0.1:11434/v1' &&
+          message.params.config.model_providers.cubit_ollama.wire_api === 'responses'
         : message.params.modelProvider === 'openai' &&
           message.params.config.model_providers === undefined;
       const valid = message.params.cwd === process.cwd() &&
@@ -81,14 +81,14 @@ const fakeServer = String.raw`
         message.params.ephemeral === true &&
         ['online-model', 'failing-model', 'local-model'].includes(message.params.model) &&
         providerValid &&
-        message.params.threadSource === 'ai-agile-implementation-plan' &&
+        message.params.threadSource === 'cubit-implementation-plan' &&
         message.params.config.project_doc_max_bytes === 0 &&
         message.params.developerInstructions.includes('free Markdown, not JSON') &&
         message.params.developerInstructions.includes('## Validation strategy');
       selectedModel = message.params.model;
       return send(valid
         ? { id: message.id, result: { thread: local
-          ? { id: 'thread-1', cwd: process.cwd(), model: selectedModel, modelProvider: 'ai_agile_ollama' }
+          ? { id: 'thread-1', cwd: process.cwd(), model: selectedModel, modelProvider: 'cubit_ollama' }
           : { id: 'thread-1' } } }
         : { id: message.id, error: { code: -1, message: 'invalid thread' } });
     }
@@ -218,7 +218,7 @@ test('validates Plan requests and records each run transition once', () => {
 })
 
 test('generates a plan through an online Codex model with read-only repository tools', async () => {
-  const repository = await mkdtemp(join(tmpdir(), 'ai-agile-codex-plan-'))
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-codex-plan-'))
   const child = new OwnedProcess(
     process.execPath,
     ['-e', fakeServer],
@@ -254,7 +254,7 @@ test('generates a plan through an online Codex model with read-only repository t
 })
 
 test('repairs a weak local plan once and enforces the local quality floor', async () => {
-  const repository = await mkdtemp(join(tmpdir(), 'ai-agile-local-plan-'))
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-local-plan-'))
   const child = new OwnedProcess(
     process.execPath,
     ['-e', fakeServer],
@@ -286,7 +286,7 @@ test('repairs a weak local plan once and enforces the local quality floor', asyn
 })
 
 test('preserves a bounded app-server Turn failure', async () => {
-  const repository = await mkdtemp(join(tmpdir(), 'ai-agile-codex-plan-failure-'))
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-codex-plan-failure-'))
   const child = new OwnedProcess(
     process.execPath,
     ['-e', fakeServer],

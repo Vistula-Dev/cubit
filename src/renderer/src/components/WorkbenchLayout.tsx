@@ -251,7 +251,7 @@ function TitleBar({
         aria-label={`Workspace: ${context}`}
         className="absolute left-1/2 w-64 max-w-[30vw] -translate-x-1/2 truncate rounded-sm border border-foreground-secondary/20 bg-background px-3 py-0.5 text-center text-xs text-foreground-secondary hover:text-foreground [app-region:no-drag]"
       >
-        ai-agile · {context}
+        Cubit · {context}
       </div>
       <TitleBarControls {...controls} />
     </header>

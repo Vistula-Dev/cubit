@@ -62,7 +62,7 @@ export class TerminalInstance {
       return false
     })
     this.terminal.parser.registerOscHandler(633, (data) => {
-      if (data === 'P;AiAgileClear=1') this.shellClearAvailable = true
+      if (data === 'P;cubitClear=1') this.shellClearAvailable = true
       return false
     })
   }

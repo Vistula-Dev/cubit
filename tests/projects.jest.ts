@@ -13,7 +13,7 @@ import { conversationRequestSchema } from '../src/shared/conversations.ts'
 const execute = promisify(execFile)
 
 test('public Project commands reject unusable repositories and retain the canonical checkout', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-projects-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-projects-'))
   const validRepository = join(directory, 'valid')
   const nestedDirectory = join(validRepository, 'nested')
   const nonRepository = join(directory, 'not-a-repository')
@@ -310,7 +310,7 @@ test('renderer contracts accept Project identity but reject arbitrary execution 
 })
 
 test('creation routes initial statuses to the selected project and orders items within their status', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'ai-agile-starting-status-'))
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-starting-status-'))
   try {
     const projects = new ProjectService(new PersistenceService(directory))
     const createProject = (name: string): ReturnType<ProjectService['request']> =>

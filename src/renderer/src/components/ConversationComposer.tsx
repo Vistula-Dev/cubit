@@ -155,8 +155,7 @@ export function ConversationComposer({
     (selectedBranch ?? (writable ? context?.primaryBranch : context?.currentBranch)) || null
   const branchOptions = context?.branches.map(({ name }) => ({
     value: name,
-    label:
-      workItemId && name === `ai-agile/${workItemId}` ? `ai-agile/${context.worktreeLabel}` : name
+    label: workItemId && name === `cubit/${workItemId}` ? `cubit/${context.worktreeLabel}` : name
   }))
   const branchLabel = branchOptions?.find(({ value }) => value === branch)?.label ?? branch
 

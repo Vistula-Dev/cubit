@@ -1,4 +1,6 @@
-# ai-agile
+# Cubit
+
+Upgrading a pre-alpha installation? Follow the [manual transition guide](docs/brand-transition.md).
 
 An Electron application with React and TypeScript
 

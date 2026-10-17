@@ -40,7 +40,7 @@ const fakeServer = String.raw`
         (message.params?.cwd === process.env.GOVERNED_WORKSPACE && message.params?.sandbox === 'workspace-write')) &&
       (message.params?.approvalPolicy === 'never' ||
         (message.params?.cwd === process.env.GOVERNED_WORKSPACE && message.params?.approvalPolicy === 'on-request')) &&
-      message.params?.serviceName === 'ai_agile';
+      message.params?.serviceName === 'cubit';
     if (message.method === 'thread/start') {
       const id = ++thread === 1 ? 'provider-thread' : 'provider-thread-' + thread;
       const valid = policyIsSafe;
@@ -190,7 +190,7 @@ function createFixture(repository: string, projectId?: string): ConversationFixt
 
 describe('public Conversation contract', () => {
   test('routes safe and unsafe command approvals by permission level', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-permissions-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-permissions-'))
     const child = new OwnedProcess(
       process.execPath,
       ['-e', fakeServer],
@@ -233,8 +233,8 @@ describe('public Conversation contract', () => {
   })
 
   test('marks branches descended from the primary branch as owned', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-branches-'))
-    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-worktree-labels-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-branches-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-worktree-labels-'))
     const projectId = crypto.randomUUID()
     const workItemId = crypto.randomUUID()
     const git = (args: string[]): Promise<unknown> => executeFile('git', args, { cwd: repository })
@@ -326,9 +326,9 @@ describe('public Conversation contract', () => {
   })
 
   test('opens an existing assisted Work Item and implements its accepted Plan', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-existing-item-repository-'))
-    const workspace = await mkdtemp(join(tmpdir(), 'ai-agile-existing-item-workspace-'))
-    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-existing-item-state-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-existing-item-repository-'))
+    const workspace = await mkdtemp(join(tmpdir(), 'cubit-existing-item-workspace-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-existing-item-state-'))
     const projectId = crypto.randomUUID()
     const workItemId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
@@ -388,7 +388,7 @@ describe('public Conversation contract', () => {
                 ],
                 promotion: null,
                 manualPlanningResult: null,
-                workspace: { baseCommit: 'a'.repeat(40), branch: 'ai-agile/test' },
+                workspace: { baseCommit: 'a'.repeat(40), branch: 'cubit/test' },
                 implementationRuns: []
               }
             ]
@@ -455,9 +455,9 @@ describe('public Conversation contract', () => {
   })
 
   test('starts, pauses, resumes, and finishes a governed Run in one Workspace', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-governed-repository-'))
-    const workspace = await mkdtemp(join(tmpdir(), 'ai-agile-governed-workspace-'))
-    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-governed-state-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-governed-repository-'))
+    const workspace = await mkdtemp(join(tmpdir(), 'cubit-governed-workspace-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-governed-state-'))
     await executeFile('git', ['init'], { cwd: workspace })
     await writeFile(join(workspace, 'tracked.txt'), 'base')
     await executeFile('git', ['add', '.'], { cwd: workspace })
@@ -554,7 +554,7 @@ describe('public Conversation contract', () => {
               dirtyFiles: [],
               planningResult: { content: 'HOLD', acceptedAt: null }
             },
-            workspace: { baseCommit: baseCommit.trim(), branch: 'ai-agile/test' },
+            workspace: { baseCommit: baseCommit.trim(), branch: 'cubit/test' },
             implementationRuns: []
           }
         ]
@@ -738,8 +738,8 @@ describe('public Conversation contract', () => {
   })
 
   test('promotes once with immutable provenance and accepts Planning without starting a Run', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-promotion-repository-'))
-    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-promotion-state-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-promotion-repository-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-conversation-promotion-state-'))
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
     await executeFile('git', ['init'], { cwd: repository })
@@ -822,7 +822,7 @@ describe('public Conversation contract', () => {
   })
 
   test('discovers enabled skills by Project repository, refreshes invalidation, and invokes natively', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-skills-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-skills-'))
     const projectId = crypto.randomUUID()
     const { child, events, service, skillEvents } = createFixture(repository, projectId)
 
@@ -858,8 +858,8 @@ describe('public Conversation contract', () => {
   })
 
   test('retains validated Model Target selection and rejects unavailable choices', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-target-'))
-    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-target-state-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-target-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-conversation-target-state-'))
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
     const { child, events } = createFixture(repository, projectId)
@@ -939,7 +939,7 @@ describe('public Conversation contract', () => {
   })
 
   test('blocks Send before creating a Turn when the retained target is unavailable', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-unavailable-target-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-unavailable-target-'))
     const projectId = crypto.randomUUID()
     const { child, events } = createFixture(repository, projectId)
     let available = true
@@ -997,7 +997,7 @@ describe('public Conversation contract', () => {
   })
 
   test('starts, resumes, streams, rejects overlap, and interrupts with partial output', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-'))
     const projectId = crypto.randomUUID()
     const { child, events, service } = createFixture(repository, projectId)
 
@@ -1038,7 +1038,7 @@ describe('public Conversation contract', () => {
   })
 
   test('streams different Conversations concurrently and interrupts both on Agent Runtime loss', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-concurrent-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-concurrent-'))
     const projectId = crypto.randomUUID()
     const { child, events, service } = createFixture(repository, projectId)
 
@@ -1080,7 +1080,7 @@ describe('public Conversation contract', () => {
   })
 
   test('rejects a stale approval callback without adding it to a new Turn', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-stale-callback-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-stale-callback-'))
     const projectId = crypto.randomUUID()
     const { child, events, service } = createFixture(repository, projectId)
 
@@ -1104,7 +1104,7 @@ describe('public Conversation contract', () => {
   })
 
   test('retries connection setup once before execution without creating another Turn', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-safe-retry-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-safe-retry-'))
     const projectId = crypto.randomUUID()
     const { child, events } = createFixture(repository, projectId)
     let connections = 0
@@ -1132,7 +1132,7 @@ describe('public Conversation contract', () => {
   })
 
   test('retains validated activity and runtime reasoning summaries', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-activity-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-activity-'))
     const projectId = crypto.randomUUID()
     const { child, events, service } = createFixture(repository, projectId)
 
@@ -1188,7 +1188,7 @@ describe('public Conversation contract', () => {
   })
 
   test('allows read-only external calls and declines side effects even when invoked by a skill', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-external-tools-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-external-tools-'))
     const projectId = crypto.randomUUID()
     const { child, events, service } = createFixture(repository, projectId)
 
@@ -1269,8 +1269,8 @@ describe('public Conversation contract', () => {
   })
 
   test('persists history and restores projections, cursors, and deletion rules', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-repository-'))
-    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-state-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-repository-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-conversation-state-'))
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
     const { child, events } = createFixture(repository, projectId)
@@ -1376,8 +1376,8 @@ describe('public Conversation contract', () => {
   })
 
   test('recovers an active persisted turn as interrupted with its provider cursor', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-recovery-repository-'))
-    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-recovery-state-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-recovery-repository-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-conversation-recovery-state-'))
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
     const { child, events } = createFixture(repository, projectId)
@@ -1423,8 +1423,8 @@ describe('public Conversation contract', () => {
   })
 
   test('flushes partial output and interrupted state after Agent Runtime shutdown', async () => {
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-shutdown-repository-'))
-    const userData = await mkdtemp(join(tmpdir(), 'ai-agile-conversation-shutdown-state-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-shutdown-repository-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-conversation-shutdown-state-'))
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
     const { child, events } = createFixture(repository, projectId)
@@ -1487,7 +1487,7 @@ describe('public Conversation contract', () => {
     )
     expect(conversationRequestSchema.safeParse({ action: 'new', projectId }).success).toBe(false)
 
-    const repository = await mkdtemp(join(tmpdir(), 'ai-agile-malformed-'))
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-malformed-'))
     const { child, events, service } = createFixture(repository)
     try {
       await service.request({ action: 'send', projectId, prompt: 'malformed' })

@@ -50,7 +50,7 @@ test(
   'Electron installer fully extracts files larger than the stream buffer',
   { timeout: 5000 },
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'ai-agile-electron-extraction-'))
+    const directory = await mkdtemp(join(tmpdir(), 'cubit-electron-extraction-'))
     const contents = randomBytes(256 * 1024)
     const archive = join(directory, 'electron.zip')
     const destination = join(directory, 'dist')

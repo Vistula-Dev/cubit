@@ -6,7 +6,7 @@ Scope: replacement design for the `Agent-Runtimes` branch
 
 ## Purpose
 
-AI-Agile is not merely a UI for sending one prompt to a local model. It coordinates long-running,
+Cubit is not merely a UI for sending one prompt to a local model. It coordinates long-running,
 human-guided software work across planning, implementation, and review. This document records the
 decisions needed to replace the current modal-owned Run prototype without losing its useful
 provider and process work.
@@ -120,7 +120,7 @@ extract the shared adapter contract when a second runtime is implemented. The Mo
 already has multiple implementations and may share a small adapter contract where their behavior
 actually overlaps.
 
-Local model servers are connect-first. AI-Agile may manage a server only when it can prove ownership
+Local model servers are connect-first. Cubit may manage a server only when it can prove ownership
 with a process handle or runtime-issued instance identity. It must not infer ownership merely because
 an endpoint became available. LM Studio daemon management is deferred.
 
