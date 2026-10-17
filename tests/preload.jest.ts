@@ -55,6 +55,24 @@ describe('Conversation preload boundary', () => {
     expect(invoke).not.toHaveBeenCalled()
   })
 
+  test('returns a structured failure for excessive attachments without invoking the main process', async () => {
+    const reply = await conversations.request({
+      action: 'send',
+      projectId: crypto.randomUUID(),
+      prompt: 'Inspect files',
+      attachments: Array.from({ length: 9 }, (_, index) => ({
+        name: `note-${index}.txt`,
+        mimeType: 'text/plain',
+        data: 'YQ=='
+      }))
+    })
+    expect(reply).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Invalid Conversation request.')
+    })
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
   test('preserves the main-process failure for valid requests', async () => {
     invoke.mockResolvedValue({ ok: false, error: 'Choose an available Model Target.' })
     await expect(

@@ -1711,23 +1711,21 @@ test('app attachment limits apply without provider limits and accepted files sur
   const rejected = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error('Missing project')
-    try {
-      await window.api.conversations.request({
-        action: 'send',
-        projectId: state.projects[0].id,
-        prompt: 'Inspect files',
-        attachments: Array.from({ length: 9 }, (_, index) => ({
-          name: `note-${index}.txt`,
-          mimeType: 'text/plain',
-          data: 'YQ=='
-        }))
-      })
-      return null
-    } catch (error) {
-      return String(error)
-    }
+    return window.api.conversations.request({
+      action: 'send',
+      projectId: state.projects[0].id,
+      prompt: 'Inspect files',
+      attachments: Array.from({ length: 9 }, (_, index) => ({
+        name: `note-${index}.txt`,
+        mimeType: 'text/plain',
+        data: 'YQ=='
+      }))
+    })
   })
-  expect(rejected).toContain('<=8 items')
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Invalid Conversation request.')
+  })
   await page.locator('input[type="file"]').setInputFiles(
     Array.from({ length: 8 }, (_, index) => ({
       name: `note-${index}.txt`,
@@ -2255,6 +2253,7 @@ test('right sidebar switches from task conversation changes to Kanban overview a
   await page.getByRole('button', { name: 'Recent conversations' }).click()
   await page.locator('[data-sidebar-row]').filter({ hasText: 'Task conversation' }).click()
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  await right.getByRole('tab', { name: 'Changes', exact: true }).click()
   await right.getByText('Changes by turn', { exact: true }).click()
   await right.getByRole('button', { name: 'Open changes from turn 1' }).click()
   await expect(right.getByText('+after', { exact: true })).toBeVisible()
@@ -3391,6 +3390,7 @@ test('planning proposals, estimate details and saved versions share the conversa
   conversation.target = target
   await writeFile(path, JSON.stringify(document))
   await launchApp()
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
   await page.locator('[data-sidebar-row]').filter({ hasText: 'Planning sidebar' }).click()
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
   const retry = page.getByRole('button', { name: 'Retry planning', exact: true })
