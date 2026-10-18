@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core'
-import { EditorContent, useEditor } from '@tiptap/react'
+import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -35,12 +35,27 @@ import {
 } from '@phosphor-icons/react'
 import { handleMarkdownTextInput } from '@renderer/components/MarkdownTextInput'
 import { convertHtmlToMarkdown } from '@renderer/utils/convertHtmlToMarkdown'
-import { useEffect, useRef, useState, type ElementType, type ReactNode } from 'react'
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ElementType,
+  type ReactNode,
+  type Ref
+} from 'react'
 import { ConversationSkillMention } from './ConversationSkillMention'
 import { ConversationSkillMenu } from './ConversationSkillMenu'
 import type { ConversationSkillContext } from './useConversationSkills'
 
+export interface DescriptionEditorHandle {
+  getHTML: () => string
+  clear: () => void
+}
+
 interface WorkItemDescriptionEditorProps {
+  editorRef?: Ref<DescriptionEditorHandle>
+
   description: string
   onDescriptionChange: (description: string) => void
   label?: string
@@ -337,7 +352,33 @@ function MarkdownCopy({ editor }: { editor: Editor | null }): React.JSX.Element 
   )
 }
 
+function EditorPlaceholder({
+  editor,
+  placeholder
+}: {
+  editor: Editor
+  placeholder: string
+}): React.JSX.Element | null {
+  const visible = useEditorState({
+    editor,
+    selector: ({ editor }) =>
+      Boolean(
+        editor?.isEmpty &&
+        editor.state.doc.content.content.every((node) => node.type.name === 'paragraph')
+      )
+  })
+  return visible ? (
+    <span
+      aria-hidden
+      className="pointer-events-none absolute left-2.5 top-2.5 text-foreground-secondary"
+    >
+      {placeholder}
+    </span>
+  ) : null
+}
+
 export function WorkItemDescriptionEditor({
+  editorRef,
   description,
   onDescriptionChange,
   label = 'Description',
@@ -412,8 +453,19 @@ export function WorkItemDescriptionEditor({
       editorContent.current = editor.getHTML()
       onDescriptionChange(editorContent.current)
     },
-    shouldRerenderOnTransaction: true
+    shouldRerenderOnTransaction: !hideToolbar
   })
+
+  useImperativeHandle(
+    editorRef,
+    () => ({
+      getHTML: () => editor?.getHTML() ?? editorContent.current,
+      clear: () => {
+        editor?.commands.clearContent()
+      }
+    }),
+    [editor]
+  )
 
   useEffect(() => {
     if (editor && description !== editorContent.current) {
@@ -456,16 +508,7 @@ export function WorkItemDescriptionEditor({
         className={`work-item-description-editor relative rounded-md ${inline ? 'bg-background focus-within:bg-background-secondary' : 'bg-background-secondary'}`}
         p="xs"
       >
-        {placeholder &&
-          editor?.isEmpty &&
-          editor.state.doc.content.content.every((node) => node.type.name === 'paragraph') && (
-            <span
-              aria-hidden
-              className="pointer-events-none absolute left-2.5 top-2.5 text-foreground-secondary"
-            >
-              {placeholder}
-            </span>
-          )}
+        {placeholder && editor && <EditorPlaceholder editor={editor} placeholder={placeholder} />}
         {editor && skillContext ? (
           <ConversationSkillMenu
             key={`${skillContext.projectId}:${skillContext.target?.providerId}:${skillContext.target?.modelId}:${skillContext.target?.effort}`}

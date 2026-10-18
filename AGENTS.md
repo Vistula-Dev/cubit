@@ -31,6 +31,8 @@ This list may be updated as the project develops, but the foundations will stay 
   - Any repeated pattern **MUST** be abstracted into a component.
   - If a non-repeated component grows past 50 lines, separate out a logical inside section.
   - Always define components in a logical order, from innermost to outermost. Define the default component in a file, if any, last.
+- Remember to keep React state tightly bound: state updates should only re-draw the elements that might be affected.
+  - In particular, text inputs should not re-draw anything except themselves unless there is a clear reason for outside re-draws.
 - Prefer Mantine components over custom ones where possible.
 - You **MUST** use Tailwind theme colors.
   - You **MUST NOT** hardcode colors.

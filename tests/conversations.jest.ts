@@ -77,11 +77,35 @@ const fakeServer = String.raw`
         } });
       if (prompt === 'selected' && (message.params.model !== 'configured-model' || message.params.effort !== 'high'))
         return send({ id: message.id, error: { code: -3, message: 'wrong target' } });
-      if (prompt.startsWith('PLAN_RESPONSE:')) {
+      if (prompt.startsWith('NATIVE_PLAN:') || prompt.startsWith('FINAL_RESPONSE:')) {
+        send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
+        const params = { threadId: message.params.threadId, turnId: id };
+        send({ method: 'item/started', params: { ...params, item: { type: 'agentMessage', id: 'answer', text: '' } } });
+        send({ method: 'item/completed', params: { ...params, turnId: 'stale-turn', item: { type: 'agentMessage', id: 'stale', text: 'Ignored stale reply' } } });
+        send({ method: 'item/completed', params: { ...params, turnId: 'stale-turn', item: { type: 'plan', id: 'stale-plan', text: 'Ignored stale plan' } } });
+        if (prompt.startsWith('NATIVE_PLAN:')) {
+          const text = prompt.endsWith(':OVERSIZED') ? 'x'.repeat(100001) : prompt.slice('NATIVE_PLAN:'.length);
+          send({ method: 'item/started', params: { ...params, item: { type: 'plan', id: 'plan', text: '' } } });
+          send({ method: 'item/plan/delta', params: { ...params, itemId: 'plan', delta: 'Incomplete streamed plan' } });
+          send({ method: 'item/completed', params: { ...params, item: { type: 'plan', id: 'plan', text } } });
+          if (!text.startsWith('# Native')) send({ method: 'item/completed', params: { ...params, item: { type: 'agentMessage', id: 'answer', text: 'Implementation plan created.' } } });
+        } else {
+          const text = prompt.slice('FINAL_RESPONSE:'.length);
+          send({ method: 'item/agentMessage/delta', params: { ...params, itemId: 'answer', delta: 'Partial reply that will be corrected' } });
+          send({ method: 'item/completed', params: { ...params, item: { type: 'agentMessage', id: 'answer', text } } });
+          send({ method: 'item/completed', params: { ...params, item: { type: 'agentMessage', id: 'second', text: 'Final-only message.' } } });
+        }
+        send({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id, status: 'completed' } } });
+        return;
+      }
+      if (prompt.startsWith('PLAN_RESPONSE:') || prompt.startsWith('FINAL_PLAN_RESPONSE:')) {
         if (message.params.sandboxPolicy.type !== 'readOnly')
           return send({ id: message.id, error: { code: -6, message: 'planning must be read only' } });
         send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
-        send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'plan', delta: prompt.slice('PLAN_RESPONSE:'.length) } });
+        const text = prompt.slice(prompt.indexOf(':') + 1);
+        const finalized = prompt.startsWith('FINAL_PLAN_RESPONSE:');
+        send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'plan', delta: finalized ? text.slice(0, 20) : text } });
+        if (finalized) send({ method: 'item/completed', params: { threadId: message.params.threadId, turnId: id, item: { type: 'agentMessage', id: 'plan', text } } });
         send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } });
         return;
       }
@@ -644,6 +668,25 @@ describe('public Conversation contract', () => {
           events.at(-1)?.conversation.status === 'completed'
       )
       expect(events.at(-1)!.conversation.turns[1].assistantText).toBe('Hello world')
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('uses finalized replies to correct partial streams without duplication', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-final-response-'))
+    const { child, events, service } = createFixture(repository)
+    try {
+      await service.request({
+        action: 'send',
+        projectId: crypto.randomUUID(),
+        prompt: 'FINAL_RESPONSE:Correct reply.'
+      })
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      const turn = events.at(-1)!.conversation.turns[0]
+      expect(turn.assistantText).toBe('Correct reply.\n\nFinal-only message.')
+      expect(turn.messages.filter(({ role }) => role === 'assistant')).toHaveLength(1)
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
@@ -1519,13 +1562,14 @@ describe('conversational planning', () => {
         .join('\n\n')
       const sendPlan = async (
         content: string,
-        confirmation = 'I have created the implementation plan.'
+        confirmation = 'I have created the implementation plan.',
+        finalized = false
       ): Promise<string> => {
         const before = events.at(-1)!.conversation.turns.length
         const sent = await service.request({
           action: 'send',
           conversationId,
-          prompt: `PLAN_RESPONSE:${confirmation ? confirmation + '\n\n' : ''}${content}`,
+          prompt: `${finalized ? 'FINAL_PLAN_RESPONSE' : 'PLAN_RESPONSE'}:${confirmation ? confirmation + '\n\n' : ''}${content}`,
           permission: 'allowAll'
         })
         expect(sent.ok).toBe(true)
@@ -1546,6 +1590,7 @@ describe('conversational planning', () => {
         ).toBe(content)
         return turn.id
       }
+      await sendPlan(plan, 'I have updated the implementation plan.', true)
       const proposalId = await sendPlan(plan, '')
       expect(estimates).toBe(1)
       expect(
@@ -1556,6 +1601,56 @@ describe('conversational planning', () => {
         id: proposalId,
         content: plan
       })
+      for (const content of [
+        '# Native implementation plan\n\nApply the chosen red accents.',
+        plan
+      ]) {
+        const before = events.at(-1)!.conversation.turns.length
+        expect(
+          (
+            await service.request({
+              action: 'send',
+              conversationId,
+              prompt: `NATIVE_PLAN:${content}`
+            })
+          ).ok
+        ).toBe(true)
+        await waitFor(
+          () =>
+            events.at(-1)!.conversation.turns.length > before &&
+            events.at(-1)?.conversation.status === 'completed'
+        )
+        const turn = events.at(-1)!.conversation.turns.at(-1)!
+        expect(turn.assistantText).toBe('Implementation plan created.')
+        expect(getPlanningProposal(events.at(-1)!.conversation, await readState())).toEqual({
+          id: turn.id,
+          content
+        })
+        const persisted = await persistence.load()
+        expect(
+          persisted.ok && persisted.value.conversations[0].turns.at(-1)?.implementationPlan
+        ).toBe(content)
+      }
+      for (const content of ['   ', 'OVERSIZED']) {
+        const before = events.at(-1)!.conversation.turns.length
+        expect(
+          (
+            await service.request({
+              action: 'send',
+              conversationId,
+              prompt: `NATIVE_PLAN:${content}`
+            })
+          ).ok
+        ).toBe(true)
+        await waitFor(
+          () =>
+            events.at(-1)!.conversation.turns.length > before &&
+            events.at(-1)?.conversation.status === 'failed'
+        )
+        const turn = events.at(-1)!.conversation.turns.at(-1)!
+        expect(turn.implementationPlan).toBeUndefined()
+        expect(turn.error).toContain('generate the plan again')
+      }
       expect((await readState()).implementationRuns).toEqual([])
     } finally {
       releaseEstimate()

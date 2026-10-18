@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { implementationPlanSchema } from '../../shared/implementationPlan.ts'
 import { extractImplementationPlan } from '../../shared/planning.ts'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -66,7 +67,8 @@ export class CodexConversation {
   private finishing?: Promise<void>
   private startupController?: AbortController
   private outputLimitExceeded = false
-  private assistantItemId?: string
+  private readonly assistantItems = new Map<string, string>()
+  private planError?: string
   private planningIsAbsurd = false
   private stopError?: unknown
   private stopping = false
@@ -190,7 +192,8 @@ export class CodexConversation {
     this.permissionRunId = governed?.runId
     this.turnPermission = options.permission ?? (governed ? 'allowAll' : 'restricted')
     this.outputLimitExceeded = false
-    this.assistantItemId = undefined
+    this.assistantItems.clear()
+    this.planError = undefined
     this.planningIsAbsurd = options.planningIsAbsurd ?? false
     this.stopError = undefined
     this.touch(now)
@@ -475,7 +478,16 @@ export class CodexConversation {
         typeof value === 'object' &&
         value !== null &&
         'method' in value &&
-        value.method === 'item/agentMessage/delta'
+        (value.method === 'item/agentMessage/delta' ||
+          (value.method === 'item/completed' &&
+            'params' in value &&
+            typeof value.params === 'object' &&
+            value.params !== null &&
+            'item' in value.params &&
+            typeof value.params.item === 'object' &&
+            value.params.item !== null &&
+            'type' in value.params.item &&
+            (value.params.item.type === 'plan' || value.params.item.type === 'agentMessage')))
       )
         codexConversationMessageSchema.parse(value)
       return false
@@ -506,24 +518,7 @@ export class CodexConversation {
     }
     if (message.method === 'item/agentMessage/delta') {
       if (!this.acceptsTurn(message.params.turnId)) return false
-      if (this.outputLimitExceeded) return true
-      const turn = this.record.turns.at(-1)
-      if (turn && this.active) {
-        const assistant = turn.messages.find(({ role }) => role === 'assistant')
-        const separator =
-          assistant?.content && this.assistantItemId !== message.params.itemId ? '\n\n' : ''
-        const delta = separator + message.params.delta
-        if ((assistant?.content.length ?? 0) + delta.length > conversationTextMax) {
-          this.outputLimitExceeded = true
-          void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
-          return true
-        }
-        if (assistant) assistant.content += delta
-        else turn.messages.push(this.message('assistant', delta))
-        this.assistantItemId = message.params.itemId
-        this.touch()
-        void this.changed().catch((error: unknown) => this.persistFailure(error))
-      }
+      this.updateAssistantText(message.params.itemId, message.params.delta, true)
       return true
     }
     if (message.method === 'turn/completed') {
@@ -542,7 +537,22 @@ export class CodexConversation {
     }
     if (!this.acceptsTurn(message.params.turnId)) return false
     if (message.method === 'item/started' || message.method === 'item/completed') {
-      this.recordActivityItem(message.params.item, message.method === 'item/completed')
+      const { item } = message.params
+      const completed = message.method === 'item/completed'
+      if (item.type === 'agentMessage') {
+        if (completed) this.updateAssistantText(item.id, item.text)
+      } else if (item.type === 'plan') {
+        const turn = this.record.turns.at(-1)
+        if (completed && turn && this.record.workItemId && !turn.runId) {
+          const plan = implementationPlanSchema.safeParse(item.text)
+          this.planError = plan.success
+            ? undefined
+            : 'The agent returned an empty or oversized implementation plan. Ask it to generate the plan again.'
+          turn.implementationPlan = plan.success ? plan.data : undefined
+          this.touch()
+          void this.changed().catch((error: unknown) => this.persistFailure(error))
+        }
+      } else this.recordActivityItem(item, completed)
       return true
     }
     if (message.method === 'item/commandExecution/outputDelta') {
@@ -615,6 +625,30 @@ export class CodexConversation {
     return true
   }
 
+  private updateAssistantText(itemId: string, text: string, append = false): void {
+    const turn = this.record.turns.at(-1)
+    if (!turn || !this.active || this.outputLimitExceeded) return
+    const next = append ? (this.assistantItems.get(itemId) ?? '') + text : text
+    const length =
+      [...this.assistantItems].reduce(
+        (total, [id, content]) => total + (id === itemId ? 0 : content.length),
+        next.length
+      ) +
+      Math.max(0, this.assistantItems.size - (this.assistantItems.has(itemId) ? 1 : 0)) * 2
+    if (length > conversationTextMax) {
+      this.outputLimitExceeded = true
+      void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
+      return
+    }
+    this.assistantItems.set(itemId, next)
+    const content = [...this.assistantItems.values()].join('\n\n')
+    const assistant = turn.messages.find(({ role }) => role === 'assistant')
+    if (assistant) assistant.content = content
+    else turn.messages.push(this.message('assistant', content))
+    this.touch()
+    void this.changed().catch((error: unknown) => this.persistFailure(error))
+  }
+
   private finish(status: 'completed' | 'interrupted' | 'failed', error?: unknown): Promise<void> {
     return (this.finishing ??= this.finishTurn(status, error))
   }
@@ -649,11 +683,21 @@ export class CodexConversation {
         const plan =
           assistant && extractImplementationPlan(assistant.content, this.planningIsAbsurd)
         if (assistant && plan) {
-          turn.implementationPlan = plan
+          turn.implementationPlan ??= plan
           const confirmation = assistant.content.slice(0, assistant.content.indexOf(plan)).trim()
           assistant.content = confirmation || 'Implementation plan created.'
         }
       }
+      if (status === 'completed' && this.planError && !turn.implementationPlan) {
+        status = 'failed'
+        error = this.planError
+      }
+      if (
+        status === 'completed' &&
+        turn.implementationPlan &&
+        !turn.messages.some(({ role, content }) => role === 'assistant' && content.trim())
+      )
+        turn.messages.push(this.message('assistant', 'Implementation plan created.'))
       const message = status === 'failed' ? safeError(error) : null
       turn.status = status
       turn.error = message

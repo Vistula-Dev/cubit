@@ -77,7 +77,14 @@ export function getPlanningMessage(
   turn: Pick<ConversationTurn, 'assistantText' | 'status' | 'implementationPlan'>
 ): string {
   const start = turn.assistantText.search(/^## Scope\s*$/m)
-  if (start < 0) return turn.assistantText
+  if (
+    start < 0 ||
+    (turn.status !== 'active' &&
+      turn.status !== 'starting' &&
+      !turn.implementationPlan &&
+      !extractImplementationPlan(turn.assistantText))
+  )
+    return turn.assistantText
   return (
     turn.assistantText.slice(0, start).trim() ||
     (turn.status === 'completed' &&

@@ -1,3 +1,4 @@
+import type { WorkspaceSessionStore } from '../models/WorkspaceSessionStore'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   contentKey,
@@ -46,6 +47,9 @@ const arrowSides: Record<string, SplitSide | undefined> = {
 
 export interface WorkspaceTabs {
   session: WorkspaceSession
+  getSession: WorkspaceSessionStore['getSession']
+  getDraft: WorkspaceSessionStore['getDraft']
+  setDraft: WorkspaceSessionStore['setDraft']
   setSession: React.Dispatch<React.SetStateAction<WorkspaceSession>>
   loaded: boolean
   error: string | null
@@ -77,7 +81,7 @@ export interface WorkspaceTabs {
 
 export function useWorkspaceTabs(): WorkspaceTabs {
   const storage = useWorkspaceSession()
-  const { session, setSession } = storage
+  const { session, setSession, getSession } = storage
   const guards = useRef(new Map<string, Map<string, TabGuard>>())
   const [pending, setPending] = useState<PendingTabAction | null>(null)
   const pendingRef = useRef(false)
@@ -190,7 +194,7 @@ export function useWorkspaceTabs(): WorkspaceTabs {
   useEffect(() => {
     if (!closing || closingSave.current) return
     closingSave.current = true
-    void saveWorkspaceSession(workspaceSessionId(), session)
+    void saveWorkspaceSession(workspaceSessionId(), getSession())
       .then(() => window.api.workspace.close())
       .catch((error: unknown) =>
         setActionError(
@@ -201,7 +205,7 @@ export function useWorkspaceTabs(): WorkspaceTabs {
         closingSave.current = false
         setClosing(false)
       })
-  }, [closing, session])
+  }, [closing, getSession])
   const focus = (id: string, mode: 'single' | 'toggle' | 'range' = 'single'): void =>
     setSession((current) => selectTab(current, id, mode))
   const focusView = (id: string, inner: boolean): void =>
@@ -242,7 +246,7 @@ export function useWorkspaceTabs(): WorkspaceTabs {
   }
   const detach = (ids: string[], copy = false, position?: { x: number; y: number }): void => {
     if (detaching.current || pendingRef.current) return
-    const source = session.tabs.filter((tab) => ids.includes(tab.id))
+    const source = getSession().tabs.filter((tab) => ids.includes(tab.id))
     if (!source.length) return
     const transferError = source
       .flatMap((tab) => [...(guards.current.get(tab.id)?.values() ?? [])])

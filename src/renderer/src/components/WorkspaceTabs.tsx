@@ -558,25 +558,28 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.El
 function useTabSupportingPanel(active: boolean): SupportingPanelControls | null {
   const parent = useContext(SupportingPanelContext)
   const activeRef = useRef(active)
+  const parentRef = useRef(parent)
+  const available = parent !== null
   useLayoutEffect(() => {
     activeRef.current = active
-  }, [active])
+    parentRef.current = parent
+  }, [active, parent])
   return useMemo(
     () =>
-      parent
+      available
         ? {
             show: (content) => {
-              if (activeRef.current) parent.show(content)
+              if (activeRef.current) parentRef.current?.show(content)
             },
             replace: (content) => {
-              if (activeRef.current) parent.replace(content)
+              if (activeRef.current) parentRef.current?.replace(content)
             },
             clear: () => {
-              if (activeRef.current) parent.clear()
+              if (activeRef.current) parentRef.current?.clear()
             }
           }
         : null,
-    [parent]
+    [available]
   )
 }
 
@@ -586,7 +589,17 @@ function useTabControls(
   active: boolean,
   inner = false
 ): TabControls {
-  const { setSession, registerGuard: registerTabGuard } = tabs
+  const {
+    setSession,
+    getDraft: readDraft,
+    setDraft: writeDraft,
+    registerGuard: registerTabGuard
+  } = tabs
+  const getDraft = useCallback(() => readDraft(tab.id, inner), [readDraft, tab.id, inner])
+  const setDraft = useCallback(
+    (html: string) => writeDraft(tab.id, inner, html),
+    [writeDraft, tab.id, inner]
+  )
   const setValue = useCallback<TabControls['setValue']>(
     (key, value) => {
       setSession((current) => {
@@ -616,11 +629,13 @@ function useTabControls(
   return useMemo(
     () => ({
       active,
+      getDraft,
+      setDraft,
       values: inner ? (tab.innerView?.values ?? {}) : tab.values,
       setValue,
       registerGuard
     }),
-    [active, tab.values, tab.innerView?.values, setValue, registerGuard, inner]
+    [active, getDraft, setDraft, tab.values, tab.innerView?.values, setValue, registerGuard, inner]
   )
 }
 

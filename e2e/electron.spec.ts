@@ -1335,6 +1335,10 @@ test('Conversation sends with the keyboard', async () => {
     'data-combobox-active',
     'true'
   )
+  await expect(page.getByRole('option', { name: /Fake Model/ })).toHaveAttribute(
+    'data-combobox-selected',
+    'true'
+  )
   await search.press('Escape')
   await expect(target).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   const effort = page.getByRole('combobox', { name: 'Reasoning effort' })
@@ -1406,6 +1410,37 @@ test('chat skill autocomplete inserts a chip and invokes the skill natively', as
   await composer.press('Enter')
   await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
   await expect(composer).toHaveText('')
+})
+
+test('composer handles repeated letter and deletion keydowns without losing text', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  await expect(page.getByText('Ask Codex...', { exact: true })).toBeVisible()
+  await composer.click()
+  for (let count = 1; count <= 60; count++) {
+    await page.keyboard.down('a')
+    if (count % 10 === 0) await expect(composer).toHaveText('a'.repeat(count))
+  }
+  await page.keyboard.up('a')
+  for (let count = 59; count >= 0; count--) {
+    await page.keyboard.down('Backspace')
+    if (count % 10 === 0) await expect(composer).toHaveText('a'.repeat(count))
+  }
+  await page.keyboard.up('Backspace')
+  await expect(page.getByText('Ask Codex...', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+  await composer.pressSequentially('word '.repeat(30))
+  await page.keyboard.down(process.platform === 'darwin' ? 'Alt' : 'Control')
+  for (let count = 0; count < 30; count++) await page.keyboard.down('Backspace')
+  await page.keyboard.up('Backspace')
+  await page.keyboard.up(process.platform === 'darwin' ? 'Alt' : 'Control')
+  await expect(composer).toHaveText('')
+  await expect(page.getByText('Ask Codex...', { exact: true })).toBeVisible()
 })
 
 test('message lists hide the placeholder and Shift+Enter continues or exits the list', async () => {

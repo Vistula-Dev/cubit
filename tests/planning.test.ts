@@ -166,6 +166,10 @@ test('planning messages show confirmations while plan Markdown remains a separat
     getPlanningMessage({ assistantText: plan, status: 'completed' }),
     'Implementation plan created.'
   )
+  for (const status of ['completed', 'failed', 'interrupted'] as const) {
+    const incomplete = 'I wrote a plan.\n\n## Scope\n\nMissing required sections.'
+    assert.equal(getPlanningMessage({ assistantText: incomplete, status }), incomplete)
+  }
   assert.equal(
     getPlanningMessage({ assistantText: 'What should this feature do?', status: 'completed' }),
     'What should this feature do?'

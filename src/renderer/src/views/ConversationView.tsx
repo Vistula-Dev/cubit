@@ -11,7 +11,7 @@ import {
 import { useTabActive, useTabValue } from '../components/tabContext'
 import { ActionIcon, Anchor, Badge, Button, Group, Loader, Stack, Text } from '@mantine/core'
 import { ArrowDownIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   isConversationTurnActive,
   type ConversationModelTarget,
@@ -353,7 +353,7 @@ function TurnResponse({
   )
 }
 
-function Turn({
+const Turn = memo(function Turn({
   onPermission,
   onOpenDiff,
   onOpenAttachment,
@@ -422,7 +422,7 @@ function Turn({
       </div>
     </Stack>
   )
-}
+})
 
 function useConversation(
   projectId: string | undefined,
@@ -431,9 +431,11 @@ function useConversation(
 ): ConversationController {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const currentConversation = useRef(conversation)
+  const selectionChanged = useRef(onConversationChange)
   useEffect(() => {
     currentConversation.current = conversation
-  }, [conversation])
+    selectionChanged.current = onConversationChange
+  }, [conversation, onConversationChange])
   const [error, setError] = useState<string | null>(null)
   const [draftTarget, setDraftTarget] = useTabValue<ConversationModelTarget | null>(
     'conversation-target',
@@ -441,31 +443,28 @@ function useConversation(
   )
   const creatingRef = useRef(false)
 
-  const request = useCallback(
-    async (input: ConversationRequest): Promise<void> => {
-      setError(null)
-      try {
-        const reply = await window.api.conversations.request(input)
-        if (!reply.ok) throw new Error(reply.error)
-        if (reply.conversation) {
-          setConversation(reply.conversation)
-          if (input.action === 'send')
-            onConversationChange({
-              conversationId: reply.conversation.id,
-              projectId: reply.conversation.projectId
-            })
-        }
-      } catch (cause) {
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'Conversation controls are unavailable. Open this application in Electron.'
-        )
-        if (input.action === 'send') throw cause
+  const request = useCallback(async (input: ConversationRequest): Promise<void> => {
+    setError(null)
+    try {
+      const reply = await window.api.conversations.request(input)
+      if (!reply.ok) throw new Error(reply.error)
+      if (reply.conversation) {
+        setConversation(reply.conversation)
+        if (input.action === 'send')
+          selectionChanged.current({
+            conversationId: reply.conversation.id,
+            projectId: reply.conversation.projectId
+          })
       }
-    },
-    [onConversationChange]
-  )
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'Conversation controls are unavailable. Open this application in Electron.'
+      )
+      if (input.action === 'send') throw cause
+    }
+  }, [])
 
   useEffect(() => {
     const reset = setTimeout(() => {
@@ -486,12 +485,8 @@ function useConversation(
     }
   }, [conversationId, projectId, request])
 
-  return {
-    active: isConversationTurnActive(conversation?.turns.at(-1)),
-    conversation,
-    error,
-    target: conversation?.target ?? draftTarget,
-    respondToPermission: (activityId, decision) =>
+  const respondToPermission = useCallback(
+    (activityId: string, decision: PermissionDecision): Promise<void> =>
       conversation
         ? request({
             action: 'respondToPermission',
@@ -500,6 +495,15 @@ function useConversation(
             decision
           })
         : Promise.resolve(),
+    [conversation, request]
+  )
+
+  return {
+    active: isConversationTurnActive(conversation?.turns.at(-1)),
+    conversation,
+    error,
+    target: conversation?.target ?? draftTarget,
+    respondToPermission,
     selectTarget: (target) => {
       if (conversation)
         return request({ action: 'selectTarget', conversationId: conversation.id, target })
@@ -631,29 +635,47 @@ export default function ConversationView({
     (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
   )
   const stage = implementation ? 'implementing' : 'planning'
-  const targets: AvailableModelTarget[] = statuses.flatMap((status) =>
-    status.available
-      ? status.models.map((model) => ({
-          providerId: status.id,
-          modelId: model.id,
-          name: `${model.name} · ${providerNames[status.id]}`,
-          efforts: model.efforts,
-          defaultEffort: model.defaultEffort,
-          capabilities: model.capabilities
-        }))
-      : []
+  const targets = useMemo<AvailableModelTarget[]>(
+    () =>
+      statuses.flatMap((status) =>
+        status.available
+          ? status.models.map((model) => ({
+              providerId: status.id,
+              modelId: model.id,
+              name: `${model.name} · ${providerNames[status.id]}`,
+              efforts: model.efforts,
+              defaultEffort: model.defaultEffort,
+              capabilities: model.capabilities
+            }))
+          : []
+      ),
+    [statuses]
   )
 
-  const openAttachment = async (turnId: string, index: number, name: string): Promise<void> => {
-    if (!conversation) return
-    showSupportingPanel({
-      id: `attachment:${conversation.id}:${turnId}:${index}`,
-      title: name,
-      content: (
-        <SavedAttachmentPreview conversationId={conversation.id} turnId={turnId} index={index} />
-      )
-    })
-  }
+  const openAttachment = useCallback(
+    async (turnId: string, index: number, name: string): Promise<void> => {
+      if (!conversation?.id) return
+      showSupportingPanel({
+        id: `attachment:${conversation.id}:${turnId}:${index}`,
+        title: name,
+        content: (
+          <SavedAttachmentPreview conversationId={conversation.id} turnId={turnId} index={index} />
+        )
+      })
+    },
+    [conversation, showSupportingPanel]
+  )
+
+  const openDiff = useCallback(
+    (diff: string, file?: string): void => {
+      panelVersion.current++
+      showSupportingPanel({
+        title: 'Git diff',
+        content: <DiffPreview key={panelVersion.current} diff={diff} file={file} />
+      })
+    },
+    [showSupportingPanel]
+  )
 
   return (
     <main className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col">
@@ -674,14 +696,8 @@ export default function ConversationView({
               key={turn.id}
               conversation={workItem && conversation ? conversation : undefined}
               onPermission={respondToPermission}
-              onOpenDiff={(diff, file) => {
-                panelVersion.current++
-                showSupportingPanel({
-                  title: 'Git diff',
-                  content: <DiffPreview key={panelVersion.current} diff={diff} file={file} />
-                })
-              }}
-              onOpenAttachment={(turnId, index, name) => void openAttachment(turnId, index, name)}
+              onOpenDiff={openDiff}
+              onOpenAttachment={openAttachment}
               turn={turn}
             />
           ))}

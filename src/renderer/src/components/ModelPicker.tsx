@@ -16,7 +16,7 @@ import {
   MagnifyingGlassIcon,
   OpenAiLogoIcon
 } from '@phosphor-icons/react'
-import { useState } from 'react'
+import { memo, useCallback, useState } from 'react'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../../shared/conversations'
 import { providerIds, providerNames, type ProviderId } from '../../../shared/providers'
 import { useSavedState } from '../utils/useSavedState'
@@ -211,7 +211,7 @@ function ModelProviderGroups({
   )
 }
 
-function ModelMenu({
+const ModelMenu = memo(function ModelMenu({
   targets,
   selected,
   search,
@@ -246,7 +246,7 @@ function ModelMenu({
       </ScrollArea.Autosize>
     </Combobox.Dropdown>
   )
-}
+})
 
 function ModelTrigger({
   disabled,
@@ -287,6 +287,9 @@ interface ModelPickerContentProps extends ModelPickerProps {
 }
 
 function ModelPickerContent(props: ModelPickerContentProps): React.JSX.Element {
+  const resetSelectedOption = props.store.resetSelectedOption
+  const onGroupToggle = useCallback(() => resetSelectedOption(), [resetSelectedOption])
+
   return (
     <Stack gap={4} className={props.showLabels ? 'flex-1' : undefined}>
       {props.showLabels && (
@@ -312,7 +315,7 @@ function ModelPickerContent(props: ModelPickerContentProps): React.JSX.Element {
           selected={props.selected}
           search={props.search}
           onSearch={props.onSearch}
-          onGroupToggle={() => props.store.resetSelectedOption()}
+          onGroupToggle={onGroupToggle}
         />
       </Combobox>
     </Stack>
@@ -332,6 +335,14 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
       if (source === 'keyboard') store.focusTarget()
     }
   })
+  const resetSelectedOption = store.resetSelectedOption
+  const onSearch = useCallback(
+    (value: string): void => {
+      setSearch(value)
+      resetSelectedOption()
+    },
+    [resetSelectedOption]
+  )
   const onSubmit = (value: string): void => {
     const target = props.targets.find((target) => targetValue(target) === value)
     if (target && (!props.selected || targetValue(props.selected) !== value))
@@ -349,10 +360,7 @@ export function ModelPicker(props: ModelPickerProps): React.JSX.Element {
       store={store}
       search={search}
       onSubmit={onSubmit}
-      onSearch={(value) => {
-        setSearch(value)
-        store.resetSelectedOption()
-      }}
+      onSearch={onSearch}
     />
   )
 }

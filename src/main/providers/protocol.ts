@@ -212,7 +212,21 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
   }),
   z.object({
     method: z.enum(['item/started', 'item/completed']),
-    params: runIdsSchema.extend({ item: codexActivityItemSchema })
+    params: runIdsSchema.extend({
+      item: z.union([
+        codexActivityItemSchema,
+        z.object({
+          type: z.literal('agentMessage'),
+          id: z.string().min(1).max(200),
+          text: z.string().max(1_000_000)
+        }),
+        z.object({
+          type: z.literal('plan'),
+          id: z.string().min(1).max(200),
+          text: z.string().max(1_000_000)
+        })
+      ])
+    })
   }),
   z.object({
     method: z.literal('item/commandExecution/outputDelta'),
