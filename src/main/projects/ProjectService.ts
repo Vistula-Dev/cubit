@@ -40,17 +40,7 @@ import {
 const executeFile = promisify(execFile)
 
 type RepositoryResult = { ok: true; path: string } | { ok: false; error: string }
-type ManualWorkItemLifecycle = Exclude<
-  WorkItemLifecycle,
-  | 'planning_completed'
-  | 'implementation_pending'
-  | 'implementation_paused'
-  | 'implementation_failed'
-  | 'implementation_cancelled'
-  | 'checking'
-  | 'checks_failed'
-  | 'implementation_complete'
->
+type ManualWorkItemLifecycle = Exclude<WorkItemLifecycle, 'implementation_complete'>
 
 export class ProjectService {
   private readonly persistence: PersistenceService
@@ -91,7 +81,8 @@ export class ProjectService {
           description: command.description,
           color: command.color,
           repositoryLocation: repository.path,
-          checks: []
+          checks: [],
+          commitInstructions: ''
         }
         const saved = await this.persistence.update((state) => ({
           ok: true,
@@ -129,7 +120,10 @@ export class ProjectService {
     if (!state.ok) throw new Error(state.error.message)
     const workItem = state.value.workItems.find(({ id }) => id === workItemId)
     if (!workItem?.workspace) throw new Error('Create a Work Item Workspace before execution.')
-    const path = this.persistence.workspaceDirectory(workItemId)
+    const path = this.persistence.workspaceDirectory(
+      workItemId,
+      workItem.workspace.branch.split('/').at(-1)!
+    )
     const repository = await resolveRepository(path)
     if (!repository.ok || repository.path !== (await realpath(path)))
       throw new Error('Work Item Workspace is unavailable.')
@@ -172,19 +166,35 @@ export class ProjectService {
       ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
       { cwd, windowsHide: true }
     )
+    if (workItem.workspace) return this.workItemExecutionDirectory(workItemId)
     if (status)
       throw new Error(
         'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.'
       )
-    if (workItem.workspace) return this.workItemExecutionDirectory(workItemId)
 
     const { stdout } = await executeFile('git', ['rev-parse', '--verify', 'HEAD^{commit}'], {
       cwd,
       windowsHide: true
     })
     const baseCommit = stdout.trim()
-    const path = this.persistence.workspaceDirectory(workItemId)
-    const branch = `cubit/${workItemId}`
+    const slug =
+      workItem.name
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 48)
+        .replace(/-$/g, '') || 'implementation'
+    const branches = (
+      await executeFile('git', ['for-each-ref', '--format=%(refname:short)', 'refs/heads/cubit/'], {
+        cwd,
+        windowsHide: true
+      })
+    ).stdout.split(/\r?\n/)
+    let branch = `cubit/${slug}`
+    for (let suffix = 2; branches.includes(branch); suffix++) branch = `cubit/${slug}-${suffix}`
+    const path = this.persistence.workspaceDirectory(workItemId, branch.slice('cubit/'.length))
     await mkdir(dirname(path), { recursive: true })
     await executeFile('git', ['worktree', 'add', '-b', branch, path, baseCommit], {
       cwd,
@@ -339,7 +349,8 @@ export class ProjectService {
                   name: command.name,
                   description: command.description,
                   color: command.color,
-                  checks: command.checks
+                  checks: command.checks,
+                  commitInstructions: command.commitInstructions
                 })
               : project
           )
@@ -422,7 +433,7 @@ export class ProjectService {
                   name: command.name,
                   description: command.description,
                   assistanceMode:
-                    getWorkItemLifecycle(item.timeline) === 'draft'
+                    getWorkItemLifecycle(item.timeline, item.implementationRuns) === 'draft'
                       ? command.assistanceMode
                       : item.assistanceMode
                 }
@@ -480,7 +491,7 @@ export class ProjectService {
           ok: false as const,
           error: { code: 'invalid' as const, message: 'Work Item was not found.' }
         }
-      if (getWorkItemLifecycle(workItem.timeline) === 'draft')
+      if (getWorkItemLifecycle(workItem.timeline, workItem.implementationRuns) === 'draft')
         return {
           ok: false as const,
           error: { code: 'invalid' as const, message: 'Work Item is already in Draft.' }
@@ -492,7 +503,7 @@ export class ProjectService {
             .filter(
               (item) =>
                 item.projectId === workItem.projectId &&
-                getWorkItemLifecycle(item.timeline) === 'draft'
+                getWorkItemLifecycle(item.timeline, item.implementationRuns) === 'draft'
             )
             .map((item) => item.ordering)
         ) + 1
@@ -573,7 +584,8 @@ export class ProjectService {
             ? {
                 ...item,
                 ...(item.id === workItem.id &&
-                getWorkItemLifecycle(item.timeline) !== command.lifecycleState
+                getWorkItemLifecycle(item.timeline, item.implementationRuns) !==
+                  command.lifecycleState
                   ? {
                       timeline: [
                         ...item.timeline,

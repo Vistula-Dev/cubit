@@ -22,6 +22,7 @@ export const preferenceSchema = z
     'workItem.richTextControls': z.boolean().default(true),
     'planning.estimateTarget': conversationModelTargetSchema.nullable().default(null),
     'planning.planningTarget': conversationModelTargetSchema.nullable().default(null),
+    'implementation.target': conversationModelTargetSchema.nullable().default(null),
     'conversation.defaultProvider': z.enum(providerIds).default('codex')
   })
   .strict()

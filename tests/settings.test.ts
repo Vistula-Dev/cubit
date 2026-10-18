@@ -41,10 +41,12 @@ test('settings validate known keys, use defaults, and patch without resetting ot
     const planningTarget = { providerId: 'codex', modelId: 'planner', effort: 'high' } as const
     await store.patch({
       'planning.estimateTarget': estimateTarget,
-      'planning.planningTarget': planningTarget
+      'planning.planningTarget': planningTarget,
+      'implementation.target': planningTarget
     })
     assert.deepEqual(store.snapshot().settings['planning.estimateTarget'], estimateTarget)
     assert.deepEqual(store.snapshot().settings['planning.planningTarget'], planningTarget)
+    assert.deepEqual(store.snapshot().settings['implementation.target'], planningTarget)
     const restored = new SettingsStore(directory)
     await restored.load()
     assert.deepEqual(restored.snapshot().settings, store.snapshot().settings)

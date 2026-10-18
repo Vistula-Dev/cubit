@@ -11,6 +11,7 @@ export const projectSchema = z
     description: z.string().max(100_000),
     color: z.string().min(1).max(200),
     repositoryLocation: z.string().min(1).max(4096),
+    commitInstructions: z.string().max(100_000).default(''),
     checks: z.array(projectCheckSchema).max(100).default([])
   })
   .strict()
@@ -84,7 +85,7 @@ export const workItemStartingStates = [
 
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
-    .omit({ id: true, checks: true })
+    .omit({ id: true, checks: true, commitInstructions: true })
     .extend({ action: z.literal('create') })
     .strict(),
   projectFields.extend({ action: z.literal('edit'), projectId: z.uuid() }).strict(),
@@ -115,18 +116,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('moveWorkItem'),
       workItemId: z.uuid(),
-      lifecycleState: z
-        .enum(workItemLifecycleStates)
-        .exclude([
-          'planning_completed',
-          'implementation_pending',
-          'implementation_paused',
-          'implementation_failed',
-          'implementation_cancelled',
-          'checking',
-          'checks_failed',
-          'implementation_complete'
-        ]),
+      lifecycleState: z.enum(workItemLifecycleStates).exclude(['implementation_complete']),
       itemOrder: z.object({}).catchall(z.array(z.uuid()).max(10_000))
     })
     .strict(),

@@ -67,7 +67,7 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
     await git(['restore', 'tracked.txt'])
     await rm(join(repository, 'untracked.txt'))
     const workspace = await projects.prepareWorkItemExecutionDirectory(workItemId)
-    assert.equal(workspace, persistence.workspaceDirectory(workItemId))
+    assert.equal(workspace, persistence.workspaceDirectory(workItemId, 'work-item'))
     assert.equal(
       (await execute('git', ['rev-parse', 'HEAD'], { cwd: workspace })).stdout.trim(),
       baseCommit
@@ -79,7 +79,7 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
     if (!state.ok) return
     assert.deepEqual(state.workItems[0].workspace, {
       baseCommit,
-      branch: `cubit/${workItemId}`
+      branch: 'cubit/work-item'
     })
     assert.deepEqual(state.workItems[0].timeline.at(-1), {
       id: state.workItems[0].timeline.at(-1)!.id,
@@ -88,7 +88,7 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
       description: 'Git Worktree created.',
       payload: {
         repositoryPath: workspace,
-        branch: `cubit/${workItemId}`,
+        branch: 'cubit/work-item',
         baseCommit
       }
     })
@@ -101,6 +101,22 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
     await writeFile(join(workspace, 'tracked.txt'), 'implementation')
     assert.equal(await projects.prepareWorkItemExecutionDirectory(workItemId), workspace)
     assert.equal((await git(['status', '--short'])).stdout, '')
+    const duplicate = await projects.request({
+      action: 'createWorkItem',
+      projectId: project.project!.id,
+      name: 'Work Item',
+      description: '',
+      assistanceMode: true
+    })
+    assert.equal(duplicate.ok, true)
+    if (!duplicate.ok) return
+    const secondId = duplicate.workItems.find(({ id }) => id !== workItemId)!.id
+    const secondWorkspace = await projects.prepareWorkItemExecutionDirectory(secondId)
+    assert.equal(
+      (await execute('git', ['branch', '--show-current'], { cwd: secondWorkspace })).stdout.trim(),
+      'cubit/work-item-2'
+    )
+    assert.equal(secondWorkspace, persistence.workspaceDirectory(secondId, 'work-item-2'))
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

@@ -99,7 +99,7 @@ test('acceptance versions hide identical proposals and allow a changed plan to b
   const revisedId = addPlan(revised)
   assert.deepEqual(getPlanningProposal(conversation, workItem), { id: revisedId, content: revised })
   assert.equal(getSavedPlans(workItem)[0].content, plan)
-  assert.equal(getWorkItemLifecycle(workItem.timeline), 'planning_completed')
+  assert.equal(getWorkItemLifecycle(workItem.timeline), 'planning')
 })
 
 test('only explicit requests make the estimate pending, while failures stay in planning', () => {

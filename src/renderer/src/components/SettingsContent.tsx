@@ -45,6 +45,11 @@ interface PreferenceField {
 }
 const fields: PreferenceField[] = [
   {
+    key: 'implementation.target',
+    label: 'Implementation model',
+    description: 'Default model target and reasoning effort for implementation conversations.'
+  },
+  {
     key: 'planning.estimateTarget',
     label: 'Difficulty estimate model',
     description: 'Default model target and reasoning effort for difficulty estimates.'
@@ -122,6 +127,7 @@ const fields: PreferenceField[] = [
 const buttonClass = '!bg-background-secondary !text-foreground !border-foreground-secondary/30'
 const preferenceSections = {
   planning: 'Planning',
+  implementation: 'Implementation',
   appearance: 'Appearance',
   sidebar: 'Sidebar',
   search: 'Search',
@@ -185,7 +191,11 @@ function StageModelPreference({
 }
 
 function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): React.JSX.Element {
-  if (field.key === 'planning.estimateTarget' || field.key === 'planning.planningTarget')
+  if (
+    field.key === 'planning.estimateTarget' ||
+    field.key === 'planning.planningTarget' ||
+    field.key === 'implementation.target'
+  )
     return (
       <StageModelPreference
         id={id}

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { conversationRecordSchema } from '../../shared/conversations.ts'
 import { projectSchema, workItemSchema } from '../../shared/projects.ts'
 
-export const PERSISTENCE_SCHEMA_VERSION = { major: 2, minor: 1 } as const
+export const PERSISTENCE_SCHEMA_VERSION = { major: 3, minor: 0 } as const
 
 export const persistenceSchemaVersionSchema = z.object({
   major: z.number().int().positive(),

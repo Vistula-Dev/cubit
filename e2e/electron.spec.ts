@@ -70,9 +70,6 @@ lines.on('line', (line) => {
     const implementation = request.params.input.some((item) => item.type === 'text' && item.text.startsWith('Implement the approved Implementation Plan'))
     if (implementation) {
       require('node:fs').writeFileSync(require('node:path').join(runDirectory, 'implemented-' + turn + '.txt'), 'done')
-      const git = (args) => require('node:child_process').execFileSync('git', args, { cwd: runDirectory })
-      git(['add', '.'])
-      git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.com', 'commit', '-m', 'implement'])
     }
     if (request.params.input.some((item) => item.type === 'text' && item.text.startsWith('$review')) &&
         JSON.stringify(request.params.input) !== JSON.stringify([
@@ -84,7 +81,7 @@ lines.on('line', (line) => {
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: planResponse || 'Retained response' } }), implementation ? 1000 : 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
@@ -1222,11 +1219,22 @@ test('work item timeline filters levels and keeps details collapsed', async () =
   const document = JSON.parse(await readFile(path, 'utf8'))
   document.workItems[0].timeline.push(
     createWorkItemTimelineEntry({
-      type: 'implementation_tool_used',
+      type: 'check_successful',
       description: 'Debug detail',
-      payload: { tool: 'test', parameters: '{}' }
+      payload: {
+        checkId: randomUUID(),
+        name: 'Test',
+        command: 'test',
+        workingDirectory: '.',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+        outcome: 'pass'
+      }
     }),
-    createWorkItemTimelineEntry({ type: 'implementation_finished', description: 'Info detail' }),
+    createWorkItemTimelineEntry({ type: 'checks_started', description: 'Info detail' }),
     createWorkItemTimelineEntry({
       type: 'implementation_warning',
       description: 'Warning detail',
@@ -1243,13 +1251,9 @@ test('work item timeline filters levels and keeps details collapsed', async () =
   await launchApp()
   const timeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
   await expect(timeline.locator('li')).toHaveCount(5)
-  await expect(timeline.getByText('Implementation Tool Used', { exact: true })).toHaveCount(0)
+  await expect(timeline.getByText('Check Successful', { exact: true })).toHaveCount(0)
   await expect(timeline.getByText('Info detail', { exact: true })).toBeHidden()
-  await timeline
-    .locator('li')
-    .filter({ hasText: 'Implementation Finished' })
-    .locator('summary')
-    .click()
+  await timeline.locator('li').filter({ hasText: 'Checks Started' }).locator('summary').click()
   await expect(timeline.getByText('Info detail', { exact: true })).toBeVisible()
   await timeline.getByRole('combobox', { name: 'Minimum event level' }).click()
   await page.getByRole('option', { name: 'Debug', exact: true }).click()
@@ -3314,6 +3318,12 @@ test('planning proposals, estimate details and saved versions share the conversa
   const path = join(userData, 'persistence', 'app-state.json')
   const document = JSON.parse(await readFile(path, 'utf8'))
   const workItem = document.workItems[0]
+  execFileSync('git', ['config', 'user.name', 'E2E'], {
+    cwd: document.projects[0].repositoryLocation
+  })
+  execFileSync('git', ['config', 'user.email', 'e2e@example.com'], {
+    cwd: document.projects[0].repositoryLocation
+  })
   const conversation = document.conversations[0]
   const target = { providerId: 'codex', modelId: 'fake-model', effort: 'low' } as const
   const estimate = {
@@ -3443,6 +3453,18 @@ test('planning proposals, estimate details and saved versions share the conversa
     path: join(process.cwd(), 'output', 'playwright', 'planning-proposal.png')
   })
   await accept.click()
+  const implementationModal = page.getByRole('dialog', {
+    name: 'Start implementation',
+    exact: true
+  })
+  await expect(implementationModal).toBeVisible()
+  await implementationModal.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(viewer.getByText('Proposal', { exact: true })).toBeVisible()
+  await accept.click()
+  await implementationModal
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationModal).toHaveCount(0)
   await expect(viewer.getByText('Version 2', { exact: true })).toBeVisible()
   await expect(
     viewer.getByRole('button', { name: 'Accept implementation plan', exact: true })
@@ -3458,5 +3480,29 @@ test('planning proposals, estimate details and saved versions share the conversa
   await plans.getByRole('button').last().click()
   await expect(supporting.getByText('Version 1', { exact: true })).toBeVisible()
   const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
-  expect(state.ok && state.workItems[0].implementationRuns).toEqual([])
+  expect(state.ok && state.workItems[0].implementationRuns).toHaveLength(1)
+  if (!state.ok) throw new Error(state.error)
+  const implementation = await page.evaluate(async (projectId) => {
+    const reply = await window.api.conversations.request({ action: 'list', projectId })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.conversations?.find(({ purpose }) => purpose === 'implementation')
+  }, workItem.projectId)
+  expect(implementation).toBeTruthy()
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await page
+    .locator('[data-sidebar-row]')
+    .filter({ hasText: 'Planning sidebar - Implementation' })
+    .click()
+  await expect(
+    page.getByRole('button', { name: 'Accept implementation', exact: true })
+  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'View all changes', exact: true })).toBeEnabled()
+  const permissions = page.getByRole('combobox', { name: 'Permission level', exact: true })
+  await permissions.click()
+  await expect(page.getByRole('option', { name: 'Restricted', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Accept implementation', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Accept implementation', exact: true })
+  ).toBeDisabled()
 })

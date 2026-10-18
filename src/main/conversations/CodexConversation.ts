@@ -48,7 +48,7 @@ type ConversationConnector = (
   target: ConversationModelTarget | null
 ) => Promise<CodexConnection>
 
-const implementationInstructions = `Work only inside the current Git worktree. You may create commits and temporary branches for this Implementation Run, but finish on its primary branch with one HEAD. Never modify, merge, rebase, or check out a branch used by another worktree. Never fetch, pull, push, create a pull request, deploy, release, or otherwise interact with a remote repository. Do not read or write files outside the current repository. Follow the supplied execution limit and stop cleanly when interrupted.`
+const implementationInstructions = `Implement through an iterative conversation. Work only inside the current Git worktree. Stay on its primary branch; temporary branches are allowed for complex work, but return to the primary branch with one HEAD before presenting changes. Never create commits: the application commits only when the user accepts the implementation. Never modify, merge, rebase, or check out a branch used by another worktree. Never interact with Git remotes, publish, deploy, or cause external side effects through tools or MCPs. You may read files outside the repository, but never create, edit, or remove them. Follow repository instructions unless they conflict with these boundaries. For turns lasting longer than two minutes, provide brief progress updates at least once a minute explaining actual work and any blockers. Stop cleanly when interrupted.`
 
 export class CodexConversation {
   readonly id: string
@@ -102,7 +102,8 @@ export class CodexConversation {
       updatedAt: new Date().toISOString(),
       provider: { threadId: null, turnId: null },
       target: initialTarget,
-      workItemId: null
+      workItemId: null,
+      purpose: 'general'
     }
     this.id = this.record.id
     this.projectId = this.record.projectId
@@ -126,36 +127,19 @@ export class CodexConversation {
   }
 
   projection(): Conversation {
-    const seenRunIds = new Set<string>()
-    let previousTurn: ConversationTurnRecord | undefined
     return {
       ...this.record,
-      turns: this.record.turns.map((turn) => {
-        const legacyInjected = Boolean(
-          turn.runId &&
-          (!seenRunIds.has(turn.runId) ||
-            (previousTurn?.runId === turn.runId && previousTurn.status === 'interrupted'))
-        )
-        if (turn.runId) seenRunIds.add(turn.runId)
-        previousTurn = turn
-        return {
-          ...turn,
-          messages: turn.messages.map((message) => ({ ...message })),
-          activities: turn.activities.map((activity) => ({ ...activity })),
-          promptOrigin:
-            turn.promptOrigin === 'injected' || legacyInjected ? 'injected' : ('user' as const),
-          prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
-          assistantText: turn.messages
-            .filter(({ role }) => role === 'assistant')
-            .map(({ content }) => content)
-            .join('')
-        }
-      })
+      turns: this.record.turns.map((turn) => ({
+        ...turn,
+        messages: turn.messages.map((message) => ({ ...message })),
+        activities: turn.activities.map((activity) => ({ ...activity })),
+        prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
+        assistantText: turn.messages
+          .filter(({ role }) => role === 'assistant')
+          .map(({ content }) => content)
+          .join('')
+      }))
     }
-  }
-
-  retainRunHistory(turns: ConversationTurnRecord[]): void {
-    this.record.turns = turns
   }
 
   async send(
@@ -250,6 +234,7 @@ export class CodexConversation {
         }
       }
       await this.changed()
+      let restoredFromHistory = false
       const { connection, threadId } = await (async () => {
         for (let attempt = 0; ; attempt++) {
           try {
@@ -291,9 +276,22 @@ export class CodexConversation {
           } catch (error) {
             await this.pendingProcessStop
             if (attempt > 0 || !this.active || startupController.signal.aborted) throw error
+            if (this.record.provider.threadId) {
+              this.record.provider.threadId = null
+              restoredFromHistory = true
+            }
           }
         }
       })()
+      const turnPrompt = restoredFromHistory
+        ? `The provider session was lost. Continue using this retained conversation history, preserving existing work.\n\n${this.record.turns
+            .slice(0, -1)
+            .map((previous) =>
+              previous.messages.map(({ role, content }) => `${role}: ${content}`).join('\n')
+            )
+            .join('\n\n')
+            .slice(-100_000)}\n\nCurrent request:\n${prompt}`
+        : prompt
       const started = await connection.process.request(
         'turn/start',
         {
@@ -317,8 +315,8 @@ export class CodexConversation {
             {
               type: 'text',
               text: attachmentPaths.length
-                ? `${prompt}\n\nAttached files:\n${attachmentPaths.join('\n')}`
-                : prompt
+                ? `${turnPrompt}\n\nAttached files:\n${attachmentPaths.join('\n')}`
+                : turnPrompt
             },
             ...attachmentInputs
           ],
@@ -676,16 +674,6 @@ export class CodexConversation {
 
   private finishStop(): Promise<void> {
     return this.finish(this.stopError === undefined ? 'interrupted' : 'failed', this.stopError)
-  }
-
-  async finishRun(runId: string): Promise<void> {
-    if (this.active || this.record.turns.at(-1)?.runId !== runId)
-      throw new Error('Implementation Run cannot be finished now.')
-    this.runPermissions.clear()
-    this.permissionRunId = undefined
-    this.record.provider = { threadId: null, turnId: null }
-    this.touch()
-    await this.changed()
   }
 
   private declinePendingElicitations(): void {

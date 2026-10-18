@@ -32,6 +32,7 @@ import {
 } from './conversationSelectAppearance'
 
 interface ComposerProps {
+  implementation?: boolean
   active: boolean
   blocked: boolean
   defaultPermission: ConversationPermission
@@ -70,6 +71,7 @@ const permissionOptions = [
 ] as const
 
 export function ConversationComposer({
+  implementation = false,
   active,
   blocked,
   defaultPermission,
@@ -141,7 +143,10 @@ export function ConversationComposer({
     'message-permission',
     null
   )
-  const permission = selectedPermission ?? defaultPermission
+  const permission =
+    implementation && selectedPermission === 'restricted'
+      ? defaultPermission
+      : (selectedPermission ?? defaultPermission)
   const PermissionIcon =
     permissionOptions.find(({ value }) => value === permission)?.icon ?? LockSimpleIcon
   const [context, setContext] = useState<GitContext | null>(null)
@@ -153,7 +158,7 @@ export function ConversationComposer({
     (selectedBranch ?? (writable ? context?.primaryBranch : context?.currentBranch)) || null
   const branchOptions = context?.branches.map(({ name }) => ({
     value: name,
-    label: workItemId && name === `cubit/${workItemId}` ? `cubit/${context.worktreeLabel}` : name
+    label: name
   }))
   const branchLabel = branchOptions?.find(({ value }) => value === branch)?.label ?? branch
 
@@ -321,7 +326,9 @@ export function ConversationComposer({
               <Select
                 {...conversationSelectAppearance}
                 aria-label="Permission level"
-                data={permissionOptions.map(({ value, label }) => ({ value, label }))}
+                data={permissionOptions
+                  .filter(({ value }) => !implementation || value !== 'restricted')
+                  .map(({ value, label }) => ({ value, label }))}
                 disabled={active}
                 leftSection={<PermissionIcon size={16} />}
                 onChange={(value) => setPermission(value as ConversationPermission)}

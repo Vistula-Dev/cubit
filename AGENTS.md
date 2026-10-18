@@ -23,6 +23,7 @@ This list may be updated as the project develops, but the foundations will stay 
   - In other cases, exercise judgment.
 - Every piece of information **MUST ONLY** be stored authoritatively in one place. All derivative information **MUST** be computed by reading from that place.
 - After editing files, you **MUST** run Prettier explicitly on every file you changed. Do not rely on editor format-on-save.
+- The application is still at a very early stage. If any breaking change is made, you **MUST NOT** create compatibility code unless very clearly asked for it.
 
 ## Frontend rules
 

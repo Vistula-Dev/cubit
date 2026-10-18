@@ -1,3 +1,4 @@
+import type { ImplementationRun } from '../../../shared/implementationRuns.ts'
 import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import {
   createWorkItemTimelineEntry,
@@ -17,6 +18,7 @@ export class WorkItem {
   public ordering: number
   public readonly promotion: ConversationPromotion | null
   public readonly workspace: WorkItemWorkspace | null
+  public readonly implementationRuns: readonly ImplementationRun[]
   private readonly timelineEntries: WorkItemTimelineEntry[]
 
   constructor(
@@ -28,7 +30,8 @@ export class WorkItem {
     id: string = crypto.randomUUID(),
     timeline?: readonly WorkItemTimelineEntry[],
     promotion: ConversationPromotion | null = null,
-    workspace: WorkItemWorkspace | null = null
+    workspace: WorkItemWorkspace | null = null,
+    implementationRuns: readonly ImplementationRun[] = []
   ) {
     this.id = id
     this.projectId = projectId
@@ -38,6 +41,7 @@ export class WorkItem {
     this.ordering = ordering
     this.promotion = promotion
     this.workspace = workspace
+    this.implementationRuns = implementationRuns
     this.timelineEntries = timeline?.length
       ? timeline.map((entry) => structuredClone(entry))
       : [
@@ -73,7 +77,7 @@ export class WorkItem {
   }
 
   get lifecycleState(): WorkItemLifecycle {
-    return getWorkItemLifecycle(this.timelineEntries)
+    return getWorkItemLifecycle(this.timelineEntries, this.implementationRuns)
   }
 
   recordTimelineEntry(input: WorkItemTimelineEntryInput): WorkItemTimelineEntry {

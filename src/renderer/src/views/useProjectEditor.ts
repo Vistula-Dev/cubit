@@ -7,6 +7,7 @@ interface ProjectDraft {
   name: string
   description: string
   color: string
+  commitInstructions: string
   checks: ProjectCheck[]
 }
 
@@ -14,7 +15,8 @@ export type EditProject = (
   name: string,
   description: string,
   color: string,
-  checks: ProjectCheck[]
+  checks: ProjectCheck[],
+  commitInstructions: string
 ) => Promise<string | null>
 
 export interface ProjectEditor {
@@ -29,7 +31,8 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
     name: project.name,
     description: project.description,
     color: project.color,
-    checks: project.checks
+    checks: project.checks,
+    commitInstructions: project.commitInstructions
   }
   const [draft, setDraft] = useTabValue('project-draft', original)
   const current = useRef(draft)
@@ -67,7 +70,13 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
         if (next.checks.some((check) => !check.name.trim() || !check.script.trim()))
           return 'Each check needs a name and a shell script'
         try {
-          return await onEdit(next.name, next.description, next.color, next.checks)
+          return await onEdit(
+            next.name,
+            next.description,
+            next.color,
+            next.checks,
+            next.commitInstructions
+          )
         } catch {
           return 'Project could not be saved. Try again.'
         }

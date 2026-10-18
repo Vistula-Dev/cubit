@@ -161,7 +161,7 @@ cancel; explicit quit cleans up the Run, and renderer failure fails it safely.
 _Avoid_: Silent cancellation, MVP background service
 
 **Local Change Authority**:
-Autonomous Runs may edit, test, and create local commits only in their Work Item Workspace.
+Implementation Conversations may edit and test only in their Work Item Workspace. Agents never create commits; human Implementation acceptance creates a local commit through the application.
 Externally visible mutations require Publication Approval.
 _Avoid_: Autonomous publication, modifying the primary checkout
 

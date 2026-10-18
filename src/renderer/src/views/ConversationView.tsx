@@ -1,19 +1,15 @@
+import { ImplementationActions } from '../components/ImplementationActions'
 import { PlanningEstimate } from '../components/PlanningEstimate'
-import {
-  PlanActionGroup,
-  PlanMessageLink,
-  RetryPlanningButton
-} from '../components/ImplementationPlans'
+import { PlanActionGroup, RetryConversationButton } from '../components/ImplementationPlans'
 import { usePlanningContext } from '../utils/usePlanningContext'
 import {
   canContinuePlanning,
   getPlanningProposal,
   getPlanningMessage,
-  extractImplementationPlan,
   isPlanningEstimatePending
 } from '../../../shared/planning'
 import { useTabActive, useTabValue } from '../components/tabContext'
-import { ActionIcon, Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
+import { ActionIcon, Anchor, Badge, Button, Group, Loader, Stack, Text } from '@mantine/core'
 import { ArrowDownIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -45,7 +41,6 @@ import { parseGitDiff } from '../utils/parseGitDiff'
 import { formatMessageTimestamp } from '../utils/formatMessageTimestamp'
 import type { Project } from '../models/Project'
 import type { WorkItemData } from '../../../shared/projects'
-import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle'
 
 interface ConversationViewProps {
   conversationId: string | null
@@ -271,6 +266,17 @@ function DiffPreview({ diff, file }: { diff: string; file?: string }): React.JSX
   )
 }
 
+function TurnTimer({ elapsedLabel }: { elapsedLabel: string }): React.JSX.Element {
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <Loader size="xs" color="var(--color-foreground-secondary)" aria-hidden />
+      <Text className="!text-foreground-secondary tabular-nums" size="sm">
+        Working for {elapsedLabel}
+      </Text>
+    </Group>
+  )
+}
+
 function TurnActivity({
   turn,
   active,
@@ -295,9 +301,7 @@ function TurnActivity({
     <>
       {active ? (
         <>
-          <Text c="dimmed" size="sm">
-            Working for {elapsedLabel}
-          </Text>
+          <TurnTimer elapsedLabel={elapsedLabel} />
           <Text className="animate-pulse text-foreground-secondary" size="sm">
             {status}
           </Text>
@@ -333,16 +337,10 @@ function TurnResponse({
   const active = isConversationTurnActive(turn)
   const planning = conversation && !turn.runId
   const assistantText = planning ? getPlanningMessage(turn) : turn.assistantText
-  const plan =
-    planning && (turn.implementationPlan ?? extractImplementationPlan(turn.assistantText))
   return (
     <>
       {assistantText ? (
-        !active && plan && conversation ? (
-          <PlanMessageLink conversation={conversation} planId={turn.id} message={assistantText} />
-        ) : (
-          <AssistantMarkdown content={assistantText} />
-        )
+        <AssistantMarkdown content={assistantText} />
       ) : (
         !active && <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
       )}
@@ -566,11 +564,7 @@ function ConversationHeader({
   onOpenWorkItem: (workItemId: string) => void
 }): React.JSX.Element {
   const label =
-    stage === 'implementing' || stage === 'implementation_pending'
-      ? 'Implementation'
-      : stage === 'review'
-        ? 'Review'
-        : 'Planning'
+    stage === 'implementing' ? 'Implementation' : stage === 'review' ? 'Review' : 'Planning'
   const color =
     label === 'Implementation'
       ? '!bg-kanban-running'
@@ -624,7 +618,8 @@ export default function ConversationView({
   const { statuses } = useProviderStatuses()
   const panelVersion = useRef(0)
   const { workItem } = usePlanningContext(conversation)
-  const proposal = workItem ? getPlanningProposal(conversation, workItem) : null
+  const implementation = conversation?.purpose === 'implementation'
+  const proposal = workItem && !implementation ? getPlanningProposal(conversation, workItem) : null
   const planningBlocked = Boolean(
     workItem && !conversation?.implementationRun && !canContinuePlanning(workItem)
   )
@@ -635,7 +630,7 @@ export default function ConversationView({
   const modelBlocked = Boolean(
     (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
   )
-  const stage = workItem ? getWorkItemLifecycle(workItem.timeline) : null
+  const stage = implementation ? 'implementing' : 'planning'
   const targets: AvailableModelTarget[] = statuses.flatMap((status) =>
     status.available
       ? status.models.map((model) => ({
@@ -672,7 +667,7 @@ export default function ConversationView({
           stage={stage}
           workItem={workItem}
         />
-        {workItem && <PlanningEstimate workItem={workItem} />}
+        {workItem && !implementation && <PlanningEstimate workItem={workItem} />}
         <Stack aria-live="polite">
           {conversation?.turns.map((turn) => (
             <Turn
@@ -707,7 +702,7 @@ export default function ConversationView({
           !run &&
           !planningBlocked &&
           ['failed', 'interrupted'].includes(conversation?.turns.at(-1)?.status ?? '') && (
-            <RetryPlanningButton
+            <RetryConversationButton
               disabled={active || estimatePending || modelBlocked}
               retry={() =>
                 send(
@@ -717,7 +712,21 @@ export default function ConversationView({
               }
             />
           )}
+        {implementation && conversation && (
+          <ImplementationActions
+            modelBlocked={modelBlocked}
+            conversation={conversation}
+            onOpenDiff={(diff) => {
+              panelVersion.current++
+              showSupportingPanel({
+                title: 'Worktree changes',
+                content: <DiffPreview key={panelVersion.current} diff={diff} />
+              })
+            }}
+          />
+        )}
         <ConversationComposer
+          implementation={implementation}
           active={active || estimatePending}
           blocked={modelBlocked || planningBlocked}
           defaultPermission={
