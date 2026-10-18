@@ -6,7 +6,7 @@ export class WorkspaceSessionStore {
   private current = emptyWorkspace
   private rendered = this.current
   private readonly listeners = new Set<() => void>()
-  private readonly writers = new Set<() => void>()
+  private readonly writers = new Set<(structural: boolean) => void>()
 
   getSession = (): WorkspaceSession => this.current
   // Draft changes notify persistence without invalidating the workspace render snapshot.
@@ -15,7 +15,7 @@ export class WorkspaceSessionStore {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
-  onChange = (listener: () => void): (() => void) => {
+  onChange = (listener: (structural: boolean) => void): (() => void) => {
     this.writers.add(listener)
     return () => this.writers.delete(listener)
   }
@@ -52,6 +52,6 @@ export class WorkspaceSessionStore {
       this.rendered = next
       for (const listener of this.listeners) listener()
     }
-    for (const writer of this.writers) writer()
+    for (const writer of this.writers) writer(render)
   }
 }

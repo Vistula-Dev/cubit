@@ -329,10 +329,10 @@ test('provider settings show remaining quota, keep drafts between providers, and
   })
 })
 
-async function createWorkItem(prompt: string): Promise<void> {
+async function createWorkItem(prompt: string, repository = process.cwd()): Promise<void> {
   await openProjectCreation()
   let dialog = page.getByRole('dialog')
-  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
+  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(repository)
   await dialog.getByRole('button', { name: 'Create' }).click()
   await page
     .getByRole('region', { name: 'Projects', exact: true })
@@ -3338,7 +3338,13 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
 })
 
 test('planning proposals, estimate details and saved versions share the conversation sidebar', async () => {
-  await createWorkItem('Planning sidebar')
+  const repository = join(userData, 'repository')
+  await mkdir(repository)
+  execFileSync('git', ['init', '--initial-branch=main', repository])
+  execFileSync('git', ['config', 'user.name', 'E2E'], { cwd: repository })
+  execFileSync('git', ['config', 'user.email', 'e2e@example.com'], { cwd: repository })
+  execFileSync('git', ['commit', '--allow-empty', '-m', 'Initial commit'], { cwd: repository })
+  await createWorkItem('Planning sidebar', repository)
   await page.getByRole('switch', { name: 'Assistance mode' }).check()
   const bound = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
@@ -3354,12 +3360,6 @@ test('planning proposals, estimate details and saved versions share the conversa
   const path = join(userData, 'persistence', 'app-state.json')
   const document = JSON.parse(await readFile(path, 'utf8'))
   const workItem = document.workItems[0]
-  execFileSync('git', ['config', 'user.name', 'E2E'], {
-    cwd: document.projects[0].repositoryLocation
-  })
-  execFileSync('git', ['config', 'user.email', 'e2e@example.com'], {
-    cwd: document.projects[0].repositoryLocation
-  })
   const conversation = document.conversations[0]
   const target = { providerId: 'codex', modelId: 'fake-model', effort: 'low' } as const
   const estimate = {

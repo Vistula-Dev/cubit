@@ -91,16 +91,20 @@ export function useWorkspaceSession(): {
           'Could not save the workspace. Keep the app open and free disk space before restarting.'
         )
     }
-    const unsubscribe = store.onChange(() => {
-      // Coalesce key repeat without postponing saves indefinitely.
-      timer ??= setTimeout(save, 150)
+    const unsubscribe = store.onChange((structural) => {
+      // Navigation must be durable before another view reads the workspace.
+      if (structural) save()
+      else timer ??= setTimeout(save, 150)
     })
-    window.addEventListener('pagehide', save)
+    const flush = (): void => {
+      if (timer !== undefined) save()
+    }
+    window.addEventListener('pagehide', flush)
     save()
     return () => {
       unsubscribe()
-      window.removeEventListener('pagehide', save)
-      save()
+      window.removeEventListener('pagehide', flush)
+      flush()
     }
   }, [database, loaded, store])
   useEffect(() => () => database?.close(), [database])

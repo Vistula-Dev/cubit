@@ -18,14 +18,19 @@ test('draft edits persist current text without notifying React; structural edits
   }))
   let renders = 0
   let writes = 0
+  let structuralWrites = 0
   const unsubscribe = store.subscribe(() => renders++)
-  const stopWriting = store.onChange(() => writes++)
+  const stopWriting = store.onChange((structural) => {
+    writes++
+    if (structural) structuralWrites++
+  })
   const rendered = store.getSnapshot()
   for (let count = 1; count <= 100; count++) store.setDraft('tab', false, 'a'.repeat(count))
   for (let count = 99; count >= 0; count--) store.setDraft('tab', false, 'a'.repeat(count))
   store.setDraft('tab', true, 'Inner draft')
   assert.equal(renders, 0)
   assert.equal(writes, 201)
+  assert.equal(structuralWrites, 0)
   assert.equal(store.getSnapshot(), rendered)
   assert.equal(store.getDraft('tab', false), '')
   assert.equal(store.getDraft('tab', true), 'Inner draft')
@@ -34,6 +39,7 @@ test('draft edits persist current text without notifying React; structural edits
     dropWorkspaceTab(session, { tabId: 'tab' }, session.activeGroupId, undefined, 'right', true)
   )
   assert.equal(renders, 1)
+  assert.equal(structuralWrites, 1)
   assert.equal(store.getSnapshot(), store.getSession())
   assert.equal(store.getSession().tabs.length, 2)
   assert.equal(store.getSession().tabs[0].values['message-html'], 'Latest draft')
