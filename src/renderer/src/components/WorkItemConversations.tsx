@@ -14,7 +14,7 @@ export function WorkItemConversations({
   implementationConversationId,
   onOpenConversation
 }: WorkItemConversationsProps): React.JSX.Element | null {
-  if (!assistanceMode) return null
+  if (!assistanceMode || (!planningConversationId && !implementationConversationId)) return null
   const conversations = [
     { id: planningConversationId, label: 'Planning' },
     { id: implementationConversationId, label: 'Implementation' }

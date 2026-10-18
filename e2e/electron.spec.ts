@@ -1421,7 +1421,8 @@ test('message lists hide the placeholder and Shift+Enter continues or exits the 
     ['- ', 'ul'],
     ['1. ', 'ol']
   ]) {
-    await composer.fill('')
+    await composer.press('ControlOrMeta+a')
+    await composer.press('Backspace')
     await expect(placeholder).toBeVisible()
     await composer.pressSequentially(marker)
     await expect(composer.locator(`${tag} > li`)).toHaveCount(1)
@@ -3502,6 +3503,12 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(page.getByRole('option', { name: 'Restricted', exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Accept implementation', exact: true }).click()
+  await expect
+    .poll(async () => {
+      const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+      return state.ok && state.workItems[0].implementationRuns.at(-1)?.status
+    })
+    .toBe('completed')
   await expect(
     page.getByRole('button', { name: 'Accept implementation', exact: true })
   ).toBeDisabled()
