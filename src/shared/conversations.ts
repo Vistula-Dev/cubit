@@ -7,6 +7,7 @@ import {
 } from './attachmentPolicy.ts'
 import { providerIdSchema } from './providers.ts'
 import { implementationRunSchema, executionProfileSchema } from './implementationRuns.ts'
+import { implementationPlanSchema } from './implementationPlan.ts'
 
 const id = z.uuid()
 const prompt = z.string().trim().min(1).max(100_000)
@@ -23,6 +24,7 @@ export const conversationMessageSchema = z
   .strict()
 export type ConversationMessage = z.infer<typeof conversationMessageSchema>
 
+export const conversationActivityTitleMax = 500
 export const conversationActivitySchema = z
   .object({
     id,
@@ -37,7 +39,7 @@ export const conversationActivitySchema = z
       'reasoning'
     ]),
     status: z.enum(['inProgress', 'completed', 'failed', 'declined', 'pending']),
-    title: z.string().min(1).max(500),
+    title: z.string().min(1).max(conversationActivityTitleMax),
     detail: z.string().max(conversationTextMax),
     exitCode: z.number().int().nullable().optional(),
     createdAt: timestamp,
@@ -89,6 +91,7 @@ export const conversationTurnRecordSchema = z
     status: z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
     error: z.string().max(300).nullable(),
     diff: z.string().max(10_000_000).optional(),
+    implementationPlan: implementationPlanSchema.optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
     runId: id.nullable().default(null)
@@ -98,7 +101,7 @@ export type ConversationTurnRecord = z.infer<typeof conversationTurnRecordSchema
 
 export const conversationTurnSchema = conversationTurnRecordSchema
   .extend({
-    prompt: z.string().max(100_000),
+    prompt: z.string().max(conversationTextMax),
     assistantText: z.string().max(conversationTextMax)
   })
   .strict()
@@ -234,7 +237,21 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('rerunChecks'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z.object({ action: z.literal('bindWorkItem'), workItemId: id }).strict(),
-  z.object({ action: z.literal('acceptPlanning'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('acceptPlanning'),
+      conversationId: id,
+      proposalId: z.string().min(1).max(200)
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('startPlanning'),
+      workItemId: id,
+      estimateTarget: conversationModelTargetSchema,
+      planningTarget: conversationModelTargetSchema
+    })
+    .strict(),
   z
     .object({
       action: z.literal('respondToPermission'),

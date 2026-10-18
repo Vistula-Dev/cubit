@@ -15,8 +15,8 @@ test('Implementation and proposal Runs share one application slot', async () => 
   manager.claimImplementationRun(runId)
   assert.throws(() => manager.claimImplementationRun(crypto.randomUUID()), /already active/)
   await assert.rejects(
-    manager.startExecutionProposal({
-      action: 'startExecutionProposal',
+    manager.startDifficultyEstimate({
+      action: 'startDifficultyEstimate',
       runId: crypto.randomUUID(),
       workItemId: crypto.randomUUID(),
       provider: 'ollama',

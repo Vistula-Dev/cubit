@@ -34,7 +34,6 @@ import {
 interface ComposerProps {
   active: boolean
   blocked: boolean
-  blockedMessage: string | null
   defaultPermission: ConversationPermission
   disabled: boolean
   projectId?: string
@@ -73,7 +72,6 @@ const permissionOptions = [
 export function ConversationComposer({
   active,
   blocked,
-  blockedMessage,
   defaultPermission,
   disabled,
   projectId,
@@ -437,9 +435,9 @@ export function ConversationComposer({
           value={branch}
         />
       </Group>
-      {(error || blockedMessage) && (
+      {error && (
         <Text role="alert" size="sm">
-          {error ?? blockedMessage}
+          {error}
         </Text>
       )}
     </Stack>

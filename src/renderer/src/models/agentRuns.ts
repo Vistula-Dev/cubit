@@ -1,14 +1,14 @@
 import {
-  executionProposalRunEntries,
+  difficultyEstimateRunEntries,
   implementationPlanRunEntries,
-  type ExecutionProposalRunSnapshot,
+  type DifficultyEstimateRunSnapshot,
   type ImplementationPlanRunSnapshot
 } from '../../../shared/agentRuns.ts'
-import type { ExecutionProposal } from '../../../shared/executionProposal.ts'
+import type { DifficultyEstimate } from '../../../shared/difficultyEstimate.ts'
 import type { ProviderStatus } from '../../../shared/providers.ts'
 import type { ConversationModelTarget } from '../../../shared/conversations.ts'
 import {
-  getCurrentExecutionProposal,
+  getCurrentDifficultyEstimate,
   getCurrentWorkItemTimeline
 } from '../../../shared/workItemTimeline.ts'
 import type { WorkItem } from './WorkItem.ts'
@@ -32,11 +32,11 @@ export function getDefaultLocalModelSelection(
   return status ? { provider: status.id, model: status.config.model || null } : null
 }
 
-export function getLatestExecutionProposal(workItem: WorkItem): ExecutionProposal | null {
-  return getCurrentExecutionProposal(workItem.timeline)
+export function getLatestDifficultyEstimate(workItem: WorkItem): DifficultyEstimate | null {
+  return getCurrentDifficultyEstimate(workItem.timeline)
 }
 
-export function getCurrentExecutionProposalFailure(workItem: WorkItem): string | null {
+export function getCurrentDifficultyEstimateFailure(workItem: WorkItem): string | null {
   const entry = getCurrentWorkItemTimeline(workItem.timeline).at(-1)
   return entry?.type === 'execution_proposal_failed' ? entry.payload.message : null
 }
@@ -46,11 +46,11 @@ export function getCurrentImplementationPlanFailure(workItem: WorkItem): string 
   return entry?.type === 'implementation_plan_failed' ? entry.payload.message : null
 }
 
-export function recordExecutionProposalRun(
+export function recordDifficultyEstimateRun(
   workItem: WorkItem,
-  snapshot: ExecutionProposalRunSnapshot
+  snapshot: DifficultyEstimateRunSnapshot
 ): boolean {
-  const entries = executionProposalRunEntries(workItem, snapshot)
+  const entries = difficultyEstimateRunEntries(workItem, snapshot)
   entries.forEach((entry) => workItem.recordTimelineEntry(entry))
   return Boolean(entries.length)
 }

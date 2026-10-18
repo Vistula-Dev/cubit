@@ -20,7 +20,7 @@ export interface CodexReadOnlyRunInput {
   outputSchema?: object
   port?: number
   provider: ProviderId
-  purpose: 'execution_proposal' | 'implementation_plan'
+  purpose: 'difficulty_estimate' | 'implementation_plan'
   resultPrompt: string
   reviewResult?: (assistantText: string) => string | undefined
   runId: string

@@ -70,12 +70,12 @@ test('public Project commands reject unusable repositories and retain the canoni
     assert.equal(workItem.ok && workItem.workItems.length, 1)
     if (workItem.ok) {
       assert.equal(
-        (await projects.executionProposalContext(workItem.workItems[0].id)).cwd,
+        (await projects.difficultyEstimateContext(workItem.workItems[0].id)).cwd,
         await realpath(validRepository)
       )
       await assert.rejects(
         projects.implementationPlanContext(workItem.workItems[0].id),
-        /valid Execution Proposal/
+        /valid Difficulty Estimate/
       )
     }
     const edited = await projects.request({
@@ -142,13 +142,13 @@ test('public Project commands reject unusable repositories and retain the canoni
 
     const runId = crypto.randomUUID()
     await projects.recordAgentRun({
-      kind: 'execution_proposal',
+      kind: 'difficulty_estimate',
       runId,
       workItemId,
       status: 'running'
     })
     await projects.recordAgentRun({
-      kind: 'execution_proposal',
+      kind: 'difficulty_estimate',
       runId,
       workItemId,
       status: 'running'
@@ -164,7 +164,7 @@ test('public Project commands reject unusable repositories and retain the canoni
         ['execution_proposal_requested']
       )
     await projects.recordAgentRun({
-      kind: 'execution_proposal',
+      kind: 'difficulty_estimate',
       runId,
       workItemId,
       status: 'completed',
@@ -180,7 +180,7 @@ test('public Project commands reject unusable repositories and retain the canoni
     })
     const planContext = await projects.implementationPlanContext(workItemId)
     assert.equal(planContext.workItemName, 'Work item')
-    assert.equal(planContext.executionProposal.difficulty, 'easy')
+    assert.equal(planContext.difficultyEstimate.difficulty, 'easy')
 
     const firstPlanRunId = crypto.randomUUID()
     const planTarget = { providerId: 'codex', modelId: 'gpt-5', effort: 'high' } as const
@@ -222,11 +222,7 @@ test('public Project commands reject unusable repositories and retain the canoni
       workItemId,
       comment: 'Add the missing validation step.'
     })
-    assert.equal(rejected.ok, true)
-    const correction = await projects.implementationPlanContext(workItemId)
-    assert.equal(correction.previousPlan, '## Scope\n\nFirst plan.')
-    assert.equal(correction.rejectionComment, 'Add the missing validation step.')
-
+    assert.equal(rejected.ok, false)
     const secondPlanRunId = crypto.randomUUID()
     await projects.recordAgentRun({
       kind: 'implementation_plan',
@@ -242,7 +238,7 @@ test('public Project commands reject unusable repositories and retain the canoni
       result: '## Scope\n\nCorrected plan.'
     })
     const accepted = await projects.request({ action: 'acceptImplementationPlan', workItemId })
-    assert.equal(accepted.ok, true)
+    assert.equal(accepted.ok, false)
     const repeatedDecision = await projects.request({
       action: 'rejectImplementationPlan',
       workItemId,
@@ -260,7 +256,10 @@ test('public Project commands reject unusable repositories and retain the canoni
         true
       )
     }
-    await assert.rejects(projects.implementationPlanContext(workItemId), /valid Execution Proposal/)
+    await assert.rejects(
+      projects.implementationPlanContext(workItemId),
+      /valid Difficulty Estimate/
+    )
 
     const persisted = await persistence.load()
     assert.equal(persisted.ok && persisted.value.projects.length, 21)

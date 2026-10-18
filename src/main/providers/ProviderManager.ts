@@ -7,10 +7,10 @@ import type { AppSettings } from '../../shared/settings.ts'
 import {
   agentRunSnapshotSchema,
   type AgentRunSnapshot,
-  type ExecutionProposalRunRequest,
+  type DifficultyEstimateRunRequest,
   type ImplementationPlanRunRequest
 } from '../../shared/agentRuns.ts'
-import type { ExecutionProposal } from '../../shared/executionProposal.ts'
+import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { ImplementationPlan } from '../../shared/implementationPlan.ts'
 import {
   providerIds,
@@ -21,9 +21,9 @@ import {
 } from '../../shared/providers.ts'
 import { AgentRunManager } from '../agents/AgentRunManager.ts'
 import {
-  runCodexExecutionProposal,
-  type CodexExecutionProposalResult
-} from '../agents/CodexExecutionProposal.ts'
+  runCodexDifficultyEstimate,
+  type CodexDifficultyEstimateResult
+} from '../agents/CodexDifficultyEstimate.ts'
 import { runCodexImplementationPlan } from '../agents/CodexImplementationPlan.ts'
 import {
   startCodexReadOnlyProcess,
@@ -64,7 +64,7 @@ interface StartingRun {
   done: Promise<void>
 }
 
-type ExecutionProposalSelection = ExecutionProposalRunRequest & {
+type DifficultyEstimateSelection = DifficultyEstimateRunRequest & {
   cwd: string
   workItemName: string
   workItemDescription: string
@@ -74,13 +74,13 @@ type ImplementationPlanSelection = ImplementationPlanRunRequest & {
   cwd: string
   workItemName: string
   workItemDescription: string
-  executionProposal: ExecutionProposal
+  difficultyEstimate: DifficultyEstimate
   previousPlan?: ImplementationPlan
   rejectionComment?: string
 }
 
-type AgentRunResult = ExecutionProposal | ImplementationPlan
-type AgentRunKind = 'execution_proposal' | 'implementation_plan'
+type AgentRunResult = DifficultyEstimate | ImplementationPlan
+type AgentRunKind = 'difficulty_estimate' | 'implementation_plan'
 
 function runtime(id: ProviderId): Runtime {
   return {
@@ -113,7 +113,7 @@ export class ProviderManager {
   private startingRun: StartingRun | undefined
   private agentRunProvider: ProviderId | undefined
   private implementationRunId: string | undefined
-  private executionProposalTools = new Map<string, CodexExecutionProposalResult['toolCalls']>()
+  private difficultyEstimateTools = new Map<string, CodexDifficultyEstimateResult['toolCalls']>()
   private codexExitListeners = new Set<() => void>()
 
   constructor(store: ProviderStore) {
@@ -251,11 +251,11 @@ export class ProviderManager {
     return this.agentRuns.subscribe((snapshot) => listener(agentRunSnapshotSchema.parse(snapshot)))
   }
 
-  executionProposalToolCalls(runId: string): CodexExecutionProposalResult['toolCalls'] {
-    return [...(this.executionProposalTools.get(runId) ?? [])]
+  difficultyEstimateToolCalls(runId: string): CodexDifficultyEstimateResult['toolCalls'] {
+    return [...(this.difficultyEstimateTools.get(runId) ?? [])]
   }
 
-  async startExecutionProposal(selection: ExecutionProposalSelection): Promise<void> {
+  async startDifficultyEstimate(selection: DifficultyEstimateSelection): Promise<void> {
     if (this.shuttingDown) throw new Error('Application is shutting down.')
     if (this.startingRun || this.agentRuns.hasActiveRun || this.implementationRunId)
       throw new Error('An Agent Run is already active.')
@@ -267,13 +267,13 @@ export class ProviderManager {
     try {
       const metadata = await this.localModel(selection)
       this.agentRunProvider = selection.provider
-      this.executionProposalTools.set(selection.runId, [])
+      this.difficultyEstimateTools.set(selection.runId, [])
       const run = this.agentRuns.start(
-        'execution_proposal',
+        'difficulty_estimate',
         selection.runId,
         selection.workItemId,
-        (signal) => this.executionProposal(selection, metadata, signal),
-        'Execution proposal generation failed.'
+        (signal) => this.difficultyEstimate(selection, metadata, signal),
+        'Difficulty estimate generation failed.'
       )
       void run.done.then(() => {
         if (this.agentRunProvider === selection.provider) this.agentRunProvider = undefined
@@ -296,7 +296,7 @@ export class ProviderManager {
     try {
       const metadata = await this.implementationPlanModel(selection)
       this.agentRunProvider = selection.target.providerId
-      this.executionProposalTools.set(selection.runId, [])
+      this.difficultyEstimateTools.set(selection.runId, [])
       const run = this.agentRuns.start(
         'implementation_plan',
         selection.runId,
@@ -343,7 +343,7 @@ export class ProviderManager {
     if (starting?.workItemId === workItemId) await starting.done
     const run = this.agentRuns.latest(workItemId)
     this.agentRuns.discard(workItemId)
-    if (run) this.executionProposalTools.delete(run.runId)
+    if (run) this.difficultyEstimateTools.delete(run.runId)
   }
 
   async connectConversation(
@@ -675,7 +675,7 @@ export class ProviderManager {
   }
 
   private async implementationPlanModel(
-    selection: ImplementationPlanSelection
+    selection: Pick<ImplementationPlanSelection, 'cwd' | 'target'>
   ): Promise<LocalModelMetadata | null> {
     if (selection.target.providerId !== 'codex') {
       const metadata = await this.localModel({
@@ -699,26 +699,73 @@ export class ProviderManager {
     return null
   }
 
-  private async executionProposal(
-    selection: ExecutionProposalSelection,
+  async estimateDifficulty(
+    input: {
+      cwd: string
+      workItemName: string
+      workItemDescription: string
+      workItemId: string
+      runId: string
+      target: ConversationModelTarget
+    },
+    signal: AbortSignal
+  ): Promise<DifficultyEstimate> {
+    const metadata = await this.implementationPlanModel(input)
+    signal.throwIfAborted()
+    const provider = input.target.providerId
+    const run = async (process: OwnedProcess): Promise<DifficultyEstimate> =>
+      (
+        await runCodexDifficultyEstimate(
+          process,
+          {
+            ...input,
+            model: input.target.modelId,
+            effort: input.target.effort ?? undefined,
+            provider,
+            port: provider === 'codex' ? undefined : this.store.config(provider).port
+          },
+          signal
+        )
+      ).estimate
+    if (provider === 'codex') return run(await this.codexProcess(this.runtimes.codex, signal))
+    if (!metadata || !this.store.config('codex').enabled)
+      throw new Error('Enable Codex before planning.')
+    await this.discover('codex')
+    const executable = this.runtimes.codex.status.executable
+    if (!executable) throw new Error('Codex is unavailable.')
+    const session = await startCodexReadOnlyProcess(
+      executable,
+      input.target.modelId,
+      metadata,
+      signal
+    )
+    try {
+      return await run(session.process)
+    } finally {
+      await session.close()
+    }
+  }
+
+  private async difficultyEstimate(
+    selection: DifficultyEstimateSelection,
     metadata: LocalModelMetadata,
     signal: AbortSignal
-  ): Promise<ExecutionProposal> {
+  ): Promise<DifficultyEstimate> {
     if (!this.store.config('codex').enabled)
-      throw new Error('Enable Codex before generating an execution proposal.')
+      throw new Error('Enable Codex before generating an difficulty estimate.')
     await this.discover('codex')
     const executable = this.runtimes.codex.status.executable
     if (!executable) throw new Error('Codex is unavailable.')
     const session = await startCodexReadOnlyProcess(executable, selection.model, metadata, signal)
-    const toolCalls = this.executionProposalTools.get(selection.runId)
+    const toolCalls = this.difficultyEstimateTools.get(selection.runId)
     try {
-      const result = await runCodexExecutionProposal(
+      const result = await runCodexDifficultyEstimate(
         session.process,
         { ...selection, port: this.store.config(selection.provider).port },
         signal,
         (toolCall) => toolCalls?.push(toolCall)
       )
-      return result.proposal
+      return result.estimate
     } finally {
       await session.close()
     }
@@ -730,7 +777,7 @@ export class ProviderManager {
     signal: AbortSignal
   ): Promise<ImplementationPlan> {
     const provider = selection.target.providerId
-    const toolCalls = this.executionProposalTools.get(selection.runId)
+    const toolCalls = this.difficultyEstimateTools.get(selection.runId)
     if (provider === 'codex') {
       const process = await this.codexProcess(this.runtimes.codex, signal)
       const result = await runCodexImplementationPlan(

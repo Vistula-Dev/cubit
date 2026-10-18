@@ -118,11 +118,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       lifecycleState: z
         .enum(workItemLifecycleStates)
         .exclude([
-          'execution_proposal',
-          'execution_proposal_failed',
-          'preparing_implementation_plan',
-          'implementation_plan_ready',
-          'implementation_plan_failed',
+          'planning_completed',
           'implementation_pending',
           'implementation_paused',
           'implementation_failed',

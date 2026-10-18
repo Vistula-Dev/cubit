@@ -1,3 +1,6 @@
+import { ModelTargetSelect } from './ModelTargetSelect'
+import { useModelTargets } from '../utils/useModelTargets'
+import type { ConversationModelTarget } from '../../../shared/conversations'
 import {
   ActionIcon,
   Box,
@@ -41,6 +44,16 @@ interface PreferenceField {
   step?: number
 }
 const fields: PreferenceField[] = [
+  {
+    key: 'planning.estimateTarget',
+    label: 'Difficulty estimate model',
+    description: 'Default model target and reasoning effort for difficulty estimates.'
+  },
+  {
+    key: 'planning.planningTarget',
+    label: 'Planning model',
+    description: 'Default model target and reasoning effort for planning conversations.'
+  },
   {
     key: 'search.fuzzy',
     label: 'Fuzzy search by default',
@@ -108,6 +121,7 @@ const fields: PreferenceField[] = [
 ]
 const buttonClass = '!bg-background-secondary !text-foreground !border-foreground-secondary/30'
 const preferenceSections = {
+  planning: 'Planning',
   appearance: 'Appearance',
   sidebar: 'Sidebar',
   search: 'Search',
@@ -148,7 +162,37 @@ function BooleanPreference({
   )
 }
 
+function StageModelPreference({
+  id,
+  value,
+  onChange
+}: {
+  id: string
+  value: ConversationModelTarget | null
+  onChange: (value: ConversationModelTarget) => void
+}): React.JSX.Element {
+  const targets = useModelTargets()
+  return (
+    <ModelTargetSelect
+      id={id}
+      active={false}
+      disabled={false}
+      selected={value}
+      targets={targets}
+      onSelect={onChange}
+    />
+  )
+}
+
 function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): React.JSX.Element {
+  if (field.key === 'planning.estimateTarget' || field.key === 'planning.planningTarget')
+    return (
+      <StageModelPreference
+        id={id}
+        value={typeof value === 'object' ? value : null}
+        onChange={onChange}
+      />
+    )
   const props = { id, 'aria-label': field.label }
   const constraints = z.toJSONSchema(preferenceSchema.shape[field.key])
   if (constraints.type === 'boolean' || typeof value === 'boolean')
@@ -172,14 +216,18 @@ function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): 
       <Select
         {...props}
         data={Object.entries(providerNames).map(([value, label]) => ({ value, label }))}
-        value={value}
+        value={typeof value === 'string' ? value : null}
         onChange={(next) => {
           if (next) onChange(next)
         }}
       />
     )
   return (
-    <TextInput {...props} value={value} onChange={(event) => onChange(event.currentTarget.value)} />
+    <TextInput
+      {...props}
+      value={typeof value === 'string' ? value : ''}
+      onChange={(event) => onChange(event.currentTarget.value)}
+    />
   )
 }
 

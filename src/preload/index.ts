@@ -111,8 +111,16 @@ const api: AppApi = {
   },
   conversations: {
     request: async (request) => {
-      const input = conversationRequestSchema.parse(request)
-      return conversationReplySchema.parse(await ipcRenderer.invoke('conversations:request', input))
+      const input = conversationRequestSchema.safeParse(request)
+      if (!input.success)
+        return {
+          ok: false,
+          error:
+            'Invalid Conversation request. Fully restart Cubit to reload its controls, then retry.'
+        }
+      return conversationReplySchema.parse(
+        await ipcRenderer.invoke('conversations:request', input.data)
+      )
     },
     onEvent: (listener) => {
       const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {

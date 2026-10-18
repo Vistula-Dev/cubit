@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert'
 import test from 'node:test'
 import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 import {
-  getCurrentExecutionProposal,
+  getCurrentDifficultyEstimate,
   getCurrentImplementationPlanCorrection,
   getCurrentImplementationPlanVersions,
   getCurrentWorkItemTimeline,
@@ -16,7 +16,7 @@ test('edits content and changes lifecycle and ordering independently', () => {
   item.edit('Ready', 'Updated description', true)
   item.recordTimelineEntry({
     type: 'execution_proposal_requested',
-    description: 'Execution proposal requested.'
+    description: 'Difficulty estimate requested.'
   })
   item.setOrdering(2)
 
@@ -25,7 +25,7 @@ test('edits content and changes lifecycle and ordering independently', () => {
   assert.equal(item.name, 'Ready')
   assert.equal(item.description, 'Updated description')
   assert.equal(item.assistanceMode, true)
-  assert.equal(item.lifecycleState, 'execution_proposal')
+  assert.equal(item.lifecycleState, 'planning')
   assert.equal(item.ordering, 2)
 })
 
@@ -33,7 +33,7 @@ test('only changes assistance mode while in draft', () => {
   const item = WorkItem.create('project', 'Draft', '', true, 0)
   item.recordTimelineEntry({
     type: 'execution_proposal_requested',
-    description: 'Execution proposal requested.'
+    description: 'Difficulty estimate requested.'
   })
 
   item.edit('Planned', 'Updated description', false)
@@ -52,7 +52,7 @@ test('records an append-only timeline beginning with creation', () => {
 
   const requested = item.recordTimelineEntry({
     type: 'execution_proposal_requested',
-    description: 'Execution proposal requested.'
+    description: 'Difficulty estimate requested.'
   })
 
   assert.deepEqual(item.timeline, [created, requested])
@@ -88,43 +88,43 @@ test('derives lifecycle from retained timeline history', () => {
   )
 })
 
-test('derives assisted failure and retry states from timeline history', () => {
+test('keeps assisted failures and retries in planning from timeline history', () => {
   const item = WorkItem.create('project', 'Assisted', '', true, 0)
 
   item.recordTimelineEntry({
     type: 'execution_proposal_requested',
-    description: 'Execution proposal requested.'
+    description: 'Difficulty estimate requested.'
   })
-  assert.equal(item.lifecycleState, 'execution_proposal')
+  assert.equal(item.lifecycleState, 'planning')
 
   item.recordTimelineEntry({
     type: 'execution_proposal_failed',
-    description: 'Execution proposal failed.',
+    description: 'Difficulty estimate failed.',
     payload: { message: 'Provider unavailable.' }
   })
-  assert.equal(item.lifecycleState, 'execution_proposal_failed')
+  assert.equal(item.lifecycleState, 'planning')
 
   item.recordTimelineEntry({
     type: 'execution_proposal_requested',
-    description: 'Execution proposal requested again.'
+    description: 'Difficulty estimate requested again.'
   })
-  assert.equal(item.lifecycleState, 'execution_proposal')
+  assert.equal(item.lifecycleState, 'planning')
 })
 
-test('derives Implementation Plan and Gate 1 lifecycle states', () => {
+test('keeps plan preparation in planning until acceptance', () => {
   const item = WorkItem.create('project', 'Assisted', '', true, 0)
 
   item.recordTimelineEntry({
     type: 'implementation_plan_requested',
     description: 'Implementation Plan requested.'
   })
-  assert.equal(item.lifecycleState, 'preparing_implementation_plan')
+  assert.equal(item.lifecycleState, 'planning')
   item.recordTimelineEntry({
     type: 'implementation_plan_failed',
     description: 'Implementation Plan failed.',
     payload: { message: 'Provider unavailable.' }
   })
-  assert.equal(item.lifecycleState, 'implementation_plan_failed')
+  assert.equal(item.lifecycleState, 'planning')
   item.recordTimelineEntry({
     type: 'implementation_plan_requested',
     description: 'Implementation Plan requested again.'
@@ -134,18 +134,18 @@ test('derives Implementation Plan and Gate 1 lifecycle states', () => {
     description: 'Implementation Plan is ready.',
     payload: '# Scope\n\nImplement the requested feature.'
   })
-  assert.equal(item.lifecycleState, 'implementation_plan_ready')
+  assert.equal(item.lifecycleState, 'planning')
   item.recordTimelineEntry({
     type: 'implementation_plan_rejected',
     description: 'Implementation Plan rejected.',
     payload: { comment: 'Add a migration step.' }
   })
-  assert.equal(item.lifecycleState, 'preparing_implementation_plan')
+  assert.equal(item.lifecycleState, 'planning')
   item.recordTimelineEntry({
     type: 'implementation_plan_accepted',
     description: 'Implementation Plan accepted.'
   })
-  assert.equal(item.lifecycleState, 'implementation_pending')
+  assert.equal(item.lifecycleState, 'planning_completed')
 })
 
 test('derives Implementation Run lifecycle states', () => {
@@ -205,7 +205,7 @@ test('keeps pre-reset events only as historical records', () => {
     ['moved_to_draft']
   )
   assert.equal(item.lifecycleState, 'draft')
-  assert.equal(getCurrentExecutionProposal(item.timeline), null)
+  assert.equal(getCurrentDifficultyEstimate(item.timeline), null)
   assert.equal(getCurrentImplementationPlanCorrection(item.timeline), null)
   assert.equal(getLatestImplementationPlanTarget(item.timeline), null)
   assert.deepEqual(getCurrentImplementationPlanVersions(item.timeline), [])

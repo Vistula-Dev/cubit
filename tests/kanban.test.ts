@@ -14,11 +14,8 @@ import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 
 test('maps manual and assisted lifecycle states to Kanban columns', () => {
   assert.equal(getKanbanColumn('review').id, 'review')
-  assert.equal(getKanbanColumn('execution_proposal').id, 'planning')
-  assert.equal(getKanbanColumn('preparing_implementation_plan').id, 'planning')
-  assert.equal(getKanbanColumn('implementation_plan_ready').id, 'planning')
-  assert.equal(getKanbanColumn('execution_proposal_failed').id, 'attention')
-  assert.equal(getKanbanColumn('implementation_plan_failed').id, 'attention')
+  assert.equal(getKanbanColumn('planning').id, 'planning')
+  assert.equal(getKanbanColumn('planning_completed').id, 'planning')
   assert.equal(getKanbanColumn('implementation_pending').id, 'running')
   assert.equal(getKanbanColumn('implementing').id, 'running')
   assert.equal(getKanbanColumn('implementation_complete').id, 'running')

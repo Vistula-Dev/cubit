@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import { checkResultSchema } from './checks.ts'
 import { conversationModelTargetSchema, type ConversationModelTarget } from './conversations.ts'
-import { executionProposalSchema, type ExecutionProposal } from './executionProposal.ts'
-import { executionLimitsSchema } from './executionProposal.ts'
+import { difficultyEstimateSchema, type DifficultyEstimate } from './difficultyEstimate.ts'
+import { executionLimitsSchema } from './difficultyEstimate.ts'
 import { implementationPlanSchema, type ImplementationPlan } from './implementationPlan.ts'
 
 export const timelineEntryLevels = [
@@ -17,6 +17,10 @@ export const timelineEntryLevels = [
 export type TimelineEntryLevel = (typeof timelineEntryLevels)[number]
 
 export const workItemTimelineEntryTypes = [
+  'planning_requested',
+  'planning_started',
+  'planning_failed',
+  'planning_warning',
   'work_item_created',
   'execution_proposal_requested',
   'execution_proposal_ready',
@@ -51,10 +55,14 @@ export const workItemTimelineEntryTypes = [
 export type WorkItemTimelineEntryType = (typeof workItemTimelineEntryTypes)[number]
 
 export const workItemTimelineEntryCatalog = {
+  planning_requested: { label: 'Planning Requested', level: 'decision' },
+  planning_started: { label: 'Planning Started', level: 'info' },
+  planning_failed: { label: 'Planning Failed', level: 'error' },
+  planning_warning: { label: 'Planning Warning', level: 'warning' },
   work_item_created: { label: 'Work Item Created', level: 'fate' },
-  execution_proposal_requested: { label: 'Execution Proposal Requested', level: 'decision' },
-  execution_proposal_ready: { label: 'Execution Proposal Ready', level: 'info' },
-  execution_proposal_failed: { label: 'Execution Proposal Failed', level: 'error' },
+  execution_proposal_requested: { label: 'Difficulty Estimate Requested', level: 'decision' },
+  execution_proposal_ready: { label: 'Difficulty Estimate Ready', level: 'info' },
+  execution_proposal_failed: { label: 'Difficulty Estimate Failed', level: 'error' },
   implementation_plan_requested: { label: 'Implementation Plan Requested', level: 'decision' },
   implementation_plan_ready: { label: 'Implementation Plan Ready', level: 'info' },
   implementation_plan_failed: { label: 'Implementation Plan Failed', level: 'error' },
@@ -99,7 +107,6 @@ const entryWithoutPayloadSchema = z
     type: z.enum([
       'work_item_created',
       'execution_proposal_requested',
-      'implementation_plan_accepted',
       'implementation_resumed',
       'implementation_paused',
       'implementation_cancelled',
@@ -118,6 +125,46 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
   z
     .object({
       ...baseEntry,
+      type: z.literal('planning_requested'),
+      payload: z
+        .object({
+          estimateTarget: conversationModelTargetSchema,
+          planningTarget: conversationModelTargetSchema
+        })
+        .strict()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('planning_started'),
+      payload: difficultyEstimateSchema
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.enum(['planning_failed', 'planning_warning']),
+      payload: z.object({ message: z.string().min(1).max(300) }).strict()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('implementation_plan_accepted'),
+      payload: z
+        .object({
+          content: implementationPlanSchema,
+          proposalId: z.string().min(1),
+          version: z.number().int().positive()
+        })
+        .strict()
+        .optional()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
       type: z.literal('implementation_plan_requested'),
       payload: z.object({ target: conversationModelTargetSchema }).strict().optional()
     })
@@ -126,7 +173,7 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
     .object({
       ...baseEntry,
       type: z.literal('execution_proposal_ready'),
-      payload: executionProposalSchema
+      payload: difficultyEstimateSchema
     })
     .strict(),
   z
@@ -274,9 +321,9 @@ export function getCurrentWorkItemTimeline(
   return resetIndex < 0 ? timeline : timeline.slice(resetIndex)
 }
 
-export function getCurrentExecutionProposal(
+export function getCurrentDifficultyEstimate(
   timeline: readonly WorkItemTimelineEntry[]
-): ExecutionProposal | null {
+): DifficultyEstimate | null {
   const entry = getCurrentWorkItemTimeline(timeline)
     .toReversed()
     .find(({ type }) => type === 'execution_proposal_ready')

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { extractImplementationPlan } from '../../shared/planning.ts'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -9,6 +10,7 @@ import {
 } from '../../shared/attachmentPolicy.ts'
 import {
   conversationTitleFromPrompt,
+  conversationActivityTitleMax,
   conversationTextMax,
   isConversationTurnActive,
   type ConversationActivity,
@@ -61,8 +63,11 @@ export class CodexConversation {
   private resolveReady?: () => void
   private changeQueue: Promise<void> = Promise.resolve()
   private pendingProcessStop?: Promise<void>
+  private finishing?: Promise<void>
   private startupController?: AbortController
   private outputLimitExceeded = false
+  private assistantItemId?: string
+  private planningIsAbsurd = false
   private stopError?: unknown
   private stopping = false
   private readonly pendingElicitations = new Map<
@@ -160,6 +165,9 @@ export class CodexConversation {
     skills: Array<ConversationSkill & { path: string }> = [],
     governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' },
     options: {
+      planningIsAbsurd?: boolean
+      developerInstructions?: string
+      promptOrigin?: 'injected'
       permission?: ConversationPermission
       attachments?: ConversationAttachment[]
       attachmentPolicy?: AttachmentPolicy
@@ -167,6 +175,8 @@ export class CodexConversation {
     } = {}
   ): Promise<void> {
     if (this.active) throw new Error('A Conversation Turn is already active.')
+    await this.finishing?.catch(() => undefined)
+    this.finishing = undefined
     await this.pendingProcessStop
     this.pendingProcessStop = undefined
     const now = new Date().toISOString()
@@ -174,7 +184,7 @@ export class CodexConversation {
       id: randomUUID(),
       messages: [this.message('user', prompt, now)],
       activities: [],
-      promptOrigin: governed?.promptOrigin ?? 'user',
+      promptOrigin: governed?.promptOrigin ?? options.promptOrigin ?? 'user',
       attachmentNames: options.attachments?.map(({ name }) => name) ?? [],
       attachmentMimeTypes: options.attachments?.map(({ mimeType }) => mimeType) ?? [],
       runId: governed?.runId ?? null,
@@ -196,6 +206,8 @@ export class CodexConversation {
     this.permissionRunId = governed?.runId
     this.turnPermission = options.permission ?? (governed ? 'allowAll' : 'restricted')
     this.outputLimitExceeded = false
+    this.assistantItemId = undefined
+    this.planningIsAbsurd = options.planningIsAbsurd ?? false
     this.stopError = undefined
     this.touch(now)
     this.stopping = false
@@ -256,7 +268,11 @@ export class CodexConversation {
               approvalPolicy:
                 options.permission && options.permission !== 'restricted' ? 'on-request' : 'never',
               serviceName: 'cubit',
-              ...(governed ? { developerInstructions: implementationInstructions } : {}),
+              ...(governed
+                ? { developerInstructions: implementationInstructions }
+                : options.developerInstructions
+                  ? { developerInstructions: options.developerInstructions }
+                  : {}),
               ...(connection.model ? { model: connection.model } : {}),
               ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})
             }
@@ -437,7 +453,14 @@ export class CodexConversation {
 
   async flush(): Promise<void> {
     await this.pendingProcessStop
+    await this.finishing?.catch(() => undefined)
     await this.changeQueue
+  }
+
+  dispose(): void {
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
+    this.process = undefined
   }
 
   private attachProcess(process: OwnedProcess): void {
@@ -489,13 +512,17 @@ export class CodexConversation {
       const turn = this.record.turns.at(-1)
       if (turn && this.active) {
         const assistant = turn.messages.find(({ role }) => role === 'assistant')
-        if ((assistant?.content.length ?? 0) + message.params.delta.length > conversationTextMax) {
+        const separator =
+          assistant?.content && this.assistantItemId !== message.params.itemId ? '\n\n' : ''
+        const delta = separator + message.params.delta
+        if ((assistant?.content.length ?? 0) + delta.length > conversationTextMax) {
           this.outputLimitExceeded = true
           void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
           return true
         }
-        if (assistant) assistant.content += message.params.delta
-        else turn.messages.push(this.message('assistant', message.params.delta))
+        if (assistant) assistant.content += delta
+        else turn.messages.push(this.message('assistant', delta))
+        this.assistantItemId = message.params.itemId
         this.touch()
         void this.changed().catch((error: unknown) => this.persistFailure(error))
       }
@@ -590,35 +617,61 @@ export class CodexConversation {
     return true
   }
 
-  private async finish(
+  private finish(status: 'completed' | 'interrupted' | 'failed', error?: unknown): Promise<void> {
+    return (this.finishing ??= this.finishTurn(status, error))
+  }
+
+  private async finishTurn(
     status: 'completed' | 'interrupted' | 'failed',
     error?: unknown
   ): Promise<void> {
     const turn = this.record.turns.at(-1)
     if (!turn || !this.active) return
-    this.declinePendingElicitations()
-    for (const { requestId } of this.pendingPermissions.values()) this.process?.decline(requestId)
-    this.pendingPermissions.clear()
-    for (const activity of turn.activities)
-      if (activity.status === 'pending') {
-        activity.status = 'declined'
-        activity.updatedAt = new Date().toISOString()
+    try {
+      this.declinePendingElicitations()
+      for (const { requestId } of this.pendingPermissions.values()) {
+        try {
+          this.process?.decline(requestId)
+        } catch {
+          /* The provider may have exited before cancellation finished. */
+        }
       }
-    await this.changeQueue
-    const message = status === 'failed' ? safeError(error) : null
-    turn.status = status
-    turn.error = message
-    this.record.status = status
-    this.record.error = message
-    this.stopError = undefined
-    if (this.attachmentDirectory) {
-      await rm(this.attachmentDirectory, { recursive: true, force: true })
-      this.attachmentDirectory = undefined
+      this.pendingPermissions.clear()
+      for (const activity of turn.activities)
+        if (activity.status === 'pending') {
+          activity.status = 'declined'
+          activity.updatedAt = new Date().toISOString()
+        } else if (status !== 'completed' && activity.status === 'inProgress') {
+          activity.status = 'failed'
+          activity.updatedAt = new Date().toISOString()
+        }
+      await this.changeQueue
+      if (status === 'completed' && this.record.workItemId && !turn.runId) {
+        const assistant = turn.messages.find(({ role }) => role === 'assistant')
+        const plan =
+          assistant && extractImplementationPlan(assistant.content, this.planningIsAbsurd)
+        if (assistant && plan) {
+          turn.implementationPlan = plan
+          const confirmation = assistant.content.slice(0, assistant.content.indexOf(plan)).trim()
+          assistant.content = confirmation || 'Implementation plan created.'
+        }
+      }
+      const message = status === 'failed' ? safeError(error) : null
+      turn.status = status
+      turn.error = message
+      this.record.status = status
+      this.record.error = message
+      this.stopError = undefined
+      if (this.attachmentDirectory) {
+        await rm(this.attachmentDirectory, { recursive: true, force: true })
+        this.attachmentDirectory = undefined
+      }
+      this.touch()
+      await this.changed()
+    } finally {
+      this.stopping = false
+      this.resolveTerminal?.()
     }
-    this.stopping = false
-    this.touch()
-    await this.changed()
-    this.resolveTerminal?.()
   }
 
   private finishStop(): Promise<void> {
@@ -654,7 +707,7 @@ export class CodexConversation {
   }
 
   private persistFailure(error: unknown): void {
-    if (this.active) void this.finish('failed', error).catch(() => {})
+    if (this.active) void this.stop(error).catch(() => {})
   }
 
   private async changed(): Promise<void> {
@@ -761,6 +814,7 @@ export class CodexConversation {
   ): void {
     const turn = this.record.turns.at(-1)
     if (!turn) return
+    title = title.slice(0, conversationActivityTitleMax) || 'Agent activity'
     const existing = turn.activities.find((activity) => activity.providerItemId === providerItemId)
     const now = new Date().toISOString()
     if (existing)
@@ -803,7 +857,7 @@ export class CodexConversation {
       providerItemId,
       type,
       status,
-      title,
+      title: title.slice(0, conversationActivityTitleMax) || 'Agent activity',
       detail: detail.slice(0, conversationTextMax),
       createdAt: now,
       updatedAt: now

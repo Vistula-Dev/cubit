@@ -87,9 +87,9 @@ or allowance values that this endpoint does not report. LM Studio servers config
 to require an API token are not supported by this adapter yet. Embedding-only models
 are excluded from both local provider model pickers because Codex needs a completion model.
 
-## Execution proposal flow
+## Difficulty estimate flow
 
-Execution proposals route Ollama and LM Studio models through an isolated Codex app-server
+Difficulty estimates route Ollama and LM Studio models through an isolated Codex app-server
 harness. Each run gets a temporary Codex home and an exact model-catalog entry built from the
 provider's context-window metadata. Apps, plugins, skills, web search, image viewing, user-input,
 and multi-agent tools are disabled, leaving only Codex's shell execution pair. Ollama or LM Studio
@@ -99,7 +99,7 @@ The first Turn requires the model to list tracked files and read the source, tes
 or documentation relevant to the Work Item. Codex runs in its read-only sandbox; on every host, the
 app automatically accepts only commands that Codex classifies as repository listing, reading, or
 searching (plus a narrow fallback for `git ls-files`, `Get-Content`, `cat`, and `rg`) and declines every
-other approval. The second Turn requests the strict proposal JSON. The main process records the
+other approval. The second Turn requests the strict estimate JSON. The main process records the
 `commandExecution` items and rejects the result unless a completed file listing and at least one
 completed read inside the repository occurred. A model that only describes commands or returns
 JSON without inspecting the repository therefore fails the Agent Run. The renderer can leave and
@@ -135,24 +135,24 @@ provider connection.
 
 ## Where the code lives
 
-| File                                                       | Responsibility                                                     |
-| ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| `src/shared/providers.ts`                                  | Zod-validated IPC contracts and renderer-safe provider state       |
-| `src/preload/index.ts`                                     | The narrow, validated renderer bridge                              |
-| `src/main/providers/ipc.ts`                                | Trusted-frame checks and allowed action routing                    |
-| `src/main/providers/ProviderStore.ts`                      | Independent settings and encrypted credential persistence          |
-| `src/main/providers/ProviderManager.ts`                    | Discovery, health, model, allowance, and provider coordination     |
-| `src/main/providers/OwnedProcess.ts`                       | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
-| `src/main/conversations/CodexConversation.ts`              | Validated resumable Codex thread and Turn lifecycle                |
-| `src/main/conversations/ConversationService.ts`            | Main-owned public Conversation command and projection boundary     |
-| `src/main/providers/protocol.ts`                           | Codex, Ollama, and LM Studio message schemas                       |
-| `src/main/agents/AgentRunManager.ts`                       | Detached Agent Run lifecycle and retained latest results           |
-| `src/main/agents/CodexExecutionProposal.ts`                | Ephemeral Codex proposal Turn, tool tracking, and inspection gate  |
-| `src/main/agents/executionProposalPrompt.ts`               | Execution-proposal prompt, schema, and result finalization         |
-| `src/renderer/src/components/ExecutionProposalControl.tsx` | Local model selection and proposal run controls                    |
-| `src/renderer/src/components/ProviderSettings.tsx`         | Settings and diagnostics UI                                        |
-| `src/renderer/src/views/ConversationView.tsx`              | Project Conversation timeline, composer, Send, and Stop            |
-| `tests/providers.test.ts`                                  | Security-boundary and process-lifecycle tests                      |
+| File                                               | Responsibility                                                     |
+| -------------------------------------------------- | ------------------------------------------------------------------ |
+| `src/shared/providers.ts`                          | Zod-validated IPC contracts and renderer-safe provider state       |
+| `src/preload/index.ts`                             | The narrow, validated renderer bridge                              |
+| `src/main/providers/ipc.ts`                        | Trusted-frame checks and allowed action routing                    |
+| `src/main/providers/ProviderStore.ts`              | Independent settings and encrypted credential persistence          |
+| `src/main/providers/ProviderManager.ts`            | Discovery, health, model, allowance, and provider coordination     |
+| `src/main/providers/OwnedProcess.ts`               | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
+| `src/main/conversations/CodexConversation.ts`      | Validated resumable Codex thread and Turn lifecycle                |
+| `src/main/conversations/ConversationService.ts`    | Main-owned public Conversation command and projection boundary     |
+| `src/main/providers/protocol.ts`                   | Codex, Ollama, and LM Studio message schemas                       |
+| `src/main/agents/AgentRunManager.ts`               | Detached Agent Run lifecycle and retained latest results           |
+| `src/main/agents/CodexDifficultyEstimate.ts`       | Ephemeral Codex estimate Turn, tool tracking, and inspection gate  |
+| `src/main/agents/difficultyEstimatePrompt.ts`      | Difficulty-estimate prompt, schema, and result finalization        |
+| `src/renderer/src/components/PlanningEstimate.tsx` | Difficulty estimate details and failed-estimate retry controls     |
+| `src/renderer/src/components/ProviderSettings.tsx` | Settings and diagnostics UI                                        |
+| `src/renderer/src/views/ConversationView.tsx`      | Project Conversation timeline, composer, Send, and Stop            |
+| `tests/providers.test.ts`                          | Security-boundary and process-lifecycle tests                      |
 
 ## How to test it
 
@@ -166,7 +166,7 @@ The provider tests verify that IPC rejects arbitrary commands and secret fields,
 configuration for all three providers persists independently, unsafe credential storage fails closed,
 JSON-lines handles fragmented UTF-8 and invalid or oversized messages, timeouts and
 cancellation work, child processes are terminated, external Ollama servers remain
-running, models stay dynamic, and missing usage is not presented as zero. The execution-proposal
+running, models stay dynamic, and missing usage is not presented as zero. The difficulty-estimate
 test validates the complete app-server request and JSON result, asserts that relevant list/read
 tool calls are retained, and rejects a model response that skipped repository inspection.
 The LM Studio test also validates dynamic `/v1/models` results and verifies that
@@ -188,7 +188,7 @@ For a manual test:
    UI shows that a key exists without displaying it, then clear it.
 8. Quit the app while an owned provider is running and confirm its process tree exits.
 9. Add a repository to a project, enable assistance on a Work Item, and generate an
-   execution proposal with a Codex-compatible Ollama or LM Studio model. Confirm the result
+   difficulty estimate with a Codex-compatible Ollama or LM Studio model. Confirm the result
    completes; a model that cannot issue Codex tool calls should fail rather than produce an
    ungrounded estimate.
 
@@ -201,7 +201,7 @@ host; the automated checks and production build still passed.
 
 ## Known gaps and review findings
 
-Execution-proposal Agent Runs retain their latest main-process snapshot and support one active
+Difficulty-estimate Agent Runs retain their latest main-process snapshot and support one active
 run application-wide. Their durable results and failures are recorded on Work Item timelines.
 Later automation stages will need their own validated Agent Run requests and results.
 

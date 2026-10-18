@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { conversationSchema } from '../src/shared/conversations.ts'
+import { implementationPlanSections } from '../src/shared/implementationPlan.ts'
+import { workItemSchema } from '../src/shared/projects.ts'
+import {
+  canContinuePlanning,
+  extractImplementationPlan,
+  getPlanningMessage,
+  getPlanningProposal,
+  getSavedPlans,
+  isPlanningEstimatePending
+} from '../src/shared/planning.ts'
+import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
+import { getWorkItemLifecycle } from '../src/shared/workItemLifecycle.ts'
+
+const target = { providerId: 'codex', modelId: 'model', effort: null } as const
+const plan = implementationPlanSections
+  .map((heading) => `## ${heading}\n\nConcrete ${heading} content.`)
+  .join('\n\n')
+
+function fixture(): {
+  workItem: ReturnType<typeof workItemSchema.parse>
+  conversation: ReturnType<typeof conversationSchema.parse>
+  addPlan: (content: string) => string
+} {
+  const now = new Date().toISOString()
+  const workItem = workItemSchema.parse({
+    id: crypto.randomUUID(),
+    projectId: crypto.randomUUID(),
+    name: 'Work',
+    description: 'Description',
+    assistanceMode: true,
+    ordering: 0,
+    timeline: [createWorkItemTimelineEntry({ type: 'work_item_created', description: 'Created.' })]
+  })
+  const conversation = conversationSchema.parse({
+    id: crypto.randomUUID(),
+    projectId: workItem.projectId,
+    title: 'Work',
+    titleIsCustom: true,
+    workItemId: workItem.id,
+    turns: [],
+    selectedTurnId: null,
+    status: 'completed',
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+    provider: { threadId: null, turnId: null }
+  })
+  const addPlan = (content: string): string => {
+    const id = crypto.randomUUID()
+    conversation.turns.push({
+      id,
+      messages: [],
+      activities: [],
+      promptOrigin: 'user',
+      attachmentNames: [],
+      attachmentMimeTypes: [],
+      status: 'completed',
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      runId: null,
+      prompt: 'Plan',
+      assistantText: content
+    })
+    return id
+  }
+  return { workItem, conversation, addPlan }
+}
+
+test('recognizes complete plan proposals, excluding questions, incomplete plans and fenced examples', () => {
+  assert.equal(extractImplementationPlan('Which approach do you prefer?'), null)
+  assert.equal(extractImplementationPlan('## Scope\n\nIncomplete'), null)
+  assert.equal(extractImplementationPlan(`Here is the plan:\n\n${plan}`), plan)
+  assert.equal(extractImplementationPlan(`\`\`\`md\n${plan}\n\`\`\``), null)
+  assert.equal(
+    extractImplementationPlan('## Scope\n\nAbsurd task.', true),
+    '## Scope\n\nAbsurd task.'
+  )
+})
+
+test('acceptance versions hide identical proposals and allow a changed plan to be accepted again', () => {
+  const { workItem, conversation, addPlan } = fixture()
+  const id = addPlan(plan)
+  assert.deepEqual(getPlanningProposal(conversation, workItem), { id, content: plan })
+  workItem.timeline.push(
+    createWorkItemTimelineEntry({
+      type: 'implementation_plan_accepted',
+      description: 'Accepted.',
+      payload: { content: plan, proposalId: id, version: 1 }
+    })
+  )
+  assert.equal(getPlanningProposal(conversation, workItem), null)
+  addPlan(plan)
+  assert.equal(getPlanningProposal(conversation, workItem), null)
+  const revised = `${plan}\n\nRevised assumption.`
+  const revisedId = addPlan(revised)
+  assert.deepEqual(getPlanningProposal(conversation, workItem), { id: revisedId, content: revised })
+  assert.equal(getSavedPlans(workItem)[0].content, plan)
+  assert.equal(getWorkItemLifecycle(workItem.timeline), 'planning_completed')
+})
+
+test('only explicit requests make the estimate pending, while failures stay in planning', () => {
+  const { workItem } = fixture()
+  assert.equal(isPlanningEstimatePending(workItem), false)
+  assert.equal(canContinuePlanning(workItem), false)
+  workItem.timeline.push(
+    createWorkItemTimelineEntry({
+      type: 'planning_requested',
+      description: 'Requested.',
+      payload: { estimateTarget: target, planningTarget: target }
+    })
+  )
+  assert.equal(isPlanningEstimatePending(workItem), true)
+  assert.equal(getWorkItemLifecycle(workItem.timeline), 'planning')
+  workItem.timeline.push(
+    createWorkItemTimelineEntry({
+      type: 'planning_failed',
+      description: 'Failed.',
+      payload: { message: 'Unavailable.' }
+    })
+  )
+  assert.equal(isPlanningEstimatePending(workItem), false)
+  assert.equal(getWorkItemLifecycle(workItem.timeline), 'planning')
+})
+
+test('reset keeps saved history but hides previous proposals', () => {
+  const { workItem, conversation, addPlan } = fixture()
+  const id = addPlan(plan)
+  workItem.timeline.push(
+    createWorkItemTimelineEntry({
+      type: 'implementation_plan_accepted',
+      description: 'Accepted.',
+      payload: { content: plan, proposalId: id, version: 1 }
+    })
+  )
+  addPlan(plan + '\nChanged proposal.')
+  workItem.timeline.push(
+    createWorkItemTimelineEntry(
+      { type: 'moved_to_draft', description: 'Reset.' },
+      new Date(Date.now() + 1000).toISOString()
+    )
+  )
+  assert.equal(getPlanningProposal(conversation, workItem), null)
+  assert.equal(getSavedPlans(workItem).length, 1)
+  assert.equal(canContinuePlanning(workItem), false)
+})
+
+test('planning messages show confirmations while plan Markdown remains a separate artifact', () => {
+  const { workItem, conversation, addPlan } = fixture()
+  const id = addPlan('I have created the implementation plan.')
+  conversation.turns[0].implementationPlan = plan
+  assert.deepEqual(getPlanningProposal(conversation, workItem), { id, content: plan })
+  assert.equal(getPlanningMessage(conversation.turns[0]), 'I have created the implementation plan.')
+  assert.equal(
+    getPlanningMessage({ assistantText: `I have updated the plan.\n\n${plan}`, status: 'active' }),
+    'I have updated the plan.'
+  )
+  assert.equal(
+    getPlanningMessage({ assistantText: '## Scope\n\nPartial plan', status: 'active' }),
+    ''
+  )
+  assert.equal(
+    getPlanningMessage({ assistantText: plan, status: 'completed' }),
+    'Implementation plan created.'
+  )
+  assert.equal(
+    getPlanningMessage({ assistantText: 'What should this feature do?', status: 'completed' }),
+    'What should this feature do?'
+  )
+})

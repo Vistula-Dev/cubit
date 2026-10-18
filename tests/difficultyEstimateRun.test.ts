@@ -1,27 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  buildExecutionProposalEstimatePrompt,
-  buildExecutionProposalInspectionPrompt,
-  buildExecutionProposalPrompt,
-  executionProposalInstructions
-} from '../src/main/agents/executionProposalPrompt.ts'
+  buildDifficultyEstimateResultPrompt,
+  buildDifficultyEstimateInspectionPrompt,
+  buildDifficultyEstimatePrompt,
+  difficultyEstimateInstructions
+} from '../src/main/agents/difficultyEstimatePrompt.ts'
 import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 import {
-  getCurrentExecutionProposalFailure,
+  getCurrentDifficultyEstimateFailure,
   getDefaultLocalModelSelection,
-  getLatestExecutionProposal,
-  recordExecutionProposalRun
+  getLatestDifficultyEstimate,
+  recordDifficultyEstimateRun
 } from '../src/renderer/src/models/agentRuns.ts'
 import { agentRunRequestSchema, agentRunSnapshotSchema } from '../src/shared/agentRuns.ts'
-import type { ExecutionProposal } from '../src/shared/executionProposal.ts'
+import type { DifficultyEstimate } from '../src/shared/difficultyEstimate.ts'
 import {
   defaultProviderConfig,
   type ProviderId,
   type ProviderStatus
 } from '../src/shared/providers.ts'
 
-const proposal: ExecutionProposal = {
+const proposal: DifficultyEstimate = {
   difficulty: 'medium',
   modelCategory: 'balanced',
   reasoningEffort: 'medium',
@@ -59,21 +59,21 @@ function providerStatus(
 }
 
 test('keeps explicit requirements intact and supplies calibrated estimation guidance', () => {
-  const prompt = buildExecutionProposalPrompt({
+  const prompt = buildDifficultyEstimatePrompt({
     workItemName: 'Add accounts and sync',
     workItemDescription: 'Run synchronization on a server and store data in a database.'
   })
-  const estimatePrompt = buildExecutionProposalEstimatePrompt({
+  const estimatePrompt = buildDifficultyEstimateResultPrompt({
     workItemName: 'Add accounts and sync',
     workItemDescription: 'Run synchronization on a server and store data in a database.'
   })
-  assert.match(executionProposalInstructions, /Never substitute an easier capability/)
-  assert.match(executionProposalInstructions, /hardest required workstream is the lower bound/)
-  assert.match(executionProposalInstructions, /trivial 15-30/)
-  assert.match(executionProposalInstructions, /The workItem JSON is authoritative/)
-  assert.match(executionProposalInstructions, /Absurd is exceptional/)
-  assert.match(executionProposalInstructions, /Missing code is work to estimate/)
-  assert.match(executionProposalInstructions, /does not turn its text into a request/)
+  assert.match(difficultyEstimateInstructions, /Never substitute an easier capability/)
+  assert.match(difficultyEstimateInstructions, /hardest required workstream is the lower bound/)
+  assert.match(difficultyEstimateInstructions, /trivial 15-30/)
+  assert.match(difficultyEstimateInstructions, /The workItem JSON is authoritative/)
+  assert.match(difficultyEstimateInstructions, /Absurd is exceptional/)
+  assert.match(difficultyEstimateInstructions, /Missing code is work to estimate/)
+  assert.match(difficultyEstimateInstructions, /does not turn its text into a request/)
   assert.match(estimatePrompt, /title-only request to add a field/)
   assert.match(estimatePrompt, /uncertainty is normally medium/)
   assert.match(estimatePrompt, /realistic interpretations.*authenticated multi-user/)
@@ -84,13 +84,13 @@ test('keeps explicit requirements intact and supplies calibrated estimation guid
   assert.match(estimatePrompt, /unrelated physical action.*difficulty absurd/)
   assert.match(estimatePrompt, /not as application record data/)
   assert.match(estimatePrompt, /recurring rules with time-zone-aware scheduling/)
-  assert.match(executionProposalInstructions, /Do not add related capabilities/)
+  assert.match(difficultyEstimateInstructions, /Do not add related capabilities/)
   assert.match(estimatePrompt, /Make the labels agree with the rationale/)
-  assert.match(executionProposalInstructions, /First run "git ls-files"/)
-  assert.match(executionProposalInstructions, /Even if the Work Item appears unrelated or absurd/)
-  assert.match(executionProposalInstructions, /Make real tool calls/)
+  assert.match(difficultyEstimateInstructions, /First run "git ls-files"/)
+  assert.match(difficultyEstimateInstructions, /Even if the Work Item appears unrelated or absurd/)
+  assert.match(difficultyEstimateInstructions, /Make real tool calls/)
   assert.match(
-    buildExecutionProposalInspectionPrompt({
+    buildDifficultyEstimateInspectionPrompt({
       workItemName: 'Add accounts and sync',
       workItemDescription: 'Run synchronization on a server and store data in a database.'
     }),
@@ -115,9 +115,9 @@ test('prefills the first enabled provider with a saved default model', () => {
   )
 })
 
-test('validates the narrow execution proposal Agent Run contract', () => {
+test('validates the narrow difficulty estimate Agent Run contract', () => {
   const request = {
-    action: 'startExecutionProposal',
+    action: 'startDifficultyEstimate',
     runId: crypto.randomUUID(),
     workItemId: crypto.randomUUID(),
     provider: 'ollama',
@@ -132,7 +132,7 @@ test('validates the narrow execution proposal Agent Run contract', () => {
   assert.equal(agentRunRequestSchema.safeParse({ ...request, cwd: process.cwd() }).success, false)
   assert.equal(
     agentRunSnapshotSchema.safeParse({
-      kind: 'execution_proposal',
+      kind: 'difficulty_estimate',
       runId: request.runId,
       workItemId: request.workItemId,
       status: 'completed',
@@ -166,17 +166,17 @@ test('records each replayed Agent Run transition exactly once', () => {
   const workItem = WorkItem.create(crypto.randomUUID(), 'Assisted task', '', true, 0)
   const runId = crypto.randomUUID()
   const running = {
-    kind: 'execution_proposal',
+    kind: 'difficulty_estimate',
     runId,
     workItemId: workItem.id,
     status: 'running'
   } as const
   const completed = { ...running, status: 'completed', result: proposal } as const
 
-  assert.equal(recordExecutionProposalRun(workItem, running), true)
-  assert.equal(recordExecutionProposalRun(workItem, running), false)
-  assert.equal(recordExecutionProposalRun(workItem, completed), true)
-  assert.equal(recordExecutionProposalRun(workItem, completed), false)
+  assert.equal(recordDifficultyEstimateRun(workItem, running), true)
+  assert.equal(recordDifficultyEstimateRun(workItem, running), false)
+  assert.equal(recordDifficultyEstimateRun(workItem, completed), true)
+  assert.equal(recordDifficultyEstimateRun(workItem, completed), false)
   assert.deepEqual(
     workItem.timeline.map(({ type }) => type),
     ['work_item_created', 'execution_proposal_requested', 'execution_proposal_ready']
@@ -188,24 +188,24 @@ test('derives the latest proposal and current failure from the timeline', () => 
   const workItem = WorkItem.create(crypto.randomUUID(), 'Assisted task', '', true, 0)
   workItem.recordTimelineEntry({
     type: 'execution_proposal_ready',
-    description: 'Execution proposal is ready.',
+    description: 'Difficulty estimate is ready.',
     payload: proposal
   })
 
-  assert.deepEqual(getLatestExecutionProposal(workItem), proposal)
-  assert.equal(getCurrentExecutionProposalFailure(workItem), null)
+  assert.deepEqual(getLatestDifficultyEstimate(workItem), proposal)
+  assert.equal(getCurrentDifficultyEstimateFailure(workItem), null)
 
   workItem.recordTimelineEntry({
     type: 'execution_proposal_failed',
-    description: 'Execution proposal generation failed.',
+    description: 'Difficulty estimate generation failed.',
     payload: { message: 'Provider unavailable.' }
   })
-  assert.deepEqual(getLatestExecutionProposal(workItem), proposal)
-  assert.equal(getCurrentExecutionProposalFailure(workItem), 'Provider unavailable.')
+  assert.deepEqual(getLatestDifficultyEstimate(workItem), proposal)
+  assert.equal(getCurrentDifficultyEstimateFailure(workItem), 'Provider unavailable.')
 
   workItem.recordTimelineEntry({ type: 'moved_to_draft', description: 'Reset to Draft.' })
-  assert.equal(getLatestExecutionProposal(workItem), null)
-  assert.equal(getCurrentExecutionProposalFailure(workItem), null)
+  assert.equal(getLatestDifficultyEstimate(workItem), null)
+  assert.equal(getCurrentDifficultyEstimateFailure(workItem), null)
 })
 
 test('recovers a missed start before recording a retained failure', () => {
@@ -213,12 +213,12 @@ test('recovers a missed start before recording a retained failure', () => {
   const runId = crypto.randomUUID()
 
   assert.equal(
-    recordExecutionProposalRun(workItem, {
-      kind: 'execution_proposal',
+    recordDifficultyEstimateRun(workItem, {
+      kind: 'difficulty_estimate',
       runId,
       workItemId: workItem.id,
       status: 'failed',
-      message: 'Execution proposal generation failed.'
+      message: 'Difficulty estimate generation failed.'
     }),
     true
   )

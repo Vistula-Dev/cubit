@@ -1,3 +1,4 @@
+import { ImplementationPlans } from './ImplementationPlans'
 import type { Conversation } from '../../../shared/conversations'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 import type { Project } from '../models/Project'
@@ -30,6 +31,15 @@ function conversationSections(context: WorkspaceSupportingContext): SupportingPa
   const workItem = workItems.find(({ id }) => id === conversation?.workItemId)
   const scope = project ? { projectId: project.id, workItemId: workItem?.id ?? null } : undefined
   return [
+    ...(conversation?.workItemId
+      ? [
+          {
+            id: 'implementation-plans',
+            title: 'Implementation plans',
+            content: <ImplementationPlans conversation={conversation} />
+          }
+        ]
+      : []),
     {
       id: 'changes',
       title: 'Changes',

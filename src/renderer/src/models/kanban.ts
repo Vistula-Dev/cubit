@@ -31,12 +31,7 @@ export const kanbanColumns: KanbanColumn[] = [
     id: 'planning',
     name: 'Planning',
     color: 'var(--color-kanban-planning)',
-    lifecycleStates: [
-      'planning',
-      'execution_proposal',
-      'preparing_implementation_plan',
-      'implementation_plan_ready'
-    ]
+    lifecycleStates: ['planning', 'planning_completed']
   },
   {
     id: 'running',
@@ -66,8 +61,6 @@ export const kanbanColumns: KanbanColumn[] = [
     name: 'Attention',
     color: 'var(--color-kanban-attention)',
     lifecycleStates: [
-      'execution_proposal_failed',
-      'implementation_plan_failed',
       'implementation_paused',
       'implementation_failed',
       'implementation_cancelled',

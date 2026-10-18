@@ -1,3 +1,15 @@
+import {
+  canContinuePlanning,
+  getPlanningProposal,
+  getSavedPlans,
+  isPlanningEstimatePending
+} from '../../shared/planning.ts'
+import {
+  buildPlanningConversationPrompt,
+  planningConversationInstructions
+} from '../agents/planningConversationPrompt.ts'
+import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
+import type { ConversationModelTarget, ConversationRequest } from '../../shared/conversations.ts'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -41,6 +53,11 @@ interface ConversationSkillCacheEntry {
 }
 
 export class ConversationService {
+  private readonly recordedPlanningEvents = new Set<string>()
+  private readonly planningTasks = new Map<
+    string,
+    { controller: AbortController; done: Promise<void> }
+  >()
   private readonly checkRunner = new CheckRunner()
   private readonly conversations = new Map<string, CodexConversation>()
   private readonly implementationDeadlines = new Map<string, ReturnType<typeof setTimeout>>()
@@ -74,7 +91,20 @@ export class ConversationService {
     },
     private readonly prepareWorkItemDirectory: (
       workItemId: string
-    ) => Promise<string> = workItemDirectory
+    ) => Promise<string> = workItemDirectory,
+    private readonly estimateDifficulty: (
+      input: {
+        cwd: string
+        workItemName: string
+        workItemDescription: string
+        workItemId: string
+        runId: string
+        target: ConversationModelTarget
+      },
+      signal: AbortSignal
+    ) => Promise<DifficultyEstimate> = async () => {
+      throw new Error('Difficulty estimation is unavailable.')
+    }
   ) {}
 
   async load(): Promise<PersistenceResult<void>> {
@@ -83,7 +113,32 @@ export class ConversationService {
     if (!result.ok) return result
     const canRestoreOrphans = result.value.projects.length === 0
     try {
+      const orphaned = new Set(
+        result.value.conversations
+          .filter(
+            (record) =>
+              record.workItemId &&
+              !result.value.workItems.some(({ id }) => id === record.workItemId)
+          )
+          .map(({ id }) => id)
+      )
+      if (orphaned.size) {
+        const removed = await this.persistence.update((state) => ({
+          ok: true,
+          value: {
+            ...state,
+            conversations: state.conversations.filter(({ id }) => !orphaned.has(id))
+          }
+        }))
+        if (!removed.ok) return removed
+        for (const id of orphaned) {
+          this.conversations.get(id)?.dispose()
+          this.conversations.delete(id)
+          void this.persistence.deleteAttachments(id).catch(() => undefined)
+        }
+      }
       for (const record of result.value.conversations) {
+        if (orphaned.has(record.id)) continue
         if (!canRestoreOrphans && !result.value.projects.some(({ id }) => id === record.projectId))
           continue
         const recovered = recover(record)
@@ -91,6 +146,13 @@ export class ConversationService {
         this.conversations.set(recovered.id, conversation)
         if (recovered !== record) await this.persist(conversation.projection())
       }
+      for (const item of result.value.workItems)
+        if (isPlanningEstimatePending(item))
+          await this.appendPlanningEvent(item.id, {
+            type: 'planning_failed',
+            description: 'Planning interrupted by application restart.',
+            payload: { message: 'Start planning again to retry the difficulty estimate.' }
+          })
       if (
         result.value.workItems.some((item) =>
           item.implementationRuns.some(
@@ -263,11 +325,12 @@ export class ConversationService {
     }
 
     try {
+      if (request.action === 'startPlanning') return await this.startPlanning(request)
       if (request.action === 'promote')
         return await this.promote(request.conversationId, request.turnId)
       if (request.action === 'bindWorkItem') return await this.bindWorkItem(request.workItemId)
       if (request.action === 'acceptPlanning')
-        return await this.acceptPlanning(request.conversationId)
+        return await this.acceptPlanning(request.conversationId, request.proposalId)
       if (request.action === 'startImplementation')
         return await this.startImplementation(request.conversationId, request.profile)
       if (request.action === 'pauseImplementation')
@@ -331,13 +394,21 @@ export class ConversationService {
           const linkedWorkItem = linkedState?.ok
             ? linkedState.value.workItems.find(({ id }) => id === current.workItemId)
             : undefined
-          if (linkedWorkItem && planningIsAccepted(linkedWorkItem) && !governed)
-            throw new Error('Start an Implementation Run before sending to this Work Item.')
+          if (this.planningTasks.has(conversation.id))
+            throw new Error('Planning is already starting.')
+          if (linkedWorkItem && !governed && !canContinuePlanning(linkedWorkItem))
+            throw new Error('Start planning from the Work Item to generate a difficulty estimate.')
           let cwd =
             governed || linkedWorkItem?.workspace
               ? await this.workItemDirectory(current.workItemId!)
               : await this.executionDirectory(conversation.projectId)
-          const permission = request.permission ?? (governed ? 'allowAll' : 'restricted')
+          const planning = Boolean(linkedWorkItem && !governed)
+          const planningEstimate = linkedWorkItem?.timeline.findLast(
+            ({ type }) => type === 'planning_started'
+          )
+          const permission = planning
+            ? 'restricted'
+            : (request.permission ?? (governed ? 'allowAll' : 'restricted'))
           let temporaryWorktree: string | undefined
           if (request.branch) {
             await executeFile('git', ['show-ref', '--verify', `refs/heads/${request.branch}`], {
@@ -421,6 +492,15 @@ export class ConversationService {
           const beforeChanges =
             permission === 'restricted' ? null : await repositoryChanges(cwd, beforeHead, true)
           try {
+            if (
+              planning &&
+              linkedWorkItem &&
+              getWorkItemLifecycle(linkedWorkItem.timeline) === 'planning_completed'
+            )
+              await this.appendPlanningEvent(linkedWorkItem.id, {
+                type: 'moved_to_planning',
+                description: 'Planning continued with user feedback.'
+              })
             await conversation.send(
               request.prompt,
               cwd,
@@ -429,6 +509,10 @@ export class ConversationService {
               governed ? { runId: governed.id, profile: governed.profile } : undefined,
               {
                 permission,
+                developerInstructions: planning ? planningConversationInstructions : undefined,
+                planningIsAbsurd:
+                  planningEstimate?.type === 'planning_started' &&
+                  planningEstimate.payload.difficulty === 'absurd',
                 attachments: request.attachments,
                 attachmentPolicy,
                 saveAttachments: this.persistence
@@ -487,6 +571,8 @@ export class ConversationService {
       else if (request.action === 'respondToElicitation')
         await conversation.respondToElicitation(request.activityId, request.response)
       else if (request.action === 'selectTarget') {
+        if (this.planningTasks.has(conversation.id))
+          throw new Error('Planning is already starting.')
         if (
           ['starting', 'active', 'paused'].includes(
             (await this.withRun(conversation.projection())).implementationRun?.status ?? ''
@@ -502,7 +588,11 @@ export class ConversationService {
           throw new Error('Choose a supported reasoning effort.')
         await conversation.selectTarget(request.target)
       } else if (request.action === 'delete') {
-        if (conversation.active || this.runTransitions.has(conversation.id))
+        if (
+          conversation.active ||
+          this.planningTasks.has(conversation.id) ||
+          this.runTransitions.has(conversation.id)
+        )
           return conversationReplySchema.parse({
             ok: false,
             error: 'Active Conversations cannot be deleted.'
@@ -520,7 +610,10 @@ export class ConversationService {
         await this.persist()
         await this.persistence?.deleteAttachments(conversation.id)
         return conversationReplySchema.parse({ ok: true, conversation: null })
-      } else if (request.action === 'stop') await conversation.stop()
+      } else if (request.action === 'stop') {
+        this.planningTasks.get(conversation.id)?.controller.abort()
+        await conversation.stop()
+      }
       return conversationReplySchema.parse({
         ok: true,
         conversation: await this.withRun(conversation.projection())
@@ -530,7 +623,13 @@ export class ConversationService {
         ok: false,
         error:
           error instanceof Error &&
-          (error.message === 'A Conversation Turn is already active.' ||
+          (error.message ===
+            'Start planning from the Work Item to generate a difficulty estimate.' ||
+            error.message === 'Planning is already starting.' ||
+            error.message === 'The plan proposal changed. Review the current proposal.' ||
+            error.message === 'No unaccepted Implementation Plan is available.' ||
+            error.message === 'Wait for planning to finish before accepting.' ||
+            error.message === 'A Conversation Turn is already active.' ||
             error.message === 'Conversation was not found.' ||
             error.message === 'Choose an available Model Target.' ||
             error.message === 'Choose a supported reasoning effort.' ||
@@ -579,18 +678,26 @@ export class ConversationService {
   }
 
   async processStopped(): Promise<void> {
+    for (const task of this.planningTasks.values()) task.controller.abort()
     await Promise.all(
       [...this.conversations.values()].map((conversation) => conversation.processStopped())
     )
   }
 
   async flush(): Promise<void> {
+    for (const task of this.planningTasks.values()) task.controller.abort()
+    await Promise.all(
+      [...this.planningTasks.keys()].map((id) => this.conversations.get(id)?.stop())
+    )
+    await Promise.all([...this.planningTasks.values()].map(({ done }) => done))
     await Promise.all([...this.conversations.values()].map((conversation) => conversation.flush()))
   }
 
   hasActiveTurn(projectId?: string): boolean {
     return [...this.conversations.values()].some(
-      (conversation) => (!projectId || conversation.projectId === projectId) && conversation.active
+      (conversation) =>
+        (!projectId || conversation.projectId === projectId) &&
+        (conversation.active || this.planningTasks.has(conversation.id))
     )
   }
 
@@ -599,9 +706,20 @@ export class ConversationService {
       if (cache.projectId === projectId) this.skillCache.delete(key)
     for (const [id, conversation] of this.conversations)
       if (conversation.projectId === projectId) {
-        this.conversations.delete(id)
-        if (this.persistence) void this.persistence.deleteAttachments(id).catch(() => undefined)
+        this.removeConversation(id, conversation)
       }
+  }
+
+  deleteWorkItem(workItemId: string): void {
+    for (const [id, conversation] of this.conversations)
+      if (conversation.projection().workItemId === workItemId)
+        this.removeConversation(id, conversation)
+  }
+
+  private removeConversation(id: string, conversation: CodexConversation): void {
+    conversation.dispose()
+    this.conversations.delete(id)
+    if (this.persistence) void this.persistence.deleteAttachments(id).catch(() => undefined)
   }
 
   private async loadSkills(
@@ -673,6 +791,7 @@ export class ConversationService {
       async (conversation) => {
         await this.persist(conversation)
         await this.updateRun(conversation)
+        await this.recordPlanningEvents(conversation)
         this.emit(conversationEventSchema.parse({ conversation: await this.withRun(conversation) }))
       },
       saved,
@@ -803,63 +922,226 @@ export class ConversationService {
     })
   }
 
-  private async acceptPlanning(conversationId: string): Promise<ConversationReply> {
+  private async recordPlanningEvents(conversation: Conversation): Promise<void> {
+    const turn = conversation.turns.at(-1)
+    if (!conversation.workItemId || !turn || turn.runId) return
+    const entries: Array<{ key: string; entry: WorkItemTimelineEntryInput }> = []
+    if (turn.status === 'failed' || turn.status === 'interrupted')
+      entries.push({
+        key: `${turn.id}:${turn.status}`,
+        entry: {
+          agentRunId: turn.id,
+          type: 'planning_failed',
+          description: 'Planning conversation interrupted.',
+          payload: {
+            message: turn.error ?? 'Planning was interrupted. Continue the conversation to retry.'
+          }
+        }
+      })
+    for (const activity of turn.activities)
+      if (activity.type === 'failure' && activity.status === 'failed')
+        entries.push({
+          key: activity.id,
+          entry: {
+            agentRunId: turn.id,
+            type: 'planning_warning',
+            description: 'Planning agent reported a warning.',
+            payload: { message: (activity.detail || activity.title).slice(0, 300) }
+          }
+        })
+    for (const { key, entry } of entries)
+      if (!this.recordedPlanningEvents.has(key)) {
+        await this.appendPlanningEvent(conversation.workItemId, entry)
+        this.recordedPlanningEvents.add(key)
+      }
+  }
+
+  private async appendPlanningEvent(
+    workItemId: string,
+    entry: WorkItemTimelineEntryInput
+  ): Promise<void> {
+    if (!this.persistence) throw new Error('Planning is unavailable.')
+    const saved = await this.persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) =>
+          item.id === workItemId
+            ? {
+                ...item,
+                timeline: [...item.timeline, createWorkItemTimelineEntry(entry)]
+              }
+            : item
+        )
+      }
+    }))
+    if (!saved.ok) throw new Error(saved.error.message)
+  }
+
+  private validatePlanningTarget(target: ConversationModelTarget): void {
+    const available = this.targets().find(
+      ({ providerId, modelId }) => providerId === target.providerId && modelId === target.modelId
+    )
+    if (!available) throw new Error('Choose an available Model Target.')
+    if (target.effort && !available.efforts?.includes(target.effort))
+      throw new Error('Choose a supported reasoning effort.')
+  }
+
+  private async startPlanning(
+    request: Extract<ConversationRequest, { action: 'startPlanning' }>
+  ): Promise<ConversationReply> {
+    this.validatePlanningTarget(request.estimateTarget)
+    this.validatePlanningTarget(request.planningTarget)
+    const reply = await this.bindWorkItem(request.workItemId)
+    if (!reply.ok || !reply.conversation) return reply
+    const conversation = this.conversations.get(reply.conversation.id)!
+    if (conversation.active || this.planningTasks.has(conversation.id))
+      throw new Error('Planning is already starting.')
+    const runId = randomUUID()
+    this.claimRun(runId)
+    try {
+      await conversation.selectTarget(request.planningTarget)
+      await this.appendPlanningEvent(request.workItemId, {
+        type: 'planning_requested',
+        description: 'Planning requested.',
+        payload: { estimateTarget: request.estimateTarget, planningTarget: request.planningTarget }
+      })
+    } catch (error) {
+      this.releaseRun(runId)
+      throw error
+    }
+    const controller = new AbortController()
+    const done = Promise.resolve()
+      .then(async () => {
+        try {
+          const state = await this.persistence!.load()
+          if (!state.ok) throw new Error(state.error.message)
+          const workItem = state.value.workItems.find(({ id }) => id === request.workItemId)
+          if (!workItem) throw new Error('Work Item was not found.')
+          const cwd = await this.executionDirectory(workItem.projectId)
+          const estimate = await this.estimateDifficulty(
+            {
+              cwd,
+              workItemName: workItem.name,
+              workItemDescription: workItem.description,
+              workItemId: workItem.id,
+              runId,
+              target: request.estimateTarget
+            },
+            controller.signal
+          )
+          controller.signal.throwIfAborted()
+          await this.appendPlanningEvent(workItem.id, {
+            type: 'planning_started',
+            description: 'Difficulty estimate ready; planning conversation started.',
+            payload: estimate
+          })
+          await conversation.send(
+            buildPlanningConversationPrompt({
+              name: workItem.name,
+              description: workItem.description,
+              estimate,
+              initialPlan: workItem.promotion?.planningResult.content
+            }),
+            cwd,
+            this.connect,
+            [],
+            undefined,
+            {
+              permission: 'restricted',
+              promptOrigin: 'injected',
+              planningIsAbsurd: estimate.difficulty === 'absurd',
+              developerInstructions: planningConversationInstructions
+            }
+          )
+          if (controller.signal.aborted) await conversation.stop()
+          await conversation.whenFinished()
+        } catch (error) {
+          await this.appendPlanningEvent(request.workItemId, {
+            type: 'planning_failed',
+            description: 'Planning could not complete.',
+            payload: {
+              message: controller.signal.aborted ? 'Planning was cancelled.' : errorMessage(error)
+            }
+          })
+        } finally {
+          this.planningTasks.delete(conversation.id)
+          this.releaseRun(runId)
+          this.emit(
+            conversationEventSchema.parse({
+              conversation: await this.withRun(conversation.projection())
+            })
+          )
+        }
+      })
+      .catch(() => undefined)
+    this.planningTasks.set(conversation.id, { controller, done })
+    this.emit(conversationEventSchema.parse({ conversation: conversation.projection() }))
+    return conversationReplySchema.parse({ ok: true, conversation: conversation.projection() })
+  }
+
+  private async acceptPlanning(
+    conversationId: string,
+    proposalId: string
+  ): Promise<ConversationReply> {
     if (!this.persistence) throw new Error('Planning acceptance is unavailable.')
     const conversation = this.conversations.get(conversationId)?.projection()
     if (!conversation?.workItemId) throw new Error('Conversation is not bound to a Work Item.')
-    const acceptedAt = new Date().toISOString()
+    if (
+      isConversationTurnActive(conversation.turns.at(-1)) ||
+      this.planningTasks.has(conversationId)
+    )
+      throw new Error('Wait for planning to finish before accepting.')
     const saved = await this.persistence.update((state) => {
       const workItem = state.workItems.find(({ id }) => id === conversation.workItemId)
-      if (!workItem?.assistanceMode) {
+      if (!workItem?.assistanceMode)
         return {
           ok: false,
           error: { code: 'invalid', message: 'Assisted Work Item was not found.' }
         }
-      }
-      if (planningIsAccepted(workItem))
+      const latest = this.conversations.get(conversationId)!.projection()
+      if (isConversationTurnActive(latest.turns.at(-1)))
         return {
           ok: false,
-          error: { code: 'invalid', message: 'Planning result is already accepted.' }
+          error: { code: 'invalid', message: 'Wait for planning to finish before accepting.' }
         }
-      if (!workItem.promotion && !workItem.description.trim())
+      const proposal = getPlanningProposal(latest, workItem)
+      if (!proposal)
+        return {
+          ok: false,
+          error: { code: 'invalid', message: 'No unaccepted Implementation Plan is available.' }
+        }
+      if (proposal.id !== proposalId)
         return {
           ok: false,
           error: {
             code: 'invalid',
-            message: 'Add a Work Item description before accepting Planning.'
+            message: 'The plan proposal changed. Review the current proposal.'
           }
         }
+      const entry = createWorkItemTimelineEntry({
+        type: 'implementation_plan_accepted',
+        description: 'Implementation Plan accepted.',
+        payload: {
+          content: proposal.content,
+          proposalId: proposal.id,
+          version: getSavedPlans(workItem).length + 1
+        }
+      })
       return {
         ok: true,
         value: {
           ...state,
           workItems: state.workItems.map((item) =>
-            item.id === workItem.id
-              ? {
-                  ...item,
-                  ...(workItem.promotion
-                    ? {
-                        promotion: {
-                          ...workItem.promotion,
-                          planningResult: { ...workItem.promotion.planningResult, acceptedAt }
-                        }
-                      }
-                    : { manualPlanningResult: { content: workItem.description, acceptedAt } }),
-                  timeline: [
-                    ...item.timeline,
-                    createWorkItemTimelineEntry({
-                      type: 'moved_to_implementing',
-                      description: 'Planning Stage Result accepted.'
-                    })
-                  ]
-                }
-              : item
+            item.id === workItem.id ? { ...item, timeline: [...item.timeline, entry] } : item
           )
         }
       }
     })
     if (!saved.ok) throw new Error(saved.error.message)
-    return conversationReplySchema.parse({ ok: true, conversation, planningAccepted: true })
+    const latest = this.conversations.get(conversationId)!.projection()
+    this.emit(conversationEventSchema.parse({ conversation: latest }))
+    return conversationReplySchema.parse({ ok: true, conversation: latest, planningAccepted: true })
   }
 
   private async planningAccepted(conversation: Conversation): Promise<boolean | undefined> {
@@ -1532,6 +1814,14 @@ export class ConversationService {
     const result = await this.persistence.update((state) => {
       if (
         changed &&
+        changed.workItemId &&
+        !state.workItems.some(({ id }) => id === changed.workItemId)
+      ) {
+        this.conversations.delete(changed.id)
+        return { ok: false, error: { code: 'invalid', message: 'The Work Item was deleted.' } }
+      }
+      if (
+        changed &&
         state.projects.length > 0 &&
         !state.projects.some(({ id }) => id === changed.projectId)
       ) {
@@ -1552,9 +1842,10 @@ export class ConversationService {
 
 function planningIsAccepted(workItem?: WorkItemData): boolean {
   return Boolean(
-    approvedImplementationPlan(workItem) ??
-    workItem?.promotion?.planningResult.acceptedAt ??
-    workItem?.manualPlanningResult?.acceptedAt
+    (workItem && getWorkItemLifecycle(workItem.timeline) === 'planning_completed') ||
+    (approvedImplementationPlan(workItem) ??
+      workItem?.promotion?.planningResult.acceptedAt ??
+      workItem?.manualPlanningResult?.acceptedAt)
   )
 }
 
@@ -1642,6 +1933,7 @@ function toRecord(conversation: Conversation): ConversationRecord {
       runId: turn.runId,
       status: turn.status,
       error: turn.error,
+      ...(turn.implementationPlan ? { implementationPlan: turn.implementationPlan } : {}),
       ...(turn.diff ? { diff: turn.diff } : {}),
       createdAt: turn.createdAt,
       updatedAt: turn.updatedAt
