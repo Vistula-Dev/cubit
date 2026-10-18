@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs'
+import { resetPersistentState } from '../src/main/persistence/resetPersistentState.ts'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -11,6 +11,6 @@ const configDirectory =
 
 if (!configDirectory) throw new Error('Could not locate the user configuration directory.')
 
-const persistenceDirectory = join(configDirectory, 'cubit', 'persistence')
-rmSync(persistenceDirectory, { recursive: true, force: true })
-console.log(`Removed persistent state: ${persistenceDirectory}`)
+const userDataPath = join(configDirectory, 'cubit')
+await resetPersistentState(userDataPath)
+console.log(`Removed persistent state and settings: ${userDataPath}`)

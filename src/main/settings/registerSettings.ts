@@ -4,7 +4,8 @@ import type { SettingsStore } from './SettingsStore.ts'
 
 export function registerSettings(
   store: SettingsStore,
-  trusted: (window: BrowserWindow, url: string) => boolean
+  trusted: (window: BrowserWindow, url: string) => boolean,
+  resetAll: () => Promise<void>
 ): void {
   store.subscribe((reply) => {
     for (const window of BrowserWindow.getAllWindows())
@@ -22,6 +23,9 @@ export function registerSettings(
     try {
       const request = settingsRequestSchema.parse(input)
       switch (request.action) {
+        case 'resetAll':
+          await resetAll()
+          break
         case 'read':
           await store.refresh()
           break

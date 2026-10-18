@@ -55,6 +55,7 @@ export const settingsPatchSchema = z.object(preferencePatchShape).strict().exten
 })
 export const settingsRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('read') }).strict(),
+  z.object({ action: z.literal('resetAll') }).strict(),
   z.object({ action: z.literal('openFile') }).strict(),
   z.object({ action: z.literal('patch'), patch: settingsPatchSchema }).strict(),
   z

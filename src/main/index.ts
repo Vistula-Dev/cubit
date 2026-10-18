@@ -1,4 +1,4 @@
-import { app, dialog, shell, BrowserWindow, ipcMain, nativeTheme } from 'electron'
+import { app, dialog, shell, BrowserWindow, ipcMain, nativeTheme, session } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -16,6 +16,7 @@ import { projectRequestSchema } from '../shared/projects'
 import { SettingsStore } from './settings/SettingsStore'
 import { registerSettings } from './settings/registerSettings'
 import { providerIds } from '../shared/providers'
+import { resetPersistentState } from './persistence/resetPersistentState'
 
 app.setName('Cubit')
 app.setPath(
@@ -160,7 +161,24 @@ app.whenReady().then(async () => {
   const trusted = (window: BrowserWindow, url: string): boolean => url === windowUrls.get(window.id)
   const settings = new SettingsStore(app.getPath('userData'))
   await settings.load()
-  registerSettings(settings, trusted)
+  registerSettings(settings, trusted, async () => {
+    if (shutdownStarted) throw new Error('The application is already shutting down.')
+    if (providers?.governedRunActive)
+      throw new Error('Stop the active Implementation Run before resetting saved data.')
+    shutdownStarted = true
+    try {
+      terminals?.closeAll()
+      await providers?.shutdown()
+      settings.close()
+      await session.defaultSession.clearStorageData()
+      await resetPersistentState(app.getPath('userData'))
+      app.relaunch()
+      app.exit(0)
+    } catch (error) {
+      shutdownStarted = false
+      throw error
+    }
+  })
   app.on('will-quit', () => settings.close())
   const workspaceTools = new WorkspaceToolsService((projectId, workItemId) =>
     projects.supportingDirectory(projectId, workItemId)

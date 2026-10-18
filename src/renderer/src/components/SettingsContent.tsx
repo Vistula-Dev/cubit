@@ -35,6 +35,7 @@ import {
 import { providerNames } from '../../../shared/providers'
 import { useSettings } from '../utils/useSettings'
 import { FileTypeIcon } from './FileViewerRow'
+import { DeleteConfirmationControl } from './DeleteConfirmationControl'
 import { usePreferenceDraft, type PreferenceDraft } from '../utils/usePreferenceDraft'
 
 interface PreferenceField {
@@ -572,11 +573,41 @@ function SettingsHeader(props: SettingsContentProps): React.JSX.Element {
   )
 }
 
+function ResetSavedData(): React.JSX.Element {
+  const { request } = useSettings()
+  const [resetting, setResetting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const reset = async (): Promise<void> => {
+    setResetting(true)
+    setError(null)
+    try {
+      const reply = await request({ action: 'resetAll' })
+      setError(reply.error)
+    } catch {
+      setError('Could not reset saved data. Please restart Cubit and try again.')
+    } finally {
+      setResetting(false)
+    }
+  }
+  return (
+    <Box component="fieldset" disabled={resetting} className="m-0 border-0 p-0">
+      <DeleteConfirmationControl
+        label="Reset all saved data"
+        confirmLabel="Delete data and restart"
+        confirmationText="Are you sure? This permanently deletes all projects, Work Items, conversations, attachments, settings, saved credentials, and window layouts. Active conversations and terminals will stop, and Cubit will restart. Repository files and worktrees are preserved."
+        onDelete={() => void reset()}
+      />
+      {error && <Text role="alert">{error}</Text>}
+    </Box>
+  )
+}
+
 function SettingsBody(props: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
   return (
     <Stack>
       <SettingsHeader {...props} />
       <SettingsPanels {...props} />
+      <ResetSavedData />
     </Stack>
   )
 }
