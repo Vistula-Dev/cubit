@@ -1,3 +1,4 @@
+import { useOpenConversation } from './conversationNavigationContext'
 import { Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
@@ -31,6 +32,7 @@ function usePlanAcceptance(
   conversationId: string,
   proposalId: string
 ): { accept: () => void; busy: boolean; feedback: React.ReactNode } {
+  const openConversation = useOpenConversation()
   const [opened, setOpened] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -46,6 +48,7 @@ function usePlanAcceptance(
       })
       if (!reply.ok) throw new Error(reply.error)
       if (reply.implementationTargetRequired) setOpened(true)
+      else if (reply.conversation) openConversation(reply.conversation)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Plan could not be accepted.')
     } finally {

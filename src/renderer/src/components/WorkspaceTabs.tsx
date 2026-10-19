@@ -1,5 +1,11 @@
 import { ActionIcon, Button, Group, Modal, Stack, Text } from '@mantine/core'
-import { PushPinIcon, XIcon } from '@phosphor-icons/react'
+import {
+  PushPinIcon,
+  XIcon,
+  FoldersIcon,
+  ListChecksIcon,
+  ChatCircleTextIcon
+} from '@phosphor-icons/react'
 import {
   useCallback,
   useContext,
@@ -13,7 +19,8 @@ import {
   activeTabId,
   workspaceGroups,
   type WorkspaceGroup,
-  type WorkspaceTab
+  type WorkspaceTab,
+  type TabContent
 } from '../models/workspaceTabs'
 import { readWorkspaceDrag, startWorkspaceDrag, workspaceDragType } from '../models/workspaceDrag'
 import { TabContext, type TabControls } from './tabContext'
@@ -155,6 +162,18 @@ function useWorkspaceTabDrag({
   }
 }
 
+function WorkspaceTabIcon({ content }: { content: TabContent }): React.JSX.Element | null {
+  const Icon =
+    content.kind === 'project' || content.kind === 'projectEditor'
+      ? FoldersIcon
+      : content.kind === 'workItem'
+        ? ListChecksIcon
+        : content.kind === 'conversation'
+          ? ChatCircleTextIcon
+          : null
+  return Icon ? <Icon aria-hidden size={16} className="shrink-0 text-foreground-secondary" /> : null
+}
+
 function WorkspaceTabLabel({
   tab,
   title,
@@ -167,7 +186,7 @@ function WorkspaceTabLabel({
     <button
       aria-controls={`panel-${tab.id}`}
       aria-selected={active}
-      className={`min-w-0 flex-1 truncate py-1 ${workspace ? 'px-3 text-sm' : 'px-2 text-xs'} text-foreground ${tab.temporary ? '!italic' : ''}`}
+      className={`flex min-w-0 flex-1 items-center gap-2 py-1 ${workspace ? 'px-3 text-sm' : 'px-2 text-xs'} text-foreground ${tab.temporary ? '!italic' : ''}`}
       id={`tab-${tab.id}`}
       onClick={(event) =>
         tabs.focus(
@@ -181,7 +200,8 @@ function WorkspaceTabLabel({
       title={title}
       type="button"
     >
-      {title}
+      {workspace && <WorkspaceTabIcon content={tab.content} />}
+      <span className="truncate">{title}</span>
     </button>
   )
 }

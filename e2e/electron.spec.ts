@@ -345,6 +345,15 @@ async function createWorkItem(prompt: string, repository = process.cwd()): Promi
   await page.getByRole('main').getByText(prompt, { exact: true }).click()
 }
 
+async function expectTabIcon(name: string): Promise<void> {
+  const tab = page.getByRole('tab', { name, exact: true })
+  const icon = tab.locator('svg')
+  await expect(icon).toHaveCount(1)
+  const iconBounds = (await icon.boundingBox())!
+  const textBounds = (await tab.getByText(name, { exact: true }).boundingBox())!
+  expect(iconBounds.x + iconBounds.width).toBeLessThanOrEqual(textBounds.x)
+}
+
 function processTree(rootPid: number): number[] {
   const rows =
     process.platform === 'win32'
@@ -3345,6 +3354,8 @@ test('planning proposals, estimate details and saved versions share the conversa
   execFileSync('git', ['config', 'user.email', 'e2e@example.com'], { cwd: repository })
   execFileSync('git', ['commit', '--allow-empty', '-m', 'Initial commit'], { cwd: repository })
   await createWorkItem('Planning sidebar', repository)
+  await expectTabIcon('E2E project')
+  await expectTabIcon('Planning sidebar')
   await page.getByRole('switch', { name: 'Assistance mode' }).check()
   const bound = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
@@ -3439,6 +3450,7 @@ test('planning proposals, estimate details and saved versions share the conversa
   await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
   await page.locator('[data-sidebar-row]').filter({ hasText: 'Planning sidebar' }).click()
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+  await expectTabIcon('Planning sidebar')
   const retry = page.getByRole('button', { name: 'Retry planning', exact: true })
   await expect(retry).toBeEnabled()
   await retry.click()
@@ -3501,6 +3513,13 @@ test('planning proposals, estimate details and saved versions share the conversa
     .getByRole('button', { name: 'Accept plan and implement', exact: true })
     .click()
   await expect(implementationModal).toHaveCount(0)
+  const implementationTab = page.getByRole('tab', {
+    name: 'Planning sidebar - Implementation',
+    exact: true
+  })
+  await expect(implementationTab).toHaveAttribute('aria-selected', 'true')
+  await expectTabIcon('Planning sidebar - Implementation')
+  await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
   await expect(viewer.getByText('Version 2', { exact: true })).toBeVisible()
   await expect(
     viewer.getByRole('button', { name: 'Accept implementation plan', exact: true })
@@ -3547,4 +3566,32 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(
     page.getByRole('button', { name: 'Accept implementation', exact: true })
   ).toBeDisabled()
+  await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
+  const followUp = await page.evaluate(
+    ({ conversationId, content }) =>
+      window.api.conversations.request({
+        action: 'send',
+        conversationId,
+        prompt: `PLAN_RESPONSE:${content}\n\nFollow-up changes.`
+      }),
+    { conversationId: conversation.id, content: regenerated }
+  )
+  expect(followUp.ok).toBe(true)
+  const followUpAccept = page
+    .getByRole('group', { name: 'Implementation plan actions', exact: true })
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+  await expect(followUpAccept).toBeEnabled()
+  await followUpAccept.click()
+  await expect(implementationTab).toHaveAttribute('aria-selected', 'true')
+  await expect(implementationTab).toHaveCount(1)
+  await expect(implementationModal).toHaveCount(0)
+  await expect
+    .poll(async () => {
+      const reply = await page.evaluate(
+        (conversationId) => window.api.conversations.request({ action: 'read', conversationId }),
+        implementation!.id
+      )
+      return reply.ok && reply.conversation?.turns.at(-1)?.status
+    })
+    .toBe('completed')
 })

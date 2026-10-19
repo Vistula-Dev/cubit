@@ -1,3 +1,4 @@
+import { useOpenConversation } from './conversationNavigationContext'
 import { Button, Group, Modal, Stack, Text } from '@mantine/core'
 import { useId, useState } from 'react'
 import type { ConversationModelTarget } from '../../../shared/conversations'
@@ -29,6 +30,7 @@ function useImplementationSelection({
   error: string | null
   start: () => Promise<void>
 } {
+  const openConversation = useOpenConversation()
   const id = useId()
   const targets = useModelTargets()
   const { reply } = useSettings()
@@ -58,6 +60,7 @@ function useImplementationSelection({
       })
       if (!result.ok) throw new Error(result.error)
       onClose()
+      if (result.conversation) openConversation(result.conversation)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Implementation could not start.')
     } finally {

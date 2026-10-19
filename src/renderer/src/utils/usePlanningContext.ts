@@ -24,6 +24,19 @@ export function usePlanningContext(initial: Conversation | null): {
       }
     }
     void refresh()
+    if (initial?.id)
+      void window.api.conversations
+        .request({ action: 'read', conversationId: initial.id })
+        .then((reply) => {
+          if (disposed || !reply.ok || !reply.conversation) return
+          const next = reply.conversation
+          setLatest((current) =>
+            current?.id === next.id && current.updatedAt > next.updatedAt ? current : next
+          )
+        })
+        .catch(() => {
+          /* Retain the last snapshot if the Conversation cannot be refreshed. */
+        })
     const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
       if (next.id !== initial?.id) return
       setLatest(next)
