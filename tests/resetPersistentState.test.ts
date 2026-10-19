@@ -11,6 +11,11 @@ test('explicit reset recovers incompatible state and preserves worktrees', async
   try {
     await mkdir(join(directory, 'persistence'))
     await mkdir(join(directory, 'workspaces'))
+    await mkdir(join(directory, 'integrations', 'github'), { recursive: true })
+    await writeFile(
+      join(directory, 'integrations', 'github', 'state.json'),
+      'encrypted credentials'
+    )
     await writeFile(join(directory, 'workspaces', 'keep'), 'local changes')
     await writeFile(join(directory, 'settings.json'), '{}')
     await writeFile(join(directory, 'providers.json'), '{}')
@@ -29,6 +34,9 @@ test('explicit reset recovers incompatible state and preserves worktrees', async
     for (const name of ['settings.json', 'providers.json', 'workspace-windows.json'])
       await assert.rejects(readFile(join(directory, name)), { code: 'ENOENT' })
     assert.equal(await readFile(join(directory, 'workspaces', 'keep'), 'utf8'), 'local changes')
+    await assert.rejects(readFile(join(directory, 'integrations', 'github', 'state.json')), {
+      code: 'ENOENT'
+    })
     await resetPersistentState(directory)
   } finally {
     await rm(directory, { recursive: true, force: true })

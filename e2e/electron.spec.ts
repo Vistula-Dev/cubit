@@ -20,6 +20,7 @@ import type { ProviderConfig } from '../src/shared/providers'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { expectTerminalRetained, rememberTerminal } from './terminalRetention'
 import { restoreProjectConversation } from './restoreProjectConversation'
+import type { GitHubRequest, GitHubPullRequest } from '../src/shared/integrations/github/contracts'
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -164,6 +165,131 @@ test('Cubit branding is visible and the explicit data directory is preserved', a
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toContainText('Cubit')
   expect(await app!.evaluate(({ app }) => app.getName())).toBe('Cubit')
   expect(await app!.evaluate(({ app }) => app.getPath('userData'))).toBe(userData)
+})
+
+test('GitHub integration signs in, previews publication, and displays a draft PR', async () => {
+  await app!.evaluate(({ ipcMain }) => {
+    let connected = false
+    let published = false
+    let clientId = ''
+    let device: { userCode: string; interval: number; expiresAt: number } | null = null
+    let pullRequest: GitHubPullRequest | null = null
+    const binding = {
+      accountId: 1,
+      repositoryId: 5,
+      owner: 'octocat',
+      repository: 'repo',
+      remote: 'origin',
+      baseBranch: 'main'
+    }
+    const account = {
+      id: 1,
+      login: 'octocat',
+      avatarUrl: 'https://avatars.githubusercontent.com/u/1'
+    }
+    const approval = { headCommit: 'a'.repeat(40), branch: 'cubit/github-feature', binding }
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+      switch (request.action) {
+        case 'account':
+          return { ok: true, account: connected ? account : null, clientId, device }
+        case 'signIn':
+          clientId = request.clientId
+          device = { userCode: 'ABCD-EFGH', interval: 1000, expiresAt: Date.now() + 60000 }
+          return {
+            ok: true,
+            account: null,
+            clientId: request.clientId,
+            device
+          }
+        case 'pollSignIn':
+          connected = true
+          device = null
+          return { ok: true, account, device: null }
+        case 'project':
+          return {
+            ok: true,
+            binding: null,
+            remotes: [{ name: 'origin', owner: 'octocat', repository: 'repo' }]
+          }
+        case 'workItem':
+          return { ok: true, connected, branch: approval.branch, pullRequest }
+        case 'preview':
+          return {
+            ok: true,
+            preview: {
+              approval,
+              title: 'GitHub feature',
+              body: 'Implementation and verification',
+              commits: 'aaaaaaa Implement feature',
+              changedFiles: 'example.ts | 1 +'
+            }
+          }
+        case 'publish':
+          published = true
+          return { ok: true, message: 'Published' }
+        case 'createPullRequest':
+          if (!published) return { ok: false, error: 'Publish first' }
+          pullRequest = {
+            number: 42,
+            title: request.title,
+            body: request.body,
+            draft: request.draft,
+            url: 'https://github.com/octocat/repo/pull/42',
+            state: 'open',
+            headBranch: approval.branch,
+            baseBranch: 'main',
+            headCommit: approval.headCommit,
+            syncedAt: new Date().toISOString()
+          }
+          return { ok: true, pullRequest }
+        default:
+          return { ok: false, error: 'Unexpected fixture command' }
+      }
+    })
+  })
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
+  await expect(settings.getByRole('button', { name: 'Sign in with GitHub' })).toBeDisabled()
+  await settings.getByRole('textbox', { name: 'GitHub App client ID' }).fill('Iv1.cubit')
+  await settings.getByRole('button', { name: 'Sign in with GitHub' }).click()
+  await expect(settings.getByText('ABCD-EFGH', { exact: true })).toBeVisible()
+  await expect(settings.getByText('@octocat', { exact: true })).toBeVisible()
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'github-account.png') })
+  await page.keyboard.press('Escape')
+  await createWorkItem('GitHub feature')
+  const github = page.getByRole('region', { name: 'Work Item GitHub', exact: true })
+  await expect(github).toContainText('cubit/github-feature')
+  await github.getByRole('button', { name: 'Publish / Push updates', exact: true }).click()
+  const publication = page.getByRole('dialog', { name: 'Publish Work Item to GitHub', exact: true })
+  await expect(publication).toContainText('octocat/repo')
+  await expect(
+    publication.getByRole('button', { name: 'Create pull request', exact: true })
+  ).toBeDisabled()
+  await publication.getByRole('textbox', { name: 'Pull request title' }).fill('Reviewed feature')
+  await publication
+    .getByRole('textbox', { name: 'Pull request description' })
+    .fill('Tested changes')
+  await publication
+    .getByRole('button', { name: 'Publish branch / Push updates', exact: true })
+    .click()
+  await expect(
+    publication.getByRole('button', { name: 'Create pull request', exact: true })
+  ).toBeEnabled()
+  await expect(publication.getByRole('checkbox', { name: 'Create as draft' })).toBeChecked()
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-publication.png')
+  })
+  await publication.getByRole('button', { name: 'Create pull request', exact: true }).click()
+  await expect(publication).not.toBeVisible()
+  await expect(github).toContainText('#42 · Draft · open')
+  await expect(github).toContainText('Reviewed feature')
+  await expect(github).toContainText('Tested changes')
+  await expect(github.getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute(
+    'href',
+    'https://github.com/octocat/repo/pull/42'
+  )
 })
 
 test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {

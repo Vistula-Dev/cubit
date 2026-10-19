@@ -4,7 +4,11 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
-  main: {},
+  main: {
+    define: {
+      'process.env.CUBIT_GITHUB_CLIENT_ID': JSON.stringify(process.env.CUBIT_GITHUB_CLIENT_ID ?? '')
+    }
+  },
   preload: { build: { externalizeDeps: false } },
   renderer: {
     resolve: {

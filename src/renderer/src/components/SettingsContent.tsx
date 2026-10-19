@@ -1,4 +1,5 @@
 import { ModelTargetSelect } from './ModelTargetSelect'
+import { IntegrationSettings } from '../integrations/IntegrationSettings'
 import { useModelTargets } from '../utils/useModelTargets'
 import type { ConversationModelTarget } from '../../../shared/conversations'
 import {
@@ -508,6 +509,7 @@ function SettingsPanels({
       <Tabs.List>
         <Tabs.Tab value="ui">Settings</Tabs.Tab>
         <Tabs.Tab value="providers">Providers</Tabs.Tab>
+        <Tabs.Tab value="integrations">Integrations</Tabs.Tab>
         <Tabs.Tab value="json">JSON</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="ui" pt="md">
@@ -527,6 +529,9 @@ function SettingsPanels({
       </Tabs.Panel>
       <Tabs.Panel value="providers" pt="md">
         {providers}
+      </Tabs.Panel>
+      <Tabs.Panel value="integrations" pt="md">
+        <IntegrationSettings />
       </Tabs.Panel>
       <Tabs.Panel value="json" pt="md">
         <SettingsJson />

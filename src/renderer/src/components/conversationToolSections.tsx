@@ -1,7 +1,8 @@
 import type { Conversation } from '../../../shared/conversations'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 import { WorkspaceBrowser } from './WorkspaceBrowser'
-import { PullRequestPanel, AgentsPanel } from './ConversationTools'
+import { AgentsPanel } from './ConversationTools'
+import { GitHubPullRequestPanel } from '../integrations/github/GitHubWorkItem'
 import type { SupportingPanelSection } from './supportingPanelContext'
 import type { WorkspaceScope } from './WorkspaceFiles'
 
@@ -21,7 +22,7 @@ export function conversationToolSections({
       title: 'Pull request',
       initial: false,
       disabledReason: scope ? undefined : 'Choose a project first.',
-      content: scope ? <PullRequestPanel scope={scope} /> : null
+      content: scope ? <GitHubPullRequestPanel scope={scope} /> : null
     },
     {
       id: 'agents',

@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { githubRequestSchema, githubReplySchema } from '../shared/integrations/github/contracts'
+import type { IntegrationsAPI } from '../shared/integrations/contracts'
 import { settingsRequestSchema, settingsReplySchema, type SettingsAPI } from '../shared/settings'
 import { workspaceWindowRequestSchema, type WorkspaceWindowAPI } from '../shared/workspaceWindows'
 import {
@@ -29,6 +31,7 @@ import {
 } from '../shared/terminal'
 
 interface AppApi {
+  integrations: IntegrationsAPI
   settings: SettingsAPI
   providers: ProviderAPI
   agentRuns: AgentRunAPI
@@ -41,6 +44,14 @@ interface AppApi {
 
 // Custom APIs for renderer
 const api: AppApi = {
+  integrations: {
+    github: {
+      request: async (request) =>
+        githubReplySchema.parse(
+          await ipcRenderer.invoke('integrations:github', githubRequestSchema.parse(request))
+        )
+    }
+  },
   settings: {
     request: async (request) =>
       settingsReplySchema.parse(
