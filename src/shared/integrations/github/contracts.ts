@@ -54,15 +54,7 @@ export const githubPreviewSchema = z
   .strict()
 export const githubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('account') }).strict(),
-  z
-    .object({
-      action: z.literal('signIn'),
-      clientId: z
-        .string()
-        .regex(/^[a-zA-Z0-9_.-]+$/)
-        .max(200)
-    })
-    .strict(),
+  z.object({ action: z.literal('signIn') }).strict(),
   z.object({ action: z.literal('pollSignIn') }).strict(),
   z.object({ action: z.literal('signOut') }).strict(),
   z.object({ action: z.literal('project'), projectId: z.uuid() }).strict(),
@@ -105,7 +97,7 @@ export const githubReplySchema = z.discriminatedUnion('ok', [
     .object({
       ok: z.literal(true),
       account: githubAccountSchema.nullable().optional(),
-      clientId: z.string().optional(),
+      configured: z.boolean().optional(),
       expiresAt: z.number().nullable().optional(),
       device: z
         .object({ userCode: z.string(), expiresAt: z.number(), interval: z.number() })

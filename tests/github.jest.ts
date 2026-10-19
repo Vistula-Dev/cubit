@@ -13,7 +13,7 @@ import { GitHubWorkspace, parseGitHubRemote } from '../src/main/integrations/git
 import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import { ProjectService } from '../src/main/projects/ProjectService'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
-import { githubReplySchema } from '../src/shared/integrations/github/contracts'
+import { githubReplySchema, githubRequestSchema } from '../src/shared/integrations/github/contracts'
 
 const execute = promisify(execFile)
 const token = 'private-test-token'
@@ -91,8 +91,15 @@ test('device flow respects pending/slow-down responses, stores only the token se
     async () => new Response(JSON.stringify(responses.shift()), { status: 200 })
   )
   const store = new GitHubStore(directory, encryption)
-  const auth = new GitHubAuth(store, new GitHubClient(fetcher))
-  await auth.start('Iv1.test')
+  await store.update((state) => ({ ...state, clientId: 'old-user-supplied-id' }))
+  const auth = new GitHubAuth(store, new GitHubClient(fetcher), 'Iv1.test')
+  await auth.start()
+  expect(fetcher).toHaveBeenCalledWith(
+    'https://github.com/login/device/code',
+    expect.objectContaining({ body: 'client_id=Iv1.test' })
+  )
+  expect(await auth.status()).toMatchObject({ configured: true })
+  expect(await auth.status()).not.toHaveProperty('clientId')
   expect((await auth.status()).device?.userCode).toBe('ABCD-EFGH')
   expect(JSON.stringify(await auth.status())).not.toContain('secret-device')
   await auth.poll()
@@ -123,8 +130,8 @@ test('sign-out cancels in-flight device authorization', async () => {
       })
   )
   const store = new GitHubStore(directory, encryption)
-  const auth = new GitHubAuth(store, new GitHubClient(fetcher))
-  const signingIn = auth.start('Iv1.test')
+  const auth = new GitHubAuth(store, new GitHubClient(fetcher), 'Iv1.test')
+  const signingIn = auth.start()
   await auth.signOut()
   respond(
     new Response(
@@ -142,10 +149,23 @@ test('device-flow setup failures explain the registration requirement without ex
     new GitHubClient(
       async () =>
         new Response(JSON.stringify({ error: 'device_flow_disabled', error_description: token }))
-    )
+    ),
+    'Iv1.test'
   )
-  await expect(auth.start('Iv1.test')).rejects.toThrow('Enable Device Flow')
+  await expect(auth.start()).rejects.toThrow('sign-in is unavailable')
   expect((await auth.status()).device).toBeNull()
+})
+
+test('sign-in uses build configuration rather than asking users to provide an application ID', async () => {
+  const fetcher = jest.fn(async () => new Response('{}'))
+  const auth = new GitHubAuth(new GitHubStore(directory, encryption), new GitHubClient(fetcher), '')
+  expect(await auth.status()).toMatchObject({ configured: false })
+  await expect(auth.start()).rejects.toThrow('unavailable in this build')
+  expect(fetcher).not.toHaveBeenCalled()
+  expect(githubRequestSchema.safeParse({ action: 'signIn' }).success).toBe(true)
+  expect(
+    githubRequestSchema.safeParse({ action: 'signIn', clientId: 'user-supplied-id' }).success
+  ).toBe(false)
 })
 
 test.each([401, 403, 404, 422, 500])(

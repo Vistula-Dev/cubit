@@ -23,19 +23,20 @@ export class GitHubAuth {
   private generation = 0
   constructor(
     private readonly store: GitHubStore,
-    private readonly client: GitHubClient
+    private readonly client: GitHubClient,
+    private readonly clientId: string = process.env.CUBIT_GITHUB_CLIENT_ID ?? ''
   ) {}
 
   async status(): Promise<
     Required<
-      Pick<Extract<GitHubReply, { ok: true }>, 'account' | 'expiresAt' | 'clientId' | 'device'>
+      Pick<Extract<GitHubReply, { ok: true }>, 'account' | 'expiresAt' | 'configured' | 'device'>
     >
   > {
     const state = await this.store.read()
     return {
       account: state.account,
       expiresAt: state.expiresAt,
-      clientId: state.clientId || process.env.CUBIT_GITHUB_CLIENT_ID || '',
+      configured: Boolean(this.clientId),
       device: this.device()
     }
   }
@@ -49,7 +50,12 @@ export class GitHubAuth {
     }
   }
 
-  async start(clientId: string): Promise<void> {
+  async start(): Promise<void> {
+    const clientId = this.clientId
+    if (!/^[a-zA-Z0-9_.-]{1,200}$/.test(clientId))
+      throw new GitHubError(
+        'GitHub connection is unavailable in this build. Contact the Cubit administrator.'
+      )
     this.store.assertSecure()
     const generation = ++this.generation
     this.pending = null
@@ -70,8 +76,8 @@ export class GitHubAuth {
     if ('error' in reply)
       throw new GitHubError(
         reply.error === 'device_flow_disabled'
-          ? 'Enable Device Flow in the Cubit GitHub App settings, then retry.'
-          : 'GitHub could not start sign-in. Check the GitHub App client ID and enable Device Flow.'
+          ? 'GitHub sign-in is unavailable. Contact the Cubit administrator.'
+          : 'GitHub could not start sign-in. Try again or contact the Cubit administrator.'
       )
     this.pending = {
       clientId,

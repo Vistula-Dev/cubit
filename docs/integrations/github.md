@@ -17,11 +17,14 @@ install it. A private app is enough for testing on its owner’s account.
    GitHub includes metadata read access. Leave other permissions disabled for this release.
 5. Keep token expiration enabled. Register the app, copy its **Client ID**, and install it
    on the repositories Cubit should access. Organization administrators may need to approve it.
-6. Enter the public client ID in **Settings → Integrations → GitHub**, then sign in.
+6. Cubit’s public client ID is configured once by its maintainers as `githubClientId` in
+   `electron.vite.config.ts`. It is already set for the **Cubit Vistula** app. Updating that
+   registration requires restarting `pnpm dev` or rebuilding Cubit, never a user settings edit.
 
-For distribution, set `CUBIT_GITHUB_CLIENT_ID` before building; the public client ID is embedded
-in the main-process build. Users can then sign in with the configured registration. Never embed
-a client secret or private key in an Electron build.
+The public client ID is embedded in the main-process build. Every installed copy offers
+**Settings → Integrations → GitHub → Connect GitHub** without asking users to enter an ID or
+register an app. Users authorize Cubit using their own GitHub account and grant repository access.
+Never embed a client secret or private key in an Electron build.
 
 GitHub App user tokens normally expire after eight hours. This desktop-only release asks users
 to reconnect when a token expires or is revoked. It does not store a refresh token or embed a

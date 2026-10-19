@@ -67,7 +67,7 @@ export class GitHubService {
           return { ok: true, ...(await this.auth.status()) }
         case 'signIn':
           this.assertIdle()
-          await this.auth.start(request.clientId)
+          await this.auth.start()
           return { ok: true, ...(await this.auth.status()) }
         case 'pollSignIn':
           this.assertIdle()

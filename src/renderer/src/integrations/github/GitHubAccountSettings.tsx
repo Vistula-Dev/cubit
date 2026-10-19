@@ -1,45 +1,35 @@
-import { Avatar, Button, Code, Group, Stack, Text, TextInput } from '@mantine/core'
+import { Avatar, Button, Code, Group, Stack, Text } from '@mantine/core'
 import { GithubLogoIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import type { GitHubReply, GitHubRequest } from '../../../../shared/integrations/github/contracts'
-import {
-  githubButtonClass,
-  githubInputClasses,
-  useGitHubAction,
-  useGitHubResource
-} from './useGitHub'
+import { githubButtonClass, useGitHubAction, useGitHubResource } from './useGitHub'
 
 function GitHubSignIn({
-  clientId,
+  configured,
   onStarted
 }: {
-  clientId: string
+  configured: boolean
   onStarted: () => void
 }): React.JSX.Element {
-  const [draft, setDraft] = useState(clientId)
   const action = useGitHubAction()
   return (
     <Stack gap="xs">
-      <TextInput
-        label="GitHub App client ID"
-        description="One-time Cubit setup. Use the public client ID of your GitHub App with Device Flow enabled."
-        classNames={githubInputClasses}
-        value={draft}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-      />
       <Button
         className={githubButtonClass}
         leftSection={<GithubLogoIcon aria-hidden size={18} />}
         loading={action.busy}
-        disabled={!draft.trim() || action.busy}
+        disabled={!configured || action.busy}
         onClick={() =>
-          void action.run({ action: 'signIn', clientId: draft.trim() }).then((reply) => {
+          void action.run({ action: 'signIn' }).then((reply) => {
             if (reply.ok) onStarted()
           })
         }
       >
-        Sign in with GitHub
+        Connect GitHub
       </Button>
+      {!configured && (
+        <Text size="sm">GitHub connection is not available in this build of Cubit.</Text>
+      )}
       {action.error && <Text role="alert">{action.error}</Text>}
     </Stack>
   )
@@ -116,10 +106,10 @@ function GitHubDeviceCode({
 }
 
 function GitHubAccountActions({
-  clientId,
+  configured,
   onChanged
 }: {
-  clientId: string
+  configured: boolean
   onChanged: () => void
 }): React.JSX.Element {
   const action = useGitHubAction()
@@ -131,8 +121,8 @@ function GitHubAccountActions({
       <Group>
         <Button
           className={githubButtonClass}
-          disabled={action.busy || !clientId}
-          onClick={() => void perform({ action: 'signIn', clientId })}
+          disabled={action.busy || !configured}
+          onClick={() => void perform({ action: 'signIn' })}
         >
           Reconnect
         </Button>
@@ -170,7 +160,7 @@ function ConnectedGitHubAccount({
         Connected. Install the Cubit GitHub App on the repositories you want to use.
         {reply.expiresAt && ` Session expires at ${new Date(reply.expiresAt).toLocaleString()}.`}
       </Text>
-      <GitHubAccountActions clientId={reply.clientId ?? ''} onChanged={onChanged} />
+      <GitHubAccountActions configured={reply.configured ?? false} onChanged={onChanged} />
     </Stack>
   )
 }
@@ -189,11 +179,7 @@ export function GitHubAccountSettings(): React.JSX.Element {
           {reply.account ? (
             <ConnectedGitHubAccount reply={reply} onChanged={refresh} />
           ) : (
-            <GitHubSignIn
-              key={reply.clientId}
-              clientId={reply.clientId ?? ''}
-              onStarted={refresh}
-            />
+            <GitHubSignIn configured={reply.configured ?? false} onStarted={refresh} />
           )}
           <GitHubDeviceCode key={reply.device?.userCode} reply={reply} onChanged={refresh} />
         </>

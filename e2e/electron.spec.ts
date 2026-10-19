@@ -171,7 +171,6 @@ test('GitHub integration signs in, previews publication, and displays a draft PR
   await app!.evaluate(({ ipcMain }) => {
     let connected = false
     let published = false
-    let clientId = ''
     let device: { userCode: string; interval: number; expiresAt: number } | null = null
     let pullRequest: GitHubPullRequest | null = null
     const binding = {
@@ -192,14 +191,13 @@ test('GitHub integration signs in, previews publication, and displays a draft PR
     ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
       switch (request.action) {
         case 'account':
-          return { ok: true, account: connected ? account : null, clientId, device }
+          return { ok: true, account: connected ? account : null, configured: true, device }
         case 'signIn':
-          clientId = request.clientId
           device = { userCode: 'ABCD-EFGH', interval: 1000, expiresAt: Date.now() + 60000 }
           return {
             ok: true,
             account: null,
-            clientId: request.clientId,
+            configured: true,
             device
           }
         case 'pollSignIn':
@@ -251,9 +249,9 @@ test('GitHub integration signs in, previews publication, and displays a draft PR
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
-  await expect(settings.getByRole('button', { name: 'Sign in with GitHub' })).toBeDisabled()
-  await settings.getByRole('textbox', { name: 'GitHub App client ID' }).fill('Iv1.cubit')
-  await settings.getByRole('button', { name: 'Sign in with GitHub' }).click()
+  await expect(settings.getByRole('textbox', { name: 'GitHub App client ID' })).toHaveCount(0)
+  await expect(settings.getByRole('button', { name: 'Connect GitHub', exact: true })).toBeEnabled()
+  await settings.getByRole('button', { name: 'Connect GitHub', exact: true }).click()
   await expect(settings.getByText('ABCD-EFGH', { exact: true })).toBeVisible()
   await expect(settings.getByText('@octocat', { exact: true })).toBeVisible()
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'github-account.png') })
@@ -290,6 +288,19 @@ test('GitHub integration signs in, previews publication, and displays a draft PR
     'href',
     'https://github.com/octocat/repo/pull/42'
   )
+})
+
+test('GitHub build is ready to connect without user application configuration', async () => {
+  const reply = await page.evaluate(() =>
+    window.api.integrations.github.request({ action: 'account' })
+  )
+  expect(reply).toMatchObject({ ok: true, configured: true, account: null })
+  expect(reply).not.toHaveProperty('clientId')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
+  await expect(settings.getByRole('textbox', { name: 'GitHub App client ID' })).toHaveCount(0)
+  await expect(settings.getByRole('button', { name: 'Connect GitHub', exact: true })).toBeEnabled()
 })
 
 test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {
