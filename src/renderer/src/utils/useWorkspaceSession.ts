@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { emptyWorkspace, restoreWorkspace, type WorkspaceSession } from '../models/workspaceTabs'
+import { WorkspaceSessionStore } from '../models/WorkspaceSessionStore'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { restoreWorkspace, type WorkspaceSession } from '../models/workspaceTabs'
 
 // IndexedDB also accommodates attachment drafts larger than localStorage's quota.
 function openDatabase(): Promise<IDBDatabase> {
@@ -34,11 +35,16 @@ export async function saveWorkspaceSession(id: string, session: WorkspaceSession
 
 export function useWorkspaceSession(): {
   session: WorkspaceSession
+  getSession: WorkspaceSessionStore['getSession']
+  getDraft: WorkspaceSessionStore['getDraft']
+  setDraft: WorkspaceSessionStore['setDraft']
   setSession: React.Dispatch<React.SetStateAction<WorkspaceSession>>
   loaded: boolean
   error: string | null
 } {
-  const [session, setSession] = useState(emptyWorkspace)
+  const [store] = useState(() => new WorkspaceSessionStore())
+  const session = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const setSession = store.setSession
   const [database, setDatabase] = useState<IDBDatabase | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -70,17 +76,45 @@ export function useWorkspaceSession(): {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [setSession])
   useEffect(() => {
     if (!database || !loaded) return
-    const transaction = database.transaction('session', 'readwrite')
-    transaction.objectStore('session').put(session, workspaceSessionId())
-    transaction.oncomplete = () => setError(null)
-    transaction.onerror = () =>
-      setError(
-        'Could not save the workspace. Keep the app open and free disk space before restarting.'
-      )
-  }, [database, loaded, session])
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const save = (): void => {
+      clearTimeout(timer)
+      timer = undefined
+      const transaction = database.transaction('session', 'readwrite')
+      transaction.objectStore('session').put(store.getSession(), workspaceSessionId())
+      transaction.oncomplete = () => setError(null)
+      transaction.onerror = () =>
+        setError(
+          'Could not save the workspace. Keep the app open and free disk space before restarting.'
+        )
+    }
+    const unsubscribe = store.onChange((structural) => {
+      // Navigation must be durable before another view reads the workspace.
+      if (structural) save()
+      else timer ??= setTimeout(save, 150)
+    })
+    const flush = (): void => {
+      if (timer !== undefined) save()
+    }
+    window.addEventListener('pagehide', flush)
+    save()
+    return () => {
+      unsubscribe()
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [database, loaded, store])
   useEffect(() => () => database?.close(), [database])
-  return { session, setSession, loaded, error }
+  return {
+    session,
+    setSession,
+    getSession: store.getSession,
+    getDraft: store.getDraft,
+    setDraft: store.setDraft,
+    loaded,
+    error
+  }
 }

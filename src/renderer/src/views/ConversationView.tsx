@@ -1,21 +1,17 @@
+import { ImplementationActions } from '../components/ImplementationActions'
 import { PlanningEstimate } from '../components/PlanningEstimate'
-import {
-  PlanActionGroup,
-  PlanMessageLink,
-  RetryPlanningButton
-} from '../components/ImplementationPlans'
+import { PlanActionGroup, RetryConversationButton } from '../components/ImplementationPlans'
 import { usePlanningContext } from '../utils/usePlanningContext'
 import {
   canContinuePlanning,
   getPlanningProposal,
   getPlanningMessage,
-  extractImplementationPlan,
   isPlanningEstimatePending
 } from '../../../shared/planning'
 import { useTabActive, useTabValue } from '../components/tabContext'
-import { ActionIcon, Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
+import { ActionIcon, Anchor, Badge, Button, Group, Loader, Stack, Text } from '@mantine/core'
 import { ArrowDownIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   isConversationTurnActive,
   type ConversationModelTarget,
@@ -45,7 +41,6 @@ import { parseGitDiff } from '../utils/parseGitDiff'
 import { formatMessageTimestamp } from '../utils/formatMessageTimestamp'
 import type { Project } from '../models/Project'
 import type { WorkItemData } from '../../../shared/projects'
-import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle'
 
 interface ConversationViewProps {
   conversationId: string | null
@@ -271,6 +266,17 @@ function DiffPreview({ diff, file }: { diff: string; file?: string }): React.JSX
   )
 }
 
+function TurnTimer({ elapsedLabel }: { elapsedLabel: string }): React.JSX.Element {
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <Loader size="xs" color="var(--color-foreground-secondary)" aria-hidden />
+      <Text className="!text-foreground-secondary tabular-nums" size="sm">
+        Working for {elapsedLabel}
+      </Text>
+    </Group>
+  )
+}
+
 function TurnActivity({
   turn,
   active,
@@ -295,9 +301,7 @@ function TurnActivity({
     <>
       {active ? (
         <>
-          <Text c="dimmed" size="sm">
-            Working for {elapsedLabel}
-          </Text>
+          <TurnTimer elapsedLabel={elapsedLabel} />
           <Text className="animate-pulse text-foreground-secondary" size="sm">
             {status}
           </Text>
@@ -333,16 +337,10 @@ function TurnResponse({
   const active = isConversationTurnActive(turn)
   const planning = conversation && !turn.runId
   const assistantText = planning ? getPlanningMessage(turn) : turn.assistantText
-  const plan =
-    planning && (turn.implementationPlan ?? extractImplementationPlan(turn.assistantText))
   return (
     <>
       {assistantText ? (
-        !active && plan && conversation ? (
-          <PlanMessageLink conversation={conversation} planId={turn.id} message={assistantText} />
-        ) : (
-          <AssistantMarkdown content={assistantText} />
-        )
+        <AssistantMarkdown content={assistantText} />
       ) : (
         !active && <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
       )}
@@ -355,7 +353,7 @@ function TurnResponse({
   )
 }
 
-function Turn({
+const Turn = memo(function Turn({
   onPermission,
   onOpenDiff,
   onOpenAttachment,
@@ -424,7 +422,7 @@ function Turn({
       </div>
     </Stack>
   )
-}
+})
 
 function useConversation(
   projectId: string | undefined,
@@ -433,9 +431,11 @@ function useConversation(
 ): ConversationController {
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const currentConversation = useRef(conversation)
+  const selectionChanged = useRef(onConversationChange)
   useEffect(() => {
     currentConversation.current = conversation
-  }, [conversation])
+    selectionChanged.current = onConversationChange
+  }, [conversation, onConversationChange])
   const [error, setError] = useState<string | null>(null)
   const [draftTarget, setDraftTarget] = useTabValue<ConversationModelTarget | null>(
     'conversation-target',
@@ -443,31 +443,28 @@ function useConversation(
   )
   const creatingRef = useRef(false)
 
-  const request = useCallback(
-    async (input: ConversationRequest): Promise<void> => {
-      setError(null)
-      try {
-        const reply = await window.api.conversations.request(input)
-        if (!reply.ok) throw new Error(reply.error)
-        if (reply.conversation) {
-          setConversation(reply.conversation)
-          if (input.action === 'send')
-            onConversationChange({
-              conversationId: reply.conversation.id,
-              projectId: reply.conversation.projectId
-            })
-        }
-      } catch (cause) {
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'Conversation controls are unavailable. Open this application in Electron.'
-        )
-        if (input.action === 'send') throw cause
+  const request = useCallback(async (input: ConversationRequest): Promise<void> => {
+    setError(null)
+    try {
+      const reply = await window.api.conversations.request(input)
+      if (!reply.ok) throw new Error(reply.error)
+      if (reply.conversation) {
+        setConversation(reply.conversation)
+        if (input.action === 'send')
+          selectionChanged.current({
+            conversationId: reply.conversation.id,
+            projectId: reply.conversation.projectId
+          })
       }
-    },
-    [onConversationChange]
-  )
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'Conversation controls are unavailable. Open this application in Electron.'
+      )
+      if (input.action === 'send') throw cause
+    }
+  }, [])
 
   useEffect(() => {
     const reset = setTimeout(() => {
@@ -488,12 +485,8 @@ function useConversation(
     }
   }, [conversationId, projectId, request])
 
-  return {
-    active: isConversationTurnActive(conversation?.turns.at(-1)),
-    conversation,
-    error,
-    target: conversation?.target ?? draftTarget,
-    respondToPermission: (activityId, decision) =>
+  const respondToPermission = useCallback(
+    (activityId: string, decision: PermissionDecision): Promise<void> =>
       conversation
         ? request({
             action: 'respondToPermission',
@@ -502,6 +495,15 @@ function useConversation(
             decision
           })
         : Promise.resolve(),
+    [conversation, request]
+  )
+
+  return {
+    active: isConversationTurnActive(conversation?.turns.at(-1)),
+    conversation,
+    error,
+    target: conversation?.target ?? draftTarget,
+    respondToPermission,
     selectTarget: (target) => {
       if (conversation)
         return request({ action: 'selectTarget', conversationId: conversation.id, target })
@@ -566,11 +568,7 @@ function ConversationHeader({
   onOpenWorkItem: (workItemId: string) => void
 }): React.JSX.Element {
   const label =
-    stage === 'implementing' || stage === 'implementation_pending'
-      ? 'Implementation'
-      : stage === 'review'
-        ? 'Review'
-        : 'Planning'
+    stage === 'implementing' ? 'Implementation' : stage === 'review' ? 'Review' : 'Planning'
   const color =
     label === 'Implementation'
       ? '!bg-kanban-running'
@@ -624,7 +622,8 @@ export default function ConversationView({
   const { statuses } = useProviderStatuses()
   const panelVersion = useRef(0)
   const { workItem } = usePlanningContext(conversation)
-  const proposal = workItem ? getPlanningProposal(conversation, workItem) : null
+  const implementation = conversation?.purpose === 'implementation'
+  const proposal = workItem && !implementation ? getPlanningProposal(conversation, workItem) : null
   const planningBlocked = Boolean(
     workItem && !conversation?.implementationRun && !canContinuePlanning(workItem)
   )
@@ -635,30 +634,48 @@ export default function ConversationView({
   const modelBlocked = Boolean(
     (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
   )
-  const stage = workItem ? getWorkItemLifecycle(workItem.timeline) : null
-  const targets: AvailableModelTarget[] = statuses.flatMap((status) =>
-    status.available
-      ? status.models.map((model) => ({
-          providerId: status.id,
-          modelId: model.id,
-          name: `${model.name} · ${providerNames[status.id]}`,
-          efforts: model.efforts,
-          defaultEffort: model.defaultEffort,
-          capabilities: model.capabilities
-        }))
-      : []
+  const stage = implementation ? 'implementing' : 'planning'
+  const targets = useMemo<AvailableModelTarget[]>(
+    () =>
+      statuses.flatMap((status) =>
+        status.available
+          ? status.models.map((model) => ({
+              providerId: status.id,
+              modelId: model.id,
+              name: `${model.name} · ${providerNames[status.id]}`,
+              efforts: model.efforts,
+              defaultEffort: model.defaultEffort,
+              capabilities: model.capabilities
+            }))
+          : []
+      ),
+    [statuses]
   )
 
-  const openAttachment = async (turnId: string, index: number, name: string): Promise<void> => {
-    if (!conversation) return
-    showSupportingPanel({
-      id: `attachment:${conversation.id}:${turnId}:${index}`,
-      title: name,
-      content: (
-        <SavedAttachmentPreview conversationId={conversation.id} turnId={turnId} index={index} />
-      )
-    })
-  }
+  const openAttachment = useCallback(
+    async (turnId: string, index: number, name: string): Promise<void> => {
+      if (!conversation?.id) return
+      showSupportingPanel({
+        id: `attachment:${conversation.id}:${turnId}:${index}`,
+        title: name,
+        content: (
+          <SavedAttachmentPreview conversationId={conversation.id} turnId={turnId} index={index} />
+        )
+      })
+    },
+    [conversation, showSupportingPanel]
+  )
+
+  const openDiff = useCallback(
+    (diff: string, file?: string): void => {
+      panelVersion.current++
+      showSupportingPanel({
+        title: 'Git diff',
+        content: <DiffPreview key={panelVersion.current} diff={diff} file={file} />
+      })
+    },
+    [showSupportingPanel]
+  )
 
   return (
     <main className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col">
@@ -672,21 +689,15 @@ export default function ConversationView({
           stage={stage}
           workItem={workItem}
         />
-        {workItem && <PlanningEstimate workItem={workItem} />}
+        {workItem && !implementation && <PlanningEstimate workItem={workItem} />}
         <Stack aria-live="polite">
           {conversation?.turns.map((turn) => (
             <Turn
               key={turn.id}
               conversation={workItem && conversation ? conversation : undefined}
               onPermission={respondToPermission}
-              onOpenDiff={(diff, file) => {
-                panelVersion.current++
-                showSupportingPanel({
-                  title: 'Git diff',
-                  content: <DiffPreview key={panelVersion.current} diff={diff} file={file} />
-                })
-              }}
-              onOpenAttachment={(turnId, index, name) => void openAttachment(turnId, index, name)}
+              onOpenDiff={openDiff}
+              onOpenAttachment={openAttachment}
               turn={turn}
             />
           ))}
@@ -707,7 +718,7 @@ export default function ConversationView({
           !run &&
           !planningBlocked &&
           ['failed', 'interrupted'].includes(conversation?.turns.at(-1)?.status ?? '') && (
-            <RetryPlanningButton
+            <RetryConversationButton
               disabled={active || estimatePending || modelBlocked}
               retry={() =>
                 send(
@@ -717,7 +728,21 @@ export default function ConversationView({
               }
             />
           )}
+        {implementation && conversation && (
+          <ImplementationActions
+            modelBlocked={modelBlocked}
+            conversation={conversation}
+            onOpenDiff={(diff) => {
+              panelVersion.current++
+              showSupportingPanel({
+                title: 'Worktree changes',
+                content: <DiffPreview key={panelVersion.current} diff={diff} />
+              })
+            }}
+          />
+        )}
         <ConversationComposer
+          implementation={implementation}
           active={active || estimatePending}
           blocked={modelBlocked || planningBlocked}
           defaultPermission={

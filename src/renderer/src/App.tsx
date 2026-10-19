@@ -1,3 +1,4 @@
+import { ConversationNavigationContext } from './components/conversationNavigationContext'
 import { Project } from './models/Project'
 import { type KanbanColumnId, type KanbanItemOrder } from './models/kanban'
 import { WorkItem } from './models/WorkItem'
@@ -33,7 +34,8 @@ interface AppState {
     name: string,
     description: string,
     color: string,
-    checks: ProjectCheck[]
+    checks: ProjectCheck[],
+    commitInstructions: string
   ) => Promise<string | null>
   editWorkItem: (
     workItem: WorkItem,
@@ -89,8 +91,8 @@ function useAppState(): AppState {
       return false
     }
     const nextProjects = reply.projects.map(
-      ({ id, name, description, color, repositoryLocation, checks }) =>
-        new Project(name, description, color, repositoryLocation, id, checks)
+      ({ id, name, description, color, repositoryLocation, checks, commitInstructions }) =>
+        new Project(name, description, color, repositoryLocation, id, checks, commitInstructions)
     )
     const nextWorkItems = reply.workItems.map(
       ({
@@ -102,7 +104,8 @@ function useAppState(): AppState {
         ordering,
         timeline,
         promotion,
-        workspace
+        workspace,
+        implementationRuns
       }) =>
         new WorkItem(
           projectId,
@@ -113,7 +116,8 @@ function useAppState(): AppState {
           id,
           timeline,
           promotion,
-          workspace
+          workspace,
+          implementationRuns
         )
     )
     projectsRef.current = nextProjects
@@ -186,11 +190,19 @@ function useAppState(): AppState {
     name: string,
     description: string,
     color: string,
-    checks: ProjectCheck[]
+    checks: ProjectCheck[],
+    commitInstructions: string
   ): Promise<string | null> =>
-    sendRequest({ action: 'edit', projectId: project.id, name, description, color, checks }).then(
-      (reply) =>
-        reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
+    sendRequest({
+      action: 'edit',
+      projectId: project.id,
+      name,
+      description,
+      color,
+      checks,
+      commitInstructions
+    }).then((reply) =>
+      reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
     )
 
   const deleteProject = async (project: Project): Promise<void> => {
@@ -341,12 +353,14 @@ function WorkItemWorkspace({
   onBack,
   onOpenConversation,
   planningConversationId,
+  implementationConversationId,
   state,
   workItem
 }: {
   onBack: (permanent?: boolean) => void
   onOpenConversation: (conversationId: string) => void
   planningConversationId: string | null
+  implementationConversationId: string | null
   state: AppState
   workItem: WorkItem
 }): React.JSX.Element {
@@ -363,6 +377,7 @@ function WorkItemWorkspace({
       }
       onOpenConversation={onOpenConversation}
       planningConversationId={planningConversationId}
+      implementationConversationId={implementationConversationId}
       workItem={workItem}
     />
   )
@@ -530,8 +545,8 @@ function WorkspaceTabContent({
             tabs.open({ kind: 'project', entityId: project.id }, permanent, tab.id)
           }
           onDelete={() => state.deleteProject(project)}
-          onEdit={(name, description, color, checks) =>
-            state.editProject(project, name, description, color, checks)
+          onEdit={(name, description, color, checks, commitInstructions) =>
+            state.editProject(project, name, description, color, checks, commitInstructions)
           }
         />
       ) : null
@@ -540,8 +555,15 @@ function WorkspaceTabContent({
       const item = state.workItems.find(({ id }) => id === content.entityId)
       return item ? (
         <WorkItemWorkspace
+          implementationConversationId={
+            conversations.find(
+              ({ workItemId, purpose }) => workItemId === item.id && purpose === 'implementation'
+            )?.id ?? null
+          }
           planningConversationId={
-            conversations.find(({ workItemId }) => workItemId === item.id)?.id ?? null
+            conversations.find(
+              ({ workItemId, purpose }) => workItemId === item.id && purpose !== 'implementation'
+            )?.id ?? null
           }
           onBack={(permanent = false) =>
             tabs.open({ kind: 'project', entityId: item.projectId }, permanent, tab.id)
@@ -663,42 +685,52 @@ function Workspace(): React.JSX.Element {
   const title = (tab: WorkspaceTab): string => tabTitle(tab, state, conversations.conversations)
   return (
     <>
-      <WorkbenchLayout
-        context={active ? title(active) : 'Workspace'}
-        terminalScope={terminalScope}
-        supportingContextKey={active?.id ?? 'empty'}
-        supportingSections={workspaceSupportingSections({
-          tab: active,
-          projects: state.projects,
-          workItems: state.workItems,
-          conversations: conversations.conversations,
-          runs: state.agentRuns,
-          onOpenWorkItem: (item) => tabs.open({ kind: 'workItem', entityId: item.id }, true)
-        })}
-        hasContent={ready && !!tabs.session.tabs.length}
-        navigation={
-          <WorkspaceNavigation
-            state={state}
-            tabs={tabs}
-            conversations={conversations}
-            newProjectOpen={newProjectOpen}
-            onNewProject={() => setNewProjectOpen(true)}
-          />
+      <ConversationNavigationContext.Provider
+        value={(conversation) =>
+          tabs.open(
+            { kind: 'conversation', entityId: conversation.id, projectId: conversation.projectId },
+            true,
+            activeTabId(tabs.getSession()) ?? undefined
+          )
         }
       >
-        {ready && (
-          <WorkspaceEditors tabs={tabs} title={title}>
-            {(tab) => (
-              <WorkspaceTabContent
-                tab={tab}
-                tabs={tabs}
-                state={state}
-                conversations={conversations.conversations}
-              />
-            )}
-          </WorkspaceEditors>
-        )}
-      </WorkbenchLayout>
+        <WorkbenchLayout
+          context={active ? title(active) : 'Workspace'}
+          terminalScope={terminalScope}
+          supportingContextKey={active?.id ?? 'empty'}
+          supportingSections={workspaceSupportingSections({
+            tab: active,
+            projects: state.projects,
+            workItems: state.workItems,
+            conversations: conversations.conversations,
+            runs: state.agentRuns,
+            onOpenWorkItem: (item) => tabs.open({ kind: 'workItem', entityId: item.id }, true)
+          })}
+          hasContent={ready && !!tabs.session.tabs.length}
+          navigation={
+            <WorkspaceNavigation
+              state={state}
+              tabs={tabs}
+              conversations={conversations}
+              newProjectOpen={newProjectOpen}
+              onNewProject={() => setNewProjectOpen(true)}
+            />
+          }
+        >
+          {ready && (
+            <WorkspaceEditors tabs={tabs} title={title}>
+              {(tab) => (
+                <WorkspaceTabContent
+                  tab={tab}
+                  tabs={tabs}
+                  state={state}
+                  conversations={conversations.conversations}
+                />
+              )}
+            </WorkspaceEditors>
+          )}
+        </WorkbenchLayout>
+      </ConversationNavigationContext.Provider>
       {(state.persistenceError || tabs.error) && (
         <div
           className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-sm bg-background-secondary p-3 text-foreground"

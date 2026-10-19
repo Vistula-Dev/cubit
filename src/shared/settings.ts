@@ -22,6 +22,7 @@ export const preferenceSchema = z
     'workItem.richTextControls': z.boolean().default(true),
     'planning.estimateTarget': conversationModelTargetSchema.nullable().default(null),
     'planning.planningTarget': conversationModelTargetSchema.nullable().default(null),
+    'implementation.target': conversationModelTargetSchema.nullable().default(null),
     'conversation.defaultProvider': z.enum(providerIds).default('codex')
   })
   .strict()
@@ -54,6 +55,7 @@ export const settingsPatchSchema = z.object(preferencePatchShape).strict().exten
 })
 export const settingsRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('read') }).strict(),
+  z.object({ action: z.literal('resetAll') }).strict(),
   z.object({ action: z.literal('openFile') }).strict(),
   z.object({ action: z.literal('patch'), patch: settingsPatchSchema }).strict(),
   z

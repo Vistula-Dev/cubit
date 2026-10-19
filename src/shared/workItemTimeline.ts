@@ -32,13 +32,7 @@ export const workItemTimelineEntryTypes = [
   'implementation_plan_rejected',
   'git_worktree_created',
   'implementation_started',
-  'implementation_resumed',
-  'implementation_paused',
-  'implementation_cancelled',
-  'implementation_agent_delta',
-  'implementation_tool_used',
-  'implementation_command_run',
-  'implementation_finished',
+  'implementation_accepted',
   'checks_started',
   'check_successful',
   'check_failed',
@@ -70,13 +64,7 @@ export const workItemTimelineEntryCatalog = {
   implementation_plan_rejected: { label: 'Implementation Plan Rejected', level: 'decision' },
   git_worktree_created: { label: 'Git Worktree Created', level: 'info' },
   implementation_started: { label: 'Implementation Started', level: 'decision' },
-  implementation_resumed: { label: 'Implementation Resumed', level: 'decision' },
-  implementation_paused: { label: 'Implementation Paused', level: 'decision' },
-  implementation_cancelled: { label: 'Implementation Cancelled', level: 'decision' },
-  implementation_agent_delta: { label: 'Implementation Agent Delta', level: 'debug' },
-  implementation_tool_used: { label: 'Implementation Tool Used', level: 'debug' },
-  implementation_command_run: { label: 'Implementation Command Run', level: 'debug' },
-  implementation_finished: { label: 'Implementation Finished', level: 'info' },
+  implementation_accepted: { label: 'Implementation Accepted', level: 'decision' },
   checks_started: { label: 'Checks Started', level: 'info' },
   check_successful: { label: 'Check Successful', level: 'debug' },
   check_failed: { label: 'Check Failed', level: 'debug' },
@@ -107,9 +95,6 @@ const entryWithoutPayloadSchema = z
     type: z.enum([
       'work_item_created',
       'execution_proposal_requested',
-      'implementation_resumed',
-      'implementation_paused',
-      'implementation_cancelled',
       'checks_started',
       'moved_to_draft',
       'moved_to_planning',
@@ -229,34 +214,13 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
   z
     .object({
       ...baseEntry,
-      type: z.literal('implementation_agent_delta'),
-      payload: z.object({ content: z.string().max(1_000_000) }).strict()
-    })
-    .strict(),
-  z
-    .object({
-      ...baseEntry,
-      type: z.literal('implementation_tool_used'),
+      type: z.literal('implementation_accepted'),
       payload: z
-        .object({ tool: z.string().min(1).max(500), parameters: z.string().max(1_000_000) })
-        .strict()
-    })
-    .strict(),
-  z
-    .object({
-      ...baseEntry,
-      type: z.literal('implementation_command_run'),
-      payload: z
-        .object({ command: z.string().min(1).max(100_000), output: z.string().max(1_000_000) })
-        .strict()
-    })
-    .strict(),
-  z
-    .object({
-      ...baseEntry,
-      type: z.literal('implementation_finished'),
-      payload: z
-        .object({ output: z.string().max(1_000_000) })
+        .object({
+          output: z.string().max(1_000_000),
+          commit: z.string().regex(/^[0-9a-f]{40,64}$/),
+          message: z.string().min(1).max(10_000)
+        })
         .strict()
         .optional()
     })

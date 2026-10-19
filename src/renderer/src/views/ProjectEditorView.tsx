@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Group, Stack, Text, UnstyledButton } from '@mantine/core'
+import { Group, Stack, Text, Textarea, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
 import { ProjectChecksInput } from '../components/ProjectChecksInput'
 import { ProjectColorInput } from '../components/ProjectColorInput'
@@ -34,27 +34,55 @@ function ProjectEditorSection({
   )
 }
 
+function ProjectIdentityFields({ editor }: { editor: ProjectEditor }): React.JSX.Element {
+  return (
+    <Group wrap="nowrap" align="start">
+      <div className="min-w-0 flex-1">
+        <WorkItemNameInput
+          placeholder="Project name"
+          value={editor.draft.name}
+          onChange={(name) => editor.update({ name })}
+          onBlur={() => void editor.save()}
+        />
+      </div>
+      <ProjectColorInput
+        color={editor.draft.color}
+        onChange={(color) => {
+          editor.update({ color })
+          void editor.save()
+        }}
+      />
+    </Group>
+  )
+}
+
+function ProjectCommitInstructions({ editor }: { editor: ProjectEditor }): React.JSX.Element {
+  return (
+    <ProjectEditorSection editor={editor}>
+      <Textarea
+        label="Commit message instructions"
+        description="Overrides the repository's commit message format instructions."
+        value={editor.draft.commitInstructions}
+        autosize
+        minRows={3}
+        maxRows={10}
+        maxLength={100_000}
+        onChange={(event) => editor.update({ commitInstructions: event.currentTarget.value })}
+        classNames={{
+          input: '!bg-background !text-foreground !border-foreground-secondary/40',
+          label: '!text-foreground',
+          description: '!text-foreground-secondary'
+        }}
+      />
+    </ProjectEditorSection>
+  )
+}
+
 function ProjectEditorFields({ editor }: { editor: ProjectEditor }): React.JSX.Element {
   const { reply } = useSettings()
   return (
     <>
-      <Group wrap="nowrap" align="start">
-        <div className="min-w-0 flex-1">
-          <WorkItemNameInput
-            placeholder="Project name"
-            value={editor.draft.name}
-            onChange={(name) => editor.update({ name })}
-            onBlur={() => void editor.save()}
-          />
-        </div>
-        <ProjectColorInput
-          color={editor.draft.color}
-          onChange={(color) => {
-            editor.update({ color })
-            void editor.save()
-          }}
-        />
-      </Group>
+      <ProjectIdentityFields editor={editor} />
       <ProjectEditorSection editor={editor}>
         <WorkItemDescriptionEditor
           description={editor.draft.description}
@@ -64,6 +92,7 @@ function ProjectEditorFields({ editor }: { editor: ProjectEditor }): React.JSX.E
           hideToolbar={!reply.settings['workItem.richTextControls']}
         />
       </ProjectEditorSection>
+      <ProjectCommitInstructions editor={editor} />
       <ProjectEditorSection editor={editor}>
         <ProjectChecksInput
           checks={editor.draft.checks}

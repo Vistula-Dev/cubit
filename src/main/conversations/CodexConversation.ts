@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { implementationPlanSchema } from '../../shared/implementationPlan.ts'
 import { extractImplementationPlan } from '../../shared/planning.ts'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -48,7 +49,7 @@ type ConversationConnector = (
   target: ConversationModelTarget | null
 ) => Promise<CodexConnection>
 
-const implementationInstructions = `Work only inside the current Git worktree. You may create commits and temporary branches for this Implementation Run, but finish on its primary branch with one HEAD. Never modify, merge, rebase, or check out a branch used by another worktree. Never fetch, pull, push, create a pull request, deploy, release, or otherwise interact with a remote repository. Do not read or write files outside the current repository. Follow the supplied execution limit and stop cleanly when interrupted.`
+const implementationInstructions = `Implement through an iterative conversation. Work only inside the current Git worktree. Stay on its primary branch; temporary branches are allowed for complex work, but return to the primary branch with one HEAD before presenting changes. Never create commits: the application commits only when the user accepts the implementation. Never modify, merge, rebase, or check out a branch used by another worktree. Never interact with Git remotes, publish, deploy, or cause external side effects through tools or MCPs. You may read files outside the repository, but never create, edit, or remove them. Follow repository instructions unless they conflict with these boundaries. For turns lasting longer than two minutes, provide brief progress updates at least once a minute explaining actual work and any blockers. Stop cleanly when interrupted.`
 
 export class CodexConversation {
   readonly id: string
@@ -66,7 +67,8 @@ export class CodexConversation {
   private finishing?: Promise<void>
   private startupController?: AbortController
   private outputLimitExceeded = false
-  private assistantItemId?: string
+  private readonly assistantItems = new Map<string, string>()
+  private planError?: string
   private planningIsAbsurd = false
   private stopError?: unknown
   private stopping = false
@@ -102,7 +104,8 @@ export class CodexConversation {
       updatedAt: new Date().toISOString(),
       provider: { threadId: null, turnId: null },
       target: initialTarget,
-      workItemId: null
+      workItemId: null,
+      purpose: 'general'
     }
     this.id = this.record.id
     this.projectId = this.record.projectId
@@ -126,36 +129,19 @@ export class CodexConversation {
   }
 
   projection(): Conversation {
-    const seenRunIds = new Set<string>()
-    let previousTurn: ConversationTurnRecord | undefined
     return {
       ...this.record,
-      turns: this.record.turns.map((turn) => {
-        const legacyInjected = Boolean(
-          turn.runId &&
-          (!seenRunIds.has(turn.runId) ||
-            (previousTurn?.runId === turn.runId && previousTurn.status === 'interrupted'))
-        )
-        if (turn.runId) seenRunIds.add(turn.runId)
-        previousTurn = turn
-        return {
-          ...turn,
-          messages: turn.messages.map((message) => ({ ...message })),
-          activities: turn.activities.map((activity) => ({ ...activity })),
-          promptOrigin:
-            turn.promptOrigin === 'injected' || legacyInjected ? 'injected' : ('user' as const),
-          prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
-          assistantText: turn.messages
-            .filter(({ role }) => role === 'assistant')
-            .map(({ content }) => content)
-            .join('')
-        }
-      })
+      turns: this.record.turns.map((turn) => ({
+        ...turn,
+        messages: turn.messages.map((message) => ({ ...message })),
+        activities: turn.activities.map((activity) => ({ ...activity })),
+        prompt: turn.messages.find(({ role }) => role === 'user')?.content ?? '',
+        assistantText: turn.messages
+          .filter(({ role }) => role === 'assistant')
+          .map(({ content }) => content)
+          .join('')
+      }))
     }
-  }
-
-  retainRunHistory(turns: ConversationTurnRecord[]): void {
-    this.record.turns = turns
   }
 
   async send(
@@ -206,7 +192,8 @@ export class CodexConversation {
     this.permissionRunId = governed?.runId
     this.turnPermission = options.permission ?? (governed ? 'allowAll' : 'restricted')
     this.outputLimitExceeded = false
-    this.assistantItemId = undefined
+    this.assistantItems.clear()
+    this.planError = undefined
     this.planningIsAbsurd = options.planningIsAbsurd ?? false
     this.stopError = undefined
     this.touch(now)
@@ -250,6 +237,7 @@ export class CodexConversation {
         }
       }
       await this.changed()
+      let restoredFromHistory = false
       const { connection, threadId } = await (async () => {
         for (let attempt = 0; ; attempt++) {
           try {
@@ -291,9 +279,22 @@ export class CodexConversation {
           } catch (error) {
             await this.pendingProcessStop
             if (attempt > 0 || !this.active || startupController.signal.aborted) throw error
+            if (this.record.provider.threadId) {
+              this.record.provider.threadId = null
+              restoredFromHistory = true
+            }
           }
         }
       })()
+      const turnPrompt = restoredFromHistory
+        ? `The provider session was lost. Continue using this retained conversation history, preserving existing work.\n\n${this.record.turns
+            .slice(0, -1)
+            .map((previous) =>
+              previous.messages.map(({ role, content }) => `${role}: ${content}`).join('\n')
+            )
+            .join('\n\n')
+            .slice(-100_000)}\n\nCurrent request:\n${prompt}`
+        : prompt
       const started = await connection.process.request(
         'turn/start',
         {
@@ -317,8 +318,8 @@ export class CodexConversation {
             {
               type: 'text',
               text: attachmentPaths.length
-                ? `${prompt}\n\nAttached files:\n${attachmentPaths.join('\n')}`
-                : prompt
+                ? `${turnPrompt}\n\nAttached files:\n${attachmentPaths.join('\n')}`
+                : turnPrompt
             },
             ...attachmentInputs
           ],
@@ -477,7 +478,16 @@ export class CodexConversation {
         typeof value === 'object' &&
         value !== null &&
         'method' in value &&
-        value.method === 'item/agentMessage/delta'
+        (value.method === 'item/agentMessage/delta' ||
+          (value.method === 'item/completed' &&
+            'params' in value &&
+            typeof value.params === 'object' &&
+            value.params !== null &&
+            'item' in value.params &&
+            typeof value.params.item === 'object' &&
+            value.params.item !== null &&
+            'type' in value.params.item &&
+            (value.params.item.type === 'plan' || value.params.item.type === 'agentMessage')))
       )
         codexConversationMessageSchema.parse(value)
       return false
@@ -508,24 +518,7 @@ export class CodexConversation {
     }
     if (message.method === 'item/agentMessage/delta') {
       if (!this.acceptsTurn(message.params.turnId)) return false
-      if (this.outputLimitExceeded) return true
-      const turn = this.record.turns.at(-1)
-      if (turn && this.active) {
-        const assistant = turn.messages.find(({ role }) => role === 'assistant')
-        const separator =
-          assistant?.content && this.assistantItemId !== message.params.itemId ? '\n\n' : ''
-        const delta = separator + message.params.delta
-        if ((assistant?.content.length ?? 0) + delta.length > conversationTextMax) {
-          this.outputLimitExceeded = true
-          void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
-          return true
-        }
-        if (assistant) assistant.content += delta
-        else turn.messages.push(this.message('assistant', delta))
-        this.assistantItemId = message.params.itemId
-        this.touch()
-        void this.changed().catch((error: unknown) => this.persistFailure(error))
-      }
+      this.updateAssistantText(message.params.itemId, message.params.delta, true)
       return true
     }
     if (message.method === 'turn/completed') {
@@ -544,7 +537,22 @@ export class CodexConversation {
     }
     if (!this.acceptsTurn(message.params.turnId)) return false
     if (message.method === 'item/started' || message.method === 'item/completed') {
-      this.recordActivityItem(message.params.item, message.method === 'item/completed')
+      const { item } = message.params
+      const completed = message.method === 'item/completed'
+      if (item.type === 'agentMessage') {
+        if (completed) this.updateAssistantText(item.id, item.text)
+      } else if (item.type === 'plan') {
+        const turn = this.record.turns.at(-1)
+        if (completed && turn && this.record.workItemId && !turn.runId) {
+          const plan = implementationPlanSchema.safeParse(item.text)
+          this.planError = plan.success
+            ? undefined
+            : 'The agent returned an empty or oversized implementation plan. Ask it to generate the plan again.'
+          turn.implementationPlan = plan.success ? plan.data : undefined
+          this.touch()
+          void this.changed().catch((error: unknown) => this.persistFailure(error))
+        }
+      } else this.recordActivityItem(item, completed)
       return true
     }
     if (message.method === 'item/commandExecution/outputDelta') {
@@ -617,6 +625,30 @@ export class CodexConversation {
     return true
   }
 
+  private updateAssistantText(itemId: string, text: string, append = false): void {
+    const turn = this.record.turns.at(-1)
+    if (!turn || !this.active || this.outputLimitExceeded) return
+    const next = append ? (this.assistantItems.get(itemId) ?? '') + text : text
+    const length =
+      [...this.assistantItems].reduce(
+        (total, [id, content]) => total + (id === itemId ? 0 : content.length),
+        next.length
+      ) +
+      Math.max(0, this.assistantItems.size - (this.assistantItems.has(itemId) ? 1 : 0)) * 2
+    if (length > conversationTextMax) {
+      this.outputLimitExceeded = true
+      void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
+      return
+    }
+    this.assistantItems.set(itemId, next)
+    const content = [...this.assistantItems.values()].join('\n\n')
+    const assistant = turn.messages.find(({ role }) => role === 'assistant')
+    if (assistant) assistant.content = content
+    else turn.messages.push(this.message('assistant', content))
+    this.touch()
+    void this.changed().catch((error: unknown) => this.persistFailure(error))
+  }
+
   private finish(status: 'completed' | 'interrupted' | 'failed', error?: unknown): Promise<void> {
     return (this.finishing ??= this.finishTurn(status, error))
   }
@@ -651,11 +683,21 @@ export class CodexConversation {
         const plan =
           assistant && extractImplementationPlan(assistant.content, this.planningIsAbsurd)
         if (assistant && plan) {
-          turn.implementationPlan = plan
+          turn.implementationPlan ??= plan
           const confirmation = assistant.content.slice(0, assistant.content.indexOf(plan)).trim()
           assistant.content = confirmation || 'Implementation plan created.'
         }
       }
+      if (status === 'completed' && this.planError && !turn.implementationPlan) {
+        status = 'failed'
+        error = this.planError
+      }
+      if (
+        status === 'completed' &&
+        turn.implementationPlan &&
+        !turn.messages.some(({ role, content }) => role === 'assistant' && content.trim())
+      )
+        turn.messages.push(this.message('assistant', 'Implementation plan created.'))
       const message = status === 'failed' ? safeError(error) : null
       turn.status = status
       turn.error = message
@@ -676,16 +718,6 @@ export class CodexConversation {
 
   private finishStop(): Promise<void> {
     return this.finish(this.stopError === undefined ? 'interrupted' : 'failed', this.stopError)
-  }
-
-  async finishRun(runId: string): Promise<void> {
-    if (this.active || this.record.turns.at(-1)?.runId !== runId)
-      throw new Error('Implementation Run cannot be finished now.')
-    this.runPermissions.clear()
-    this.permissionRunId = undefined
-    this.record.provider = { threadId: null, turnId: null }
-    this.touch()
-    await this.changed()
   }
 
   private declinePendingElicitations(): void {

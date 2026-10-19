@@ -99,7 +99,7 @@ test('acceptance versions hide identical proposals and allow a changed plan to b
   const revisedId = addPlan(revised)
   assert.deepEqual(getPlanningProposal(conversation, workItem), { id: revisedId, content: revised })
   assert.equal(getSavedPlans(workItem)[0].content, plan)
-  assert.equal(getWorkItemLifecycle(workItem.timeline), 'planning_completed')
+  assert.equal(getWorkItemLifecycle(workItem.timeline), 'planning')
 })
 
 test('only explicit requests make the estimate pending, while failures stay in planning', () => {
@@ -166,6 +166,10 @@ test('planning messages show confirmations while plan Markdown remains a separat
     getPlanningMessage({ assistantText: plan, status: 'completed' }),
     'Implementation plan created.'
   )
+  for (const status of ['completed', 'failed', 'interrupted'] as const) {
+    const incomplete = 'I wrote a plan.\n\n## Scope\n\nMissing required sections.'
+    assert.equal(getPlanningMessage({ assistantText: incomplete, status }), incomplete)
+  }
   assert.equal(
     getPlanningMessage({ assistantText: 'What should this feature do?', status: 'completed' }),
     'What should this feature do?'

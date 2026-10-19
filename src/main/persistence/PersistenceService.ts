@@ -28,8 +28,8 @@ export class PersistenceService {
     )
   }
 
-  workspaceDirectory(workItemId: string): string {
-    return join(this.userDataPath, 'workspaces', workItemId)
+  workspaceDirectory(workItemId: string, name: string): string {
+    return join(this.userDataPath, 'workspaces', workItemId, name)
   }
 
   private attachmentDirectory(conversationId: string): string {

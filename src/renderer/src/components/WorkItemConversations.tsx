@@ -4,32 +4,43 @@ import { ArrowRightIcon, ChatCircleTextIcon } from '@phosphor-icons/react'
 interface WorkItemConversationsProps {
   assistanceMode: boolean
   planningConversationId: string | null
+  implementationConversationId: string | null
   onOpenConversation: (id: string) => void
 }
 
 export function WorkItemConversations({
   assistanceMode,
   planningConversationId,
+  implementationConversationId,
   onOpenConversation
 }: WorkItemConversationsProps): React.JSX.Element | null {
-  if (!assistanceMode || !planningConversationId) return null
+  if (!assistanceMode || (!planningConversationId && !implementationConversationId)) return null
+  const conversations = [
+    { id: planningConversationId, label: 'Planning' },
+    { id: implementationConversationId, label: 'Implementation' }
+  ]
   return (
     <Stack component="section" aria-label="Conversations" gap="xs">
       <Text fw={600}>Conversations</Text>
-      <Button
-        aria-label="Open planning conversation"
-        variant="outline"
-        radius="md"
-        size="lg"
-        fullWidth
-        className="!border-dashed !border-kanban-planning/50 !bg-transparent !text-foreground hover:!bg-kanban-planning/10"
-        classNames={{ label: 'flex-1 text-left' }}
-        leftSection={<ChatCircleTextIcon aria-hidden size={22} className="text-kanban-planning" />}
-        rightSection={<ArrowRightIcon aria-hidden size={18} className="text-kanban-planning" />}
-        onClick={() => onOpenConversation(planningConversationId)}
-      >
-        Planning
-      </Button>
+      {conversations
+        .filter(({ id }) => id)
+        .map(({ id, label }) => (
+          <Button
+            key={id}
+            aria-label={`Open ${label.toLowerCase()} conversation`}
+            variant="outline"
+            radius="md"
+            size="lg"
+            fullWidth
+            className="!border-dashed !border-foreground-secondary/50 !bg-background !text-foreground hover:!bg-background-secondary"
+            classNames={{ label: 'flex-1 text-left' }}
+            leftSection={<ChatCircleTextIcon aria-hidden size={22} />}
+            rightSection={<ArrowRightIcon aria-hidden size={18} />}
+            onClick={() => onOpenConversation(id!)}
+          >
+            {label}
+          </Button>
+        ))}
     </Stack>
   )
 }

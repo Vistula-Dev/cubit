@@ -17,6 +17,7 @@ interface WorkItemViewProps {
   onDelete: () => void
   onEdit: (name: string, description: string, assistanceMode: boolean) => Promise<string | null>
   onOpenConversation: (conversationId: string) => void
+  implementationConversationId: string | null
   planningConversationId: string | null
   projectName: string
   workItem: WorkItem
@@ -147,6 +148,7 @@ function WorkItemDetails({
   onClose,
   onDelete,
   onOpenConversation,
+  implementationConversationId,
   planningConversationId,
   projectName,
   workItem,
@@ -179,6 +181,7 @@ function WorkItemDetails({
       <WorkItemConversations
         assistanceMode={workItem.assistanceMode}
         planningConversationId={planningConversationId}
+        implementationConversationId={implementationConversationId}
         onOpenConversation={(id) => void controls.openConversation(id)}
       />
       <WorkItemActions

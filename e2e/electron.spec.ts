@@ -70,9 +70,6 @@ lines.on('line', (line) => {
     const implementation = request.params.input.some((item) => item.type === 'text' && item.text.startsWith('Implement the approved Implementation Plan'))
     if (implementation) {
       require('node:fs').writeFileSync(require('node:path').join(runDirectory, 'implemented-' + turn + '.txt'), 'done')
-      const git = (args) => require('node:child_process').execFileSync('git', args, { cwd: runDirectory })
-      git(['add', '.'])
-      git(['-c', 'user.name=E2E', '-c', 'user.email=e2e@example.com', 'commit', '-m', 'implement'])
     }
     if (request.params.input.some((item) => item.type === 'text' && item.text.startsWith('$review')) &&
         JSON.stringify(request.params.input) !== JSON.stringify([
@@ -84,7 +81,7 @@ lines.on('line', (line) => {
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: planResponse || 'Retained response' } }), implementation ? 1000 : 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
@@ -332,10 +329,10 @@ test('provider settings show remaining quota, keep drafts between providers, and
   })
 })
 
-async function createWorkItem(prompt: string): Promise<void> {
+async function createWorkItem(prompt: string, repository = process.cwd()): Promise<void> {
   await openProjectCreation()
   let dialog = page.getByRole('dialog')
-  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
+  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(repository)
   await dialog.getByRole('button', { name: 'Create' }).click()
   await page
     .getByRole('region', { name: 'Projects', exact: true })
@@ -346,6 +343,15 @@ async function createWorkItem(prompt: string): Promise<void> {
   await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(prompt)
   await dialog.getByRole('button', { name: 'Create Work Item' }).click()
   await page.getByRole('main').getByText(prompt, { exact: true }).click()
+}
+
+async function expectTabIcon(name: string): Promise<void> {
+  const tab = page.getByRole('tab', { name, exact: true })
+  const icon = tab.locator('svg')
+  await expect(icon).toHaveCount(1)
+  const iconBounds = (await icon.boundingBox())!
+  const textBounds = (await tab.getByText(name, { exact: true }).boundingBox())!
+  expect(iconBounds.x + iconBounds.width).toBeLessThanOrEqual(textBounds.x)
 }
 
 function processTree(rootPid: number): number[] {
@@ -1222,11 +1228,22 @@ test('work item timeline filters levels and keeps details collapsed', async () =
   const document = JSON.parse(await readFile(path, 'utf8'))
   document.workItems[0].timeline.push(
     createWorkItemTimelineEntry({
-      type: 'implementation_tool_used',
+      type: 'check_successful',
       description: 'Debug detail',
-      payload: { tool: 'test', parameters: '{}' }
+      payload: {
+        checkId: randomUUID(),
+        name: 'Test',
+        command: 'test',
+        workingDirectory: '.',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+        outcome: 'pass'
+      }
     }),
-    createWorkItemTimelineEntry({ type: 'implementation_finished', description: 'Info detail' }),
+    createWorkItemTimelineEntry({ type: 'checks_started', description: 'Info detail' }),
     createWorkItemTimelineEntry({
       type: 'implementation_warning',
       description: 'Warning detail',
@@ -1243,13 +1260,9 @@ test('work item timeline filters levels and keeps details collapsed', async () =
   await launchApp()
   const timeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
   await expect(timeline.locator('li')).toHaveCount(5)
-  await expect(timeline.getByText('Implementation Tool Used', { exact: true })).toHaveCount(0)
+  await expect(timeline.getByText('Check Successful', { exact: true })).toHaveCount(0)
   await expect(timeline.getByText('Info detail', { exact: true })).toBeHidden()
-  await timeline
-    .locator('li')
-    .filter({ hasText: 'Implementation Finished' })
-    .locator('summary')
-    .click()
+  await timeline.locator('li').filter({ hasText: 'Checks Started' }).locator('summary').click()
   await expect(timeline.getByText('Info detail', { exact: true })).toBeVisible()
   await timeline.getByRole('combobox', { name: 'Minimum event level' }).click()
   await page.getByRole('option', { name: 'Debug', exact: true }).click()
@@ -1331,6 +1344,10 @@ test('Conversation sends with the keyboard', async () => {
     'data-combobox-active',
     'true'
   )
+  await expect(page.getByRole('option', { name: /Fake Model/ })).toHaveAttribute(
+    'data-combobox-selected',
+    'true'
+  )
   await search.press('Escape')
   await expect(target).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   const effort = page.getByRole('combobox', { name: 'Reasoning effort' })
@@ -1404,6 +1421,37 @@ test('chat skill autocomplete inserts a chip and invokes the skill natively', as
   await expect(composer).toHaveText('')
 })
 
+test('composer handles repeated letter and deletion keydowns without losing text', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  await expect(page.getByText('Ask Codex...', { exact: true })).toBeVisible()
+  await composer.click()
+  for (let count = 1; count <= 60; count++) {
+    await page.keyboard.down('a')
+    if (count % 10 === 0) await expect(composer).toHaveText('a'.repeat(count))
+  }
+  await page.keyboard.up('a')
+  for (let count = 59; count >= 0; count--) {
+    await page.keyboard.down('Backspace')
+    if (count % 10 === 0) await expect(composer).toHaveText('a'.repeat(count))
+  }
+  await page.keyboard.up('Backspace')
+  await expect(page.getByText('Ask Codex...', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+  await composer.pressSequentially('word '.repeat(30))
+  await page.keyboard.down(process.platform === 'darwin' ? 'Alt' : 'Control')
+  for (let count = 0; count < 30; count++) await page.keyboard.down('Backspace')
+  await page.keyboard.up('Backspace')
+  await page.keyboard.up(process.platform === 'darwin' ? 'Alt' : 'Control')
+  await expect(composer).toHaveText('')
+  await expect(page.getByText('Ask Codex...', { exact: true })).toBeVisible()
+})
+
 test('message lists hide the placeholder and Shift+Enter continues or exits the list', async () => {
   await createProject()
   await page
@@ -1417,7 +1465,8 @@ test('message lists hide the placeholder and Shift+Enter continues or exits the 
     ['- ', 'ul'],
     ['1. ', 'ol']
   ]) {
-    await composer.fill('')
+    await composer.press('ControlOrMeta+a')
+    await composer.press('Backspace')
     await expect(placeholder).toBeVisible()
     await composer.pressSequentially(marker)
     await expect(composer.locator(`${tag} > li`)).toHaveCount(1)
@@ -3298,7 +3347,15 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
 })
 
 test('planning proposals, estimate details and saved versions share the conversation sidebar', async () => {
-  await createWorkItem('Planning sidebar')
+  const repository = join(userData, 'repository')
+  await mkdir(repository)
+  execFileSync('git', ['init', '--initial-branch=main', repository])
+  execFileSync('git', ['config', 'user.name', 'E2E'], { cwd: repository })
+  execFileSync('git', ['config', 'user.email', 'e2e@example.com'], { cwd: repository })
+  execFileSync('git', ['commit', '--allow-empty', '-m', 'Initial commit'], { cwd: repository })
+  await createWorkItem('Planning sidebar', repository)
+  await expectTabIcon('E2E project')
+  await expectTabIcon('Planning sidebar')
   await page.getByRole('switch', { name: 'Assistance mode' }).check()
   const bound = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
@@ -3393,6 +3450,7 @@ test('planning proposals, estimate details and saved versions share the conversa
   await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
   await page.locator('[data-sidebar-row]').filter({ hasText: 'Planning sidebar' }).click()
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+  await expectTabIcon('Planning sidebar')
   const retry = page.getByRole('button', { name: 'Retry planning', exact: true })
   await expect(retry).toBeEnabled()
   await retry.click()
@@ -3443,6 +3501,25 @@ test('planning proposals, estimate details and saved versions share the conversa
     path: join(process.cwd(), 'output', 'playwright', 'planning-proposal.png')
   })
   await accept.click()
+  const implementationModal = page.getByRole('dialog', {
+    name: 'Start implementation',
+    exact: true
+  })
+  await expect(implementationModal).toBeVisible()
+  await implementationModal.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(viewer.getByText('Proposal', { exact: true })).toBeVisible()
+  await accept.click()
+  await implementationModal
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationModal).toHaveCount(0)
+  const implementationTab = page.getByRole('tab', {
+    name: 'Planning sidebar - Implementation',
+    exact: true
+  })
+  await expect(implementationTab).toHaveAttribute('aria-selected', 'true')
+  await expectTabIcon('Planning sidebar - Implementation')
+  await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
   await expect(viewer.getByText('Version 2', { exact: true })).toBeVisible()
   await expect(
     viewer.getByRole('button', { name: 'Accept implementation plan', exact: true })
@@ -3458,5 +3535,63 @@ test('planning proposals, estimate details and saved versions share the conversa
   await plans.getByRole('button').last().click()
   await expect(supporting.getByText('Version 1', { exact: true })).toBeVisible()
   const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
-  expect(state.ok && state.workItems[0].implementationRuns).toEqual([])
+  expect(state.ok && state.workItems[0].implementationRuns).toHaveLength(1)
+  if (!state.ok) throw new Error(state.error)
+  const implementation = await page.evaluate(async (projectId) => {
+    const reply = await window.api.conversations.request({ action: 'list', projectId })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.conversations?.find(({ purpose }) => purpose === 'implementation')
+  }, workItem.projectId)
+  expect(implementation).toBeTruthy()
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await page
+    .locator('[data-sidebar-row]')
+    .filter({ hasText: 'Planning sidebar - Implementation' })
+    .click()
+  await expect(
+    page.getByRole('button', { name: 'Accept implementation', exact: true })
+  ).toBeVisible()
+  await expect(page.getByRole('button', { name: 'View all changes', exact: true })).toBeEnabled()
+  const permissions = page.getByRole('combobox', { name: 'Permission level', exact: true })
+  await permissions.click()
+  await expect(page.getByRole('option', { name: 'Restricted', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Accept implementation', exact: true }).click()
+  await expect
+    .poll(async () => {
+      const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+      return state.ok && state.workItems[0].implementationRuns.at(-1)?.status
+    })
+    .toBe('completed')
+  await expect(
+    page.getByRole('button', { name: 'Accept implementation', exact: true })
+  ).toBeDisabled()
+  await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
+  const followUp = await page.evaluate(
+    ({ conversationId, content }) =>
+      window.api.conversations.request({
+        action: 'send',
+        conversationId,
+        prompt: `PLAN_RESPONSE:${content}\n\nFollow-up changes.`
+      }),
+    { conversationId: conversation.id, content: regenerated }
+  )
+  expect(followUp.ok).toBe(true)
+  const followUpAccept = page
+    .getByRole('group', { name: 'Implementation plan actions', exact: true })
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+  await expect(followUpAccept).toBeEnabled()
+  await followUpAccept.click()
+  await expect(implementationTab).toHaveAttribute('aria-selected', 'true')
+  await expect(implementationTab).toHaveCount(1)
+  await expect(implementationModal).toHaveCount(0)
+  await expect
+    .poll(async () => {
+      const reply = await page.evaluate(
+        (conversationId) => window.api.conversations.request({ action: 'read', conversationId }),
+        implementation!.id
+      )
+      return reply.ok && reply.conversation?.turns.at(-1)?.status
+    })
+    .toBe('completed')
 })

@@ -1,6 +1,8 @@
-import { Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
+import { useOpenConversation } from './conversationNavigationContext'
+import { Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
+import { StartImplementationModal } from './StartImplementationModal'
 import { isConversationTurnActive, type Conversation } from '../../../shared/conversations'
 import {
   extractImplementationPlan,
@@ -9,6 +11,7 @@ import {
 } from '../../../shared/planning'
 import { usePlanningContext } from '../utils/usePlanningContext'
 import { AssistantMarkdown } from './AssistantMarkdown'
+import { ConversationActionGroup } from './ConversationActionGroup'
 import { useSupportingPanel } from './supportingPanelContext'
 
 function useOpenPlan(
@@ -28,10 +31,13 @@ function useOpenPlan(
 function usePlanAcceptance(
   conversationId: string,
   proposalId: string
-): { busy: boolean; error: string | null; accept: () => Promise<void> } {
+): { accept: () => void; busy: boolean; feedback: React.ReactNode } {
+  const openConversation = useOpenConversation()
+  const [opened, setOpened] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const accept = async (): Promise<void> => {
+    if (busy) return
     setBusy(true)
     setError(null)
     try {
@@ -41,24 +47,45 @@ function usePlanAcceptance(
         proposalId
       })
       if (!reply.ok) throw new Error(reply.error)
+      if (reply.implementationTargetRequired) setOpened(true)
+      else if (reply.conversation) openConversation(reply.conversation)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Plan could not be accepted.')
     } finally {
       setBusy(false)
     }
   }
-  return { busy, error, accept }
+  return {
+    accept: () => void accept(),
+    busy,
+    feedback: (
+      <>
+        {opened && (
+          <StartImplementationModal
+            conversationId={conversationId}
+            proposalId={proposalId}
+            onClose={() => setOpened(false)}
+          />
+        )}
+        {error && (
+          <Text role="alert" className="text-danger">
+            {error}
+          </Text>
+        )}
+      </>
+    )
+  }
 }
 
 function PlanAcceptAction({
-  busy,
   active,
+  busy,
   accept,
   label
 }: {
-  busy: boolean
   active: boolean
-  accept: () => Promise<void>
+  busy: boolean
+  accept: () => void
   label: string
 }): React.JSX.Element {
   return (
@@ -66,10 +93,10 @@ function PlanAcceptAction({
       radius="xl"
       aria-label="Accept implementation plan"
       className="!bg-foreground !text-background"
-      disabled={busy || active}
+      disabled={active || busy}
       loading={busy}
       rightSection={<ArrowRightIcon aria-hidden size={16} />}
-      onClick={() => void accept()}
+      onClick={accept}
     >
       {label}
     </Button>
@@ -85,20 +112,16 @@ export function AcceptPlanButton({
   proposalId: string
   disabled?: boolean
 }): React.JSX.Element {
-  const { busy, error, accept } = usePlanAcceptance(conversation.id, proposalId)
+  const { accept, busy, feedback } = usePlanAcceptance(conversation.id, proposalId)
   return (
     <Stack gap="xs">
+      {feedback}
       <PlanAcceptAction
         busy={busy}
         active={disabled || isConversationTurnActive(conversation.turns.at(-1))}
         accept={accept}
         label="Accept implementation plan"
       />
-      {error && (
-        <Text role="alert" className="text-danger">
-          {error}
-        </Text>
-      )}
     </Stack>
   )
 }
@@ -112,32 +135,26 @@ function PlanActionButtons({
   conversation: Conversation
   busy: boolean
   open: () => void
-  accept: () => Promise<void>
+  accept: () => void
 }): React.JSX.Element {
   return (
-    <div
-      role="group"
-      aria-label="Implementation plan actions"
-      className="overflow-hidden rounded-full"
-    >
-      <Button.Group>
-        <Button
-          radius="xl"
-          aria-label="Open implementation plan"
-          className="!bg-background-secondary !text-foreground hover:!bg-foreground/10"
-          leftSection={<FileTextIcon />}
-          onClick={open}
-        >
-          Open plan
-        </Button>
-        <PlanAcceptAction
-          busy={busy}
-          active={isConversationTurnActive(conversation.turns.at(-1))}
-          accept={accept}
-          label="Accept plan"
-        />
-      </Button.Group>
-    </div>
+    <ConversationActionGroup label="Implementation plan actions">
+      <Button
+        radius="xl"
+        aria-label="Open implementation plan"
+        className="!bg-background-secondary !text-foreground hover:!bg-foreground/10"
+        leftSection={<FileTextIcon />}
+        onClick={open}
+      >
+        Open plan
+      </Button>
+      <PlanAcceptAction
+        busy={busy}
+        active={isConversationTurnActive(conversation.turns.at(-1))}
+        accept={accept}
+        label="Accept plan"
+      />
+    </ConversationActionGroup>
   )
 }
 
@@ -149,25 +166,23 @@ export function PlanActionGroup({
   proposalId: string
 }): React.JSX.Element {
   const open = useOpenPlan(conversation, proposalId)
-  const { busy, error, accept } = usePlanAcceptance(conversation.id, proposalId)
+  const { accept, busy, feedback } = usePlanAcceptance(conversation.id, proposalId)
   return (
     <Stack align="center" gap="xs" className="py-2">
+      {feedback}
       <PlanActionButtons conversation={conversation} busy={busy} open={open} accept={accept} />
-      {error && (
-        <Text role="alert" className="text-danger">
-          {error}
-        </Text>
-      )}
     </Stack>
   )
 }
 
-export function RetryPlanningButton({
+export function RetryConversationButton({
   retry,
-  disabled
+  disabled,
+  label = 'Retry planning'
 }: {
   retry: () => Promise<void>
   disabled: boolean
+  label?: string
 }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   return (
@@ -189,30 +204,9 @@ export function RetryPlanningButton({
           }
         }}
       >
-        Retry planning
+        {label}
       </Button>
     </Group>
-  )
-}
-
-export function PlanMessageLink({
-  conversation,
-  planId,
-  message
-}: {
-  conversation: Conversation
-  planId: string
-  message: string
-}): React.JSX.Element {
-  const open = useOpenPlan(conversation, planId)
-  return (
-    <Anchor
-      component="button"
-      className="!text-foreground underline underline-offset-4"
-      onClick={open}
-    >
-      {message}
-    </Anchor>
   )
 }
 

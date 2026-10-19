@@ -1,5 +1,11 @@
 import { ActionIcon, Button, Group, Modal, Stack, Text } from '@mantine/core'
-import { PushPinIcon, XIcon } from '@phosphor-icons/react'
+import {
+  PushPinIcon,
+  XIcon,
+  FoldersIcon,
+  ListChecksIcon,
+  ChatCircleTextIcon
+} from '@phosphor-icons/react'
 import {
   useCallback,
   useContext,
@@ -13,7 +19,8 @@ import {
   activeTabId,
   workspaceGroups,
   type WorkspaceGroup,
-  type WorkspaceTab
+  type WorkspaceTab,
+  type TabContent
 } from '../models/workspaceTabs'
 import { readWorkspaceDrag, startWorkspaceDrag, workspaceDragType } from '../models/workspaceDrag'
 import { TabContext, type TabControls } from './tabContext'
@@ -155,6 +162,18 @@ function useWorkspaceTabDrag({
   }
 }
 
+function WorkspaceTabIcon({ content }: { content: TabContent }): React.JSX.Element | null {
+  const Icon =
+    content.kind === 'project' || content.kind === 'projectEditor'
+      ? FoldersIcon
+      : content.kind === 'workItem'
+        ? ListChecksIcon
+        : content.kind === 'conversation'
+          ? ChatCircleTextIcon
+          : null
+  return Icon ? <Icon aria-hidden size={16} className="shrink-0 text-foreground-secondary" /> : null
+}
+
 function WorkspaceTabLabel({
   tab,
   title,
@@ -167,7 +186,7 @@ function WorkspaceTabLabel({
     <button
       aria-controls={`panel-${tab.id}`}
       aria-selected={active}
-      className={`min-w-0 flex-1 truncate py-1 ${workspace ? 'px-3 text-sm' : 'px-2 text-xs'} text-foreground ${tab.temporary ? '!italic' : ''}`}
+      className={`flex min-w-0 flex-1 items-center gap-2 py-1 ${workspace ? 'px-3 text-sm' : 'px-2 text-xs'} text-foreground ${tab.temporary ? '!italic' : ''}`}
       id={`tab-${tab.id}`}
       onClick={(event) =>
         tabs.focus(
@@ -181,7 +200,8 @@ function WorkspaceTabLabel({
       title={title}
       type="button"
     >
-      {title}
+      {workspace && <WorkspaceTabIcon content={tab.content} />}
+      <span className="truncate">{title}</span>
     </button>
   )
 }
@@ -558,25 +578,28 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.El
 function useTabSupportingPanel(active: boolean): SupportingPanelControls | null {
   const parent = useContext(SupportingPanelContext)
   const activeRef = useRef(active)
+  const parentRef = useRef(parent)
+  const available = parent !== null
   useLayoutEffect(() => {
     activeRef.current = active
-  }, [active])
+    parentRef.current = parent
+  }, [active, parent])
   return useMemo(
     () =>
-      parent
+      available
         ? {
             show: (content) => {
-              if (activeRef.current) parent.show(content)
+              if (activeRef.current) parentRef.current?.show(content)
             },
             replace: (content) => {
-              if (activeRef.current) parent.replace(content)
+              if (activeRef.current) parentRef.current?.replace(content)
             },
             clear: () => {
-              if (activeRef.current) parent.clear()
+              if (activeRef.current) parentRef.current?.clear()
             }
           }
         : null,
-    [parent]
+    [available]
   )
 }
 
@@ -586,7 +609,17 @@ function useTabControls(
   active: boolean,
   inner = false
 ): TabControls {
-  const { setSession, registerGuard: registerTabGuard } = tabs
+  const {
+    setSession,
+    getDraft: readDraft,
+    setDraft: writeDraft,
+    registerGuard: registerTabGuard
+  } = tabs
+  const getDraft = useCallback(() => readDraft(tab.id, inner), [readDraft, tab.id, inner])
+  const setDraft = useCallback(
+    (html: string) => writeDraft(tab.id, inner, html),
+    [writeDraft, tab.id, inner]
+  )
   const setValue = useCallback<TabControls['setValue']>(
     (key, value) => {
       setSession((current) => {
@@ -616,11 +649,13 @@ function useTabControls(
   return useMemo(
     () => ({
       active,
+      getDraft,
+      setDraft,
       values: inner ? (tab.innerView?.values ?? {}) : tab.values,
       setValue,
       registerGuard
     }),
-    [active, tab.values, tab.innerView?.values, setValue, registerGuard, inner]
+    [active, getDraft, setDraft, tab.values, tab.innerView?.values, setValue, registerGuard, inner]
   )
 }
 

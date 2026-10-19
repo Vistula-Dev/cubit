@@ -9,6 +9,8 @@ export interface TabGuard {
 
 export interface TabControls {
   active: boolean
+  getDraft: () => string
+  setDraft: (html: string) => void
   values: Record<string, unknown>
   setValue: (key: string, value: unknown | ((current: unknown) => unknown)) => void
   registerGuard: (key: string, guard: TabGuard) => () => void

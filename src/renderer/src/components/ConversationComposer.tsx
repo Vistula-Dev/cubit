@@ -12,8 +12,15 @@ import {
   UploadSimpleIcon,
   WarningIcon
 } from '@phosphor-icons/react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { useTabGuard, useTabValue } from './tabContext'
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
+import { TabContext, useTabGuard, useTabValue } from './tabContext'
 import { AttachmentQueue } from './AttachmentQueue'
 import { getAttachmentPolicy, validateAttachments } from '../../../shared/attachmentPolicy'
 import { ConversationAttachments } from './ConversationAttachments'
@@ -24,7 +31,10 @@ import type {
   ConversationPermission
 } from '../../../shared/conversations'
 import { convertHtmlToMarkdown } from '../utils/convertHtmlToMarkdown'
-import { WorkItemDescriptionEditor } from './WorkItemDescriptionEditor'
+import {
+  WorkItemDescriptionEditor,
+  type DescriptionEditorHandle
+} from './WorkItemDescriptionEditor'
 import { ModelTargetSelect } from './ModelTargetSelect'
 import {
   conversationSelectAppearance,
@@ -32,6 +42,7 @@ import {
 } from './conversationSelectAppearance'
 
 interface ComposerProps {
+  implementation?: boolean
   active: boolean
   blocked: boolean
   defaultPermission: ConversationPermission
@@ -70,6 +81,7 @@ const permissionOptions = [
 ] as const
 
 export function ConversationComposer({
+  implementation = false,
   active,
   blocked,
   defaultPermission,
@@ -83,7 +95,10 @@ export function ConversationComposer({
   onStop,
   onPreviewAttachment
 }: ComposerProps): React.JSX.Element {
-  const [html, setHtml] = useTabValue('message-html', '')
+  const tab = useContext(TabContext)
+  const [initialHtml] = useState(() => tab?.getDraft() ?? '')
+  const editor = useRef<DescriptionEditorHandle>(null)
+  const sendButton = useRef<HTMLButtonElement>(null)
   const [savedAttachments, setSavedAttachments] = useTabValue<ConversationAttachment[]>(
     'message-attachments',
     []
@@ -127,13 +142,16 @@ export function ConversationComposer({
     transferError: items.some(({ attachment }) => !attachment)
       ? 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
       : undefined,
-    dirty:
-      !!html
-        .replace(/<[^>]*>/g, '')
-        .replace(/&nbsp;/g, '')
-        .trim() || !!items.length,
+    get dirty() {
+      return (
+        !!(editor.current?.getHTML() ?? initialHtml)
+          .replace(/<[^>]*>/g, '')
+          .replace(/&nbsp;/g, '')
+          .trim() || !!items.length
+      )
+    },
     discard: () => {
-      setHtml('')
+      editor.current?.clear()
       queue.clear()
     }
   })
@@ -141,7 +159,10 @@ export function ConversationComposer({
     'message-permission',
     null
   )
-  const permission = selectedPermission ?? defaultPermission
+  const permission =
+    implementation && selectedPermission === 'restricted'
+      ? defaultPermission
+      : (selectedPermission ?? defaultPermission)
   const PermissionIcon =
     permissionOptions.find(({ value }) => value === permission)?.icon ?? LockSimpleIcon
   const [context, setContext] = useState<GitContext | null>(null)
@@ -153,7 +174,7 @@ export function ConversationComposer({
     (selectedBranch ?? (writable ? context?.primaryBranch : context?.currentBranch)) || null
   const branchOptions = context?.branches.map(({ name }) => ({
     value: name,
-    label: workItemId && name === `cubit/${workItemId}` ? `cubit/${context.worktreeLabel}` : name
+    label: name
   }))
   const branchLabel = branchOptions?.find(({ value }) => value === branch)?.label ?? branch
 
@@ -173,6 +194,25 @@ export function ConversationComposer({
     }
   }, [active, projectId, workItemId, setBranch])
 
+  // Keep the derived button state current without rendering controls for text edits.
+  const updateSendAvailability = (html: string): void => {
+    if (sendButton.current)
+      sendButton.current.disabled =
+        !active &&
+        (disabled ||
+          blocked ||
+          sending ||
+          pendingFiles ||
+          (!html
+            .replace(/<[^>]*>/g, '')
+            .replace(/&nbsp;/g, '')
+            .trim() &&
+            !attachments.length))
+  }
+  useLayoutEffect(() => {
+    updateSendAvailability(editor.current?.getHTML() ?? initialHtml)
+  })
+
   const addFiles = (files: FileList | File[]): void => {
     if (active || disabled || blocked || sendingRef.current) return
     try {
@@ -187,7 +227,7 @@ export function ConversationComposer({
     sendingRef.current = true
     setSending(true)
     try {
-      const prompt = await convertHtmlToMarkdown(html)
+      const prompt = await convertHtmlToMarkdown(editor.current?.getHTML() ?? initialHtml)
       if (!prompt.trim() && !attachments.length) return
       const selected = context?.branches.find(({ name }) => name === branch)
       const confirmUnownedBranch =
@@ -203,7 +243,7 @@ export function ConversationComposer({
         confirmUnownedBranch,
         attachments
       })
-      setHtml('')
+      editor.current?.clear()
       queue.clear()
       setError(null)
     } catch (cause) {
@@ -274,11 +314,15 @@ export function ConversationComposer({
             </Stack>
           )}
           <WorkItemDescriptionEditor
-            description={html}
+            description={initialHtml}
+            editorRef={editor}
             hideLabel
             hideToolbar
             label="Message"
-            onDescriptionChange={setHtml}
+            onDescriptionChange={(html) => {
+              tab?.setDraft(html)
+              updateSendAvailability(html)
+            }}
             onSendShortcut={() => void send()}
             parseMarkdownPaste
             skillContext={
@@ -321,7 +365,9 @@ export function ConversationComposer({
               <Select
                 {...conversationSelectAppearance}
                 aria-label="Permission level"
-                data={permissionOptions.map(({ value, label }) => ({ value, label }))}
+                data={permissionOptions
+                  .filter(({ value }) => !implementation || value !== 'restricted')
+                  .map(({ value, label }) => ({ value, label }))}
                 disabled={active}
                 leftSection={<PermissionIcon size={16} />}
                 onChange={(value) => setPermission(value as ConversationPermission)}
@@ -390,14 +436,8 @@ export function ConversationComposer({
             <ActionIcon
               aria-label={active ? 'Stop' : sending ? 'Sending' : 'Send'}
               className="!rounded-full !bg-foreground !text-background disabled:!opacity-50"
-              disabled={
-                !active &&
-                (disabled ||
-                  blocked ||
-                  sending ||
-                  pendingFiles ||
-                  (!html.trim() && !attachments.length))
-              }
+              ref={sendButton}
+              disabled={!active && (disabled || blocked || sending || pendingFiles)}
               onClick={() => void (active ? onStop() : send())}
               radius="xl"
               size="lg"

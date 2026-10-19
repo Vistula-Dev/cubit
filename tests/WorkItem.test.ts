@@ -145,7 +145,7 @@ test('keeps plan preparation in planning until acceptance', () => {
     type: 'implementation_plan_accepted',
     description: 'Implementation Plan accepted.'
   })
-  assert.equal(item.lifecycleState, 'planning_completed')
+  assert.equal(item.lifecycleState, 'planning')
 })
 
 test('derives Implementation Run lifecycle states', () => {
@@ -160,29 +160,29 @@ test('derives Implementation Run lifecycle states', () => {
   })
   assert.equal(item.lifecycleState, 'implementing')
   item.recordTimelineEntry({
-    type: 'implementation_paused',
-    description: 'Implementation Run paused.'
+    type: 'execution_proposal_requested',
+    description: 'Planning continued.'
   })
-  assert.equal(item.lifecycleState, 'implementation_paused')
   item.recordTimelineEntry({
-    type: 'implementation_resumed',
-    description: 'Implementation Run resumed.'
+    type: 'implementation_error',
+    description: 'Turn failed.',
+    payload: { message: 'Retry available.', terminal: true }
   })
   assert.equal(item.lifecycleState, 'implementing')
   item.recordTimelineEntry({
-    type: 'implementation_finished',
+    type: 'implementation_accepted',
     description: 'Implementation Run finished.',
-    payload: { output: 'Done.' }
+    payload: { output: 'Done.', commit: 'a'.repeat(40), message: 'Implement change' }
   })
   assert.equal(item.lifecycleState, 'implementation_complete')
   item.recordTimelineEntry({ type: 'checks_started', description: 'Checks started.' })
-  assert.equal(item.lifecycleState, 'checking')
+  assert.equal(item.lifecycleState, 'implementation_complete')
   item.recordTimelineEntry({
     type: 'checks_complete',
     description: 'Checks complete.',
     payload: { successful: 0, failed: 1, cancelled: 0 }
   })
-  assert.equal(item.lifecycleState, 'checks_failed')
+  assert.equal(item.lifecycleState, 'implementation_complete')
 })
 
 test('keeps pre-reset events only as historical records', () => {

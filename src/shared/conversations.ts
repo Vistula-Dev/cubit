@@ -6,7 +6,7 @@ import {
   modelCapabilitiesSchema
 } from './attachmentPolicy.ts'
 import { providerIdSchema } from './providers.ts'
-import { implementationRunSchema, executionProfileSchema } from './implementationRuns.ts'
+import { implementationRunSchema } from './implementationRuns.ts'
 import { implementationPlanSchema } from './implementationPlan.ts'
 
 const id = z.uuid()
@@ -160,7 +160,8 @@ export const conversationRecordSchema = z
     updatedAt: timestamp,
     provider: conversationProviderStateSchema,
     target: conversationModelTargetSchema.nullable().default(null),
-    workItemId: id.nullable().default(null)
+    workItemId: id.nullable().default(null),
+    purpose: z.enum(['general', 'planning', 'implementation']).default('general')
   })
   .strict()
 export type ConversationRecord = z.infer<typeof conversationRecordSchema>
@@ -230,18 +231,18 @@ export const conversationRequestSchema = z.union([
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z.object({ action: z.literal('gitContext'), projectId: id, workItemId: id.nullable() }).strict(),
-  z.object({ action: z.literal('pauseImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('resumeImplementation'), conversationId: id }).strict(),
-  z.object({ action: z.literal('cancelImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('finishImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('rerunChecks'), conversationId: id }).strict(),
+  z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z.object({ action: z.literal('bindWorkItem'), workItemId: id }).strict(),
   z
     .object({
       action: z.literal('acceptPlanning'),
       conversationId: id,
-      proposalId: z.string().min(1).max(200)
+      proposalId: z.string().min(1).max(200),
+      target: conversationModelTargetSchema.optional()
     })
     .strict(),
   z
@@ -258,13 +259,6 @@ export const conversationRequestSchema = z.union([
       conversationId: id,
       activityId: id,
       decision: permissionDecisionSchema
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('startImplementation'),
-      conversationId: id,
-      profile: executionProfileSchema
     })
     .strict(),
   z
@@ -305,6 +299,9 @@ export const conversationReplySchema = z.discriminatedUnion('ok', [
       conversation: conversationSchema.nullable(),
       conversations: z.array(conversationSchema).optional(),
       planningAccepted: z.boolean().optional(),
+      implementationTargetRequired: z.boolean().optional(),
+      diff: z.string().max(10_000_000).optional(),
+      hasChanges: z.boolean().optional(),
       skills: z.array(conversationSkillSchema).optional(),
       attachment: conversationAttachmentSchema.optional(),
       gitContext: z

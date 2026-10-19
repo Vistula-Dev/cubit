@@ -6,6 +6,7 @@ export class Project {
   public description: string
   public color: string
   public readonly repositoryLocation: string
+  public commitInstructions: string
   public checks: ProjectCheck[]
 
   constructor(
@@ -14,7 +15,8 @@ export class Project {
     color: string,
     repositoryLocation: string,
     id: string = crypto.randomUUID(),
-    checks: ProjectCheck[] = []
+    checks: ProjectCheck[] = [],
+    commitInstructions = ''
   ) {
     this.id = id
     this.name = name
@@ -22,17 +24,20 @@ export class Project {
     this.color = color
     this.repositoryLocation = repositoryLocation
     this.checks = checks
+    this.commitInstructions = commitInstructions
   }
 
   edit(
     name: string,
     description: string,
     color: string,
-    checks: ProjectCheck[] = this.checks
+    checks: ProjectCheck[] = this.checks,
+    commitInstructions = this.commitInstructions
   ): void {
     this.name = name
     this.description = description
     this.color = color
     this.checks = checks
+    this.commitInstructions = commitInstructions
   }
 }
