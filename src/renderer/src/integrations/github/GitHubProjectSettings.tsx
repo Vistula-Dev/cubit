@@ -108,8 +108,8 @@ export function GitHubProjectSettings({ projectId }: { projectId: string }): Rea
     <Stack component="section" aria-label="Project GitHub connection" gap="xs">
       <Text fw={600}>GitHub repository</Text>
       <Text size="sm">
-        Sign in under Settings → Integrations, then choose this Project’s GitHub repository and
-        target branch.
+        Check GitHub CLI under Settings → Integrations, then choose this Project’s GitHub repository
+        and target branch.
       </Text>
       {!reply ? (
         <Text>Loading repository connection…</Text>

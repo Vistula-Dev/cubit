@@ -167,11 +167,9 @@ test('Cubit branding is visible and the explicit data directory is preserved', a
   expect(await app!.evaluate(({ app }) => app.getPath('userData'))).toBe(userData)
 })
 
-test('GitHub integration signs in, previews publication, and displays a draft PR', async () => {
+test('GitHub integration reuses the CLI account, previews publication, and displays a draft PR', async () => {
   await app!.evaluate(({ ipcMain }) => {
-    let connected = false
     let published = false
-    let device: { userCode: string; interval: number; expiresAt: number } | null = null
     let pullRequest: GitHubPullRequest | null = null
     const binding = {
       accountId: 1,
@@ -191,19 +189,7 @@ test('GitHub integration signs in, previews publication, and displays a draft PR
     ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
       switch (request.action) {
         case 'account':
-          return { ok: true, account: connected ? account : null, configured: true, device }
-        case 'signIn':
-          device = { userCode: 'ABCD-EFGH', interval: 1000, expiresAt: Date.now() + 60000 }
-          return {
-            ok: true,
-            account: null,
-            configured: true,
-            device
-          }
-        case 'pollSignIn':
-          connected = true
-          device = null
-          return { ok: true, account, device: null }
+          return { ok: true, account, cliStatus: 'connected' }
         case 'project':
           return {
             ok: true,
@@ -211,7 +197,7 @@ test('GitHub integration signs in, previews publication, and displays a draft PR
             remotes: [{ name: 'origin', owner: 'octocat', repository: 'repo' }]
           }
         case 'workItem':
-          return { ok: true, connected, branch: approval.branch, pullRequest }
+          return { ok: true, connected: true, branch: approval.branch, pullRequest }
         case 'preview':
           return {
             ok: true,
@@ -250,9 +236,7 @@ test('GitHub integration signs in, previews publication, and displays a draft PR
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
   await expect(settings.getByRole('textbox', { name: 'GitHub App client ID' })).toHaveCount(0)
-  await expect(settings.getByRole('button', { name: 'Connect GitHub', exact: true })).toBeEnabled()
-  await settings.getByRole('button', { name: 'Connect GitHub', exact: true }).click()
-  await expect(settings.getByText('ABCD-EFGH', { exact: true })).toBeVisible()
+  await expect(settings.getByRole('button', { name: 'Connect GitHub', exact: true })).toHaveCount(0)
   await expect(settings.getByText('@octocat', { exact: true })).toBeVisible()
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'github-account.png') })
   await page.keyboard.press('Escape')
@@ -290,17 +274,32 @@ test('GitHub integration signs in, previews publication, and displays a draft PR
   )
 })
 
-test('GitHub build is ready to connect without user application configuration', async () => {
-  const reply = await page.evaluate(() =>
-    window.api.integrations.github.request({ action: 'account' })
-  )
-  expect(reply).toMatchObject({ ok: true, configured: true, account: null })
-  expect(reply).not.toHaveProperty('clientId')
+test('GitHub settings explain missing and signed-out CLI setup without application configuration', async () => {
+  await app!.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', () => ({ ok: true, cliStatus: 'missing', account: null }))
+  })
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
   await expect(settings.getByRole('textbox', { name: 'GitHub App client ID' })).toHaveCount(0)
-  await expect(settings.getByRole('button', { name: 'Connect GitHub', exact: true })).toBeEnabled()
+  await expect(
+    settings.getByRole('link', { name: 'Install GitHub CLI', exact: true })
+  ).toHaveAttribute('href', 'https://cli.github.com/')
+  await app!.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', () => ({
+      ok: true,
+      cliStatus: 'signed-out',
+      account: null
+    }))
+  })
+  await settings.getByRole('button', { name: 'Refresh GitHub connection', exact: true }).click()
+  await expect(
+    settings.getByText('gh auth login --hostname github.com', { exact: true })
+  ).toBeVisible()
+  await expect(settings.getByText('gh auth setup-git', { exact: true })).toBeVisible()
+  await expect(settings.getByRole('button', { name: 'Connect GitHub', exact: true })).toHaveCount(0)
 })
 
 test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {

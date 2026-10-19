@@ -75,45 +75,7 @@ export class GitHubWorkspace {
     }
   }
 
-  async push(cwd: string, approval: GitHubApproval, token: string): Promise<void> {
-    try {
-      const rewrites = await execute(
-        'git',
-        ['config', '--get-regexp', String.raw`^url\..*\.(insteadof|pushinsteadof)$`],
-        { cwd, windowsHide: true, timeout: 20000 }
-      )
-      if (rewrites.stdout.trim())
-        throw new GitHubError(
-          'Git URL rewrites are configured. Remove them for this repository before publishing through Cubit.'
-        )
-    } catch (error) {
-      if (error instanceof GitHubError) throw error
-      if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 1)
-        throw new GitHubError('Could not verify Git publication configuration.')
-    }
-    const { binding } = approval
-    const authorization = Buffer.from(`x-access-token:${token}`).toString('base64')
-    // Keep credentials out of argv/config; repository hooks must not inherit the publication token.
-    const config = {
-      'http.extraHeader': '',
-      'http.https://github.com/.extraHeader': `Authorization: Basic ${authorization}`,
-      'http.followRedirects': 'false',
-      'http.sslVerify': 'true',
-      'credential.helper': '',
-      'core.hooksPath': process.platform === 'win32' ? 'NUL' : '/dev/null'
-    }
-    const environment: NodeJS.ProcessEnv = {
-      ...process.env,
-      GIT_TERMINAL_PROMPT: '0',
-      GCM_INTERACTIVE: 'never',
-      GIT_CONFIG_COUNT: String(Object.keys(config).length)
-    }
-    for (const key of Object.keys(environment))
-      if (key.startsWith('GIT_TRACE')) delete environment[key]
-    Object.entries(config).forEach(([key, value], index) => {
-      environment[`GIT_CONFIG_KEY_${index}`] = key
-      environment[`GIT_CONFIG_VALUE_${index}`] = value
-    })
+  async push(cwd: string, approval: GitHubApproval): Promise<void> {
     try {
       await execute(
         'git',
@@ -121,14 +83,20 @@ export class GitHubWorkspace {
           'push',
           '--porcelain',
           '--',
-          `https://github.com/${binding.owner}/${binding.repository}.git`,
+          approval.binding.remote,
           `${approval.headCommit}:refs/heads/${approval.branch}`
         ],
-        { cwd, env: environment, windowsHide: true, timeout: 120000, maxBuffer: 1_000_000 }
+        {
+          cwd,
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+          windowsHide: true,
+          timeout: 120000,
+          maxBuffer: 1_000_000
+        }
       )
     } catch {
       throw new GitHubError(
-        'Push did not complete. The remote may already have received it; refresh and retry. Check access, network, and non-fast-forward changes. Cubit never force-pushes.'
+        'Push did not complete. Check Git credentials, local push hooks, network, and non-fast-forward changes. For GitHub CLI HTTPS credentials, run gh auth setup-git. The remote may already have received the commit; refresh before retrying. Cubit never force-pushes.'
       )
     }
   }

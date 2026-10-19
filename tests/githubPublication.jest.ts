@@ -1,10 +1,10 @@
-import { randomUUID } from 'node:crypto'
 import type { GitHubApproval } from '../src/shared/integrations/github/contracts'
 
 const executeFile = jest.fn()
 jest.mock('node:child_process', () => ({ execFile: executeFile }))
 
 import { GitHubWorkspace } from '../src/main/integrations/github/GitHubWorkspace'
+import { executeGitHub } from '../src/main/integrations/github/GitHubClient'
 
 const approval: GitHubApproval = {
   headCommit: 'a'.repeat(40),
@@ -18,61 +18,67 @@ const approval: GitHubApproval = {
     baseBranch: 'main'
   }
 }
+const child = { stdin: { on: jest.fn(), end: jest.fn() } }
+beforeEach(() => {
+  executeFile.mockReset()
+  child.stdin.end.mockReset()
+})
 
-beforeEach(() => executeFile.mockReset())
-
-test('authenticated push pins the approved SHA, bypasses hooks, and keeps the token out of argv', async () => {
-  executeFile.mockImplementation((_file, args, _options, callback) => {
-    if (args[0] === 'config')
-      callback(Object.assign(new Error('no URL rewrites'), { code: 1 }), '', '')
-    else callback(null, { stdout: '', stderr: '' })
-  })
-  const token = `private-${randomUUID()}`
-  await new GitHubWorkspace().push('/workspace', approval, token)
-  const [, args, options] = executeFile.mock.calls[1]
+test('normal Git push pins the approved SHA and preserves remote credentials and hooks', async () => {
+  executeFile.mockImplementation((_file, _args, _options, callback) =>
+    callback(null, { stdout: '', stderr: '' })
+  )
+  await new GitHubWorkspace().push('/workspace', approval)
+  const [, args, options] = executeFile.mock.calls[0]
   expect(args).toEqual([
     'push',
     '--porcelain',
     '--',
-    'https://github.com/octocat/repo.git',
+    'origin',
     `${approval.headCommit}:refs/heads/cubit/feature`
   ])
-  expect(JSON.stringify(args)).not.toContain(token)
-  expect(JSON.stringify(args)).not.toContain('--force')
-  const entries = Object.keys(options.env)
-    .filter((key) => key.startsWith('GIT_CONFIG_KEY_'))
-    .map((key) => [options.env[key], options.env[key.replace('KEY', 'VALUE')]])
-  expect(entries).toContainEqual([
-    'http.https://github.com/.extraHeader',
-    `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`
-  ])
-  expect(entries).toContainEqual(['credential.helper', ''])
-  expect(entries).toContainEqual(['http.followRedirects', 'false'])
-  expect(entries).toContainEqual([
-    'core.hooksPath',
-    process.platform === 'win32' ? 'NUL' : '/dev/null'
-  ])
-})
-
-test('URL rewriting prevents an authenticated push', async () => {
-  executeFile.mockImplementation((_file, _args, _options, callback) =>
-    callback(null, { stdout: 'url.evil.insteadof https://github.com/', stderr: '' })
-  )
-  await expect(new GitHubWorkspace().push('/workspace', approval, 'secret')).rejects.toThrow(
-    'URL rewrites'
-  )
+  expect(args).not.toContain('--force')
+  expect(options.env.GIT_CONFIG_COUNT).toBe(process.env.GIT_CONFIG_COUNT)
+  expect(options.env.GIT_TERMINAL_PROMPT).toBe('0')
+  expect(JSON.stringify(args)).not.toContain('core.hooksPath')
   expect(executeFile).toHaveBeenCalledTimes(1)
 })
 
-test('Git process errors do not reveal credentials or subprocess output', async () => {
-  executeFile.mockImplementation((_file, args, _options, callback) => {
-    if (args[0] === 'config') callback(Object.assign(new Error('none'), { code: 1 }), '', '')
-    else callback(new Error('private-token in stdout and stderr'), '', '')
-  })
-  await expect(new GitHubWorkspace().push('/workspace', approval, 'private-token')).rejects.toThrow(
-    'Push did not complete'
+test('push errors preserve publication recovery guidance and do not reveal subprocess output', async () => {
+  executeFile.mockImplementation((_file, _args, _options, callback) =>
+    callback(new Error('private-token in stderr'), '', '')
   )
-  await expect(
-    new GitHubWorkspace().push('/workspace', approval, 'private-token')
-  ).rejects.not.toThrow('private-token')
+  await expect(new GitHubWorkspace().push('/workspace', approval)).rejects.toThrow(
+    'gh auth setup-git'
+  )
+  await expect(new GitHubWorkspace().push('/workspace', approval)).rejects.not.toThrow(
+    'private-token'
+  )
+})
+
+test.each([
+  ['ENOENT', '', 'missing'],
+  [4, 'private-token', 'signed-out'],
+  [1, 'not logged into any GitHub hosts', 'signed-out'],
+  [1, 'network failure private-token', 'failed']
+])('gh process failure %s is classified without leaking stderr', async (code, stderr, kind) => {
+  executeFile.mockImplementation((_file, _args, _options, callback) => {
+    callback(Object.assign(new Error('private-token'), { code }), '', stderr)
+    return child
+  })
+  await expect(executeGitHub(['auth', 'status'])).rejects.toMatchObject({ kind })
+  await expect(executeGitHub(['auth', 'status'])).rejects.not.toThrow('private-token')
+})
+
+test('gh process receives JSON on stdin instead of command arguments', async () => {
+  executeFile.mockImplementation((_file, _args, _options, callback) => {
+    callback(null, '{"number":42}', '')
+    return child
+  })
+  const payload = '{"title":"Feature"}'
+  expect(await executeGitHub(['api', '/repos/o/r/pulls', '--input', '-'], payload)).toBe(
+    '{"number":42}'
+  )
+  expect(child.stdin.end).toHaveBeenCalledWith(payload)
+  expect(executeFile.mock.calls[0][1]).not.toContain(payload)
 })

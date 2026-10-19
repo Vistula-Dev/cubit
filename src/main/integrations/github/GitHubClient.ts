@@ -1,5 +1,54 @@
 import { z } from 'zod'
 import { GitHubError } from './GitHubError.ts'
+import { execFile } from 'node:child_process'
+import {
+  githubAccountSchema,
+  type GitHubAccount
+} from '../../../shared/integrations/github/contracts.ts'
+
+export type GitHubCommand = (args: string[], input?: string) => Promise<string>
+
+export function executeGitHub(args: string[], input?: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      'gh',
+      args,
+      { windowsHide: true, timeout: 30000, maxBuffer: 4_000_000 },
+      (error, stdout, stderr) => {
+        if (!error) {
+          resolve(stdout)
+          return
+        }
+        const code = (error as NodeJS.ErrnoException).code
+        if (code === 'ENOENT')
+          reject(
+            new GitHubError(
+              'Install GitHub CLI (gh) from https://cli.github.com/ and restart Cubit.',
+              'missing'
+            )
+          )
+        else if (
+          String(code) === '4' ||
+          /gh auth login|not logged|no accounts|token.*invalid|HTTP 401/i.test(stderr)
+        )
+          reject(
+            new GitHubError(
+              'GitHub CLI is not signed in. Run gh auth login --hostname github.com and refresh.',
+              'signed-out'
+            )
+          )
+        else
+          reject(
+            new GitHubError(
+              'GitHub CLI request failed. Check network, repository access, and rate limits, then retry.'
+            )
+          )
+      }
+    )
+    child.stdin?.on('error', () => undefined)
+    child.stdin?.end(input)
+  })
+}
 
 export const remoteRepositorySchema = z.object({
   id: z.number().int().positive(),
@@ -26,61 +75,53 @@ export const remotePullRequestSchema = z.object({
 export type RemotePullRequest = z.infer<typeof remotePullRequestSchema>
 
 export class GitHubClient {
-  constructor(private readonly fetcher: typeof fetch = fetch) {}
+  constructor(private readonly execute: GitHubCommand = executeGitHub) {}
 
-  async api<T>(path: string, token: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
-    return this.send(`https://api.github.com${path}`, schema, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${token}`,
-        'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'Cubit',
-        'Content-Type': 'application/json'
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) })
-    })
-  }
-
-  async oauth<T>(
-    endpoint: 'device/code' | 'oauth/access_token',
-    fields: Record<string, string>,
-    schema: z.ZodType<T>
-  ): Promise<T> {
-    return this.send(`https://github.com/login/${endpoint}`, schema, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(fields).toString()
-    })
-  }
-
-  private async send<T>(url: string, schema: z.ZodType<T>, init: RequestInit): Promise<T> {
+  async status(): Promise<{
+    cliStatus: 'missing' | 'signed-out' | 'connected'
+    account: GitHubAccount | null
+  }> {
     try {
-      const response = await this.fetcher(url, {
-        ...init,
-        redirect: 'error',
-        signal: AbortSignal.timeout(20000)
+      await this.execute(['--version'])
+      await this.execute(['auth', 'status', '--hostname', 'github.com']).catch((error: unknown) => {
+        // An inactive account can be invalid while the active account still works.
+        if (!(error instanceof GitHubError) || error.kind !== 'signed-out') throw error
       })
-      if (!response.ok) {
-        const message =
-          response.status === 401
-            ? 'GitHub sign-in expired or was revoked. Reconnect in Settings → Integrations.'
-            : response.status === 403
-              ? 'GitHub denied access. Check app permissions, organization approval, and rate limits.'
-              : response.status === 404
-                ? 'GitHub resource is unavailable. Check the repository and the app installation’s access.'
-                : response.status === 422
-                  ? 'GitHub rejected the request. Check the branch, target, and whether a pull request already exists.'
-                  : `GitHub request failed (${response.status}). Retry later.`
-        throw new GitHubError(message)
-      }
-      const parsed = schema.safeParse(await response.json())
+      return { cliStatus: 'connected', account: await this.account() }
+    } catch (error) {
+      if (error instanceof GitHubError && error.kind !== 'failed')
+        return { cliStatus: error.kind, account: null }
+      throw error
+    }
+  }
+
+  async account(): Promise<GitHubAccount> {
+    const user = await this.api(
+      '/user',
+      z.object({ id: z.number().int().positive(), login: z.string(), avatar_url: z.url() })
+    )
+    return githubAccountSchema.parse({ id: user.id, login: user.login, avatarUrl: user.avatar_url })
+  }
+
+  async api<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
+    const args = [
+      'api',
+      '--hostname',
+      'github.com',
+      '--method',
+      body === undefined ? 'GET' : 'POST',
+      path
+    ]
+    if (body !== undefined) args.push('--input', '-')
+    const output = await this.execute(args, body === undefined ? undefined : JSON.stringify(body))
+    try {
+      const parsed = schema.safeParse(JSON.parse(output))
       if (!parsed.success)
         throw new GitHubError('GitHub returned an unexpected response. Retry later.')
       return parsed.data
     } catch (error) {
       if (error instanceof GitHubError) throw error
-      throw new GitHubError('Could not reach GitHub. Check your connection and retry.')
+      throw new GitHubError('GitHub CLI returned an unexpected response. Refresh and retry.')
     }
   }
 }

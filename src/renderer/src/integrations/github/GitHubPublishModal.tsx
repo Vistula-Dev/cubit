@@ -47,8 +47,8 @@ function PublicationSummary({ preview }: { preview: GitHubPreview }): React.JSX.
         {preview.changedFiles || 'No file changes'}
       </Code>
       <Text size="xs">
-        Publishing pushes this accepted commit. It does not merge the PR. Cubit skips local push
-        hooks to keep your GitHub token private; run Project checks before publishing.
+        Publishing pushes this accepted commit using the repository’s Git credentials and runs local
+        push hooks. It does not merge the PR.
       </Text>
     </Stack>
   )

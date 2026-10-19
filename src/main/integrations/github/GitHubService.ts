@@ -12,7 +12,6 @@ import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import { PersistenceService } from '../../persistence/PersistenceService.ts'
 import { ProjectService } from '../../projects/ProjectService.ts'
-import { GitHubAuth } from './GitHubAuth.ts'
 import {
   GitHubClient,
   remoteRepositorySchema,
@@ -30,13 +29,11 @@ type ItemRequest = Extract<GitHubRequest, { workItemId: string }>
 interface WorkItemContext {
   item: WorkItemData
   binding: GitHubBinding
-  token: string
   linked: GitHubDocument['workItems'][string] | undefined
   state: PersistedAppState
 }
 
 export class GitHubService {
-  private readonly auth: GitHubAuth
   private readonly publishing = new Set<string>()
   private mutating = false
   constructor(
@@ -46,9 +43,7 @@ export class GitHubService {
     private readonly persistence: PersistenceService,
     private readonly workspace = new GitHubWorkspace(),
     private readonly runActive: () => boolean = () => false
-  ) {
-    this.auth = new GitHubAuth(store, client)
-  }
+  ) {}
 
   async request(input: unknown): Promise<GitHubReply> {
     const parsed = githubRequestSchema.safeParse(input)
@@ -64,19 +59,7 @@ export class GitHubService {
     try {
       switch (request.action) {
         case 'account':
-          return { ok: true, ...(await this.auth.status()) }
-        case 'signIn':
-          this.assertIdle()
-          await this.auth.start()
-          return { ok: true, ...(await this.auth.status()) }
-        case 'pollSignIn':
-          this.assertIdle()
-          await this.auth.poll()
-          return { ok: true, ...(await this.auth.status()) }
-        case 'signOut':
-          this.assertIdle()
-          await this.auth.signOut()
-          return { ok: true, ...(await this.auth.status()) }
+          return { ok: true, ...(await this.client.status()) }
         case 'project': {
           const state = await this.store.read()
           const cwd = await this.projects.executionDirectory(request.projectId)
@@ -116,7 +99,7 @@ export class GitHubService {
         if (
           linked?.projectId === request.projectId &&
           linked.repositoryId === binding?.repositoryId &&
-          binding?.accountId === stored?.account?.id
+          binding?.accountId === (await this.client.account().catch(() => null))?.id
         )
           return {
             ok: false,
@@ -143,8 +126,7 @@ export class GitHubService {
 
   private async bind(request: Extract<GitHubRequest, { action: 'bind' }>): Promise<GitHubReply> {
     this.assertIdle()
-    const token = await this.store.token()
-    const account = (await this.store.read()).account!
+    const account = await this.client.account()
     const remotes = await this.workspace.remotes(
       await this.projects.executionDirectory(request.projectId)
     )
@@ -152,12 +134,10 @@ export class GitHubService {
     if (!remote) throw new GitHubError('Choose a GitHub push remote from this Project repository.')
     const repository = await this.client.api(
       `/repos/${remote.owner}/${remote.repository}`,
-      token,
       remoteRepositorySchema
     )
     await this.client.api(
       `/repos/${remote.owner}/${remote.repository}/branches/${encodeURIComponent(request.baseBranch)}`,
-      token,
       z.object({ name: z.string() })
     )
     const binding: GitHubBinding = {
@@ -168,11 +148,12 @@ export class GitHubService {
       remote: request.remote,
       baseBranch: request.baseBranch
     }
-    await this.store.update((state) => {
-      if (state.account?.id !== account.id)
-        throw new GitHubError('GitHub account changed. Connect the repository again.')
-      return { ...state, projects: { ...state.projects, [request.projectId]: binding } }
-    })
+    if ((await this.client.account()).id !== account.id)
+      throw new GitHubError('GitHub CLI account changed. Connect the repository again.')
+    await this.store.update((state) => ({
+      ...state,
+      projects: { ...state.projects, [request.projectId]: binding }
+    }))
     return { ok: true, binding, remotes }
   }
 
@@ -186,8 +167,7 @@ export class GitHubService {
     const stored = await this.store.read()
     const binding = stored.projects[request.projectId]
     if (!binding) throw new GitHubError('Connect this Project to GitHub in Project settings.')
-    const token = await this.store.token()
-    if (binding.accountId !== stored.account?.id)
+    if (binding.accountId !== (await this.client.account()).id)
       throw new GitHubError(
         'This Project belongs to another GitHub account. Reconnect its repository in Project settings.'
       )
@@ -196,18 +176,14 @@ export class GitHubService {
       record?.projectId === item.projectId && record.repositoryId === binding.repositoryId
         ? record
         : undefined
-    return { item, binding, token, linked, state: state.value }
+    return { item, binding, linked, state: state.value }
   }
 
   private path(binding: GitHubBinding): string {
     return `/repos/${binding.owner}/${binding.repository}`
   }
 
-  private async find(
-    binding: GitHubBinding,
-    branch: string,
-    token: string
-  ): Promise<RemotePullRequest | null> {
+  private async find(binding: GitHubBinding, branch: string): Promise<RemotePullRequest | null> {
     const query = new URLSearchParams({
       state: 'all',
       head: `${binding.owner}:${branch}`,
@@ -218,7 +194,6 @@ export class GitHubService {
     })
     const prs = await this.client.api(
       `${this.path(binding)}/pulls?${query}`,
-      token,
       z.array(remotePullRequestSchema)
     )
     return (
@@ -267,7 +242,7 @@ export class GitHubService {
     request: Extract<GitHubRequest, { action: 'workItem' }>
   ): Promise<GitHubReply> {
     const connection = await this.store.read()
-    if (!connection.account || !connection.projects[request.projectId]) {
+    if (!connection.projects[request.projectId]) {
       const state = await this.persistence.load()
       const item =
         state.ok &&
@@ -280,21 +255,19 @@ export class GitHubService {
         connected: false,
         branch: item.workspace?.branch ?? null,
         pullRequest: null,
-        message: connection.account
-          ? 'Connect this Project’s repository in Project settings.'
-          : 'Sign in under Settings → Integrations to connect GitHub.'
+        message:
+          'Connect this Project’s repository in Project settings. GitHub CLI must be installed and signed in.'
       }
     }
-    const { item, binding, token, linked } = await this.context(request)
+    const { item, binding, linked } = await this.context(request)
     if (!item.workspace) return { ok: true, connected: true, branch: null, pullRequest: null }
     try {
       const pr = linked
         ? await this.client.api(
             `${this.path(binding)}/pulls/${linked.number}`,
-            token,
             remotePullRequestSchema
           )
-        : await this.find(binding, item.workspace.branch, token)
+        : await this.find(binding, item.workspace.branch)
       if (!pr)
         return { ok: true, connected: true, branch: item.workspace.branch, pullRequest: null }
       this.assertPullRequest(pr, binding, item.workspace.branch)
@@ -327,12 +300,11 @@ export class GitHubService {
   private async link(
     request: Extract<GitHubRequest, { action: 'linkPullRequest' }>
   ): Promise<GitHubReply> {
-    const { item, binding, token } = await this.context(request)
+    const { item, binding } = await this.context(request)
     if (!item.workspace)
       throw new GitHubError('Start implementation to create this Work Item’s branch first.')
     const pr = await this.client.api(
       `${this.path(binding)}/pulls/${request.number}`,
-      token,
       remotePullRequestSchema
     )
     this.assertPullRequest(pr, binding, item.workspace.branch)
@@ -414,8 +386,8 @@ export class GitHubService {
     this.publishing.add(request.workItemId)
     try {
       await this.validateApproval(request, request.approval)
-      const { binding, token } = await this.context(request)
-      const repository = await this.client.api(this.path(binding), token, remoteRepositorySchema)
+      const { binding } = await this.context(request)
+      const repository = await this.client.api(this.path(binding), remoteRepositorySchema)
       if (repository.id !== binding.repositoryId)
         throw new GitHubError(
           'Repository identity changed. Reconnect the Project before publishing.'
@@ -423,12 +395,11 @@ export class GitHubService {
       if (request.action === 'publish') {
         await this.workspace.push(
           await this.projects.workItemExecutionDirectory(request.workItemId),
-          request.approval,
-          token
+          request.approval
         )
         return { ok: true, message: 'Accepted commits published to GitHub.' }
       }
-      const existing = await this.find(binding, request.approval.branch, token)
+      const existing = await this.find(binding, request.approval.branch)
       if (existing)
         return {
           ok: true,
@@ -437,14 +408,13 @@ export class GitHubService {
         }
       const remote = await this.client.api(
         `${this.path(binding)}/git/ref/heads/${encodeURIComponent(request.approval.branch)}`,
-        token,
         z.object({ object: z.object({ sha: z.string() }) })
       )
       if (remote.object.sha !== request.approval.headCommit)
         throw new GitHubError('Publish the accepted commits before creating the pull request.')
       let pr: RemotePullRequest
       try {
-        pr = await this.client.api(`${this.path(binding)}/pulls`, token, remotePullRequestSchema, {
+        pr = await this.client.api(`${this.path(binding)}/pulls`, remotePullRequestSchema, {
           title: request.title,
           body: request.body,
           head: request.approval.branch,
@@ -453,7 +423,7 @@ export class GitHubService {
         })
       } catch (error) {
         // A timed-out creation may have succeeded on GitHub; reconcile before allowing a retry.
-        const recovered = await this.find(binding, request.approval.branch, token).catch(() => null)
+        const recovered = await this.find(binding, request.approval.branch).catch(() => null)
         if (!recovered) throw error
         pr = recovered
       }

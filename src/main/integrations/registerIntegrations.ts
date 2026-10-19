@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, safeStorage, shell } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
 import { GitHubService } from './github/GitHubService'
 import { GitHubStore } from './github/GitHubStore'
 import { GitHubClient } from './github/GitHubClient'
@@ -13,7 +13,7 @@ export function registerIntegrations(
   runActive: () => boolean
 ): void {
   const github = new GitHubService(
-    new GitHubStore(directory, safeStorage),
+    new GitHubStore(directory),
     new GitHubClient(),
     projects,
     persistence,
@@ -28,16 +28,6 @@ export function registerIntegrations(
       !trusted(window, event.senderFrame.url)
     )
       throw new Error('Untrusted integration request.')
-    const reply = await github.request(input)
-    if (
-      reply.ok &&
-      reply.device &&
-      typeof input === 'object' &&
-      input !== null &&
-      'action' in input &&
-      input.action === 'signIn'
-    )
-      await shell.openExternal('https://github.com/login/device').catch(() => undefined)
-    return reply
+    return github.request(input)
   })
 }
