@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { spawn, type IPty } from 'node-pty'
 import {
   terminalRequestSchema,
@@ -40,14 +41,24 @@ export class TerminalService {
     try {
       if (request.action === 'shells')
         return { ok: true, shells: (await this.shells()).map(({ id, name }) => ({ id, name })) }
-      if (request.action === 'open') {
+      if (request.action === 'open' || request.action === 'githubSignIn') {
         const generation = this.generation
-        const profiles = await this.shells()
-        const shell = request.shellId
-          ? profiles.find(({ id }) => id === request.shellId)
-          : profiles[0]
+        const profiles = request.action === 'open' ? await this.shells() : []
+        const shell =
+          request.action === 'githubSignIn'
+            ? {
+                id: 'github',
+                name: 'GitHub sign-in',
+                executable: 'gh',
+                args: ['auth', 'login', '--hostname', 'github.com', '--web']
+              }
+            : request.shellId
+              ? profiles.find(({ id }) => id === request.shellId)
+              : profiles[0]
         if (!shell) throw new Error('The selected shell is unavailable.')
-        const workingDirectory = await realpath(await this.openDirectory(request.scope))
+        const workingDirectory = await realpath(
+          request.action === 'githubSignIn' ? homedir() : await this.openDirectory(request.scope)
+        )
         if (generation !== this.generation) throw new Error('Terminal startup was cancelled.')
         const sessionId = randomUUID()
         const child = this.spawnTerminal(shell.executable, shell.args, {

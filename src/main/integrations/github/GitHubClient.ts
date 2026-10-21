@@ -103,6 +103,21 @@ export class GitHubClient {
     return githubAccountSchema.parse({ id: user.id, login: user.login, avatarUrl: user.avatar_url })
   }
 
+  async branches(owner: string, repository: string): Promise<string[]> {
+    const output = await this.execute([
+      'api',
+      '--hostname',
+      'github.com',
+      '--method',
+      'GET',
+      `/repos/${owner}/${repository}/branches?per_page=100`,
+      '--paginate',
+      '--slurp'
+    ])
+    const pages = this.parse(output, z.array(z.array(z.object({ name: z.string().min(1) }))))
+    return [...new Set(pages.flatMap((page) => page.map(({ name }) => name)))]
+  }
+
   async api<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
     const args = [
       'api',
@@ -114,6 +129,10 @@ export class GitHubClient {
     ]
     if (body !== undefined) args.push('--input', '-')
     const output = await this.execute(args, body === undefined ? undefined : JSON.stringify(body))
+    return this.parse(output, schema)
+  }
+
+  private parse<T>(output: string, schema: z.ZodType<T>): T {
     try {
       const parsed = schema.safeParse(JSON.parse(output))
       if (!parsed.success)

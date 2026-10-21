@@ -21,6 +21,7 @@ import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { expectTerminalRetained, rememberTerminal } from './terminalRetention'
 import { restoreProjectConversation } from './restoreProjectConversation'
 import type { GitHubRequest, GitHubPullRequest } from '../src/shared/integrations/github/contracts'
+import type { TerminalRequest } from '../src/shared/terminal'
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -169,6 +170,7 @@ test('Cubit branding is visible and the explicit data directory is preserved', a
 
 test('GitHub integration reuses the CLI account, previews publication, and displays a draft PR', async () => {
   await app!.evaluate(({ ipcMain }) => {
+    let connected = false
     let published = false
     let pullRequest: GitHubPullRequest | null = null
     const binding = {
@@ -177,7 +179,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
       owner: 'octocat',
       repository: 'repo',
       remote: 'origin',
-      baseBranch: 'main'
+      baseBranch: 'dev'
     }
     const account = {
       id: 1,
@@ -193,11 +195,18 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
         case 'project':
           return {
             ok: true,
-            binding: null,
+            binding: connected ? binding : null,
             remotes: [{ name: 'origin', owner: 'octocat', repository: 'repo' }]
           }
         case 'workItem':
-          return { ok: true, connected: true, branch: approval.branch, pullRequest }
+          return { ok: true, connected, branch: approval.branch, pullRequest }
+        case 'repository':
+          return { ok: true, defaultBranch: 'dev', branches: ['dev', 'main', 'release'] }
+        case 'bind':
+          if (request.baseBranch !== 'dev')
+            return { ok: false, error: 'Use the discovered default branch.' }
+          connected = true
+          return { ok: true, binding }
         case 'preview':
           return {
             ok: true,
@@ -222,7 +231,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
             url: 'https://github.com/octocat/repo/pull/42',
             state: 'open',
             headBranch: approval.branch,
-            baseBranch: 'main',
+            baseBranch: 'dev',
             headCommit: approval.headCommit,
             syncedAt: new Date().toISOString()
           }
@@ -243,7 +252,22 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   await createWorkItem('GitHub feature')
   const github = page.getByRole('region', { name: 'Work Item GitHub', exact: true })
   await expect(github).toContainText('cubit/github-feature')
-  await github.getByRole('button', { name: 'Publish / Push updates', exact: true }).click()
+  await expect(github.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
+  await github.getByRole('button', { name: 'Set up pull requests', exact: true }).click()
+  const setup = page.getByRole('dialog', { name: 'Set up pull requests', exact: true })
+  await expect(setup.getByText('@octocat', { exact: true })).toBeVisible()
+  await expect(setup.getByRole('combobox', { name: 'Pull request target branch' })).toHaveValue(
+    'dev'
+  )
+  await expect(setup.getByRole('button', { name: 'Sign in to GitHub', exact: true })).toHaveCount(0)
+  await expect(setup.getByRole('button', { name: 'Save settings', exact: true })).toBeEnabled()
+  await expect(
+    setup.getByRole('button', { name: 'Disconnect repository', exact: true })
+  ).toHaveCount(0)
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'github-setup.png') })
+  await setup.getByRole('button', { name: 'Save settings', exact: true }).click()
+  await expect(setup).not.toBeVisible()
+  await github.getByRole('button', { name: 'Publish branch', exact: true }).click()
   const publication = page.getByRole('dialog', { name: 'Publish Work Item to GitHub', exact: true })
   await expect(publication).toContainText('octocat/repo')
   await expect(
@@ -253,9 +277,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   await publication
     .getByRole('textbox', { name: 'Pull request description' })
     .fill('Tested changes')
-  await publication
-    .getByRole('button', { name: 'Publish branch / Push updates', exact: true })
-    .click()
+  await publication.getByRole('button', { name: 'Publish branch', exact: true }).click()
   await expect(
     publication.getByRole('button', { name: 'Create pull request', exact: true })
   ).toBeEnabled()
@@ -268,10 +290,207 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   await expect(github).toContainText('#42 · Draft · open')
   await expect(github).toContainText('Reviewed feature')
   await expect(github).toContainText('Tested changes')
-  await expect(github.getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute(
+  await expect(github.getByRole('button', { name: 'Push changes', exact: true })).toBeEnabled()
+  await expect(github.getByRole('link', { name: 'Open pull request' })).toHaveAttribute(
     'href',
     'https://github.com/octocat/repo/pull/42'
   )
+  for (const state of ['closed', 'merged'] as const) {
+    await app!.evaluate(({ ipcMain }, state) => {
+      ipcMain.removeHandler('integrations:github')
+      ipcMain.handle('integrations:github', () => ({
+        ok: true,
+        connected: true,
+        branch: 'cubit/github-feature',
+        pullRequest: {
+          number: 42,
+          title: 'Reviewed feature',
+          body: 'Tested changes',
+          draft: false,
+          url: 'https://github.com/octocat/repo/pull/42',
+          state,
+          headBranch: 'cubit/github-feature',
+          baseBranch: 'dev',
+          headCommit: 'a'.repeat(40),
+          syncedAt: new Date().toISOString()
+        }
+      }))
+    }, state)
+    await github.getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(github.getByRole('button', { name: 'Push changes', exact: true })).toBeDisabled()
+    await expect(github).toContainText(
+      `This pull request ${state === 'merged' ? 'has been merged' : 'is closed'}`
+    )
+  }
+})
+
+test('GitHub setup recovers discovery and save failures, resets branches per repository, and cancels safely', async () => {
+  await app!.evaluate(({ ipcMain }) => {
+    let connected = false
+    let discoveryAttempts = 0
+    let saveAttempts = 0
+    let previewAttempts = 0
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+      switch (request.action) {
+        case 'account':
+          return {
+            ok: true,
+            cliStatus: 'connected',
+            account: {
+              id: 1,
+              login: 'octocat',
+              avatarUrl: 'https://avatars.githubusercontent.com/u/1'
+            }
+          }
+        case 'project':
+          return {
+            ok: true,
+            binding: null,
+            remotes: [
+              { name: 'origin', owner: 'octocat', repository: 'repo' },
+              { name: 'upstream', owner: 'octocat', repository: 'other' }
+            ]
+          }
+        case 'repository':
+          if (request.remote === 'origin') {
+            discoveryAttempts++
+            if (discoveryAttempts === 1)
+              throw new Error(
+                '[{"code":"invalid_union","discriminator":"action","message":"Invalid discriminator value"}]'
+              )
+            if (discoveryAttempts === 2)
+              return {
+                ok: false,
+                error: 'Could not load branches. Check your connection and retry.'
+              }
+          }
+          return request.remote === 'origin'
+            ? { ok: true, defaultBranch: 'dev', branches: ['dev', 'release'] }
+            : { ok: true, defaultBranch: 'main', branches: ['main', 'stable'] }
+        case 'bind':
+          if (request.remote !== 'upstream' || request.baseBranch !== 'main')
+            return { ok: false, error: 'The selected branch belongs to a different repository.' }
+          if (++saveAttempts === 1)
+            return { ok: false, error: 'Repository access changed. Retry saving.' }
+          connected = true
+          return { ok: true }
+        case 'workItem':
+          return { ok: true, connected, branch: 'cubit/setup-recovery', pullRequest: null }
+        case 'preview':
+          if (++previewAttempts === 1)
+            return { ok: false, error: 'Accept the implementation before publishing its changes.' }
+          return {
+            ok: true,
+            preview: {
+              approval: {
+                headCommit: 'b'.repeat(40),
+                branch: 'cubit/setup-recovery',
+                binding: {
+                  accountId: 1,
+                  repositoryId: 6,
+                  owner: 'octocat',
+                  repository: 'other',
+                  remote: 'upstream',
+                  baseBranch: 'main'
+                }
+              },
+              title: 'Ready implementation',
+              body: 'Verified changes',
+              commits: 'bbbbbbb Accepted changes',
+              changedFiles: 'example.ts | 1 +'
+            }
+          }
+        default:
+          return { ok: false, error: 'Unexpected fixture command' }
+      }
+    })
+  })
+  await createWorkItem('GitHub setup recovery')
+  const github = page.getByRole('region', { name: 'Work Item GitHub', exact: true })
+  const setup = page.getByRole('dialog', { name: 'Set up pull requests', exact: true })
+  await github.getByRole('button', { name: 'Set up pull requests', exact: true }).click()
+  const repository = setup.getByRole('combobox', { name: 'Repository', exact: true })
+  await expect(repository).toHaveValue('')
+  await repository.click()
+  await page.getByRole('option', { name: /octocat\/repo.*origin/ }).click()
+  await expect(setup.getByRole('alert')).toContainText('Fully close and reopen Cubit')
+  await expect(setup).not.toContainText('invalid_union')
+  await setup.getByRole('button', { name: /Retry/ }).click()
+  await expect(setup.getByRole('alert')).toContainText('Could not load branches')
+  await setup.getByRole('button', { name: /Retry/ }).click()
+  const target = setup.getByRole('combobox', { name: 'Pull request target branch', exact: true })
+  await expect(target).toHaveValue('dev')
+  await target.fill('release')
+  await page.getByRole('option', { name: 'release', exact: true }).click()
+  await repository.click()
+  await page.getByRole('option', { name: /octocat\/other.*upstream/ }).click()
+  await expect(target).toHaveValue('main')
+  await setup.getByRole('button', { name: 'Save settings', exact: true }).click()
+  await expect(setup.getByRole('alert')).toContainText('Repository access changed')
+  await expect(target).toHaveValue('main')
+  await setup.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(setup).not.toBeVisible()
+  await expect(github.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
+  await github.getByRole('button', { name: 'Set up pull requests', exact: true }).click()
+  await expect(repository).toHaveValue('')
+  await repository.click()
+  await page.getByRole('option', { name: /octocat\/other.*upstream/ }).click()
+  await expect(target).toHaveValue('main')
+  await setup.getByRole('button', { name: 'Save settings', exact: true }).click()
+  await expect(setup).not.toBeVisible()
+  await expect(github).toContainText('Accept the implementation before publishing its changes.')
+  await expect(github.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
+  await github.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(github.getByRole('button', { name: 'Publish branch', exact: true })).toBeEnabled()
+})
+
+test('GitHub setup shows sign-in before loading repository branches', async () => {
+  await app!.evaluate(({ ipcMain }) => {
+    let accountChecks = 0
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+      switch (request.action) {
+        case 'account': {
+          const connected = ++accountChecks > 1
+          return {
+            ok: true,
+            cliStatus: connected ? 'connected' : 'signed-out',
+            account: connected
+              ? { id: 1, login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' }
+              : null
+          }
+        }
+        case 'project':
+          return {
+            ok: true,
+            binding: null,
+            remotes: [{ name: 'origin', owner: 'octocat', repository: 'repo' }]
+          }
+        case 'repository':
+          if (accountChecks < 2) return { ok: false, error: 'Branches must wait for sign-in.' }
+          return { ok: true, defaultBranch: 'dev', branches: ['dev', 'main'] }
+        case 'workItem':
+          return { ok: true, connected: false, branch: 'cubit/sign-in-first', pullRequest: null }
+        default:
+          return { ok: false, error: 'Unexpected fixture command' }
+      }
+    })
+  })
+  await createWorkItem('GitHub sign-in first')
+  const github = page.getByRole('region', { name: 'Work Item GitHub', exact: true })
+  await github.getByRole('button', { name: 'Set up pull requests', exact: true }).click()
+  const setup = page.getByRole('dialog', { name: 'Set up pull requests', exact: true })
+  await expect(setup.getByRole('button', { name: 'Sign in to GitHub', exact: true })).toBeVisible()
+  await expect(setup.getByRole('combobox', { name: 'Repository', exact: true })).toHaveCount(0)
+  await expect(
+    setup.getByRole('combobox', { name: 'Pull request target branch', exact: true })
+  ).toHaveCount(0)
+  await setup.getByRole('button', { name: 'Refresh GitHub connection', exact: true }).click()
+  await expect(setup.getByText('@octocat', { exact: true })).toBeVisible()
+  await expect(
+    setup.getByRole('combobox', { name: 'Pull request target branch', exact: true })
+  ).toHaveValue('dev')
 })
 
 test('GitHub settings explain missing and signed-out CLI setup without application configuration', async () => {
@@ -300,6 +519,48 @@ test('GitHub settings explain missing and signed-out CLI setup without applicati
   ).toBeVisible()
   await expect(settings.getByText('gh auth setup-git', { exact: true })).toBeVisible()
   await expect(settings.getByRole('button', { name: 'Connect GitHub', exact: true })).toHaveCount(0)
+  await app!.evaluate(({ ipcMain }, sessionId) => {
+    let connected = false
+    let open = false
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', () => ({
+      ok: true,
+      cliStatus: connected ? 'connected' : 'signed-out',
+      account: connected
+        ? { id: 1, login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' }
+        : null
+    }))
+    ipcMain.removeHandler('terminal:request')
+    ipcMain.handle('terminal:request', (event, request: TerminalRequest) => {
+      if (request.action === 'githubSignIn') {
+        if (open) return { ok: false, error: 'Previous sign-in was not cancelled.' }
+        open = true
+        return { ok: true, sessionId }
+      }
+      if (request.action === 'close') open = false
+      if (request.action === 'attach')
+        event.sender.send('terminal:event', {
+          sessionId,
+          data: 'Approve access in your browser, then press Enter',
+          finished: false
+        })
+      if (request.action === 'input') {
+        connected = true
+        event.sender.send('terminal:event', { sessionId, data: 'Signed in', finished: true })
+      }
+      return { ok: true }
+    })
+  }, randomUUID())
+  await settings.getByRole('button', { name: 'Sign in to GitHub', exact: true }).click()
+  const signIn = page.getByRole('dialog', { name: 'Sign in to GitHub', exact: true })
+  await expect(signIn.getByText('If the browser does not open', { exact: false })).toBeVisible()
+  await expect(signIn.locator('.xterm-screen')).toContainText('Approve access in your browser')
+  await signIn.getByRole('button', { name: 'Close GitHub sign-in', exact: true }).click()
+  await settings.getByRole('button', { name: 'Sign in to GitHub', exact: true }).click()
+  await expect(signIn.locator('.xterm-screen')).toContainText('Approve access in your browser')
+  await signIn.locator('textarea').press('Enter')
+  await expect(settings.getByText('@octocat', { exact: true })).toBeVisible()
+  await expect(signIn).toHaveCount(0)
 })
 
 test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {

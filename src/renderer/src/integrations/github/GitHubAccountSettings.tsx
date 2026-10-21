@@ -1,30 +1,31 @@
-import { Avatar, Button, Code, Group, Stack, Text } from '@mantine/core'
+import { Button, Code, Group, Stack, Text } from '@mantine/core'
+import { ArrowClockwiseIcon, GithubLogoIcon } from '@phosphor-icons/react'
 import type { GitHubAccount, GitHubReply } from '../../../../shared/integrations/github/contracts'
-import { githubButtonClass, useGitHubResource } from './useGitHub'
+import { githubButtonClass, githubSecondaryButtonClass, useGitHubResource } from './useGitHub'
+import { GitHubSignIn } from './GitHubSignIn'
 
 function GitHubCliAccount({ account }: { account: GitHubAccount }): React.JSX.Element {
   return (
-    <Stack gap="xs">
-      <Group>
-        <Avatar
-          src={account.avatarUrl}
-          alt=""
-          classNames={{ placeholder: '!bg-background-secondary !text-foreground' }}
-        />
-        <Text>@{account.login}</Text>
-      </Group>
-      <Text size="sm">
-        Connected through GitHub CLI. Manage accounts with gh auth login, gh auth switch, or gh auth
-        logout in a terminal.
-      </Text>
-    </Stack>
+    <Group gap="sm" className="rounded-md border border-foreground-secondary/20 p-3">
+      <GithubLogoIcon size={28} aria-hidden className="shrink-0 text-foreground" />
+      <Stack gap={2} className="min-w-0">
+        <Text size="sm" fw={500} className="break-all">
+          @{account.login}
+        </Text>
+        <Text size="xs" className="!text-foreground-secondary">
+          Signed in to GitHub
+        </Text>
+      </Stack>
+    </Group>
   )
 }
 
 function GitHubCliStatus({
-  reply
+  reply,
+  onCheck
 }: {
   reply: Extract<GitHubReply, { ok: true }>
+  onCheck: () => void
 }): React.JSX.Element {
   if (reply.cliStatus === 'missing')
     return (
@@ -44,7 +45,9 @@ function GitHubCliStatus({
   if (!reply.account)
     return (
       <Stack gap="xs">
-        <Text>Sign in using GitHub CLI in a terminal, then refresh here:</Text>
+        <Text>Sign in to GitHub to publish branches and create pull requests.</Text>
+        <GitHubSignIn onCheck={onCheck} />
+        <Text size="sm">You can also sign in from your own terminal:</Text>
         <Code block className="!bg-background-secondary !text-foreground">
           gh auth login --hostname github.com
         </Code>
@@ -57,21 +60,47 @@ function GitHubCliStatus({
   return <GitHubCliAccount account={reply.account} />
 }
 
-export function GitHubAccountSettings(): React.JSX.Element {
-  const { reply, refresh } = useGitHubResource({ action: 'account' }, 60000)
+export function GitHubAccountDetails({
+  reply,
+  refresh,
+  onRefresh
+}: {
+  reply: GitHubReply | null
+  refresh: () => Promise<void>
+  onRefresh?: () => void
+}): React.JSX.Element {
+  const check = async (): Promise<void> => {
+    await refresh()
+    onRefresh?.()
+  }
   return (
     <Stack gap="sm" component="section" aria-label="GitHub integration">
-      <Text fw={600}>GitHub</Text>
+      <Group justify="space-between">
+        <Text size="sm" fw={600}>
+          Account
+        </Text>
+        <Button
+          size="compact-xs"
+          aria-label="Refresh GitHub connection"
+          className={githubSecondaryButtonClass}
+          leftSection={<ArrowClockwiseIcon size={14} aria-hidden />}
+          onClick={() => void check()}
+        >
+          Refresh
+        </Button>
+      </Group>
       {!reply ? (
         <Text>Checking GitHub CLI…</Text>
       ) : !reply.ok ? (
         <Text role="alert">{reply.error}</Text>
       ) : (
-        <GitHubCliStatus reply={reply} />
+        <GitHubCliStatus reply={reply} onCheck={check} />
       )}
-      <Button className={githubButtonClass} onClick={() => void refresh()}>
-        Refresh GitHub connection
-      </Button>
     </Stack>
   )
+}
+
+export function GitHubAccountSettings(): React.JSX.Element {
+  const account = useGitHubResource({ action: 'account' }, 60000)
+  return <GitHubAccountDetails {...account} />
 }

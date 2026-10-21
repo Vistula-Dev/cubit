@@ -33,9 +33,8 @@ function PublicationSummary({ preview }: { preview: GitHubPreview }): React.JSX.
       <Text size="sm">
         Publish to {binding.owner}/{binding.repository}
       </Text>
-      <Text size="sm">
-        {branch} → {binding.baseBranch}
-      </Text>
+      <Text size="sm">Task branch: {branch}</Text>
+      <Text size="sm">Pull request target: {binding.baseBranch}</Text>
       <Text size="xs">Accepted commit: {headCommit}</Text>
       <Text size="sm" fw={600}>
         Commits since this Work Item’s base
@@ -89,6 +88,35 @@ function PullRequestFields({ preview }: { preview: GitHubPreview }): React.JSX.E
   )
 }
 
+function PullRequestSubmit({
+  published,
+  busy,
+  error
+}: {
+  published: boolean
+  busy: boolean
+  error: string
+}): React.JSX.Element {
+  return (
+    <>
+      <Button
+        type="submit"
+        className={githubButtonClass}
+        disabled={!published || busy}
+        loading={busy}
+      >
+        Create pull request
+      </Button>
+      {!published && (
+        <Text size="xs" className="!text-foreground-secondary">
+          Publish the branch above before creating your pull request.
+        </Text>
+      )}
+      {error && <Text role="alert">{error}</Text>}
+    </>
+  )
+}
+
 function PullRequestForm({
   projectId,
   workItemId,
@@ -126,15 +154,7 @@ function PullRequestForm({
     >
       <Stack gap="xs">
         <PullRequestFields preview={preview} />
-        <Button
-          type="submit"
-          className={githubButtonClass}
-          disabled={!published || action.busy}
-          loading={action.busy}
-        >
-          Create pull request
-        </Button>
-        {action.error && <Text role="alert">{action.error}</Text>}
+        <PullRequestSubmit published={published} busy={action.busy} error={action.error} />
       </Stack>
     </form>
   )
@@ -172,7 +192,7 @@ function PublicationActions({
           loading={action.busy}
           onClick={() => void publish()}
         >
-          {published ? 'Branch published' : 'Publish branch / Push updates'}
+          {published ? 'Branch published' : hasPullRequest ? 'Push changes' : 'Publish branch'}
         </Button>
       </Group>
       {action.error && <Text role="alert">{action.error}</Text>}
@@ -192,7 +212,7 @@ function PublicationActions({
 }
 
 export function GitHubPublishModal(props: PublishProps): React.JSX.Element {
-  const { reply } = useGitHubResource({
+  const { reply, refresh } = useGitHubResource({
     action: 'preview',
     projectId: props.projectId,
     workItemId: props.workItemId
@@ -212,7 +232,12 @@ export function GitHubPublishModal(props: PublishProps): React.JSX.Element {
       {!reply ? (
         <Text>Checking accepted changes…</Text>
       ) : !reply.ok ? (
-        <Text role="alert">{reply.error}</Text>
+        <Stack gap="xs">
+          <Text role="alert">{reply.error}</Text>
+          <Button className={githubButtonClass} onClick={() => void refresh()}>
+            Check again
+          </Button>
+        </Stack>
       ) : (
         reply.preview && (
           <PublicationActions

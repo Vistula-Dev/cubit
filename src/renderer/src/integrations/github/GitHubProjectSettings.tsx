@@ -1,145 +1,317 @@
-import { Button, Group, Select, Stack, Text, TextInput } from '@mantine/core'
+import { Button, Group, Select, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
-import type { GitHubReply } from '../../../../shared/integrations/github/contracts'
+import { GitHubAccountDetails } from './GitHubAccountSettings'
+import type { GitHubBinding, GitHubReply } from '../../../../shared/integrations/github/contracts'
 import {
   githubButtonClass,
+  githubSecondaryButtonClass,
   githubInputClasses,
   useGitHubAction,
   useGitHubResource
 } from './useGitHub'
+import { useGitHubRepository } from './useGitHubRepository'
 
-function RepositoryFields({
-  reply,
-  remote,
-  baseBranch,
-  setRemote,
-  setBaseBranch
+type ProjectReply = Extract<GitHubReply, { ok: true }>
+const selectClasses = {
+  ...githubInputClasses,
+  dropdown: '!bg-background !text-foreground',
+  option: '!text-foreground'
+}
+
+interface RepositoryFormProps {
+  projectId: string
+  remote: string
+  binding: GitHubBinding | null | undefined
+  refreshVersion: number
+  onSaved: (configured: boolean) => void
+}
+
+function BranchDiscoveryStatus({
+  discovery
 }: {
-  reply: Extract<GitHubReply, { ok: true }>
-  remote: string | null
-  baseBranch: string
-  setRemote: (value: string | null) => void
-  setBaseBranch: (value: string) => void
+  discovery: ReturnType<typeof useGitHubRepository>
+}): React.JSX.Element | null {
+  if (discovery.loading) return <Text size="sm">Loading branches from GitHub…</Text>
+  if (!discovery.error && discovery.branches.length) return null
+  return (
+    <Stack gap="xs">
+      <Text size="sm" role="alert">
+        {discovery.error ||
+          'This repository has no branches yet. Create its first commit on GitHub, then retry.'}
+      </Text>
+      <Button className={githubSecondaryButtonClass} onClick={() => void discovery.refresh()}>
+        Retry loading branches
+      </Button>
+    </Stack>
+  )
+}
+
+function RepositoryBindingActions({
+  busy,
+  ready,
+  connected,
+  onSubmit
+}: {
+  busy: boolean
+  ready: boolean
+  connected: boolean
+  onSubmit: (unbind: boolean) => Promise<void>
+}): React.JSX.Element {
+  return (
+    <Group>
+      <Button
+        className={githubButtonClass}
+        loading={busy}
+        disabled={busy || !ready}
+        onClick={() => void onSubmit(false)}
+      >
+        Save settings
+      </Button>
+      {connected && (
+        <Button
+          className={githubSecondaryButtonClass}
+          disabled={busy}
+          onClick={() => void onSubmit(true)}
+        >
+          Disconnect repository
+        </Button>
+      )}
+    </Group>
+  )
+}
+
+function TargetBranchFields({
+  discovery,
+  value,
+  onChange,
+  disabled
+}: {
+  discovery: ReturnType<typeof useGitHubRepository>
+  value: string | null
+  onChange: (value: string | null) => void
+  disabled: boolean
 }): React.JSX.Element {
   return (
     <>
       <Select
-        label="GitHub push remote"
-        classNames={{
-          ...githubInputClasses,
-          dropdown: '!bg-background !text-foreground',
-          option: '!text-foreground'
-        }}
-        value={remote}
-        onChange={setRemote}
-        data={(reply.remotes ?? []).map((remote) => ({
-          value: remote.name,
-          label: `${remote.name} · ${remote.owner}/${remote.repository}`
-        }))}
-      />
-      <TextInput
         label="Pull request target branch"
-        placeholder="main"
-        classNames={githubInputClasses}
-        value={baseBranch}
-        onChange={(event) => setBaseBranch(event.currentTarget.value)}
+        description="Pull requests merge your task’s working branch into this branch."
+        searchable
+        allowDeselect={false}
+        nothingFoundMessage="No matching branches"
+        classNames={selectClasses}
+        data={discovery.branches}
+        placeholder={discovery.loading ? 'Loading branches…' : 'Choose an existing branch'}
+        value={value}
+        onChange={onChange}
+        disabled={disabled || discovery.loading || Boolean(discovery.error)}
       />
+      {discovery.defaultBranch && !discovery.error && (
+        <Text size="xs" className="!text-foreground-secondary">
+          Repository default: {discovery.defaultBranch}
+        </Text>
+      )}
+      {value && !discovery.loading && !discovery.error && !discovery.branches.includes(value) && (
+        <Text size="sm" role="alert">
+          The saved target branch “{value}” is no longer available. Choose an existing branch.
+        </Text>
+      )}
+      <BranchDiscoveryStatus discovery={discovery} />
     </>
   )
 }
 
-interface RepositoryBindingFormProps {
-  projectId: string
-  reply: Extract<GitHubReply, { ok: true }>
-  onSaved: () => void
-}
-
-function RepositoryBindingForm({
+function RepositoryTargetForm({
   projectId,
-  reply,
+  remote,
+  binding,
+  refreshVersion,
   onSaved
-}: RepositoryBindingFormProps): React.JSX.Element {
-  const [remote, setRemote] = useState<string | null>(
-    reply.binding?.remote ?? reply.remotes?.[0]?.name ?? null
+}: RepositoryFormProps): React.JSX.Element {
+  const discovery = useGitHubRepository(projectId, remote, refreshVersion)
+  const [selection, setSelection] = useState<string | null>(
+    binding?.remote === remote ? binding.baseBranch : null
   )
-  const [baseBranch, setBaseBranch] = useState(reply.binding?.baseBranch ?? '')
+  const baseBranch = selection ?? discovery.defaultBranch
   const action = useGitHubAction()
+  const ready =
+    !discovery.loading &&
+    !discovery.error &&
+    Boolean(baseBranch && discovery.branches.includes(baseBranch))
   const submit = async (unbind: boolean): Promise<void> => {
     const result = await action.run(
       unbind
         ? { action: 'unbind', projectId }
-        : { action: 'bind', projectId, remote: remote!, baseBranch: baseBranch.trim() }
+        : { action: 'bind', projectId, remote, baseBranch: baseBranch! }
     )
-    if (result.ok) onSaved()
+    if (result.ok) onSaved(!unbind)
   }
   return (
-    <Stack gap="xs">
-      <RepositoryFields
-        reply={reply}
-        remote={remote}
-        baseBranch={baseBranch}
-        setRemote={setRemote}
-        setBaseBranch={setBaseBranch}
+    <Stack gap="sm">
+      <TargetBranchFields
+        discovery={discovery}
+        value={baseBranch}
+        onChange={setSelection}
+        disabled={action.busy}
       />
-      <Group>
-        <Button
-          className={githubButtonClass}
-          disabled={action.busy || !remote || !baseBranch.trim()}
-          onClick={() => void submit(false)}
-        >
-          {reply.binding ? 'Update repository connection' : 'Connect repository'}
-        </Button>
-        <Button
-          className={githubButtonClass}
-          disabled={action.busy || !reply.binding}
-          onClick={() => void submit(true)}
-        >
-          Disconnect repository
-        </Button>
-      </Group>
+      <RepositoryBindingActions
+        busy={action.busy}
+        ready={ready}
+        connected={Boolean(binding)}
+        onSubmit={submit}
+      />
       {action.error && <Text role="alert">{action.error}</Text>}
     </Stack>
   )
 }
 
-export function GitHubProjectSettings({ projectId }: { projectId: string }): React.JSX.Element {
-  const { reply, refresh } = useGitHubResource({ action: 'project', projectId })
+function RepositorySelect({
+  reply,
+  remote,
+  onChange
+}: {
+  reply: ProjectReply
+  remote: string | null
+  onChange: (remote: string | null) => void
+}): React.JSX.Element {
+  const remotes = reply.remotes ?? []
   return (
-    <Stack component="section" aria-label="Project GitHub connection" gap="xs">
-      <Text fw={600}>GitHub repository</Text>
-      <Text size="sm">
-        Check GitHub CLI under Settings → Integrations, then choose this Project’s GitHub repository
-        and target branch.
+    <Select
+      label="Repository"
+      description={
+        remotes.length === 1
+          ? 'Detected from this Project’s Git repository.'
+          : 'Choose the repository this Project should publish to.'
+      }
+      classNames={selectClasses}
+      value={remote}
+      onChange={onChange}
+      allowDeselect={false}
+      searchable
+      placeholder="Choose a repository"
+      data={remotes.map(({ name, owner, repository }) => ({
+        value: name,
+        label: `${owner}/${repository} · ${name}`
+      }))}
+    />
+  )
+}
+
+function RepositorySettingsForm({
+  projectId,
+  reply,
+  refreshVersion,
+  onSaved
+}: {
+  projectId: string
+  reply: ProjectReply
+  refreshVersion: number
+  onSaved: (configured: boolean) => void
+}): React.JSX.Element {
+  const remotes = reply.remotes ?? []
+  const [remote, setRemote] = useState<string | null>(
+    reply.binding?.remote ?? (remotes.length === 1 ? remotes[0].name : null)
+  )
+  return (
+    <Stack gap="sm">
+      <RepositorySelect reply={reply} remote={remote} onChange={setRemote} />
+      {!remotes.length && (
+        <Text size="sm" role="alert">
+          No GitHub repository was detected. Add a github.com remote to this Project, then use
+          Refresh above.
+        </Text>
+      )}
+      {remote ? (
+        <RepositoryTargetForm
+          key={`${projectId}:${remote}`}
+          projectId={projectId}
+          remote={remote}
+          binding={reply.binding}
+          refreshVersion={refreshVersion}
+          onSaved={onSaved}
+        />
+      ) : (
+        <Text size="sm">Choose a repository to load its branches.</Text>
+      )}
+    </Stack>
+  )
+}
+
+interface ProjectSettingsProps {
+  projectId: string
+  onConfigured?: () => void
+}
+
+function ProjectRepositorySettings({
+  projectId,
+  reply,
+  refreshVersion,
+  onSaved,
+  onRetry
+}: {
+  projectId: string
+  reply: GitHubReply | null
+  refreshVersion: number
+  onSaved: (configured: boolean) => void
+  onRetry: () => void
+}): React.JSX.Element {
+  return (
+    <Stack gap="sm" className="border-t border-foreground-secondary/20 pt-4">
+      <Text size="sm" fw={600}>
+        Pull request destination
+      </Text>
+      <Text size="sm" className="!text-foreground-secondary">
+        Choose a destination once for all tasks in this Project.
       </Text>
       {!reply ? (
-        <Text>Loading repository connection…</Text>
+        <Text>Detecting this Project’s repository…</Text>
       ) : !reply.ok ? (
-        <Text role="alert">{reply.error}</Text>
-      ) : (
         <>
-          {reply.binding && (
-            <Text size="sm">
-              Connected: {reply.binding.owner}/{reply.binding.repository} →{' '}
-              {reply.binding.baseBranch}
-            </Text>
-          )}
-          {!reply.remotes?.length && (
-            <Text>
-              No supported GitHub push remote found. Add a github.com HTTPS or SSH remote to this
-              repository.
-            </Text>
-          )}
-          <RepositoryBindingForm
-            key={JSON.stringify([projectId, reply.binding, reply.remotes])}
-            projectId={projectId}
-            reply={reply}
-            onSaved={refresh}
-          />
+          <Text role="alert">{reply.error}</Text>
+          <Button className={githubSecondaryButtonClass} onClick={onRetry}>
+            Retry repository detection
+          </Button>
         </>
+      ) : (
+        <RepositorySettingsForm
+          key={JSON.stringify([projectId, reply.binding, reply.remotes])}
+          projectId={projectId}
+          reply={reply}
+          refreshVersion={refreshVersion}
+          onSaved={onSaved}
+        />
       )}
-      <Button className={githubButtonClass} onClick={() => void refresh()}>
-        Refresh connection
-      </Button>
+    </Stack>
+  )
+}
+
+export function GitHubProjectSettings({
+  projectId,
+  onConfigured
+}: ProjectSettingsProps): React.JSX.Element {
+  const account = useGitHubResource({ action: 'account' }, 60000)
+  const { reply, refresh } = useGitHubResource({ action: 'project', projectId })
+  const [refreshVersion, setRefreshVersion] = useState(0)
+  const reload = (): void => {
+    setRefreshVersion((value) => value + 1)
+    void refresh()
+  }
+  const saved = (configured: boolean): void => {
+    void refresh()
+    if (configured) onConfigured?.()
+  }
+  return (
+    <Stack component="section" aria-label="Project GitHub connection" gap="md">
+      <GitHubAccountDetails {...account} onRefresh={reload} />
+      {account.reply?.ok && account.reply.account && (
+        <ProjectRepositorySettings
+          projectId={projectId}
+          reply={reply}
+          refreshVersion={refreshVersion}
+          onSaved={saved}
+          onRetry={reload}
+        />
+      )}
     </Stack>
   )
 }

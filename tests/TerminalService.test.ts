@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { IPty } from 'node-pty'
@@ -16,6 +16,50 @@ interface FakeShell {
   data: (data: string) => void
   exit: (event: { exitCode: number }) => void
 }
+
+test('GitHub sign-in opens the fixed interactive CLI login without a Project and can be cancelled', async () => {
+  let killed = false
+  let output: ((data: string) => void) | undefined
+  const events: TerminalEvent[] = []
+  const homeDirectory = await realpath(homedir())
+  const service = new TerminalService(
+    async () => {
+      throw new Error('Sign-in must not require a Project.')
+    },
+    (event) => events.push(event),
+    (file, args, options) => {
+      assert.equal(file, 'gh')
+      assert.deepEqual(args, ['auth', 'login', '--hostname', 'github.com', '--web'])
+      assert.equal(options?.cwd, homeDirectory)
+      return {
+        onData: (listener: (data: string) => void) => {
+          output = listener
+        },
+        onExit: () => undefined,
+        kill: () => {
+          killed = true
+        }
+      } as unknown as IPty
+    },
+    async () => {
+      throw new Error('Sign-in must not start a shell.')
+    }
+  )
+  assert.equal((await service.request({ action: 'githubSignIn', command: 'other' })).ok, false)
+  const reply = await service.request({ action: 'githubSignIn' })
+  assert.ok(reply.ok && reply.sessionId)
+  if (!reply.ok || !reply.sessionId) return
+  try {
+    output?.('Enter the code in your browser')
+    assert.equal(events.length, 0)
+    await service.request({ action: 'attach', sessionId: reply.sessionId })
+    assert.equal(events[0]?.data, 'Enter the code in your browser')
+    await service.request({ action: 'close', sessionId: reply.sessionId })
+    assert.equal(killed, true)
+  } finally {
+    service.closeAll()
+  }
+})
 
 test('interactive terminals pass raw input and output, preserve startup output, resize, exit and close independently', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-terminal-'))

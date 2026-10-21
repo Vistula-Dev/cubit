@@ -46,10 +46,15 @@ interface AppApi {
 const api: AppApi = {
   integrations: {
     github: {
-      request: async (request) =>
-        githubReplySchema.parse(
-          await ipcRenderer.invoke('integrations:github', githubRequestSchema.parse(request))
-        )
+      request: async (request) => {
+        const input = githubRequestSchema.safeParse(request)
+        if (!input.success)
+          return {
+            ok: false,
+            error: 'Invalid GitHub request. Fully restart Cubit to reload its controls, then retry.'
+          }
+        return githubReplySchema.parse(await ipcRenderer.invoke('integrations:github', input.data))
+      }
     }
   },
   settings: {

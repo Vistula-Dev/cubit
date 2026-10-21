@@ -23,7 +23,7 @@
     "test:jest": "jest --runInBand --passWithNoTests",
     "test": "pnpm test:node && pnpm test:jest",
     "test:e2e": "pnpm build && playwright test",
-    "dev": "electron-vite dev",
+    "dev": "electron-vite dev --watch",
     "dev:fresh": "pnpm state:nuke && pnpm dev",
     "build": "npm run typecheck && electron-vite build",
     "build:unpack": "npm run build && electron-builder --dir",

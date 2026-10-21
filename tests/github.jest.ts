@@ -123,8 +123,33 @@ test('API writes use gh api with JSON on stdin, and reject malformed output', as
     expect(githubRequestSchema.safeParse({ action }).success).toBe(false)
 })
 
+test('repository branch discovery reads every CLI page and rejects incomplete or malformed responses', async () => {
+  const command = jest.fn(async () =>
+    JSON.stringify([[{ name: 'dev' }], [{ name: 'release/next' }, { name: 'dev' }]])
+  )
+  const client = new GitHubClient(command)
+  expect(await client.branches('octocat', 'repo')).toEqual(['dev', 'release/next'])
+  expect(command).toHaveBeenCalledWith([
+    'api',
+    '--hostname',
+    'github.com',
+    '--method',
+    'GET',
+    '/repos/octocat/repo/branches?per_page=100',
+    '--paginate',
+    '--slurp'
+  ])
+  command.mockResolvedValue(JSON.stringify([{ name: 'partial page without pagination' }]))
+  await expect(client.branches('octocat', 'repo')).rejects.toThrow('unexpected response')
+  command.mockResolvedValue('private malformed output')
+  await expect(client.branches('octocat', 'repo')).rejects.not.toThrow('private malformed output')
+  command.mockRejectedValue(new GitHubError('Branch listing failed. Retry.'))
+  await expect(client.branches('octocat', 'repo')).rejects.toThrow('Branch listing failed')
+})
+
 interface GitHubFixture {
   service: GitHubService
+  client: GitHubClient
   store: GitHubStore
   persistence: PersistenceService
   projects: ProjectService
@@ -142,7 +167,7 @@ interface GitHubFixture {
   switchAccount: (id: number) => void
 }
 
-async function fixture(): Promise<GitHubFixture> {
+async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
   const repository = join(directory, 'repository')
   await execute('git', ['init', '-b', 'main', repository])
   const git = async (cwd: string, ...args: string[]): Promise<string> =>
@@ -247,26 +272,23 @@ async function fixture(): Promise<GitHubFixture> {
     } else if (path.endsWith('/pulls')) response = pr ? [pr] : []
     else if (path.endsWith('/pulls/42')) response = pr
     else if (path.includes('/git/ref/heads/')) response = { object: { sha: head } }
+    else if (path.endsWith('/branches'))
+      response = [[{ name: defaultBranch }], [{ name: 'release/next' }]]
     else if (path.includes('/branches/')) response = { name: 'main' }
     else
       response = {
         id: 5,
         name: 'repo',
         owner: { login: 'octocat' },
-        default_branch: 'main',
+        default_branch: defaultBranch,
         permissions: { push: true }
       }
     return JSON.stringify(response)
   })
   const workspace = new GitHubWorkspace()
   const push = jest.spyOn(workspace, 'push').mockResolvedValue()
-  const service = new GitHubService(
-    store,
-    new GitHubClient(fetcher),
-    projects,
-    persistence,
-    workspace
-  )
+  const client = new GitHubClient(fetcher)
+  const service = new GitHubService(store, client, projects, persistence, workspace)
   const binding = await service.request({
     action: 'bind',
     projectId,
@@ -276,6 +298,7 @@ async function fixture(): Promise<GitHubFixture> {
   expect(binding.ok).toBe(true)
   return {
     service,
+    client,
     store,
     persistence,
     projects,
@@ -301,6 +324,49 @@ async function fixture(): Promise<GitHubFixture> {
     }
   }
 }
+
+test('repository setup discovers its actual default branch without saving a binding', async () => {
+  const f = await fixture('dev')
+  await f.service.request({ action: 'unbind', projectId: f.projectId })
+  const request = { action: 'repository', projectId: f.projectId, remote: 'origin' }
+  expect(githubReplySchema.parse(await f.service.request(request))).toEqual({
+    ok: true,
+    defaultBranch: 'dev',
+    branches: ['dev', 'release/next']
+  })
+  expect((await f.store.read()).projects[f.projectId]).toBeUndefined()
+  expect(await f.service.request({ ...request, remote: 'unrecognized' })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('detected GitHub repository')
+  })
+  expect(await f.service.request({ ...request, projectId: randomUUID() })).toMatchObject({
+    ok: false
+  })
+  expect(await f.service.request({ ...request, owner: 'arbitrary-owner' })).toMatchObject({
+    ok: false
+  })
+  f.failRead()
+  expect(await f.service.request(request)).toMatchObject({
+    ok: false,
+    error: 'GitHub request failed'
+  })
+})
+
+test('repository discovery requires a signed-in account and rejects an account change during loading', async () => {
+  const f = await fixture('dev')
+  const request = { action: 'repository', projectId: f.projectId, remote: 'origin' }
+  const readAccount = jest.spyOn(f.client, 'account')
+  readAccount.mockRejectedValueOnce(new GitHubError('Sign in to GitHub and retry.', 'signed-out'))
+  expect(await f.service.request(request)).toEqual({
+    ok: false,
+    error: 'Sign in to GitHub and retry.'
+  })
+  readAccount.mockResolvedValueOnce(account).mockResolvedValueOnce({ ...account, id: 2 })
+  expect(await f.service.request(request)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('account changed while loading branches')
+  })
+})
 
 test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and deduplicates retries', async () => {
   const f = await fixture()

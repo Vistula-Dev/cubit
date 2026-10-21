@@ -55,6 +55,7 @@ export const githubPreviewSchema = z
 export const githubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('account') }).strict(),
   z.object({ action: z.literal('project'), projectId: z.uuid() }).strict(),
+  z.object({ action: z.literal('repository'), projectId: z.uuid(), remote: name }).strict(),
   z
     .object({ action: z.literal('bind'), projectId: z.uuid(), remote: name, baseBranch: branch })
     .strict(),
@@ -97,6 +98,8 @@ export const githubReplySchema = z.discriminatedUnion('ok', [
       cliStatus: z.enum(['missing', 'signed-out', 'connected']).optional(),
       binding: githubBindingSchema.nullable().optional(),
       connected: z.boolean().optional(),
+      defaultBranch: branch.optional(),
+      branches: z.array(branch).optional(),
       remotes: z
         .array(z.object({ name: z.string(), owner: z.string(), repository: z.string() }).strict())
         .optional(),

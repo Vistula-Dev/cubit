@@ -49,7 +49,9 @@ export class GitHubService {
     const parsed = githubRequestSchema.safeParse(input)
     if (!parsed.success) return { ok: false, error: 'Invalid GitHub integration request.' }
     const request = parsed.data
-    const mutation = !['account', 'project', 'workItem', 'preview'].includes(request.action)
+    const mutation = !['account', 'project', 'repository', 'workItem', 'preview'].includes(
+      request.action
+    )
     if (mutation && this.mutating)
       return {
         ok: false,
@@ -71,6 +73,8 @@ export class GitHubService {
         }
         case 'bind':
           return await this.bind(request)
+        case 'repository':
+          return await this.repository(request)
         case 'unbind':
           this.assertIdle()
           await this.projects.executionDirectory(request.projectId)
@@ -122,6 +126,31 @@ export class GitHubService {
   private assertIdle(): void {
     if (this.publishing.size)
       throw new GitHubError('Wait for GitHub publication to finish before changing the connection.')
+  }
+
+  private async repository(
+    request: Extract<GitHubRequest, { action: 'repository' }>
+  ): Promise<GitHubReply> {
+    const cwd = await this.projects.executionDirectory(request.projectId)
+    const remotes = await this.workspace.remotes(cwd)
+    const remote = remotes.find(({ name }) => name === request.remote)
+    if (!remote)
+      throw new GitHubError('Choose a detected GitHub repository, then refresh its branches.')
+    const account = await this.client.account()
+    const repository = await this.client.api(
+      `/repos/${remote.owner}/${remote.repository}`,
+      remoteRepositorySchema
+    )
+    if (repository.permissions?.push === false)
+      throw new GitHubError(
+        'Your GitHub account cannot push to this repository. Choose another repository or ask its owner for access.'
+      )
+    const branches = await this.client.branches(remote.owner, remote.repository)
+    if ((await this.client.account()).id !== account.id)
+      throw new GitHubError(
+        'GitHub account changed while loading branches. Refresh and choose the repository again.'
+      )
+    return { ok: true, defaultBranch: repository.default_branch, branches }
   }
 
   private async bind(request: Extract<GitHubRequest, { action: 'bind' }>): Promise<GitHubReply> {
@@ -256,7 +285,7 @@ export class GitHubService {
         branch: item.workspace?.branch ?? null,
         pullRequest: null,
         message:
-          'Connect this Project’s repository in Project settings. GitHub CLI must be installed and signed in.'
+          'Set up pull requests below, or in Project settings, to choose this Project’s repository and target branch.'
       }
     }
     const { item, binding, linked } = await this.context(request)
