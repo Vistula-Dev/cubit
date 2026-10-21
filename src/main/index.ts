@@ -17,6 +17,7 @@ import { SettingsStore } from './settings/SettingsStore'
 import { registerSettings } from './settings/registerSettings'
 import { providerIds } from '../shared/providers'
 import { resetPersistentState } from './persistence/resetPersistentState'
+import { registerIntegrations } from './integrations/registerIntegrations'
 
 app.setName('Cubit')
 app.setPath(
@@ -201,6 +202,14 @@ app.whenReady().then(async () => {
     settings
   )
   settings.beforeChange = (previous, next) => providers!.prepareSettings(previous, next)
+  registerIntegrations(
+    app.getPath('userData'),
+    trusted,
+    projects,
+    persistence,
+    settings,
+    () => providers?.governedRunActive ?? false
+  )
   settings.afterChange = async (previous, next) => {
     for (const id of providerIds)
       if (JSON.stringify(previous.providers[id]) !== JSON.stringify(next.providers[id]))

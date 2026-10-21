@@ -2,73 +2,7 @@ import { Button, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import type { Conversation } from '../../../shared/conversations'
 import type { AgentRunSnapshot } from '../../../shared/agentRuns'
-import type { WorkspaceToolReply } from '../../../shared/workspaceTools'
 import { ConversationActivityTimeline } from './ConversationActivityTimeline'
-import { WorkspaceBrowser } from './WorkspaceBrowser'
-import { useSupportingPanel } from './supportingPanelContext'
-import type { WorkspaceScope } from './WorkspaceFiles'
-import { useWorkspaceRead } from './useWorkspaceRead'
-
-function PullRequestDetails({ reply }: { reply: WorkspaceToolReply }): React.JSX.Element {
-  const { show } = useSupportingPanel()
-  if (!reply.ok)
-    return (
-      <Text role="alert" size="sm">
-        {reply.error}
-      </Text>
-    )
-  const pr = reply.pullRequest
-  if (!pr) return <Text size="sm">No pull request found for this branch.</Text>
-  return (
-    <Stack gap="xs">
-      <Text fw={600} size="sm">
-        #{pr.number} {pr.title}
-      </Text>
-      <Text size="sm">
-        {pr.isDraft ? 'Draft · ' : ''}
-        {pr.state}
-      </Text>
-      <Text size="xs">
-        {pr.headRefName} → {pr.baseRefName}
-      </Text>
-      <Button
-        size="xs"
-        className="!bg-background !text-foreground"
-        onClick={() =>
-          show({
-            id: `pr:${pr.url}`,
-            title: `PR #${pr.number}`,
-            content: <WorkspaceBrowser initialUrl={pr.url} />
-          })
-        }
-      >
-        Open pull request
-      </Button>
-    </Stack>
-  )
-}
-
-export function PullRequestPanel({ scope }: { scope: WorkspaceScope }): React.JSX.Element {
-  const [revision, setRevision] = useState(0)
-  const reply = useWorkspaceRead(scope, 'pullRequest', '', revision)
-  return (
-    <Stack gap="xs">
-      <Text size="xs" className="!text-foreground-secondary">
-        Pull request for the current workspace branch
-      </Text>
-      <Button
-        size="xs"
-        className="!bg-background !text-foreground"
-        onClick={() => {
-          setRevision((value) => value + 1)
-        }}
-      >
-        Refresh pull request
-      </Button>
-      {reply ? <PullRequestDetails reply={reply} /> : <Text size="sm">Loading pull request…</Text>}
-    </Stack>
-  )
-}
 
 function AgentRunDetails({ run }: { run: AgentRunSnapshot }): React.JSX.Element {
   const [error, setError] = useState('')

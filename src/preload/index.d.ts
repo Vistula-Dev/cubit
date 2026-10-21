@@ -1,4 +1,5 @@
 import type { AgentRunAPI } from '../shared/agentRuns'
+import type { IntegrationsAPI } from '../shared/integrations/contracts'
 import type { SettingsAPI } from '../shared/settings'
 import type { ProviderAPI } from '../shared/providers'
 import type { ConversationAPI } from '../shared/conversations'
@@ -8,6 +9,7 @@ import type { WorkspaceToolsAPI } from '../shared/workspaceTools'
 import type { WorkspaceWindowAPI } from '../shared/workspaceWindows'
 
 interface AppApi {
+  integrations: IntegrationsAPI
   settings: SettingsAPI
   providers: ProviderAPI
   agentRuns: AgentRunAPI

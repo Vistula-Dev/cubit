@@ -2,11 +2,7 @@ import { execFile } from 'node:child_process'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import {
-  workspaceToolRequestSchema,
-  workspaceToolReplySchema,
-  type WorkspaceToolReply
-} from '../../shared/workspaceTools.ts'
+import { workspaceToolRequestSchema, type WorkspaceToolReply } from '../../shared/workspaceTools.ts'
 
 const execute = promisify(execFile)
 const maximumFileSize = 2_000_000
@@ -55,14 +51,6 @@ export class WorkspaceToolsService {
         const buffer = await readFile(path)
         if (buffer.includes(0)) throw new Error('Binary files cannot be previewed as text.')
         return { ok: true, text: buffer.toString('utf8') }
-      }
-      if (request.action === 'pullRequest') {
-        const { stdout } = await execute(
-          'gh',
-          ['pr', 'view', '--json', 'title,url,state,number,headRefName,baseRefName,isDraft'],
-          { cwd: root, windowsHide: true, timeout: 15000, maxBuffer: maximumFileSize }
-        )
-        return workspaceToolReplySchema.parse({ ok: true, pullRequest: JSON.parse(stdout) })
       }
       const args = ['-c', 'core.quotePath=false', 'diff', '--no-ext-diff', '--no-textconv']
       if (request.scope === 'staged') args.push('--cached')

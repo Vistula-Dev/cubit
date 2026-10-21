@@ -1,0 +1,75 @@
+# GitHub integration
+
+Cubit uses the installed GitHub CLI (`gh`) for account identity and GitHub API operations.
+There is no Cubit GitHub App registration, OAuth client ID, device polling, or Cubit-managed
+GitHub token. Authentication and account selection belong to GitHub CLI.
+
+## Setup
+
+1. Install [GitHub CLI](https://cli.github.com/) on the machine running Cubit and restart Cubit.
+2. In a terminal, run `gh auth login --hostname github.com`.
+3. For HTTPS Git credentials, run `gh auth setup-git`. SSH remotes use the existing SSH setup.
+4. Open **Settings → Integrations → GitHub** and refresh to see the active CLI account.
+5. Open **Set up pull requests**, confirm the detected repository and default target branch,
+   then **Save settings**. Existing branches are searchable; select a repository explicitly
+   when the Project has multiple remotes.
+
+Use `gh auth switch --hostname github.com --user USERNAME` to change accounts and refresh Cubit.
+Project bindings record the account identity and reject publication through a different CLI
+account until the repository is reconnected. Organization access and SSO policies still apply.
+Cubit never signs out the shared CLI or changes its authentication configuration automatically.
+
+## Work Item publication
+
+Implementation creates a dedicated Work Item branch and worktree. **Automatically publish new task
+branches** is enabled by default under Settings → GitHub (`github.autoPublishBranches`). When a
+new workspace is recorded, Cubit starts publishing only its starting commit in the background.
+The Project must have a configured GitHub repository and usable Git credentials. A failure
+preserves the workspace and implementation can continue; both the task details and right sidebar
+show the failure and **Retry publishing**. Disabling the setting affects future workspace creation;
+existing unpublished branches can be published explicitly with **Publish branch**.
+
+The main window and sidebar share the same branch-publication snapshot. Status distinguishes
+**Unpublished**, **Publishing**, **Published**, **Changes not pushed**, **Publish failed**, and
+**Status unavailable**. Remote existence is verified with Git; network/authentication errors never
+prove a branch is unpublished. New-branch publishing is create-only, guarded by an empty expected
+remote-ref lease so a concurrent existing branch cannot be overwritten. It runs normal Git push
+hooks and credentials, and does not upload later unaccepted changes. Publication history is not
+stored as a second authoritative copy of Git state.
+
+After accepting implementation, open **Review and push changes**, review the exact accepted commit
+and target, and explicitly **Push changes**. Edit the PR title and description, then manually create
+a draft or open PR. Initial branch publication never creates a PR. Implementation acceptance,
+branch publication, and code review/PR approval remain separate; no automatic merge was added. Existing PRs
+can be found through **Find pull request**, which searches the current Project repository's
+open, closed, and merged PRs by number, title, or branch. Discovery reads every API page on
+demand and provides refresh/retry. Any listed PR can be opened on GitHub; linking requires
+its source repository and branch to match the Work Item. An empty list is valid: publish the
+task branch and create a new PR instead. Searching never creates a PR or changes a branch.
+
+Pushing implementation changes requires a clean workspace on its recorded branch at the latest accepted SHA.
+Git pushes that SHA to the selected remote, without force, using normal Git credentials and
+local push hooks. Git credentials may be SSH or an HTTPS credential helper; the active `gh`
+account controls PR API actions. GitHub CLI API writes send JSON through stdin. Cubit never
+requests `gh auth token` or stores CLI credentials.
+
+PR creation checks for an existing PR before creating one and reconciles an uncertain response
+before retrying. Linked PR state refreshes on opening, focus, manually, and every minute while
+the view is visible. A failed PR refresh retains its last saved result and timestamp. GitHub
+remains authoritative for PR state; it never automatically changes local Work Item acceptance.
+This release supports same-repository PRs on github.com.
+
+## Integration boundaries
+
+GitHub's backend, contracts, and UI live in the respective `integrations/github/` folders.
+`registerIntegrations.ts` and `IntegrationSettings.tsx` compose integrations explicitly.
+A future ClickUp integration belongs in sibling `clickup/` folders, linking its external IDs
+to the same Cubit Project and Work Item UUIDs without importing GitHub implementation details.
+
+Cubit persists only repository bindings and PR links/cache in `integrations/github/links.json`,
+using `AtomicJsonFile`. The previous custom-app credential document is not read or used;
+Projects need their repository connection re-established once when switching to this approach.
+Local Work Items, accepted commits, and worktrees are preserved. The old GitHub App registration
+is no longer needed by Cubit and is not deleted or revoked automatically.
+Resetting Cubit's saved data removes its integration data but does not sign GitHub CLI out or
+change repositories, branches, or PRs.

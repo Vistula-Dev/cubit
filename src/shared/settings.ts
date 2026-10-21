@@ -20,6 +20,7 @@ export const preferenceSchema = z
     'terminal.cursorBlink': z.boolean().default(true),
     'terminal.scrollback': z.number().int().min(0).max(100000).default(1000),
     'workItem.richTextControls': z.boolean().default(true),
+    'github.autoPublishBranches': z.boolean().default(true),
     'planning.estimateTarget': conversationModelTargetSchema.nullable().default(null),
     'planning.planningTarget': conversationModelTargetSchema.nullable().default(null),
     'implementation.target': conversationModelTargetSchema.nullable().default(null),

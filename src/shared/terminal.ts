@@ -7,6 +7,7 @@ export type TerminalScope = z.infer<typeof terminalScopeSchema>
 const shellSchema = z.object({ id: z.string(), name: z.string() }).strict()
 export type TerminalShell = z.infer<typeof shellSchema>
 export const terminalRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('githubSignIn') }).strict(),
   z.object({ action: z.literal('shells') }).strict(),
   z
     .object({

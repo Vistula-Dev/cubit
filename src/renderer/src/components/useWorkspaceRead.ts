@@ -4,7 +4,7 @@ import type { WorkspaceScope } from './WorkspaceFiles'
 
 export function useWorkspaceRead(
   { projectId, workItemId }: WorkspaceScope,
-  action: 'files' | 'read' | 'pullRequest',
+  action: 'files' | 'read',
   path = '',
   revision = 0
 ): WorkspaceToolReply | null {
@@ -12,10 +12,7 @@ export function useWorkspaceRead(
   const [result, setResult] = useState<{ key: string; reply: WorkspaceToolReply } | null>(null)
   useEffect(() => {
     let current = true
-    const request: WorkspaceToolRequest =
-      action === 'pullRequest'
-        ? { projectId, workItemId, action }
-        : { projectId, workItemId, action, path }
+    const request: WorkspaceToolRequest = { projectId, workItemId, action, path }
     void window.api.workspaceTools
       .request(request)
       .then((result) => {

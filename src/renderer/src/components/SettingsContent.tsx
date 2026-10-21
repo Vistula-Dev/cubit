@@ -1,4 +1,5 @@
 import { ModelTargetSelect } from './ModelTargetSelect'
+import { IntegrationSettings } from '../integrations/IntegrationSettings'
 import { useModelTargets } from '../utils/useModelTargets'
 import type { ConversationModelTarget } from '../../../shared/conversations'
 import {
@@ -45,6 +46,12 @@ interface PreferenceField {
   step?: number
 }
 const fields: PreferenceField[] = [
+  {
+    key: 'github.autoPublishBranches',
+    label: 'Automatically publish new task branches',
+    description:
+      'Publish the starting commit when a task branch is created. Later changes and pull requests are published manually.'
+  },
   {
     key: 'implementation.target',
     label: 'Implementation model',
@@ -127,6 +134,7 @@ const fields: PreferenceField[] = [
 ]
 const buttonClass = '!bg-background-secondary !text-foreground !border-foreground-secondary/30'
 const preferenceSections = {
+  github: 'GitHub',
   planning: 'Planning',
   implementation: 'Implementation',
   appearance: 'Appearance',
@@ -508,6 +516,7 @@ function SettingsPanels({
       <Tabs.List>
         <Tabs.Tab value="ui">Settings</Tabs.Tab>
         <Tabs.Tab value="providers">Providers</Tabs.Tab>
+        <Tabs.Tab value="integrations">Integrations</Tabs.Tab>
         <Tabs.Tab value="json">JSON</Tabs.Tab>
       </Tabs.List>
       <Tabs.Panel value="ui" pt="md">
@@ -527,6 +536,9 @@ function SettingsPanels({
       </Tabs.Panel>
       <Tabs.Panel value="providers" pt="md">
         {providers}
+      </Tabs.Panel>
+      <Tabs.Panel value="integrations" pt="md">
+        <IntegrationSettings />
       </Tabs.Panel>
       <Tabs.Panel value="json" pt="md">
         <SettingsJson />

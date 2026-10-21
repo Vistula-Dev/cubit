@@ -11,6 +11,7 @@ import {
 } from './ConversationSupport'
 import { KanbanAttention, KanbanOverview } from './KanbanSupport'
 import { conversationToolSections } from './conversationToolSections'
+import { GitHubPullRequestPanel } from '../integrations/github/GitHubWorkItem'
 import type { SupportingPanelSection } from './supportingPanelContext'
 
 interface WorkspaceSupportingContext {
@@ -77,6 +78,21 @@ export function workspaceSupportingSections(
 ): SupportingPanelSection[] {
   const { tab, projects, conversations, workItems, runs, onOpenWorkItem } = context
   if (tab?.content.kind === 'conversation') return conversationSections(context)
+  if (tab?.content.kind === 'workItem') {
+    const workItemId = tab.content.entityId
+    const item = workItems.find(({ id }) => id === workItemId)
+    return item
+      ? [
+          {
+            id: 'pull-request',
+            title: 'Pull request',
+            content: (
+              <GitHubPullRequestPanel scope={{ projectId: item.projectId, workItemId: item.id }} />
+            )
+          }
+        ]
+      : []
+  }
   if (tab?.content.kind !== 'project') return []
   const projectId = tab.content.entityId
   const project = projects.find(({ id }) => id === projectId)

@@ -47,6 +47,7 @@ export class ProjectService {
   private conversationActivity: (projectId: string) => Promise<boolean> | boolean = () => false
   private projectDeleted: (projectId: string) => void = () => {}
   private workItemDeleted: (workItemId: string) => void = () => {}
+  private workspaceCreated: (workItemId: string) => void = () => {}
 
   constructor(persistence: PersistenceService) {
     this.persistence = persistence
@@ -62,6 +63,10 @@ export class ProjectService {
 
   setWorkItemDeleted(callback: (workItemId: string) => void): void {
     this.workItemDeleted = callback
+  }
+
+  setWorkspaceCreated(callback: (workItemId: string) => void): void {
+    this.workspaceCreated = callback
   }
 
   async request(input: unknown): Promise<ProjectReply> {
@@ -231,6 +236,7 @@ export class ProjectService {
     })
     if (!saved.ok)
       throw new Error(`Workspace was created but could not be recorded: ${saved.error.message}`)
+    this.workspaceCreated(workItemId)
     return this.workItemExecutionDirectory(workItemId)
   }
 

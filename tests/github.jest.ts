@@ -1,0 +1,584 @@
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { z } from 'zod'
+import { GitHubClient } from '../src/main/integrations/github/GitHubClient'
+import { GitHubError } from '../src/main/integrations/github/GitHubError'
+import { GitHubService } from '../src/main/integrations/github/GitHubService'
+import { GitHubStore } from '../src/main/integrations/github/GitHubStore'
+import { GitHubWorkspace, parseGitHubRemote } from '../src/main/integrations/github/GitHubWorkspace'
+import { PersistenceService } from '../src/main/persistence/PersistenceService'
+import { ProjectService } from '../src/main/projects/ProjectService'
+import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
+import { githubReplySchema, githubRequestSchema } from '../src/shared/integrations/github/contracts'
+
+const execute = promisify(execFile)
+const account = { id: 1, login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' }
+let directory: string
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'cubit-github-'))
+})
+afterEach(async () => {
+  jest.restoreAllMocks()
+  expect(resolve(dirname(directory))).toBe(resolve(tmpdir()))
+  expect(directory).toContain('cubit-github-')
+  await rm(directory, { recursive: true, force: true, maxRetries: 3 })
+})
+
+test('GitHub remotes accept HTTPS and SSH and reject credentials and other hosts', () => {
+  for (const remote of [
+    'https://github.com/octocat/repo.git',
+    'git@github.com:octocat/repo.git',
+    'ssh://git@github.com/octocat/repo'
+  ])
+    expect(parseGitHubRemote(remote)).toEqual({ owner: 'octocat', repository: 'repo' })
+  for (const remote of [
+    'https://github.com.evil.test/o/r',
+    'https://token@github.com/o/r',
+    'https://github.com/o/../r',
+    'file:///tmp/repo'
+  ])
+    expect(parseGitHubRemote(remote)).toBeNull()
+})
+
+test('integration persistence stores links, not credentials, and preserves corrupt data', async () => {
+  const store = new GitHubStore(directory)
+  await store.update((state) => state)
+  const path = join(directory, 'integrations/github/links.json')
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  expect(document).toMatchObject({ projects: {}, workItems: {} })
+  for (const key of ['credential', 'clientId', 'account', 'expiresAt'])
+    expect(document).not.toHaveProperty(key)
+  await writeFile(path, '{broken')
+  await expect(store.update((state) => state)).rejects.toThrow('could not be read')
+  expect(await readFile(path, 'utf8')).toBe('{broken')
+})
+
+test('account status reuses GitHub CLI authentication without retrieving tokens', async () => {
+  const command = jest.fn(async (args: string[]) =>
+    args[0] === 'api'
+      ? JSON.stringify({ id: account.id, login: account.login, avatar_url: account.avatarUrl })
+      : ''
+  )
+  expect(await new GitHubClient(command).status()).toEqual({ cliStatus: 'connected', account })
+  expect(command).toHaveBeenCalledWith(['auth', 'status', '--hostname', 'github.com'])
+  expect(command.mock.calls.flat(2)).not.toContain('token')
+})
+
+test.each(['missing', 'signed-out'] as const)(
+  'CLI %s status provides setup guidance',
+  async (kind) => {
+    const client = new GitHubClient(async () => {
+      throw new GitHubError('setup required', kind)
+    })
+    expect(await client.status()).toEqual({ cliStatus: kind, account: null })
+  }
+)
+
+test('transient CLI failures are not reported as signed-out', async () => {
+  const client = new GitHubClient(async () => {
+    throw new GitHubError('network failed')
+  })
+  await expect(client.status()).rejects.toThrow('network failed')
+})
+
+test('an invalid inactive CLI login does not hide the working active account', async () => {
+  const client = new GitHubClient(async (args) => {
+    if (args[0] === 'auth') throw new GitHubError('inactive token invalid', 'signed-out')
+    return args[0] === 'api'
+      ? JSON.stringify({ id: account.id, login: account.login, avatar_url: account.avatarUrl })
+      : ''
+  })
+  expect(await client.status()).toEqual({ cliStatus: 'connected', account })
+})
+
+test('API writes use gh api with JSON on stdin, and reject malformed output', async () => {
+  const command = jest.fn(async () => '{"number":42}')
+  const client = new GitHubClient(command)
+  const body = { title: 'Feature', draft: true }
+  expect(
+    await client.api('/repos/octocat/repo/pulls', z.object({ number: z.number() }), body)
+  ).toEqual({ number: 42 })
+  expect(command).toHaveBeenCalledWith(
+    [
+      'api',
+      '--hostname',
+      'github.com',
+      '--method',
+      'POST',
+      '/repos/octocat/repo/pulls',
+      '--input',
+      '-'
+    ],
+    JSON.stringify(body)
+  )
+  command.mockResolvedValue('private malformed output')
+  await expect(client.api('/user', z.object({ id: z.number() }))).rejects.toThrow(
+    'unexpected response'
+  )
+  for (const action of ['signIn', 'signOut', 'pollSignIn'])
+    expect(githubRequestSchema.safeParse({ action }).success).toBe(false)
+})
+
+test('repository branch discovery reads every CLI page and rejects incomplete or malformed responses', async () => {
+  const command = jest.fn(async () =>
+    JSON.stringify([[{ name: 'dev' }], [{ name: 'release/next' }, { name: 'dev' }]])
+  )
+  const client = new GitHubClient(command)
+  expect(await client.branches('octocat', 'repo')).toEqual(['dev', 'release/next'])
+  expect(command).toHaveBeenCalledWith([
+    'api',
+    '--hostname',
+    'github.com',
+    '--method',
+    'GET',
+    '/repos/octocat/repo/branches?per_page=100',
+    '--paginate',
+    '--slurp'
+  ])
+  command.mockResolvedValue(JSON.stringify([{ name: 'partial page without pagination' }]))
+  await expect(client.branches('octocat', 'repo')).rejects.toThrow('unexpected response')
+  command.mockResolvedValue('private malformed output')
+  await expect(client.branches('octocat', 'repo')).rejects.not.toThrow('private malformed output')
+  command.mockRejectedValue(new GitHubError('Branch listing failed. Retry.'))
+  await expect(client.branches('octocat', 'repo')).rejects.toThrow('Branch listing failed')
+})
+
+interface GitHubFixture {
+  service: GitHubService
+  client: GitHubClient
+  store: GitHubStore
+  persistence: PersistenceService
+  projects: ProjectService
+  projectId: string
+  workItemId: string
+  cwd: string
+  head: string
+  git: (cwd: string, ...args: string[]) => Promise<string>
+  push: jest.SpyInstance
+  setPr: (value: Record<string, unknown>) => void
+  remotePr: () => Record<string, unknown>
+  failRead: () => void
+  timeoutCreation: () => void
+  postCount: () => number
+  switchAccount: (id: number) => void
+}
+
+async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
+  const repository = join(directory, 'repository')
+  await execute('git', ['init', '-b', 'main', repository])
+  const git = async (cwd: string, ...args: string[]): Promise<string> =>
+    (await execute('git', args, { cwd, windowsHide: true })).stdout.trim()
+  await writeFile(join(repository, 'example.txt'), 'base')
+  await git(repository, 'add', '.')
+  await git(
+    repository,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.com',
+    'commit',
+    '-m',
+    'base'
+  )
+  await git(repository, 'remote', 'add', 'origin', 'git@github.com:octocat/repo.git')
+  const persistence = new PersistenceService(join(directory, 'app'))
+  const projects = new ProjectService(persistence)
+  const created = await projects.request({
+    action: 'create',
+    name: 'Project',
+    description: '',
+    color: 'var(--color-project-1)',
+    repositoryLocation: repository
+  })
+  if (!created.ok || !created.project) throw new Error('Fixture project failed')
+  const projectId = created.project.id
+  const result = await projects.request({
+    action: 'createWorkItem',
+    projectId,
+    name: 'Feature',
+    description: 'Do the work',
+    assistanceMode: true
+  })
+  if (!result.ok) throw new Error('Fixture work item failed')
+  const workItemId = result.workItems[0].id
+  const cwd = await projects.prepareWorkItemExecutionDirectory(workItemId)
+  await writeFile(join(cwd, 'example.txt'), 'implemented')
+  await git(cwd, 'add', '.')
+  await git(
+    cwd,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.com',
+    'commit',
+    '-m',
+    'implementation'
+  )
+  const head = await git(cwd, 'rev-parse', 'HEAD')
+  await persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((item) => ({
+        ...item,
+        timeline: [
+          ...item.timeline,
+          createWorkItemTimelineEntry({
+            type: 'implementation_accepted',
+            description: 'Accepted',
+            payload: { commit: head, message: 'implementation', output: 'Feature implemented' }
+          })
+        ]
+      }))
+    }
+  }))
+  const store = new GitHubStore(join(directory, 'app'))
+  let currentAccount = account
+  let pr: Record<string, unknown> | null = null
+  let postCount = 0
+  let failRead = false
+  let timeoutCreation = false
+  const remotePr = (): Record<string, unknown> => ({
+    number: 42,
+    title: 'Feature',
+    body: 'Description',
+    html_url: 'https://github.com/octocat/repo/pull/42',
+    state: 'open',
+    draft: true,
+    merged_at: null,
+    head: { ref: 'cubit/feature', sha: head, repo: { id: 5 } },
+    base: { ref: 'main', repo: { id: 5 } }
+  })
+  const fetcher = jest.fn(async (args: string[]): Promise<string> => {
+    if (args[0] !== 'api') return ''
+    const path = new URL(args[5], 'https://api.github.com').pathname
+    if (path === '/user')
+      return JSON.stringify({
+        id: currentAccount.id,
+        login: currentAccount.login,
+        avatar_url: currentAccount.avatarUrl
+      })
+    if (failRead) throw new GitHubError('GitHub request failed')
+    let response: unknown
+    if (path.endsWith('/pulls') && args[4] === 'POST') {
+      postCount++
+      pr = remotePr()
+      if (timeoutCreation) throw new Error('network timeout after successful creation')
+      response = pr
+    } else if (path.endsWith('/pulls'))
+      response = args.includes('--slurp') ? [pr ? [pr] : []] : pr ? [pr] : []
+    else if (path.endsWith('/pulls/42')) response = pr
+    else if (path.includes('/git/ref/heads/')) response = { object: { sha: head } }
+    else if (path.endsWith('/branches'))
+      response = [[{ name: defaultBranch }], [{ name: 'release/next' }]]
+    else if (path.includes('/branches/')) response = { name: 'main' }
+    else
+      response = {
+        id: 5,
+        name: 'repo',
+        owner: { login: 'octocat' },
+        default_branch: defaultBranch,
+        permissions: { push: true }
+      }
+    return JSON.stringify(response)
+  })
+  const workspace = new GitHubWorkspace()
+  const push = jest.spyOn(workspace, 'push').mockResolvedValue()
+  const client = new GitHubClient(fetcher)
+  const service = new GitHubService(store, client, projects, persistence, workspace)
+  const binding = await service.request({
+    action: 'bind',
+    projectId,
+    remote: 'origin',
+    baseBranch: 'main'
+  })
+  expect(binding.ok).toBe(true)
+  return {
+    service,
+    client,
+    store,
+    persistence,
+    projects,
+    projectId,
+    workItemId,
+    cwd,
+    git,
+    head,
+    push,
+    setPr: (value: Record<string, unknown>) => {
+      pr = value
+    },
+    remotePr,
+    failRead: () => {
+      failRead = true
+    },
+    timeoutCreation: () => {
+      timeoutCreation = true
+    },
+    postCount: () => postCount,
+    switchAccount: (id) => {
+      currentAccount = { ...account, id }
+    }
+  }
+}
+
+test('repository setup discovers its actual default branch without saving a binding', async () => {
+  const f = await fixture('dev')
+  await f.service.request({ action: 'unbind', projectId: f.projectId })
+  const request = { action: 'repository', projectId: f.projectId, remote: 'origin' }
+  expect(githubReplySchema.parse(await f.service.request(request))).toEqual({
+    ok: true,
+    defaultBranch: 'dev',
+    branches: ['dev', 'release/next']
+  })
+  expect((await f.store.read()).projects[f.projectId]).toBeUndefined()
+  expect(await f.service.request({ ...request, remote: 'unrecognized' })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('detected GitHub repository')
+  })
+  expect(await f.service.request({ ...request, projectId: randomUUID() })).toMatchObject({
+    ok: false
+  })
+  expect(await f.service.request({ ...request, owner: 'arbitrary-owner' })).toMatchObject({
+    ok: false
+  })
+  f.failRead()
+  expect(await f.service.request(request)).toMatchObject({
+    ok: false,
+    error: 'GitHub request failed'
+  })
+})
+
+test('repository discovery requires a signed-in account and rejects an account change during loading', async () => {
+  const f = await fixture('dev')
+  const request = { action: 'repository', projectId: f.projectId, remote: 'origin' }
+  const readAccount = jest.spyOn(f.client, 'account')
+  readAccount.mockRejectedValueOnce(new GitHubError('Sign in to GitHub and retry.', 'signed-out'))
+  expect(await f.service.request(request)).toEqual({
+    ok: false,
+    error: 'Sign in to GitHub and retry.'
+  })
+  readAccount.mockResolvedValueOnce(account).mockResolvedValueOnce({ ...account, id: 2 })
+  expect(await f.service.request(request)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('account changed while loading branches')
+  })
+})
+
+test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and deduplicates retries', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const preview = await f.service.request({ action: 'preview', ...context })
+  expect(preview.ok && preview.preview?.commits).toContain('implementation')
+  if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  const approval = preview.preview.approval
+  expect(await f.service.request({ action: 'publish', ...context, approval })).toMatchObject({
+    ok: true
+  })
+  expect(f.push).toHaveBeenCalledWith(f.cwd, approval)
+  f.timeoutCreation()
+  const create = {
+    action: 'createPullRequest' as const,
+    ...context,
+    approval,
+    title: 'Feature',
+    body: 'Description',
+    draft: true
+  }
+  const reply = await f.service.request(create)
+  expect(githubReplySchema.parse(reply)).toMatchObject({
+    ok: true,
+    pullRequest: { number: 42, draft: true }
+  })
+  expect(await f.service.request(create)).toMatchObject({ ok: true, pullRequest: { number: 42 } })
+  expect(f.postCount()).toBe(1)
+  f.setPr({ ...f.remotePr(), state: 'closed', merged_at: new Date().toISOString() })
+  expect(await f.service.request({ action: 'workItem', ...context })).toMatchObject({
+    ok: true,
+    pullRequest: { state: 'merged' }
+  })
+  f.failRead()
+  expect(await f.service.request({ action: 'workItem', ...context })).toMatchObject({
+    ok: false,
+    pullRequest: { number: 42, state: 'merged' }
+  })
+  const state = await f.persistence.load()
+  expect(state.ok && state.value.workItems[0].timeline.at(-1)?.type).toBe('implementation_accepted')
+})
+
+test('publication rejects dirty changes, unaccepted commits, wrong accounts, and mismatched Project IDs', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  await writeFile(join(f.cwd, 'example.txt'), 'unaccepted')
+  expect(
+    await f.service.request({ action: 'publish', ...context, approval: preview.preview.approval })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('changed since acceptance') })
+  await f.git(f.cwd, 'add', '.')
+  await f.git(
+    f.cwd,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.com',
+    'commit',
+    '-m',
+    'unaccepted'
+  )
+  expect(await f.service.request({ action: 'preview', ...context })).toMatchObject({ ok: false })
+  f.switchAccount(2)
+  expect(await f.service.request({ action: 'workItem', ...context })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('another GitHub account')
+  })
+  expect(
+    await f.service.request({ action: 'workItem', ...context, projectId: randomUUID() })
+  ).toMatchObject({ ok: false })
+  expect(f.push).not.toHaveBeenCalled()
+})
+
+test('explicit linking rejects PRs for another repository or branch', async () => {
+  const f = await fixture()
+  f.setPr({ ...f.remotePr(), head: { ref: 'other', sha: f.head, repo: { id: 5 } } })
+  expect(
+    await f.service.request({
+      action: 'linkPullRequest',
+      projectId: f.projectId,
+      workItemId: f.workItemId,
+      number: 42
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('does not belong') })
+  expect((await f.store.read()).workItems[f.workItemId]).toBeUndefined()
+})
+
+test('PR discovery scans the configured repository without linking and marks only matching task branches linkable', async () => {
+  const f = await fixture()
+  const matching = f.remotePr()
+  const options = [
+    matching,
+    { ...matching, number: 43, head: { ref: 'other', sha: f.head, repo: { id: 5 } } },
+    {
+      ...matching,
+      number: 44,
+      state: 'closed',
+      merged_at: '2026-01-01T00:00:00Z',
+      head: { ref: 'cubit/feature', sha: f.head, repo: { id: 9 } }
+    }
+  ]
+  const list = jest.spyOn(f.client, 'paginate').mockResolvedValue(options)
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const before = await f.store.read()
+  expect(await f.service.request({ action: 'pullRequests', ...context })).toMatchObject({
+    ok: true,
+    pullRequests: [
+      { number: 42, title: 'Feature', headBranch: 'cubit/feature', state: 'open', linkable: true },
+      { number: 43, headBranch: 'other', linkable: false },
+      { number: 44, state: 'merged', linkable: false }
+    ]
+  })
+  expect(list).toHaveBeenCalledWith(
+    '/repos/octocat/repo/pulls?state=all&sort=updated&direction=desc&per_page=100',
+    expect.anything()
+  )
+  expect(await f.store.read()).toEqual(before)
+  expect(f.push).not.toHaveBeenCalled()
+  list.mockClear()
+  f.switchAccount(2)
+  expect(await f.service.request({ action: 'pullRequests', ...context })).toMatchObject({
+    ok: false
+  })
+  expect(list).not.toHaveBeenCalled()
+})
+
+test('PR discovery reports an empty repository and preserves failures for retry', async () => {
+  const f = await fixture()
+  const request = { action: 'pullRequests', projectId: f.projectId, workItemId: f.workItemId }
+  expect(await f.service.request(request)).toEqual({ ok: true, pullRequests: [] })
+  f.failRead()
+  expect(await f.service.request(request)).toMatchObject({
+    ok: false,
+    error: 'GitHub request failed'
+  })
+  expect(f.push).not.toHaveBeenCalled()
+})
+
+test('a changed remote invalidates an existing publication preview', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  await f.git(f.cwd, 'remote', 'set-url', 'origin', 'https://github.com/octocat/other.git')
+  expect(
+    await f.service.request({ action: 'publish', ...context, approval: preview.preview.approval })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('push remote changed') })
+  expect(f.push).not.toHaveBeenCalled()
+})
+
+test('a disconnected Work Item displays setup guidance while preserving its local branch', async () => {
+  const f = await fixture()
+  await f.service.request({ action: 'unbind', projectId: f.projectId })
+  expect(
+    await f.service.request({
+      action: 'workItem',
+      projectId: f.projectId,
+      workItemId: f.workItemId
+    })
+  ).toMatchObject({
+    ok: true,
+    connected: false,
+    branch: 'cubit/feature',
+    pullRequest: null,
+    message: expect.stringContaining('settings')
+  })
+})
+
+test('a changed repository binding invalidates approval and publication locks account changes', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  await f.store.update((state) => ({
+    ...state,
+    projects: {
+      ...state.projects,
+      [f.projectId]: { ...state.projects[f.projectId], baseBranch: 'develop' }
+    }
+  }))
+  expect(
+    await f.service.request({ action: 'publish', ...context, approval: preview.preview.approval })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('details changed') })
+  expect(f.push).not.toHaveBeenCalled()
+  await f.store.update((state) => ({
+    ...state,
+    projects: { ...state.projects, [f.projectId]: preview.preview!.approval.binding }
+  }))
+  let finish!: () => void
+  let started!: () => void
+  const pushing = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  f.push.mockImplementation(() => {
+    started()
+    return new Promise<void>((resolve) => {
+      finish = resolve
+    })
+  })
+  const publication = f.service.request({
+    action: 'publish',
+    ...context,
+    approval: preview.preview.approval
+  })
+  await pushing
+  expect(await f.service.request({ action: 'unbind', projectId: f.projectId })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('action is running')
+  })
+  finish()
+  expect(await publication).toMatchObject({ ok: true })
+  expect((await f.store.read()).projects[f.projectId].accountId).toBe(account.id)
+})

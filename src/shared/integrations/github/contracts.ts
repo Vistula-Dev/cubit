@@ -1,0 +1,164 @@
+import { z } from 'zod'
+
+const name = z
+  .string()
+  .regex(/^[a-zA-Z0-9_.-]+$/)
+  .max(100)
+const branch = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine((value) => !value.startsWith('-') && !/[\s~^:?*[\\]/.test(value))
+export const githubAccountSchema = z
+  .object({ id: z.number().int().positive(), login: z.string(), avatarUrl: z.url() })
+  .strict()
+export const githubBindingSchema = z
+  .object({
+    accountId: z.number().int().positive(),
+    repositoryId: z.number().int().positive(),
+    owner: name,
+    repository: name,
+    remote: name,
+    baseBranch: branch
+  })
+  .strict()
+export const githubPullRequestSchema = z
+  .object({
+    number: z.number().int().positive(),
+    title: z.string(),
+    body: z.string(),
+    url: z.url(),
+    state: z.enum(['open', 'closed', 'merged']),
+    draft: z.boolean(),
+    headBranch: z.string(),
+    baseBranch: z.string(),
+    headCommit: z.string(),
+    syncedAt: z.iso.datetime()
+  })
+  .strict()
+export const githubApprovalSchema = z
+  .object({
+    headCommit: z.string().regex(/^[0-9a-f]{40,64}$/),
+    branch,
+    binding: githubBindingSchema
+  })
+  .strict()
+export const githubPullRequestOptionSchema = githubPullRequestSchema
+  .pick({
+    number: true,
+    title: true,
+    url: true,
+    state: true,
+    draft: true,
+    headBranch: true,
+    baseBranch: true
+  })
+  .extend({ linkable: z.boolean() })
+export const githubPreviewSchema = z
+  .object({
+    approval: githubApprovalSchema,
+    title: z.string(),
+    body: z.string(),
+    commits: z.string(),
+    changedFiles: z.string()
+  })
+  .strict()
+export const githubBranchPublicationStatusSchema = z
+  .object({
+    state: z.enum(['unpublished', 'publishing', 'published', 'unpushed', 'failed', 'unknown']),
+    branch: z.string().nullable(),
+    localCommit: z.string().nullable(),
+    remoteCommit: z.string().nullable(),
+    message: z.string().optional(),
+    error: z.string().optional()
+  })
+  .strict()
+export const githubRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('account') }).strict(),
+  z.object({ action: z.literal('project'), projectId: z.uuid() }).strict(),
+  z.object({ action: z.literal('repository'), projectId: z.uuid(), remote: name }).strict(),
+  z
+    .object({ action: z.literal('bind'), projectId: z.uuid(), remote: name, baseBranch: branch })
+    .strict(),
+  z.object({ action: z.literal('unbind'), projectId: z.uuid() }).strict(),
+  z.object({ action: z.literal('workItem'), projectId: z.uuid(), workItemId: z.uuid() }).strict(),
+  z
+    .object({ action: z.literal('branchStatus'), projectId: z.uuid(), workItemId: z.uuid() })
+    .strict(),
+  z
+    .object({ action: z.literal('publishBranch'), projectId: z.uuid(), workItemId: z.uuid() })
+    .strict(),
+  z
+    .object({ action: z.literal('pullRequests'), projectId: z.uuid(), workItemId: z.uuid() })
+    .strict(),
+  z.object({ action: z.literal('preview'), projectId: z.uuid(), workItemId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('publish'),
+      projectId: z.uuid(),
+      workItemId: z.uuid(),
+      approval: githubApprovalSchema
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('createPullRequest'),
+      projectId: z.uuid(),
+      workItemId: z.uuid(),
+      approval: githubApprovalSchema,
+      title: z.string().trim().min(1).max(256),
+      body: z.string().max(65000),
+      draft: z.boolean()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('linkPullRequest'),
+      projectId: z.uuid(),
+      workItemId: z.uuid(),
+      number: z.number().int().positive()
+    })
+    .strict()
+])
+export const githubReplySchema = z.discriminatedUnion('ok', [
+  z
+    .object({
+      ok: z.literal(true),
+      account: githubAccountSchema.nullable().optional(),
+      cliStatus: z.enum(['missing', 'signed-out', 'connected']).optional(),
+      binding: githubBindingSchema.nullable().optional(),
+      connected: z.boolean().optional(),
+      publication: githubBranchPublicationStatusSchema.optional(),
+      defaultBranch: branch.optional(),
+      branches: z.array(branch).optional(),
+      remotes: z
+        .array(z.object({ name: z.string(), owner: z.string(), repository: z.string() }).strict())
+        .optional(),
+      pullRequest: githubPullRequestSchema.nullable().optional(),
+      pullRequests: z.array(githubPullRequestOptionSchema).optional(),
+      branch: z.string().nullable().optional(),
+      preview: githubPreviewSchema.optional(),
+      message: z.string().optional()
+    })
+    .strict(),
+  z
+    .object({
+      ok: z.literal(false),
+      error: z.string(),
+      publication: githubBranchPublicationStatusSchema.optional(),
+      pullRequest: githubPullRequestSchema.nullable().optional()
+    })
+    .strict()
+])
+export type GitHubAccount = z.infer<typeof githubAccountSchema>
+export type GitHubBinding = z.infer<typeof githubBindingSchema>
+export type GitHubPullRequest = z.infer<typeof githubPullRequestSchema>
+export type GitHubPullRequestOption = z.infer<typeof githubPullRequestOptionSchema>
+export type GitHubApproval = z.infer<typeof githubApprovalSchema>
+export type GitHubPreview = z.infer<typeof githubPreviewSchema>
+export type GitHubBranchPublicationStatus = z.infer<typeof githubBranchPublicationStatusSchema>
+export type GitHubRequest = z.infer<typeof githubRequestSchema>
+export type GitHubReply = z.infer<typeof githubReplySchema>
+export interface GitHubAPI {
+  request: (request: GitHubRequest) => Promise<GitHubReply>
+}
