@@ -27,7 +27,7 @@ export class GitHubBranchPublicationResource {
     this.listeners.add(listener)
     if (this.listeners.size === 1) {
       this.refreshWhenVisible()
-      this.timer = setInterval(this.refreshWhenVisible, 5000)
+      this.timer = setInterval(this.refreshWhenVisible, 30000)
       window.addEventListener('focus', this.refreshWhenVisible)
       document.addEventListener('visibilitychange', this.refreshWhenVisible)
     }

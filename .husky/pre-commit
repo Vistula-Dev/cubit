@@ -1,3 +1,1 @@
-pnpm format
-git add -u
 pnpm check-fast

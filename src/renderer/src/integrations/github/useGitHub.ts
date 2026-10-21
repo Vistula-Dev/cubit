@@ -12,7 +12,8 @@ export const githubInputClasses = {
 
 export function useGitHubResource(
   request: GitHubRequest,
-  interval = 0
+  interval = 0,
+  enabled = true
 ): {
   reply: GitHubReply | null
   refresh: () => Promise<void>
@@ -31,6 +32,7 @@ export function useGitHubResource(
     if (current === sequence.current) setResult({ key, reply })
   }, [key])
   useEffect(() => {
+    if (!enabled) return
     void refresh()
     const timer = interval
       ? setInterval(() => {
@@ -45,7 +47,7 @@ export function useGitHubResource(
       clearInterval(timer)
       window.removeEventListener('focus', onFocus)
     }
-  }, [refresh, interval])
+  }, [refresh, interval, enabled])
   return { reply: result?.key === key ? result.reply : null, refresh }
 }
 

@@ -97,12 +97,14 @@ function BranchPublicationSummary({
 
 export function GitHubBranchPublication({
   projectId,
-  workItemId
+  workItemId,
+  visible
 }: {
   projectId: string
   workItemId: string
+  visible: boolean
 }): React.JSX.Element {
-  const control = useGitHubBranchPublication(projectId, workItemId)
+  const control = useGitHubBranchPublication(projectId, workItemId, visible)
   const { snapshot } = control
   const publication = snapshot.publication
   return (

@@ -774,6 +774,65 @@ test('GitHub branch publication shares all states and retry across the main wind
   expect(counts).toMatchObject({ attempts: 2, createdPRs: 0, acceptedPushes: 0 })
 })
 
+test('GitHub hidden task views stop background requests and visible views poll at most twice a minute', async () => {
+  await app!.evaluate(({ ipcMain, BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].setSize(1600, 1000)
+    const counts = { branchStatus: 0, workItem: 0 }
+    ;(globalThis as unknown as { pollingCounts: typeof counts }).pollingCounts = counts
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+      if (request.action === 'branchStatus') {
+        counts.branchStatus++
+        return {
+          ok: true,
+          publication: {
+            state: 'published',
+            branch: 'cubit/polling',
+            localCommit: 'a'.repeat(40),
+            remoteCommit: 'a'.repeat(40)
+          }
+        }
+      }
+      if (request.action === 'workItem') {
+        counts.workItem++
+        return { ok: true, connected: false, branch: 'cubit/polling' }
+      }
+      return { ok: false, error: 'Unexpected fixture command' }
+    })
+  })
+  await page.clock.install()
+  await createWorkItem('Polling visibility')
+  const publication = page.getByRole('main').getByRole('region', {
+    name: 'Task branch publication',
+    exact: true
+  })
+  await expect(publication.getByText('Published', { exact: true })).toBeVisible()
+  const counts = (): Promise<{ branchStatus: number; workItem: number }> =>
+    app!.evaluate(() => ({
+      ...(globalThis as unknown as { pollingCounts: { branchStatus: number; workItem: number } })
+        .pollingCounts
+    }))
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await expect(publication).toBeHidden()
+  // Let IntersectionObserver deliver the hidden-view notification before advancing timers.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  )
+  const hidden = await counts()
+  await page.clock.runFor(120000)
+  expect(await counts()).toEqual(hidden)
+  await page.getByRole('tab', { name: 'Polling visibility', exact: true }).click()
+  await expect(publication.getByText('Published', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await counts()).branchStatus).toBeGreaterThan(hidden.branchStatus)
+  const visible = await counts()
+  await page.clock.runFor(60000)
+  await expect.poll(async () => (await counts()).branchStatus).toBeGreaterThan(visible.branchStatus)
+  expect((await counts()).branchStatus - visible.branchStatus).toBeLessThanOrEqual(2)
+})
+
 test('GitHub automatic branch publication preference is enabled by default and can be disabled', async () => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })

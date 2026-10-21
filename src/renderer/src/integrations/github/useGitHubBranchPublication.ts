@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import { GitHubBranchPublicationResource } from './GitHubBranchPublicationResource'
 
 const resources = new Map<string, GitHubBranchPublicationResource>()
@@ -22,13 +22,18 @@ export function refreshGitHubBranchPublication(
 
 export function useGitHubBranchPublication(
   projectId: string,
-  workItemId: string
+  workItemId: string,
+  visible: boolean
 ): {
   snapshot: ReturnType<GitHubBranchPublicationResource['getSnapshot']>
   refresh: () => Promise<void>
   publish: () => Promise<void>
 } {
   const current = resource(projectId, workItemId)
-  const snapshot = useSyncExternalStore(current.subscribe, current.getSnapshot)
+  const subscribe = useCallback(
+    (listener: () => void) => (visible ? current.subscribe(listener) : () => {}),
+    [current, visible]
+  )
+  const snapshot = useSyncExternalStore(subscribe, current.getSnapshot)
   return { snapshot, refresh: current.refresh, publish: current.publish }
 }

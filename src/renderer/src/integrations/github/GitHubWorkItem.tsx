@@ -1,4 +1,5 @@
 import { Badge, Button, Group, Stack, Text } from '@mantine/core'
+import { useIntersection } from '@mantine/hooks'
 import { useEffect, useState } from 'react'
 import type {
   GitHubPullRequest,
@@ -172,20 +173,23 @@ function WorkItemGitHubActions({
 }
 
 export function GitHubWorkItem({ projectId, workItemId }: GitHubWorkItemProps): React.JSX.Element {
-  const { reply, refresh } = useGitHubResource({ action: 'workItem', projectId, workItemId }, 60000)
+  const { ref, entry } = useIntersection<HTMLDivElement>()
+  const visible = !!entry?.isIntersecting
+  const { reply, refresh } = useGitHubResource(
+    { action: 'workItem', projectId, workItemId },
+    60000,
+    visible
+  )
   const refreshAll = (): void => {
     void refresh()
     void refreshGitHubBranchPublication(projectId, workItemId)
   }
-  useEffect(() => {
-    if (reply) void refreshGitHubBranchPublication(projectId, workItemId)
-  }, [projectId, workItemId, reply])
   const [publishing, setPublishing] = useState(false)
   const pr = reply?.pullRequest
   return (
-    <Stack gap="xs" component="section" aria-label="Work Item GitHub">
+    <Stack ref={ref} gap="xs" component="section" aria-label="Work Item GitHub">
       <WorkItemGitHubStatus reply={reply} />
-      <GitHubBranchPublication projectId={projectId} workItemId={workItemId} />
+      <GitHubBranchPublication projectId={projectId} workItemId={workItemId} visible={visible} />
       <WorkItemGitHubActions
         projectId={projectId}
         workItemId={workItemId}
