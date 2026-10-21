@@ -43,6 +43,17 @@ export const githubApprovalSchema = z
     binding: githubBindingSchema
   })
   .strict()
+export const githubPullRequestOptionSchema = githubPullRequestSchema
+  .pick({
+    number: true,
+    title: true,
+    url: true,
+    state: true,
+    draft: true,
+    headBranch: true,
+    baseBranch: true
+  })
+  .extend({ linkable: z.boolean() })
 export const githubPreviewSchema = z
   .object({
     approval: githubApprovalSchema,
@@ -61,6 +72,9 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('unbind'), projectId: z.uuid() }).strict(),
   z.object({ action: z.literal('workItem'), projectId: z.uuid(), workItemId: z.uuid() }).strict(),
+  z
+    .object({ action: z.literal('pullRequests'), projectId: z.uuid(), workItemId: z.uuid() })
+    .strict(),
   z.object({ action: z.literal('preview'), projectId: z.uuid(), workItemId: z.uuid() }).strict(),
   z
     .object({
@@ -104,6 +118,7 @@ export const githubReplySchema = z.discriminatedUnion('ok', [
         .array(z.object({ name: z.string(), owner: z.string(), repository: z.string() }).strict())
         .optional(),
       pullRequest: githubPullRequestSchema.nullable().optional(),
+      pullRequests: z.array(githubPullRequestOptionSchema).optional(),
       branch: z.string().nullable().optional(),
       preview: githubPreviewSchema.optional(),
       message: z.string().optional()
@@ -120,6 +135,7 @@ export const githubReplySchema = z.discriminatedUnion('ok', [
 export type GitHubAccount = z.infer<typeof githubAccountSchema>
 export type GitHubBinding = z.infer<typeof githubBindingSchema>
 export type GitHubPullRequest = z.infer<typeof githubPullRequestSchema>
+export type GitHubPullRequestOption = z.infer<typeof githubPullRequestOptionSchema>
 export type GitHubApproval = z.infer<typeof githubApprovalSchema>
 export type GitHubPreview = z.infer<typeof githubPreviewSchema>
 export type GitHubRequest = z.infer<typeof githubRequestSchema>

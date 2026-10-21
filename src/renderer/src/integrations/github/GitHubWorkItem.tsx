@@ -1,18 +1,13 @@
-import { Badge, Button, Group, NumberInput, Stack, Text } from '@mantine/core'
+import { Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type {
   GitHubPullRequest,
   GitHubReply
 } from '../../../../shared/integrations/github/contracts'
-import {
-  githubButtonClass,
-  githubSecondaryButtonClass,
-  githubInputClasses,
-  useGitHubAction,
-  useGitHubResource
-} from './useGitHub'
+import { githubButtonClass, githubSecondaryButtonClass, useGitHubResource } from './useGitHub'
 import { GitHubPublishModal } from './GitHubPublishModal'
 import { GitHubSetup } from './GitHubSetup'
+import { GitHubPullRequestPicker } from './GitHubPullRequestPicker'
 
 interface GitHubWorkItemProps {
   projectId: string
@@ -47,43 +42,6 @@ function PullRequestDetails({ pr }: { pr: GitHubPullRequest }): React.JSX.Elemen
       >
         Open pull request
       </Button>
-    </Stack>
-  )
-}
-
-function LinkPullRequest({
-  projectId,
-  workItemId,
-  onLinked
-}: GitHubWorkItemProps & { onLinked: () => void }): React.JSX.Element {
-  const [number, setNumber] = useState<string | number>('')
-  const action = useGitHubAction()
-  return (
-    <Stack gap="xs">
-      <NumberInput
-        label="Link existing PR number"
-        classNames={githubInputClasses}
-        min={1}
-        max={Number.MAX_SAFE_INTEGER}
-        allowDecimal={false}
-        allowNegative={false}
-        value={number}
-        onChange={setNumber}
-      />
-      <Button
-        className={githubButtonClass}
-        disabled={action.busy || !Number.isSafeInteger(Number(number)) || Number(number) < 1}
-        onClick={() =>
-          void action
-            .run({ action: 'linkPullRequest', projectId, workItemId, number: Number(number) })
-            .then((reply) => {
-              if (reply.ok) onLinked()
-            })
-        }
-      >
-        Link pull request
-      </Button>
-      {action.error && <Text role="alert">{action.error}</Text>}
     </Stack>
   )
 }
@@ -215,7 +173,6 @@ export function GitHubWorkItem({ projectId, workItemId }: GitHubWorkItemProps): 
   const { reply, refresh } = useGitHubResource({ action: 'workItem', projectId, workItemId }, 60000)
   const [publishing, setPublishing] = useState(false)
   const pr = reply?.pullRequest
-  const branch = reply?.ok ? reply.branch : pr?.headBranch
   return (
     <Stack gap="xs" component="section" aria-label="Work Item GitHub">
       <WorkItemGitHubStatus reply={reply} />
@@ -226,8 +183,13 @@ export function GitHubWorkItem({ projectId, workItemId }: GitHubWorkItemProps): 
         refresh={refresh}
         onPublish={() => setPublishing(true)}
       />
-      {branch && reply?.ok && reply.connected && (
-        <LinkPullRequest projectId={projectId} workItemId={workItemId} onLinked={refresh} />
+      {reply?.ok && reply.connected && (
+        <GitHubPullRequestPicker
+          projectId={projectId}
+          workItemId={workItemId}
+          onLinked={refresh}
+          onCreate={() => setPublishing(true)}
+        />
       )}
       {publishing && (
         <GitHubPublishModal

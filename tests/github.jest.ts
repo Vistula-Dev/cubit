@@ -269,7 +269,8 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
       pr = remotePr()
       if (timeoutCreation) throw new Error('network timeout after successful creation')
       response = pr
-    } else if (path.endsWith('/pulls')) response = pr ? [pr] : []
+    } else if (path.endsWith('/pulls'))
+      response = args.includes('--slurp') ? [pr ? [pr] : []] : pr ? [pr] : []
     else if (path.endsWith('/pulls/42')) response = pr
     else if (path.includes('/git/ref/heads/')) response = { object: { sha: head } }
     else if (path.endsWith('/branches'))
@@ -453,6 +454,57 @@ test('explicit linking rejects PRs for another repository or branch', async () =
     })
   ).toMatchObject({ ok: false, error: expect.stringContaining('does not belong') })
   expect((await f.store.read()).workItems[f.workItemId]).toBeUndefined()
+})
+
+test('PR discovery scans the configured repository without linking and marks only matching task branches linkable', async () => {
+  const f = await fixture()
+  const matching = f.remotePr()
+  const options = [
+    matching,
+    { ...matching, number: 43, head: { ref: 'other', sha: f.head, repo: { id: 5 } } },
+    {
+      ...matching,
+      number: 44,
+      state: 'closed',
+      merged_at: '2026-01-01T00:00:00Z',
+      head: { ref: 'cubit/feature', sha: f.head, repo: { id: 9 } }
+    }
+  ]
+  const list = jest.spyOn(f.client, 'paginate').mockResolvedValue(options)
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const before = await f.store.read()
+  expect(await f.service.request({ action: 'pullRequests', ...context })).toMatchObject({
+    ok: true,
+    pullRequests: [
+      { number: 42, title: 'Feature', headBranch: 'cubit/feature', state: 'open', linkable: true },
+      { number: 43, headBranch: 'other', linkable: false },
+      { number: 44, state: 'merged', linkable: false }
+    ]
+  })
+  expect(list).toHaveBeenCalledWith(
+    '/repos/octocat/repo/pulls?state=all&sort=updated&direction=desc&per_page=100',
+    expect.anything()
+  )
+  expect(await f.store.read()).toEqual(before)
+  expect(f.push).not.toHaveBeenCalled()
+  list.mockClear()
+  f.switchAccount(2)
+  expect(await f.service.request({ action: 'pullRequests', ...context })).toMatchObject({
+    ok: false
+  })
+  expect(list).not.toHaveBeenCalled()
+})
+
+test('PR discovery reports an empty repository and preserves failures for retry', async () => {
+  const f = await fixture()
+  const request = { action: 'pullRequests', projectId: f.projectId, workItemId: f.workItemId }
+  expect(await f.service.request(request)).toEqual({ ok: true, pullRequests: [] })
+  f.failRead()
+  expect(await f.service.request(request)).toMatchObject({
+    ok: false,
+    error: 'GitHub request failed'
+  })
+  expect(f.push).not.toHaveBeenCalled()
 })
 
 test('a changed remote invalidates an existing publication preview', async () => {

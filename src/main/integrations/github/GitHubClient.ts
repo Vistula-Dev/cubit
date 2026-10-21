@@ -104,18 +104,25 @@ export class GitHubClient {
   }
 
   async branches(owner: string, repository: string): Promise<string[]> {
+    const branches = await this.paginate(
+      `/repos/${owner}/${repository}/branches?per_page=100`,
+      z.object({ name: z.string().min(1) })
+    )
+    return [...new Set(branches.map(({ name }) => name))]
+  }
+
+  async paginate<T>(path: string, schema: z.ZodType<T>): Promise<T[]> {
     const output = await this.execute([
       'api',
       '--hostname',
       'github.com',
       '--method',
       'GET',
-      `/repos/${owner}/${repository}/branches?per_page=100`,
+      path,
       '--paginate',
       '--slurp'
     ])
-    const pages = this.parse(output, z.array(z.array(z.object({ name: z.string().min(1) }))))
-    return [...new Set(pages.flatMap((page) => page.map(({ name }) => name)))]
+    return this.parse(output, z.array(z.array(schema))).flat()
   }
 
   async api<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {

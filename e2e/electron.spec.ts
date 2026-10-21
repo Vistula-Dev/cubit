@@ -200,6 +200,8 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
           }
         case 'workItem':
           return { ok: true, connected, branch: approval.branch, pullRequest }
+        case 'pullRequests':
+          return { ok: true, pullRequests: [] }
         case 'repository':
           return { ok: true, defaultBranch: 'dev', branches: ['dev', 'main', 'release'] }
         case 'bind':
@@ -267,7 +269,11 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'github-setup.png') })
   await setup.getByRole('button', { name: 'Save settings', exact: true }).click()
   await expect(setup).not.toBeVisible()
-  await github.getByRole('button', { name: 'Publish branch', exact: true }).click()
+  await github.getByRole('button', { name: 'Find pull request', exact: true }).click()
+  const picker = page.getByRole('dialog', { name: 'Find a pull request', exact: true })
+  await expect(picker).toContainText('No pull requests in this repository yet.')
+  await picker.getByRole('button', { name: 'Create a new PR for this task', exact: true }).click()
+  await expect(picker).not.toBeVisible()
   const publication = page.getByRole('dialog', { name: 'Publish Work Item to GitHub', exact: true })
   await expect(publication).toContainText('octocat/repo')
   await expect(
@@ -322,6 +328,104 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
       `This pull request ${state === 'merged' ? 'has been merged' : 'is closed'}`
     )
   }
+})
+
+test('GitHub PR picker searches repository PRs, explains unrelated branches and retries linking', async () => {
+  await app!.evaluate(({ ipcMain }) => {
+    let linked = false
+    let reads = 0
+    let links = 0
+    const pr: GitHubPullRequest = {
+      number: 42,
+      title: 'Fix setup',
+      body: 'Already on GitHub',
+      url: 'https://github.com/octocat/repo/pull/42',
+      state: 'open',
+      draft: true,
+      headBranch: 'cubit/pr-search',
+      baseBranch: 'dev',
+      headCommit: 'a'.repeat(40),
+      syncedAt: new Date().toISOString()
+    }
+    const option = {
+      number: pr.number,
+      title: pr.title,
+      url: pr.url,
+      state: pr.state,
+      draft: pr.draft,
+      headBranch: pr.headBranch,
+      baseBranch: pr.baseBranch,
+      linkable: true
+    }
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+      switch (request.action) {
+        case 'workItem':
+          return {
+            ok: true,
+            connected: true,
+            branch: pr.headBranch,
+            pullRequest: linked ? pr : null
+          }
+        case 'preview':
+          return { ok: false, error: 'Accept the implementation before publishing its changes.' }
+        case 'pullRequests':
+          if (++reads === 1) return { ok: false, error: 'Could not load repository PRs. Retry.' }
+          return {
+            ok: true,
+            pullRequests: [
+              option,
+              {
+                ...option,
+                number: 43,
+                title: 'Old unrelated change',
+                state: 'merged',
+                draft: false,
+                headBranch: 'another-task',
+                linkable: false
+              }
+            ]
+          }
+        case 'linkPullRequest':
+          if (request.number !== 42) return { ok: false, error: 'Wrong task branch.' }
+          if (++links === 1) return { ok: false, error: 'Could not link PR. Retry.' }
+          linked = true
+          return { ok: true, pullRequest: pr }
+        default:
+          return { ok: false, error: 'Unexpected fixture command' }
+      }
+    })
+  })
+  await createWorkItem('GitHub PR search')
+  const github = page.getByRole('region', { name: 'Work Item GitHub', exact: true })
+  await github.getByRole('button', { name: 'Find pull request', exact: true }).click()
+  const picker = page.getByRole('dialog', { name: 'Find a pull request', exact: true })
+  await expect(picker.getByRole('alert')).toContainText('Could not load repository PRs')
+  await picker.getByRole('button', { name: 'Refresh PR list', exact: true }).click()
+  const search = picker.getByRole('combobox', { name: 'Repository pull requests', exact: true })
+  await search.fill('unrelated')
+  await page.getByRole('option', { name: /#43.*Old unrelated change/ }).click()
+  await expect(
+    picker.getByRole('button', { name: 'Link pull request', exact: true })
+  ).toBeDisabled()
+  await expect(picker).toContainText('Only a PR from this task’s repository and working branch')
+  await search.fill('cubit/pr-search')
+  await expect(page.getByRole('option', { name: /#42.*Fix setup/ })).toBeVisible()
+  await search.fill('#42')
+  await page.getByRole('option', { name: /#42.*Fix setup/ }).click()
+  await expect(picker.getByRole('link', { name: 'Open selected PR', exact: true })).toHaveAttribute(
+    'href',
+    'https://github.com/octocat/repo/pull/42'
+  )
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-pr-picker.png')
+  })
+  await picker.getByRole('button', { name: 'Link pull request', exact: true }).click()
+  await expect(picker.getByRole('alert')).toContainText('Could not link PR')
+  await expect(search).toHaveValue(/#42/)
+  await picker.getByRole('button', { name: 'Link pull request', exact: true }).click()
+  await expect(picker).not.toBeVisible()
+  await expect(github).toContainText('#42 · Draft · open')
 })
 
 test('GitHub setup recovers discovery and save failures, resets branches per repository, and cancels safely', async () => {

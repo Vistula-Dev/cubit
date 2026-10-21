@@ -49,9 +49,14 @@ export class GitHubService {
     const parsed = githubRequestSchema.safeParse(input)
     if (!parsed.success) return { ok: false, error: 'Invalid GitHub integration request.' }
     const request = parsed.data
-    const mutation = !['account', 'project', 'repository', 'workItem', 'preview'].includes(
-      request.action
-    )
+    const mutation = ![
+      'account',
+      'project',
+      'repository',
+      'workItem',
+      'pullRequests',
+      'preview'
+    ].includes(request.action)
     if (mutation && this.mutating)
       return {
         ok: false,
@@ -86,6 +91,8 @@ export class GitHubService {
           return { ok: true, binding: null }
         case 'workItem':
           return await this.sync(request)
+        case 'pullRequests':
+          return await this.pullRequests(request)
         case 'preview':
           return { ok: true, preview: await this.preview(request) }
         case 'linkPullRequest':
@@ -210,6 +217,34 @@ export class GitHubService {
 
   private path(binding: GitHubBinding): string {
     return `/repos/${binding.owner}/${binding.repository}`
+  }
+
+  private async pullRequests(request: ItemRequest): Promise<GitHubReply> {
+    const { item, binding } = await this.context(request)
+    const pullRequests = await this.client.paginate(
+      `${this.path(binding)}/pulls?state=all&sort=updated&direction=desc&per_page=100`,
+      remotePullRequestSchema
+    )
+    if ((await this.client.account()).id !== binding.accountId)
+      throw new GitHubError('GitHub account changed. Refresh before searching pull requests again.')
+    return {
+      ok: true,
+      pullRequests: pullRequests.map((pr) => ({
+        number: pr.number,
+        title: pr.title,
+        url: pr.html_url,
+        state: pr.merged_at ? 'merged' : pr.state,
+        draft: pr.draft,
+        headBranch: pr.head.ref,
+        baseBranch: pr.base.ref,
+        linkable: Boolean(
+          item.workspace &&
+          pr.head.ref === item.workspace.branch &&
+          pr.head.repo?.id === binding.repositoryId &&
+          pr.base.repo.id === binding.repositoryId
+        )
+      }))
+    }
   }
 
   private async find(binding: GitHubBinding, branch: string): Promise<RemotePullRequest | null> {

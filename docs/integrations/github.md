@@ -10,7 +10,9 @@ GitHub token. Authentication and account selection belong to GitHub CLI.
 2. In a terminal, run `gh auth login --hostname github.com`.
 3. For HTTPS Git credentials, run `gh auth setup-git`. SSH remotes use the existing SSH setup.
 4. Open **Settings → Integrations → GitHub** and refresh to see the active CLI account.
-5. In Project settings, choose the GitHub push remote and PR target branch, then connect it.
+5. Open **Set up pull requests**, confirm the detected repository and default target branch,
+   then **Save settings**. Existing branches are searchable; select a repository explicitly
+   when the Project has multiple remotes.
 
 Use `gh auth switch --hostname github.com --user USERNAME` to change accounts and refresh Cubit.
 Project bindings record the account identity and reject publication through a different CLI
@@ -20,9 +22,13 @@ Cubit never signs out the shared CLI or changes its authentication configuration
 ## Work Item publication
 
 Implementation creates a dedicated Work Item branch and worktree. After accepting the
-implementation, open **Publish / Push updates**, review the exact accepted commit and target,
+implementation, open **Publish branch** (or **Push changes** for a linked PR), review the exact accepted commit and target,
 and publish. Edit the PR title and description, then create a draft or open PR. Existing PRs
-can be linked by number when the source repository and branch match the Work Item.
+can be found through **Find pull request**, which searches the current Project repository's
+open, closed, and merged PRs by number, title, or branch. Discovery reads every API page on
+demand and provides refresh/retry. Any listed PR can be opened on GitHub; linking requires
+its source repository and branch to match the Work Item. An empty list is valid: publish the
+task branch and create a new PR instead. Searching never creates a PR or changes a branch.
 
 Publication requires a clean workspace on its recorded branch at the latest accepted SHA.
 Git pushes that SHA to the selected remote, without force, using normal Git credentials and
