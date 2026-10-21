@@ -47,6 +47,12 @@ interface PreferenceField {
 }
 const fields: PreferenceField[] = [
   {
+    key: 'github.autoPublishBranches',
+    label: 'Automatically publish new task branches',
+    description:
+      'Publish the starting commit when a task branch is created. Later changes and pull requests are published manually.'
+  },
+  {
     key: 'implementation.target',
     label: 'Implementation model',
     description: 'Default model target and reasoning effort for implementation conversations.'
@@ -128,6 +134,7 @@ const fields: PreferenceField[] = [
 ]
 const buttonClass = '!bg-background-secondary !text-foreground !border-foreground-secondary/30'
 const preferenceSections = {
+  github: 'GitHub',
   planning: 'Planning',
   implementation: 'Implementation',
   appearance: 'Appearance',

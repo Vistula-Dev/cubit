@@ -8,6 +8,8 @@ import { githubButtonClass, githubSecondaryButtonClass, useGitHubResource } from
 import { GitHubPublishModal } from './GitHubPublishModal'
 import { GitHubSetup } from './GitHubSetup'
 import { GitHubPullRequestPicker } from './GitHubPullRequestPicker'
+import { GitHubBranchPublication } from './GitHubBranchPublication'
+import { refreshGitHubBranchPublication } from './useGitHubBranchPublication'
 
 interface GitHubWorkItemProps {
   projectId: string
@@ -129,7 +131,7 @@ function PublicationControl({
   return (
     <Stack gap={4}>
       <Button className={githubButtonClass} disabled={Boolean(blocker)} onClick={onPublish}>
-        {reply?.pullRequest ? 'Push changes' : 'Publish branch'}
+        Review and push changes
       </Button>
       {blocker && (
         <Text size="xs" className="!text-foreground-secondary">
@@ -171,23 +173,31 @@ function WorkItemGitHubActions({
 
 export function GitHubWorkItem({ projectId, workItemId }: GitHubWorkItemProps): React.JSX.Element {
   const { reply, refresh } = useGitHubResource({ action: 'workItem', projectId, workItemId }, 60000)
+  const refreshAll = (): void => {
+    void refresh()
+    void refreshGitHubBranchPublication(projectId, workItemId)
+  }
+  useEffect(() => {
+    if (reply) void refreshGitHubBranchPublication(projectId, workItemId)
+  }, [projectId, workItemId, reply])
   const [publishing, setPublishing] = useState(false)
   const pr = reply?.pullRequest
   return (
     <Stack gap="xs" component="section" aria-label="Work Item GitHub">
       <WorkItemGitHubStatus reply={reply} />
+      <GitHubBranchPublication projectId={projectId} workItemId={workItemId} />
       <WorkItemGitHubActions
         projectId={projectId}
         workItemId={workItemId}
         reply={reply}
-        refresh={refresh}
+        refresh={refreshAll}
         onPublish={() => setPublishing(true)}
       />
       {reply?.ok && reply.connected && (
         <GitHubPullRequestPicker
           projectId={projectId}
           workItemId={workItemId}
-          onLinked={refresh}
+          onLinked={refreshAll}
           onCreate={() => setPublishing(true)}
         />
       )}
@@ -196,7 +206,7 @@ export function GitHubWorkItem({ projectId, workItemId }: GitHubWorkItemProps): 
           projectId={projectId}
           workItemId={workItemId}
           onClose={() => setPublishing(false)}
-          onPublished={refresh}
+          onPublished={refreshAll}
           hasPullRequest={Boolean(pr)}
         />
       )}

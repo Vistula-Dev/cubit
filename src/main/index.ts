@@ -207,6 +207,7 @@ app.whenReady().then(async () => {
     trusted,
     projects,
     persistence,
+    settings,
     () => providers?.governedRunActive ?? false
   )
   settings.afterChange = async (previous, next) => {

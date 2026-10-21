@@ -1,6 +1,9 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { GitHubApproval } from '../../../shared/integrations/github/contracts.ts'
+import type {
+  GitHubApproval,
+  GitHubBinding
+} from '../../../shared/integrations/github/contracts.ts'
 import { GitHubError } from './GitHubError.ts'
 
 const execute = promisify(execFile)
@@ -20,6 +23,78 @@ export function parseGitHubRemote(url: string): { owner: string; repository: str
 }
 
 export class GitHubWorkspace {
+  async pushTarget(cwd: string, binding: GitHubBinding): Promise<string> {
+    const urls = (
+      await this.git(cwd, ['remote', 'get-url', '--push', '--all', binding.remote])
+    ).split(/\r?\n/)
+    const repository = urls.length === 1 ? parseGitHubRemote(urls[0]) : null
+    if (
+      !repository ||
+      repository.owner.toLowerCase() !== binding.owner.toLowerCase() ||
+      repository.repository.toLowerCase() !== binding.repository.toLowerCase()
+    )
+      throw new GitHubError(
+        'The GitHub push remote changed. Set up pull requests again before publishing this branch.'
+      )
+    return urls[0]
+  }
+
+  async remoteHead(cwd: string, target: string, branch: string): Promise<string | null> {
+    try {
+      const output = (
+        await execute('git', ['ls-remote', '--heads', '--', target, `refs/heads/${branch}`], {
+          cwd,
+          windowsHide: true,
+          timeout: 30000,
+          maxBuffer: 1_000_000,
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
+        })
+      ).stdout.trim()
+      if (!output) return null
+      const lines = output.split(/\r?\n/)
+      const [commit, ref] = lines[0].split(/\s+/)
+      if (lines.length !== 1 || ref !== `refs/heads/${branch}` || !/^[0-9a-f]{40,64}$/.test(commit))
+        throw new Error('Invalid remote branch response.')
+      return commit
+    } catch {
+      throw new GitHubError(
+        'Could not verify the remote branch. Check Git credentials, repository access, and network, then refresh. Local work is preserved.'
+      )
+    }
+  }
+
+  async createBranch(
+    cwd: string,
+    target: string,
+    branch: string,
+    baseCommit: string
+  ): Promise<void> {
+    try {
+      await execute(
+        'git',
+        [
+          'push',
+          '--porcelain',
+          `--force-with-lease=refs/heads/${branch}:`,
+          '--',
+          target,
+          `${baseCommit}:refs/heads/${branch}`
+        ],
+        {
+          cwd,
+          windowsHide: true,
+          timeout: 120000,
+          maxBuffer: 1_000_000,
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
+        }
+      )
+    } catch {
+      throw new GitHubError(
+        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Refresh before retrying; local work is preserved.'
+      )
+    }
+  }
+
   async git(cwd: string, args: string[]): Promise<string> {
     try {
       return (
@@ -46,6 +121,24 @@ export class GitHubWorkspace {
     return remotes
   }
 
+  async inspectBranch(
+    cwd: string,
+    baseCommit: string
+  ): Promise<{
+    branch: string
+    headCommit: string
+    clean: boolean
+  }> {
+    const branch = await this.git(cwd, ['symbolic-ref', '--short', 'HEAD'])
+    const headCommit = await this.git(cwd, ['rev-parse', 'HEAD'])
+    await this.git(cwd, ['merge-base', '--is-ancestor', baseCommit, headCommit])
+    return {
+      branch,
+      headCommit,
+      clean: !(await this.git(cwd, ['status', '--porcelain=v1', '--untracked-files=all']))
+    }
+  }
+
   async inspect(
     cwd: string,
     baseCommit: string
@@ -56,20 +149,21 @@ export class GitHubWorkspace {
     commits: string
     changedFiles: string
   }> {
-    const branch = await this.git(cwd, ['symbolic-ref', '--short', 'HEAD'])
-    const headCommit = await this.git(cwd, ['rev-parse', 'HEAD'])
-    await this.git(cwd, ['merge-base', '--is-ancestor', baseCommit, headCommit])
+    const inspected = await this.inspectBranch(cwd, baseCommit)
     return {
-      branch,
-      headCommit,
-      clean: !(await this.git(cwd, ['status', '--porcelain=v1', '--untracked-files=all'])),
-      commits: await this.git(cwd, ['log', '--format=%h %s', `${baseCommit}..${headCommit}`, '--']),
+      ...inspected,
+      commits: await this.git(cwd, [
+        'log',
+        '--format=%h %s',
+        `${baseCommit}..${inspected.headCommit}`,
+        '--'
+      ]),
       changedFiles: await this.git(cwd, [
         'diff',
         '--stat',
         '--no-ext-diff',
         '--no-textconv',
-        `${baseCommit}...${headCommit}`,
+        `${baseCommit}...${inspected.headCommit}`,
         '--'
       ])
     }

@@ -109,7 +109,7 @@ function PullRequestSubmit({
       </Button>
       {!published && (
         <Text size="xs" className="!text-foreground-secondary">
-          Publish the branch above before creating your pull request.
+          Push the accepted changes above before creating your pull request.
         </Text>
       )}
       {error && <Text role="alert">{error}</Text>}
@@ -192,7 +192,7 @@ function PublicationActions({
           loading={action.busy}
           onClick={() => void publish()}
         >
-          {published ? 'Branch published' : hasPullRequest ? 'Push changes' : 'Publish branch'}
+          {published ? 'Changes pushed' : 'Push changes'}
         </Button>
       </Group>
       {action.error && <Text role="alert">{action.error}</Text>}

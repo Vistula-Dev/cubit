@@ -21,16 +21,33 @@ Cubit never signs out the shared CLI or changes its authentication configuration
 
 ## Work Item publication
 
-Implementation creates a dedicated Work Item branch and worktree. After accepting the
-implementation, open **Publish branch** (or **Push changes** for a linked PR), review the exact accepted commit and target,
-and publish. Edit the PR title and description, then create a draft or open PR. Existing PRs
+Implementation creates a dedicated Work Item branch and worktree. **Automatically publish new task
+branches** is enabled by default under Settings → GitHub (`github.autoPublishBranches`). When a
+new workspace is recorded, Cubit starts publishing only its starting commit in the background.
+The Project must have a configured GitHub repository and usable Git credentials. A failure
+preserves the workspace and implementation can continue; both the task details and right sidebar
+show the failure and **Retry publishing**. Disabling the setting affects future workspace creation;
+existing unpublished branches can be published explicitly with **Publish branch**.
+
+The main window and sidebar share the same branch-publication snapshot. Status distinguishes
+**Unpublished**, **Publishing**, **Published**, **Changes not pushed**, **Publish failed**, and
+**Status unavailable**. Remote existence is verified with Git; network/authentication errors never
+prove a branch is unpublished. New-branch publishing is create-only, guarded by an empty expected
+remote-ref lease so a concurrent existing branch cannot be overwritten. It runs normal Git push
+hooks and credentials, and does not upload later unaccepted changes. Publication history is not
+stored as a second authoritative copy of Git state.
+
+After accepting implementation, open **Review and push changes**, review the exact accepted commit
+and target, and explicitly **Push changes**. Edit the PR title and description, then manually create
+a draft or open PR. Initial branch publication never creates a PR. Implementation acceptance,
+branch publication, and code review/PR approval remain separate; no automatic merge was added. Existing PRs
 can be found through **Find pull request**, which searches the current Project repository's
 open, closed, and merged PRs by number, title, or branch. Discovery reads every API page on
 demand and provides refresh/retry. Any listed PR can be opened on GitHub; linking requires
 its source repository and branch to match the Work Item. An empty list is valid: publish the
 task branch and create a new PR instead. Searching never creates a PR or changes a branch.
 
-Publication requires a clean workspace on its recorded branch at the latest accepted SHA.
+Pushing implementation changes requires a clean workspace on its recorded branch at the latest accepted SHA.
 Git pushes that SHA to the selected remote, without force, using normal Git credentials and
 local push hooks. Git credentials may be SSH or an HTTPS credential helper; the active `gh`
 account controls PR API actions. GitHub CLI API writes send JSON through stdin. Cubit never

@@ -63,6 +63,16 @@ export const githubPreviewSchema = z
     changedFiles: z.string()
   })
   .strict()
+export const githubBranchPublicationStatusSchema = z
+  .object({
+    state: z.enum(['unpublished', 'publishing', 'published', 'unpushed', 'failed', 'unknown']),
+    branch: z.string().nullable(),
+    localCommit: z.string().nullable(),
+    remoteCommit: z.string().nullable(),
+    message: z.string().optional(),
+    error: z.string().optional()
+  })
+  .strict()
 export const githubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('account') }).strict(),
   z.object({ action: z.literal('project'), projectId: z.uuid() }).strict(),
@@ -72,6 +82,12 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('unbind'), projectId: z.uuid() }).strict(),
   z.object({ action: z.literal('workItem'), projectId: z.uuid(), workItemId: z.uuid() }).strict(),
+  z
+    .object({ action: z.literal('branchStatus'), projectId: z.uuid(), workItemId: z.uuid() })
+    .strict(),
+  z
+    .object({ action: z.literal('publishBranch'), projectId: z.uuid(), workItemId: z.uuid() })
+    .strict(),
   z
     .object({ action: z.literal('pullRequests'), projectId: z.uuid(), workItemId: z.uuid() })
     .strict(),
@@ -112,6 +128,7 @@ export const githubReplySchema = z.discriminatedUnion('ok', [
       cliStatus: z.enum(['missing', 'signed-out', 'connected']).optional(),
       binding: githubBindingSchema.nullable().optional(),
       connected: z.boolean().optional(),
+      publication: githubBranchPublicationStatusSchema.optional(),
       defaultBranch: branch.optional(),
       branches: z.array(branch).optional(),
       remotes: z
@@ -128,6 +145,7 @@ export const githubReplySchema = z.discriminatedUnion('ok', [
     .object({
       ok: z.literal(false),
       error: z.string(),
+      publication: githubBranchPublicationStatusSchema.optional(),
       pullRequest: githubPullRequestSchema.nullable().optional()
     })
     .strict()
@@ -138,6 +156,7 @@ export type GitHubPullRequest = z.infer<typeof githubPullRequestSchema>
 export type GitHubPullRequestOption = z.infer<typeof githubPullRequestOptionSchema>
 export type GitHubApproval = z.infer<typeof githubApprovalSchema>
 export type GitHubPreview = z.infer<typeof githubPreviewSchema>
+export type GitHubBranchPublicationStatus = z.infer<typeof githubBranchPublicationStatusSchema>
 export type GitHubRequest = z.infer<typeof githubRequestSchema>
 export type GitHubReply = z.infer<typeof githubReplySchema>
 export interface GitHubAPI {
