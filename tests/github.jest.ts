@@ -12,6 +12,7 @@ import { GitHubStore } from '../src/main/integrations/github/GitHubStore'
 import { GitHubWorkspace, parseGitHubRemote } from '../src/main/integrations/github/GitHubWorkspace'
 import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import { ProjectService } from '../src/main/projects/ProjectService'
+import type { Preferences } from '../src/shared/settings'
 import { getWorkItemLifecycle } from '../src/shared/workItemLifecycle'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { githubReplySchema, githubRequestSchema } from '../src/shared/integrations/github/contracts'
@@ -631,7 +632,7 @@ test('PR creation uses a per-request target, validates it, and leaves Project se
   expect((await f.store.read()).projects[f.projectId].baseBranch).toBe('main')
 })
 
-test('preview defaults to the source branch, and the configured target when no source was recorded', async () => {
+test('preview uses the preferred target and falls back to the Project default without a source branch', async () => {
   const f = await fixture()
   expect((await f.projects.request({ action: 'state' })).workItems[0].workspace?.sourceBranch).toBe(
     'main'
@@ -648,11 +649,30 @@ test('preview defaults to the source branch, and the configured target when no s
         }))
       }
     }))
-    const preview = await f.service.request({ action: 'preview', ...context })
-    expect(preview).toMatchObject({
+    expect(await f.service.request({ action: 'preview', ...context })).toMatchObject({
       ok: true,
-      preview: { defaultTargetBranch: sourceBranch ?? 'main' }
+      preview: { defaultTargetBranch: 'main' }
     })
+    let preference: Preferences['github.pullRequestTarget'] = 'project-default'
+    const service = new GitHubService(
+      f.store,
+      f.client,
+      f.projects,
+      f.persistence,
+      undefined,
+      undefined,
+      undefined,
+      () => preference
+    )
+    for (const mode of ['project-default', 'work-item-source', 'project-default'] as const) {
+      preference = mode
+      expect(await service.request({ action: 'preview', ...context })).toMatchObject({
+        ok: true,
+        preview: {
+          defaultTargetBranch: mode === 'work-item-source' ? (sourceBranch ?? 'main') : 'main'
+        }
+      })
+    }
   }
 })
 

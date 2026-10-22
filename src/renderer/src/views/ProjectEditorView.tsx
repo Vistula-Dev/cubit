@@ -1,11 +1,12 @@
-import type { ReactNode } from 'react'
+import { WorkItemNameInput } from '../components/WorkItemNameInput'
+import { FieldHeader } from '../components/FieldHeader'
+import { useId, type ReactNode } from 'react'
 import { GitHubProjectSettings } from '../integrations/github/GitHubProjectSettings'
-import { Group, Stack, Text, Textarea, UnstyledButton } from '@mantine/core'
+import { Divider, Group, Stack, Text, Textarea, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
 import { ProjectChecksInput } from '../components/ProjectChecksInput'
 import { ProjectColorInput } from '../components/ProjectColorInput'
 import { WorkItemDescriptionEditor } from '../components/WorkItemDescriptionEditor'
-import { WorkItemNameInput } from '../components/WorkItemNameInput'
 import type { Project } from '../models/Project'
 import { useSettings } from '../utils/useSettings'
 import { useProjectEditor, type EditProject, type ProjectEditor } from './useProjectEditor'
@@ -25,13 +26,14 @@ function ProjectEditorSection({
   children: ReactNode
 }): React.JSX.Element {
   return (
-    <div
+    <Stack
+      gap="xs"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) void editor.save()
       }}
     >
       {children}
-    </div>
+    </Stack>
   )
 }
 
@@ -58,11 +60,22 @@ function ProjectIdentityFields({ editor }: { editor: ProjectEditor }): React.JSX
 }
 
 function ProjectCommitInstructions({ editor }: { editor: ProjectEditor }): React.JSX.Element {
+  const id = useId()
   return (
     <ProjectEditorSection editor={editor}>
-      <Textarea
+      <FieldHeader
         label="Commit message instructions"
-        description="Overrides the repository's commit message format instructions."
+        id={id}
+        description="Overrides the repository's commit message format instructions. Leave empty to use the repository instructions."
+        resetDisabled={!editor.draft.commitInstructions}
+        onReset={() => {
+          editor.update({ commitInstructions: '' })
+          void editor.save()
+        }}
+      />
+      <Textarea
+        id={id}
+        aria-label="Commit message instructions"
         value={editor.draft.commitInstructions}
         autosize
         minRows={3}
@@ -93,6 +106,7 @@ function ProjectEditorFields({ editor }: { editor: ProjectEditor }): React.JSX.E
           hideToolbar={!reply.settings['workItem.richTextControls']}
         />
       </ProjectEditorSection>
+      <Divider className="!border-foreground-secondary/20" />
       <ProjectCommitInstructions editor={editor} />
       <ProjectEditorSection editor={editor}>
         <ProjectChecksInput
@@ -132,8 +146,9 @@ export default function ProjectEditorView({
           {project.name}
         </UnstyledButton>
         <ProjectEditorFields editor={editor} />
-        <GitHubProjectSettings key={project.id} projectId={project.id} />
+        <GitHubProjectSettings key={project.id} projectId={project.id} showAccount={false} />
         {editor.error && <Text role="alert">{editor.error}</Text>}
+        <Divider className="!border-foreground-secondary/20" />
         <DeleteConfirmationControl
           modal
           confirmationText="Delete this project permanently? This will also discard all associated work items and runs."

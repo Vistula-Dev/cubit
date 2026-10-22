@@ -21,6 +21,9 @@ export const preferenceSchema = z
     'terminal.scrollback': z.number().int().min(0).max(100000).default(1000),
     'workItem.richTextControls': z.boolean().default(true),
     'github.autoPublishBranches': z.boolean().default(true),
+    'github.pullRequestTarget': z
+      .enum(['project-default', 'work-item-source'])
+      .default('project-default'),
     'planning.estimateTarget': conversationModelTargetSchema.nullable().default(null),
     'planning.planningTarget': conversationModelTargetSchema.nullable().default(null),
     'implementation.target': conversationModelTargetSchema.nullable().default(null),

@@ -10,6 +10,7 @@ import {
 } from '../../../shared/integrations/github/contracts.ts'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
+import { defaultSettings, type Preferences } from '../../../shared/settings.ts'
 import {
   createWorkItemTimelineEntry,
   workItemTimelineEntryCatalog,
@@ -54,7 +55,9 @@ export class GitHubService {
     private readonly persistence: PersistenceService,
     private readonly workspace = new GitHubWorkspace(),
     private readonly runActive: () => boolean = () => false,
-    private readonly onChanged: (state: PersistedAppState) => void = () => {}
+    private readonly onChanged: (state: PersistedAppState) => void = () => {},
+    private readonly pullRequestTarget: () => Preferences['github.pullRequestTarget'] = () =>
+      defaultSettings['github.pullRequestTarget']
   ) {}
 
   async request(input: unknown): Promise<GitHubReply> {
@@ -521,7 +524,10 @@ export class GitHubService {
         65000
       ),
       commits: inspected.commits,
-      defaultTargetBranch: item.workspace.sourceBranch ?? binding.baseBranch
+      defaultTargetBranch:
+        this.pullRequestTarget() === 'work-item-source'
+          ? (item.workspace.sourceBranch ?? binding.baseBranch)
+          : binding.baseBranch
     }
   }
 

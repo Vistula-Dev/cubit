@@ -14,6 +14,10 @@ GitHub token. Authentication and account selection belong to GitHub CLI.
    then **Save settings**. Existing branches are searchable; select a repository explicitly
    when the Project has multiple remotes.
 
+In the Project editor, repository and target changes save when you leave the GitHub controls.
+Field descriptions appear in tooltips, the target can reset to the repository default, and the X
+beside the repository disconnects it. Refresh repositories using the icon beside its label.
+
 Use `gh auth switch --hostname github.com --user USERNAME` to change accounts and refresh Cubit.
 Project bindings record the account identity and reject publication through a different CLI
 account until the repository is reconnected. Organization access and SSO policies still apply.
@@ -41,8 +45,9 @@ After accepting implementation, open **Publish branch**, review the repository, 
 commit, and expandable commit/file statistics, then explicitly **Push changes**. This dialog only
 pushes changes and runs Git hooks. Use **Open Pull Request** afterward to open the separate PR
 creation dialog, edit its title and description, choose a target branch, and create a draft or open PR.
-The target defaults to the Work Item's recorded source branch; existing Work Items without that record
-use the Project's configured target. When only one target is available it is shown as text. Selecting
+The target defaults to the Project's configured target. In Settings, the GitHub preference
+**Default pull request target** can instead preselect the Work Item's recorded source branch;
+Work Items without a recorded source branch fall back to the Project default. When only one target is available it is shown as text. Selecting
 a PR target does not change the Project binding. Existing PRs retain **Review and push changes** for
 later accepted changes. Initial branch publication never creates a PR. Implementation acceptance,
 branch publication, and code review/PR approval remain separate; no automatic merge was added. Existing PRs
