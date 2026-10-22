@@ -85,7 +85,7 @@ export function workspaceSupportingSections(
       ? [
           {
             id: 'pull-request',
-            title: 'Pull request',
+            title: 'GitHub Pull Request',
             content: (
               <GitHubPullRequestPanel scope={{ projectId: item.projectId, workItemId: item.id }} />
             )

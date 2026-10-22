@@ -5,7 +5,6 @@ export const workItemLifecycleStates = [
   'draft',
   'planning',
   'implementing',
-  'implementation_complete',
   'review',
   'completed'
 ] as const
@@ -39,15 +38,13 @@ export function getWorkItemLifecycle(
         break
       case 'implementation_plan_accepted':
         if (state === 'draft') state = 'planning'
-        if (state === 'implementation_complete' || state === 'review' || state === 'completed')
-          state = 'implementing'
+        if (state === 'review' || state === 'completed') state = 'implementing'
         break
       case 'implementation_accepted':
-        state = 'implementation_complete'
-        break
       case 'moved_to_review':
         state = 'review'
         break
+      case 'task_completed':
       case 'moved_to_complete':
         state = 'completed'
         break

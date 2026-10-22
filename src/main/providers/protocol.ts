@@ -218,7 +218,8 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
         z.object({
           type: z.literal('agentMessage'),
           id: z.string().min(1).max(200),
-          text: z.string().max(1_000_000)
+          text: z.string().max(1_000_000),
+          phase: z.enum(['commentary', 'final_answer']).nullish()
         }),
         z.object({
           type: z.literal('plan'),

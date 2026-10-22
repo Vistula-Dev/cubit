@@ -28,7 +28,7 @@ export async function generateCommitMessage(
     const turn = generator.projection().turns.at(-1)
     if (turn?.status !== 'completed')
       throw new Error(turn?.error ?? 'Commit message generation failed.')
-    const message = turn.assistantText.trim()
+    const message = generator.finalAssistantText.trim()
     if (!message || message.length > 10_000 || message.includes('\0'))
       throw new Error('The generated commit message is invalid.')
     return message

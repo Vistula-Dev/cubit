@@ -136,8 +136,8 @@ supervised mode, additional authority produces a Permission Request visible outs
 _Avoid_: Conflating access with interaction, silently denied request
 
 **Review Gate**:
-Implementation produces a review candidate; a human inspects its code, diff, and verification in
-Review, then accepts it as Done or rejects it back to Implementation with comments.
+Human Implementation acceptance advances the Work Item to Review. Review covers publication and
+pull-request review; detecting its merged GitHub PR completes the Work Item.
 _Avoid_: Treating agent completion as human acceptance
 
 **Distinct Waiting States**:

@@ -1,3 +1,4 @@
+import { DiffCounts } from '../components/DiffCounts'
 import { ImplementationActions } from '../components/ImplementationActions'
 import { PlanningEstimate } from '../components/PlanningEstimate'
 import { PlanActionGroup, RetryConversationButton } from '../components/ImplementationPlans'
@@ -180,15 +181,6 @@ function MessageActions({
         <CopyIcon />
       </ActionIcon>
     </Group>
-  )
-}
-
-function DiffCounts({ added, removed }: { added: number; removed: number }): React.JSX.Element {
-  return (
-    <span className="inline-flex shrink-0 gap-2">
-      <span className="text-kanban-done">+{added}</span>
-      <span className="text-danger">-{removed}</span>
-    </span>
   )
 }
 

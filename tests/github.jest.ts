@@ -12,6 +12,7 @@ import { GitHubStore } from '../src/main/integrations/github/GitHubStore'
 import { GitHubWorkspace, parseGitHubRemote } from '../src/main/integrations/github/GitHubWorkspace'
 import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import { ProjectService } from '../src/main/projects/ProjectService'
+import { getWorkItemLifecycle } from '../src/shared/workItemLifecycle'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { githubReplySchema, githubRequestSchema } from '../src/shared/integrations/github/contracts'
 
@@ -373,8 +374,18 @@ test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and 
   const f = await fixture()
   const context = { projectId: f.projectId, workItemId: f.workItemId }
   const preview = await f.service.request({ action: 'preview', ...context })
-  expect(preview.ok && preview.preview?.commits).toContain('implementation')
+  expect(preview.ok && preview.preview?.commits.map(({ title }) => title)).toContain(
+    'implementation'
+  )
   if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  expect(preview.preview.commits).toEqual([
+    {
+      hash: f.head,
+      title: 'implementation',
+      files: [{ path: 'example.txt', added: 1, removed: 1 }]
+    }
+  ])
+  expect(preview.preview.defaultTargetBranch).toBe('main')
   const approval = preview.preview.approval
   expect(await f.service.request({ action: 'publish', ...context, approval })).toMatchObject({
     ok: true
@@ -383,6 +394,7 @@ test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and 
   f.timeoutCreation()
   const create = {
     action: 'createPullRequest' as const,
+    baseBranch: 'main',
     ...context,
     approval,
     title: 'Feature',
@@ -407,7 +419,15 @@ test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and 
     pullRequest: { number: 42, state: 'merged' }
   })
   const state = await f.persistence.load()
-  expect(state.ok && state.value.workItems[0].timeline.at(-1)?.type).toBe('implementation_accepted')
+  if (!state.ok) throw new Error('Missing state')
+  const item = state.value.workItems[0]
+  expect(item.timeline.slice(-4).map(({ type }) => type)).toEqual([
+    'changes_pushed_to_github',
+    'pull_request_created',
+    'pull_request_merged',
+    'task_completed'
+  ])
+  expect(getWorkItemLifecycle(item.timeline)).toBe('completed')
 })
 
 test('publication rejects dirty changes, unaccepted commits, wrong accounts, and mismatched Project IDs', async () => {
@@ -581,4 +601,145 @@ test('a changed repository binding invalidates approval and publication locks ac
   finish()
   expect(await publication).toMatchObject({ ok: true })
   expect((await f.store.read()).projects[f.projectId].accountId).toBe(account.id)
+})
+
+test('PR creation uses a per-request target, validates it, and leaves Project settings unchanged', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  const create = {
+    action: 'createPullRequest' as const,
+    ...context,
+    approval: preview.preview.approval,
+    baseBranch: 'release/next',
+    title: 'Feature',
+    body: 'Description',
+    draft: true
+  }
+  expect(await f.service.request({ ...create, baseBranch: create.approval.branch })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('different')
+  })
+  const api = jest.spyOn(f.client, 'api')
+  expect(await f.service.request(create)).toMatchObject({ ok: true })
+  expect(api).toHaveBeenCalledWith(
+    '/repos/octocat/repo/pulls',
+    expect.anything(),
+    expect.objectContaining({ base: 'release/next' })
+  )
+  expect((await f.store.read()).projects[f.projectId].baseBranch).toBe('main')
+})
+
+test('preview defaults to the source branch, and the configured target when no source was recorded', async () => {
+  const f = await fixture()
+  expect((await f.projects.request({ action: 'state' })).workItems[0].workspace?.sourceBranch).toBe(
+    'main'
+  )
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  for (const sourceBranch of ['release/next', undefined]) {
+    await f.persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) => ({
+          ...item,
+          workspace: { ...item.workspace!, sourceBranch }
+        }))
+      }
+    }))
+    const preview = await f.service.request({ action: 'preview', ...context })
+    expect(preview).toMatchObject({
+      ok: true,
+      preview: { defaultTargetBranch: sourceBranch ?? 'main' }
+    })
+  }
+})
+
+test('PR observations record draft, review, closure and merge once across refreshes and restarts', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  f.setPr(f.remotePr())
+  expect(
+    await f.service.request({ action: 'linkPullRequest', number: 42, ...context })
+  ).toMatchObject({ ok: true })
+  const changed = jest.fn()
+  const service = new GitHubService(
+    f.store,
+    f.client,
+    f.projects,
+    f.persistence,
+    undefined,
+    undefined,
+    changed
+  )
+  const refresh = async (): Promise<void> => {
+    const replies = await Promise.all([
+      service.request({ action: 'workItem', ...context }),
+      service.request({ action: 'workItem', ...context })
+    ])
+    expect(replies.every((reply) => reply.ok)).toBe(true)
+  }
+  await refresh()
+  expect(changed).not.toHaveBeenCalled()
+  for (const draft of [false, true, false]) {
+    f.setPr({ ...f.remotePr(), draft })
+    await refresh()
+  }
+  f.setPr({ ...f.remotePr(), draft: false, state: 'closed' })
+  await refresh()
+  let state = await f.persistence.load()
+  if (!state.ok) throw new Error('Missing state')
+  expect(getWorkItemLifecycle(state.value.workItems[0].timeline)).toBe('review')
+  f.setPr({ ...f.remotePr(), draft: false, state: 'closed', merged_at: new Date().toISOString() })
+  await refresh()
+  await f.service.request({ action: 'workItem', ...context })
+  state = await f.persistence.load()
+  if (!state.ok) throw new Error('Missing state')
+  expect(state.value.workItems[0].timeline.slice(-7).map(({ type }) => type)).toEqual([
+    'pull_request_created',
+    'pull_request_ready_for_review',
+    'pull_request_moved_to_draft',
+    'pull_request_ready_for_review',
+    'pull_request_closed',
+    'pull_request_merged',
+    'task_completed'
+  ])
+  expect(getWorkItemLifecycle(state.value.workItems[0].timeline)).toBe('completed')
+  expect(changed).toHaveBeenCalledTimes(5)
+  expect(getWorkItemLifecycle(changed.mock.lastCall![0].workItems[0].timeline)).toBe('completed')
+})
+
+test('discovering an already merged PR completes the task without duplicate events', async () => {
+  const f = await fixture()
+  const request = { action: 'workItem', projectId: f.projectId, workItemId: f.workItemId }
+  f.setPr({ ...f.remotePr(), state: 'closed', merged_at: new Date().toISOString() })
+  expect(await f.service.request(request)).toMatchObject({ ok: true })
+  expect(await f.service.request(request)).toMatchObject({ ok: true })
+  const state = await f.persistence.load()
+  if (!state.ok) throw new Error('Missing state')
+  expect(state.value.workItems[0].timeline.slice(-3).map(({ type }) => type)).toEqual([
+    'pull_request_created',
+    'pull_request_merged',
+    'task_completed'
+  ])
+})
+
+test('failed pushes do not record publication and repeated pushes of the same SHA record it once', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  const request = { action: 'publish', ...context, approval: preview.preview.approval }
+  f.push.mockRejectedValueOnce(new Error('push rejected'))
+  expect(await f.service.request(request)).toMatchObject({ ok: false })
+  let state = await f.persistence.load()
+  expect(state.ok && state.value.workItems[0].timeline.at(-1)?.type).toBe('implementation_accepted')
+  expect(await f.service.request(request)).toMatchObject({ ok: true })
+  expect(await f.service.request(request)).toMatchObject({ ok: true })
+  state = await f.persistence.load()
+  if (!state.ok) throw new Error('Missing state')
+  expect(
+    state.value.workItems[0].timeline.filter(({ type }) => type === 'changes_pushed_to_github')
+  ).toHaveLength(1)
 })

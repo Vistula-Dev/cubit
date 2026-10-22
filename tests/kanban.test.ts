@@ -13,10 +13,10 @@ import {
 import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
 
 test('maps manual and assisted lifecycle states to Kanban columns', () => {
-  assert.equal(getKanbanColumn('review').id, 'review')
+  assert.equal(getKanbanColumn('completed').id, 'done')
   assert.equal(getKanbanColumn('planning').id, 'planning')
   assert.equal(getKanbanColumn('implementing').id, 'running')
-  assert.equal(getKanbanColumn('implementation_complete').id, 'review')
+  assert.equal(getKanbanColumn('review').id, 'review')
   assert.equal(getKanbanMoveEntry('planning')?.type, 'moved_to_planning')
   assert.equal(getKanbanMoveEntry('attention'), undefined)
 })

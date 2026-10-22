@@ -26,7 +26,7 @@ branches** is enabled by default under Settings → GitHub (`github.autoPublishB
 new workspace is recorded, Cubit starts publishing only its starting commit in the background.
 The Project must have a configured GitHub repository and usable Git credentials. A failure
 preserves the workspace and implementation can continue; both the task details and right sidebar
-show the failure and **Retry publishing**. Disabling the setting affects future workspace creation;
+show the failure; after acceptance, **Publish branch** opens a reviewed retry. Disabling the setting affects future workspace creation;
 existing unpublished branches can be published explicitly with **Publish branch**.
 
 The main window and sidebar share the same branch-publication snapshot. Status distinguishes
@@ -37,11 +37,16 @@ remote-ref lease so a concurrent existing branch cannot be overwritten. It runs 
 hooks and credentials, and does not upload later unaccepted changes. Publication history is not
 stored as a second authoritative copy of Git state.
 
-After accepting implementation, open **Review and push changes**, review the exact accepted commit
-and target, and explicitly **Push changes**. Edit the PR title and description, then manually create
-a draft or open PR. Initial branch publication never creates a PR. Implementation acceptance,
+After accepting implementation, open **Publish branch**, review the repository, branch, accepted
+commit, and expandable commit/file statistics, then explicitly **Push changes**. This dialog only
+pushes changes and runs Git hooks. Use **Open Pull Request** afterward to open the separate PR
+creation dialog, edit its title and description, choose a target branch, and create a draft or open PR.
+The target defaults to the Work Item's recorded source branch; existing Work Items without that record
+use the Project's configured target. When only one target is available it is shown as text. Selecting
+a PR target does not change the Project binding. Existing PRs retain **Review and push changes** for
+later accepted changes. Initial branch publication never creates a PR. Implementation acceptance,
 branch publication, and code review/PR approval remain separate; no automatic merge was added. Existing PRs
-can be found through **Find pull request**, which searches the current Project repository's
+can be found through **Link existing pull request**, which searches the current Project repository's
 open, closed, and merged PRs by number, title, or branch. Discovery reads every API page on
 demand and provides refresh/retry. Any listed PR can be opened on GitHub; linking requires
 its source repository and branch to match the Work Item. An empty list is valid: publish the
@@ -56,7 +61,10 @@ requests `gh auth token` or stores CLI credentials.
 PR creation checks for an existing PR before creating one and reconciles an uncertain response
 before retrying. Linked PR state refreshes on opening, focus, manually, and every minute while
 the view is visible. A failed PR refresh retains its last saved result and timestamp. GitHub
-remains authoritative for PR state; it never automatically changes local Work Item acceptance.
+remains authoritative for PR state. Accepted implementation enters Review; detecting a merged PR
+records Pull Request Merged and Task Completed and moves the Work Item to Completed. Pushes, PR
+creation, draft/review transitions, and closure are recorded in the Work Item timeline. Repeated
+refreshes do not duplicate events. Closing a PR without merging leaves the Work Item in Review.
 This release supports same-repository PRs on github.com.
 
 ## Integration boundaries
