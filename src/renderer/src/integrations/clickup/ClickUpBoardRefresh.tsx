@@ -1,13 +1,26 @@
 import { Button, Group, Text } from '@mantine/core'
-import { secondaryClass, useClickUp } from './useClickUp'
+import { buttonClass, secondaryClass, useClickUp } from './useClickUp'
 
 export function ClickUpBoardRefresh({
-  projectId
+  projectId,
+  onConnect
 }: {
   projectId: string
+  onConnect: () => void
 }): React.JSX.Element | null {
   const { snapshot, busy, error, run } = useClickUp()
-  if (!snapshot?.projects.find(({ id }) => id === projectId)?.binding) return null
+  if (!snapshot) return null
+  if (!snapshot.projects.find(({ id }) => id === projectId)?.binding)
+    return snapshot.account ? (
+      <Group>
+        <Text size="sm" className="!text-foreground-secondary">
+          ClickUp is not connected to this Project.
+        </Text>
+        <Button className={buttonClass} size="compact-sm" onClick={onConnect}>
+          Connect ClickUp
+        </Button>
+      </Group>
+    ) : null
   return (
     <Group>
       <Button

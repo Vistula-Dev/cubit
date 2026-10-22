@@ -4,9 +4,9 @@
 
 1. Start Cubit with `pnpm dev`. Open Settings → Integrations → ClickUp.
 2. Get a personal API token from ClickUp Settings → Apps and connect it. Cubit uses the token's user as “me”; it stores the token with operating-system encryption. OS encryption must be available.
-3. Open a Project's settings. Enter the numeric ClickUp List IDs, separated by commas, and select Load Lists and statuses. A List's URL contains its numeric ID; use a List rather than a view, Folder, or Space ID.
-4. Optionally map planning, implementing, review, and completed to ClickUp statuses. Saving a mapping authorizes its automatic writes. Unmapped events do nothing. Keep the comment fallback off when using native GitHub linking.
-5. Save task source and sync permissions. Assigned tasks, including subtasks and tasks belonging to multiple Lists, arrive as linked draft Work Items. Imported work never starts an agent automatically.
+3. Open a Project's settings, or select Connect ClickUp on its board. Paste the full ClickUp List URL or its numeric ID; separate multiple Lists with commas.
+4. Select Connect and import tasks. Cubit validates the Lists, saves the Project connection, and refreshes assigned work. The connection summary shows the selected List names and imported task count.
+5. Optional status updates and PR comments contains mappings for planning, implementing, review, and completed. Save sync options authorizes the selected automatic writes. Unmapped events do nothing; importing tasks requires no mappings. Keep the comment fallback off when using native GitHub linking.
 
 Only one task source can be selected per Project. Local Work Items and the Project's GitHub connection remain available. A List feeds one Project; overlapping task membership across different Projects requires an explicit routing decision. Native task IDs prevent duplicates across refreshes, restarts, or account changes. Changing accounts preserves existing task ownership; reconnect the original account to continue its linked work.
 
@@ -46,7 +46,7 @@ Automated checks: `pnpm check` and `pnpm exec electron-vite build`. The ClickUp 
 
 ## POC limits
 
-- List selection uses numeric IDs; there is no Workspace/Space browser yet.
+- List selection accepts copied List URLs or numeric IDs; there is no Workspace/Space browser yet.
 - ClickUp documents no atomic edit precondition. A remote edit between the final read and write can still race; Cubit detects baseline conflicts and sends only edited fields.
 - Unavailable task responses do not reliably distinguish deletion from lost permission, so local data is retained.
 - Live Markdown round trips and native GitHub association require acceptance testing with your configured account.

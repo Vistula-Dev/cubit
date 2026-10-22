@@ -1,4 +1,5 @@
-import { Anchor, Button, Checkbox, Group, Select, Stack, Text, TextInput } from '@mantine/core'
+import { ClickUpListConnect } from './ClickUpListConnect'
+import { Accordion, Anchor, Button, Checkbox, Group, Select, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import { taskSyncEvents, type TaskSourceBinding } from '../../../../shared/taskSources'
 import {
@@ -10,35 +11,6 @@ import {
 } from './useClickUp'
 
 type ListBinding = TaskSourceBinding['lists'][number]
-function ListPicker({
-  busy,
-  onLoad
-}: {
-  busy: boolean
-  onLoad: (ids: string[]) => void
-}): React.JSX.Element {
-  const [value, setValue] = useState('')
-  const ids = value.split(/[\s,]+/).filter(Boolean)
-  return (
-    <Stack gap="xs">
-      <TextInput
-        label="ClickUp List IDs"
-        description="Enter numeric List IDs separated by commas. Open a List in ClickUp and copy its ID from its URL."
-        classNames={inputClasses}
-        value={value}
-        onChange={(event) => setValue(event.currentTarget.value)}
-      />
-      <Button
-        className={secondaryClass}
-        disabled={busy || !ids.length || ids.some((id) => !/^\d+$/.test(id))}
-        onClick={() => onLoad(ids)}
-      >
-        Load Lists and statuses
-      </Button>
-    </Stack>
-  )
-}
-
 function ListMapping({
   list,
   onChange
@@ -126,7 +98,7 @@ function BindingActions({
           })
         }
       >
-        Save task source and sync permissions
+        Save sync options
       </Button>
       <Button
         className={secondaryClass}
@@ -139,30 +111,37 @@ function BindingActions({
   )
 }
 
-function BindingForm({ projectId, snapshot, run, busy }: BindingProps): React.JSX.Element {
+async function connectLists(
+  ids: string[],
+  { projectId, snapshot, run }: BindingProps
+): Promise<void> {
+  if (!snapshot.account) return
+  const loaded = await run({ action: 'lists', ids })
+  if (!loaded.ok || !loaded.lists) return
   const saved = snapshot.projects.find(({ id }) => id === projectId)?.binding
-  const [lists, setLists] = useState(saved?.lists ?? [])
-  const [fallback, setFallback] = useState(saved?.commentFallback ?? false)
+  const binding: TaskSourceBinding = {
+    vendor: 'clickup',
+    accountId: snapshot.account.id,
+    lists: loaded.lists.map((list) => ({
+      ...list,
+      mappings: saved?.lists.find(({ id }) => id === list.id)?.mappings ?? {}
+    })),
+    commentFallback: saved?.commentFallback ?? false
+  }
+  const result = await run({ action: 'bind', projectId, binding })
+  if (result.ok) await run({ action: 'refresh', projectId })
+}
+
+function SyncOptions({ projectId, snapshot, run, busy }: BindingProps): React.JSX.Element {
+  const saved = snapshot.projects.find(({ id }) => id === projectId)!.binding!
+  const [lists, setLists] = useState(saved.lists)
+  const [fallback, setFallback] = useState(saved.commentFallback)
   return (
     <Stack gap="sm">
-      <Text size="sm">
-        Task source: ClickUp. Lists import tasks assigned to {snapshot.account?.name}. Local tasks
-        and GitHub remain available.
+      <Text size="sm" className="!text-foreground-secondary">
+        Task import works without these options. Choose mappings only if you want Cubit to update
+        ClickUp statuses automatically.
       </Text>
-      <ListPicker
-        busy={busy}
-        onLoad={(ids) =>
-          void run({ action: 'lists', ids }).then((reply) => {
-            if (reply.ok && reply.lists)
-              setLists(
-                reply.lists.map((list) => ({
-                  ...list,
-                  mappings: lists.find(({ id }) => id === list.id)?.mappings ?? {}
-                }))
-              )
-          })
-        }
-      />
       {lists.map((list) => (
         <ListMapping
           key={list.id}
@@ -174,9 +153,84 @@ function BindingForm({ projectId, snapshot, run, busy }: BindingProps): React.JS
       ))}
       <CommentPermission checked={fallback} onChange={setFallback} />
       <BindingActions {...{ projectId, snapshot, run, busy, lists, fallback }} />
-      <Text size="xs">
-        Existing task links and development history are preserved when disconnecting.
+    </Stack>
+  )
+}
+
+function NativePRHelp(): React.JSX.Element {
+  return (
+    <Stack gap="xs">
+      <Anchor
+        size="sm"
+        className="!text-foreground underline"
+        href="https://help.clickup.com/hc/en-us/articles/6305771568791-GitHub-integration"
+        target="_blank"
+        rel="noreferrer"
+      >
+        Set up ClickUp’s native GitHub integration
+      </Anchor>
+      <Text size="sm">
+        Map this repository to the task’s Space in ClickUp. Cubit adds the task reference to new PR
+        previews. For an existing PR, use Add GitHub link in the ClickUp task’s GitHub panel. Cubit
+        cannot verify native association.
       </Text>
+    </Stack>
+  )
+}
+
+function ConnectedOptions(props: BindingProps): React.JSX.Element {
+  return (
+    <Accordion
+      classNames={{
+        item: '!border-foreground-secondary/20',
+        control: '!text-foreground hover:!bg-background-secondary',
+        content: '!text-foreground',
+        chevron: '!text-foreground-secondary'
+      }}
+    >
+      <Accordion.Item value="sync">
+        <Accordion.Control>Optional status updates and PR comments</Accordion.Control>
+        <Accordion.Panel>
+          <SyncOptions {...props} />
+        </Accordion.Panel>
+      </Accordion.Item>
+      <Accordion.Item value="github">
+        <Accordion.Control>Native GitHub PR linking</Accordion.Control>
+        <Accordion.Panel>
+          <NativePRHelp />
+        </Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
+  )
+}
+
+function BindingForm(props: BindingProps): React.JSX.Element {
+  const { projectId, snapshot, busy } = props
+  const saved = snapshot.projects.find(({ id }) => id === projectId)?.binding
+  const count = snapshot.items.filter(
+    (item) => item.projectId === projectId && !item.task.archived
+  ).length
+  return (
+    <Stack gap="md">
+      <Stack gap={4} className="rounded-md border border-foreground-secondary/20 p-3">
+        <Text size="sm" fw={600}>
+          {saved
+            ? `Connected to ${saved.lists.map(({ name }) => name).join(', ')}`
+            : 'ClickUp is not connected to this Project yet'}
+        </Text>
+        <Text size="sm" className="!text-foreground-secondary">
+          {saved
+            ? `${count} imported tasks. Syncing tasks assigned to ${snapshot.account?.name}.`
+            : `Signed in as ${snapshot.account?.name}. Choose a List below to bring your assigned tasks into this board.`}
+        </Text>
+      </Stack>
+      <ClickUpListConnect
+        initialIds={saved?.lists.map(({ id }) => id) ?? []}
+        connected={Boolean(saved)}
+        busy={busy}
+        onConnect={(ids) => connectLists(ids, props)}
+      />
+      {saved && <ConnectedOptions {...props} />}
     </Stack>
   )
 }
@@ -185,28 +239,20 @@ export function ClickUpProjectSettings({ projectId }: { projectId: string }): Re
   const { snapshot, busy, error, run } = useClickUp()
   return (
     <Stack component="section" aria-label="Project task source" gap="sm">
-      <Text fw={600}>Task source</Text>
+      <Text fw={600}>ClickUp task sync</Text>
       {snapshot?.account ? (
         <BindingForm
           key={`${projectId}:${snapshot.account.id}:${JSON.stringify(snapshot.projects.find(({ id }) => id === projectId)?.binding)}`}
           {...{ projectId, snapshot, run, busy }}
         />
       ) : (
-        <Text size="sm">No active task source. Connect ClickUp under Settings → Integrations.</Text>
+        <Text size="sm">
+          Connect your ClickUp account under Settings → Integrations, then return here to choose a
+          List for this Project.
+        </Text>
       )}
-      <Anchor
-        className="!text-foreground underline"
-        href="https://help.clickup.com/hc/en-us/articles/6305771568791-GitHub-integration"
-        target="_blank"
-        rel="noreferrer"
-      >
-        Native PR linking: connect GitHub to ClickUp and map this repository to the task’s Space
-      </Anchor>
-      <Text size="xs">
-        Cubit adds the task reference to new PR previews. For an existing PR, use Add GitHub link in
-        the ClickUp task’s GitHub panel. Native association cannot be verified through this API.
-      </Text>
       {error && <Text role="alert">{error}</Text>}
+      {snapshot?.error && <Text role="alert">{snapshot.error}</Text>}
     </Stack>
   )
 }

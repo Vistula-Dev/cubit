@@ -71,7 +71,7 @@ function ProjectHeader({ onEdit, project }: ProjectHeaderProps): React.JSX.Eleme
         </Group>
         {project.description && <ProjectDescription description={project.description} />}
       </header>
-      <ClickUpBoardRefresh projectId={project.id} />
+      <ClickUpBoardRefresh projectId={project.id} onConnect={onEdit} />
     </Stack>
   )
 }
