@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { githubRequestSchema, githubReplySchema } from '../shared/integrations/github/contracts'
 import type { IntegrationsAPI } from '../shared/integrations/contracts'
+import { clickUpReplySchema, clickUpRequestSchema } from '../shared/integrations/clickup/contracts'
 import { settingsRequestSchema, settingsReplySchema, type SettingsAPI } from '../shared/settings'
 import { workspaceWindowRequestSchema, type WorkspaceWindowAPI } from '../shared/workspaceWindows'
 import {
@@ -45,6 +46,16 @@ interface AppApi {
 // Custom APIs for renderer
 const api: AppApi = {
   integrations: {
+    clickup: {
+      request: async (request) =>
+        clickUpReplySchema.parse(
+          await ipcRenderer.invoke('integrations:clickup', clickUpRequestSchema.parse(request))
+        ),
+      onChanged: (listener) => {
+        ipcRenderer.on('integrations:clickup-changed', listener)
+        return () => ipcRenderer.removeListener('integrations:clickup-changed', listener)
+      }
+    },
     github: {
       request: async (request) => {
         const input = githubRequestSchema.safeParse(request)

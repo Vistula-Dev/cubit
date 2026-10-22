@@ -105,7 +105,8 @@ export class ConversationService {
       signal: AbortSignal
     ) => Promise<DifficultyEstimate> = async () => {
       throw new Error('Difficulty estimation is unavailable.')
-    }
+    },
+    private readonly beforeWorkItemExecution: (workItemId: string) => Promise<void> = async () => {}
   ) {}
 
   async load(): Promise<PersistenceResult<void>> {
@@ -339,6 +340,19 @@ export class ConversationService {
     }
 
     try {
+      if (
+        ['startPlanning', 'acceptPlanning', 'resumeImplementation', 'send', 'rerunChecks'].includes(
+          request.action
+        )
+      ) {
+        const workItemId =
+          'workItemId' in request
+            ? request.workItemId
+            : 'conversationId' in request
+              ? this.conversations.get(request.conversationId)?.projection().workItemId
+              : null
+        if (workItemId) await this.beforeWorkItemExecution(workItemId)
+      }
       if (request.action === 'startPlanning') return await this.startPlanning(request)
       if (request.action === 'promote')
         return await this.promote(request.conversationId, request.turnId)

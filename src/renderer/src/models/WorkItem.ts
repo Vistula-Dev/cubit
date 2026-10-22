@@ -1,4 +1,5 @@
 import type { ImplementationRun } from '../../../shared/implementationRuns.ts'
+import type { ExternalTask } from '../../../shared/taskSources'
 import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import {
   createWorkItemTimelineEntry,
@@ -19,6 +20,7 @@ export class WorkItem {
   public readonly promotion: ConversationPromotion | null
   public readonly workspace: WorkItemWorkspace | null
   public readonly implementationRuns: readonly ImplementationRun[]
+  public readonly externalTask?: ExternalTask
   private readonly timelineEntries: WorkItemTimelineEntry[]
 
   constructor(
@@ -31,7 +33,8 @@ export class WorkItem {
     timeline?: readonly WorkItemTimelineEntry[],
     promotion: ConversationPromotion | null = null,
     workspace: WorkItemWorkspace | null = null,
-    implementationRuns: readonly ImplementationRun[] = []
+    implementationRuns: readonly ImplementationRun[] = [],
+    externalTask?: ExternalTask
   ) {
     this.id = id
     this.projectId = projectId
@@ -42,6 +45,7 @@ export class WorkItem {
     this.promotion = promotion
     this.workspace = workspace
     this.implementationRuns = implementationRuns
+    this.externalTask = externalTask
     this.timelineEntries = timeline?.length
       ? timeline.map((entry) => structuredClone(entry))
       : [

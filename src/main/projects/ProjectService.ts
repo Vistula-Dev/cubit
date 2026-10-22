@@ -48,6 +48,7 @@ export class ProjectService {
   private projectDeleted: (projectId: string) => void = () => {}
   private workItemDeleted: (workItemId: string) => void = () => {}
   private workspaceCreated: (workItemId: string) => void = () => {}
+  beforeWorkItemExecution: (workItemId: string) => Promise<void> = async () => {}
 
   constructor(persistence: PersistenceService) {
     this.persistence = persistence
@@ -423,6 +424,17 @@ export class ProjectService {
     }
     if (command.action === 'editWorkItem') {
       const workItem = state.workItems.find(({ id }) => id === command.workItemId)
+      if (
+        workItem?.externalTask &&
+        (workItem.name !== command.name || workItem.description !== command.description)
+      )
+        return {
+          ok: false,
+          error: {
+            code: 'invalid',
+            message: 'Edit shared content through the ClickUp task controls.'
+          }
+        }
       if (!workItem)
         return {
           ok: false as const,
@@ -555,7 +567,10 @@ export class ProjectService {
       }
     const projectItemIds = new Set(
       state.workItems
-        .filter(({ projectId }) => projectId === workItem.projectId)
+        .filter(
+          ({ projectId, externalTask }) =>
+            projectId === workItem.projectId && !externalTask?.archived
+        )
         .map(({ id }) => id)
     )
     const orderedIds = Object.values(command.itemOrder).flat()
@@ -599,7 +614,7 @@ export class ProjectService {
                       ]
                     }
                   : {}),
-                ordering: ordering.get(item.id)!
+                ordering: ordering.get(item.id) ?? item.ordering
               }
             : item
         )

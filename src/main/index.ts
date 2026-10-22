@@ -36,6 +36,7 @@ let shutdownStarted = false
 let closeConfirmed = false
 let terminals: TerminalService | undefined
 let workspaceWindows: WorkspaceWindows | undefined
+let closeIntegrations: (() => Promise<void>) | undefined
 const windowUrls = new Map<number, string>()
 
 interface TitleBarColors {
@@ -169,6 +170,7 @@ app.whenReady().then(async () => {
     shutdownStarted = true
     try {
       terminals?.closeAll()
+      await closeIntegrations?.()
       await providers?.shutdown()
       settings.close()
       await session.defaultSession.clearStorageData()
@@ -202,7 +204,7 @@ app.whenReady().then(async () => {
     settings
   )
   settings.beforeChange = (previous, next) => providers!.prepareSettings(previous, next)
-  registerIntegrations(
+  closeIntegrations = registerIntegrations(
     app.getPath('userData'),
     trusted,
     projects,
@@ -300,6 +302,7 @@ app.on('before-quit', (event) => {
   shutdownStarted = true
   terminals?.closeAll()
   void Promise.all([
+    closeIntegrations?.(),
     providers.shutdown(),
     workspaceWindows?.preserveForQuit().catch(() => undefined)
   ]).then(() => {

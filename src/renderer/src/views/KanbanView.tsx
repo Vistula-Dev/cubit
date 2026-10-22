@@ -1,4 +1,5 @@
 import type { CreateWorkItemRequest } from '../../../shared/projects'
+import { ClickUpBoardRefresh } from '../integrations/clickup/ClickUpBoardRefresh'
 import { ActionIcon, Box, Button, Group, Stack, Text, Title } from '@mantine/core'
 import { PencilSimpleIcon, PlusIcon } from '@phosphor-icons/react'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
@@ -70,6 +71,7 @@ function ProjectHeader({ onEdit, project }: ProjectHeaderProps): React.JSX.Eleme
         </Group>
         {project.description && <ProjectDescription description={project.description} />}
       </header>
+      <ClickUpBoardRefresh projectId={project.id} />
     </Stack>
   )
 }

@@ -1,4 +1,7 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain, safeStorage } from 'electron'
+import { ClickUpCredentials } from './clickup/ClickUpCredentials'
+import { ClickUpClient } from './clickup/ClickUpClient'
+import { ClickUpService } from './clickup/ClickUpService'
 import { GitHubService } from './github/GitHubService'
 import { GitHubStore } from './github/GitHubStore'
 import { GitHubClient } from './github/GitHubClient'
@@ -15,7 +18,7 @@ export function registerIntegrations(
   persistence: PersistenceService,
   settings: SettingsStore,
   runActive: () => boolean
-): void {
+): () => Promise<void> {
   const store = new GitHubStore(directory)
   const client = new GitHubClient()
   const publication = new GitHubBranchPublication(
@@ -28,6 +31,55 @@ export function registerIntegrations(
   )
   projects.setWorkspaceCreated((workItemId) => publication.workspaceCreated(workItemId))
   const github = new GitHubService(store, client, projects, persistence, undefined, runActive)
+  const broadcast = (): void => {
+    void projects
+      .request({ action: 'state' })
+      .then((reply) => {
+        for (const window of BrowserWindow.getAllWindows())
+          if (!window.isDestroyed() && trusted(window, window.webContents.getURL())) {
+            window.webContents.send('workspace:projects-changed', reply)
+            window.webContents.send('integrations:clickup-changed')
+          }
+      })
+      .catch(() => undefined)
+  }
+  const credentials = new ClickUpCredentials(directory, safeStorage)
+  const clickup = new ClickUpService(
+    persistence,
+    credentials,
+    new ClickUpClient(() => credentials.token()),
+    broadcast,
+    async (item) => {
+      const state = await store.read()
+      const linked = state.workItems[item.id]
+      const binding = state.projects[item.projectId]
+      return linked?.projectId === item.projectId &&
+        linked.repositoryId === binding?.repositoryId &&
+        linked.cached?.headBranch === item.workspace?.branch
+        ? (linked.cached?.url ?? null)
+        : null
+    }
+  )
+  projects.beforeWorkItemExecution = (id) => clickup.checkExecution(id)
+  const unsubscribe = persistence.onSaved((state) => clickup.stateChanged(state))
+  app.on('browser-window-focus', () => {
+    void clickup.refresh().catch(() => undefined)
+  })
+  app.on('will-quit', () => {
+    unsubscribe()
+    void clickup.close()
+  })
+  clickup.start()
+  ipcMain.handle('integrations:clickup', async (event, input: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !window ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !trusted(window, event.senderFrame.url)
+    )
+      throw new Error('Untrusted integration request.')
+    return clickup.request(input)
+  })
   ipcMain.handle('integrations:github', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (
@@ -41,4 +93,8 @@ export function registerIntegrations(
       return publication.request(request.data)
     return github.request(input)
   })
+  return async () => {
+    unsubscribe()
+    await clickup.close()
+  }
 }

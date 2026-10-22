@@ -3,6 +3,7 @@ import { projectCheckSchema } from './checks.ts'
 import { workItemLifecycleStates } from './workItemLifecycle.ts'
 import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
 import { implementationRunSchema } from './implementationRuns.ts'
+import { externalTaskSchema, taskSourceBindingSchema } from './taskSources.ts'
 
 export const projectSchema = z
   .object({
@@ -12,7 +13,8 @@ export const projectSchema = z
     color: z.string().min(1).max(200),
     repositoryLocation: z.string().min(1).max(4096),
     commitInstructions: z.string().max(100_000).default(''),
-    checks: z.array(projectCheckSchema).max(100).default([])
+    checks: z.array(projectCheckSchema).max(100).default([]),
+    taskSource: taskSourceBindingSchema.nullable().optional()
   })
   .strict()
 export type ProjectData = z.infer<typeof projectSchema>
@@ -54,12 +56,13 @@ export const workItemSchema = z
     promotion: conversationPromotionSchema.nullable().default(null),
     manualPlanningResult: planningStageResultSchema.nullable().default(null),
     workspace: workItemWorkspaceSchema.nullable().default(null),
-    implementationRuns: z.array(implementationRunSchema).default([])
+    implementationRuns: z.array(implementationRunSchema).default([]),
+    externalTask: externalTaskSchema.optional()
   })
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
 
-const projectFields = projectSchema.omit({ id: true, repositoryLocation: true })
+const projectFields = projectSchema.omit({ id: true, repositoryLocation: true, taskSource: true })
 const workItemFields = workItemSchema.omit({
   id: true,
   projectId: true,
@@ -68,7 +71,8 @@ const workItemFields = workItemSchema.omit({
   promotion: true,
   manualPlanningResult: true,
   workspace: true,
-  implementationRuns: true
+  implementationRuns: true,
+  externalTask: true
 })
 const stateReply = {
   projects: z.array(projectSchema),
@@ -85,7 +89,7 @@ export const workItemStartingStates = [
 
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
-    .omit({ id: true, checks: true, commitInstructions: true })
+    .omit({ id: true, checks: true, commitInstructions: true, taskSource: true })
     .extend({ action: z.literal('create') })
     .strict(),
   projectFields.extend({ action: z.literal('edit'), projectId: z.uuid() }).strict(),

@@ -28,6 +28,21 @@ _Avoid_: Automatic implementation, implicit Run start
 A unit of project work that owns its Runs and moves through a human-guided lifecycle.
 _Avoid_: Detached prompt, card-only task
 
+**Task Source**:
+The optional external task-management system selected for a Project, such as ClickUp or Jira.
+A Project has at most one Task Source, independently of its repository integration, and may also contain local Work Items.
+_Avoid_: Repository integration, Agent Runtime
+
+**External Task**:
+A task owned by a Project's Task Source whose shared title and description remain authoritative there.
+A task links to at most one Work Item within a Project; that Work Item owns the corresponding development activity in Cubit.
+_Avoid_: Run, Stage, independently owned copy
+
+**External Task Status**:
+The status of an External Task in its Task Source, separate from the linked Work Item's development lifecycle.
+Selected development events may update it through configured mappings without requiring a one-to-one correspondence.
+_Avoid_: Stage, Work Item lifecycle
+
 **Work Item Workspace**:
 The dedicated Git branch and worktree in which a Work Item's Runs modify the Project. It begins
 from an explicit committed base ref.
@@ -106,6 +121,7 @@ _Avoid_: Stage acceptance, generic blocker
 **Publication Approval**:
 The human decision authorizing reviewed local changes to affect external or shared systems, such as
 push, pull-request creation, merge, deployment, or release.
+Explicitly enabled Project task-sync rules provide standing approval only for their configured external task updates.
 _Avoid_: Command permission, review completion
 
 **Run Budget**:

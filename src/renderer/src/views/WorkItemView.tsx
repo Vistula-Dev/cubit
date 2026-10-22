@@ -1,5 +1,6 @@
 import { StartPlanningModal } from '../components/StartPlanningModal'
 import { GitHubWorkItem } from '../integrations/github/GitHubWorkItem'
+import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
 import { WorkItemNameInput } from '@renderer/components/WorkItemNameInput'
 import { Badge, Button, Stack, Text, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
@@ -79,27 +80,31 @@ function WorkItemDetailsFields({
   )!
   return (
     <>
-      <WorkItemNameInput
-        value={editor.name}
-        onChange={editor.setName}
-        onBlur={() => void editor.save()}
-      />
+      {!workItem.externalTask && (
+        <WorkItemNameInput
+          value={editor.name}
+          onChange={editor.setName}
+          onBlur={() => void editor.save()}
+        />
+      )}
       <Badge className="self-start !text-foreground" style={{ backgroundColor: column.color }}>
         {workItem.lifecycleState.replaceAll('_', ' ')}
       </Badge>
-      <div
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) void editor.save()
-        }}
-      >
-        <WorkItemDescriptionEditor
-          description={editor.description}
-          onDescriptionChange={editor.setDescription}
-          hideLabel
-          inline
-          hideToolbar={!reply.settings['workItem.richTextControls']}
-        />
-      </div>
+      {!workItem.externalTask && (
+        <div
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) void editor.save()
+          }}
+        >
+          <WorkItemDescriptionEditor
+            description={editor.description}
+            onDescriptionChange={editor.setDescription}
+            hideLabel
+            inline
+            hideToolbar={!reply.settings['workItem.richTextControls']}
+          />
+        </div>
+      )}
       <WorkItemAssistanceToggle
         checked={editor.assistanceMode}
         disabled={workItem.lifecycleState !== 'draft'}
@@ -179,6 +184,7 @@ function WorkItemDetails({
         />
       )}
       <WorkItemDetailsFields editor={editor} workItem={workItem} />
+      {workItem.externalTask && <ClickUpWorkItem workItemId={workItem.id} />}
       <GitHubWorkItem key={workItem.id} projectId={workItem.projectId} workItemId={workItem.id} />
       <WorkItemConversations
         assistanceMode={workItem.assistanceMode}
