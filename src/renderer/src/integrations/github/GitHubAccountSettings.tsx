@@ -3,20 +3,15 @@ import { ArrowClockwiseIcon, GithubLogoIcon } from '@phosphor-icons/react'
 import type { GitHubAccount, GitHubReply } from '../../../../shared/integrations/github/contracts'
 import { githubButtonClass, githubSecondaryButtonClass, useGitHubResource } from './useGitHub'
 import { GitHubSignIn } from './GitHubSignIn'
+import { IntegrationAccountCard } from '../IntegrationAccountCard'
 
 function GitHubCliAccount({ account }: { account: GitHubAccount }): React.JSX.Element {
   return (
-    <Group gap="sm" className="rounded-md border border-foreground-secondary/20 p-3">
-      <GithubLogoIcon size={28} aria-hidden className="shrink-0 text-foreground" />
-      <Stack gap={2} className="min-w-0">
-        <Text size="sm" fw={500} className="break-all">
-          @{account.login}
-        </Text>
-        <Text size="xs" className="!text-foreground-secondary">
-          Signed in to GitHub
-        </Text>
-      </Stack>
-    </Group>
+    <IntegrationAccountCard
+      icon={<GithubLogoIcon size={28} aria-hidden className="shrink-0 text-foreground" />}
+      name={`@${account.login}`}
+      description="Signed in to GitHub"
+    />
   )
 }
 
@@ -77,7 +72,7 @@ export function GitHubAccountDetails({
     <Stack gap="sm" component="section" aria-label="GitHub integration">
       <Group justify="space-between">
         <Text size="sm" fw={600}>
-          Account
+          GitHub
         </Text>
         <Button
           size="compact-xs"

@@ -1,6 +1,8 @@
-import { Anchor, Button, Group, PasswordInput, Stack, Text } from '@mantine/core'
+import { Anchor, Button, PasswordInput, Stack, Text } from '@mantine/core'
+import { CheckCircleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { buttonClass, secondaryClass, inputClasses, useClickUp } from './useClickUp'
+import { IntegrationAccountCard } from '../IntegrationAccountCard'
 
 function TokenForm({
   busy,
@@ -21,6 +23,7 @@ function TokenForm({
         autoComplete="off"
       />
       <Button
+        classNames={{ root: 'self-start' }}
         className={buttonClass}
         disabled={busy || !token.trim()}
         onClick={() =>
@@ -35,17 +38,47 @@ function TokenForm({
   )
 }
 
-export function ClickUpAccountSettings(): React.JSX.Element {
-  const { snapshot, busy, error, run } = useClickUp()
+function ClickUpConnectedAccount({
+  name,
+  busy,
+  onDisconnect
+}: {
+  name: string
+  busy: boolean
+  onDisconnect: () => void
+}): React.JSX.Element {
   return (
-    <Stack component="section" aria-label="ClickUp connection" gap="sm">
-      <Text fw={600}>ClickUp</Text>
-      <Text size="sm">
-        {snapshot?.account
-          ? `Connected as ${snapshot.account.name}`
-          : 'Connect your personal account, then select Lists in each Project’s settings.'}
+    <Stack gap="xs">
+      <IntegrationAccountCard
+        icon={<CheckCircleIcon size={28} aria-hidden className="shrink-0 text-foreground" />}
+        name={name}
+        description="Connected to ClickUp"
+      >
+        <Button size="compact-xs" className={secondaryClass} disabled={busy} onClick={onDisconnect}>
+          Disconnect
+        </Button>
+      </IntegrationAccountCard>
+      <Text size="xs" className="!text-foreground-secondary">
+        Disconnecting preserves imported work and pauses syncing.
+      </Text>
+    </Stack>
+  )
+}
+
+function ClickUpConnectForm({
+  busy,
+  onConnect
+}: {
+  busy: boolean
+  onConnect: (token: string) => Promise<boolean>
+}): React.JSX.Element {
+  return (
+    <Stack gap="sm">
+      <Text size="sm" className="!text-foreground-secondary">
+        Connect your personal account, then select Lists in each Project’s settings.
       </Text>
       <Anchor
+        size="sm"
         className="!text-foreground underline"
         href="https://app.clickup.com/settings/apps"
         target="_blank"
@@ -53,20 +86,32 @@ export function ClickUpAccountSettings(): React.JSX.Element {
       >
         Get a personal API token in ClickUp
       </Anchor>
-      <TokenForm
-        busy={busy}
-        onConnect={async (token) => (await run({ action: 'connect', token })).ok}
-      />
-      <Group>
-        <Button
-          className={secondaryClass}
-          disabled={busy || !snapshot?.account}
-          onClick={() => void run({ action: 'disconnect' })}
-        >
-          Disconnect account
-        </Button>
-      </Group>
-      <Text size="xs">Disconnecting preserves imported work and pauses syncing.</Text>
+      <TokenForm busy={busy} onConnect={onConnect} />
+    </Stack>
+  )
+}
+
+export function ClickUpAccountSettings(): React.JSX.Element {
+  const { snapshot, busy, error, run } = useClickUp()
+  return (
+    <Stack component="section" aria-label="ClickUp connection" gap="sm">
+      <Text size="sm" fw={600}>
+        ClickUp
+      </Text>
+      {!snapshot ? (
+        <Text size="sm">Checking ClickUp connection…</Text>
+      ) : snapshot.account ? (
+        <ClickUpConnectedAccount
+          name={snapshot.account.name}
+          busy={busy}
+          onDisconnect={() => void run({ action: 'disconnect' })}
+        />
+      ) : (
+        <ClickUpConnectForm
+          busy={busy}
+          onConnect={async (token) => (await run({ action: 'connect', token })).ok}
+        />
+      )}
       {error && <Text role="alert">{error}</Text>}
     </Stack>
   )
