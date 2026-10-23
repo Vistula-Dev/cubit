@@ -47,6 +47,7 @@ rl.on('line', request => {
     let response = 'Implemented changes.';
     if (text.startsWith('Generate a Git commit message')) {
       if (!text.includes('Project format: feat:') || m.params.sandboxPolicy.type !== 'readOnly') throw Error('Missing commit format or unsafe generator');
+      send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'progress', phase: 'commentary', text: "I'll check the repository's commit-message guidance." } } });
       response = 'feat: Make the interface yellow';
     } else {
       if (!developer.includes('Never create commits') || !developer.includes('external side effects')) throw Error('Missing implementation boundaries');
@@ -54,6 +55,7 @@ rl.on('line', request => {
       fs.writeFileSync(path.join(cwd, 'implementation.txt'), text.includes('follow-up') ? 'revised yellow' : text.startsWith('Retry') ? 'recovered yellow' : 'yellow');
     }
     send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'answer', delta: response } });
+    send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'answer', phase: 'final_answer', text: response } } });
     send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: text === 'fail turn' ? 'failed' : 'completed' } } });
   }
 });
@@ -360,9 +362,7 @@ test('accepting plans starts a separate iterative implementation, commits only o
     expect(getSavedPlans(item)).toHaveLength(2)
     expect(item.timeline.filter(({ type }) => type === 'implementation_accepted')).toHaveLength(2)
     expect(item.timeline.filter(({ type }) => type === 'implementation_started')).toHaveLength(1)
-    expect(getWorkItemLifecycle(item.timeline, item.implementationRuns)).toBe(
-      'implementation_complete'
-    )
+    expect(getWorkItemLifecycle(item.timeline, item.implementationRuns)).toBe('review')
     expect(state.value.conversations.find(({ id }) => id === implementationId)?.turns).toHaveLength(
       4
     )

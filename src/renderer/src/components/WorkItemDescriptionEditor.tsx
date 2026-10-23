@@ -3,6 +3,8 @@ import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import rehypeRaw from 'rehype-raw'
+import rehypeSanitize from 'rehype-sanitize'
 import StarterKit from '@tiptap/starter-kit'
 import {
   ActionIcon,
@@ -439,7 +441,7 @@ export function WorkItemDescriptionEditor({
         )
           return false
         const html = renderToStaticMarkup(
-          <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
+          <ReactMarkdown rehypePlugins={[rehypeRaw, rehypeSanitize]} remarkPlugins={[remarkGfm]}>
             {value}
           </ReactMarkdown>
         )

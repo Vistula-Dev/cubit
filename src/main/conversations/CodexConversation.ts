@@ -68,6 +68,8 @@ export class CodexConversation {
   private startupController?: AbortController
   private outputLimitExceeded = false
   private readonly assistantItems = new Map<string, string>()
+  private readonly assistantItemPhases = new Map<string, 'commentary' | 'final_answer'>()
+  private finalAssistantItemId?: string
   private planError?: string
   private planningIsAbsurd = false
   private stopError?: unknown
@@ -114,6 +116,15 @@ export class CodexConversation {
 
   get active(): boolean {
     return isConversationTurnActive(this.record.turns.at(-1))
+  }
+
+  get finalAssistantText(): string {
+    const id =
+      this.finalAssistantItemId ??
+      [...this.assistantItems.keys()]
+        .reverse()
+        .find((itemId) => this.assistantItemPhases.get(itemId) !== 'commentary')
+    return id ? (this.assistantItems.get(id) ?? '') : ''
   }
 
   whenFinished(): Promise<void> {
@@ -193,6 +204,8 @@ export class CodexConversation {
     this.turnPermission = options.permission ?? (governed ? 'allowAll' : 'restricted')
     this.outputLimitExceeded = false
     this.assistantItems.clear()
+    this.assistantItemPhases.clear()
+    this.finalAssistantItemId = undefined
     this.planError = undefined
     this.planningIsAbsurd = options.planningIsAbsurd ?? false
     this.stopError = undefined
@@ -540,7 +553,11 @@ export class CodexConversation {
       const { item } = message.params
       const completed = message.method === 'item/completed'
       if (item.type === 'agentMessage') {
-        if (completed) this.updateAssistantText(item.id, item.text)
+        if (item.phase) this.assistantItemPhases.set(item.id, item.phase)
+        if (completed) {
+          this.updateAssistantText(item.id, item.text)
+          if (item.phase === 'final_answer') this.finalAssistantItemId = item.id
+        }
       } else if (item.type === 'plan') {
         const turn = this.record.turns.at(-1)
         if (completed && turn && this.record.workItemId && !turn.runId) {

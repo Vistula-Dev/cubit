@@ -17,6 +17,10 @@ test('settings validate known keys, use defaults, and patch without resetting ot
     assert.deepEqual(store.snapshot().settings, defaultSettings)
     assert.equal(store.snapshot().settings['workItem.richTextControls'], true)
     assert.equal(store.snapshot().settings['search.fuzzy'], true)
+    assert.equal(store.snapshot().settings['github.pullRequestTarget'], 'project-default')
+    await store.patch({ 'github.pullRequestTarget': 'work-item-source' })
+    assert.equal(store.snapshot().settings['github.pullRequestTarget'], 'work-item-source')
+    await assert.rejects(store.patch({ 'github.pullRequestTarget': 'invalid' }))
     await store.patch({ 'workItem.richTextControls': false, 'search.fuzzy': false })
     await assert.rejects(store.patch({ 'search.fuzzy': 'yes' }))
     await Promise.all([

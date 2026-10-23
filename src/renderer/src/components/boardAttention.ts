@@ -27,7 +27,7 @@ export function getBoardAttentionItems(
                 type === 'implementation_plan_accepted'
             )?.type === 'planning_failed'
           ? 'Planning failed'
-          : stage === 'implementation_complete' || stage === 'review'
+          : stage === 'review'
             ? 'Ready for review'
             : null
     return reason ? [{ workItem, reason }] : []

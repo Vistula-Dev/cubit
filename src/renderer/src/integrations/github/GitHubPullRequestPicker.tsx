@@ -218,7 +218,7 @@ export function GitHubPullRequestPicker(props: PickerProps): React.JSX.Element {
   return (
     <>
       <Button className={githubSecondaryButtonClass} onClick={() => setOpened(true)}>
-        Find pull request
+        Link existing pull request
       </Button>
       {opened && <PullRequestPickerDialog {...props} onClose={() => setOpened(false)} />}
     </>

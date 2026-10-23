@@ -1,0 +1,50 @@
+import { Button, Modal, Stack, Text } from '@mantine/core'
+import type { ReactNode } from 'react'
+import type { GitHubPreview } from '../../../../shared/integrations/github/contracts'
+import { githubButtonClass, useGitHubResource } from './useGitHub'
+
+export interface GitHubPublicationModalProps {
+  projectId: string
+  workItemId: string
+  onClose: () => void
+  onPublished: () => void
+}
+
+export function GitHubActionModal({
+  projectId,
+  workItemId,
+  onClose,
+  title,
+  children
+}: GitHubPublicationModalProps & {
+  title: string
+  children: (preview: GitHubPreview) => ReactNode
+}): React.JSX.Element {
+  const { reply, refresh } = useGitHubResource({ action: 'preview', projectId, workItemId })
+  return (
+    <Modal
+      opened
+      onClose={onClose}
+      title={title}
+      size="lg"
+      classNames={{
+        content: '!bg-background !text-foreground',
+        header: '!bg-background !text-foreground',
+        close: '!text-foreground'
+      }}
+    >
+      {!reply ? (
+        <Text>Checking accepted changes...</Text>
+      ) : !reply.ok ? (
+        <Stack gap="xs">
+          <Text role="alert">{reply.error}</Text>
+          <Button className={githubButtonClass} onClick={() => void refresh()}>
+            Check again
+          </Button>
+        </Stack>
+      ) : (
+        reply.preview && children(reply.preview)
+      )}
+    </Modal>
+  )
+}

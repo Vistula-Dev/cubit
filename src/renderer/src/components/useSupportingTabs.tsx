@@ -36,9 +36,11 @@ export function useSupportingTabs(
   const selected = activeTabId(current)
   const controls: SupportingPanelControls = {
     show: (preview) => {
-      const key = `preview:${preview.id ?? preview.title}`
+      const section = sections.find((section) => section.id === preview.id)
+      const key = section?.id ?? `preview:${preview.id ?? preview.title}`
       update((state) => {
         const next = openTab(state, { kind: 'supporting', entityId: key }, true, idFor(key))
+        if (section) return next
         return {
           ...next,
           tabs: next.tabs.map((tab) =>

@@ -1,5 +1,5 @@
 import { StartPlanningModal } from '../components/StartPlanningModal'
-import { GitHubWorkItem } from '../integrations/github/GitHubWorkItem'
+import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
 import { WorkItemNameInput } from '@renderer/components/WorkItemNameInput'
 import { Badge, Button, Stack, Text, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
@@ -179,7 +179,11 @@ function WorkItemDetails({
         />
       )}
       <WorkItemDetailsFields editor={editor} workItem={workItem} />
-      <GitHubWorkItem key={workItem.id} projectId={workItem.projectId} workItemId={workItem.id} />
+      <GitHubWorkItemSummary
+        key={workItem.id}
+        projectId={workItem.projectId}
+        workItemId={workItem.id}
+      />
       <WorkItemConversations
         assistanceMode={workItem.assistanceMode}
         planningConversationId={planningConversationId}

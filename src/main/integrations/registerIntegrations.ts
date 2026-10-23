@@ -27,7 +27,20 @@ export function registerIntegrations(
     () => settings.snapshot().settings['github.autoPublishBranches']
   )
   projects.setWorkspaceCreated((workItemId) => publication.workspaceCreated(workItemId))
-  const github = new GitHubService(store, client, projects, persistence, undefined, runActive)
+  const github = new GitHubService(
+    store,
+    client,
+    projects,
+    persistence,
+    undefined,
+    runActive,
+    (state) => {
+      for (const window of BrowserWindow.getAllWindows())
+        if (trusted(window, window.webContents.getURL()))
+          window.webContents.send('workspace:projects-changed', { ok: true, ...state })
+    },
+    () => settings.snapshot().settings['github.pullRequestTarget']
+  )
   ipcMain.handle('integrations:github', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (

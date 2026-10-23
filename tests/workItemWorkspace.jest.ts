@@ -79,6 +79,7 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
     if (!state.ok) return
     assert.deepEqual(state.workItems[0].workspace, {
       baseCommit,
+      sourceBranch: originalBranch,
       branch: 'cubit/work-item'
     })
     assert.deepEqual(state.workItems[0].timeline.at(-1), {

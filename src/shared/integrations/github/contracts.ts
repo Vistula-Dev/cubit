@@ -54,13 +54,27 @@ export const githubPullRequestOptionSchema = githubPullRequestSchema
     baseBranch: true
   })
   .extend({ linkable: z.boolean() })
+export const githubCommitFileSchema = z
+  .object({
+    path: z.string().min(1),
+    added: z.number().int().nonnegative().nullable(),
+    removed: z.number().int().nonnegative().nullable()
+  })
+  .strict()
+export const githubCommitSchema = z
+  .object({
+    hash: z.string().regex(/^[0-9a-f]{40,64}$/),
+    title: z.string(),
+    files: z.array(githubCommitFileSchema)
+  })
+  .strict()
 export const githubPreviewSchema = z
   .object({
     approval: githubApprovalSchema,
     title: z.string(),
     body: z.string(),
-    commits: z.string(),
-    changedFiles: z.string()
+    commits: z.array(githubCommitSchema),
+    defaultTargetBranch: branch
   })
   .strict()
 export const githubBranchPublicationStatusSchema = z
@@ -103,6 +117,7 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('createPullRequest'),
+      baseBranch: branch,
       projectId: z.uuid(),
       workItemId: z.uuid(),
       approval: githubApprovalSchema,
@@ -162,3 +177,6 @@ export type GitHubReply = z.infer<typeof githubReplySchema>
 export interface GitHubAPI {
   request: (request: GitHubRequest) => Promise<GitHubReply>
 }
+
+export type GitHubCommitFile = z.infer<typeof githubCommitFileSchema>
+export type GitHubCommit = z.infer<typeof githubCommitSchema>
