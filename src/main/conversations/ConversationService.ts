@@ -1727,10 +1727,7 @@ export class ConversationService {
       const state = await this.persistence!.load()
       if (!state.ok) throw new Error(state.error.message)
       const workItem = state.value.workItems.find(({ id }) => id === current.workItemId)
-      if (
-        !workItem ||
-        !['implementation_complete', 'review'].includes(getWorkItemLifecycle(workItem.timeline))
-      )
+      if (!workItem || getWorkItemLifecycle(workItem.timeline) !== 'review')
         throw new Error('Checks can only be re-run after Implementation finishes.')
       const checks = state.value.projects.find(({ id }) => id === workItem.projectId)?.checks
       if (!checks?.length) throw new Error('Project has no checks to run.')

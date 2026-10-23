@@ -33,6 +33,13 @@ export const workItemTimelineEntryTypes = [
   'git_worktree_created',
   'implementation_started',
   'implementation_accepted',
+  'changes_pushed_to_github',
+  'pull_request_created',
+  'pull_request_moved_to_draft',
+  'pull_request_ready_for_review',
+  'pull_request_merged',
+  'pull_request_closed',
+  'task_completed',
   'checks_started',
   'check_successful',
   'check_failed',
@@ -65,6 +72,13 @@ export const workItemTimelineEntryCatalog = {
   git_worktree_created: { label: 'Git Worktree Created', level: 'info' },
   implementation_started: { label: 'Implementation Started', level: 'decision' },
   implementation_accepted: { label: 'Implementation Accepted', level: 'decision' },
+  changes_pushed_to_github: { label: 'Changes Pushed to GitHub', level: 'decision' },
+  pull_request_created: { label: 'Pull Request Created', level: 'decision' },
+  pull_request_moved_to_draft: { label: 'Pull Request Moved to Draft', level: 'info' },
+  pull_request_ready_for_review: { label: 'Pull Request Ready for Review', level: 'info' },
+  pull_request_merged: { label: 'Pull Request Merged', level: 'decision' },
+  pull_request_closed: { label: 'Pull Request Closed', level: 'decision' },
+  task_completed: { label: 'Task Completed', level: 'fate' },
   checks_started: { label: 'Checks Started', level: 'info' },
   check_successful: { label: 'Check Successful', level: 'debug' },
   check_failed: { label: 'Check Failed', level: 'debug' },
@@ -96,6 +110,7 @@ const entryWithoutPayloadSchema = z
       'work_item_created',
       'execution_proposal_requested',
       'checks_started',
+      'task_completed',
       'moved_to_draft',
       'moved_to_planning',
       'moved_to_implementing',
@@ -107,6 +122,39 @@ const entryWithoutPayloadSchema = z
 
 export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
   entryWithoutPayloadSchema,
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('changes_pushed_to_github'),
+      payload: z
+        .object({
+          repositoryId: z.number().int().positive(),
+          branch: z.string().min(1),
+          commit: z.string().regex(/^[0-9a-f]{40,64}$/)
+        })
+        .strict()
+    })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.enum([
+        'pull_request_created',
+        'pull_request_moved_to_draft',
+        'pull_request_ready_for_review',
+        'pull_request_merged',
+        'pull_request_closed'
+      ]),
+      payload: z
+        .object({
+          repositoryId: z.number().int().positive(),
+          number: z.number().int().positive(),
+          state: z.enum(['open', 'closed', 'merged']),
+          draft: z.boolean()
+        })
+        .strict()
+    })
+    .strict(),
   z
     .object({
       ...baseEntry,

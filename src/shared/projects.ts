@@ -38,6 +38,7 @@ export type ConversationPromotion = z.infer<typeof conversationPromotionSchema>
 export const workItemWorkspaceSchema = z
   .object({
     baseCommit: z.string().regex(/^[0-9a-f]{40,64}$/),
+    sourceBranch: z.string().min(1).optional(),
     branch: z.string().min(1),
     approvedBranches: z.array(z.string().min(1)).optional()
   })
@@ -120,7 +121,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('moveWorkItem'),
       workItemId: z.uuid(),
-      lifecycleState: z.enum(workItemLifecycleStates).exclude(['implementation_complete']),
+      lifecycleState: z.enum(workItemLifecycleStates),
       itemOrder: z.object({}).catchall(z.array(z.uuid()).max(10_000))
     })
     .strict(),

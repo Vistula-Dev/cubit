@@ -1,9 +1,9 @@
+import { FieldAction, FieldHeader } from './FieldHeader'
 import { ModelTargetSelect } from './ModelTargetSelect'
 import { IntegrationSettings } from '../integrations/IntegrationSettings'
 import { useModelTargets } from '../utils/useModelTargets'
 import type { ConversationModelTarget } from '../../../shared/conversations'
 import {
-  ActionIcon,
   Box,
   Button,
   Group,
@@ -15,16 +15,9 @@ import {
   Tabs,
   Text,
   Textarea,
-  TextInput,
-  Tooltip
+  TextInput
 } from '@mantine/core'
-import {
-  ArrowCounterClockwiseIcon,
-  ArrowSquareOutIcon,
-  BracketsCurlyIcon,
-  MagnifyingGlassIcon,
-  QuestionIcon
-} from '@phosphor-icons/react'
+import { ArrowSquareOutIcon, BracketsCurlyIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
 import { useId, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import {
@@ -44,8 +37,19 @@ interface PreferenceField {
   label: string
   description: string
   step?: number
+  options?: { value: string; label: string }[]
 }
 const fields: PreferenceField[] = [
+  {
+    key: 'github.pullRequestTarget',
+    label: 'Default pull request target',
+    description:
+      'Choose which branch to preselect when creating a pull request. If the source branch is unavailable, use the Project default.',
+    options: [
+      { value: 'project-default', label: 'Project default branch' },
+      { value: 'work-item-source', label: 'Work Item source branch' }
+    ]
+  },
   {
     key: 'github.autoPublishBranches',
     label: 'Automatically publish new task branches',
@@ -230,11 +234,14 @@ function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): 
         }}
       />
     )
-  if (field.key === 'conversation.defaultProvider')
+  if (field.options || field.key === 'conversation.defaultProvider')
     return (
       <Select
         {...props}
-        data={Object.entries(providerNames).map(([value, label]) => ({ value, label }))}
+        data={
+          field.options ?? Object.entries(providerNames).map(([value, label]) => ({ value, label }))
+        }
+        allowDeselect={false}
         value={typeof value === 'string' ? value : null}
         onChange={(next) => {
           if (next) onChange(next)
@@ -250,41 +257,6 @@ function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): 
   )
 }
 
-function PreferenceIcon({
-  label,
-  children,
-  disabled,
-  onClick
-}: {
-  label: string
-  children: ReactNode
-  disabled?: boolean
-  onClick?: () => void
-}): React.JSX.Element {
-  return (
-    <Tooltip
-      label={label}
-      multiline
-      maw={320}
-      events={{ hover: true, focus: true, touch: true }}
-      classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
-    >
-      <span className="inline-flex" tabIndex={disabled ? 0 : undefined}>
-        <ActionIcon
-          aria-label={label}
-          size="sm"
-          variant="subtle"
-          className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary hover:!text-foreground"
-          disabled={disabled}
-          onClick={onClick}
-        >
-          {children}
-        </ActionIcon>
-      </span>
-    </Tooltip>
-  )
-}
-
 function PreferenceHeader({
   id,
   field,
@@ -297,22 +269,18 @@ function PreferenceHeader({
   onReset: () => void
 }): React.JSX.Element {
   return (
-    <Group justify="space-between" wrap="nowrap" gap="xs">
-      <Group gap={4}>
-        <Text component="label" htmlFor={id} size="sm" fw={500}>
-          {field.label}
-        </Text>
-        <PreferenceIcon label={field.description}>
-          <QuestionIcon size={16} aria-hidden />
-        </PreferenceIcon>
-        <PreferenceIcon label={field.key}>
-          <BracketsCurlyIcon size={16} aria-hidden />
-        </PreferenceIcon>
-      </Group>
-      <PreferenceIcon label="Reset to default" disabled={resetDisabled} onClick={onReset}>
-        <ArrowCounterClockwiseIcon size={16} aria-hidden />
-      </PreferenceIcon>
-    </Group>
+    <FieldHeader
+      id={id}
+      label={field.label}
+      description={field.description}
+      onReset={onReset}
+      resetDisabled={resetDisabled}
+      resetLabel="Reset to default"
+    >
+      <FieldAction label={field.key}>
+        <BracketsCurlyIcon size={16} aria-hidden />
+      </FieldAction>
+    </FieldHeader>
   )
 }
 

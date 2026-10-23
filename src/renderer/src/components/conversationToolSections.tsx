@@ -19,7 +19,7 @@ export function conversationToolSections({
     { id: 'browser', title: 'Browser', initial: false, content: <WorkspaceBrowser /> },
     {
       id: 'pull-request',
-      title: 'Pull request',
+      title: 'GitHub Pull Request',
       initial: false,
       disabledReason: scope ? undefined : 'Choose a project first.',
       content: scope ? <GitHubPullRequestPanel scope={scope} /> : null

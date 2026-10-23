@@ -2,6 +2,7 @@ import { memo } from 'react'
 import ReactMarkdown, { type UrlTransform } from 'react-markdown'
 import rehypeSanitize from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
+import rehypeRaw from 'rehype-raw'
 
 const safeUrl: UrlTransform = (url) => (/^(https?:|mailto:)/i.test(url) ? url : '')
 
@@ -23,9 +24,8 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
               <>{children}</>
             )
         }}
-        rehypePlugins={[rehypeSanitize]}
+        rehypePlugins={[rehypeRaw, rehypeSanitize]}
         remarkPlugins={[remarkGfm]}
-        skipHtml
         urlTransform={safeUrl}
       >
         {content}

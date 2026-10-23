@@ -40,7 +40,6 @@ import {
 const executeFile = promisify(execFile)
 
 type RepositoryResult = { ok: true; path: string } | { ok: false; error: string }
-type ManualWorkItemLifecycle = Exclude<WorkItemLifecycle, 'implementation_complete'>
 
 export class ProjectService {
   private readonly persistence: PersistenceService
@@ -183,6 +182,10 @@ export class ProjectService {
       windowsHide: true
     })
     const baseCommit = stdout.trim()
+    const sourceRef = (
+      await executeFile('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd, windowsHide: true })
+    ).stdout.trim()
+    const sourceBranch = sourceRef === 'HEAD' ? undefined : sourceRef
     const slug =
       workItem.name
         .normalize('NFKD')
@@ -220,7 +223,7 @@ export class ProjectService {
             item.id === workItemId
               ? {
                   ...item,
-                  workspace: { baseCommit, branch },
+                  workspace: { baseCommit, sourceBranch, branch },
                   timeline: [
                     ...item.timeline,
                     createWorkItemTimelineEntry({
@@ -636,14 +639,14 @@ export class ProjectService {
   }
 }
 
-function moveTimelineEntry(lifecycleState: ManualWorkItemLifecycle): WorkItemTimelineEntryInput {
+function moveTimelineEntry(lifecycleState: WorkItemLifecycle): WorkItemTimelineEntryInput {
   const entries = {
     draft: { type: 'moved_to_draft', description: 'Moved to Draft.' },
     planning: { type: 'moved_to_planning', description: 'Moved to Planning.' },
     implementing: { type: 'moved_to_implementing', description: 'Moved to Implementing.' },
     review: { type: 'moved_to_review', description: 'Moved to Review.' },
     completed: { type: 'moved_to_complete', description: 'Moved to Complete.' }
-  } as const satisfies Record<ManualWorkItemLifecycle, WorkItemTimelineEntryInput>
+  } as const satisfies Record<WorkItemLifecycle, WorkItemTimelineEntryInput>
   return entries[lifecycleState]
 }
 

@@ -2,8 +2,10 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type {
   GitHubApproval,
+  GitHubCommit,
   GitHubBinding
 } from '../../../shared/integrations/github/contracts.ts'
+import { parseGitNumstat } from './parseGitNumstat.ts'
 import { GitHubError } from './GitHubError.ts'
 
 const execute = promisify(execFile)
@@ -146,27 +148,33 @@ export class GitHubWorkspace {
     branch: string
     headCommit: string
     clean: boolean
-    commits: string
-    changedFiles: string
+    commits: GitHubCommit[]
   }> {
     const inspected = await this.inspectBranch(cwd, baseCommit)
-    return {
-      ...inspected,
-      commits: await this.git(cwd, [
-        'log',
-        '--format=%h %s',
-        `${baseCommit}..${inspected.headCommit}`,
-        '--'
-      ]),
-      changedFiles: await this.git(cwd, [
-        'diff',
-        '--stat',
-        '--no-ext-diff',
-        '--no-textconv',
-        `${baseCommit}...${inspected.headCommit}`,
-        '--'
+    const hashes = (
+      await this.git(cwd, ['log', '--format=%H', `${baseCommit}..${inspected.headCommit}`, '--'])
+    )
+      .split(/\r?\n/)
+      .filter(Boolean)
+    const commits: GitHubCommit[] = []
+    for (const hash of hashes) {
+      const [title, statistics] = await Promise.all([
+        this.git(cwd, ['show', '-s', '--format=%s', hash, '--']),
+        this.git(cwd, [
+          'show',
+          '--format=',
+          '--numstat',
+          '-z',
+          '--first-parent',
+          '--no-ext-diff',
+          '--no-textconv',
+          hash,
+          '--'
+        ])
       ])
+      commits.push({ hash, title, files: parseGitNumstat(statistics) })
     }
+    return { ...inspected, commits }
   }
 
   async push(cwd: string, approval: GitHubApproval): Promise<void> {

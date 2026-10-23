@@ -43,7 +43,7 @@ export const kanbanColumns: KanbanColumn[] = [
     id: 'review',
     name: 'Review',
     color: 'var(--color-kanban-review)',
-    lifecycleStates: ['implementation_complete', 'review']
+    lifecycleStates: ['review']
   },
   {
     id: 'done',

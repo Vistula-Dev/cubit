@@ -14,7 +14,8 @@ export function useGitHubRepository(
 ): RepositoryBranches & {
   refresh: () => Promise<void>
 } {
-  const [result, setResult] = useState<RepositoryBranches>({
+  const [result, setResult] = useState<RepositoryBranches & { key: string }>({
+    key: '',
     branches: [],
     defaultBranch: null,
     loading: true,
@@ -42,6 +43,7 @@ export function useGitHubRepository(
         throw new Error(failure)
       }
       setResult({
+        key: `${projectId}:${remote}`,
         branches: reply.branches,
         defaultBranch: reply.defaultBranch,
         loading: false,
@@ -51,12 +53,14 @@ export function useGitHubRepository(
       if (current === sequence.current)
         setResult((previous) => ({
           ...previous,
+          key: `${projectId}:${remote}`,
           loading: false,
           error: failure
         }))
     }
   }, [projectId, remote])
   useEffect(() => {
+    if (!remote) return
     const initialRefresh = setTimeout(() => void refresh(), 0)
     const onFocus = (): void => {
       void refresh()
@@ -67,6 +71,8 @@ export function useGitHubRepository(
       invalidate()
       window.removeEventListener('focus', onFocus)
     }
-  }, [refresh, refreshVersion, invalidate])
-  return { ...result, refresh }
+  }, [refresh, refreshVersion, invalidate, remote])
+  return result.key === `${projectId}:${remote}`
+    ? { ...result, refresh }
+    : { branches: [], defaultBranch: null, loading: true, error: '', refresh }
 }

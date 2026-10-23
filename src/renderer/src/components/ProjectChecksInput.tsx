@@ -1,4 +1,5 @@
-import { ActionIcon, Button, Group, Stack, Text, TextInput, Textarea } from '@mantine/core'
+import { FieldHeader } from './FieldHeader'
+import { ActionIcon, Button, Group, Stack, TextInput, Textarea } from '@mantine/core'
 import { PlusIcon, TrashIcon } from '@phosphor-icons/react'
 import type { ProjectCheck } from '../../../shared/checks'
 
@@ -59,7 +60,10 @@ export function ProjectChecksInput({
 
   return (
     <Stack gap="xs">
-      <Text fw={600}>Automated checks</Text>
+      <FieldHeader
+        label="Automated checks"
+        description="Shell scripts run in the Work Item workspace to verify implementation changes. Each check needs a name and script."
+      />
       {checks.map((check, index) => (
         <ProjectCheckRow
           check={check}
