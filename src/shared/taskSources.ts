@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { WorkItemLifecycle } from './workItemLifecycle.ts'
 
 export const taskSyncEvents = ['planning', 'implementing', 'review', 'completed'] as const
 export type TaskSyncEvent = (typeof taskSyncEvents)[number]
@@ -19,6 +20,16 @@ export const taskSourceBindingSchema = z
   })
   .strict()
 export type TaskSourceBinding = z.infer<typeof taskSourceBindingSchema>
+
+export function mappedTaskStatus(
+  binding: TaskSourceBinding | null | undefined,
+  listId: string,
+  stage: WorkItemLifecycle
+): string | undefined {
+  return stage === 'draft'
+    ? undefined
+    : binding?.lists.find(({ id }) => id === listId)?.mappings[stage]
+}
 
 export const externalTaskSchema = z
   .object({

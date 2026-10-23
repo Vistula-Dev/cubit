@@ -35,12 +35,14 @@ export const clickUpRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('edit'),
       ...item,
-      baseline: z.object({ name: z.string(), description: z.string() }).strict(),
+      baseline: z
+        .object({ name: z.string(), description: z.string(), status: z.string() })
+        .strict(),
       name: z.string().trim().min(1).max(200),
-      description: z.string().max(100_000)
+      description: z.string().max(100_000),
+      status: z.string().min(1).max(200).optional()
     })
-    .strict(),
-  z.object({ action: z.literal('status'), ...item, status: z.string().min(1).max(200) }).strict()
+    .strict()
 ])
 export type ClickUpRequest = z.infer<typeof clickUpRequestSchema>
 export const clickUpReplySchema = z.discriminatedUnion('ok', [

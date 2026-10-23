@@ -225,7 +225,7 @@ test('content edits detect remote conflicts and update only changed fields', asy
   const command = {
     action: 'edit',
     workItemId: item.id,
-    baseline: { name: item.name, description: item.description },
+    baseline: { name: item.name, description: item.description, status: item.externalTask!.status },
     name: 'Changed title',
     description: item.description
   }
@@ -235,11 +235,99 @@ test('content edits detect remote conflicts and update only changed fields', asy
   assert.equal(f.remote.updates.length, 0)
   const result = await f.service.request({
     ...command,
-    baseline: { name: f.remote.task.name, description: item.description }
+    baseline: {
+      name: f.remote.task.name,
+      description: item.description,
+      status: item.externalTask!.status
+    }
   })
   assert.equal(result.ok, true)
   assert.deepEqual(f.remote.updates, [{ name: 'Changed title' }])
   assert.equal((await f.service.state()).workItems[0].description, '**Markdown**')
+})
+
+test('one upload validates and saves content and status together, retaining remote conflicts', async () => {
+  const f = await fixture()
+  await f.service.refresh()
+  const item = (await f.service.state()).workItems[0]
+  const command = {
+    action: 'edit',
+    workItemId: item.id,
+    baseline: { name: item.name, description: item.description, status: item.externalTask!.status },
+    name: 'New title',
+    description: '**New content**',
+    status: 'building'
+  }
+  const invalid = await f.service.request({ ...command, status: 'missing' })
+  assert.equal(invalid.ok, false)
+  assert.equal(f.remote.updates.length, 0)
+  assert.equal((await f.service.request(command)).ok, true)
+  assert.deepEqual(f.remote.updates, [
+    { name: 'New title', markdown_content: '**New content**', status: 'building' }
+  ])
+  const statusOnly = {
+    ...command,
+    baseline: { name: command.name, description: command.description, status: 'building' },
+    status: 'done'
+  }
+  f.remote.task.status = { status: 'open' }
+  assert.equal((await f.service.request(statusOnly)).ok, false)
+  assert.equal(f.remote.updates.length, 1)
+  assert.equal(
+    (
+      await f.service.request({
+        ...statusOnly,
+        baseline: { ...statusOnly.baseline, status: 'open' }
+      })
+    ).ok,
+    true
+  )
+  assert.deepEqual(f.remote.updates[1], { status: 'done' })
+})
+
+test('stage mappings block manual status uploads but allow content edits', async () => {
+  const f = await fixture()
+  await f.service.refresh()
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: state.projects.map((project) => ({
+        ...project,
+        taskSource: {
+          ...project.taskSource!,
+          lists: project.taskSource!.lists.map((list) => ({
+            ...list,
+            mappings: { implementing: 'building' }
+          }))
+        }
+      })),
+      workItems: state.workItems.map((item) => ({
+        ...item,
+        timeline: [
+          ...item.timeline,
+          createWorkItemTimelineEntry({
+            type: 'moved_to_implementing',
+            description: 'Implementing.'
+          })
+        ]
+      }))
+    }
+  }))
+  const item = (await f.service.state()).workItems[0]
+  const command = {
+    action: 'edit',
+    workItemId: item.id,
+    baseline: { name: item.name, description: item.description, status: item.externalTask!.status },
+    name: 'New title',
+    description: item.description
+  }
+  const blocked = await f.service.request({ ...command, status: 'done' })
+  assert.equal(blocked.ok, false)
+  if (!blocked.ok) assert.match(blocked.error, /controlled by the mapping/)
+  assert.equal(f.remote.updates.length, 0)
+  assert.equal((await f.service.request(command)).ok, true)
+  assert.deepEqual(f.remote.updates, [{ name: 'New title' }])
 })
 
 test('status mappings write externally without advancing the local lifecycle', async () => {
@@ -525,7 +613,7 @@ test('saving a draft after reassignment preserves the Work Item and blocks the e
   const result = await f.service.request({
     action: 'edit',
     workItemId: item.id,
-    baseline: { name: item.name, description: item.description },
+    baseline: { name: item.name, description: item.description, status: item.externalTask!.status },
     name: 'My draft',
     description: item.description
   })
@@ -541,8 +629,11 @@ test('manual status writes revalidate assignment and preserve the user’s task'
   const item = (await f.service.state()).workItems[0]
   f.remote.task.assignees = []
   const result = await f.service.request({
-    action: 'status',
+    action: 'edit',
     workItemId: item.id,
+    baseline: { name: item.name, description: item.description, status: item.externalTask!.status },
+    name: item.name,
+    description: item.description,
     status: 'building'
   })
   assert.equal(result.ok, false)

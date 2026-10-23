@@ -7,9 +7,9 @@ import {
 import type { WorkItemData } from '../../../shared/projects.ts'
 import {
   taskSourceBindingSchema,
+  mappedTaskStatus,
   type ExternalTask,
-  type TaskSourceBinding,
-  type TaskSyncEvent
+  type TaskSourceBinding
 } from '../../../shared/taskSources.ts'
 import { createWorkItemTimelineEntry } from '../../../shared/workItemTimeline.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
@@ -211,22 +211,6 @@ export class ClickUpService {
           case 'edit':
             await this.edit(command)
             break
-          case 'status': {
-            const { item } = await this.prepareEdit(command.workItemId)
-            const binding = (await this.state()).projects.find(
-              ({ id }) => id === item.projectId
-            )?.taskSource
-            const list = binding?.lists.find(({ id }) => id === item.externalTask.listId)
-            if (!list?.statuses.includes(command.status))
-              throw new ClickUpError(
-                'Refresh Project List settings and choose an available status.'
-              )
-            await this.reconcile(
-              item.id,
-              await this.client.update(item.externalTask.id, { status: command.status })
-            )
-            break
-          }
         }
         this.error = null
         this.changed()
@@ -375,9 +359,29 @@ export class ClickUpService {
   private async edit(command: Extract<ClickUpRequest, { action: 'edit' }>): Promise<void> {
     const { item, remote } = await this.prepareEdit(command.workItemId)
     const content = taskContent(remote)
+    if (command.status !== undefined) {
+      const state = await this.state()
+      const latest = state.workItems.find(({ id }) => id === item.id)
+      if (!latest) throw new ClickUpError('Linked Work Item was not found.')
+      const binding = state.projects.find(({ id }) => id === item.projectId)?.taskSource
+      if (
+        mappedTaskStatus(
+          binding,
+          item.externalTask.listId,
+          getWorkItemLifecycle(latest.timeline, latest.implementationRuns)
+        )
+      )
+        throw new ClickUpError(
+          'ClickUp status is controlled by the mapping for the current Cubit stage.'
+        )
+      const list = binding?.lists.find(({ id }) => id === item.externalTask.listId)
+      if (!list?.statuses.includes(command.status))
+        throw new ClickUpError('Refresh Project List settings and choose an available status.')
+    }
     if (
       content.name !== command.baseline.name ||
-      content.description !== command.baseline.description
+      content.description !== command.baseline.description ||
+      (command.status !== undefined && remote.status.status !== command.baseline.status)
     ) {
       throw new ClickUpError(
         'This task changed in ClickUp. Your draft is retained; reload the current content before saving.'
@@ -387,6 +391,9 @@ export class ClickUpService {
       ...(command.name !== content.name ? { name: command.name } : {}),
       ...(command.description !== content.description
         ? { markdown_content: command.description }
+        : {}),
+      ...(command.status !== undefined && command.status !== remote.status.status
+        ? { status: command.status }
         : {})
     }
     const updated = Object.keys(body).length
@@ -394,7 +401,11 @@ export class ClickUpService {
       : remote
     await this.reconcile(item.id, updated)
     const saved = taskContent(updated)
-    if (saved.name !== command.name || saved.description !== command.description)
+    if (
+      saved.name !== command.name ||
+      saved.description !== command.description ||
+      (command.status !== undefined && updated.status.status !== command.status)
+    )
       throw new ClickUpError(
         'ClickUp saved different content. Inspect the refreshed task before retrying; your draft was retained.'
       )
@@ -696,7 +707,7 @@ export class ClickUpService {
       const list = binding.lists.find(({ id }) => id === task.listId)
       if (!list) continue
       const stage = getWorkItemLifecycle(item.timeline, item.implementationRuns)
-      const target = list.mappings[stage as TaskSyncEvent]
+      const target = mappedTaskStatus(binding, task.listId, stage)
       const event = `${stage}:${target ?? ''}`
       const pr = binding.commentFallback ? await this.pullRequest(item) : null
       if (event === task.lastEvent && (!pr || task.postedPRs.includes(pr))) continue

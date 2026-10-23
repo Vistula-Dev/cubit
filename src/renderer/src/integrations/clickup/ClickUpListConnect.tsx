@@ -4,19 +4,16 @@ import { parseClickUpLists } from './parseClickUpLists'
 import { buttonClass, inputClasses } from './useClickUp'
 
 interface ClickUpListConnectProps {
-  initialIds: string[]
-  connected: boolean
   busy: boolean
-  onConnect: (ids: string[]) => Promise<void>
+  onConnect: (ids: string[]) => Promise<string | null>
 }
 
 export function ClickUpListConnect({
-  initialIds,
-  connected,
   busy,
   onConnect
 }: ClickUpListConnectProps): React.JSX.Element {
-  const [value, setValue] = useState(initialIds.join(', '))
+  const [value, setValue] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const parsed = parseClickUpLists(value)
   return (
     <Stack
@@ -24,7 +21,7 @@ export function ClickUpListConnect({
       gap="xs"
       onSubmit={(event) => {
         event.preventDefault()
-        if (!busy && parsed.ids.length && !parsed.error) void onConnect(parsed.ids)
+        if (!busy && parsed.ids.length && !parsed.error) void onConnect(parsed.ids).then(setError)
       }}
     >
       <TextInput
@@ -33,12 +30,15 @@ export function ClickUpListConnect({
         placeholder="Paste a ClickUp List link here"
         classNames={{ ...inputClasses, error: '!text-danger' }}
         value={value}
-        onChange={(event) => setValue(event.currentTarget.value)}
-        error={parsed.error}
+        onChange={(event) => {
+          setValue(event.currentTarget.value)
+          setError(null)
+        }}
+        error={parsed.error || error}
       />
       {!value.trim() && (
         <Text size="xs" className="!text-foreground-secondary">
-          Paste a List link above to enable Connect. Signing in alone does not connect this Project.
+          Paste a List link above to enable Add list.
         </Text>
       )}
       <Group>
@@ -48,7 +48,7 @@ export function ClickUpListConnect({
           loading={busy}
           disabled={busy || !parsed.ids.length || Boolean(parsed.error)}
         >
-          {connected ? 'Update and import tasks' : 'Connect and import tasks'}
+          Add list
         </Button>
       </Group>
     </Stack>
