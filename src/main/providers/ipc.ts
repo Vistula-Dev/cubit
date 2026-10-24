@@ -75,7 +75,8 @@ export async function registerProviders(
       input !== null &&
       'action' in input &&
       input.action !== 'state' &&
-      input.action !== 'generate'
+      input.action !== 'generate' &&
+      input.action !== 'extract'
     )
       for (const other of BrowserWindow.getAllWindows())
         if (!other.webContents.isDestroyed() && trusted(other, other.webContents.getURL()))

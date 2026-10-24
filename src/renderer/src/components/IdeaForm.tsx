@@ -12,7 +12,8 @@ function IdeaFields({ idea, projects }: { idea?: Idea; projects: Project[] }): R
         classNames={ideaInputClasses}
         label="Idea title"
         name="title"
-        required
+        description={!idea ? 'Optional: a title is taken from your description.' : undefined}
+        required={Boolean(idea)}
         maxLength={200}
         defaultValue={idea?.title}
       />
@@ -67,7 +68,8 @@ export function IdeaForm({
             ? { action: 'edit', ideaId: idea.id, ...fields }
             : {
                 action: 'create',
-                ...fields,
+                objective: fields.objective,
+                ...(fields.title.trim() ? { title: fields.title } : {}),
                 ...(data.get('projectId') ? { projectId: String(data.get('projectId')) } : {})
               }
         )

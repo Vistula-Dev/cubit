@@ -5,6 +5,20 @@ const text = z.string().trim().min(1).max(100_000)
 export const ideaSourceSchema = z.object({ conversationId: id, turnId: id, messageId: id }).strict()
 export type IdeaSource = z.infer<typeof ideaSourceSchema>
 const sources = z.array(ideaSourceSchema).max(1000)
+export const ideaDiscussionSuggestionsSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    objective: text,
+    findings: z.array(z.object({ text, sources: sources.min(1) }).strict()).max(20),
+    questions: z
+      .array(z.object({ text, blocking: z.boolean(), sources: sources.min(1) }).strict())
+      .max(20),
+    answers: z
+      .array(z.object({ questionId: id, answer: text, sources: sources.min(1) }).strict())
+      .max(20)
+  })
+  .strict()
+export type IdeaDiscussionSuggestions = z.infer<typeof ideaDiscussionSuggestionsSchema>
 export const ideaRequirementSchema = z
   .object({
     id,
@@ -85,7 +99,7 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('create'),
-      title: ideaSchema.shape.title,
+      title: ideaSchema.shape.title.optional(),
       objective: text,
       projectId: id.optional()
     })
@@ -100,7 +114,9 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('archive'), ideaId: id, archived: z.boolean() }).strict(),
   z.object({ action: z.literal('attach'), ideaId: id, projectId: id }).strict(),
-  z.object({ action: z.literal('focus'), ideaId: id, title: ideaSchema.shape.title }).strict(),
+  z
+    .object({ action: z.literal('focus'), ideaId: id, title: ideaSchema.shape.title.optional() })
+    .strict(),
   z.object({ action: z.literal('propose'), ideaId: id, text, sources: sources.min(1) }).strict(),
   z
     .object({
@@ -112,6 +128,16 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('question'), ideaId: id, text, blocking: z.boolean() }).strict(),
   z.object({ action: z.literal('answer'), ideaId: id, questionId: id, answer: text }).strict(),
+  z
+    .object({
+      action: z.literal('confirmAnswer'),
+      ideaId: id,
+      questionId: id,
+      answer: text,
+      sources: sources.min(1)
+    })
+    .strict(),
+  z.object({ action: z.literal('extract'), ideaId: id, conversationId: id }).strict(),
   z
     .object({
       action: z.literal('generate'),
@@ -136,7 +162,8 @@ export const ideaReplySchema = z.discriminatedUnion('ok', [
     .object({
       ok: z.literal(true),
       ideas: z.array(ideaSchema),
-      generatedContent: specificationContentSchema.optional()
+      generatedContent: specificationContentSchema.optional(),
+      discussionSuggestions: ideaDiscussionSuggestionsSchema.optional()
     })
     .strict(),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()

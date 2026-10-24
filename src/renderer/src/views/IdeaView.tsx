@@ -1,7 +1,8 @@
 import { ActionIcon, Button, Group, Menu, Text, Title } from '@mantine/core'
 import { DotsThreeIcon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useIdeaDiscussion } from '../utils/useIdeaDiscussion'
 import type { IdeaSource } from '../../../shared/ideas'
 import type { Conversation, ConversationTurn } from '../../../shared/conversations'
 import type { SupportingPanelSection } from '../components/supportingPanelContext'
@@ -278,11 +279,14 @@ function useIdeaWorkspace(props: IdeaViewProps): {
   findingSource: IdeaSource | null
   onClose: () => void
   onOverview: () => void
+  researchError: string | null
 } {
   const [selected, setSelected] = useTabValue<string | null>('idea-conversation', null)
   const [mode, setMode] = useTabValue<IdeaViewMode>('idea-view', 'discussion')
   const [source, setSource] = useState<IdeaSource | null>(null)
   const [findingSource, setFindingSource] = useState<IdeaSource | null>(null)
+  const [researchError, setResearchError] = useState<string | null>(null)
+  const researchPending = useRef(false)
   const [dialog, setDialog] = useState<IdeaDialogKind | null>(null)
   const supporting = useSupportingPanel()
   const showPanel = (id: string, title: string): void =>
@@ -294,19 +298,73 @@ function useIdeaWorkspace(props: IdeaViewProps): {
     selected && props.idea.conversationIds.includes(selected)
       ? selected
       : props.idea.conversationIds[0]
+  const discovery = useIdeaDiscussion(props.idea, conversations, selectedId)
   const onSource = (source: IdeaSource): void => {
     setSource(source)
     setSelected(source.conversationId)
     setMode('discussion')
   }
   const onDialog = (dialog: IdeaDialogKind): void => {
-    setFindingSource(null)
+    const conversation =
+      conversations.find(
+        (record) =>
+          record.id === selectedId && record.turns.some((turn) => turn.status === 'completed')
+      ) ??
+      conversations
+        .filter((record) => record.turns.some((turn) => turn.status === 'completed'))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+    const turn = conversation?.turns.findLast((turn) => turn.status === 'completed')
+    const message = turn?.messages.findLast((message) => message.role === 'assistant')
+    setFindingSource(
+      dialog === 'finding' && turn && message
+        ? { conversationId: conversation!.id, turnId: turn.id, messageId: message.id }
+        : null
+    )
     setDialog(dialog)
   }
   const onSelect = (id: string): void => {
     setSelected(id)
     setSource(null)
     setMode('discussion')
+  }
+  const startResearch = async (
+    question?: IdeaWorkspaceContext['idea']['questions'][number]
+  ): Promise<void> => {
+    if (researchPending.current) return
+    researchPending.current = true
+    setResearchError(null)
+    try {
+      const reply = await props.state.request({
+        action: 'focus',
+        ideaId: props.idea.id,
+        ...(question ? { title: question.text.slice(0, 200) } : {})
+      })
+      if (!reply) return
+      const id = reply.find((idea) => idea.id === props.idea.id)!.conversationIds.at(-1)!
+      onSelect(id)
+      if (question) {
+        const target = conversations.find((conversation) => conversation.id === selectedId)?.target
+        if (target) {
+          const selection = await window.api.conversations.request({
+            action: 'selectTarget',
+            conversationId: id,
+            target
+          })
+          if (!selection.ok) throw new Error(selection.error)
+        }
+        const sent = await window.api.conversations.request({
+          action: 'send',
+          conversationId: id,
+          prompt: question.text,
+          permission: 'restricted'
+        })
+        if (!sent.ok) throw new Error(sent.error)
+      }
+    } catch (cause) {
+      setResearchError(cause instanceof Error ? cause.message : 'Could not start research.')
+    } finally {
+      researchPending.current = false
+    }
   }
   const onFinding = (turn: ConversationTurn): void => {
     const message = turn.messages.findLast((message) => message.role === 'assistant')
@@ -317,6 +375,8 @@ function useIdeaWorkspace(props: IdeaViewProps): {
   }
   const sidebar: IdeaSidebarContext = {
     ...props,
+    discovery,
+    onResearchQuestion: (question) => void startResearch(question),
     conversations,
     onSource,
     onDialog,
@@ -325,6 +385,7 @@ function useIdeaWorkspace(props: IdeaViewProps): {
   }
   return {
     sidebar,
+    researchError,
     discussion: {
       ...props,
       conversations,
@@ -332,7 +393,7 @@ function useIdeaWorkspace(props: IdeaViewProps): {
       onSelect,
       source,
       onFinding,
-      onResearch: () => setDialog('research')
+      onResearch: () => void startResearch()
     },
     mode,
     setMode,
@@ -354,6 +415,7 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
         onOverview={workspace.onOverview}
       />
       {props.state.error && !workspace.dialog && <Text role="alert">{props.state.error}</Text>}
+      {workspace.researchError && <Text role="alert">{workspace.researchError}</Text>}
       <IdeaEditor
         mode={workspace.mode}
         conversationId={workspace.discussion.selectedId}
@@ -369,6 +431,7 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
         dialog={workspace.dialog}
         source={workspace.findingSource}
         onSource={workspace.sidebar.onSource}
+        discovery={workspace.sidebar.discovery}
         onFindingSaved={workspace.sidebar.onDecisions}
         onClose={workspace.onClose}
         onConversation={workspace.discussion.onSelect}

@@ -88,6 +88,18 @@ lines.on('line', (line) => {
         nonGoals: '', sources: [latest.source]
       })
     }
+    const extractionPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Extract Idea discoveries'))?.text
+    let extractionResponse
+    if (extractionPrompt) {
+      const context = JSON.parse(extractionPrompt.split('\nContext:\n')[1])
+      const latest = context.messages.filter(message => message.role === 'user').at(-1)
+      extractionResponse = JSON.stringify({
+        title: 'Action color discovery', objective: 'Use the agreed action color',
+        findings: [{text: 'Decision: ' + latest.text, sources:[latest.source]}],
+        questions: context.questions.some(question => question.text === 'Which format?') ? [] : [{text:'Which format?',blocking:true,sources:[latest.source]}],
+        answers: latest.text.includes('JSON') ? context.questions.filter(question => !question.answer).map(question => ({questionId:question.id,answer:'JSON',sources:[latest.source]})) : []
+      })
+    }
     const implementation = request.params.input.some((item) => item.type === 'text' && item.text.startsWith('Implement the approved Implementation Plan'))
     if (implementation) {
       require('node:fs').writeFileSync(require('node:path').join(runDirectory, 'implemented-' + turn + '.txt'), 'done')
@@ -102,7 +114,7 @@ lines.on('line', (line) => {
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
@@ -192,6 +204,63 @@ async function openIdeaSpecification(): Promise<void> {
   await sidebar.getByRole('tab', { name: 'Idea', exact: true }).click()
   await sidebar.getByRole('button', { name: /^(Draft|Open) specification$/ }).click()
 }
+
+test('Idea discussion supplies findings, questions, answers, summaries and research without retyping', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Explore task persistence')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Explore task persistence', exact: true })
+  ).toBeVisible()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Keep task data locally')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await right.getByRole('tab', { name: 'Decisions', exact: true }).click()
+  await right.getByRole('button', { name: 'Keep finding', exact: true }).click()
+  await right.getByRole('button', { name: 'Adopt decision', exact: true }).click()
+  await right.getByRole('tab', { name: 'Idea', exact: true }).click()
+  await right.getByRole('button', { name: 'Track question', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use JSON')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await right.locator('summary').filter({ hasText: 'Which format?' }).click()
+  await right.getByRole('button', { name: 'Confirm answer', exact: true }).click()
+  await expect(right.getByText('Answer: JSON', { exact: true })).toBeVisible()
+  await right.getByText('Write or edit an answer', { exact: true }).click()
+  await expect(right.getByRole('textbox', { name: 'Human answer', exact: true })).toHaveValue(
+    'JSON'
+  )
+  await right.getByRole('button', { name: 'Research this question', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Which format?'
+  )
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await expect(right.getByRole('button', { name: 'Reading discussion…', exact: true })).toHaveCount(
+    0
+  )
+  await page.getByRole('button', { name: 'Idea actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Edit Idea', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit Idea', exact: true })
+  await dialog.getByRole('button', { name: 'Use discussion summary', exact: true }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Idea title', exact: true })).toHaveValue(
+    'Action color discovery'
+  )
+  await expect(dialog.getByRole('textbox', { name: 'Objective', exact: true })).toHaveValue(
+    'Use the agreed action color'
+  )
+  await dialog.getByRole('button', { name: 'Save Idea', exact: true }).click()
+  const state = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!state.ok) throw new Error(state.error)
+  expect(state.ideas[0]).toMatchObject({
+    title: 'Action color discovery',
+    questions: [{ answer: 'JSON' }],
+    findings: [{ status: 'adopted' }]
+  })
+})
 
 test('Idea specification drafts directly from discussion without manually saving findings', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
@@ -318,12 +387,10 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   ).toBeVisible()
   await page.getByRole('button', { name: 'Research chats', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Start research chat', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Research topic', exact: true }).fill('Storage research')
-  await page.getByRole('button', { name: 'Start research chat', exact: true }).click()
   await expect(
     page
       .getByRole('region', { name: 'Idea discovery', exact: true })
-      .getByText('Storage research', { exact: true })
+      .getByText('Research chat', { exact: true })
   ).toBeVisible()
   await page.getByRole('textbox', { name: 'Message Codex' }).fill('Investigate local storage')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
@@ -331,6 +398,9 @@ test('Idea discovery retains personal history, focused decisions and exact revie
     'Retained response'
   )
   await page.getByRole('button', { name: 'Save finding', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Proposed finding', exact: true })).toHaveValue(
+    'Retained response'
+  )
   await page
     .getByRole('textbox', { name: 'Proposed finding', exact: true })
     .fill('Keep evidence in local storage')
@@ -342,7 +412,7 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   await page.getByRole('button', { name: 'Adopt decision', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Decisions', exact: true })).toBeVisible()
   await page
-    .getByRole('button', { name: 'Storage research: Retained response', exact: true })
+    .getByRole('button', { name: 'Investigate local storage: Retained response', exact: true })
     .click()
   await expect(page.getByRole('region', { name: 'Source message', exact: true })).toContainText(
     'Retained response'
@@ -374,6 +444,7 @@ test('Idea discovery retains personal history, focused decisions and exact revie
     .getByRole('tab', { name: 'Idea', exact: true })
     .click()
   await page.locator('summary').filter({ hasText: 'Which format?' }).click()
+  await page.getByText('Write or edit an answer', { exact: true }).click()
   await page.getByRole('textbox', { name: 'Human answer', exact: true }).fill('JSON')
   await page.getByRole('button', { name: 'Save answer', exact: true }).click()
   await openIdeaSpecification()
@@ -481,6 +552,7 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
     'Retained response'
   )
   await page.locator('summary').filter({ hasText: 'How are drafts retained?' }).click()
+  await page.getByText('Write or edit an answer', { exact: true }).click()
   await page
     .getByRole('textbox', { name: 'Human answer', exact: true })
     .fill('Keep this pending answer')

@@ -1,11 +1,39 @@
+import { useEffect, useRef } from 'react'
 import { Button, Group, Menu, Stack, Text, TextInput, Title } from '@mantine/core'
 import { DotsThreeIcon } from '@phosphor-icons/react'
 import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
 import type { Idea } from '../../../shared/ideas'
 import { ideaButtonClass, ideaInputClasses } from '../utils/ideaForms'
+import {
+  DiscussionRefresh,
+  SuggestedFindings,
+  SuggestedQuestions,
+  SuggestedAnswer
+} from './IdeaDiscussionSuggestions'
 import { SourceLinks } from './IdeaSources'
 
-function QuestionAnswer({
+function HumanAnswerInput({ answer }: { answer: string | null }): React.JSX.Element {
+  const input = useRef<HTMLInputElement>(null)
+  const edited = useRef(false)
+  useEffect(() => {
+    if (input.current && !edited.current) input.current.value = answer ?? ''
+  }, [answer])
+  return (
+    <TextInput
+      ref={input}
+      classNames={ideaInputClasses}
+      label="Human answer"
+      name="answer"
+      required
+      defaultValue={answer ?? ''}
+      onChange={() => {
+        edited.current = true
+      }}
+    />
+  )
+}
+
+function QuestionAnswerForm({
   question,
   idea,
   state
@@ -14,16 +42,10 @@ function QuestionAnswer({
   'idea' | 'state'
 >): React.JSX.Element {
   return (
-    <details className="border-b border-foreground-secondary/20 pb-3">
-      <summary className="cursor-pointer text-sm">
-        {question.text}
-        {question.blocking && !question.answer ? ' · Blocks review' : ''}
+    <details>
+      <summary className="cursor-pointer text-sm text-foreground-secondary">
+        Write or edit an answer
       </summary>
-      {question.answer && (
-        <Text size="sm" mt="xs">
-          Answer: {question.answer}
-        </Text>
-      )}
       <form
         onSubmit={async (event) => {
           event.preventDefault()
@@ -36,18 +58,46 @@ function QuestionAnswer({
         }}
       >
         <Stack gap="xs" mt="xs">
-          <TextInput
-            classNames={ideaInputClasses}
-            label="Human answer"
-            name="answer"
-            required
-            defaultValue={question.answer ?? ''}
-          />
+          <HumanAnswerInput answer={question.answer} />
           <Button className={ideaButtonClass} type="submit" disabled={idea.archived}>
             Save answer
           </Button>
         </Stack>
       </form>
+    </details>
+  )
+}
+
+function QuestionAnswer({
+  question,
+  ...props
+}: { question: Idea['questions'][number] } & IdeaSidebarContext): React.JSX.Element {
+  const { idea, state } = props
+  const answer = !question.answer
+    ? props.discovery.suggestions?.answers.find((answer) => answer.questionId === question.id)
+    : undefined
+  return (
+    <details className="border-b border-foreground-secondary/20 pb-3">
+      <summary className="cursor-pointer text-sm">
+        {question.text}
+        {question.blocking && !question.answer ? ' · Blocks review' : ''}
+      </summary>
+      {question.answer && (
+        <Text size="sm" mt="xs">
+          Answer: {question.answer}
+        </Text>
+      )}
+      {answer && <SuggestedAnswer {...props} answer={answer} />}
+      <Button
+        variant="subtle"
+        className="!text-foreground"
+        size="xs"
+        disabled={idea.archived}
+        onClick={() => props.onResearchQuestion(question)}
+      >
+        Research this question
+      </Button>
+      <QuestionAnswerForm question={question} idea={idea} state={state} />
     </details>
   )
 }
@@ -146,6 +196,7 @@ export function IdeaOverview(props: IdeaSidebarContext): React.JSX.Element {
   return (
     <Stack gap="lg" aria-label="Idea overview">
       <IdeaNextStep {...props} />
+      <DiscussionRefresh {...props} />
       <IdeaIdentity {...props} />
       <Stack gap="sm">
         <Group justify="space-between">
@@ -167,13 +218,9 @@ export function IdeaOverview(props: IdeaSidebarContext): React.JSX.Element {
             No open questions saved.
           </Text>
         )}
+        <SuggestedQuestions {...props} />
         {props.idea.questions.map((question) => (
-          <QuestionAnswer
-            key={question.id}
-            question={question}
-            idea={props.idea}
-            state={props.state}
-          />
+          <QuestionAnswer key={question.id} question={question} {...props} />
         ))}
       </Stack>
     </Stack>
@@ -299,11 +346,13 @@ function FindingGroup({
 export function IdeaDecisions(props: IdeaSidebarContext): React.JSX.Element {
   return (
     <Stack gap="lg" aria-label="Idea decisions">
-      <Text size="sm">
-        Save a useful reply as a finding. Adopt it here only when you agree with it.
-      </Text>
+      <DiscussionRefresh {...props} />
+      <SuggestedFindings {...props} />
       {!props.idea.findings.length && (
-        <Text size="sm">No findings yet. Use “Save finding” beneath an agent reply.</Text>
+        <Text size="sm">
+          Findings from your discussion appear here. Keep what matters, then adopt decisions you
+          agree with.
+        </Text>
       )}
       <FindingGroup {...props} status="adopted" title="Decisions" />
       <FindingGroup {...props} status="proposed" title="Findings to review" />
@@ -319,10 +368,19 @@ export function IdeaDecisions(props: IdeaSidebarContext): React.JSX.Element {
       <Button
         variant="subtle"
         className="!text-foreground self-start hover:!bg-background-secondary"
-        disabled={props.idea.archived}
+        disabled={
+          props.idea.archived ||
+          !props.conversations.some((conversation) =>
+            conversation.turns.some(
+              (turn) =>
+                turn.status === 'completed' &&
+                turn.messages.some((message) => message.role === 'assistant')
+            )
+          )
+        }
         onClick={() => props.onDialog('finding')}
       >
-        Add finding manually
+        Save a reply
       </Button>
     </Stack>
   )

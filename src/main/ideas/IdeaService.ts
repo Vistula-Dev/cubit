@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { validateDiscussionSources } from './generateIdeaContent.ts'
 import {
   ideaSchema,
   ideaReplySchema,
@@ -8,6 +9,7 @@ import {
   type IdeaSource,
   type IdeaReply
 } from '../../shared/ideas.ts'
+import { conversationTitleFromPrompt } from '../../shared/conversations.ts'
 import type { ConversationRecord } from '../../shared/conversations.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
@@ -25,14 +27,15 @@ export class IdeaService {
 
   request(input: unknown): Promise<IdeaReply> {
     const parsed = ideaRequestSchema.safeParse(input)
-    if (parsed.success && parsed.data.action === 'generate') return this.generate(parsed.data)
+    if (parsed.success && (parsed.data.action === 'generate' || parsed.data.action === 'extract'))
+      return this.generate(parsed.data)
     const result = this.queue.then(() => this.execute(input))
     this.queue = result.catch(() => undefined)
     return result
   }
 
   private async generate(
-    command: Extract<IdeaRequest, { action: 'generate' }>
+    command: Extract<IdeaRequest, { action: 'generate' | 'extract' }>
   ): Promise<IdeaReply> {
     try {
       const initial = await this.persistence.load()
@@ -44,16 +47,30 @@ export class IdeaService {
       if (!loaded.ok) throw new Error(loaded.error.message)
       const idea = loaded.value.ideas.find(({ id }) => id === command.ideaId)
       if (!idea || idea.archived) throw new Error('Open an active Idea before drafting.')
-      if ((idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId)
+      if (
+        command.action === 'generate' &&
+        (idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId
+      )
         throw new Error('The specification changed. Reload before drafting from discussion.')
       const records = loaded.value.conversations.filter(({ id }) =>
         idea.conversationIds.includes(id)
       )
-      const generatedContent = await this.conversations.draftIdeaSpecification(
-        idea,
-        records,
-        command.conversationId
-      )
+      const output =
+        command.action === 'generate'
+          ? {
+              generatedContent: await this.conversations.draftIdeaSpecification(
+                idea,
+                records,
+                command.conversationId
+              )
+            }
+          : {
+              discussionSuggestions: await this.conversations.extractIdeaDiscussion(
+                idea,
+                records,
+                command.conversationId
+              )
+            }
       await this.conversations.flushIdeaConversations(idea.conversationIds)
       const current = await this.persistence.load()
       if (!current.ok) throw new Error(current.error.message)
@@ -67,7 +84,7 @@ export class IdeaService {
         throw new Error(
           'The Idea discussion changed while drafting. Retry using the latest discussion.'
         )
-      return ideaReplySchema.parse({ ok: true, ideas: current.value.ideas, generatedContent })
+      return ideaReplySchema.parse({ ok: true, ideas: current.value.ideas, ...output })
     } catch (error) {
       return {
         ok: false,
@@ -86,11 +103,12 @@ export class IdeaService {
     try {
       if (command.action === 'create') {
         if (command.projectId) await this.projects.executionDirectory(command.projectId)
-        const record = this.conversations.newAdvisoryRecord(command.title)
+        const title = command.title ?? conversationTitleFromPrompt(command.objective)
+        const record = this.conversations.newAdvisoryRecord(title)
         const now = new Date().toISOString()
         const idea: Idea = {
           id: randomUUID(),
-          title: command.title,
+          title,
           objective: command.objective,
           projectId: command.projectId ?? null,
           archived: false,
@@ -111,7 +129,11 @@ export class IdeaService {
         }))
         if (!saved.ok) throw new Error(saved.error.message)
         this.conversations.restoreAdvisory(record)
-      } else if (command.action !== 'state' && command.action !== 'generate') {
+      } else if (
+        command.action !== 'state' &&
+        command.action !== 'generate' &&
+        command.action !== 'extract'
+      ) {
         if (command.action === 'attach') await this.projects.executionDirectory(command.projectId)
         const state = await this.persistence.load()
         if (!state.ok) throw new Error(state.error.message)
@@ -120,7 +142,10 @@ export class IdeaService {
         const change = async (): Promise<void> => {
           const focused =
             command.action === 'focus'
-              ? this.conversations.newAdvisoryRecord(command.title)
+              ? {
+                  ...this.conversations.newAdvisoryRecord(command.title ?? 'Research chat'),
+                  titleIsCustom: Boolean(command.title)
+                }
               : undefined
           let refreshed: ConversationRecord[] = []
           const saved = await this.persistence.update((current) => {
@@ -167,7 +192,7 @@ export class IdeaService {
     }
   }
   private apply(
-    command: Exclude<IdeaRequest, { action: 'state' | 'create' | 'generate' }>,
+    command: Exclude<IdeaRequest, { action: 'state' | 'create' | 'generate' | 'extract' }>,
     idea: Idea,
     state: PersistedAppState,
     focused?: ConversationRecord
@@ -224,9 +249,21 @@ export class IdeaService {
           answer: null
         })
         break
+      case 'confirmAnswer':
       case 'answer': {
         const question = idea.questions.find(({ id }) => id === command.questionId)
         if (!question) throw new Error('Question was not found.')
+        if (command.action === 'confirmAnswer') {
+          if (question.answer)
+            throw new Error(
+              'This question was already answered. Refresh the discussion suggestions.'
+            )
+          validateDiscussionSources(
+            command.sources,
+            state.conversations.filter(({ id }) => idea.conversationIds.includes(id)),
+            'user'
+          )
+        }
         question.answer = command.answer
         break
       }

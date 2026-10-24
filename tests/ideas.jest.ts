@@ -104,6 +104,15 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
       if (evidence.title === 'Missing evidence') result.requirements[0].sources = [];
       answer = evidence.title === 'Bad JSON' ? 'invalid' : JSON.stringify(result);
     }
+    if (prompt.startsWith('Extract Idea discoveries')) {
+      const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
+      const latest = evidence.messages.filter(message => message.role === 'user').at(-1);
+      const assistant = evidence.messages.find(message => message.role === 'assistant');
+      answer = JSON.stringify({title:'Extracted title',objective:'Extracted objective',
+        findings:[{text:latest.text,sources:[latest.source]}],
+        questions:[{text:'What should be verified?',blocking:true,sources:[latest.source]}],
+        answers:evidence.questions.filter(question => !question.answer).map(question => ({questionId:question.id,answer:'JSON',sources:[evidence.title === 'Agent answer' ? assistant.source : latest.source]}))});
+    }
     send({method:'item/agentMessage/delta',params:{...params,itemId:'answer',delta:answer}});
     waiting.set('external-'+turn, params);
   }
@@ -475,14 +484,16 @@ test('generating from discussion returns an editable sourced draft without savin
     conversationId,
     prompt: 'Use teal instead of indigo'
   })
-  await waitForTurn(conversationId)
+  const researchContext = JSON.parse(await waitForTurn(conversationId))
+  expect(researchContext.instructions).toContain('Use indigo for primary actions')
   const correction = await conversations.request({
     action: 'send',
     conversationId: idea.conversationIds[0],
     prompt: 'Use blue instead of teal'
   })
   expect(correction).toMatchObject({ ok: true })
-  await waitForTurn(idea.conversationIds[0])
+  const returnedContext = JSON.parse(await waitForTurn(idea.conversationIds[0]))
+  expect(returnedContext.instructions).toContain('Use teal instead of indigo')
   const shutdownFlush = jest.spyOn(conversations, 'flush')
   idea = await command({
     action: 'question',
@@ -490,6 +501,7 @@ test('generating from discussion returns an editable sourced draft without savin
     text: 'Which dark theme?',
     blocking: true
   })
+  await conversations.flushIdeaConversations(idea.conversationIds)
   const before = await persistence.load()
   const reply = await ideas.request({
     action: 'generate',
@@ -593,4 +605,96 @@ test('generation does not block Idea commands and rejects a result when its inpu
     error: expect.stringContaining('changed while drafting')
   })
   expect((await command({ action: 'state' })).revisions).toEqual([])
+})
+
+test('discussion extraction prepares sourced content and human answers without adopting or rewriting saved data', async () => {
+  let idea = await prepareDraft()
+  idea = await command({
+    action: 'question',
+    ideaId: idea.id,
+    text: 'Which format?',
+    blocking: true
+  })
+  await conversations.request({
+    action: 'send',
+    conversationId: idea.conversationIds[0],
+    prompt: 'Use JSON'
+  })
+  await waitForTurn(idea.conversationIds[0])
+  await conversations.flushIdeaConversations(idea.conversationIds)
+  const before = await persistence.load()
+  const reply = await ideas.request({
+    action: 'extract',
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0]
+  })
+  if (!reply.ok || !reply.discussionSuggestions) throw new Error(JSON.stringify(reply))
+  expect(reply.discussionSuggestions).toMatchObject({
+    title: 'Extracted title',
+    objective: 'Extracted objective',
+    findings: [{ text: 'Use JSON' }],
+    questions: [{ text: 'What should be verified?' }],
+    answers: [{ questionId: idea.questions[0].id, answer: 'JSON' }]
+  })
+  expect(await persistence.load()).toEqual(before)
+  const suggestion = reply.discussionSuggestions.answers[0]
+  idea = await command({ action: 'confirmAnswer', ideaId: idea.id, ...suggestion })
+  expect(idea.questions[0].answer).toBe('JSON')
+  expect(
+    await ideas.request({ action: 'confirmAnswer', ideaId: idea.id, ...suggestion, answer: 'XML' })
+  ).toMatchObject({ ok: false })
+  expect(idea.revisions).toEqual([])
+})
+
+test('extraction and answer confirmation reject agent-authored answer evidence', async () => {
+  let idea = await prepareDraft('Agent answer')
+  idea = await command({
+    action: 'question',
+    ideaId: idea.id,
+    text: 'Which format?',
+    blocking: true
+  })
+  expect(
+    await ideas.request({
+      action: 'extract',
+      ideaId: idea.id,
+      conversationId: idea.conversationIds[0]
+    })
+  ).toMatchObject({ ok: false })
+  const reply = await conversations.request({
+    action: 'read',
+    conversationId: idea.conversationIds[0]
+  })
+  if (!reply.ok || !reply.conversation) throw new Error('Missing discussion')
+  const turn = reply.conversation.turns[0]
+  expect(
+    await ideas.request({
+      action: 'confirmAnswer',
+      ideaId: idea.id,
+      questionId: idea.questions[0].id,
+      answer: 'Invented',
+      sources: [
+        {
+          conversationId: reply.conversation.id,
+          turnId: turn.id,
+          messageId: turn.messages.find((message) => message.role === 'assistant')!.id
+        }
+      ]
+    })
+  ).toMatchObject({ ok: false })
+  expect((await command({ action: 'state' })).questions[0].answer).toBeNull()
+})
+
+test('Idea and research titles can be derived without asking the human to re-enter a description', async () => {
+  let idea = await command({ action: 'create', objective: 'Explore local task storage' })
+  expect(idea.title).toBe('Explore local task storage')
+  idea = await command({ action: 'focus', ideaId: idea.id })
+  const reply = await conversations.request({
+    action: 'read',
+    conversationId: idea.conversationIds[1]
+  })
+  expect(reply.ok && reply.conversation).toMatchObject({
+    title: 'Research chat',
+    titleIsCustom: false
+  })
 })

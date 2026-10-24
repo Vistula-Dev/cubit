@@ -1,5 +1,6 @@
-import { Button, Modal, Select, Stack, Text, Textarea, TextInput } from '@mantine/core'
+import { Button, Modal, Select, Stack, Text, Textarea } from '@mantine/core'
 import { useState } from 'react'
+import type { IdeaDiscussionState } from '../utils/useIdeaDiscussion'
 import type { IdeaSource } from '../../../shared/ideas'
 import { ideaButtonClass, ideaInputClasses, readSources, sourceKey } from '../utils/ideaForms'
 import type { IdeaDialogKind, IdeaWorkspaceContext } from './IdeaWorkspaceContext'
@@ -7,6 +8,7 @@ import { IdeaForm, QuestionForm } from './IdeaForm'
 import { SourceLinks, SourceSelect } from './IdeaSources'
 
 interface IdeaDialogsProps extends IdeaWorkspaceContext {
+  discovery: IdeaDiscussionState
   dialog: IdeaDialogKind | null
   source: IdeaSource | null
   onClose: () => void
@@ -24,13 +26,19 @@ function FindingFields({
   return (
     <Stack gap="sm">
       <Text size="sm">
-        Summarize what is worth keeping. You can adopt this finding as a decision after reviewing
-        it.
+        This reply is captured for you. Edit it if needed, then save. Adopt it as a decision only
+        when you agree with it.
       </Text>
       <Textarea
         classNames={ideaInputClasses}
         name="finding"
         label="Proposed finding"
+        defaultValue={
+          conversations
+            .find((conversation) => conversation.id === source?.conversationId)
+            ?.turns.find((turn) => turn.id === source?.turnId)
+            ?.messages.find((message) => message.id === source?.messageId)?.content
+        }
         required
         autosize
         minRows={3}
@@ -128,56 +136,37 @@ function ProjectAttachment({
   )
 }
 
-function ResearchForm({
-  idea,
-  state,
-  onClose,
-  onConversation
-}: IdeaDialogsProps): React.JSX.Element {
+function EditIdeaDialog(props: IdeaDialogsProps): React.JSX.Element {
+  const [summary, setSummary] = useState<{ title: string; objective: string } | null>(null)
+  const suggestion = props.discovery.suggestions
   return (
-    <form
-      onSubmit={async (event) => {
-        event.preventDefault()
-        const reply = await state.request({
-          action: 'focus',
-          ideaId: idea.id,
-          title: String(new FormData(event.currentTarget).get('focus'))
-        })
-        if (reply) {
-          onConversation(reply.find((record) => record.id === idea.id)!.conversationIds.at(-1)!)
-          onClose()
+    <Stack>
+      <Button
+        variant="subtle"
+        className="!text-foreground"
+        disabled={!suggestion || props.idea.archived}
+        onClick={() =>
+          suggestion && setSummary({ title: suggestion.title, objective: suggestion.objective })
         }
-      }}
-    >
-      <Stack gap="sm">
-        <Text size="sm">
-          Explore one question separately. This discussion is included when drafting the Idea
-          specification.
-        </Text>
-        <TextInput
-          classNames={ideaInputClasses}
-          label="Research topic"
-          name="focus"
-          required
-          maxLength={200}
-          autoFocus
-        />
-        <Button className={ideaButtonClass} type="submit" disabled={idea.archived}>
-          Start research chat
-        </Button>
-      </Stack>
-    </form>
+      >
+        Use discussion summary
+      </Button>
+      <IdeaForm
+        key={summary ? 'discussion' : 'saved'}
+        {...props}
+        idea={summary ? { ...props.idea, ...summary } : props.idea}
+        onSaved={props.onClose}
+      />
+    </Stack>
   )
 }
 
 function DialogContent(props: IdeaDialogsProps): React.JSX.Element | null {
   switch (props.dialog) {
     case 'edit':
-      return <IdeaForm {...props} onSaved={props.onClose} />
+      return <EditIdeaDialog {...props} />
     case 'project':
       return <ProjectAttachment {...props} />
-    case 'research':
-      return <ResearchForm {...props} />
     case 'question':
       return <QuestionForm {...props} onSaved={props.onClose} />
     case 'finding':
@@ -191,7 +180,6 @@ export default function IdeaDialogs(props: IdeaDialogsProps): React.JSX.Element 
   const titles: Record<IdeaDialogKind, string> = {
     edit: 'Edit Idea',
     project: 'Project context',
-    research: 'Start research chat',
     question: 'Add question',
     finding: 'Save a finding'
   }

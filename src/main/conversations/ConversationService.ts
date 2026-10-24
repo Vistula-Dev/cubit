@@ -1,5 +1,7 @@
 import { generateCommitMessage } from './generateCommitMessage.ts'
 import { generateSpecification } from '../ideas/generateSpecification.ts'
+import { extractDiscussion } from '../ideas/extractDiscussion.ts'
+import type { IdeaGenerationInput } from '../ideas/generateIdeaContent.ts'
 import {
   canContinuePlanning,
   getPlanningProposal,
@@ -13,7 +15,7 @@ import {
 import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { ConversationModelTarget, ConversationRequest } from '../../shared/conversations.ts'
 import { execFile } from 'node:child_process'
-import type { Idea, SpecificationContent } from '../../shared/ideas.ts'
+import type { Idea, SpecificationContent, IdeaDiscussionSuggestions } from '../../shared/ideas.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -879,21 +881,32 @@ export class ConversationService {
   }
 
   private ideaInstructions(idea: Idea, conversation: Conversation): string {
-    const history = conversation.provider.threadId
-      ? ''
-      : conversation.turns
-          .map((turn) =>
-            turn.messages
-              .map(
-                (message) =>
-                  `[${conversation.id}/${turn.id}/${message.id}] ${message.role}: ${message.content}`
-              )
-              .join('\n')
-          )
-          .join('\n')
-          .slice(-100_000)
+    const history = idea.conversationIds
+      .filter((id) => id !== conversation.id || !conversation.provider.threadId)
+      .flatMap(
+        (id) =>
+          this.conversations
+            .get(id)
+            ?.projection()
+            .turns.filter((turn) => turn.status === 'completed')
+            .flatMap((turn) =>
+              turn.messages.map((message) => ({
+                createdAt: message.createdAt,
+                text: `[${id}/${turn.id}/${message.id}] ${message.role}: ${message.content}`
+              }))
+            ) ?? []
+      )
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+      .map(({ text }) => text)
+      .join('\n')
+      .slice(-100_000)
+    const agreements = JSON.stringify({
+      adoptedDecisions: idea.findings.filter((finding) => finding.status === 'adopted'),
+      questions: idea.questions
+    }).slice(-100_000)
     return `You are discussing Idea ${idea.id}: ${idea.title}. Objective: ${idea.objective}.
-Discovery is advisory and read-only. Never write files, run implementation, create worktrees, commit, publish, deploy, or cause external side effects through tools or MCPs. Findings are proposals; only the human can adopt decisions, answer blocking questions, or review a specification. Repository attachment is context only.
+Discovery is advisory and read-only. Never write files, run implementation, create worktrees, commit, publish, deploy, or cause external side effects through tools or MCPs. Findings are proposals; only the human can adopt decisions, answer blocking questions, or review a specification. Repository attachment is context only. Discussion evidence may include unaccepted suggestions; treat only the adopted decisions as approved.
+Current adopted decisions and tracked questions (latest 100000 characters):\n${agreements}
 Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
@@ -920,6 +933,23 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     records: ConversationRecord[],
     conversationId: string
   ): Promise<SpecificationContent> {
+    const input = await this.ideaGenerationInput(idea, records, conversationId)
+    return generateSpecification(idea, records, input.cwd, input.target, input.connect)
+  }
+
+  async extractIdeaDiscussion(
+    idea: Idea,
+    records: ConversationRecord[],
+    conversationId: string
+  ): Promise<IdeaDiscussionSuggestions> {
+    return extractDiscussion(await this.ideaGenerationInput(idea, records, conversationId))
+  }
+
+  private async ideaGenerationInput(
+    idea: Idea,
+    records: ConversationRecord[],
+    conversationId: string
+  ): Promise<IdeaGenerationInput> {
     const conversation = this.conversations.get(conversationId)
     if (!idea.conversationIds.includes(conversationId) || !conversation)
       throw new Error('Choose a Conversation belonging to this Idea.')
@@ -927,13 +957,13 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       throw new Error('Wait for the Idea discussion to finish before drafting.')
     const target = conversation.projection().target ?? this.defaultTarget()
     if (!target) throw new Error('Select a Model Target in the chat before drafting.')
-    return generateSpecification(
+    return {
       idea,
-      records,
-      await this.ideaDirectory(idea),
+      conversations: records,
+      cwd: await this.ideaDirectory(idea),
       target,
-      this.connect
-    )
+      connect: this.connect
+    }
   }
 
   newAdvisoryRecord(title: string): ConversationRecord {
