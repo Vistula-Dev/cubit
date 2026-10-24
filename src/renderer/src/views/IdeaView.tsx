@@ -1,255 +1,169 @@
-import { Button, Group, Select, Stack, Tabs, Text, Textarea, TextInput, Title } from '@mantine/core'
-import { useState } from 'react'
-import type { Conversation } from '../../../shared/conversations'
-import type { Idea, IdeaSource } from '../../../shared/ideas'
-import type { Project } from '../models/Project'
-import type { IdeaState } from '../utils/useIdeas'
+import { ActionIcon, Button, Group, Menu, Text, Title } from '@mantine/core'
+import { DotsThreeIcon } from '@phosphor-icons/react'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { IdeaSource } from '../../../shared/ideas'
+import type { Conversation, ConversationTurn } from '../../../shared/conversations'
+import type { SupportingPanelSection } from '../components/supportingPanelContext'
+import { useSupportingPanel } from '../components/supportingPanelContext'
+import { SupportingPanelMount } from '../components/SupportingPanelMount'
+import type {
+  IdeaDialogKind,
+  IdeaSidebarContext,
+  IdeaWorkspaceContext
+} from '../components/IdeaWorkspaceContext'
+import { IdeaOverview, IdeaDecisions } from '../components/IdeaSidebar'
+import IdeaDialogs from '../components/IdeaDialogs'
 import { useTabValue } from '../components/tabContext'
-import { IdeaForm, QuestionForm } from '../components/IdeaForm'
-import { ideaButtonClass, ideaInputClasses, readSources } from '../utils/ideaForms'
-import { SourceLinks, SourceSelect } from '../components/IdeaSources'
 import IdeaSpecification from '../components/IdeaSpecification'
 import ConversationView from './ConversationView'
 
-interface IdeaViewProps {
-  idea: Idea
-  state: IdeaState
-  projects: Project[]
-  conversations: Conversation[]
+type IdeaViewMode = 'discussion' | 'specification'
+interface IdeaViewProps extends IdeaWorkspaceContext {
+  onSections: (sections: SupportingPanelSection[] | null) => void
 }
 
-function FindingForm({ idea, state, conversations }: IdeaViewProps): React.JSX.Element {
-  return (
-    <form
-      onSubmit={async (event) => {
-        event.preventDefault()
-        const form = event.currentTarget
-        const data = new FormData(form)
-        if (
-          await state.request({
-            action: 'propose',
-            ideaId: idea.id,
-            text: String(data.get('finding')),
-            sources: readSources(data, 'findingSources')
-          })
-        )
-          form.reset()
-      }}
-    >
-      <Stack gap="xs">
-        <Textarea classNames={ideaInputClasses} name="finding" label="Proposed finding" required />
-        <SourceSelect
-          name="findingSources"
-          label="Finding source messages"
-          conversations={conversations}
-        />
-        <Button className={ideaButtonClass} type="submit" disabled={idea.archived}>
-          Propose finding
-        </Button>
-      </Stack>
-    </form>
+// Keep sidebar content mounted with its workspace tab so context switches preserve drafts.
+function useIdeaPanels(onSections: IdeaViewProps['onSections']): HTMLDivElement[] {
+  const [elements] = useState(() =>
+    ['overview', 'decisions'].map(() => document.createElement('div'))
   )
+  useEffect(() => {
+    onSections(
+      [
+        { id: 'idea-overview', title: 'Idea' },
+        { id: 'idea-decisions', title: 'Decisions' }
+      ].map((section, index) => ({
+        ...section,
+        content: <SupportingPanelMount element={elements[index]} />
+      }))
+    )
+    return () => onSections(null)
+  }, [elements, onSections])
+  return elements
 }
 
-function FindingCard({
-  finding,
-  onSource,
-  ...props
-}: IdeaViewProps & {
-  finding: Idea['findings'][number]
-  onSource: (source: IdeaSource) => void
-}): React.JSX.Element {
-  return (
-    <Stack gap="xs" className="rounded border border-foreground-secondary/40 p-2">
-      <Text fw={600}>
-        {finding.status === 'adopted'
-          ? 'Human-confirmed decision'
-          : finding.status === 'rejected'
-            ? 'Rejected finding'
-            : 'Unresolved proposal'}
-      </Text>
-      <Text className="whitespace-pre-wrap">{finding.text}</Text>
-      <SourceLinks
-        sources={finding.sources}
-        conversations={props.conversations}
-        onSource={onSource}
-      />
-      <Group>
-        {(['adopted', 'rejected', 'proposed'] as const).map((status) => (
-          <Button
-            key={status}
-            className={ideaButtonClass}
-            size="xs"
-            disabled={props.idea.archived || finding.status === status}
-            onClick={() =>
-              void props.state.request({
-                action: 'decide',
-                ideaId: props.idea.id,
-                findingId: finding.id,
-                status
-              })
-            }
-          >
-            {status === 'adopted'
-              ? 'Adopt decision'
-              : status === 'rejected'
-                ? 'Reject finding'
-                : 'Leave unresolved'}
-          </Button>
-        ))}
-      </Group>
-    </Stack>
-  )
+interface DiscussionProps extends IdeaWorkspaceContext {
+  selectedId: string
+  onSelect: (id: string) => void
+  source: IdeaSource | null
+  onFinding: (turn: ConversationTurn) => void
+  onResearch: () => void
 }
 
-function Findings({
-  onSource,
-  ...props
-}: IdeaViewProps & { onSource: (source: IdeaSource) => void }): React.JSX.Element {
-  return (
-    <Stack>
-      <Title order={3}>Findings and decisions</Title>
-      <Text size="sm">
-        Proposals stay unresolved until you adopt or reject them. Adoption leaves other proposals
-        visible.
-      </Text>
-      <FindingForm {...props} />
-      {props.idea.findings.map((finding) => (
-        <FindingCard key={finding.id} finding={finding} {...props} onSource={onSource} />
-      ))}
-    </Stack>
-  )
-}
-
-function QuestionAnswer({
-  question,
+function ResearchMenu({
   idea,
-  state
-}: {
-  question: Idea['questions'][number]
-  idea: Idea
-  state: IdeaState
-}): React.JSX.Element {
+  conversations,
+  selectedId,
+  onSelect,
+  onResearch
+}: DiscussionProps): React.JSX.Element {
   return (
-    <form
-      onSubmit={async (event) => {
-        event.preventDefault()
-        await state.request({
-          action: 'answer',
-          ideaId: idea.id,
-          questionId: question.id,
-          answer: String(new FormData(event.currentTarget).get('answer'))
-        })
-      }}
-    >
-      <Stack gap="xs">
-        <Text fw={600}>
-          {question.text} {question.blocking && !question.answer ? '(blocking)' : ''}
-        </Text>
-        <Text size="sm">{question.answer ? `Human answer: ${question.answer}` : 'Unresolved'}</Text>
-        <TextInput
-          classNames={ideaInputClasses}
-          label="Human answer"
-          name="answer"
-          required
-          defaultValue={question.answer ?? ''}
-        />
-        <Button className={ideaButtonClass} type="submit" disabled={idea.archived}>
-          Save answer
+    <Menu>
+      <Menu.Target>
+        <Button
+          variant="subtle"
+          className="!text-foreground hover:!bg-background-secondary"
+          size="xs"
+        >
+          Research chats
+          {idea.conversationIds.length > 1 ? ` (${idea.conversationIds.length - 1})` : ''}
         </Button>
-      </Stack>
-    </form>
-  )
-}
-
-function IdeaDetails({ idea, state, projects }: IdeaViewProps): React.JSX.Element {
-  return (
-    <Stack>
-      <IdeaForm key={idea.id} idea={idea} state={state} projects={projects} />
-      <form
-        onSubmit={async (event) => {
-          event.preventDefault()
-          await state.request({
-            action: 'attach',
-            ideaId: idea.id,
-            projectId: String(new FormData(event.currentTarget).get('projectId'))
-          })
-        }}
-      >
-        <Stack gap="xs">
-          <Text>
-            Context:{' '}
-            {projects.find((project) => project.id === idea.projectId)?.name ??
-              'Personal advisory directory'}
-          </Text>
-          <Select
-            classNames={ideaInputClasses}
-            label="Attach existing Project"
-            name="projectId"
-            required
-            defaultValue={idea.projectId}
-            data={projects.map((project) => ({ value: project.id, label: project.name }))}
-          />
-          <Button
-            className={ideaButtonClass}
-            type="submit"
-            disabled={idea.archived || !projects.length}
+      </Menu.Target>
+      <Menu.Dropdown className="!bg-background-secondary !border-foreground-secondary/20">
+        {idea.conversationIds.map((id, index) => (
+          <Menu.Item
+            key={id}
+            className="!text-foreground hover:!bg-background-secondary"
+            onClick={() => onSelect(id)}
+            rightSection={selectedId === id ? 'Current' : undefined}
           >
-            Attach Project
-          </Button>
-          <Text size="xs">
-            Attachment preserves discussion and updates context for subsequent Turns.
-          </Text>
-        </Stack>
-      </form>
-      <Title order={3}>Questions</Title>
-      <QuestionForm idea={idea} state={state} />
-      {idea.questions.map((question) => (
-        <QuestionAnswer key={question.id} question={question} idea={idea} state={state} />
-      ))}
-    </Stack>
+            {index === 0
+              ? 'Main discussion'
+              : (conversations.find((conversation) => conversation.id === id)?.title ??
+                'Research chat')}
+          </Menu.Item>
+        ))}
+        <Menu.Divider />
+        <Menu.Item
+          className="!text-foreground hover:!bg-background-secondary"
+          disabled={idea.archived}
+          onClick={onResearch}
+        >
+          Start research chat
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
   )
 }
 
-function FocusForm({
+function IdeaActions({
   idea,
   state,
-  onCreated
-}: {
-  idea: Idea
-  state: IdeaState
-  onCreated: (id: string) => void
+  onEdit
+}: IdeaWorkspaceContext & { onEdit: () => void }): React.JSX.Element {
+  return (
+    <Menu>
+      <Menu.Target>
+        <ActionIcon
+          aria-label="Idea actions"
+          variant="subtle"
+          className="!text-foreground hover:!bg-background-secondary"
+        >
+          <DotsThreeIcon size={20} />
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown className="!bg-background-secondary !border-foreground-secondary/20">
+        <Menu.Item
+          className="!text-foreground hover:!bg-background-secondary"
+          disabled={idea.archived}
+          onClick={onEdit}
+        >
+          Edit Idea
+        </Menu.Item>
+        <Menu.Item
+          className="!text-foreground hover:!bg-background-secondary"
+          onClick={() =>
+            void state.request({ action: 'archive', ideaId: idea.id, archived: !idea.archived })
+          }
+        >
+          {idea.archived ? 'Reopen Idea' : 'Archive Idea'}
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  )
+}
+
+function IdeaHeader({
+  onDialog,
+  onOverview,
+  ...props
+}: IdeaWorkspaceContext & {
+  onDialog: (dialog: IdeaDialogKind) => void
+  onOverview: () => void
 }): React.JSX.Element {
   return (
-    <form
-      onSubmit={async (event) => {
-        event.preventDefault()
-        const form = event.currentTarget
-        const reply = await state.request({
-          action: 'focus',
-          ideaId: idea.id,
-          title: String(new FormData(form).get('focus'))
-        })
-        if (reply) {
-          onCreated(reply.find((record) => record.id === idea.id)!.conversationIds.at(-1)!)
-          form.reset()
-        }
-      }}
-    >
-      <Group align="end" wrap="nowrap">
-        <TextInput
-          classNames={ideaInputClasses}
-          label="Focused Conversation title"
-          name="focus"
-          required
-          maxLength={200}
-          className="flex-1"
-        />
-        <Button className={ideaButtonClass} type="submit" disabled={idea.archived}>
-          Add focused Conversation
+    <Group justify="space-between" wrap="nowrap" align="start">
+      <div className="min-w-0">
+        <Title order={1} size="h3">
+          {props.idea.title}
+        </Title>
+        <Text size="xs" className="!text-foreground-secondary">
+          {props.idea.archived ? 'Archived Idea' : 'Explore, decide, then write a specification'}
+        </Text>
+      </div>
+      <Group gap={4} wrap="nowrap">
+        <Button
+          variant="subtle"
+          className="!text-foreground hover:!bg-background-secondary"
+          onClick={onOverview}
+          size="xs"
+        >
+          Idea overview
         </Button>
+        <IdeaActions {...props} onEdit={() => onDialog('edit')} />
       </Group>
-    </form>
+    </Group>
   )
 }
 
@@ -280,130 +194,176 @@ function EvidencePreview({
   )
 }
 
-function DiscoveryPanel({
-  idea,
-  state,
-  conversations,
-  selectedId,
-  onSelect,
-  source
-}: IdeaViewProps & {
-  selectedId: string
-  onSelect: (id: string) => void
-  source: IdeaSource | null
-}): React.JSX.Element {
+function Discussion(props: DiscussionProps): React.JSX.Element {
+  const conversation = props.conversations.find(
+    (conversation) => conversation.id === props.selectedId
+  )
+  const main = props.selectedId === props.idea.conversationIds[0]
   return (
-    <section aria-label="Idea discovery" className="flex min-h-0 min-w-0 flex-col gap-2">
-      <Select
-        classNames={ideaInputClasses}
-        label="Idea Conversation"
-        value={selectedId}
-        onChange={(id) => id && onSelect(id)}
-        data={idea.conversationIds.map((id, index) => ({
-          value: id,
-          label: `${index === 0 ? 'Main discovery' : 'Focused'} · ${conversations.find((conversation) => conversation.id === id)?.title ?? 'Conversation'}`
-        }))}
-      />
-      <FocusForm idea={idea} state={state} onCreated={onSelect} />
-      <EvidencePreview source={source} conversations={conversations} />
-      {idea.archived && <Text>This Idea is archived. Reopen it to continue discussion.</Text>}
+    <section aria-label="Idea discovery" className="flex h-full min-h-0 flex-col gap-2">
+      <Group justify="space-between">
+        <Text size="sm" className="!text-foreground-secondary">
+          {main ? 'Main discussion' : (conversation?.title ?? 'Research chat')}
+        </Text>
+        <ResearchMenu {...props} />
+      </Group>
+      <EvidencePreview source={props.source} conversations={props.conversations} />
+      {props.idea.archived && <Text>This Idea is archived. Reopen it to continue discussion.</Text>}
+      {!conversation?.turns.length && (
+        <Text size="sm" className="!text-foreground-secondary">
+          Describe what you want to change. Explore options here, then use “Save finding” on useful
+          replies to keep evidence for your decisions.
+        </Text>
+      )}
       <div className="min-h-0 flex-1">
         <ConversationView
-          key={selectedId}
-          conversationId={selectedId}
+          key={props.selectedId}
+          conversationId={props.selectedId}
           advisory
-          disabled={idea.archived}
+          disabled={props.idea.archived}
           onConversationChange={() => {}}
           onOpenWorkItem={() => {}}
-          source={source?.conversationId === selectedId ? source : undefined}
+          onSaveFinding={props.onFinding}
+          source={props.source?.conversationId === props.selectedId ? props.source : undefined}
         />
       </div>
     </section>
   )
 }
 
-function IdeaEvidence(
-  props: IdeaViewProps & { onSource: (source: IdeaSource) => void }
-): React.JSX.Element {
-  const [section, setSection] = useState<string | null>('details')
+function IdeaEditor({
+  mode,
+  onDiscussion,
+  sidebar,
+  discussion
+}: {
+  mode: IdeaViewMode
+  onDiscussion: () => void
+  sidebar: IdeaSidebarContext
+  discussion: React.ReactNode
+}): React.JSX.Element {
   return (
-    <section
-      aria-label="Idea evidence and specification"
-      className="min-h-0 min-w-0 overflow-y-auto"
-    >
-      <Tabs
-        value={section}
-        onChange={setSection}
-        classNames={{
-          tab: '!text-foreground data-[active]:!border-foreground',
-          list: '!border-foreground-secondary/40',
-          panel: 'pt-3'
-        }}
+    <>
+      <div className="min-h-0 flex-1" hidden={mode !== 'discussion'}>
+        {discussion}
+      </div>
+      <section
+        aria-label="Idea specification editor"
+        className="min-h-0 flex-1 overflow-y-auto"
+        hidden={mode !== 'specification'}
       >
-        <Tabs.List>
-          <Tabs.Tab value="details">Details and questions</Tabs.Tab>
-          <Tabs.Tab value="findings">Findings</Tabs.Tab>
-          <Tabs.Tab value="specification">Specification</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="details">
-          <IdeaDetails {...props} />
-        </Tabs.Panel>
-        <Tabs.Panel value="findings">
-          <Findings {...props} />
-        </Tabs.Panel>
-        <Tabs.Panel value="specification">
-          <IdeaSpecification {...props} />
-        </Tabs.Panel>
-      </Tabs>
-    </section>
+        <Button variant="subtle" className="!text-foreground mb-3" onClick={onDiscussion}>
+          Back to discussion
+        </Button>
+        <IdeaSpecification {...sidebar} />
+      </section>
+    </>
   )
 }
 
-export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
+function useIdeaWorkspace(props: IdeaViewProps): {
+  sidebar: IdeaSidebarContext
+  discussion: DiscussionProps
+  mode: IdeaViewMode
+  setMode: (mode: IdeaViewMode) => void
+  dialog: IdeaDialogKind | null
+  findingSource: IdeaSource | null
+  onClose: () => void
+  onOverview: () => void
+} {
   const [selected, setSelected] = useTabValue<string | null>('idea-conversation', null)
+  const [mode, setMode] = useTabValue<IdeaViewMode>('idea-view', 'discussion')
   const [source, setSource] = useState<IdeaSource | null>(null)
+  const [findingSource, setFindingSource] = useState<IdeaSource | null>(null)
+  const [dialog, setDialog] = useState<IdeaDialogKind | null>(null)
+  const supporting = useSupportingPanel()
+  const showPanel = (id: string, title: string): void =>
+    supporting.show({ id, title, content: null })
   const conversations = props.conversations.filter((conversation) =>
     props.idea.conversationIds.includes(conversation.id)
   )
+  const selectedId =
+    selected && props.idea.conversationIds.includes(selected)
+      ? selected
+      : props.idea.conversationIds[0]
   const onSource = (source: IdeaSource): void => {
     setSource(source)
     setSelected(source.conversationId)
+    setMode('discussion')
   }
+  const onDialog = (dialog: IdeaDialogKind): void => {
+    setFindingSource(null)
+    setDialog(dialog)
+  }
+  const onSelect = (id: string): void => {
+    setSelected(id)
+    setSource(null)
+    setMode('discussion')
+  }
+  const onFinding = (turn: ConversationTurn): void => {
+    const message = turn.messages.findLast((message) => message.role === 'assistant')
+    if (message) {
+      setFindingSource({ conversationId: selectedId, turnId: turn.id, messageId: message.id })
+      setDialog('finding')
+    }
+  }
+  const sidebar: IdeaSidebarContext = {
+    ...props,
+    conversations,
+    onSource,
+    onDialog,
+    onSpecification: () => setMode('specification'),
+    onDecisions: () => showPanel('idea-decisions', 'Decisions')
+  }
+  return {
+    sidebar,
+    discussion: {
+      ...props,
+      conversations,
+      selectedId,
+      onSelect,
+      source,
+      onFinding,
+      onResearch: () => setDialog('research')
+    },
+    mode,
+    setMode,
+    dialog,
+    findingSource,
+    onClose: () => setDialog(null),
+    onOverview: () => showPanel('idea-overview', 'Overview')
+  }
+}
+
+export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
+  const panels = useIdeaPanels(props.onSections)
+  const workspace = useIdeaWorkspace(props)
   return (
     <main className="flex h-full min-h-0 flex-col gap-3">
-      <Group justify="space-between">
-        <Title order={1}>{props.idea.title}</Title>
-        <Button
-          className={ideaButtonClass}
-          onClick={() =>
-            void props.state.request({
-              action: 'archive',
-              ideaId: props.idea.id,
-              archived: !props.idea.archived
-            })
-          }
-        >
-          {props.idea.archived ? 'Reopen Idea' : 'Archive Idea'}
-        </Button>
-      </Group>
-      {props.state.error && <Text role="alert">{props.state.error}</Text>}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 md:grid-cols-2">
-        <DiscoveryPanel
-          {...props}
-          conversations={conversations}
-          selectedId={
-            selected && props.idea.conversationIds.includes(selected)
-              ? selected
-              : props.idea.conversationIds[0]
-          }
-          onSelect={(id) => {
-            setSelected(id)
-            setSource(null)
-          }}
-          source={source}
-        />
-        <IdeaEvidence {...props} conversations={conversations} onSource={onSource} />
-      </div>
+      <IdeaHeader
+        {...props}
+        onDialog={workspace.sidebar.onDialog}
+        onOverview={workspace.onOverview}
+      />
+      {props.state.error && !workspace.dialog && <Text role="alert">{props.state.error}</Text>}
+      <IdeaEditor
+        mode={workspace.mode}
+        onDiscussion={() => workspace.setMode('discussion')}
+        sidebar={workspace.sidebar}
+        discussion={<Discussion {...workspace.discussion} />}
+      />
+      {createPortal(<IdeaOverview {...workspace.sidebar} />, panels[0])}
+      {createPortal(<IdeaDecisions {...workspace.sidebar} />, panels[1])}
+      <IdeaDialogs
+        {...props}
+        conversations={workspace.sidebar.conversations}
+        dialog={workspace.dialog}
+        source={workspace.findingSource}
+        onSource={workspace.sidebar.onSource}
+        onFindingSaved={workspace.sidebar.onDecisions}
+        onClose={workspace.onClose}
+        onConversation={workspace.discussion.onSelect}
+      />
     </main>
   )
 }

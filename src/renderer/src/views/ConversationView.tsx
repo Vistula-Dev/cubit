@@ -48,6 +48,7 @@ interface ConversationViewProps {
   onConversationChange: (selection: ConversationSelection) => void
   onOpenWorkItem: (workItemId: string) => void
   disabled?: boolean
+  onSaveFinding?: (turn: ConversationTurn) => void
   advisory?: boolean
   source?: { turnId: string; messageId: string }
   project?: Project
@@ -323,8 +324,10 @@ function TurnActivity({
 function TurnResponse({
   turn,
   conversation,
-  onOpenDiff
+  onOpenDiff,
+  onSaveFinding
 }: {
+  onSaveFinding?: (turn: ConversationTurn) => void
   turn: ConversationTurn
   conversation?: Conversation
   onOpenDiff: (diff: string, file?: string) => void
@@ -342,7 +345,19 @@ function TurnResponse({
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       {turn.error && <Text role="alert">{turn.error}</Text>}
       {!active && assistantText && (
-        <MessageActions content={assistantText} label="agent" time={turn.updatedAt} />
+        <>
+          <MessageActions content={assistantText} label="agent" time={turn.updatedAt} />
+          {onSaveFinding && turn.status === 'completed' && (
+            <Button
+              variant="subtle"
+              className="!text-foreground"
+              size="compact-xs"
+              onClick={() => onSaveFinding(turn)}
+            >
+              Save finding
+            </Button>
+          )}
+        </>
       )}
     </>
   )
@@ -353,8 +368,10 @@ const Turn = memo(function Turn({
   onOpenDiff,
   onOpenAttachment,
   turn,
-  conversation
+  conversation,
+  onSaveFinding
 }: {
+  onSaveFinding?: (turn: ConversationTurn) => void
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
   onOpenAttachment: (turnId: string, index: number, name: string) => void
@@ -413,7 +430,12 @@ const Turn = memo(function Turn({
           onPermission={onPermission}
           turn={turn}
         />
-        <TurnResponse turn={turn} conversation={conversation} onOpenDiff={onOpenDiff} />
+        <TurnResponse
+          onSaveFinding={onSaveFinding}
+          turn={turn}
+          conversation={conversation}
+          onOpenDiff={onOpenDiff}
+        />
       </div>
     </Stack>
   )
@@ -617,6 +639,7 @@ export default function ConversationView({
   onOpenWorkItem,
   project,
   advisory = false,
+  onSaveFinding,
   disabled = false,
   source
 }: ConversationViewProps): React.JSX.Element {
@@ -694,12 +717,14 @@ export default function ConversationView({
         key={conversation?.id ?? conversationId ?? 'new'}
         followKey={conversation?.updatedAt}
       >
-        <ConversationHeader
-          conversation={conversation}
-          onOpenWorkItem={onOpenWorkItem}
-          stage={stage}
-          workItem={workItem}
-        />
+        {!advisory && (
+          <ConversationHeader
+            conversation={conversation}
+            onOpenWorkItem={onOpenWorkItem}
+            stage={stage}
+            workItem={workItem}
+          />
+        )}
         {workItem && !implementation && <PlanningEstimate workItem={workItem} />}
         <Stack aria-live="polite" ref={sourceContainer}>
           {conversation?.turns.map((turn) => (
@@ -719,6 +744,7 @@ export default function ConversationView({
                 onOpenDiff={openDiff}
                 onOpenAttachment={openAttachment}
                 turn={turn}
+                onSaveFinding={onSaveFinding}
               />
             </div>
           ))}

@@ -64,7 +64,6 @@ function RequirementFields({
     <fieldset className="rounded border border-foreground-secondary/40 p-2">
       <legend>Requirement {index + 1}</legend>
       <Stack gap="xs">
-        <Text size="xs">Identity: {id}</Text>
         <Textarea
           classNames={ideaInputClasses}
           label={`Requirement ${index + 1}`}
@@ -210,7 +209,8 @@ function DraftFields({
   return (
     <Stack>
       <Text size="sm">
-        Saving creates a new revision with the current adopted decisions and questions.
+        Write the agreed outcome here. Your adopted decisions and answers are included when you
+        save.
       </Text>
       <SpecificationFields
         key={revision?.id ?? 'new'}
@@ -327,7 +327,6 @@ function RevisionRequirements({
       {requirements.map((requirement) => (
         <Stack key={requirement.id} gap={2}>
           <Text fw={600}>{requirement.text}</Text>
-          <Text size="xs">{requirement.id}</Text>
           {requirement.acceptanceCriteria.map((criterion, index) => (
             <Text key={index}>• {criterion}</Text>
           ))}
@@ -510,7 +509,14 @@ export default function IdeaSpecification(props: SpecificationProps): React.JSX.
         </Group>
       )}
       {blocking && <Text>Unresolved blocking questions prevent specification review.</Text>}
-      <RevisionComparison {...props} />
+      {props.idea.revisions.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-sm text-foreground-secondary">
+            Compare saved revisions
+          </summary>
+          <RevisionComparison {...props} />
+        </details>
+      )}
     </Stack>
   )
 }

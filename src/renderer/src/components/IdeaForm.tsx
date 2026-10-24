@@ -82,7 +82,15 @@ export function IdeaForm({
   )
 }
 
-export function QuestionForm({ idea, state }: { idea: Idea; state: IdeaState }): React.JSX.Element {
+export function QuestionForm({
+  idea,
+  state,
+  onSaved
+}: {
+  idea: Idea
+  state: IdeaState
+  onSaved?: () => void
+}): React.JSX.Element {
   return (
     <form
       onSubmit={async (event) => {
@@ -96,8 +104,10 @@ export function QuestionForm({ idea, state }: { idea: Idea; state: IdeaState }):
             text: String(data.get('question')),
             blocking: data.has('blocking')
           })
-        )
+        ) {
           form.reset()
+          onSaved?.()
+        }
       }}
     >
       <Stack gap="xs">

@@ -1,3 +1,4 @@
+import type { SupportingPanelSection } from './components/supportingPanelContext'
 import { useIdeas, type IdeaState } from './utils/useIdeas'
 import IdeaView from './views/IdeaView'
 import IdeasView from './views/IdeasView'
@@ -489,14 +490,20 @@ function WorkspaceTabContent({
   tabs,
   state,
   conversations,
-  ideas
+  ideas,
+  registerIdeaSections
 }: {
+  registerIdeaSections: (tabId: string, sections: SupportingPanelSection[] | null) => void
   ideas: IdeaState
   tab: WorkspaceTab
   tabs: WorkspaceTabs
   state: AppState
   conversations: Conversation[]
 }): React.JSX.Element | null {
+  const onIdeaSections = useCallback(
+    (sections: SupportingPanelSection[] | null) => registerIdeaSections(tab.id, sections),
+    [registerIdeaSections, tab.id]
+  )
   const { adoptConversation } = tabs
   const content = tab.content
   const onSelectionChange = useCallback(
@@ -521,6 +528,7 @@ function WorkspaceTabContent({
       const idea = ideas.ideas.find((idea) => idea.id === content.entityId)
       return idea ? (
         <IdeaView
+          onSections={onIdeaSections}
           idea={idea}
           state={ideas}
           projects={state.projects}
@@ -669,6 +677,18 @@ function WorkspaceNavigation({
 function Workspace(): React.JSX.Element {
   const state = useAppState()
   const ideas = useIdeas()
+  const [ideaSections, setIdeaSections] = useState<Record<string, SupportingPanelSection[]>>({})
+  const registerIdeaSections = useCallback(
+    (tabId: string, sections: SupportingPanelSection[] | null): void => {
+      setIdeaSections((current) => {
+        const next = { ...current }
+        if (sections) next[tabId] = sections
+        else delete next[tabId]
+        return next
+      })
+    },
+    []
+  )
   const tabs = useWorkspaceTabs()
   const { setSession } = tabs
   const conversations = useWorkspaceConversations(state)
@@ -737,14 +757,18 @@ function Workspace(): React.JSX.Element {
           context={active ? title(active) : 'Workspace'}
           terminalScope={terminalScope}
           supportingContextKey={active?.id ?? 'empty'}
-          supportingSections={workspaceSupportingSections({
-            tab: active,
-            projects: state.projects,
-            workItems: state.workItems,
-            conversations: conversations.conversations,
-            runs: state.agentRuns,
-            onOpenWorkItem: (item) => tabs.open({ kind: 'workItem', entityId: item.id }, true)
-          })}
+          supportingSections={
+            content?.kind === 'idea' && active
+              ? (ideaSections[active.id] ?? [])
+              : workspaceSupportingSections({
+                  tab: active,
+                  projects: state.projects,
+                  workItems: state.workItems,
+                  conversations: conversations.conversations,
+                  runs: state.agentRuns,
+                  onOpenWorkItem: (item) => tabs.open({ kind: 'workItem', entityId: item.id }, true)
+                })
+          }
           hasContent={ready && !!tabs.session.tabs.length}
           navigation={
             <WorkspaceNavigation
@@ -760,6 +784,7 @@ function Workspace(): React.JSX.Element {
             <WorkspaceEditors tabs={tabs} title={title}>
               {(tab) => (
                 <WorkspaceTabContent
+                  registerIdeaSections={registerIdeaSections}
                   ideas={ideas}
                   tab={tab}
                   tabs={tabs}
