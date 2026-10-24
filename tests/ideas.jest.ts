@@ -86,7 +86,6 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     if (p.sandboxPolicy.type !== 'readOnly' || p.sandboxPolicy.networkAccess || p.approvalPolicy !== 'never') throw new Error('Unsafe Turn');
     const id='turn-'+(++turn), params={threadId:p.threadId,turnId:id};
     send({id:m.id,result:{turn:{id,status:'inProgress'}}});
-    send({id:'external-'+turn,method:'item/tool/requestUserInput',params:{...params,itemId:'external',questions:[]}});
     let answer = context;
     const prompt = p.input.find(item => item.type === 'text')?.text ?? '';
     if (prompt.startsWith('Draft an Idea specification')) {
@@ -113,8 +112,10 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
         questions:[{text:'What should be verified?',blocking:true,sources:[latest.source]}],
         answers:evidence.questions.filter(question => !question.answer).map(question => ({questionId:question.id,answer:'JSON',sources:[evidence.title === 'Agent answer' ? assistant.source : latest.source]}))});
     }
-    send({method:'item/agentMessage/delta',params:{...params,itemId:'answer',delta:answer}});
     waiting.set('external-'+turn, params);
+    // Establish the streamed Turn so the request exercises a known-Turn denial.
+    send({method:'item/agentMessage/delta',params:{...params,itemId:'answer',delta:answer}});
+    send({id:'external-'+turn,method:'item/tool/requestUserInput',params:{...params,itemId:'external',questions:[]}});
   }
 });`
 
