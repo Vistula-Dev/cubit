@@ -30,6 +30,7 @@ export class CheckRunner {
     const child = spawn(command, {
       cwd: workingDirectory,
       shell: process.platform === 'win32' ? (process.env.ComSpec ?? 'cmd.exe') : '/bin/sh',
+      detached: process.platform !== 'win32',
       windowsHide: true
     })
     let stdout = ''
@@ -52,7 +53,14 @@ export class CheckRunner {
             if (error) child.kill()
           }
         )
-      else child.kill()
+      else if (child.pid) {
+        try {
+          // Descendants retain the output pipes even after the shell exits.
+          process.kill(-child.pid, 'SIGKILL')
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+        }
+      }
     }
     const abort = (): void => {
       cancelled = true
