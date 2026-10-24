@@ -89,7 +89,7 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
           Review findings
         </Button>
       )}
-      {!idea.archived && (
+      {(!idea.archived || revision) && (
         <Button
           className={proposals ? '!text-foreground' : ideaButtonClass}
           variant={proposals ? 'subtle' : 'filled'}

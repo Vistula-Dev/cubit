@@ -491,18 +491,21 @@ function WorkspaceTabContent({
   state,
   conversations,
   ideas,
-  registerIdeaSections
+  registerIdeaSections,
+  inner
 }: {
   registerIdeaSections: (tabId: string, sections: SupportingPanelSection[] | null) => void
+  inner: boolean
   ideas: IdeaState
   tab: WorkspaceTab
   tabs: WorkspaceTabs
   state: AppState
   conversations: Conversation[]
 }): React.JSX.Element | null {
+  const viewId = inner ? `${tab.id}:inner` : tab.id
   const onIdeaSections = useCallback(
-    (sections: SupportingPanelSection[] | null) => registerIdeaSections(tab.id, sections),
-    [registerIdeaSections, tab.id]
+    (sections: SupportingPanelSection[] | null) => registerIdeaSections(viewId, sections),
+    [registerIdeaSections, viewId]
   )
   const { adoptConversation } = tabs
   const content = tab.content
@@ -717,6 +720,10 @@ function Workspace(): React.JSX.Element {
     })
   }, [ready, state.projects, state.workItems, ideas.ideas, conversations.conversations, setSession])
   const active = tabs.session.tabs.find(({ id }) => id === activeTabId(tabs.session))
+  const activeViewId =
+    active?.innerView && tabs.session.innerFocusedId === active.id
+      ? `${active.id}:inner`
+      : active?.id
   const content = active?.content
   const activeConversation =
     content?.kind === 'conversation'
@@ -756,10 +763,10 @@ function Workspace(): React.JSX.Element {
         <WorkbenchLayout
           context={active ? title(active) : 'Workspace'}
           terminalScope={terminalScope}
-          supportingContextKey={active?.id ?? 'empty'}
+          supportingContextKey={activeViewId ?? 'empty'}
           supportingSections={
             content?.kind === 'idea' && active
-              ? (ideaSections[active.id] ?? [])
+              ? (ideaSections[activeViewId!] ?? [])
               : workspaceSupportingSections({
                   tab: active,
                   projects: state.projects,
@@ -782,8 +789,9 @@ function Workspace(): React.JSX.Element {
         >
           {ready && (
             <WorkspaceEditors tabs={tabs} title={title}>
-              {(tab) => (
+              {(tab, inner) => (
                 <WorkspaceTabContent
+                  inner={inner}
                   registerIdeaSections={registerIdeaSections}
                   ideas={ideas}
                   tab={tab}

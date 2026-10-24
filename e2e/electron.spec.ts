@@ -312,6 +312,12 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   await page.screenshot({ path: test.info().outputPath('idea-specification.png') })
   await page.getByRole('button', { name: 'Idea actions', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Archive Idea', exact: true }).click()
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(page.getByText('Current: revision 3 · Draft', { exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeDisabled()
   await page.getByRole('button', { name: 'Ideas', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Open Offline discovery', exact: true })
@@ -4119,6 +4125,45 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
     'E2E project'
   ])
+})
+
+test('Idea sidebar follows the focused inner editor and survives joining', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Split discovery')
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Keep each editor context')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  const tab = page.getByRole('tab', { name: 'Split discovery', exact: true })
+  await tab.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Split Editor in Group', exact: true }).click()
+  const panes = page
+    .getByLabel('Workspace editors', { exact: true })
+    .locator('[role="tabpanel"]:visible')
+  await expect(panes).toHaveCount(2)
+  const primary = panes.first()
+  const inner = panes.last()
+  await inner.getByRole('heading', { name: 'Split discovery', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(inner.getByRole('button', { name: 'Back to discussion', exact: true })).toBeVisible()
+  await expect(
+    primary.getByRole('button', { name: 'Back to discussion', exact: true })
+  ).toHaveCount(0)
+  await primary.getByRole('heading', { name: 'Split discovery', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(
+    primary.getByRole('button', { name: 'Back to discussion', exact: true })
+  ).toBeVisible()
+  await inner.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await tab.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Join Editor in Group', exact: true }).click()
+  await expect(panes).toHaveCount(1)
+  await primary.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(
+    primary.getByRole('button', { name: 'Back to discussion', exact: true })
+  ).toBeVisible()
 })
 
 test('split commands copy sole tabs, layouts preserve mounted drafts, and inner splits guard joining', async () => {
