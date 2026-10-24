@@ -23,7 +23,7 @@ pnpm typecheck
 pnpm lint
 pnpm test
 pnpm build
-pnpm exec playwright test --grep "Idea discussion|Idea discovery|Idea specification|Idea Project removal|Idea sidebar"
+pnpm exec playwright test --grep "Ideas live|Idea discussion|Idea discovery|Idea specification|Idea Project removal|Idea sidebar"
 ```
 
 `tests/ideas.jest.ts` exercises public commands and persistence: repository-free creation/restoration, main-derived directories, forced read-only policy, declined external input, directory-bound session replacement with source context, evidence validation, explicit decision adoption, archive retention, derived-item association locks, immutable reviewed revisions, stale edits/reviews, blocking questions, and generated draft validation (source references, requirement identities, chronological corrections, stale input rejection, and no implicit saving or approval).
@@ -35,8 +35,8 @@ Additional Electron regressions verify that requirement-only and evidence-only c
 ## Recorded verification — 24 October 2026
 
 - `pnpm typecheck`, `pnpm lint`, explicit Prettier, and production build passed.
-- `pnpm test`: 123 Node tests passed, one skipped; 97 Jest tests passed.
-- All six Idea Electron journeys passed, including draft safety, archived specification access, no-cascade deletion, and sidebar ownership across inner splits, and discussion-to-draft generation without saved findings, and automatic discussion capture without retyping. The existing split/join, Conversation keyboard/composer, contextual sidebar, and floating-window journeys also passed after the layout redesign.
+- `pnpm test`: 126 Node tests passed, one skipped; 97 Jest tests passed.
+- All seven Idea Electron journeys passed, including draft safety, archived specification access, no-cascade deletion, and sidebar ownership across inner splits, and discussion-to-draft generation without saved findings, and automatic discussion capture without retyping. The existing split/join, Conversation keyboard/composer, contextual sidebar, and floating-window journeys also passed after the layout redesign.
 - The complete Electron suite run passed 75 of its then-76 tests. The GitHub automatic-publication preference test timed out on a modal overlay intercepting its reopen click; the isolated rerun passed. The final two additional Idea regressions and the existing Project editor test were checked separately after review fixes.
 - Standards and specification reviews have no remaining blocking findings. Real-provider behavior was not exercised; runtime checks use the fake provider.
 
@@ -75,6 +75,15 @@ Ticket/skill generation, multi-Project ownership, cloud collaboration, and destr
 - Clicking **Save finding** beneath a reply captures its full text and exact source. A blank summary is never required. Manual question/answer editing remains an optional way to contribute new information.
 - Extraction is a bounded read-only model call after completed Idea Turns. Its suggestions are temporary until confirmed; generation or extraction never approves decisions or reviews specifications.
 - Findings and specifications retain durable evidence. Question/answer suggestion source links are shown before confirmation; the existing question record stores the question/answer text, not durable question/answer citations.
+
+## Left sidebar navigation
+
+- **Ideas** is a labelled section below Projects and above the footer controls. Its heading opens the full Ideas list; **+ / New Idea** opens the creation form there.
+- **Recent Ideas** sorts by the latest Idea edit or activity in any of its chats. Each row shows its Project or **Personal**.
+- **Ideas by project** shows **Personal** first for Ideas with no attached Project, then nonempty Project groups alphabetically. Ideas within each group remain ordered by recent activity. Group collapse and selected mode survive reload.
+- Attaching a Personal Idea to a Project moves the same Idea into that group. It must appear exactly once. Archived Ideas remain available in the full Ideas list with **Show archived Ideas**, rather than cluttering navigation.
+- Verify active selection, Enter/double-click permanent opening, temporary click navigation, and dragging Idea rows into the editor. At the left sidebar’s minimum width, both view controls and **New Idea** must remain inside the sidebar.
+- `tests/ideaNavigation.test.ts` covers activity ordering, grouping, archive filtering, orphan visibility, and attachment movement. The Electron navigation journey also checks bottom placement, live chat recency, persisted mode/collapse, and minimum-width controls. Inspect `output/playwright/idea-left-navigation.png` for Personal/Project grouping.
 
 ## Public contract for follow-on work
 

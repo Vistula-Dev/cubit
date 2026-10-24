@@ -624,12 +624,14 @@ function WorkspaceTabContent({
 
 function WorkspaceNavigation({
   state,
+  ideas,
   tabs,
   conversations,
   newProjectOpen,
   onNewProject
 }: {
   state: AppState
+  ideas: IdeaState
   tabs: WorkspaceTabs
   conversations: ReturnType<typeof useWorkspaceConversations>
   newProjectOpen: boolean
@@ -646,6 +648,13 @@ function WorkspaceNavigation({
           : null
   return (
     <Sidebar
+      ideas={ideas.ideas}
+      ideaConversations={conversations.conversations.filter(
+        (conversation) => conversation.projectId === null
+      )}
+      currentIdeaId={content?.kind === 'idea' ? content.entityId : null}
+      ideasSelected={content?.kind === 'ideas'}
+      onOpenIdea={(idea, permanent) => tabs.open({ kind: 'idea', entityId: idea.id }, permanent)}
       onOpenIdeas={() => tabs.open({ kind: 'ideas', entityId: 'all' }, true)}
       conversations={conversations.conversations.filter(
         (conversation) => conversation.projectId !== null
@@ -779,6 +788,7 @@ function Workspace(): React.JSX.Element {
           hasContent={ready && !!tabs.session.tabs.length}
           navigation={
             <WorkspaceNavigation
+              ideas={ideas}
               state={state}
               tabs={tabs}
               conversations={conversations}

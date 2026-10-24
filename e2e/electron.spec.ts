@@ -205,6 +205,104 @@ async function openIdeaSpecification(): Promise<void> {
   await sidebar.getByRole('button', { name: /^(Draft|Open) specification$/ }).click()
 }
 
+test('Ideas live at the bottom of navigation with Personal and project groups or recent activity', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await createProject()
+  await expect(
+    page
+      .getByRole('region', { name: 'Projects', exact: true })
+      .getByRole('button', { name: 'E2E project', exact: true })
+  ).toBeVisible()
+  const ids = await page.evaluate(async () => {
+    const projects = await window.api.projects.request({ action: 'state' })
+    if (!projects.ok) throw new Error(projects.error)
+    const create = async (title: string, projectId?: string): Promise<string> => {
+      const reply = await window.api.ideas.request({
+        action: 'create',
+        title,
+        objective: title,
+        ...(projectId ? { projectId } : {})
+      })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.ideas.at(-1)!.id
+    }
+    const personal = await create('Personal exploration')
+    const attached = await create('Project exploration', projects.projects[0].id)
+    const archived = await create('Archived exploration')
+    await window.api.ideas.request({ action: 'archive', ideaId: archived, archived: true })
+    return { personal, attached, projectId: projects.projects[0].id }
+  })
+  const navigation = page.getByRole('complementary', { name: 'Main navigation', exact: true })
+  const ideas = navigation.getByRole('region', { name: 'Ideas', exact: true })
+  await expect(
+    ideas.getByRole('button', { name: 'Personal exploration', exact: true })
+  ).toBeVisible()
+  await expect(
+    ideas.getByRole('button', { name: 'Archived exploration', exact: true })
+  ).toHaveCount(0)
+  const boxes = await Promise.all([
+    navigation.getByRole('region', { name: 'Projects', exact: true }).boundingBox(),
+    ideas.boundingBox(),
+    navigation.getByRole('button', { name: 'Inbox', exact: true }).boundingBox()
+  ])
+  expect(boxes[0]!.y + boxes[0]!.height).toBeLessThanOrEqual(boxes[1]!.y + 1)
+  expect(boxes[1]!.y + boxes[1]!.height).toBeLessThanOrEqual(boxes[2]!.y + 1)
+  await expect(ideas.locator('[data-sidebar-row]')).toHaveText([
+    'Project explorationE2E project',
+    'Personal explorationPersonal'
+  ])
+  await ideas.getByRole('button', { name: 'Personal exploration', exact: true }).press('Enter')
+  await expect(
+    ideas.getByRole('button', { name: 'Personal exploration', exact: true })
+  ).toHaveAttribute('aria-current', 'page')
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Make this Idea recently active')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await expect(ideas.locator('[data-sidebar-row]').first()).toHaveAccessibleName(
+    'Personal exploration'
+  )
+  await ideas.getByRole('button', { name: 'Ideas by project', exact: true }).click()
+  await expect(ideas.getByRole('button', { name: /^Personal$/ })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  )
+  await expect(
+    ideas.getByRole('button', { name: 'Project exploration', exact: true })
+  ).toBeVisible()
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/idea-left-navigation.png') })
+  await ideas.getByRole('button', { name: /^Personal$/ }).click()
+  await expect(
+    ideas.getByRole('button', { name: 'Personal exploration', exact: true })
+  ).toHaveCount(0)
+  await page.reload()
+  await expect(
+    ideas.getByRole('button', { name: 'Ideas by project', exact: true })
+  ).toHaveAttribute('aria-pressed', 'true')
+  await expect(ideas.getByRole('button', { name: /^Personal$/ })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
+  await page.evaluate(
+    async ({ personal, projectId }) =>
+      window.api.ideas.request({ action: 'attach', ideaId: personal, projectId }),
+    ids
+  )
+  await expect(ideas.getByRole('button', { name: /^Personal$/ })).toHaveCount(0)
+  await expect(
+    ideas.getByRole('button', { name: 'Personal exploration', exact: true })
+  ).toBeVisible()
+  await expect(
+    ideas.getByRole('button', { name: 'Personal exploration', exact: true })
+  ).toHaveCount(1)
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/idea-left-navigation-attached.png')
+  })
+  await ideas.getByRole('button', { name: 'New Idea', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Create Idea', exact: true })).toBeVisible()
+})
+
 test('Idea discussion supplies findings, questions, answers, summaries and research without retyping', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
   await page.getByRole('button', { name: 'Ideas', exact: true }).click()
@@ -2418,7 +2516,14 @@ test('left sidebar keeps its controls visible at its minimum width', async () =>
     await expect(sidebar.getByRole('region', { name })).toHaveCSS('overflow-x', 'hidden')
   }
   const sidebarBox = (await sidebar.boundingBox())!
-  for (const name of ['Recent conversations', 'Grouped conversations', 'Inbox']) {
+  for (const name of [
+    'Recent conversations',
+    'Grouped conversations',
+    'Recent Ideas',
+    'Ideas by project',
+    'New Idea',
+    'Inbox'
+  ]) {
     const controlBox = (await sidebar.getByRole('button', { name, exact: true }).boundingBox())!
     expect(controlBox.x).toBeGreaterThanOrEqual(sidebarBox.x)
     expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(sidebarBox.x + sidebarBox.width)
