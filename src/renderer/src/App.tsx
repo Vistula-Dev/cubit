@@ -806,7 +806,7 @@ function Workspace(): React.JSX.Element {
       </ConversationNavigationContext.Provider>
       {(state.persistenceError || tabs.error) && (
         <div
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-sm bg-background-secondary p-3 text-foreground"
+          className="pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 rounded-sm bg-background-secondary p-3 text-foreground"
           role="alert"
         >
           {state.persistenceError ?? tabs.error}

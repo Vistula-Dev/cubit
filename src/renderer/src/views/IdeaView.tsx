@@ -149,7 +149,9 @@ function IdeaHeader({
           {props.idea.title}
         </Title>
         <Text size="xs" className="!text-foreground-secondary">
-          {props.idea.archived ? 'Archived Idea' : 'Explore, decide, then write a specification'}
+          {props.idea.archived
+            ? 'Archived Idea'
+            : 'Discuss your idea, then review a generated specification'}
         </Text>
       </div>
       <Group gap={4} wrap="nowrap">
@@ -211,8 +213,8 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
       {props.idea.archived && <Text>This Idea is archived. Reopen it to continue discussion.</Text>}
       {!conversation?.turns.length && (
         <Text size="sm" className="!text-foreground-secondary">
-          Describe what you want to change. Explore options here, then use “Save finding” on useful
-          replies to keep evidence for your decisions.
+          Describe what you want to change and explore it here. When you are ready, draft a
+          specification from this discussion. Saving individual findings is optional.
         </Text>
       )}
       <div className="min-h-0 flex-1">
@@ -235,12 +237,14 @@ function IdeaEditor({
   mode,
   onDiscussion,
   sidebar,
-  discussion
+  discussion,
+  conversationId
 }: {
   mode: IdeaViewMode
   onDiscussion: () => void
   sidebar: IdeaSidebarContext
   discussion: React.ReactNode
+  conversationId: string
 }): React.JSX.Element {
   return (
     <>
@@ -255,7 +259,11 @@ function IdeaEditor({
         <Button variant="subtle" className="!text-foreground mb-3" onClick={onDiscussion}>
           Back to discussion
         </Button>
-        <IdeaSpecification {...sidebar} />
+        <IdeaSpecification
+          {...sidebar}
+          active={mode === 'specification'}
+          conversationId={conversationId}
+        />
       </section>
     </>
   )
@@ -348,6 +356,7 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
       {props.state.error && !workspace.dialog && <Text role="alert">{props.state.error}</Text>}
       <IdeaEditor
         mode={workspace.mode}
+        conversationId={workspace.discussion.selectedId}
         onDiscussion={() => workspace.setMode('discussion')}
         sidebar={workspace.sidebar}
         discussion={<Discussion {...workspace.discussion} />}

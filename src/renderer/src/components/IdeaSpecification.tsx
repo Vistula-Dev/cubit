@@ -1,5 +1,5 @@
 import { Button, Group, Select, Stack, Table, Text, Textarea, Title } from '@mantine/core'
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Conversation } from '../../../shared/conversations'
 import type {
   Idea,
@@ -13,6 +13,8 @@ import { ideaButtonClass, ideaInputClasses, readSources } from '../utils/ideaFor
 import { SourceLinks, SourceSelect } from './IdeaSources'
 
 interface SpecificationProps {
+  active: boolean
+  conversationId: string
   idea: Idea
   state: IdeaState
   conversations: Conversation[]
@@ -200,21 +202,25 @@ function DraftFields({
   revision,
   conversations,
   onReload,
-  onDirty
+  onDirty,
+  generated,
+  resetKey
 }: Pick<SpecificationProps, 'idea' | 'conversations'> & {
   revision?: SpecificationRevision
+  generated: { id: string; content: SpecificationContent } | null
+  resetKey: number
   onReload: () => void
   onDirty: () => void
 }): React.JSX.Element {
   return (
     <Stack>
       <Text size="sm">
-        Write the agreed outcome here. Your adopted decisions and answers are included when you
-        save.
+        This draft comes from your discussion. Check it, edit anything that needs changing, then
+        save and mark the agreed revision reviewed. Unresolved questions remain open.
       </Text>
       <SpecificationFields
-        key={revision?.id ?? 'new'}
-        content={revision?.content}
+        key={`${generated?.id ?? revision?.id ?? 'new'}:${resetKey}`}
+        content={generated?.content ?? revision?.content}
         onDirty={onDirty}
         conversations={conversations}
       />
@@ -245,8 +251,21 @@ interface SpecificationDraftProps extends SpecificationProps {
   onDirty: (dirty: boolean) => void
 }
 
-function useSpecificationDraft({ idea, state, onDirty }: SpecificationDraftProps): {
+function useSpecificationDraft({
+  idea,
+  state,
+  onDirty,
+  active,
+  conversationId,
+  conversations
+}: SpecificationDraftProps): {
   revision?: SpecificationRevision
+  generated: { id: string; content: SpecificationContent } | null
+  resetKey: number
+  pending: boolean
+  dirty: boolean
+  error: string | null
+  generate: () => Promise<void>
   form: React.RefObject<HTMLFormElement | null>
   save: () => Promise<string | null>
   markDirty: () => void
@@ -254,12 +273,20 @@ function useSpecificationDraft({ idea, state, onDirty }: SpecificationDraftProps
 } {
   const [revision, setRevision] = useState(() => idea.revisions.at(-1))
   const form = useRef<HTMLFormElement>(null)
+  const [generated, setGenerated] = useState<{ id: string; content: SpecificationContent } | null>(
+    null
+  )
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [resetKey, setResetKey] = useState(0)
+  const attempted = useRef(false)
   const [dirty, setDirty] = useState(false)
   const clearDirty = (): void => {
     setDirty(false)
     onDirty(false)
   }
   const save = async (): Promise<string | null> => {
+    if (pending) return 'Wait for the specification draft to finish.'
     if (!form.current?.reportValidity()) return 'Complete the required specification fields.'
     const reply = await state.request({
       action: 'draft',
@@ -270,14 +297,17 @@ function useSpecificationDraft({ idea, state, onDirty }: SpecificationDraftProps
     if (!reply)
       return 'The specification could not be saved. Reload and compare the current revision.'
     clearDirty()
+    setGenerated(null)
     setRevision(reply.find((record) => record.id === idea.id)?.revisions.at(-1))
     return null
   }
   useTabGuard(`specification:${idea.id}`, {
-    dirty,
-    transferError: dirty
-      ? 'Save or discard the specification draft before opening a floating window.'
-      : undefined,
+    dirty: dirty || pending,
+    transferError: pending
+      ? 'Wait for specification generation before opening a floating window.'
+      : dirty
+        ? 'Save or discard the specification draft before opening a floating window.'
+        : undefined,
     save,
     discard: clearDirty
   })
@@ -286,15 +316,99 @@ function useSpecificationDraft({ idea, state, onDirty }: SpecificationDraftProps
     onDirty(true)
   }
   const reload = (): void => {
+    setResetKey((current) => current + 1)
     setRevision(idea.revisions.at(-1))
+    setGenerated(null)
+    setError(null)
     clearDirty()
   }
-  return { revision, form, save, markDirty, reload }
+  const generate = useCallback(async (): Promise<void> => {
+    if (dirty || pending || idea.archived) return
+    setPending(true)
+    setError(null)
+    onDirty(true)
+    try {
+      const reply = await window.api.ideas.request({
+        action: 'generate',
+        ideaId: idea.id,
+        conversationId,
+        baseRevisionId: revision?.id ?? null
+      })
+      if (!reply.ok) throw new Error(reply.error)
+      if (!reply.generatedContent) throw new Error('The agent returned no specification draft.')
+      setGenerated({ id: crypto.randomUUID(), content: reply.generatedContent })
+      setDirty(true)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Specification generation failed.')
+      onDirty(false)
+    } finally {
+      setPending(false)
+    }
+  }, [dirty, pending, idea.archived, idea.id, conversationId, revision, onDirty])
+  const discussed = conversations.some((conversation) =>
+    conversation.turns.some((turn) => turn.status === 'completed')
+  )
+  useEffect(() => {
+    if (!active || revision || !discussed || idea.archived || attempted.current) return
+    const timer = setTimeout(() => {
+      attempted.current = true
+      void generate()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [active, revision, discussed, idea.archived, generate])
+  return {
+    revision,
+    generated,
+    resetKey,
+    pending,
+    dirty,
+    error,
+    generate,
+    form,
+    save,
+    markDirty,
+    reload
+  }
+}
+
+function DraftGenerationControls({
+  draft,
+  archived
+}: {
+  draft: ReturnType<typeof useSpecificationDraft>
+  archived: boolean
+}): React.JSX.Element {
+  return (
+    <Stack gap="xs" mb="sm">
+      <Group>
+        <Button
+          className={ideaButtonClass}
+          loading={draft.pending}
+          disabled={archived || draft.dirty}
+          onClick={() => void draft.generate()}
+        >
+          {draft.pending ? 'Drafting from discussion…' : 'Draft from discussion'}
+        </Button>
+        {draft.dirty && (
+          <Button variant="subtle" className="!text-foreground" onClick={draft.reload}>
+            Discard edits
+          </Button>
+        )}
+      </Group>
+      {draft.dirty && (
+        <Text size="sm">
+          Check this draft and save it when ready. Save or discard edits before regenerating.
+        </Text>
+      )}
+      {draft.error && <Text role="alert">{draft.error}</Text>}
+    </Stack>
+  )
 }
 
 function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
   const { idea, conversations } = props
-  const { revision, form, save, markDirty, reload } = useSpecificationDraft(props)
+  const draft = useSpecificationDraft(props)
+  const { revision, generated, pending, form, save, markDirty, reload } = draft
   return (
     <form
       ref={form}
@@ -304,13 +418,18 @@ function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
         await save()
       }}
     >
-      <DraftFields
-        idea={idea}
-        revision={revision}
-        conversations={conversations}
-        onReload={reload}
-        onDirty={markDirty}
-      />
+      <DraftGenerationControls draft={draft} archived={idea.archived} />
+      <fieldset disabled={pending} className="m-0 min-w-0 border-0 p-0">
+        <DraftFields
+          idea={idea}
+          revision={revision}
+          generated={generated}
+          resetKey={draft.resetKey}
+          conversations={conversations}
+          onReload={reload}
+          onDirty={markDirty}
+        />
+      </fieldset>
     </form>
   )
 }

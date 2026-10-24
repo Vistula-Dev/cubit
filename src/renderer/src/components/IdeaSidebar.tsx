@@ -71,7 +71,7 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
           : revision
             ? 'Read your saved draft and review it when the requirements are ready.'
             : discussed
-              ? 'Save useful replies as findings, then write down the agreed requirements.'
+              ? 'Draft a specification from your discussion, then check and edit the result.'
               : 'Start in the chat: describe the change and ask the agent to explore it.'
   return (
     <Stack gap="xs">
@@ -95,7 +95,7 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
           variant={proposals ? 'subtle' : 'filled'}
           onClick={onSpecification}
         >
-          {revision ? 'Open specification' : 'Write specification'}
+          {revision ? 'Open specification' : 'Draft specification'}
         </Button>
       )}
     </Stack>

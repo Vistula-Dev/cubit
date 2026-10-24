@@ -24,9 +24,59 @@ export class IdeaService {
   private queue: Promise<unknown> = Promise.resolve()
 
   request(input: unknown): Promise<IdeaReply> {
+    const parsed = ideaRequestSchema.safeParse(input)
+    if (parsed.success && parsed.data.action === 'generate') return this.generate(parsed.data)
     const result = this.queue.then(() => this.execute(input))
     this.queue = result.catch(() => undefined)
     return result
+  }
+
+  private async generate(
+    command: Extract<IdeaRequest, { action: 'generate' }>
+  ): Promise<IdeaReply> {
+    try {
+      const initial = await this.persistence.load()
+      if (!initial.ok) throw new Error(initial.error.message)
+      const owner = initial.value.ideas.find(({ id }) => id === command.ideaId)
+      if (!owner) throw new Error('Idea was not found.')
+      await this.conversations.flushIdeaConversations(owner.conversationIds)
+      const loaded = await this.persistence.load()
+      if (!loaded.ok) throw new Error(loaded.error.message)
+      const idea = loaded.value.ideas.find(({ id }) => id === command.ideaId)
+      if (!idea || idea.archived) throw new Error('Open an active Idea before drafting.')
+      if ((idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId)
+        throw new Error('The specification changed. Reload before drafting from discussion.')
+      const records = loaded.value.conversations.filter(({ id }) =>
+        idea.conversationIds.includes(id)
+      )
+      const generatedContent = await this.conversations.draftIdeaSpecification(
+        idea,
+        records,
+        command.conversationId
+      )
+      await this.conversations.flushIdeaConversations(idea.conversationIds)
+      const current = await this.persistence.load()
+      if (!current.ok) throw new Error(current.error.message)
+      if (
+        JSON.stringify(current.value.ideas.find(({ id }) => id === idea.id)) !==
+          JSON.stringify(idea) ||
+        JSON.stringify(
+          current.value.conversations.filter(({ id }) => idea.conversationIds.includes(id))
+        ) !== JSON.stringify(records)
+      )
+        throw new Error(
+          'The Idea discussion changed while drafting. Retry using the latest discussion.'
+        )
+      return ideaReplySchema.parse({ ok: true, ideas: current.value.ideas, generatedContent })
+    } catch (error) {
+      return {
+        ok: false,
+        error: (error instanceof Error ? error.message : 'Specification generation failed.').slice(
+          0,
+          300
+        )
+      }
+    }
   }
 
   private async execute(input: unknown): Promise<IdeaReply> {
@@ -61,7 +111,7 @@ export class IdeaService {
         }))
         if (!saved.ok) throw new Error(saved.error.message)
         this.conversations.restoreAdvisory(record)
-      } else if (command.action !== 'state') {
+      } else if (command.action !== 'state' && command.action !== 'generate') {
         if (command.action === 'attach') await this.projects.executionDirectory(command.projectId)
         const state = await this.persistence.load()
         if (!state.ok) throw new Error(state.error.message)
@@ -117,7 +167,7 @@ export class IdeaService {
     }
   }
   private apply(
-    command: Exclude<IdeaRequest, { action: 'state' | 'create' }>,
+    command: Exclude<IdeaRequest, { action: 'state' | 'create' | 'generate' }>,
     idea: Idea,
     state: PersistedAppState,
     focused?: ConversationRecord

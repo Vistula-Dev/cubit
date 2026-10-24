@@ -151,8 +151,8 @@ function ResearchForm({
     >
       <Stack gap="sm">
         <Text size="sm">
-          Explore one question separately. Save useful replies as findings to bring them back to the
-          Idea.
+          Explore one question separately. This discussion is included when drafting the Idea
+          specification.
         </Text>
         <TextInput
           classNames={ideaInputClasses}

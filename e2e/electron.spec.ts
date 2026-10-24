@@ -73,6 +73,21 @@ lines.on('line', (line) => {
   if (request.method === 'turn/start') {
     const id = 'fake-turn-' + ++turn
     const planResponse = request.params.input.find((item) => item.type === 'text' && item.text.startsWith('PLAN_RESPONSE:'))?.text.slice('PLAN_RESPONSE:'.length)
+    const specificationPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Draft an Idea specification'))?.text
+    let specificationResponse
+    let specificationDelay = 0
+    if (specificationPrompt) {
+      const context = JSON.parse(specificationPrompt.split('\nContext:\n')[1])
+      specificationDelay = context.title === 'Discussed color' ? 2500 : 0
+      const latest = context.messages.filter(message => message.role === 'user').at(-1)
+      specificationResponse = JSON.stringify({
+        problem: context.objective, intendedBehavior: latest.text,
+        requirements: [{existingId: context.currentSpecification?.requirements[0]?.id ?? null,
+          text: latest.text, acceptanceCriteria: ['Verify: ' + latest.text], sources: [latest.source]}],
+        constraints: context.questions.filter(question => !question.answer).map(question => question.text).join('\n'),
+        nonGoals: '', sources: [latest.source]
+      })
+    }
     const implementation = request.params.input.some((item) => item.type === 'text' && item.text.startsWith('Implement the approved Implementation Plan'))
     if (implementation) {
       require('node:fs').writeFileSync(require('node:path').join(runDirectory, 'implemented-' + turn + '.txt'), 'done')
@@ -87,11 +102,11 @@ lines.on('line', (line) => {
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
-    }, implementation ? 2000 : 700))
+    }, implementation ? 2000 : specificationDelay ? specificationDelay + 200 : 700))
     pendingTurns.set(id, timers)
   }
 })
@@ -175,8 +190,73 @@ test('Cubit branding is visible and the explicit data directory is preserved', a
 async function openIdeaSpecification(): Promise<void> {
   const sidebar = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   await sidebar.getByRole('tab', { name: 'Idea', exact: true }).click()
-  await sidebar.getByRole('button', { name: /^(Write|Open) specification$/ }).click()
+  await sidebar.getByRole('button', { name: /^(Draft|Open) specification$/ }).click()
 }
+
+test('Idea specification drafts directly from discussion without manually saving findings', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Discussed color')
+  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use indigo for primary actions')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await openIdeaSpecification()
+  await expect(
+    page.getByRole('button', { name: 'Drafting from discussion…', exact: true })
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Close Discussed color', exact: true }).click()
+  const pendingDialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await expect(pendingDialog).toBeVisible()
+  await pendingDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('tab', { name: 'Discussed color', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  await expect(
+    page.getByText('Wait for specification generation before opening a floating window.', {
+      exact: true
+    })
+  ).toBeVisible()
+  expect(app!.windows()).toHaveLength(1)
+  const problem = page.getByRole('textbox', { name: 'Problem', exact: true })
+  await expect(problem).toHaveValue('Choose an action color')
+  await expect(page.getByRole('textbox', { name: 'Requirement 1', exact: true })).toHaveValue(
+    'Use indigo for primary actions'
+  )
+  await expect(
+    page.getByRole('button', { name: 'Draft from discussion', exact: true })
+  ).toBeDisabled()
+  let reply = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  expect(reply.ok && reply.ideas[0]).toMatchObject({ findings: [], revisions: [] })
+  await problem.fill('Primary actions need a distinct color')
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(problem).toHaveValue('Primary actions need a distinct color')
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(page.getByText('Current: revision 1 · Draft', { exact: true })).toBeVisible()
+  reply = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!reply.ok) throw new Error(reply.error)
+  expect(reply.ideas[0].revisions[0].reviewedAt).toBeNull()
+  expect(reply.ideas[0].revisions[0].content.requirements[0].sources).toHaveLength(1)
+  await problem.fill('Temporary manual edit')
+  await page.getByRole('button', { name: 'Add requirement', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Requirement 2', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Discard edits', exact: true }).click()
+  await expect(problem).toHaveValue('Primary actions need a distinct color')
+  await expect(page.getByRole('textbox', { name: 'Requirement 2', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Draft from discussion', exact: true }).click()
+  await expect(problem).toHaveValue('Choose an action color')
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  reply = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!reply.ok) throw new Error(reply.error)
+  expect(reply.ideas[0].revisions[1].content.requirements[0].id).toBe(
+    reply.ideas[0].revisions[0].content.requirements[0].id
+  )
+})
 
 test('Idea discovery retains personal history, focused decisions and exact reviewed revisions after restart', async () => {
   test.setTimeout(90_000)
@@ -240,6 +320,11 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   await page.getByRole('menuitem', { name: 'Start research chat', exact: true }).click()
   await page.getByRole('textbox', { name: 'Research topic', exact: true }).fill('Storage research')
   await page.getByRole('button', { name: 'Start research chat', exact: true }).click()
+  await expect(
+    page
+      .getByRole('region', { name: 'Idea discovery', exact: true })
+      .getByText('Storage research', { exact: true })
+  ).toBeVisible()
   await page.getByRole('textbox', { name: 'Message Codex' }).fill('Investigate local storage')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(

@@ -1,4 +1,5 @@
 import { generateCommitMessage } from './generateCommitMessage.ts'
+import { generateSpecification } from '../ideas/generateSpecification.ts'
 import {
   canContinuePlanning,
   getPlanningProposal,
@@ -12,7 +13,7 @@ import {
 import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { ConversationModelTarget, ConversationRequest } from '../../shared/conversations.ts'
 import { execFile } from 'node:child_process'
-import type { Idea } from '../../shared/ideas.ts'
+import type { Idea, SpecificationContent } from '../../shared/ideas.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -906,6 +907,33 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     } finally {
       ids.forEach((id) => this.runTransitions.delete(id))
     }
+  }
+
+  async flushIdeaConversations(ids: string[]): Promise<void> {
+    if (ids.some((id) => this.conversations.get(id)?.active || this.runTransitions.has(id)))
+      throw new Error('Wait for the Idea discussion to finish before drafting.')
+    await Promise.all(ids.map((id) => this.conversations.get(id)?.flush()))
+  }
+
+  async draftIdeaSpecification(
+    idea: Idea,
+    records: ConversationRecord[],
+    conversationId: string
+  ): Promise<SpecificationContent> {
+    const conversation = this.conversations.get(conversationId)
+    if (!idea.conversationIds.includes(conversationId) || !conversation)
+      throw new Error('Choose a Conversation belonging to this Idea.')
+    if (idea.conversationIds.some((id) => this.conversations.get(id)?.active))
+      throw new Error('Wait for the Idea discussion to finish before drafting.')
+    const target = conversation.projection().target ?? this.defaultTarget()
+    if (!target) throw new Error('Select a Model Target in the chat before drafting.')
+    return generateSpecification(
+      idea,
+      records,
+      await this.ideaDirectory(idea),
+      target,
+      this.connect
+    )
   }
 
   newAdvisoryRecord(title: string): ConversationRecord {

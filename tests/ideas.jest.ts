@@ -34,6 +34,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  jest.restoreAllMocks()
   await conversations.flush()
   await runtime?.stop()
   runtime = undefined
@@ -59,22 +60,52 @@ async function waitForTurn(id: string): Promise<string> {
 const fakeRuntime = String.raw`
 const send = value => process.stdout.write(JSON.stringify(value) + '\n');
 let thread = 0, turn = 0, context = '';
+const waiting = new Map();
+const contexts = new Map();
 require('node:readline').createInterface({input: process.stdin}).on('line', line => {
   const m = JSON.parse(line), p = m.params;
-  if (m.method === 'thread/resume') throw new Error('Must replace directory-bound thread');
+  if (!m.method && waiting.has(m.id)) {
+    const pending = waiting.get(m.id);
+    waiting.delete(m.id);
+    return send({method:'turn/completed',params:{threadId:pending.threadId,turn:{id:pending.turnId,status:'completed'}}});
+  }
+  if (m.method === 'thread/resume') {
+    if (contexts.get(p.threadId)?.cwd !== p.cwd) throw new Error('Must replace directory-bound thread');
+    context = JSON.stringify({cwd:p.cwd, instructions:p.developerInstructions});
+    return send({id:m.id,result:{thread:{id:p.threadId}}});
+  }
   if (m.method === 'skills/list') return send({id:m.id,result:{data:[{cwd:p.cwds[0],skills:[],errors:[]}]}});
   if (m.method === 'thread/start') {
     if (p.sandbox !== 'read-only' || p.approvalPolicy !== 'never') throw new Error('Unsafe thread');
     context = JSON.stringify({cwd:p.cwd, instructions:p.developerInstructions});
-    return send({id:m.id,result:{thread:{id:'thread-'+(++thread)}}});
+    const id = 'thread-'+(++thread);
+    contexts.set(id, {cwd:p.cwd});
+    return send({id:m.id,result:{thread:{id}}});
   }
   if (m.method === 'turn/start') {
     if (p.sandboxPolicy.type !== 'readOnly' || p.sandboxPolicy.networkAccess || p.approvalPolicy !== 'never') throw new Error('Unsafe Turn');
     const id='turn-'+(++turn), params={threadId:p.threadId,turnId:id};
     send({id:m.id,result:{turn:{id,status:'inProgress'}}});
     send({id:'external-'+turn,method:'item/tool/requestUserInput',params:{...params,itemId:'external',questions:[]}});
-    send({method:'item/agentMessage/delta',params:{...params,itemId:'answer',delta:context}});
-    send({method:'turn/completed',params:{threadId:p.threadId,turn:{id,status:'completed'}}});
+    let answer = context;
+    const prompt = p.input.find(item => item.type === 'text')?.text ?? '';
+    if (prompt.startsWith('Draft an Idea specification')) {
+      const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
+      const latest = evidence.messages.filter(message => message.role === 'user').at(-1);
+      const result = {
+        problem: evidence.objective, intendedBehavior: latest.text,
+        requirements: [{existingId:evidence.currentSpecification?.requirements[0]?.id ?? null,
+          text: latest.text, acceptanceCriteria:['Verify '+latest.text], sources:[latest.source]}],
+        constraints: evidence.questions.filter(question => !question.answer).map(question => question.text).join('\n'),
+        nonGoals: '', sources:[latest.source]
+      };
+      if (evidence.title === 'Bad source') result.requirements[0].sources[0] = {...latest.source, messageId:require('node:crypto').randomUUID()};
+      if (evidence.title === 'Bad requirement') result.requirements[0].existingId = require('node:crypto').randomUUID();
+      if (evidence.title === 'Missing evidence') result.requirements[0].sources = [];
+      answer = evidence.title === 'Bad JSON' ? 'invalid' : JSON.stringify(result);
+    }
+    send({method:'item/agentMessage/delta',params:{...params,itemId:'answer',delta:answer}});
+    waiting.set('external-'+turn, params);
   }
 });`
 
@@ -396,4 +427,170 @@ test('a personal Idea and its main Conversation restore without a Git Project', 
       })
     ).ok
   ).toBe(false)
+})
+
+async function prepareDraft(title = 'Draft from discussion'): Promise<Idea> {
+  runtime = new OwnedProcess(
+    process.execPath,
+    ['-e', fakeRuntime],
+    process.env,
+    directory,
+    true,
+    () => {}
+  )
+  const projects = new ProjectService(persistence)
+  conversations = new ConversationService(
+    (id) => projects.executionDirectory(id),
+    async () => ({ process: runtime! }),
+    () => {},
+    persistence,
+    () => [
+      {
+        providerId: 'codex',
+        modelId: 'test-model',
+        name: 'Test',
+        efforts: null,
+        defaultEffort: null
+      }
+    ],
+    () => ({ providerId: 'codex', modelId: 'test-model', effort: null })
+  )
+  ideas = new IdeaService(persistence, projects, conversations)
+  const idea = await command({ action: 'create', title, objective: 'Identify action colors' })
+  await conversations.request({
+    action: 'send',
+    conversationId: idea.conversationIds[0],
+    prompt: 'Use indigo for primary actions'
+  })
+  await waitForTurn(idea.conversationIds[0])
+  return idea
+}
+
+test('generating from discussion returns an editable sourced draft without saving or approving anything', async () => {
+  let idea = await prepareDraft()
+  idea = await command({ action: 'focus', ideaId: idea.id, title: 'Color research' })
+  const conversationId = idea.conversationIds[1]
+  await conversations.request({
+    action: 'send',
+    conversationId,
+    prompt: 'Use teal instead of indigo'
+  })
+  await waitForTurn(conversationId)
+  const correction = await conversations.request({
+    action: 'send',
+    conversationId: idea.conversationIds[0],
+    prompt: 'Use blue instead of teal'
+  })
+  expect(correction).toMatchObject({ ok: true })
+  await waitForTurn(idea.conversationIds[0])
+  const shutdownFlush = jest.spyOn(conversations, 'flush')
+  idea = await command({
+    action: 'question',
+    ideaId: idea.id,
+    text: 'Which dark theme?',
+    blocking: true
+  })
+  const before = await persistence.load()
+  const reply = await ideas.request({
+    action: 'generate',
+    ideaId: idea.id,
+    conversationId,
+    baseRevisionId: null
+  })
+  if (!reply.ok || !reply.generatedContent) throw new Error(JSON.stringify(reply))
+  expect(reply.generatedContent).toMatchObject({
+    problem: 'Identify action colors',
+    intendedBehavior: 'Use blue instead of teal',
+    constraints: 'Which dark theme?',
+    decisionIds: [],
+    requirements: [
+      {
+        text: 'Use blue instead of teal',
+        sources: [expect.objectContaining({ conversationId: idea.conversationIds[0] })]
+      }
+    ]
+  })
+  expect(reply.ideas[0]).toMatchObject({
+    findings: [],
+    revisions: [],
+    questions: [{ answer: null }]
+  })
+  expect(await persistence.load()).toEqual(before)
+  expect(shutdownFlush).not.toHaveBeenCalled()
+  shutdownFlush.mockRestore()
+  idea = await command({
+    action: 'draft',
+    ideaId: idea.id,
+    baseRevisionId: null,
+    content: reply.generatedContent
+  })
+  expect(idea.revisions[0].reviewedAt).toBeNull()
+  const regenerated = await ideas.request({
+    action: 'generate',
+    ideaId: idea.id,
+    conversationId,
+    baseRevisionId: idea.revisions[0].id
+  })
+  expect(regenerated.ok && regenerated.generatedContent?.requirements[0].id).toBe(
+    reply.generatedContent.requirements[0].id
+  )
+  expect(
+    await ideas.request({
+      action: 'generate',
+      ideaId: idea.id,
+      conversationId,
+      baseRevisionId: null
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('changed') })
+})
+
+test.each(['Bad JSON', 'Bad source', 'Bad requirement', 'Missing evidence'])(
+  'invalid generated output is rejected without changing the Idea: %s',
+  async (title) => {
+    const idea = await prepareDraft(title)
+    const reply = await ideas.request({
+      action: 'generate',
+      ideaId: idea.id,
+      conversationId: idea.conversationIds[0],
+      baseRevisionId: null
+    })
+    expect(reply).toMatchObject({ ok: false })
+    const retained = await command({ action: 'state' })
+    expect(retained.revisions).toEqual([])
+  }
+)
+
+test('generation does not block Idea commands and rejects a result when its input changes', async () => {
+  const idea = await prepareDraft()
+  let release!: (content: SpecificationContent) => void
+  let started!: () => void
+  const ready = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const generated = new Promise<SpecificationContent>((resolve) => {
+    release = resolve
+  })
+  jest.spyOn(conversations, 'draftIdeaSpecification').mockImplementation(() => {
+    started()
+    return generated
+  })
+  const pending = ideas.request({
+    action: 'generate',
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0],
+    baseRevisionId: null
+  })
+  await ready
+  await command({
+    action: 'edit',
+    ideaId: idea.id,
+    title: idea.title,
+    objective: 'A different outcome'
+  })
+  release(specification())
+  expect(await pending).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('changed while drafting')
+  })
+  expect((await command({ action: 'state' })).revisions).toEqual([])
 })

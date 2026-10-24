@@ -114,6 +114,14 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('answer'), ideaId: id, questionId: id, answer: text }).strict(),
   z
     .object({
+      action: z.literal('generate'),
+      ideaId: id,
+      conversationId: id,
+      baseRevisionId: id.nullable()
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('draft'),
       ideaId: id,
       baseRevisionId: id.nullable(),
@@ -124,7 +132,13 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
 ])
 export type IdeaRequest = z.infer<typeof ideaRequestSchema>
 export const ideaReplySchema = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), ideas: z.array(ideaSchema) }).strict(),
+  z
+    .object({
+      ok: z.literal(true),
+      ideas: z.array(ideaSchema),
+      generatedContent: specificationContentSchema.optional()
+    })
+    .strict(),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
 ])
 export type IdeaReply = z.infer<typeof ideaReplySchema>
