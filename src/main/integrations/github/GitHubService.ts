@@ -1,3 +1,8 @@
+import {
+  buildPullRequestDescription,
+  type PullRequestSummaries,
+  type PullRequestSummaryInput
+} from './pullRequestDescription.ts'
 import { z } from 'zod'
 import {
   githubRequestSchema,
@@ -28,7 +33,6 @@ import {
 import { GitHubStore } from './GitHubStore.ts'
 import type { GitHubDocument } from './GitHubStore.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
-import { clickUpPRReference } from '../../../shared/taskSources.ts'
 import type { PersistedAppState } from '../../persistence/PersistenceService.ts'
 import { GitHubWorkspace } from './GitHubWorkspace.ts'
 import { GitHubError } from './GitHubError.ts'
@@ -49,6 +53,10 @@ interface WorkItemContext {
 export class GitHubService {
   private readonly publishing = new Set<string>()
   private mutating = false
+  private readonly summaryCache = new Map<
+    string,
+    { source: string; summaries: Promise<PullRequestSummaries> }
+  >()
   constructor(
     private readonly store: GitHubStore,
     private readonly client: GitHubClient,
@@ -58,7 +66,12 @@ export class GitHubService {
     private readonly runActive: () => boolean = () => false,
     private readonly onChanged: (state: PersistedAppState) => void = () => {},
     private readonly pullRequestTarget: () => Preferences['github.pullRequestTarget'] = () =>
-      defaultSettings['github.pullRequestTarget']
+      defaultSettings['github.pullRequestTarget'],
+    private readonly summarize: (
+      input: PullRequestSummaryInput
+    ) => Promise<PullRequestSummaries> = async () => {
+      throw new GitHubError('PR summary generation is unavailable.')
+    }
   ) {}
 
   async request(input: unknown): Promise<GitHubReply> {
@@ -491,9 +504,26 @@ export class GitHubService {
     const cwd = await this.projects.workItemExecutionDirectory(item.id)
     const inspected = await this.workspace.inspect(cwd, item.workspace.baseCommit)
     const accepted = item.timeline.findLast((entry) => entry.type === 'implementation_accepted')
+    const review = item.timeline.findLast((entry) => entry.type === 'review_prepared')
+    const reviewRun = item.reviewRuns.at(-1)
+    const reviewConversation = state.conversations.find(
+      ({ workItemId, purpose }) => workItemId === item.id && purpose === 'review'
+    )
+    if (
+      item.assistanceMode &&
+      (review?.type !== 'review_prepared' ||
+        review.agentRunId !== reviewRun?.id ||
+        reviewRun?.status !== 'completed' ||
+        reviewConversation?.turns.at(-1)?.id !== reviewRun.turnId ||
+        reviewRun.stageResult?.acceptedAt !== review.timestamp)
+    )
+      throw new GitHubError(
+        'Prepare the completed Review before publishing. Open PR details from the Review conversation.'
+      )
     if (
       accepted?.type !== 'implementation_accepted' ||
-      accepted.payload?.commit !== inspected.headCommit ||
+      (review?.type === 'review_prepared' ? review.payload.commit : accepted.payload?.commit) !==
+        inspected.headCommit ||
       !inspected.clean ||
       inspected.branch !== item.workspace.branch
     )
@@ -512,26 +542,53 @@ export class GitHubService {
       throw new GitHubError(
         'The GitHub push remote changed. Reconnect this Project repository before publishing.'
       )
-    const checks = item.timeline
-      .filter((entry) => entry.type === 'check_successful' || entry.type === 'check_failed')
-      .filter((entry) => entry.agentRunId === accepted.agentRunId)
-      .map((entry) => `- ${entry.description}`)
-      .join('\n')
+    const implementation = state.conversations.find(
+      ({ workItemId, purpose }) => workItemId === item.id && purpose === 'implementation'
+    )
+    const evidence = (conversation: typeof implementation, runId: string | undefined): string =>
+      conversation?.turns
+        .filter((turn) => turn.runId === runId)
+        .flatMap(({ messages }) => messages.map(({ role, content }) => `${role}: ${content}`))
+        .join('\n\n') ?? ''
+    const input: PullRequestSummaryInput = {
+      projectId: item.projectId,
+      target: reviewRun?.profile.target ?? item.implementationRuns.at(-1)?.profile.target ?? null,
+      workItemName: item.name,
+      workItemDescription: item.description,
+      implementation:
+        evidence(implementation, accepted.agentRunId) || accepted.payload?.output || '',
+      review:
+        evidence(reviewConversation, review?.agentRunId) ||
+        (review?.type === 'review_prepared' ? review.payload.output : '')
+    }
+    const summaries = await this.pullRequestSummaries(item.id, input)
     return {
       approval: { headCommit: inspected.headCommit, branch: inspected.branch, binding },
       title: item.name,
-      body: clickUpPRReference(
-        item.externalTask,
-        `## Work Item\n\n${item.description}\n\n## Implementation\n\n${accepted.payload.output}\n\n## Verification\n\n${checks || 'No verification results recorded.'}`.slice(
-          0,
-          64000
-        )
-      ),
+      body: buildPullRequestDescription(item, summaries, review?.agentRunId ?? accepted.agentRunId),
       commits: inspected.commits,
       defaultTargetBranch:
         this.pullRequestTarget() === 'work-item-source'
           ? (item.workspace.sourceBranch ?? binding.baseBranch)
           : binding.baseBranch
+    }
+  }
+
+  private async pullRequestSummaries(
+    workItemId: string,
+    input: PullRequestSummaryInput
+  ): Promise<PullRequestSummaries> {
+    const source = JSON.stringify(input)
+    const current = this.summaryCache.get(workItemId)
+    if (current?.source === source) return current.summaries
+    const summaries = this.summarize(input)
+    const entry = { source, summaries }
+    this.summaryCache.set(workItemId, entry)
+    try {
+      return await summaries
+    } catch (error) {
+      if (this.summaryCache.get(workItemId) === entry) this.summaryCache.delete(workItemId)
+      throw error
     }
   }
 

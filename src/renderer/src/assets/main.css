@@ -8,7 +8,6 @@
   --color-danger: #b42318;
   --color-foreground: #eee;
   --color-foreground-secondary: #b8b8c0;
-  --color-kanban-attention: #c2410c;
   --color-kanban-done: #15803d;
   --color-kanban-planning: #a16207;
   --color-kanban-review: #7e22ce;
@@ -359,7 +358,7 @@ body {
     align-items: stretch;
   }
   .kanban-column {
-    flex: 0 0 calc((100% - 3.75rem) / 6);
+    flex: 0 0 calc((100% - 3rem) / 5);
   }
   .kanban-column-collapsed {
     flex-basis: 2.5rem;

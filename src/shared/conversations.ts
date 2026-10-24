@@ -161,7 +161,7 @@ export const conversationRecordSchema = z
     provider: conversationProviderStateSchema,
     target: conversationModelTargetSchema.nullable().default(null),
     workItemId: id.nullable().default(null),
-    purpose: z.enum(['general', 'planning', 'implementation']).default('general')
+    purpose: z.enum(['general', 'planning', 'implementation', 'review']).default('general')
   })
   .strict()
 export type ConversationRecord = z.infer<typeof conversationRecordSchema>
@@ -169,7 +169,8 @@ export type ConversationRecord = z.infer<typeof conversationRecordSchema>
 export const conversationSchema = conversationRecordSchema
   .extend({
     turns: z.array(conversationTurnSchema).max(10_000),
-    implementationRun: implementationRunSchema.nullable().optional()
+    implementationRun: implementationRunSchema.nullable().optional(),
+    reviewRun: implementationRunSchema.nullable().optional()
   })
   .strict()
 export type Conversation = z.infer<typeof conversationSchema>
@@ -232,7 +233,18 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z.object({ action: z.literal('gitContext'), projectId: id, workItemId: id.nullable() }).strict(),
   z.object({ action: z.literal('resumeImplementation'), conversationId: id }).strict(),
-  z.object({ action: z.literal('finishImplementation'), conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('finishImplementation'),
+      conversationId: id,
+      target: conversationModelTargetSchema.optional()
+    })
+    .strict(),
+  z.object({ action: z.literal('prepareReview'), conversationId: id }).strict(),
+  z.object({ action: z.literal('completeReview'), conversationId: id }).strict(),
+  z.object({ action: z.literal('retryReview'), conversationId: id }).strict(),
+  z.object({ action: z.literal('generateReviewChanges'), conversationId: id }).strict(),
+  z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('rerunChecks'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
@@ -300,6 +312,7 @@ export const conversationReplySchema = z.discriminatedUnion('ok', [
       conversations: z.array(conversationSchema).optional(),
       planningAccepted: z.boolean().optional(),
       implementationTargetRequired: z.boolean().optional(),
+      implementationChangePrompt: prompt.optional(),
       diff: z.string().max(10_000_000).optional(),
       hasChanges: z.boolean().optional(),
       skills: z.array(conversationSkillSchema).optional(),

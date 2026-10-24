@@ -1,12 +1,30 @@
-import { spawn } from 'node:child_process'
+import { join } from 'node:path'
+import { execFile, spawn } from 'node:child_process'
 import type { CheckResult, ProjectCheck } from '../../shared/checks.ts'
 
 const timeoutMilliseconds = 10 * 60 * 1000
 const outputLimit = 1_000_000
 
 export class CheckRunner {
-  async run(check: ProjectCheck, workingDirectory: string): Promise<CheckResult> {
+  async run(
+    check: ProjectCheck,
+    workingDirectory: string,
+    signal?: AbortSignal
+  ): Promise<CheckResult> {
     const startedAt = new Date().toISOString()
+    if (signal?.aborted)
+      return {
+        checkId: check.id,
+        name: check.name,
+        command: check.script,
+        workingDirectory,
+        startedAt,
+        finishedAt: startedAt,
+        exitCode: null,
+        stdout: '',
+        stderr: 'Check cancelled.',
+        outcome: 'cancelled'
+      }
     const command =
       process.platform === 'win32' ? windowsScript(check.script) : `set -e\n${check.script}`
     const child = spawn(command, {
@@ -23,22 +41,47 @@ export class CheckRunner {
     child.stderr.on('data', (data: Buffer) => {
       stderr = appendOutput(stderr, data.toString())
     })
+    let cancelled = false
+    const stop = (): void => {
+      if (process.platform === 'win32' && child.pid)
+        execFile(
+          join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
+          ['/PID', String(child.pid), '/T', '/F'],
+          { windowsHide: true, timeout: 3000 },
+          (error) => {
+            if (error) child.kill()
+          }
+        )
+      else child.kill()
+    }
+    const abort = (): void => {
+      cancelled = true
+      stop()
+    }
+    signal?.addEventListener('abort', abort, { once: true })
     const timer = setTimeout(() => {
       timedOut = true
-      child.kill()
+      stop()
     }, timeoutMilliseconds)
-    const { code, signal, error } = await new Promise<{
+    const {
+      code,
+      signal: exitSignal,
+      error
+    } = await new Promise<{
       code: number | null
       signal: NodeJS.Signals | null
       error?: Error
     }>((resolve) => {
       child.once('error', (error) => resolve({ code: null, signal: null, error }))
       child.once('close', (code, signal) => resolve({ code, signal }))
-    }).finally(() => clearTimeout(timer))
+    }).finally(() => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
+    })
     if (error) stderr = appendOutput(stderr, error.message)
     const outcome = timedOut
       ? 'timeout'
-      : signal || code === 130 || code === 143
+      : cancelled || exitSignal || code === 130 || code === 143
         ? 'cancelled'
         : code === 0
           ? 'pass'

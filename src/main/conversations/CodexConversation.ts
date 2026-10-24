@@ -270,7 +270,10 @@ export class CodexConversation {
                 options.permission && options.permission !== 'restricted' ? 'on-request' : 'never',
               serviceName: 'cubit',
               ...(governed
-                ? { developerInstructions: implementationInstructions }
+                ? {
+                    developerInstructions:
+                      options.developerInstructions ?? implementationInstructions
+                  }
                 : options.developerInstructions
                   ? { developerInstructions: options.developerInstructions }
                   : {}),

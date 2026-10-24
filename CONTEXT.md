@@ -152,8 +152,13 @@ supervised mode, additional authority produces a Permission Request visible outs
 _Avoid_: Conflating access with interaction, silently denied request
 
 **Review Gate**:
-Human Implementation acceptance advances the Work Item to Review. Review covers publication and
-pull-request review; detecting its merged GitHub PR completes the Work Item.
+Human Implementation acceptance advances the Work Item to a model-confirmed Review Conversation.
+Automated checks finish before the review agent checks compliance with Project standards and
+fulfillment of the Work Item. Re-acceptance preserves the Review Conversation and Model Target,
+reruns checks, and reassesses prior findings against the new changes. Projects with a valid GitHub
+remote complete on PR merge; other Projects complete through human acceptance in Review.
+Unresolved actionable findings can generate an editable implementation change prompt. Sending that
+prompt resumes the existing Implementation Conversation; generating it alone does not start changes.
 _Avoid_: Treating agent completion as human acceptance
 
 **Distinct Waiting States**:
@@ -177,7 +182,9 @@ cancel; explicit quit cleans up the Run, and renderer failure fails it safely.
 _Avoid_: Silent cancellation, MVP background service
 
 **Local Change Authority**:
-Implementation Conversations may edit and test only in their Work Item Workspace. Agents never create commits; human Implementation acceptance creates a local commit through the application.
+Implementation and Review Conversations may edit and test only in their Work Item Workspace.
+Agents never create commits; the application commits on human Implementation acceptance and when
+preparing Review changes for publication or local completion. Review preparation reruns checks.
 Externally visible mutations require Publication Approval.
 _Avoid_: Autonomous publication, modifying the primary checkout
 

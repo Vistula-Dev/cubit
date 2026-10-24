@@ -1,3 +1,6 @@
+import type { PullRequestSummaries } from '../src/main/integrations/github/pullRequestDescription'
+import { conversationRecordSchema } from '../src/shared/conversations'
+import { implementationRunSchema } from '../src/shared/implementationRuns'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -17,10 +20,15 @@ import { getWorkItemLifecycle } from '../src/shared/workItemLifecycle'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { githubReplySchema, githubRequestSchema } from '../src/shared/integrations/github/contracts'
 
+const summarize = jest.fn(async (): Promise<PullRequestSummaries> => ({
+  implementation: 'Implemented the requested feature.',
+  review: 'Reviewed compliance and fulfillment.'
+}))
 const execute = promisify(execFile)
 const account = { id: 1, login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' }
 let directory: string
 beforeEach(async () => {
+  summarize.mockClear()
   directory = await mkdtemp(join(tmpdir(), 'cubit-github-'))
 })
 afterEach(async () => {
@@ -221,19 +229,71 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
     'implementation'
   )
   const head = await git(cwd, 'rev-parse', 'HEAD')
+  const reviewId = randomUUID()
+  const turnId = randomUUID()
+  const now = new Date().toISOString()
+  const reviewRun = implementationRunSchema.parse({
+    id: reviewId,
+    profile: {
+      target: { providerId: 'codex', modelId: 'test', effort: null },
+      accessScope: 'workspace-write',
+      interactionMode: 'autonomous'
+    },
+    status: 'completed',
+    startedAt: now,
+    finishedAt: now,
+    turnId,
+    stageResult: { content: 'Reviewed', changedFiles: ['example.txt'], acceptedAt: now }
+  })
+  const reviewConversation = conversationRecordSchema.parse({
+    id: randomUUID(),
+    projectId,
+    workItemId,
+    purpose: 'review',
+    title: 'Review',
+    titleIsCustom: true,
+    turns: [
+      {
+        id: turnId,
+        runId: reviewId,
+        status: 'completed',
+        error: null,
+        messages: [],
+        createdAt: now,
+        updatedAt: now
+      }
+    ],
+    selectedTurnId: turnId,
+    status: 'completed',
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+    provider: { threadId: null, turnId: null }
+  })
   await persistence.update((state) => ({
     ok: true,
     value: {
       ...state,
+      conversations: [reviewConversation],
       workItems: state.workItems.map((item) => ({
         ...item,
+        reviewRuns: [reviewRun],
         timeline: [
           ...item.timeline,
           createWorkItemTimelineEntry({
             type: 'implementation_accepted',
             description: 'Accepted',
             payload: { commit: head, message: 'implementation', output: 'Feature implemented' }
-          })
+          }),
+          createWorkItemTimelineEntry(
+            {
+              type: 'review_prepared',
+              agentRunId: reviewId,
+              description: 'Reviewed',
+              payload: { commit: head, output: 'Reviewed' }
+            },
+            now
+          )
         ]
       }))
     }
@@ -291,7 +351,17 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
   const workspace = new GitHubWorkspace()
   const push = jest.spyOn(workspace, 'push').mockResolvedValue()
   const client = new GitHubClient(fetcher)
-  const service = new GitHubService(store, client, projects, persistence, workspace)
+  const service = new GitHubService(
+    store,
+    client,
+    projects,
+    persistence,
+    workspace,
+    undefined,
+    undefined,
+    undefined,
+    summarize
+  )
   const binding = await service.request({
     action: 'bind',
     projectId,
@@ -379,6 +449,12 @@ test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and 
     'implementation'
   )
   if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  expect(summarize).toHaveBeenCalledWith(
+    expect.objectContaining({ implementation: 'Feature implemented', review: 'Reviewed' })
+  )
+  expect(preview.preview.body).toContain('Implemented the requested feature.')
+  expect(preview.preview.body).toContain('Reviewed compliance and fulfillment.')
+  expect(preview.preview.body).not.toContain('Feature implemented')
   expect(preview.preview.commits).toEqual([
     {
       hash: f.head,
@@ -408,6 +484,7 @@ test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and 
     pullRequest: { number: 42, draft: true }
   })
   expect(await f.service.request(create)).toMatchObject({ ok: true, pullRequest: { number: 42 } })
+  expect(summarize).toHaveBeenCalledTimes(1)
   expect(f.postCount()).toBe(1)
   f.setPr({ ...f.remotePr(), state: 'closed', merged_at: new Date().toISOString() })
   expect(await f.service.request({ action: 'workItem', ...context })).toMatchObject({
@@ -662,7 +739,8 @@ test('preview uses the preferred target and falls back to the Project default wi
       undefined,
       undefined,
       undefined,
-      () => preference
+      () => preference,
+      summarize
     )
     for (const mode of ['project-default', 'work-item-source', 'project-default'] as const) {
       preference = mode
@@ -754,7 +832,7 @@ test('failed pushes do not record publication and repeated pushes of the same SH
   f.push.mockRejectedValueOnce(new Error('push rejected'))
   expect(await f.service.request(request)).toMatchObject({ ok: false })
   let state = await f.persistence.load()
-  expect(state.ok && state.value.workItems[0].timeline.at(-1)?.type).toBe('implementation_accepted')
+  expect(state.ok && state.value.workItems[0].timeline.at(-1)?.type).toBe('review_prepared')
   expect(await f.service.request(request)).toMatchObject({ ok: true })
   expect(await f.service.request(request)).toMatchObject({ ok: true })
   state = await f.persistence.load()
@@ -762,4 +840,22 @@ test('failed pushes do not record publication and repeated pushes of the same SH
   expect(
     state.value.workItems[0].timeline.filter(({ type }) => type === 'changes_pushed_to_github')
   ).toHaveLength(1)
+})
+
+test('publication requires a prepared Review for the current Review Run', async () => {
+  const f = await fixture()
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((item) => ({
+        ...item,
+        timeline: item.timeline.filter(({ type }) => type !== 'review_prepared')
+      }))
+    }
+  }))
+  expect(
+    await f.service.request({ action: 'preview', projectId: f.projectId, workItemId: f.workItemId })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('Prepare the completed Review') })
+  expect(f.push).not.toHaveBeenCalled()
 })

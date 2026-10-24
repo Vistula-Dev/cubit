@@ -43,6 +43,7 @@ import {
 
 interface ComposerProps {
   implementation?: boolean
+  review?: boolean
   active: boolean
   blocked: boolean
   defaultPermission: ConversationPermission
@@ -82,6 +83,7 @@ const permissionOptions = [
 
 export function ConversationComposer({
   implementation = false,
+  review = false,
   active,
   blocked,
   defaultPermission,
@@ -348,7 +350,7 @@ export function ConversationComposer({
           <Group gap="xs">
             <ModelTargetSelect
               active={active}
-              disabled={disabled}
+              disabled={disabled || review}
               id="conversation-model-target"
               showLabels={false}
               onSelect={(next) => void onTarget(next)}
@@ -467,7 +469,7 @@ export function ConversationComposer({
           aria-label="Branch"
           data={branchOptions ?? []}
           title={branch ?? undefined}
-          disabled={!context || active}
+          disabled={!context || active || review}
           leftSection={<GitBranchIcon className="text-foreground-secondary" size={16} />}
           onChange={setBranch}
           placeholder="Branch"

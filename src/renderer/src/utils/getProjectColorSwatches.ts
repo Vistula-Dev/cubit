@@ -1,6 +1,5 @@
 const projectColorVariables = [
   '--color-danger',
-  '--color-kanban-attention',
   '--color-kanban-planning',
   '--color-kanban-done',
   '--color-kanban-running',

@@ -49,10 +49,28 @@ rl.on('line', request => {
       if (!text.includes('Project format: feat:') || m.params.sandboxPolicy.type !== 'readOnly') throw Error('Missing commit format or unsafe generator');
       send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'progress', phase: 'commentary', text: "I'll check the repository's commit-message guidance." } } });
       response = 'feat: Make the interface yellow';
+    } else if (text.startsWith('Generate an implementation change prompt')) {
+      if (m.params.sandboxPolicy.type !== 'readOnly') throw Error('Prompt generation must be read-only');
+      const contextPath = JSON.parse(text.match(/full review context at (".*?")/)[1]);
+      const context = JSON.parse(fs.readFileSync(contextPath, 'utf8'));
+      if (!context.review.some(turn => turn.messages.some(message => message.content.includes('Fulfillment')))) throw Error('Missing review findings');
+      response = 'Resolve the outstanding review findings and verify the configured checks.';
+    } else if (developer.includes('Review the correctness')) {
+      if (m.params.sandboxPolicy.type !== 'workspaceWrite') throw Error('Review must permit workspace writes');
+      if (text.startsWith('Perform the compliance')) {
+        const contextPath = JSON.parse(text.match(/complete review context at (".*?")/)[1]);
+        const context = JSON.parse(fs.readFileSync(contextPath, 'utf8'));
+        if (!context.conversations.some(c => c.purpose === 'planning') || !context.conversations.some(c => c.purpose === 'implementation')) throw Error('Missing full conversation context');
+        if (!context.results.some(c => c.outcome === 'fail') || !context.standards.some(s => s.path === 'AGENTS.md')) throw Error('Missing check/standards evidence');
+      }
+      if (text.startsWith('Fix review finding')) fs.writeFileSync(path.join(cwd, 'review-fix.txt'), 'fixed during review');
+      response = '## Automated checks\n\nFailing check reported.\n\n## Compliance\n\nStandards checked.\n\n## Fulfillment\n\nRequirements checked.\n\n<!-- cubit-review-changes: required -->';
+      if (text.startsWith('Fix review finding')) response = response.replace('<!-- cubit-review-changes: required -->', '') + '\n\n## Must fix\n\n1. Correct the remaining date-boundary issue.';
+      if (text.startsWith('All findings resolved')) response = response.replace('cubit-review-changes: required', 'cubit-review-changes: none');
     } else {
       if (!developer.includes('Never create commits') || !developer.includes('external side effects')) throw Error('Missing implementation boundaries');
       if (m.params.sandboxPolicy.type !== 'workspaceWrite') throw Error('Missing workspace writes');
-      fs.writeFileSync(path.join(cwd, 'implementation.txt'), text.includes('follow-up') ? 'revised yellow' : text.startsWith('Retry') ? 'recovered yellow' : 'yellow');
+      fs.writeFileSync(path.join(cwd, 'implementation.txt'), text.startsWith('Edited post-review prompt') ? 'post-review yellow' : text.includes('follow-up') ? 'revised yellow' : text.startsWith('Retry') ? 'recovered yellow' : 'yellow');
     }
     send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'answer', delta: response } });
     send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'answer', phase: 'final_answer', text: response } } });
@@ -83,6 +101,7 @@ test('accepting plans starts a separate iterative implementation, commits only o
     await git(['config', 'user.name', 'Test'])
     await git(['config', 'user.email', 'test@example.com'])
     await writeFile(join(repository, 'base.txt'), 'base')
+    await writeFile(join(repository, 'AGENTS.md'), 'Use project standards.')
     await git(['add', '.'])
     await git(['commit', '-m', 'Base'])
     const createdProject = await projects.request({
@@ -101,7 +120,14 @@ test('accepting plans starts a separate iterative implementation, commits only o
       name: 'Project',
       description: '',
       color: 'theme',
-      checks: [],
+      checks: [
+        { id: crypto.randomUUID(), name: 'Pass', script: 'node -e "console.log(123)"' },
+        {
+          id: crypto.randomUUID(),
+          name: 'Fail',
+          script: 'node -e "console.error(456); process.exit(1)"'
+        }
+      ],
       commitInstructions: 'Project format: feat:'
     })
     const createdItem = await projects.request({
@@ -235,14 +261,38 @@ test('accepting plans starts a separate iterative implementation, commits only o
       ).ok
     ).toBe(false)
     await writeFile(join(workspace, 'user-edit.txt'), 'Human change')
+    expect(
+      (await service.request({ action: 'finishImplementation', conversationId: implementationId }))
+        .ok
+    ).toBe(false)
     const accepted = await service.request({
       action: 'finishImplementation',
-      conversationId: implementationId
+      conversationId: implementationId,
+      target
     })
     expect(accepted).toMatchObject({
       ok: true,
-      conversation: { implementationRun: { status: 'completed' } }
+      conversation: { purpose: 'review', reviewRun: { profile: { target } } }
     })
+    if (!accepted.ok || !accepted.conversation) throw Error('Review did not start')
+    const reviewId = accepted.conversation.id
+    const latestReview = (): Conversation | undefined =>
+      events.findLast(({ conversation }) => conversation.id === reviewId)?.conversation
+    await waitFor(() => latestReview()?.status === 'completed' && slot === null)
+    const reviewState = await persistence.load()
+    if (!reviewState.ok) throw Error('State unavailable')
+    const reviewEvents = reviewState.value.workItems[0].timeline
+      .filter(({ type }) =>
+        ['review_requested', 'checks_started', 'checks_complete', 'review_started'].includes(type)
+      )
+      .map(({ type }) => type)
+    expect(reviewEvents).toEqual([
+      'review_requested',
+      'checks_started',
+      'checks_complete',
+      'review_started'
+    ])
+    expect(latestReview()?.turns[0].assistantText).toContain('## Fulfillment')
     expect((await git(['log', '-1', '--format=%s'], workspace)).stdout.trim()).toBe(
       'feat: Make the interface yellow'
     )
@@ -351,10 +401,17 @@ test('accepting plans starts a separate iterative implementation, commits only o
     ).toBe(false)
     const secondAcceptance = await service.request({
       action: 'finishImplementation',
-      conversationId: implementationId
+      conversationId: implementationId,
+      target: { ...target, modelId: 'another-model' }
     })
     if (!secondAcceptance.ok) throw new Error(secondAcceptance.error)
-    expect(secondAcceptance).toMatchObject({ ok: true })
+    expect(secondAcceptance).toMatchObject({ ok: true, conversation: { id: reviewId, target } })
+    await waitFor(
+      () =>
+        latestReview()?.turns.length === 2 &&
+        latestReview()?.status === 'completed' &&
+        slot === null
+    )
     const state = await persistence.load()
     expect(state.ok).toBe(true)
     if (!state.ok) return
@@ -391,6 +448,128 @@ test('accepting plans starts a separate iterative implementation, commits only o
       (await service.request({ action: 'finishImplementation', conversationId: implementationId }))
         .ok
     ).toBe(true)
+    await waitFor(
+      () =>
+        latestReview()?.turns.length === 3 &&
+        latestReview()?.status === 'completed' &&
+        slot === null
+    )
+    expect(
+      (
+        await service.request({
+          action: 'send',
+          conversationId: reviewId,
+          prompt: 'All findings resolved',
+          permission: 'allowAll'
+        })
+      ).ok
+    ).toBe(true)
+    await waitFor(
+      () =>
+        latestReview()?.turns.length === 4 &&
+        latestReview()?.status === 'completed' &&
+        slot === null
+    )
+    expect(
+      (await service.request({ action: 'generateReviewChanges', conversationId: reviewId })).ok
+    ).toBe(false)
+    expect(
+      (
+        await service.request({
+          action: 'applyReviewChanges',
+          conversationId: reviewId,
+          prompt: 'Do not start'
+        })
+      ).ok
+    ).toBe(false)
+    expect(
+      (
+        await service.request({
+          action: 'send',
+          conversationId: reviewId,
+          prompt: 'Fix review finding',
+          branch: 'cubit/yellow-interface',
+          permission: 'allowAll'
+        })
+      ).ok
+    ).toBe(true)
+    await waitFor(
+      () =>
+        latestReview()?.turns.length === 5 &&
+        latestReview()?.status === 'completed' &&
+        slot === null
+    )
+    const draft = await service.request({
+      action: 'generateReviewChanges',
+      conversationId: reviewId
+    })
+    if (!draft.ok) throw new Error(draft.error)
+    expect(draft).toMatchObject({
+      ok: true,
+      implementationChangePrompt:
+        'Resolve the outstanding review findings and verify the configured checks.'
+    })
+    expect(latest()?.turns).toHaveLength(5)
+    expect(latestReview()?.turns).toHaveLength(5)
+    expect(slot).toBeNull()
+    expect(
+      (
+        await service.request({
+          action: 'applyReviewChanges',
+          conversationId: reviewId,
+          prompt: '   '
+        })
+      ).ok
+    ).toBe(false)
+    const editedPrompt = 'Edited post-review prompt: fix only the selected finding.'
+    const changes = await service.request({
+      action: 'applyReviewChanges',
+      conversationId: reviewId,
+      prompt: editedPrompt
+    })
+    expect(changes).toMatchObject({ ok: true, conversation: { id: implementationId } })
+    await waitFor(
+      () => latest()?.turns.length === 6 && latest()?.status === 'completed' && slot === null
+    )
+    expect(latest()?.turns.at(-1)?.prompt).toBe(editedPrompt)
+    expect(await readFile(join(workspace, 'implementation.txt'), 'utf8')).toBe('post-review yellow')
+    expect((await service.request({ action: 'retryReview', conversationId: reviewId })).ok).toBe(
+      false
+    )
+    expect(
+      (await service.request({ action: 'finishImplementation', conversationId: implementationId }))
+        .ok
+    ).toBe(true)
+    await waitFor(
+      () =>
+        latestReview()?.turns.length === 6 &&
+        latestReview()?.status === 'completed' &&
+        slot === null
+    )
+    await git(['remote', 'add', 'origin', 'git@github.com:owner/repo.git'])
+    expect((await service.request({ action: 'completeReview', conversationId: reviewId })).ok).toBe(
+      false
+    )
+    expect((await service.request({ action: 'prepareReview', conversationId: reviewId })).ok).toBe(
+      true
+    )
+    expect((await git(['show', 'HEAD:review-fix.txt'], workspace)).stdout.trim()).toBe(
+      'fixed during review'
+    )
+    expect((await git(['status', '--porcelain'], workspace)).stdout).toBe('')
+    await git(['remote', 'remove', 'origin'])
+    await git(['remote', 'add', 'origin', 'https://gitlab.com/owner/repo.git'])
+    expect((await service.request({ action: 'completeReview', conversationId: reviewId })).ok).toBe(
+      true
+    )
+    const completed = await persistence.load()
+    expect(
+      completed.ok &&
+        getWorkItemLifecycle(
+          completed.value.workItems[0].timeline,
+          completed.value.workItems[0].implementationRuns
+        )
+    ).toBe('completed')
     const newProposalId = crypto.randomUUID()
     await persistence.update((state) => ({
       ok: true,
@@ -422,7 +601,7 @@ test('accepting plans starts a separate iterative implementation, commits only o
       target: newTarget
     })
     expect(changedModel.ok && changedModel.conversation?.id).toBe(implementationId)
-    await waitFor(() => latest()?.status === 'completed' && latest()?.turns.length === 6)
+    await waitFor(() => latest()?.status === 'completed' && latest()?.turns.length === 7)
     const modelState = await persistence.load()
     expect(
       modelState.ok &&
@@ -433,4 +612,4 @@ test('accepting plans starts a separate iterative implementation, commits only o
     await Promise.all(children.map((child) => child.stop()))
     await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
-}, 30_000)
+}, 45_000)

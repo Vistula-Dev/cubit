@@ -1,3 +1,4 @@
+import { ProjectStandardsInput } from '../components/ProjectStandardsInput'
 import { WorkItemNameInput } from '../components/WorkItemNameInput'
 import { FieldHeader } from '../components/FieldHeader'
 import { useId, type ReactNode } from 'react'
@@ -109,13 +110,19 @@ function ProjectEditorFields({ editor }: { editor: ProjectEditor }): React.JSX.E
       </ProjectEditorSection>
       <Divider className="!border-foreground-secondary/20" />
       <ProjectCommitInstructions editor={editor} />
+      <ProjectStandardsInput
+        files={editor.draft.standardsFiles}
+        onChange={(standardsFiles) => {
+          editor.update({ standardsFiles })
+          void editor.save()
+        }}
+      />
       <ProjectEditorSection editor={editor}>
         <ProjectChecksInput
           checks={editor.draft.checks}
           onChange={(checks) => {
-            const removed = checks.length < editor.draft.checks.length
             editor.update({ checks })
-            if (removed) void editor.save()
+            void editor.save()
           }}
         />
       </ProjectEditorSection>

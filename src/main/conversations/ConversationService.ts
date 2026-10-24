@@ -1,3 +1,10 @@
+import { generateReviewChanges } from './generateReviewChanges.ts'
+import {
+  buildReviewPrompt,
+  reviewConversationInstructions
+} from '../agents/reviewConversationPrompt.ts'
+import { discoverProjectStandards, resolveStandardFile } from '../projects/projectStandards.ts'
+import { GitHubWorkspace } from '../integrations/github/GitHubWorkspace.ts'
 import { generateCommitMessage } from './generateCommitMessage.ts'
 import {
   canContinuePlanning,
@@ -13,7 +20,7 @@ import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { ConversationModelTarget, ConversationRequest } from '../../shared/conversations.ts'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -44,6 +51,7 @@ import type { ExecutionProfile, ImplementationRun } from '../../shared/implement
 import type { WorkItemData } from '../../shared/projects.ts'
 import { CheckRunner } from '../checks/CheckRunner.ts'
 import type { CheckResult, ProjectCheck } from '../../shared/checks.ts'
+import { getReviewChecks, reviewNeedsImplementationChanges } from '../../shared/review.ts'
 import { getWorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 
 interface ConversationSkillCacheEntry {
@@ -58,6 +66,8 @@ export class ConversationService {
     string,
     { controller: AbortController; done: Promise<void> }
   >()
+  private readonly reviewControllers = new Map<string, AbortController>()
+  private readonly reviewTasks = new Map<string, Promise<void>>()
   private readonly checkRunner = new CheckRunner()
   private readonly conversations = new Map<string, CodexConversation>()
   private readonly implementationDeadlines = new Map<string, ReturnType<typeof setTimeout>>()
@@ -154,6 +164,22 @@ export class ConversationService {
         this.conversations.set(recovered.id, conversation)
         if (recovered !== record) await this.persist(conversation.projection())
       }
+      const recoveredReviews = await this.persistence.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) => ({
+            ...item,
+            reviewRuns: item.reviewRuns.map((run) =>
+              run.status === 'starting' ||
+              (run.status === 'active' && interruptedRunIds.has(run.id))
+                ? { ...run, status: 'failed' as const, finishedAt: new Date().toISOString() }
+                : run
+            )
+          }))
+        }
+      }))
+      if (!recoveredReviews.ok) return recoveredReviews
       for (const item of result.value.workItems)
         if (isPlanningEstimatePending(item))
           await this.appendPlanningEvent(item.id, {
@@ -341,9 +367,19 @@ export class ConversationService {
 
     try {
       if (
-        ['startPlanning', 'acceptPlanning', 'resumeImplementation', 'send', 'rerunChecks'].includes(
-          request.action
-        )
+        [
+          'startPlanning',
+          'acceptPlanning',
+          'resumeImplementation',
+          'send',
+          'rerunChecks',
+          'finishImplementation',
+          'prepareReview',
+          'completeReview',
+          'retryReview',
+          'generateReviewChanges',
+          'applyReviewChanges'
+        ].includes(request.action)
       ) {
         const workItemId =
           'workItemId' in request
@@ -384,8 +420,21 @@ export class ConversationService {
         })
       }
       if (request.action === 'finishImplementation')
-        return await this.finishImplementation(request.conversationId)
-      if (request.action === 'rerunChecks') return await this.rerunChecks(request.conversationId)
+        return await this.finishImplementation(request.conversationId, request.target)
+      if (request.action === 'prepareReview' || request.action === 'completeReview')
+        return await this.prepareReview(request.conversationId, request.action === 'completeReview')
+      if (request.action === 'retryReview') return await this.retryReview(request.conversationId)
+      if (request.action === 'generateReviewChanges' || request.action === 'applyReviewChanges')
+        return await this.postReviewChanges(
+          request.conversationId,
+          request.action === 'applyReviewChanges' ? request.prompt : undefined
+        )
+      if (request.action === 'rerunChecks') {
+        const itemId = this.conversations.get(request.conversationId)?.projection().workItemId
+        const review = itemId && this.reviewConversation(itemId)
+        if (!review) throw new Error('Accept implementation before rerunning Review checks.')
+        return await this.retryReview(review.id)
+      }
       const conversation: CodexConversation | undefined =
         'conversationId' in request
           ? this.conversations.get(request.conversationId)
@@ -403,6 +452,8 @@ export class ConversationService {
         try {
           await this.turnDiffTasks.get(conversation.id)
           const current = conversation.projection()
+          if (current.purpose === 'review')
+            return await this.sendReviewFollowUp(conversation, request)
           const run = (await this.withRun(current)).implementationRun
           const governed = current.purpose === 'implementation' ? run : null
           if (current.purpose === 'implementation' && !governed)
@@ -615,11 +666,16 @@ export class ConversationService {
       else if (request.action === 'respondToElicitation')
         await conversation.respondToElicitation(request.activityId, request.response)
       else if (request.action === 'selectTarget') {
+        if (conversation.projection().purpose === 'review')
+          throw new Error('Review retains its original Model Target.')
         if (this.planningTasks.has(conversation.id))
           throw new Error('Planning is already starting.')
         if (
           ['starting', 'active', 'paused'].includes(
-            (await this.withRun(conversation.projection())).implementationRun?.status ?? ''
+            (
+              (await this.withRun(conversation.projection())).reviewRun ??
+              (await this.withRun(conversation.projection())).implementationRun
+            )?.status ?? ''
           )
         )
           throw new Error('Model Target cannot change during an active Run.')
@@ -643,7 +699,10 @@ export class ConversationService {
           })
         if (
           ['starting', 'active', 'paused'].includes(
-            (await this.withRun(conversation.projection())).implementationRun?.status ?? ''
+            (
+              (await this.withRun(conversation.projection())).reviewRun ??
+              (await this.withRun(conversation.projection())).implementationRun
+            )?.status ?? ''
           )
         )
           return conversationReplySchema.parse({
@@ -655,6 +714,7 @@ export class ConversationService {
         await this.persistence?.deleteAttachments(conversation.id)
         return conversationReplySchema.parse({ ok: true, conversation: null })
       } else if (request.action === 'stop') {
+        this.reviewControllers.get(conversation.id)?.abort()
         this.planningTasks.get(conversation.id)?.controller.abort()
         await conversation.stop()
       }
@@ -671,7 +731,12 @@ export class ConversationService {
             'acceptPlanning',
             'finishImplementation',
             'resumeImplementation',
-            'implementationChanges'
+            'implementationChanges',
+            'prepareReview',
+            'completeReview',
+            'retryReview',
+            'generateReviewChanges',
+            'applyReviewChanges'
           ].includes(request.action) ||
             error.message ===
               'Start planning from the Work Item to generate a difficulty estimate.' ||
@@ -736,6 +801,8 @@ export class ConversationService {
 
   async flush(): Promise<void> {
     for (const task of this.planningTasks.values()) task.controller.abort()
+    for (const controller of this.reviewControllers.values()) controller.abort()
+    await Promise.all(this.reviewTasks.values())
     await Promise.all([...this.conversations.values()].map((conversation) => conversation.stop()))
     await Promise.all([...this.planningTasks.values()].map(({ done }) => done))
     await Promise.all([...this.conversations.values()].map((conversation) => conversation.flush()))
@@ -858,7 +925,8 @@ export class ConversationService {
     if (!workItem?.assistanceMode)
       throw new Error('Only assisted Work Items can open an implementation Conversation.')
     const bound = state.value.conversations.find(
-      ({ workItemId: id, purpose }) => id === workItemId && purpose !== 'implementation'
+      ({ workItemId: id, purpose }) =>
+        id === workItemId && purpose !== 'implementation' && purpose !== 'review'
     )
     if (bound) {
       const conversation = this.conversations.get(bound.id)
@@ -881,7 +949,8 @@ export class ConversationService {
         return { ok: false, error: { code: 'invalid', message: 'Work Item was not found.' } }
       if (
         current.conversations.some(
-          ({ workItemId: id, purpose }) => id === workItemId && purpose !== 'implementation'
+          ({ workItemId: id, purpose }) =>
+            id === workItemId && purpose !== 'implementation' && purpose !== 'review'
         )
       )
         return {
@@ -962,7 +1031,8 @@ export class ConversationService {
               },
               manualPlanningResult: null,
               workspace: null,
-              implementationRuns: []
+              implementationRuns: [],
+              reviewRuns: []
             }
           ]
         }
@@ -985,6 +1055,7 @@ export class ConversationService {
     if (
       !conversation.workItemId ||
       conversation.purpose === 'implementation' ||
+      conversation.purpose === 'review' ||
       !turn ||
       turn.runId
     )
@@ -1425,7 +1496,7 @@ export class ConversationService {
           item.id === workItemId
             ? {
                 ...item,
-                implementationRuns: item.implementationRuns.map((candidate) =>
+                [runCollection(item, run.id)]: item[runCollection(item, run.id)].map((candidate) =>
                   candidate.id === run.id
                     ? {
                         ...candidate,
@@ -1541,7 +1612,10 @@ export class ConversationService {
     }
   }
 
-  private async finishImplementation(conversationId: string): Promise<ConversationReply> {
+  private async finishImplementation(
+    conversationId: string,
+    target?: ConversationModelTarget
+  ): Promise<ConversationReply> {
     const conversation = this.conversations.get(conversationId)
     if (!conversation || conversation.active)
       throw new Error('Implementation Run cannot be finished now.')
@@ -1551,6 +1625,12 @@ export class ConversationService {
     try {
       await this.turnDiffTasks.get(conversationId)
       const current = await this.withRun(conversation.projection())
+      const review = this.reviewConversation(current.workItemId!)
+      const reviewTarget = review?.projection().target ?? target
+      if (!reviewTarget) throw new Error('Choose a Model Target for Review.')
+      this.validatePlanningTarget(reviewTarget)
+      if (review && (review.active || this.runTransitions.has(review.id)))
+        throw new Error('Review is already active.')
       const run = current.implementationRun
       if (!run || current.turns.at(-1)?.runId !== run.id)
         throw new Error('Implementation Run cannot be finished now.')
@@ -1668,15 +1748,494 @@ export class ConversationService {
           conversation: await this.withRun(conversation.projection())
         })
       )
-      await this.runChecks(current.workItemId!, run.id, checks, workingDirectory)
       this.clearDeadline(run.id)
       this.releaseRun(run.id)
+      const next = await this.startReview(current, reviewTarget)
+      return conversationReplySchema.parse({
+        ok: true,
+        conversation: await this.withRun(next.projection())
+      })
+    } finally {
+      this.runTransitions.delete(conversationId)
+    }
+  }
+
+  private reviewConversation(workItemId: string): CodexConversation | undefined {
+    return [...this.conversations.values()].find((candidate) => {
+      const record = candidate.projection()
+      return record.workItemId === workItemId && record.purpose === 'review'
+    })
+  }
+
+  private async startReview(
+    implementation: Conversation,
+    target: ConversationModelTarget
+  ): Promise<CodexConversation> {
+    const workItemId = implementation.workItemId!
+    const id = randomUUID()
+    this.claimRun(id)
+    let conversation = this.reviewConversation(workItemId)
+    try {
+      if (!conversation) {
+        const base = toRecord(this.create(implementation.projectId, undefined, target).projection())
+        conversation = this.create(implementation.projectId, {
+          ...base,
+          workItemId,
+          purpose: 'review',
+          title: `${implementation.title.replace(/ - Implementation$/, '')} - Review`.slice(0, 200),
+          titleIsCustom: true
+        })
+        this.conversations.set(conversation.id, conversation)
+        await this.persist(conversation.projection())
+      }
+      const run: ImplementationRun = {
+        id,
+        profile: {
+          target,
+          accessScope: 'workspace-write',
+          interactionMode: 'autonomous',
+          executionLimits: { wallClockMinutes: 90 }
+        },
+        status: 'starting',
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+        turnId: null,
+        actionLedger: [],
+        stageResult: null
+      }
+      const saved = await this.persistence!.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.id === workItemId
+              ? {
+                  ...item,
+                  reviewRuns: [
+                    ...item.reviewRuns.map((previous) =>
+                      previous.finishedAt
+                        ? previous
+                        : { ...previous, status: 'completed' as const, finishedAt: run.startedAt }
+                    ),
+                    run
+                  ],
+                  timeline: [
+                    ...item.timeline,
+                    createWorkItemTimelineEntry({
+                      type: 'review_requested',
+                      agentRunId: id,
+                      description: 'Review requested.'
+                    })
+                  ]
+                }
+              : item
+          )
+        }
+      }))
+      if (!saved.ok) throw new Error(saved.error.message)
+      const next = conversation
+      this.runTransitions.add(next.id)
+      this.emit(
+        conversationEventSchema.parse({ conversation: await this.withRun(next.projection()) })
+      )
+      const controller = new AbortController()
+      this.reviewControllers.set(next.id, controller)
+      const task = (async () => {
+        try {
+          const state = await this.persistence!.load()
+          if (!state.ok) throw new Error(state.error.message)
+          const checks = state.value.projects.find(
+            ({ id }) => id === implementation.projectId
+          )!.checks
+          const cwd = await this.workItemDirectory(workItemId)
+          await this.runChecks(workItemId, id, checks, cwd, controller.signal)
+          if (controller.signal.aborted)
+            throw new Error('Review interrupted during automated checks.')
+          await this.appendTimeline(workItemId, {
+            type: 'review_started',
+            agentRunId: id,
+            description: 'Review started.'
+          })
+          this.scheduleDeadline(next, workItemId, run)
+          await this.sendReview(next, run)
+        } catch (error) {
+          await this.failRun(workItemId, id, errorMessage(error))
+          this.clearDeadline(id)
+          this.releaseRun(id)
+          this.emit(
+            conversationEventSchema.parse({ conversation: await this.withRun(next.projection()) })
+          )
+        } finally {
+          this.runTransitions.delete(next.id)
+          this.reviewControllers.delete(next.id)
+        }
+      })()
+      this.reviewTasks.set(next.id, task)
+      void task.finally(() => this.reviewTasks.delete(next.id)).catch(() => undefined)
+      return next
+    } catch (error) {
+      this.releaseRun(id)
+      throw error
+    }
+  }
+
+  private async sendReview(
+    conversation: CodexConversation,
+    run: ImplementationRun,
+    request?: Extract<ConversationRequest, { action: 'send' }>
+  ): Promise<void> {
+    const current = conversation.projection()
+    const state = await this.persistence!.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const item = state.value.workItems.find(({ id }) => id === current.workItemId)!
+    const project = state.value.projects.find(({ id }) => id === current.projectId)!
+    const cwd = await this.workItemDirectory(item.id)
+    const branch = (
+      await executeFile('git', ['branch', '--show-current'], { cwd, windowsHide: true })
+    ).stdout.trim()
+    if (branch !== item.workspace?.branch)
+      throw new Error('Return to the Work Item branch before reviewing.')
+    const standards = await Promise.all(
+      (project.standardsFiles ?? (await discoverProjectStandards(cwd))).map(async (path) => {
+        try {
+          return { path, content: await readFile(await resolveStandardFile(cwd, path), 'utf8') }
+        } catch (error) {
+          return { path, error: errorMessage(error) }
+        }
+      })
+    )
+    const results = getReviewChecks(item.timeline).flatMap(({ result }) => (result ? [result] : []))
+    const directory = await mkdtemp(join(tmpdir(), 'cubit-review-'))
+    const contextFile = join(directory, 'context.json')
+    try {
+      await writeFile(
+        contextFile,
+        JSON.stringify(
+          {
+            standards,
+            checks: getReviewChecks(item.timeline).map(({ check }) => check),
+            results,
+            priorReview: current.turns,
+            conversations: state.value.conversations.filter(
+              ({ workItemId, purpose }) => workItemId === item.id && purpose !== 'review'
+            )
+          },
+          null,
+          2
+        )
+      )
+      const changes = await repositoryChanges(cwd, item.workspace!.baseCommit)
+      const prompt = request
+        ? `${request.prompt}\n\nCurrent review evidence (including full prior conversations and check outputs): ${JSON.stringify(contextFile)}`
+        : buildReviewPrompt({
+            workItem: item,
+            plan: approvedImplementationPlan(item),
+            changedFiles: changes.changedFiles,
+            results,
+            contextFile
+          })
+      await conversation.send(
+        prompt,
+        cwd,
+        this.connect,
+        undefined,
+        {
+          runId: run.id,
+          profile: run.profile,
+          ...(!request ? { promptOrigin: 'injected' as const } : {})
+        },
+        {
+          developerInstructions: reviewConversationInstructions,
+          attachments: request?.attachments,
+          attachmentPolicy: getAttachmentPolicy(
+            this.targets().find(
+              ({ providerId, modelId }) =>
+                providerId === run.profile.target.providerId &&
+                modelId === run.profile.target.modelId
+            )?.capabilities
+          ),
+          saveAttachments: (turnId, attachments) =>
+            this.persistence!.saveAttachments(current.id, turnId, attachments)
+        }
+      )
+      void conversation
+        .whenFinished()
+        .finally(() => rm(directory, { recursive: true, force: true }))
+        .catch(() => undefined)
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true })
+      throw error
+    }
+  }
+
+  private async sendReviewFollowUp(
+    conversation: CodexConversation,
+    request: Extract<ConversationRequest, { action: 'send' }>
+  ): Promise<ConversationReply> {
+    const current = await this.withRun(conversation.projection())
+    const run = current.reviewRun
+    if (!run || current.turns.at(-1)?.runId !== run.id)
+      throw new Error('Retry Review before continuing.')
+    const item = await this.planningWorkItem(current.workItemId!)
+    if (getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'review')
+      throw new Error('Accept implementation before continuing Review.')
+    if (request.permission === 'restricted')
+      throw new Error('Review requires workspace-write access.')
+    if (request.branch && request.branch !== item.workspace?.branch)
+      throw new Error('Review must stay on the Work Item branch.')
+    this.validatePlanningTarget(run.profile.target)
+    this.claimRun(run.id)
+    try {
+      await this.reopenRun(current.workItemId!, run)
+      this.scheduleDeadline(conversation, current.workItemId!, {
+        ...run,
+        startedAt: new Date().toISOString()
+      })
+      await this.sendReview(conversation, run, request)
+      return conversationReplySchema.parse({
+        ok: true,
+        conversation: await this.withRun(conversation.projection())
+      })
+    } catch (error) {
+      await this.failRun(current.workItemId!, run.id, errorMessage(error))
+      this.clearDeadline(run.id)
+      this.releaseRun(run.id)
+      throw error
+    }
+  }
+
+  private async retryReview(conversationId: string): Promise<ConversationReply> {
+    const conversation = this.conversations.get(conversationId)
+    const current = conversation?.projection()
+    if (
+      !current?.workItemId ||
+      current.purpose !== 'review' ||
+      conversation!.active ||
+      this.runTransitions.has(conversationId)
+    )
+      throw new Error('Review cannot restart now.')
+    const item = await this.planningWorkItem(current.workItemId)
+    if (getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'review')
+      throw new Error('Accept implementation before reviewing.')
+    const target = current.target!
+    this.validatePlanningTarget(target)
+    const next = await this.startReview(current, target)
+    return conversationReplySchema.parse({
+      ok: true,
+      conversation: await this.withRun(next.projection())
+    })
+  }
+
+  private async postReviewChanges(
+    conversationId: string,
+    prompt?: string
+  ): Promise<ConversationReply> {
+    const review = this.conversations.get(conversationId)
+    const current = review && (await this.withRun(review.projection()))
+    if (
+      !current?.workItemId ||
+      current.purpose !== 'review' ||
+      !current.reviewRun ||
+      current.turns.at(-1)?.status !== 'completed' ||
+      current.turns.at(-1)?.runId !== current.reviewRun.id
+    )
+      throw new Error('Finish the Review report before generating implementation changes.')
+    if (!reviewNeedsImplementationChanges(current))
+      throw new Error('Review has no unresolved implementation changes.')
+    const state = await this.persistence!.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const item = state.value.workItems.find(({ id }) => id === current.workItemId)!
+    const project = state.value.projects.find(({ id }) => id === current.projectId)!
+    if (getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'review')
+      throw new Error('This Work Item is not in Review.')
+    const implementation = [...this.conversations.values()].find(
+      (candidate) =>
+        candidate.projection().workItemId === item.id &&
+        candidate.projection().purpose === 'implementation'
+    )
+    const implementationRun = item.implementationRuns.at(-1)
+    if (!implementation || implementationRun?.status !== 'completed')
+      throw new Error('The accepted implementation conversation is unavailable.')
+    if (
+      review!.active ||
+      implementation.active ||
+      this.runTransitions.has(conversationId) ||
+      this.runTransitions.has(implementation.id)
+    )
+      throw new Error('Wait for the active workflow to finish.')
+    const target =
+      prompt === undefined ? current.reviewRun.profile.target : implementationRun.profile.target
+    this.validatePlanningTarget(target)
+    const reservation = prompt === undefined ? current.reviewRun.id : implementationRun.id
+    this.claimRun(reservation)
+    this.runTransitions.add(conversationId)
+    this.runTransitions.add(implementation.id)
+    const controller = new AbortController()
+    this.reviewControllers.set(conversationId, controller)
+    let started = false
+    try {
+      if (prompt !== undefined) {
+        const reply = await this.resumeImplementation(implementation.id, prompt, true)
+        started = true
+        return reply
+      }
+      const implementationChangePrompt = await generateReviewChanges(
+        {
+          projectId: current.projectId,
+          cwd: await this.workItemDirectory(item.id),
+          target,
+          workItem: item,
+          plan: approvedImplementationPlan(item),
+          review: current,
+          checks: getReviewChecks(item.timeline),
+          standardsFiles:
+            project.standardsFiles ?? (await discoverProjectStandards(project.repositoryLocation))
+        },
+        this.connect,
+        controller.signal
+      )
+      return conversationReplySchema.parse({
+        ok: true,
+        conversation: current,
+        implementationChangePrompt
+      })
+    } finally {
+      this.reviewControllers.delete(conversationId)
+      this.runTransitions.delete(conversationId)
+      this.runTransitions.delete(implementation.id)
+      if (!started) this.releaseRun(reservation)
+    }
+  }
+
+  private async prepareReview(
+    conversationId: string,
+    complete: boolean
+  ): Promise<ConversationReply> {
+    const conversation = this.conversations.get(conversationId)
+    if (!conversation || conversation.active || this.runTransitions.has(conversationId))
+      throw new Error('Wait for Review to finish.')
+    const current = await this.withRun(conversation.projection())
+    const run = current.reviewRun
+    if (
+      current.purpose !== 'review' ||
+      !current.workItemId ||
+      !run ||
+      current.turns.at(-1)?.status !== 'completed' ||
+      current.turns.at(-1)?.runId !== run.id
+    )
+      throw new Error('Finish the Review report before continuing.')
+    const state = await this.persistence!.load()
+    if (!state.ok) throw new Error(state.error.message)
+    const item = state.value.workItems.find(({ id }) => id === current.workItemId)!
+    if (getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'review')
+      throw new Error('This Work Item is not in Review.')
+    const project = state.value.projects.find(({ id }) => id === item.projectId)!
+    const cwd = await this.workItemDirectory(item.id)
+    if (complete && (await new GitHubWorkspace().remotes(cwd)).length)
+      throw new Error(
+        'This Project has a valid GitHub remote. Open the pull request details instead.'
+      )
+    this.claimRun(run.id)
+    this.runTransitions.add(conversationId)
+    const controller = new AbortController()
+    this.reviewControllers.set(conversationId, controller)
+    try {
+      const branch = (
+        await executeFile('git', ['branch', '--show-current'], { cwd, windowsHide: true })
+      ).stdout.trim()
+      if (branch !== item.workspace!.branch)
+        throw new Error('Return to the Work Item branch before completing Review.')
+      const pending = await repositoryChanges(cwd, 'HEAD')
+      if (pending.changedFiles.length) {
+        const tree = await this.snapshotTree(cwd)
+        const message = await generateCommitMessage(
+          current.projectId,
+          cwd,
+          run.profile.target,
+          project.commitInstructions,
+          pending.workingTreeDiff,
+          this.connect
+        )
+        if (tree !== (await this.snapshotTree(cwd)))
+          throw new Error(
+            'Files changed while generating the commit message. Retry Review completion.'
+          )
+        await executeFile('git', ['add', '-A', '--', '.'], { cwd, windowsHide: true })
+        await executeFile('git', ['commit', '-m', message], { cwd, windowsHide: true })
+      }
+      const tree = await this.snapshotTree(cwd)
+      await this.runChecks(item.id, run.id, project.checks, cwd, controller.signal)
+      if (controller.signal.aborted) throw new Error('Review verification interrupted.')
+      if (
+        tree !== (await this.snapshotTree(cwd)) ||
+        (await repositoryChanges(cwd, 'HEAD')).changedFiles.length
+      )
+        throw new Error(
+          'Checks changed files. Inspect the changes and retry to commit and verify them.'
+        )
+      const commit = (
+        await executeFile('git', ['rev-parse', 'HEAD'], { cwd, windowsHide: true })
+      ).stdout.trim()
+      const changes = await repositoryChanges(cwd, item.workspace!.baseCommit)
+      const now = new Date().toISOString()
+      const output = current.turns.at(-1)!.assistantText
+      const saved = await this.persistence!.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((candidate) =>
+            candidate.id === item.id
+              ? {
+                  ...candidate,
+                  reviewRuns: candidate.reviewRuns.map((entry) =>
+                    entry.id === run.id
+                      ? {
+                          ...entry,
+                          status: 'completed' as const,
+                          finishedAt: now,
+                          stageResult: { content: output, ...changes, acceptedAt: now }
+                        }
+                      : entry
+                  ),
+                  timeline: [
+                    ...candidate.timeline,
+                    createWorkItemTimelineEntry(
+                      {
+                        type: 'review_prepared',
+                        agentRunId: run.id,
+                        description: 'Review changes committed and checks completed.',
+                        payload: { commit, output }
+                      },
+                      now
+                    ),
+                    ...(complete
+                      ? [
+                          createWorkItemTimelineEntry({
+                            type: 'task_completed',
+                            description: 'Implementation accepted after Review.'
+                          })
+                        ]
+                      : [])
+                  ]
+                }
+              : candidate
+          )
+        }
+      }))
+      if (!saved.ok) throw new Error(saved.error.message)
+      this.emit(
+        conversationEventSchema.parse({
+          conversation: await this.withRun(conversation.projection())
+        })
+      )
       return conversationReplySchema.parse({
         ok: true,
         conversation: await this.withRun(conversation.projection())
       })
     } finally {
       this.runTransitions.delete(conversationId)
+      this.reviewControllers.delete(conversationId)
+      this.releaseRun(run.id)
     }
   }
 
@@ -1684,16 +2243,24 @@ export class ConversationService {
     workItemId: string,
     runId: string,
     checks: readonly ProjectCheck[],
-    workingDirectory: string
-  ): Promise<void> {
+    workingDirectory: string,
+    signal?: AbortSignal
+  ): Promise<CheckResult[]> {
     await this.appendTimeline(workItemId, {
       agentRunId: runId,
       type: 'checks_started',
+      payload: [...checks],
       description: `Running ${checks.length} Project check${checks.length === 1 ? '' : 's'}.`
     })
     const results: CheckResult[] = []
     for (const check of checks) {
-      const result = await this.checkRunner.run(check, workingDirectory)
+      await this.appendTimeline(workItemId, {
+        agentRunId: runId,
+        type: 'check_started',
+        description: `Running ${check.name}.`.slice(0, 300),
+        payload: check
+      })
+      const result = await this.checkRunner.run(check, workingDirectory, signal)
       results.push(result)
       await this.appendTimeline(workItemId, {
         agentRunId: runId,
@@ -1711,39 +2278,7 @@ export class ConversationService {
       description: `Checks complete: ${successful} successful, ${failed} failed, ${cancelled} cancelled.`,
       payload: { successful, failed, cancelled }
     })
-  }
-
-  private async rerunChecks(conversationId: string): Promise<ConversationReply> {
-    const conversation = this.conversations.get(conversationId)
-    if (!conversation) throw new Error('Checks can only be re-run after Implementation finishes.')
-    const current = await this.withRun(conversation.projection())
-    const run = current?.implementationRun
-    if (!current.workItemId || run?.status !== 'completed')
-      throw new Error('Checks can only be re-run after Implementation finishes.')
-    if (this.runTransitions.has(conversationId))
-      throw new Error('Implementation Run is changing. Retry this action.')
-    this.runTransitions.add(conversationId)
-    try {
-      const state = await this.persistence!.load()
-      if (!state.ok) throw new Error(state.error.message)
-      const workItem = state.value.workItems.find(({ id }) => id === current.workItemId)
-      if (!workItem || getWorkItemLifecycle(workItem.timeline) !== 'review')
-        throw new Error('Checks can only be re-run after Implementation finishes.')
-      const checks = state.value.projects.find(({ id }) => id === workItem.projectId)?.checks
-      if (!checks?.length) throw new Error('Project has no checks to run.')
-      await this.runChecks(
-        current.workItemId,
-        run.id,
-        checks,
-        await this.workItemDirectory(current.workItemId)
-      )
-      return conversationReplySchema.parse({
-        ok: true,
-        conversation: await this.withRun(conversation.projection())
-      })
-    } finally {
-      this.runTransitions.delete(conversationId)
-    }
+    return results
   }
 
   private async appendTimeline(
@@ -1762,19 +2297,30 @@ export class ConversationService {
       }
     }))
     if (!saved.ok) throw new Error(saved.error.message)
+    for (const conversation of this.conversations.values())
+      if (conversation.projection().workItemId === workItemId)
+        this.emit(
+          conversationEventSchema.parse({
+            conversation: await this.withRun(conversation.projection())
+          })
+        )
   }
 
   private async withRun(conversation: Conversation): Promise<Conversation> {
-    if (!this.persistence || !conversation.workItemId || conversation.purpose !== 'implementation')
+    if (
+      !this.persistence ||
+      !conversation.workItemId ||
+      !['implementation', 'review'].includes(conversation.purpose)
+    )
       return conversation
     const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     return {
       ...conversation,
-      implementationRun:
+      [conversation.purpose === 'review' ? 'reviewRun' : 'implementationRun']:
         state.value.workItems
           .find(({ id }) => id === conversation.workItemId)
-          ?.implementationRuns.at(-1) ?? null
+          ?.[conversation.purpose === 'review' ? 'reviewRuns' : 'implementationRuns'].at(-1) ?? null
     }
   }
 
@@ -1785,7 +2331,9 @@ export class ConversationService {
     if (!current.ok) throw new Error(current.error.message)
     const run = current.value.workItems
       .find(({ id }) => id === conversation.workItemId)
-      ?.implementationRuns.find(({ id }) => id === turn.runId)
+      ?.[conversation.purpose === 'review' ? 'reviewRuns' : 'implementationRuns'].find(
+        ({ id }) => id === turn.runId
+      )
     if (run?.finishedAt) return
     if (!run) return
     const terminal = turn.status === 'failed'
@@ -1818,7 +2366,9 @@ export class ConversationService {
                   ...item.timeline,
                   ...events.map((entry) => createWorkItemTimelineEntry(entry))
                 ],
-                implementationRuns: item.implementationRuns.map((run) =>
+                [conversation.purpose === 'review' ? 'reviewRuns' : 'implementationRuns']: item[
+                  conversation.purpose === 'review' ? 'reviewRuns' : 'implementationRuns'
+                ].map((run) =>
                   run.id === turn.runId
                     ? {
                         ...run,
@@ -1860,7 +2410,8 @@ export class ConversationService {
     if (!this.persistence) return
     const saved = await this.persistence.update((state) => {
       const workItem = state.workItems.find(({ id }) => id === workItemId)
-      const run = workItem?.implementationRuns.find(({ id }) => id === runId)
+      const run =
+        workItem && workItem[runCollection(workItem, runId)].find(({ id }) => id === runId)
       if (!workItem || !run || run.finishedAt) return { ok: true, value: state }
       return {
         ok: true,
@@ -1879,7 +2430,7 @@ export class ConversationService {
                       payload: { message, terminal: true }
                     })
                   ],
-                  implementationRuns: item.implementationRuns.map((candidate) =>
+                  [runCollection(item, runId)]: item[runCollection(item, runId)].map((candidate) =>
                     candidate.id === runId
                       ? {
                           ...candidate,
@@ -2044,8 +2595,9 @@ function replaceConversation(
 }
 
 function toRecord(conversation: Conversation): ConversationRecord {
-  const { implementationRun: _run, ...record } = conversation
+  const { implementationRun: _run, reviewRun: _reviewRun, ...record } = conversation
   void _run
+  void _reviewRun
   return {
     ...record,
     turns: conversation.turns.map((turn) => ({
@@ -2142,4 +2694,8 @@ async function repositoryChanges(
       .filter(Boolean)
       .join('\n')
   }
+}
+
+function runCollection(item: WorkItemData, runId: string): 'implementationRuns' | 'reviewRuns' {
+  return item.reviewRuns.some(({ id }) => id === runId) ? 'reviewRuns' : 'implementationRuns'
 }
