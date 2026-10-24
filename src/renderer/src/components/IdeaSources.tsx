@@ -1,20 +1,20 @@
 import { Button, MultiSelect, Stack, Text } from '@mantine/core'
 import type { Conversation } from '../../../shared/conversations'
 import type { IdeaSource } from '../../../shared/ideas'
-import { ideaInputClasses } from '../utils/ideaForms'
-
-import { sourceKey } from '../utils/ideaForms'
+import { ideaInputClasses, sourceKey } from '../utils/ideaForms'
 
 export function SourceSelect({
   conversations,
   name,
   sources = [],
-  label = 'Evidence'
+  label = 'Evidence',
+  onChange
 }: {
   conversations: Conversation[]
   name: string
   sources?: IdeaSource[]
   label?: string
+  onChange?: () => void
 }): React.JSX.Element {
   return (
     <MultiSelect
@@ -22,18 +22,21 @@ export function SourceSelect({
       label={label}
       name={name}
       searchable
+      onChange={onChange}
       defaultValue={sources.map(sourceKey)}
       data={conversations.flatMap((conversation) =>
-        conversation.turns.flatMap((turn) =>
-          turn.messages.map((message) => ({
-            value: sourceKey({
-              conversationId: conversation.id,
-              turnId: turn.id,
-              messageId: message.id
-            }),
-            label: `${conversation.title} · ${message.role}: ${message.content.slice(0, 100)}`
-          }))
-        )
+        conversation.turns
+          .filter((turn) => turn.status === 'completed')
+          .flatMap((turn) =>
+            turn.messages.map((message) => ({
+              value: sourceKey({
+                conversationId: conversation.id,
+                turnId: turn.id,
+                messageId: message.id
+              }),
+              label: `${conversation.title} · ${message.role}: ${message.content.slice(0, 100)}`
+            }))
+          )
       )}
     />
   )

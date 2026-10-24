@@ -47,13 +47,17 @@ function RequirementFields({
   index,
   content,
   conversations,
-  onRemove
+  onRemove,
+  canRemove,
+  onDirty
 }: {
   id: string
   index: number
   content?: SpecificationContent
   conversations: Conversation[]
   onRemove: () => void
+  canRemove: boolean
+  onDirty: () => void
 }): React.JSX.Element {
   const requirement = content?.requirements.find((requirement) => requirement.id === id)
   return (
@@ -79,8 +83,9 @@ function RequirementFields({
           conversations={conversations}
           sources={requirement?.sources}
           name={`${id}:sources`}
+          onChange={onDirty}
         />
-        <Button className={ideaButtonClass} onClick={onRemove}>
+        <Button className={ideaButtonClass} onClick={onRemove} disabled={!canRemove}>
           Remove requirement {index + 1}
         </Button>
       </Stack>
@@ -88,16 +93,62 @@ function RequirementFields({
   )
 }
 
-function SpecificationFields({
-  content,
-  conversations
-}: {
+interface SpecificationFieldProps {
   content?: SpecificationContent
   conversations: Conversation[]
-}): React.JSX.Element {
+  onDirty: () => void
+}
+
+function RequirementList({
+  content,
+  conversations,
+  onDirty
+}: SpecificationFieldProps): React.JSX.Element {
   const [ids, setIds] = useState(
     () => content?.requirements.map((requirement) => requirement.id) ?? [crypto.randomUUID()]
   )
+  return (
+    <>
+      {ids.map((id, index) => (
+        <RequirementFields
+          key={id}
+          id={id}
+          index={index}
+          content={content}
+          conversations={conversations}
+          canRemove={ids.length > 1}
+          onDirty={onDirty}
+          onRemove={() => {
+            if (ids.length > 1) {
+              setIds((current) => current.filter((value) => value !== id))
+              onDirty()
+            }
+          }}
+        />
+      ))}
+      <input type="hidden" name="requirementIds" value={ids.join(',')} />
+      <Button
+        className={ideaButtonClass}
+        onClick={() => {
+          setIds((current) => [...current, crypto.randomUUID()])
+          onDirty()
+        }}
+      >
+        Add requirement
+      </Button>
+    </>
+  )
+}
+
+function SpecificationFields({
+  content,
+  onDirty,
+  conversations
+}: {
+  content?: SpecificationContent
+  onDirty: () => void
+  conversations: Conversation[]
+}): React.JSX.Element {
   return (
     <Stack gap="xs">
       <SpecificationTextField label="Problem" name="problem" value={content?.problem} required />
@@ -107,30 +158,15 @@ function SpecificationFields({
         value={content?.intendedBehavior}
         required
       />
-      {ids.map((id, index) => (
-        <RequirementFields
-          key={id}
-          id={id}
-          index={index}
-          content={content}
-          conversations={conversations}
-          onRemove={() =>
-            setIds((current) =>
-              current.length > 1 ? current.filter((value) => value !== id) : current
-            )
-          }
-        />
-      ))}
-      <input type="hidden" name="requirementIds" value={ids.join(',')} />
-      <Button
-        className={ideaButtonClass}
-        onClick={() => setIds((current) => [...current, crypto.randomUUID()])}
-      >
-        Add requirement
-      </Button>
+      <RequirementList content={content} conversations={conversations} onDirty={onDirty} />
       <SpecificationTextField label="Constraints" name="constraints" value={content?.constraints} />
       <SpecificationTextField label="Non-goals" name="nonGoals" value={content?.nonGoals} />
-      <SourceSelect conversations={conversations} name="sources" sources={content?.sources} />
+      <SourceSelect
+        conversations={conversations}
+        name="sources"
+        sources={content?.sources}
+        onChange={onDirty}
+      />
     </Stack>
   )
 }
@@ -164,10 +200,12 @@ function DraftFields({
   idea,
   revision,
   conversations,
-  onReload
+  onReload,
+  onDirty
 }: Pick<SpecificationProps, 'idea' | 'conversations'> & {
   revision?: SpecificationRevision
   onReload: () => void
+  onDirty: () => void
 }): React.JSX.Element {
   return (
     <Stack>
@@ -177,6 +215,7 @@ function DraftFields({
       <SpecificationFields
         key={revision?.id ?? 'new'}
         content={revision?.content}
+        onDirty={onDirty}
         conversations={conversations}
       />
       <Button className={ideaButtonClass} type="submit" disabled={idea.archived}>
@@ -202,12 +241,17 @@ function DraftFields({
   )
 }
 
-function SpecificationDraft({
-  idea,
-  state,
-  conversations,
-  onDirty
-}: SpecificationProps & { onDirty: (dirty: boolean) => void }): React.JSX.Element {
+interface SpecificationDraftProps extends SpecificationProps {
+  onDirty: (dirty: boolean) => void
+}
+
+function useSpecificationDraft({ idea, state, onDirty }: SpecificationDraftProps): {
+  revision?: SpecificationRevision
+  form: React.RefObject<HTMLFormElement | null>
+  save: () => Promise<string | null>
+  markDirty: () => void
+  reload: () => void
+} {
   const [revision, setRevision] = useState(() => idea.revisions.at(-1))
   const form = useRef<HTMLFormElement>(null)
   const [dirty, setDirty] = useState(false)
@@ -231,6 +275,9 @@ function SpecificationDraft({
   }
   useTabGuard(`specification:${idea.id}`, {
     dirty,
+    transferError: dirty
+      ? 'Save or discard the specification draft before opening a floating window.'
+      : undefined,
     save,
     discard: clearDirty
   })
@@ -238,6 +285,16 @@ function SpecificationDraft({
     setDirty(true)
     onDirty(true)
   }
+  const reload = (): void => {
+    setRevision(idea.revisions.at(-1))
+    clearDirty()
+  }
+  return { revision, form, save, markDirty, reload }
+}
+
+function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
+  const { idea, conversations } = props
+  const { revision, form, save, markDirty, reload } = useSpecificationDraft(props)
   return (
     <form
       ref={form}
@@ -251,10 +308,8 @@ function SpecificationDraft({
         idea={idea}
         revision={revision}
         conversations={conversations}
-        onReload={() => {
-          setRevision(idea.revisions.at(-1))
-          clearDirty()
-        }}
+        onReload={reload}
+        onDirty={markDirty}
       />
     </form>
   )
@@ -287,6 +342,38 @@ function RevisionRequirements({
   )
 }
 
+function RevisionDecisions({
+  revision,
+  conversations,
+  onSource
+}: { revision: SpecificationRevision } & Pick<
+  SpecificationProps,
+  'conversations' | 'onSource'
+>): React.JSX.Element {
+  return (
+    <>
+      <Text fw={600}>Decisions</Text>
+      {revision.decisions.map((decision) => (
+        <Stack key={decision.id} gap={2}>
+          <Text>{decision.text}</Text>
+          <SourceLinks
+            sources={decision.sources}
+            conversations={conversations}
+            onSource={onSource}
+          />
+        </Stack>
+      ))}
+      <Text fw={600}>Questions at this revision</Text>
+      {revision.questions.map((question) => (
+        <Text key={question.id}>
+          {question.text} ·{' '}
+          {question.answer ?? (question.blocking ? 'Unresolved — blocking' : 'Unresolved')}
+        </Text>
+      ))}
+    </>
+  )
+}
+
 function RevisionContent({
   revision,
   conversations,
@@ -313,24 +400,7 @@ function RevisionContent({
       <Text className="whitespace-pre-wrap">{revision.content.constraints || 'None'}</Text>
       <Text fw={600}>Non-goals</Text>
       <Text className="whitespace-pre-wrap">{revision.content.nonGoals || 'None'}</Text>
-      <Text fw={600}>Decisions</Text>
-      {revision.decisions.map((decision) => (
-        <Stack key={decision.id} gap={2}>
-          <Text>{decision.text}</Text>
-          <SourceLinks
-            sources={decision.sources}
-            conversations={conversations}
-            onSource={onSource}
-          />
-        </Stack>
-      ))}
-      <Text fw={600}>Questions at this revision</Text>
-      {revision.questions.map((question) => (
-        <Text key={question.id}>
-          {question.text} ·{' '}
-          {question.answer ?? (question.blocking ? 'Unresolved — blocking' : 'Unresolved')}
-        </Text>
-      ))}
+      <RevisionDecisions revision={revision} conversations={conversations} onSource={onSource} />
       <SourceLinks
         sources={revision.content.sources}
         conversations={conversations}

@@ -297,6 +297,157 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   })
 })
 
+test('Idea specification protects structural edits, evidence edits, stale drafts and floating transfer', async () => {
+  test.setTimeout(90_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  const idea = await page.evaluate(async () => {
+    const created = await window.api.ideas.request({
+      action: 'create',
+      title: 'Draft safety',
+      objective: 'Preserve unsaved work'
+    })
+    if (!created.ok) throw new Error(created.error)
+    const idea = created.ideas[0]
+    const content = {
+      problem: 'Evidence is fragile',
+      intendedBehavior: 'Retain drafts',
+      constraints: '',
+      nonGoals: '',
+      decisionIds: [],
+      sources: [],
+      requirements: ['Keep local data', 'Keep source references'].map((text) => ({
+        id: crypto.randomUUID(),
+        text,
+        acceptanceCriteria: ['Survives restart'],
+        sources: []
+      }))
+    }
+    const draft = await window.api.ideas.request({
+      action: 'draft',
+      ideaId: idea.id,
+      baseRevisionId: null,
+      content
+    })
+    if (!draft.ok) throw new Error(draft.error)
+    return draft.ideas[0]
+  })
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await page.getByRole('button', { name: 'Open Draft safety', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Message Codex' })
+    .fill('Source for an evidence-only edit')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await page.getByRole('tab', { name: 'Specification', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Remove requirement 2', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Close Draft safety', exact: true }).click()
+  const unsaved = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await expect(unsaved).toBeVisible()
+  await unsaved.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('tab', { name: 'Draft safety', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  await expect(
+    page.getByText('Save or discard the specification draft before opening a floating window.', {
+      exact: true
+    })
+  ).toBeVisible()
+  expect(app!.windows()).toHaveLength(1)
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review revision 2', exact: true })).toBeEnabled()
+  await page.getByRole('combobox', { name: 'Evidence', exact: true }).last().click()
+  await page.getByRole('option', { name: /assistant: Retained response/ }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Review revision 2', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Close Draft safety', exact: true }).click()
+  await expect(unsaved).toBeVisible()
+  await unsaved.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Problem', exact: true })
+    .fill('My retained unsaved problem')
+  await page.evaluate(async (ideaId) => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const idea = state.ideas.find((idea) => idea.id === ideaId)!
+    const base = idea.revisions.at(-1)!
+    const reply = await window.api.ideas.request({
+      action: 'draft',
+      ideaId,
+      baseRevisionId: base.id,
+      content: { ...base.content, problem: 'Another view saved this problem' }
+    })
+    if (!reply.ok) throw new Error(reply.error)
+  }, idea.id)
+  await expect(
+    page.getByText(
+      'The saved specification changed. Your draft is retained; compare revisions before reloading.',
+      { exact: true }
+    )
+  ).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveValue(
+    'My retained unsaved problem'
+  )
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'The specification changed' })
+  ).toBeVisible()
+  await page
+    .getByRole('button', { name: 'Discard draft and reload current revision', exact: true })
+    .click()
+  await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveValue(
+    'Another view saved this problem'
+  )
+})
+
+test('Idea Project removal is rejected before child runs are discarded', async () => {
+  await createAndOpenProject()
+  await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const projectId = state.projects[0].id
+    const idea = await window.api.ideas.request({
+      action: 'create',
+      title: 'Retain Project evidence',
+      objective: 'Preserve child runs',
+      projectId
+    })
+    if (!idea.ok) throw new Error(idea.error)
+    const item = await window.api.projects.request({
+      action: 'createWorkItem',
+      projectId,
+      name: 'Retained child',
+      description: '',
+      assistanceMode: true
+    })
+    if (!item.ok) throw new Error(item.error)
+  })
+  await app!.evaluate(({ ipcMain }) => {
+    const counters = globalThis as { ideaDiscardCount?: number }
+    counters.ideaDiscardCount = 0
+    ipcMain.removeHandler('agent-runs:request')
+    ipcMain.handle('agent-runs:request', (_event, request) => {
+      if (request.action === 'discard') counters.ideaDiscardCount!++
+      return { accepted: true, runs: [] }
+    })
+  })
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await page.getByRole('button', { name: 'Delete Project', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Delete Project', exact: true })
+    .getByRole('button', { name: 'Confirm Delete', exact: true })
+    .click()
+  await expect(page.getByRole('alert')).toContainText('referenced by an Idea')
+  expect(
+    await app!.evaluate(() => (globalThis as { ideaDiscardCount?: number }).ideaDiscardCount)
+  ).toBe(0)
+  expect(
+    await page.evaluate(async () => window.api.projects.request({ action: 'state' }))
+  ).toMatchObject({ ok: true, workItems: [expect.objectContaining({ name: 'Retained child' })] })
+})
+
 test('GitHub summary shows empty branch and PR states and keeps details available', async () => {
   await createWorkItem('Unstarted task')
   const summary = page

@@ -209,6 +209,11 @@ function useAppState(): AppState {
     )
 
   const deleteProject = async (project: Project): Promise<void> => {
+    const reply = await sendRequest({ action: 'delete', projectId: project.id })
+    if (!reply?.ok) {
+      if (reply) setPersistenceError(reply.error)
+      return
+    }
     await Promise.all(
       workItems
         .filter(({ projectId }) => projectId === project.id)
@@ -216,7 +221,6 @@ function useAppState(): AppState {
           window.api.agentRuns.request({ action: 'discard', workItemId })
         )
     )
-    await sendCommand({ action: 'delete', projectId: project.id })
   }
 
   const deleteWorkItem = async (workItem: WorkItem): Promise<void> => {

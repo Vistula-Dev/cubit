@@ -23,12 +23,22 @@ pnpm typecheck
 pnpm lint
 pnpm test
 pnpm build
-pnpm exec playwright test --grep "Idea discovery retains"
+pnpm exec playwright test --grep "Idea discovery|Idea specification|Idea Project removal"
 ```
 
 `tests/ideas.jest.ts` exercises public commands and persistence: repository-free creation/restoration, main-derived directories, forced read-only policy, declined external input, directory-bound session replacement with source context, evidence validation, explicit decision adoption, archive retention, derived-item association locks, immutable reviewed revisions, stale edits/reviews, and blocking questions.
 
 The Electron journey uses real preload/IPC and UI controls. It creates an Idea personally, discusses it, attaches a temporary Git-backed Project, creates a focused Conversation, proposes/adopts a source-linked finding, answers a blocking question, reviews the current revision, creates a subsequent draft, archives/reopens, and restarts Electron to verify the retained tab and historical review. It also attempts stale review through the public API.
+
+Additional Electron regressions verify that requirement-only and evidence-only changes activate the unsaved-change guard and disable review; floating-window transfer is blocked until the specification is saved/discarded; another view's revision preserves local edits and rejects stale saving; and rejected Project deletion never discards child Runs.
+
+## Recorded verification — 24 October 2026
+
+- `pnpm typecheck`, `pnpm lint`, explicit Prettier, and production build passed.
+- `pnpm test`: 123 Node tests passed, one skipped; 88 Jest tests passed.
+- All three Idea Electron journeys passed, including the draft-safety and no-cascade deletion regressions.
+- The complete Electron suite run passed 75 of its then-76 tests. The GitHub automatic-publication preference test timed out on a modal overlay intercepting its reopen click; the isolated rerun passed. The final two additional Idea regressions and the existing Project editor test were checked separately after review fixes.
+- Standards and specification reviews have no remaining blocking findings. Real-provider behavior was not exercised; runtime checks use the fake provider.
 
 ## Manual journey
 
