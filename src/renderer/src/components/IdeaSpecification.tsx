@@ -1,4 +1,19 @@
-import { Button, Group, Select, Stack, Table, Text, Textarea, Title } from '@mantine/core'
+import { DotsThreeIcon, PencilSimpleIcon } from '@phosphor-icons/react'
+import { ConversationActionGroup } from './ConversationActionGroup'
+import SpecificationDocument from './SpecificationDocument'
+import {
+  ActionIcon,
+  Badge,
+  Button,
+  Group,
+  Menu,
+  Select,
+  Stack,
+  Table,
+  Text,
+  Textarea,
+  Title
+} from '@mantine/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Conversation } from '../../../shared/conversations'
 import type {
@@ -198,18 +213,15 @@ function readSpecification(form: HTMLFormElement, idea: Idea): SpecificationCont
 }
 
 function DraftFields({
-  idea,
   revision,
   conversations,
-  onReload,
   onDirty,
   generated,
   resetKey
-}: Pick<SpecificationProps, 'idea' | 'conversations'> & {
+}: Pick<SpecificationProps, 'conversations'> & {
   revision?: SpecificationRevision
   generated: { id: string; content: SpecificationContent } | null
   resetKey: number
-  onReload: () => void
   onDirty: () => void
 }): React.JSX.Element {
   return (
@@ -224,37 +236,20 @@ function DraftFields({
         onDirty={onDirty}
         conversations={conversations}
       />
-      <Button className={ideaButtonClass} type="submit" disabled={idea.archived}>
-        Save specification draft
-      </Button>
-      {(idea.revisions.at(-1)?.id ?? null) !== (revision?.id ?? null) && (
-        <Stack>
-          <Text>
-            The saved specification changed. Your draft is retained; compare revisions before
-            reloading.
-          </Text>
-          <Button
-            className={ideaButtonClass}
-            onClick={() => {
-              onReload()
-            }}
-          >
-            Discard draft and reload current revision
-          </Button>
-        </Stack>
-      )}
     </Stack>
   )
 }
 
 interface SpecificationDraftProps extends SpecificationProps {
   onDirty: (dirty: boolean) => void
+  onRevision: (id: string | null) => void
 }
 
 function useSpecificationDraft({
   idea,
   state,
   onDirty,
+  onRevision,
   active,
   conversationId,
   conversations
@@ -269,9 +264,13 @@ function useSpecificationDraft({
   form: React.RefObject<HTMLFormElement | null>
   save: () => Promise<string | null>
   markDirty: () => void
+  editing: boolean
+  content?: SpecificationContent
+  toggleEdit: () => void
   reload: () => void
 } {
   const [revision, setRevision] = useState(() => idea.revisions.at(-1))
+  useEffect(() => onRevision(revision?.id ?? null), [revision?.id, onRevision])
   const form = useRef<HTMLFormElement>(null)
   const [generated, setGenerated] = useState<{ id: string; content: SpecificationContent } | null>(
     null
@@ -279,6 +278,12 @@ function useSpecificationDraft({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [resetKey, setResetKey] = useState(0)
+  const [editing, setEditing] = useState(false)
+  const [preview, setPreview] = useState<{ key: string; content: SpecificationContent } | null>(
+    null
+  )
+  const key = `${generated?.id ?? revision?.id ?? 'new'}:${resetKey}`
+  const content = preview?.key === key ? preview.content : (generated?.content ?? revision?.content)
   const attempted = useRef(false)
   const [dirty, setDirty] = useState(false)
   const clearDirty = (): void => {
@@ -297,6 +302,7 @@ function useSpecificationDraft({
     if (!reply)
       return 'The specification could not be saved. Reload and compare the current revision.'
     clearDirty()
+    setEditing(false)
     setGenerated(null)
     setRevision(reply.find((record) => record.id === idea.id)?.revisions.at(-1))
     return null
@@ -311,6 +317,13 @@ function useSpecificationDraft({
     save,
     discard: clearDirty
   })
+  const toggleEdit = (): void => {
+    if (editing && form.current) {
+      if (!form.current.reportValidity()) return
+      setPreview({ key, content: readSpecification(form.current, idea) })
+    }
+    setEditing(!editing)
+  }
   const markDirty = (): void => {
     setDirty(true)
     onDirty(true)
@@ -367,69 +380,207 @@ function useSpecificationDraft({
     form,
     save,
     markDirty,
+    editing,
+    content,
+    toggleEdit,
     reload
   }
 }
 
-function DraftGenerationControls({
+type SpecificationDraftControls = Omit<ReturnType<typeof useSpecificationDraft>, 'form'>
+
+function SpecificationDraftMenu({
   draft,
   archived
 }: {
-  draft: ReturnType<typeof useSpecificationDraft>
+  draft: SpecificationDraftControls
   archived: boolean
 }): React.JSX.Element {
   return (
-    <Stack gap="xs" mb="sm">
-      <Group>
-        <Button
-          className={ideaButtonClass}
-          loading={draft.pending}
-          disabled={archived || draft.dirty}
+    <Menu>
+      <Menu.Target>
+        <ActionIcon
+          aria-label="Specification actions"
+          variant="subtle"
+          className="!text-foreground"
+        >
+          <DotsThreeIcon aria-hidden size={18} />
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown className="!bg-background-secondary !text-foreground">
+        <Menu.Item
+          className="!text-foreground"
+          disabled={archived || draft.dirty || draft.pending}
           onClick={() => void draft.generate()}
         >
-          {draft.pending ? 'Drafting from discussion…' : 'Draft from discussion'}
+          Draft from discussion
+        </Menu.Item>
+        <Menu.Item
+          className="!text-foreground"
+          disabled={draft.pending || !draft.dirty}
+          onClick={draft.reload}
+        >
+          Discard edits
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  )
+}
+
+function DraftGenerationControls({
+  draft,
+  idea
+}: {
+  draft: SpecificationDraftControls
+  idea: Idea
+}): React.JSX.Element {
+  const archived = idea.archived
+  const reviewed = idea.revisions.find((revision) => revision.id === draft.revision?.id)?.reviewedAt
+  return (
+    <Group justify="space-between" mb="sm">
+      <Badge
+        role="status"
+        aria-label="Specification status"
+        className="!bg-foreground !text-background !normal-case"
+        size="lg"
+      >
+        {draft.pending
+          ? 'Preparing specification'
+          : draft.dirty
+            ? 'Proposal · unsaved'
+            : draft.revision
+              ? `Revision ${draft.revision.number}${reviewed ? ' · Reviewed' : ' · Draft'}`
+              : 'No specification yet'}
+      </Badge>
+      <SpecificationDraftMenu draft={draft} archived={archived} />
+    </Group>
+  )
+}
+
+function SpecificationDraftActions({
+  archived,
+  draft
+}: {
+  archived: boolean
+  draft: SpecificationDraftControls
+}): React.JSX.Element {
+  const { editing, content, toggleEdit } = draft
+  return (
+    <Group justify="center" mt="md">
+      <ConversationActionGroup label="Specification draft actions">
+        <Button
+          radius="xl"
+          className="!bg-background-secondary !text-foreground hover:!bg-foreground/10"
+          leftSection={<PencilSimpleIcon aria-hidden size={16} />}
+          disabled={draft.pending || archived}
+          onClick={toggleEdit}
+        >
+          {editing ? 'Preview specification' : 'Edit specification'}
         </Button>
-        {draft.dirty && (
-          <Button variant="subtle" className="!text-foreground" onClick={draft.reload}>
-            Discard edits
-          </Button>
-        )}
-      </Group>
-      {draft.dirty && (
-        <Text size="sm">
-          Check this draft and save it when ready. Save or discard edits before regenerating.
-        </Text>
-      )}
-      {draft.error && <Text role="alert">{draft.error}</Text>}
+        <Button
+          radius="xl"
+          className={ideaButtonClass}
+          aria-label="Save specification draft"
+          type="submit"
+          disabled={draft.pending || archived || (!content && !editing)}
+        >
+          Save draft
+        </Button>
+      </ConversationActionGroup>
+    </Group>
+  )
+}
+
+function SpecificationStaleNotice({
+  idea,
+  draft
+}: {
+  idea: Idea
+  draft: SpecificationDraftControls
+}): React.JSX.Element | null {
+  if ((idea.revisions.at(-1)?.id ?? null) === (draft.revision?.id ?? null)) return null
+  return (
+    <Stack gap="xs" mt="sm">
+      <Text>
+        {draft.dirty
+          ? 'The saved specification changed. Your draft is retained; compare revisions before reloading.'
+          : 'A newer specification revision is available. Load it before reviewing.'}
+      </Text>
+      <Button className={ideaButtonClass} disabled={draft.pending} onClick={draft.reload}>
+        {draft.dirty ? 'Discard draft and reload current revision' : 'Load current revision'}
+      </Button>
     </Stack>
   )
 }
 
+function SpecificationDraftBody({
+  draft,
+  ...props
+}: SpecificationDraftProps & {
+  draft: SpecificationDraftControls
+}): React.JSX.Element {
+  const { editing, content } = draft
+  const decisions = (
+    draft.dirty
+      ? props.idea.findings.filter((finding) => finding.status === 'adopted')
+      : (draft.revision?.decisions ?? [])
+  ).filter((decision) => content?.decisionIds.includes(decision.id))
+  return (
+    <>
+      {draft.pending ? (
+        <Text role="status">Drafting from discussion…</Text>
+      ) : (
+        !editing && (
+          <SpecificationDocument
+            content={content}
+            questions={
+              draft.dirty
+                ? props.idea.questions
+                : (draft.revision?.questions ?? props.idea.questions)
+            }
+            decisions={decisions}
+            conversations={props.conversations}
+            onSource={props.onSource}
+          />
+        )
+      )}
+      <fieldset
+        hidden={!editing}
+        disabled={draft.pending || props.idea.archived}
+        className="m-0 min-w-0 border-0 p-0"
+      >
+        <DraftFields
+          revision={draft.revision}
+          generated={draft.generated}
+          resetKey={draft.resetKey}
+          conversations={props.conversations}
+          onDirty={draft.markDirty}
+        />
+      </fieldset>
+    </>
+  )
+}
+
 function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
-  const { idea, conversations } = props
-  const draft = useSpecificationDraft(props)
-  const { revision, generated, pending, form, save, markDirty, reload } = draft
+  const { form, ...draft } = useSpecificationDraft(props)
   return (
     <form
       ref={form}
-      onChange={markDirty}
+      onChange={draft.markDirty}
       onSubmit={async (event) => {
         event.preventDefault()
-        await save()
+        await draft.save()
       }}
     >
-      <DraftGenerationControls draft={draft} archived={idea.archived} />
-      <fieldset disabled={pending} className="m-0 min-w-0 border-0 p-0">
-        <DraftFields
-          idea={idea}
-          revision={revision}
-          generated={generated}
-          resetKey={draft.resetKey}
-          conversations={conversations}
-          onReload={reload}
-          onDirty={markDirty}
-        />
-      </fieldset>
+      <DraftGenerationControls draft={draft} idea={props.idea} />
+      <SpecificationDraftBody {...props} draft={draft} />
+      <SpecificationStaleNotice idea={props.idea} draft={draft} />
+      {draft.error && (
+        <Text role="alert" mt="sm">
+          {draft.error}
+        </Text>
+      )}
+      <SpecificationDraftActions archived={props.idea.archived} draft={draft} />
     </form>
   )
 }
@@ -599,35 +750,61 @@ function RevisionComparison({
   )
 }
 
+function SpecificationReview({
+  idea,
+  state,
+  dirty,
+  revisionId
+}: Pick<SpecificationProps, 'idea' | 'state'> & {
+  dirty: boolean
+  revisionId: string | null
+}): React.JSX.Element | null {
+  const revision = idea.revisions.at(-1)
+  if (!revision) return null
+  const blocking = idea.questions.some((question) => question.blocking && !question.answer)
+  const contextChanged = JSON.stringify(revision.questions) !== JSON.stringify(idea.questions)
+  return (
+    <Stack gap="xs" align="center">
+      <Button
+        radius="xl"
+        className={ideaButtonClass}
+        aria-label={`Review revision ${revision.number}`}
+        disabled={
+          dirty ||
+          idea.archived ||
+          Boolean(revision.reviewedAt) ||
+          blocking ||
+          contextChanged ||
+          revision.id !== revisionId
+        }
+        onClick={() =>
+          void state.request({ action: 'review', ideaId: idea.id, revisionId: revision.id })
+        }
+      >
+        Mark reviewed
+      </Button>
+      {blocking && (
+        <Text size="sm">
+          Resolve the blocking questions before marking this specification reviewed.
+        </Text>
+      )}
+      {!blocking && contextChanged && (
+        <Text size="sm">Questions changed. Save an updated draft before marking it reviewed.</Text>
+      )}
+    </Stack>
+  )
+}
+
 export default function IdeaSpecification(props: SpecificationProps): React.JSX.Element {
   const [dirty, setDirty] = useState(false)
-  const revision = props.idea.revisions.at(-1)
-  const blocking = props.idea.questions.some((question) => question.blocking && !question.answer)
+  const [revisionId, setRevisionId] = useState<string | null>(
+    () => props.idea.revisions.at(-1)?.id ?? null
+  )
   return (
     <Stack>
       <Title order={2}>Specification</Title>
-      <SpecificationDraft {...props} onDirty={setDirty} />
-      {revision && (
-        <Group>
-          <Text>
-            Current: revision {revision.number} · {revision.reviewedAt ? 'Reviewed' : 'Draft'}
-          </Text>
-          <Button
-            className={ideaButtonClass}
-            disabled={dirty || props.idea.archived || Boolean(revision.reviewedAt) || blocking}
-            onClick={() =>
-              void props.state.request({
-                action: 'review',
-                ideaId: props.idea.id,
-                revisionId: revision.id
-              })
-            }
-          >
-            Review revision {revision.number}
-          </Button>
-        </Group>
-      )}
-      {blocking && <Text>Unresolved blocking questions prevent specification review.</Text>}
+      <SpecificationDraft {...props} onDirty={setDirty} onRevision={setRevisionId} />
+      <SpecificationReview {...props} dirty={dirty} revisionId={revisionId} />
       {props.idea.revisions.length > 0 && (
         <details>
           <summary className="cursor-pointer text-sm text-foreground-secondary">

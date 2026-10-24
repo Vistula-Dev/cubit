@@ -1,5 +1,6 @@
+import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { Button, Group, Stack, Text } from '@mantine/core'
+import { ActionIcon, Button, Group, Stack, Text, Tooltip } from '@mantine/core'
 import type { IdeaDiscussionSuggestions, IdeaSource } from '../../../shared/ideas'
 import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
 import { SourceLinks } from './IdeaSources'
@@ -8,18 +9,27 @@ import { ideaButtonClass } from '../utils/ideaForms'
 export function DiscussionRefresh({ discovery, idea }: IdeaSidebarContext): React.JSX.Element {
   return (
     <Stack gap="xs">
-      <Text size="sm">
-        Findings, questions, and answers are prepared from your discussion. Confirm what to keep.
-      </Text>
-      <Button
-        variant="subtle"
-        className="!text-foreground self-start"
-        loading={discovery.pending}
-        disabled={idea.archived}
-        onClick={() => void discovery.refresh()}
-      >
-        {discovery.pending ? 'Reading discussion…' : 'Refresh from discussion'}
-      </Button>
+      <Group justify="space-between">
+        <Text size="sm" fw={600}>
+          From discussion
+        </Text>
+        <Tooltip label="Refresh suggestions">
+          <ActionIcon
+            aria-label="Refresh from discussion"
+            variant="subtle"
+            className="!text-foreground"
+            disabled={idea.archived || discovery.pending}
+            onClick={() => void discovery.refresh()}
+          >
+            <ArrowClockwiseIcon aria-hidden size={16} />
+          </ActionIcon>
+        </Tooltip>
+      </Group>
+      {discovery.pending && (
+        <Text size="xs" role="status" className="!text-foreground-secondary">
+          Reading discussion…
+        </Text>
+      )}
       {discovery.error && (
         <Text role="alert" size="sm">
           {discovery.error}
@@ -32,15 +42,22 @@ export function DiscussionRefresh({ discovery, idea }: IdeaSidebarContext): Reac
 function DiscussionSuggestion({
   text,
   sources,
+  caption,
   children,
   ...props
 }: IdeaSidebarContext & {
   text: string
+  caption?: string
   sources: IdeaSource[]
   children: React.ReactNode
 }): React.JSX.Element {
   return (
     <Stack gap="xs" className="border-b border-foreground-secondary/20 pb-3">
+      {caption && (
+        <Text size="xs" className="!text-foreground-secondary">
+          {caption}
+        </Text>
+      )}
       <Text size="sm">{text}</Text>
       <SourceLinks
         sources={sources}
@@ -90,7 +107,7 @@ export function SuggestedFindings(props: IdeaSidebarContext): React.JSX.Element 
   return (
     <Stack gap="sm">
       {findings.map((finding, index) => (
-        <DiscussionSuggestion key={index} {...props} {...finding}>
+        <DiscussionSuggestion key={index} {...props} {...finding} caption="Suggested finding">
           <SuggestionAction
             disabled={props.idea.archived}
             onConfirm={() =>
@@ -113,7 +130,7 @@ export function SuggestedQuestions(props: IdeaSidebarContext): React.JSX.Element
   return (
     <Stack gap="sm">
       {questions.map((question, index) => (
-        <DiscussionSuggestion key={index} {...props} {...question}>
+        <DiscussionSuggestion key={index} {...props} {...question} caption="Suggested question">
           <Text size="xs">
             {question.blocking ? 'Suggested review blocker' : 'Suggested open question'}
           </Text>

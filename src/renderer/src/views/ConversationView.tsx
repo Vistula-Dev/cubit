@@ -49,6 +49,7 @@ interface ConversationViewProps {
   onOpenWorkItem: (workItemId: string) => void
   disabled?: boolean
   onSaveFinding?: (turn: ConversationTurn) => void
+  resultActions?: React.ReactNode
   advisory?: boolean
   source?: { turnId: string; messageId: string }
   project?: Project
@@ -640,6 +641,7 @@ export default function ConversationView({
   project,
   advisory = false,
   onSaveFinding,
+  resultActions,
   disabled = false,
   source
 }: ConversationViewProps): React.JSX.Element {
@@ -788,6 +790,7 @@ export default function ConversationView({
             }}
           />
         )}
+        {!active && resultActions}
         <ConversationComposer
           advisory={advisory}
           implementation={implementation}

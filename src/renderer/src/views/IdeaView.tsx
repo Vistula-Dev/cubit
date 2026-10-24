@@ -17,6 +17,7 @@ import { IdeaOverview, IdeaDecisions } from '../components/IdeaSidebar'
 import IdeaDialogs from '../components/IdeaDialogs'
 import { useTabValue } from '../components/tabContext'
 import IdeaSpecification from '../components/IdeaSpecification'
+import { IdeaSpecificationActions } from '../components/IdeaSpecificationActions'
 import ConversationView from './ConversationView'
 
 type IdeaViewMode = 'discussion' | 'specification'
@@ -50,6 +51,7 @@ interface DiscussionProps extends IdeaWorkspaceContext {
   source: IdeaSource | null
   onFinding: (turn: ConversationTurn) => void
   onResearch: () => void
+  onSpecification: () => void
 }
 
 function ResearchMenu({
@@ -227,6 +229,7 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
           onConversationChange={() => {}}
           onOpenWorkItem={() => {}}
           onSaveFinding={props.onFinding}
+          resultActions={<IdeaSpecificationActions {...props} onOpen={props.onSpecification} />}
           source={props.source?.conversationId === props.selectedId ? props.source : undefined}
         />
       </div>
@@ -393,7 +396,8 @@ function useIdeaWorkspace(props: IdeaViewProps): {
       onSelect,
       source,
       onFinding,
-      onResearch: () => void startResearch()
+      onResearch: () => void startResearch(),
+      onSpecification: () => setMode('specification')
     },
     mode,
     setMode,

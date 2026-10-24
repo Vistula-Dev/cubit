@@ -103,47 +103,36 @@ function QuestionAnswer({
 }
 
 function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
-  const { idea, conversations, onSpecification, onDecisions } = props
-  const blocking = idea.questions.filter((question) => question.blocking && !question.answer).length
-  const proposals = idea.findings.filter((finding) => finding.status === 'proposed').length
-  const revision = idea.revisions.at(-1)
-  const discussed = conversations.some((conversation) =>
+  const revision = props.idea.revisions.at(-1)
+  const blocking = props.idea.questions.filter(
+    (question) => question.blocking && !question.answer
+  ).length
+  const discussed = props.conversations.some((conversation) =>
     conversation.turns.some((turn) => turn.status === 'completed')
   )
-  const text = idea.archived
-    ? 'This Idea is archived. Reopen it to continue.'
-    : blocking
-      ? `Answer ${blocking} blocking question${blocking === 1 ? '' : 's'} below before reviewing the specification.`
-      : proposals
-        ? `Review ${proposals} saved finding${proposals === 1 ? '' : 's'} and decide what to adopt.`
-        : revision?.reviewedAt
-          ? 'Your specification is reviewed. You can keep discussing or create a new revision.'
-          : revision
-            ? 'Read your saved draft and review it when the requirements are ready.'
-            : discussed
-              ? 'Draft a specification from your discussion, then check and edit the result.'
-              : 'Start in the chat: describe the change and ask the agent to explore it.'
   return (
     <Stack gap="xs">
       <Title order={3} size="h5">
-        Next step
+        Specification
       </Title>
-      <Text size="sm">{text}</Text>
-      {revision && (
-        <Text size="xs" className="!text-foreground-secondary">
-          Revision {revision.number}: {revision.reviewedAt ? 'Reviewed' : 'Draft'}
+      <Text size="sm" className="!text-foreground-secondary">
+        {revision
+          ? `Revision ${revision.number} · ${revision.reviewedAt ? 'Reviewed' : 'Draft'}`
+          : discussed
+            ? 'No saved specification yet.'
+            : 'Start with a conversation about your idea.'}
+      </Text>
+      {blocking > 0 && (
+        <Text size="xs">
+          {blocking} open question{blocking === 1 ? '' : 's'} block review.
         </Text>
       )}
-      {!idea.archived && !blocking && proposals > 0 && (
-        <Button className={ideaButtonClass} onClick={onDecisions}>
-          Review findings
-        </Button>
-      )}
-      {(!idea.archived || revision) && (
+      {(!props.idea.archived || revision) && (
         <Button
-          className={proposals ? '!text-foreground' : ideaButtonClass}
-          variant={proposals ? 'subtle' : 'filled'}
-          onClick={onSpecification}
+          radius="xl"
+          className="!bg-background !text-foreground hover:!bg-foreground/10"
+          disabled={!revision && !discussed}
+          onClick={props.onSpecification}
         >
           {revision ? 'Open specification' : 'Draft specification'}
         </Button>
@@ -215,7 +204,7 @@ export function IdeaOverview(props: IdeaSidebarContext): React.JSX.Element {
         </Group>
         {!props.idea.questions.length && (
           <Text size="sm" className="!text-foreground-secondary">
-            No open questions saved.
+            No tracked questions yet.
           </Text>
         )}
         <SuggestedQuestions {...props} />
