@@ -42,11 +42,13 @@ import {
 } from './conversationSelectAppearance'
 
 interface ComposerProps {
+  advisory?: boolean
   implementation?: boolean
   active: boolean
   blocked: boolean
   defaultPermission: ConversationPermission
   disabled: boolean
+  conversationId?: string
   projectId?: string
   workItemId: string | null
   target: ConversationModelTarget | null
@@ -81,12 +83,14 @@ const permissionOptions = [
 ] as const
 
 export function ConversationComposer({
+  advisory = false,
   implementation = false,
   active,
   blocked,
   defaultPermission,
   disabled,
   projectId,
+  conversationId,
   workItemId,
   target,
   targets,
@@ -169,7 +173,8 @@ export function ConversationComposer({
   const [selectedBranch, setBranch] = useTabValue<string | null>('message-branch', null)
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
-  const writable = permission !== 'restricted'
+  const effectivePermission = advisory ? 'restricted' : permission
+  const writable = effectivePermission !== 'restricted'
   const branch =
     (selectedBranch ?? (writable ? context?.primaryBranch : context?.currentBranch)) || null
   const branchOptions = context?.branches.map(({ name }) => ({
@@ -238,7 +243,7 @@ export function ConversationComposer({
           : false
       if (writable && selected && !selected.owned && !confirmUnownedBranch) return
       await onSend(prompt.trim() || 'Please inspect the attached files.', {
-        permission,
+        permission: effectivePermission,
         branch: branch ?? undefined,
         confirmUnownedBranch,
         attachments
@@ -326,9 +331,10 @@ export function ConversationComposer({
             onSendShortcut={() => void send()}
             parseMarkdownPaste
             skillContext={
-              projectId
+              projectId || conversationId
                 ? {
                     projectId,
+                    conversationId,
                     target,
                     disabled: active || disabled || blocked || sending
                   }
@@ -365,7 +371,7 @@ export function ConversationComposer({
               <Select
                 {...conversationSelectAppearance}
                 aria-label="Permission level"
-                data={permissionOptions
+                data={(advisory ? [permissionOptions[0]] : permissionOptions)
                   .filter(({ value }) => !implementation || value !== 'restricted')
                   .map(({ value, label }) => ({ value, label }))}
                 disabled={active}
@@ -387,7 +393,7 @@ export function ConversationComposer({
                     4.5
                   )
                 }}
-                value={permission}
+                value={effectivePermission}
               />
               {permission !== 'allowAll' && (
                 <Tooltip

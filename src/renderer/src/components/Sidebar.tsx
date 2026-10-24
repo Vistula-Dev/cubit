@@ -43,6 +43,7 @@ interface SidebarProps {
   currentProjectId: string | null
   currentWorkItemId: string | null
   onDeleteConversation: (conversation: Conversation) => void
+  onOpenIdeas: () => void
   onNewProject: () => void
   onOpenConversation: (conversation: Conversation, permanent?: boolean) => void
   onOpenInbox: (permanent?: boolean) => void
@@ -676,6 +677,17 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
           </Popover>
         </Group>
         <Group gap={2} wrap="nowrap">
+          <Tooltip label="Ideas">
+            <ActionIcon
+              aria-label="Ideas"
+              className="sidebar-button"
+              onClick={props.onOpenIdeas}
+              size="lg"
+              variant="subtle"
+            >
+              <ChatCircleTextIcon aria-hidden size={20} />
+            </ActionIcon>
+          </Tooltip>
           <Tooltip label="Inbox">
             <ActionIcon
               aria-label="Inbox"

@@ -1,0 +1,399 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { setTimeout as delay } from 'node:timers/promises'
+import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
+import type { Idea, IdeaRequest, SpecificationContent } from '../src/shared/ideas.ts'
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
+import { ProjectService } from '../src/main/projects/ProjectService.ts'
+import { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import { IdeaService } from '../src/main/ideas/IdeaService.ts'
+
+let directory: string
+let persistence: PersistenceService
+let conversations: ConversationService
+let ideas: IdeaService
+let runtime: OwnedProcess | undefined
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'cubit-ideas-'))
+  persistence = new PersistenceService(directory)
+  const projects = new ProjectService(persistence)
+  conversations = new ConversationService(
+    (id) => projects.executionDirectory(id),
+    async () => {
+      throw new Error('No runtime needed for creation.')
+    },
+    () => {},
+    persistence
+  )
+  ideas = new IdeaService(persistence, projects, conversations)
+})
+
+afterEach(async () => {
+  await conversations.flush()
+  await runtime?.stop()
+  runtime = undefined
+  await rm(directory, { recursive: true, force: true })
+})
+
+async function command(input: IdeaRequest): Promise<Idea> {
+  const reply = await ideas.request(input)
+  if (!reply.ok) throw new Error(reply.error)
+  return reply.ideas[0]
+}
+
+async function waitForTurn(id: string): Promise<string> {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const reply = await conversations.request({ action: 'read', conversationId: id })
+    if (reply.ok && reply.conversation?.status === 'completed')
+      return reply.conversation.turns.at(-1)!.assistantText
+    await delay(10)
+  }
+  throw new Error('Turn did not complete.')
+}
+
+const fakeRuntime = String.raw`
+const send = value => process.stdout.write(JSON.stringify(value) + '\n');
+let thread = 0, turn = 0, context = '';
+require('node:readline').createInterface({input: process.stdin}).on('line', line => {
+  const m = JSON.parse(line), p = m.params;
+  if (m.method === 'thread/resume') throw new Error('Must replace directory-bound thread');
+  if (m.method === 'skills/list') return send({id:m.id,result:{data:[{cwd:p.cwds[0],skills:[],errors:[]}]}});
+  if (m.method === 'thread/start') {
+    if (p.sandbox !== 'read-only' || p.approvalPolicy !== 'never') throw new Error('Unsafe thread');
+    context = JSON.stringify({cwd:p.cwd, instructions:p.developerInstructions});
+    return send({id:m.id,result:{thread:{id:'thread-'+(++thread)}}});
+  }
+  if (m.method === 'turn/start') {
+    if (p.sandboxPolicy.type !== 'readOnly' || p.sandboxPolicy.networkAccess || p.approvalPolicy !== 'never') throw new Error('Unsafe Turn');
+    const id='turn-'+(++turn), params={threadId:p.threadId,turnId:id};
+    send({id:m.id,result:{turn:{id,status:'inProgress'}}});
+    send({id:'external-'+turn,method:'item/tool/requestUserInput',params:{...params,itemId:'external',questions:[]}});
+    send({method:'item/agentMessage/delta',params:{...params,itemId:'answer',delta:context}});
+    send({method:'turn/completed',params:{threadId:p.threadId,turn:{id,status:'completed'}}});
+  }
+});`
+
+test('personal Turns stay read-only and Project attachment replaces sessions with retained source context', async () => {
+  runtime = new OwnedProcess(
+    process.execPath,
+    ['-e', fakeRuntime],
+    process.env,
+    directory,
+    true,
+    () => {}
+  )
+  const projects = new ProjectService(persistence)
+  conversations = new ConversationService(
+    (id) => projects.executionDirectory(id),
+    async () => ({ process: runtime! }),
+    () => {},
+    persistence
+  )
+  ideas = new IdeaService(persistence, projects, conversations)
+  const idea = await command({ action: 'create', title: 'Discovery', objective: 'Keep evidence' })
+  const conversationId = idea.conversationIds[0]
+  expect(
+    await conversations.request({
+      action: 'send',
+      conversationId,
+      prompt: 'Original personal evidence',
+      permission: 'allowAll'
+    })
+  ).toMatchObject({ ok: true })
+  const personal = JSON.parse(await waitForTurn(conversationId))
+  expect(personal.cwd).toBe(join(directory, 'advisory', idea.id))
+  expect(personal.instructions).toContain('external side effects')
+  expect(await conversations.request({ action: 'read', conversationId })).toMatchObject({
+    ok: true,
+    conversation: {
+      turns: [{ activities: [expect.objectContaining({ type: 'userInput', status: 'declined' })] }]
+    }
+  })
+  await promisify(execFile)('git', ['init', directory], { windowsHide: true })
+  const projectReply = await projects.request({
+    action: 'create',
+    name: 'Repo',
+    description: '',
+    color: 'theme',
+    repositoryLocation: directory
+  })
+  if (!projectReply.ok) throw new Error(projectReply.error)
+  const projectId = projectReply.projects[0].id
+  await command({ action: 'attach', ideaId: idea.id, projectId })
+  expect(
+    await conversations.request({
+      action: 'send',
+      conversationId,
+      prompt: 'Use repository evidence',
+      permission: 'allowAll'
+    })
+  ).toMatchObject({ ok: true })
+  const attached = JSON.parse(await waitForTurn(conversationId))
+  expect(attached.cwd).toBe(directory)
+  expect(attached.instructions).toContain('Original personal evidence')
+  expect(attached.instructions).toContain(conversationId)
+  expect(await projects.request({ action: 'delete', projectId })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Idea')
+  })
+  expect(await conversations.request({ action: 'delete', conversationId })).toMatchObject({
+    ok: false
+  })
+  expect(
+    await conversations.request({ action: 'promote', conversationId, turnId: randomUUID() })
+  ).toMatchObject({ ok: false })
+  expect(
+    await conversations.request({
+      action: 'send',
+      conversationId,
+      prompt: 'Switch branch',
+      branch: 'other'
+    })
+  ).toMatchObject({ ok: false })
+  const state = await persistence.load()
+  expect(state).toMatchObject({ ok: true, value: { workItems: [] } })
+})
+
+test('derived Work Items lock Project association and Project-owned Ideas start with repository context', async () => {
+  const execute = promisify(execFile)
+  const projects = new ProjectService(persistence)
+  await execute('git', ['init', directory], { windowsHide: true })
+  const first = await projects.request({
+    action: 'create',
+    name: 'First',
+    description: '',
+    color: 'theme',
+    repositoryLocation: directory
+  })
+  const second = await projects.request({
+    action: 'create',
+    name: 'Second',
+    description: '',
+    color: 'theme',
+    repositoryLocation: directory
+  })
+  if (!first.ok || !second.ok) throw new Error('Could not create Projects')
+  const projectId = first.projects[0].id
+  const otherProjectId = second.projects[1].id
+  const idea = await command({
+    action: 'create',
+    title: 'Project discovery',
+    objective: 'Preserve derivation',
+    projectId
+  })
+  expect(idea.projectId).toBe(projectId)
+  const created = await projects.request({
+    action: 'createWorkItem',
+    projectId,
+    name: 'Derived item',
+    description: '',
+    assistanceMode: true
+  })
+  if (!created.ok) throw new Error(created.error)
+  expect(
+    (
+      await persistence.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) => ({
+            ...item,
+            sourceSpecification: { ideaId: idea.id, revisionId: randomUUID() }
+          }))
+        }
+      }))
+    ).ok
+  ).toBe(true)
+  expect(
+    await ideas.request({ action: 'attach', ideaId: idea.id, projectId: otherProjectId })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('derived Work Items') })
+  const retained = await command({ action: 'archive', ideaId: idea.id, archived: true })
+  expect(retained.projectId).toBe(projectId)
+  expect(await projects.request({ action: 'state' })).toMatchObject({
+    ok: true,
+    workItems: [expect.objectContaining({ name: 'Derived item' })]
+  })
+})
+
+test('focused findings retain evidence and conflicting proposals require explicit human adoption', async () => {
+  runtime = new OwnedProcess(
+    process.execPath,
+    ['-e', fakeRuntime],
+    process.env,
+    directory,
+    true,
+    () => {}
+  )
+  const projects = new ProjectService(persistence)
+  conversations = new ConversationService(
+    (id) => projects.executionDirectory(id),
+    async () => ({ process: runtime! }),
+    () => {},
+    persistence
+  )
+  ideas = new IdeaService(persistence, projects, conversations)
+  let idea = await command({ action: 'create', title: 'Research', objective: 'Reconcile evidence' })
+  idea = await command({ action: 'focus', ideaId: idea.id, title: 'Storage research' })
+  const conversationId = idea.conversationIds[1]
+  await conversations.request({ action: 'send', conversationId, prompt: 'Compare storage' })
+  await waitForTurn(conversationId)
+  const reply = await conversations.request({ action: 'read', conversationId })
+  if (!reply.ok || !reply.conversation) throw new Error('Missing Conversation')
+  const turn = reply.conversation.turns[0]
+  const source = { conversationId, turnId: turn.id, messageId: turn.messages.at(-1)!.id }
+  idea = await command({
+    action: 'propose',
+    ideaId: idea.id,
+    text: 'Use SQLite',
+    sources: [source]
+  })
+  idea = await command({
+    action: 'propose',
+    ideaId: idea.id,
+    text: 'Use JSON files',
+    sources: [source]
+  })
+  expect(idea.findings.map((finding) => finding.status)).toEqual(['proposed', 'proposed'])
+  idea = await command({
+    action: 'decide',
+    ideaId: idea.id,
+    findingId: idea.findings[0].id,
+    status: 'adopted'
+  })
+  expect(idea.findings.map((finding) => finding.status)).toEqual(['adopted', 'proposed'])
+  expect(idea.findings[0].sources).toEqual([source])
+  expect(
+    await ideas.request({
+      action: 'propose',
+      ideaId: idea.id,
+      text: 'Invalid evidence',
+      sources: [{ ...source, messageId: randomUUID() }]
+    })
+  ).toMatchObject({ ok: false })
+  await command({ action: 'archive', ideaId: idea.id, archived: true })
+  expect(
+    await conversations.request({ action: 'send', conversationId, prompt: 'Do more' })
+  ).toMatchObject({ ok: false })
+  const reopened = await command({ action: 'archive', ideaId: idea.id, archived: false })
+  expect(reopened.findings).toEqual(idea.findings)
+  expect(reopened.conversationIds).toEqual(idea.conversationIds)
+})
+
+function specification(): SpecificationContent {
+  return {
+    problem: 'Discovery needs durability',
+    intendedBehavior: 'Restore evidence after restart',
+    requirements: [
+      {
+        id: randomUUID(),
+        text: 'Persist Ideas',
+        acceptanceCriteria: ['An Idea reopens after restart'],
+        sources: []
+      }
+    ],
+    constraints: 'Local storage',
+    nonGoals: 'Cloud synchronization',
+    decisionIds: [],
+    sources: []
+  }
+}
+
+test('review is atomic for an exact revision and cannot bypass blocking or changed questions', async () => {
+  let idea = await command({
+    action: 'create',
+    title: 'Specification',
+    objective: 'Review exact content'
+  })
+  idea = await command({
+    action: 'question',
+    ideaId: idea.id,
+    text: 'Which storage?',
+    blocking: true
+  })
+  const content = specification()
+  idea = await command({ action: 'draft', ideaId: idea.id, baseRevisionId: null, content })
+  const first = idea.revisions[0]
+  expect(
+    await ideas.request({ action: 'review', ideaId: idea.id, revisionId: first.id })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('blocking') })
+  idea = await command({
+    action: 'answer',
+    ideaId: idea.id,
+    questionId: idea.questions[0].id,
+    answer: 'JSON'
+  })
+  expect(
+    await ideas.request({ action: 'review', ideaId: idea.id, revisionId: first.id })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('changed') })
+  idea = await command({ action: 'draft', ideaId: idea.id, baseRevisionId: first.id, content })
+  const second = idea.revisions[1]
+  expect(
+    await ideas.request({ action: 'review', ideaId: idea.id, revisionId: first.id })
+  ).toMatchObject({ ok: false })
+  idea = await command({ action: 'review', ideaId: idea.id, revisionId: second.id })
+  const accepted = structuredClone(idea.revisions[1])
+  expect(accepted.reviewedAt).not.toBeNull()
+  idea = await command({
+    action: 'draft',
+    ideaId: idea.id,
+    baseRevisionId: second.id,
+    content: { ...content, nonGoals: 'Remote publication' }
+  })
+  expect(idea.revisions[1]).toEqual(accepted)
+  expect(idea.revisions[2].reviewedAt).toBeNull()
+  expect(idea.revisions[2].content.requirements[0].id).toBe(content.requirements[0].id)
+  expect(
+    await ideas.request({ action: 'draft', ideaId: idea.id, baseRevisionId: second.id, content })
+  ).toMatchObject({ ok: false })
+  const current = idea.revisions[2]
+  const [review, edit] = await Promise.all([
+    ideas.request({ action: 'review', ideaId: idea.id, revisionId: current.id }),
+    ideas.request({ action: 'draft', ideaId: idea.id, baseRevisionId: current.id, content })
+  ])
+  expect(review.ok).toBe(true)
+  expect(edit.ok && edit.ideas[0].revisions.at(-1)?.reviewedAt).toBeNull()
+})
+
+test('a personal Idea and its main Conversation restore without a Git Project', async () => {
+  const created = await ideas.request({
+    action: 'create',
+    title: 'Explore offline planning',
+    objective: 'Plan without a repository'
+  })
+  if (!created.ok) throw new Error(created.error)
+  expect(created).toMatchObject({ ok: true })
+  if (!created.ok) return
+  expect(created.ideas).toHaveLength(1)
+  const idea = created.ideas[0]
+  expect(idea.projectId).toBeNull()
+  expect(idea.conversationIds).toHaveLength(1)
+  const restored = new IdeaService(
+    new PersistenceService(directory),
+    new ProjectService(persistence),
+    conversations
+  )
+  expect(await restored.request({ action: 'state' })).toEqual(created)
+  expect(await persistence.load()).toMatchObject({ ok: true, value: { projects: [] } })
+  expect(await conversations.load()).toEqual({ ok: true, value: undefined })
+  expect(
+    await conversations.request({ action: 'read', conversationId: idea.conversationIds[0] })
+  ).toMatchObject({
+    ok: true,
+    conversation: { projectId: null, title: 'Explore offline planning' }
+  })
+  expect(
+    (
+      await ideas.request({
+        action: 'create',
+        title: 'Unsafe',
+        objective: 'Escape',
+        directory: 'C:\\'
+      })
+    ).ok
+  ).toBe(false)
+})

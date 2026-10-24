@@ -53,7 +53,7 @@ const implementationInstructions = `Implement through an iterative conversation.
 
 export class CodexConversation {
   readonly id: string
-  readonly projectId: string
+  readonly projectId: string | null
   private readonly record: ConversationRecord
   private readonly emit: ChangeListener
   private process?: OwnedProcess
@@ -88,7 +88,7 @@ export class CodexConversation {
   private attachmentDirectory?: string
 
   constructor(
-    projectId: string,
+    projectId: string | null,
     emit: ChangeListener,
     saved?: ConversationRecord,
     initialTarget: ConversationModelTarget | null = null

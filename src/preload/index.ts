@@ -1,3 +1,4 @@
+import { ideaRequestSchema, ideaReplySchema, type IdeaAPI } from '../shared/ideas'
 import { contextBridge, ipcRenderer } from 'electron'
 import { githubRequestSchema, githubReplySchema } from '../shared/integrations/github/contracts'
 import type { IntegrationsAPI } from '../shared/integrations/contracts'
@@ -31,6 +32,7 @@ import {
 } from '../shared/terminal'
 
 interface AppApi {
+  ideas: IdeaAPI
   integrations: IntegrationsAPI
   settings: SettingsAPI
   providers: ProviderAPI
@@ -44,6 +46,20 @@ interface AppApi {
 
 // Custom APIs for renderer
 const api: AppApi = {
+  ideas: {
+    request: async (input) =>
+      ideaReplySchema.parse(
+        await ipcRenderer.invoke('ideas:request', ideaRequestSchema.parse(input))
+      ),
+    onChanged: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, input: unknown): void => {
+        const result = ideaReplySchema.safeParse(input)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('ideas:changed', receive)
+      return () => ipcRenderer.removeListener('ideas:changed', receive)
+    }
+  },
   integrations: {
     github: {
       request: async (request) => {

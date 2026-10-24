@@ -1,0 +1,254 @@
+import { randomUUID } from 'node:crypto'
+import {
+  ideaSchema,
+  ideaReplySchema,
+  ideaRequestSchema,
+  type Idea,
+  type IdeaRequest,
+  type IdeaSource,
+  type IdeaReply
+} from '../../shared/ideas.ts'
+import type { ConversationRecord } from '../../shared/conversations.ts'
+import type { PersistedAppState } from '../persistence/schemas.ts'
+import type { PersistenceService } from '../persistence/PersistenceService.ts'
+import type { ProjectService } from '../projects/ProjectService.ts'
+import type { ConversationService } from '../conversations/ConversationService.ts'
+
+export class IdeaService {
+  constructor(
+    private readonly persistence: PersistenceService,
+    private readonly projects: ProjectService,
+    private readonly conversations: ConversationService
+  ) {}
+
+  private queue: Promise<unknown> = Promise.resolve()
+
+  request(input: unknown): Promise<IdeaReply> {
+    const result = this.queue.then(() => this.execute(input))
+    this.queue = result.catch(() => undefined)
+    return result
+  }
+
+  private async execute(input: unknown): Promise<IdeaReply> {
+    const parsed = ideaRequestSchema.safeParse(input)
+    if (!parsed.success) return { ok: false, error: 'Invalid Idea request.' }
+    const command = parsed.data
+    try {
+      if (command.action === 'create') {
+        if (command.projectId) await this.projects.executionDirectory(command.projectId)
+        const record = this.conversations.newAdvisoryRecord(command.title)
+        const now = new Date().toISOString()
+        const idea: Idea = {
+          id: randomUUID(),
+          title: command.title,
+          objective: command.objective,
+          projectId: command.projectId ?? null,
+          archived: false,
+          conversationIds: [record.id],
+          findings: [],
+          questions: [],
+          revisions: [],
+          createdAt: now,
+          updatedAt: now
+        }
+        const saved = await this.persistence.update((state) => ({
+          ok: true,
+          value: {
+            ...state,
+            ideas: [...state.ideas, idea],
+            conversations: [...state.conversations, record]
+          }
+        }))
+        if (!saved.ok) throw new Error(saved.error.message)
+        this.conversations.restoreAdvisory(record)
+      } else if (command.action !== 'state') {
+        if (command.action === 'attach') await this.projects.executionDirectory(command.projectId)
+        const state = await this.persistence.load()
+        if (!state.ok) throw new Error(state.error.message)
+        const idea = state.value.ideas.find(({ id }) => id === command.ideaId)
+        if (!idea) throw new Error('Idea was not found.')
+        const change = async (): Promise<void> => {
+          const focused =
+            command.action === 'focus'
+              ? this.conversations.newAdvisoryRecord(command.title)
+              : undefined
+          let refreshed: ConversationRecord[] = []
+          const saved = await this.persistence.update((current) => {
+            const record = current.ideas.find(({ id }) => id === command.ideaId)
+            if (!record) throw new Error('Idea was not found.')
+            const next = structuredClone(record)
+            this.apply(command, next, current, focused)
+            next.updatedAt = new Date().toISOString()
+            const records = current.conversations.map((conversation) => {
+              if (command.action !== 'attach' || !next.conversationIds.includes(conversation.id))
+                return conversation
+              return { ...conversation, provider: { threadId: null, turnId: null } }
+            })
+            refreshed =
+              command.action === 'attach'
+                ? records.filter((record) => next.conversationIds.includes(record.id))
+                : focused
+                  ? [focused]
+                  : []
+            return {
+              ok: true,
+              value: {
+                ...current,
+                ideas: current.ideas.map((record) => (record.id === next.id ? next : record)),
+                conversations: focused ? [...records, focused] : records
+              }
+            }
+          })
+          if (!saved.ok) throw new Error(saved.error.message)
+          refreshed.forEach((record) => this.conversations.restoreAdvisory(record))
+        }
+        if (command.action === 'attach' || command.action === 'archive')
+          await this.conversations.withAdvisoryTransition(idea.conversationIds, change)
+        else await change()
+      }
+      const state = await this.persistence.load()
+      if (!state.ok) throw new Error(state.error.message)
+      return ideaReplySchema.parse({ ok: true, ideas: state.value.ideas })
+    } catch (error) {
+      return {
+        ok: false,
+        error: (error instanceof Error ? error.message : 'Idea operation failed.').slice(0, 300)
+      }
+    }
+  }
+  private apply(
+    command: Exclude<IdeaRequest, { action: 'state' | 'create' }>,
+    idea: Idea,
+    state: PersistedAppState,
+    focused?: ConversationRecord
+  ): void {
+    if (idea.archived && command.action !== 'archive')
+      throw new Error('Reopen the Idea before editing it.')
+    switch (command.action) {
+      case 'edit':
+        idea.title = command.title
+        idea.objective = command.objective
+        break
+      case 'archive':
+        idea.archived = command.archived
+        break
+      case 'attach':
+        if (!state.projects.some(({ id }) => id === command.projectId))
+          throw new Error('Project was not found.')
+        if (idea.projectId === command.projectId) break
+        if (
+          state.workItems.some(
+            (item) =>
+              item.sourceSpecification?.ideaId === idea.id ||
+              (item.promotion && idea.conversationIds.includes(item.promotion.sourceConversationId))
+          )
+        )
+          throw new Error(
+            'This Idea has derived Work Items and cannot be reassociated with another Project.'
+          )
+        idea.projectId = command.projectId
+        break
+      case 'focus':
+        idea.conversationIds.push(focused!.id)
+        break
+      case 'propose':
+        this.validateSources(command.sources, idea, state)
+        idea.findings.push({
+          id: randomUUID(),
+          text: command.text,
+          sources: command.sources,
+          status: 'proposed'
+        })
+        break
+      case 'decide': {
+        const finding = idea.findings.find(({ id }) => id === command.findingId)
+        if (!finding) throw new Error('Finding was not found.')
+        finding.status = command.status
+        break
+      }
+      case 'question':
+        idea.questions.push({
+          id: randomUUID(),
+          text: command.text,
+          blocking: command.blocking,
+          answer: null
+        })
+        break
+      case 'answer': {
+        const question = idea.questions.find(({ id }) => id === command.questionId)
+        if (!question) throw new Error('Question was not found.')
+        question.answer = command.answer
+        break
+      }
+      case 'draft': {
+        if ((idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId)
+          throw new Error('The specification changed. Reload before saving your draft.')
+        const ids = command.content.requirements.map(({ id }) => id)
+        if (new Set(ids).size !== ids.length)
+          throw new Error('Requirement identities must be unique.')
+        const decisions = command.content.decisionIds.map((id) => {
+          const finding = idea.findings.find(
+            (finding) => finding.id === id && finding.status === 'adopted'
+          )
+          if (!finding)
+            throw new Error('Specifications may reference only human-adopted decisions.')
+          return { id: finding.id, text: finding.text, sources: finding.sources }
+        })
+        this.validateSources(
+          [
+            ...command.content.sources,
+            ...command.content.requirements.flatMap(({ sources }) => sources)
+          ],
+          idea,
+          state
+        )
+        idea.revisions.push({
+          id: randomUUID(),
+          number: idea.revisions.length + 1,
+          content: command.content,
+          questions: structuredClone(idea.questions),
+          decisions: structuredClone(decisions),
+          createdAt: new Date().toISOString(),
+          reviewedAt: null
+        })
+        break
+      }
+      case 'review': {
+        const revision = idea.revisions.at(-1)
+        if (!revision || revision.id !== command.revisionId)
+          throw new Error('The specification changed. Review the current revision.')
+        if (
+          JSON.stringify(revision.questions) !== JSON.stringify(idea.questions) ||
+          revision.decisions.some(
+            (decision) =>
+              !idea.findings.some(
+                (finding) => finding.id === decision.id && finding.status === 'adopted'
+              )
+          )
+        )
+          throw new Error(
+            'Questions or decisions changed. Save a new specification revision before reviewing.'
+          )
+        if (revision.questions.some((question) => question.blocking && !question.answer))
+          throw new Error('Answer all blocking questions before reviewing the specification.')
+        revision.reviewedAt ??= new Date().toISOString()
+        break
+      }
+    }
+    ideaSchema.parse(idea)
+  }
+
+  private validateSources(sources: IdeaSource[], idea: Idea, state: PersistedAppState): void {
+    for (const source of sources) {
+      const conversation = state.conversations.find(({ id }) => id === source.conversationId)
+      const turn = conversation?.turns.find(({ id }) => id === source.turnId)
+      const message = turn?.messages.find(({ id }) => id === source.messageId)
+      if (
+        !idea.conversationIds.includes(source.conversationId) ||
+        !message ||
+        turn?.status !== 'completed'
+      )
+        throw new Error('Evidence must reference a completed message in this Idea.')
+    }
+  }
+}

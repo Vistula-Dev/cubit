@@ -17,6 +17,8 @@ import {
   conversationReplySchema,
   conversationSkillsEventSchema
 } from '../../shared/conversations.ts'
+import { IdeaService } from '../ideas/IdeaService.ts'
+import { ideaReplySchema } from '../../shared/ideas.ts'
 import { ConversationService } from '../conversations/ConversationService.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ProjectService } from '../projects/ProjectService.ts'
@@ -57,6 +59,28 @@ export async function registerProviders(
     (workItemId) => projects.prepareWorkItemExecutionDirectory(workItemId),
     (input, signal) => manager.estimateDifficulty(input, signal)
   )
+  const ideas = new IdeaService(persistence, projects, conversations)
+  ipcMain.handle('ideas:request', async (event, input: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !window ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !trusted(window, event.senderFrame.url)
+    )
+      throw new Error('Untrusted Idea request.')
+    const reply = ideaReplySchema.parse(await ideas.request(input))
+    if (
+      reply.ok &&
+      typeof input === 'object' &&
+      input !== null &&
+      'action' in input &&
+      input.action !== 'state'
+    )
+      for (const other of BrowserWindow.getAllWindows())
+        if (!other.webContents.isDestroyed() && trusted(other, other.webContents.getURL()))
+          other.webContents.send('ideas:changed', reply)
+    return reply
+  })
   manager.setBeforeShutdown(() => conversations.flush())
   manager.setConversationActivity(() => conversations.hasActiveTurn())
   projects.setConversationActivity(

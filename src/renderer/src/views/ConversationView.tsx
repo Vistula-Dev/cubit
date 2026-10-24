@@ -47,6 +47,9 @@ interface ConversationViewProps {
   conversationId: string | null
   onConversationChange: (selection: ConversationSelection) => void
   onOpenWorkItem: (workItemId: string) => void
+  disabled?: boolean
+  advisory?: boolean
+  source?: { turnId: string; messageId: string }
   project?: Project
 }
 
@@ -463,7 +466,7 @@ function useConversation(
       setConversation((current) => (current?.id === conversationId ? current : null))
     }, 0)
     const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
-      if (next.projectId === projectId && (next.id === conversationId || creatingRef.current))
+      if (next.id === conversationId || (next.projectId === projectId && creatingRef.current))
         setConversation(next)
     })
     const initial = setTimeout(() => {
@@ -503,14 +506,20 @@ function useConversation(
       return Promise.resolve()
     },
     send: async (prompt, options) => {
-      if (!projectId) return
+      if (!projectId && !conversationId) return
       const selectedId = conversationId ?? conversation?.id
       creatingRef.current = !selectedId
       try {
         await request(
           selectedId
             ? { action: 'send', conversationId: selectedId, prompt, ...options }
-            : { action: 'send', projectId, prompt, target: draftTarget ?? undefined, ...options }
+            : {
+                action: 'send',
+                projectId: projectId!,
+                prompt,
+                target: draftTarget ?? undefined,
+                ...options
+              }
         )
       } finally {
         creatingRef.current = false
@@ -606,12 +615,22 @@ export default function ConversationView({
   conversationId,
   onConversationChange,
   onOpenWorkItem,
-  project
+  project,
+  advisory = false,
+  disabled = false,
+  source
 }: ConversationViewProps): React.JSX.Element {
   const { active, respondToPermission, conversation, error, selectTarget, send, stop, target } =
     useConversation(project?.id, conversationId, onConversationChange)
   const { show: showSupportingPanel } = useSupportingPanel()
   const { statuses } = useProviderStatuses()
+  const sourceContainer = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!source || !conversation) return
+    sourceContainer.current
+      ?.querySelector(`[data-turn-id="${source.turnId}"]`)
+      ?.scrollIntoView({ block: 'center' })
+  }, [source, conversation])
   const panelVersion = useRef(0)
   const { workItem } = usePlanningContext(conversation)
   const implementation = conversation?.purpose === 'implementation'
@@ -682,16 +701,26 @@ export default function ConversationView({
           workItem={workItem}
         />
         {workItem && !implementation && <PlanningEstimate workItem={workItem} />}
-        <Stack aria-live="polite">
+        <Stack aria-live="polite" ref={sourceContainer}>
           {conversation?.turns.map((turn) => (
-            <Turn
+            <div
               key={turn.id}
-              conversation={workItem && conversation ? conversation : undefined}
-              onPermission={respondToPermission}
-              onOpenDiff={openDiff}
-              onOpenAttachment={openAttachment}
-              turn={turn}
-            />
+              data-turn-id={turn.id}
+              className={
+                source?.turnId === turn.id
+                  ? 'rounded border border-foreground-secondary p-2'
+                  : undefined
+              }
+            >
+              <Turn
+                key={turn.id}
+                conversation={workItem && conversation ? conversation : undefined}
+                onPermission={respondToPermission}
+                onOpenDiff={openDiff}
+                onOpenAttachment={openAttachment}
+                turn={turn}
+              />
+            </div>
           ))}
         </Stack>
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
@@ -734,6 +763,7 @@ export default function ConversationView({
           />
         )}
         <ConversationComposer
+          advisory={advisory}
           implementation={implementation}
           active={active || estimatePending}
           blocked={modelBlocked || planningBlocked}
@@ -744,7 +774,8 @@ export default function ConversationView({
                 : 'allowAll'
               : 'restricted'
           }
-          disabled={!project}
+          disabled={disabled || (!project && !advisory)}
+          conversationId={advisory ? (conversationId ?? undefined) : undefined}
           projectId={project?.id}
           workItemId={conversation?.workItemId ?? null}
           target={target}

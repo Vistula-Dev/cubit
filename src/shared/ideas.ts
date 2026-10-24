@@ -1,0 +1,134 @@
+import { z } from 'zod'
+
+const id = z.uuid()
+const text = z.string().trim().min(1).max(100_000)
+export const ideaSourceSchema = z.object({ conversationId: id, turnId: id, messageId: id }).strict()
+export type IdeaSource = z.infer<typeof ideaSourceSchema>
+const sources = z.array(ideaSourceSchema).max(1000)
+export const ideaRequirementSchema = z
+  .object({
+    id,
+    text,
+    acceptanceCriteria: z.array(text).min(1).max(100),
+    sources
+  })
+  .strict()
+export const specificationContentSchema = z
+  .object({
+    problem: text,
+    intendedBehavior: text,
+    requirements: z.array(ideaRequirementSchema).min(1).max(1000),
+    constraints: z.string().max(100_000),
+    nonGoals: z.string().max(100_000),
+    decisionIds: z.array(id).max(1000),
+    sources
+  })
+  .strict()
+export type SpecificationContent = z.infer<typeof specificationContentSchema>
+export const specificationRevisionSchema = z
+  .object({
+    id,
+    number: z.number().int().positive(),
+    content: specificationContentSchema,
+    questions: z.array(
+      z
+        .object({ id, text, blocking: z.boolean(), answer: z.string().max(100_000).nullable() })
+        .strict()
+    ),
+    decisions: z.array(z.object({ id, text, sources }).strict()),
+    createdAt: z.iso.datetime(),
+    reviewedAt: z.iso.datetime().nullable()
+  })
+  .strict()
+export type SpecificationRevision = z.infer<typeof specificationRevisionSchema>
+export const ideaSchema = z
+  .object({
+    id,
+    title: z.string().trim().min(1).max(200),
+    objective: text,
+    projectId: id.nullable(),
+    archived: z.boolean(),
+    conversationIds: z.array(id).min(1).max(1000),
+    findings: z
+      .array(
+        z
+          .object({
+            id,
+            text,
+            sources: sources.min(1),
+            status: z.enum(['proposed', 'adopted', 'rejected'])
+          })
+          .strict()
+      )
+      .max(1000),
+    questions: z
+      .array(
+        z
+          .object({
+            id,
+            text,
+            blocking: z.boolean(),
+            answer: z.string().trim().min(1).max(100_000).nullable()
+          })
+          .strict()
+      )
+      .max(1000),
+    revisions: z.array(specificationRevisionSchema).max(1000),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime()
+  })
+  .strict()
+export type Idea = z.infer<typeof ideaSchema>
+
+export const ideaRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('state') }).strict(),
+  z
+    .object({
+      action: z.literal('create'),
+      title: ideaSchema.shape.title,
+      objective: text,
+      projectId: id.optional()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('edit'),
+      ideaId: id,
+      title: ideaSchema.shape.title,
+      objective: text
+    })
+    .strict(),
+  z.object({ action: z.literal('archive'), ideaId: id, archived: z.boolean() }).strict(),
+  z.object({ action: z.literal('attach'), ideaId: id, projectId: id }).strict(),
+  z.object({ action: z.literal('focus'), ideaId: id, title: ideaSchema.shape.title }).strict(),
+  z.object({ action: z.literal('propose'), ideaId: id, text, sources: sources.min(1) }).strict(),
+  z
+    .object({
+      action: z.literal('decide'),
+      ideaId: id,
+      findingId: id,
+      status: z.enum(['adopted', 'rejected', 'proposed'])
+    })
+    .strict(),
+  z.object({ action: z.literal('question'), ideaId: id, text, blocking: z.boolean() }).strict(),
+  z.object({ action: z.literal('answer'), ideaId: id, questionId: id, answer: text }).strict(),
+  z
+    .object({
+      action: z.literal('draft'),
+      ideaId: id,
+      baseRevisionId: id.nullable(),
+      content: specificationContentSchema
+    })
+    .strict(),
+  z.object({ action: z.literal('review'), ideaId: id, revisionId: id }).strict()
+])
+export type IdeaRequest = z.infer<typeof ideaRequestSchema>
+export const ideaReplySchema = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), ideas: z.array(ideaSchema) }).strict(),
+  z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
+])
+export type IdeaReply = z.infer<typeof ideaReplySchema>
+export interface IdeaAPI {
+  request: (input: IdeaRequest) => Promise<IdeaReply>
+  onChanged: (listener: (reply: IdeaReply) => void) => () => void
+}

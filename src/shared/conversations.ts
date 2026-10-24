@@ -149,7 +149,7 @@ export type ConversationSkill = z.infer<typeof conversationSkillSchema>
 export const conversationRecordSchema = z
   .object({
     id,
-    projectId: id,
+    projectId: id.nullable(),
     title: z.string().min(1).max(200),
     titleIsCustom: z.boolean(),
     turns: z.array(conversationTurnRecordSchema).max(10_000),
@@ -190,7 +190,7 @@ export const conversationRequestSchema = z.union([
     .and(
       z.union([z.object({ projectId: id }).strict(), z.object({ conversationId: id }).strict()])
     ),
-  z.object({ action: z.literal('list'), projectId: id }).strict(),
+  z.object({ action: z.literal('list'), projectId: id.optional() }).strict(),
   z
     .object({
       action: z.literal('rename'),

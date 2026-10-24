@@ -1,0 +1,52 @@
+# Idea discovery testing guide
+
+Task: [Build the Idea discovery workspace](https://app.clickup.com/t/2694726/869fmb3nf).
+
+## Setup
+
+Use the installed dependencies (`pnpm`). No new package is required.
+
+Application persistence changes from schema **3.0 to 4.0**. Existing 3.0 documents are rejected and preserved; there is no migration or automatic reset. Use a separate data directory for this branch:
+
+```powershell
+pnpm build
+pnpm exec electron out/main/index.js --user-data-dir="$env:TEMP\cubit-idea-manual"
+```
+
+Configure an available Codex Model Target through Settings to exercise live discussion. Automated tests use a fake provider and temporary directories and do not require a real model or publish anything.
+
+## Automated checks
+
+```powershell
+pnpm exec jest --runInBand tests/ideas.jest.ts
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm build
+pnpm exec playwright test --grep "Idea discovery retains"
+```
+
+`tests/ideas.jest.ts` exercises public commands and persistence: repository-free creation/restoration, main-derived directories, forced read-only policy, declined external input, directory-bound session replacement with source context, evidence validation, explicit decision adoption, archive retention, derived-item association locks, immutable reviewed revisions, stale edits/reviews, and blocking questions.
+
+The Electron journey uses real preload/IPC and UI controls. It creates an Idea personally, discusses it, attaches a temporary Git-backed Project, creates a focused Conversation, proposes/adopts a source-linked finding, answers a blocking question, reviews the current revision, creates a subsequent draft, archives/reopens, and restarts Electron to verify the retained tab and historical review. It also attempts stale review through the public API.
+
+## Manual journey
+
+1. Open **Ideas** from the navigation bar. Enter a title and objective, leave Project empty, and create the Idea. Its workspace should show main discovery beside details, findings, and specification controls. Project Ideas use the same creation form with an existing Project selected.
+2. Select a Model Target and send a message. Discovery exposes only Restricted permission. Ask for a file write or publication: the runtime must remain read-only and reject requests for extra authority. No Work Item or Run should appear.
+3. Create an existing Git-backed Project through the normal Project controls. Return to the Idea, select **Attach existing Project**, and attach it. The next Turn should use that repository and retain personal discussion. Attaching while an Idea Turn is active must fail with a request to stop it first.
+4. Add a focused Conversation and discuss an alternative. Under **Findings**, select a completed source message and propose a finding. It starts as an unresolved proposal. Adopt it explicitly. Propose a contradictory finding and verify it remains unresolved. Reject it or leave it unresolved. Click a source to select its Conversation and inspect the exact source message.
+5. Under **Details and questions**, add a question marked as blocking. Under **Specification**, enter a problem, intended behavior, a requirement with acceptance criteria (one per line), constraints, non-goals, and evidence. Save revision 1. Review must be disabled while the blocking question is unanswered.
+6. Answer the question as a human. Save a new revision to capture the answer, then review that exact revision. Compare earlier/later revisions. Decisions and requirements should link back to their evidence.
+7. Edit the specification and save. It becomes a new draft; the previous reviewed revision retains its content and review timestamp. Existing requirement identities stay stable. Review is disabled while the editor contains unsaved changes.
+8. Open a second view of the Idea and save another revision there while the first view has unsaved edits. The first view must retain its draft and report the changed saved revision. A stale save must fail. Use **Discard draft and reload current revision** only when ready to discard those edits.
+9. Archive the Idea. The default Ideas list hides it. Enable **Show archived Ideas**, open it, and reopen it. Discussion, findings, questions, and revisions must remain intact. Restart the app and verify the Idea tab and focused discussion restore.
+10. Attempt to delete its referenced Project. Deletion must fail with an actionable retention message. Existing direct Project and Work Item Conversations should still work normally.
+
+Ticket/skill generation, multi-Project ownership, cloud collaboration, and destructive Idea deletion belong outside this task. Specification review never starts implementation or publication.
+
+## Public contract for follow-on work
+
+`window.api.ideas.request` accepts validated commands defined in `src/shared/ideas.ts`; `onChanged` provides current Idea projections across windows. `state` includes archived Ideas and all specification revisions. An Idea's ordered `conversationIds` owns its Conversations; the first is main discovery. Idea Conversations keep `projectId: null`; their effective repository comes from the owning Idea in main. Project attachment always clears provider sessions while retaining durable history.
+
+`draft` requires the exact `baseRevisionId` (or null initially); `review` requires the exact current `revisionId`. Both are checked inside the serialized persistence mutation. Reviewed content, decision snapshots, and question snapshots remain historical. Work Items may identify frozen inputs through `sourceSpecification: { ideaId, revisionId }`; association changes are rejected while such derived Work Items exist. This task does not generate those Work Items.

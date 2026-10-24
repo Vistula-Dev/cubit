@@ -1,3 +1,6 @@
+import { useIdeas, type IdeaState } from './utils/useIdeas'
+import IdeaView from './views/IdeaView'
+import IdeasView from './views/IdeasView'
 import { ConversationNavigationContext } from './components/conversationNavigationContext'
 import { Project } from './models/Project'
 import { type KanbanColumnId, type KanbanItemOrder } from './models/kanban'
@@ -394,11 +397,7 @@ function useWorkspaceConversations(state: AppState): {
   useEffect(() => {
     if (!state.isLoaded) return
     let active = true
-    void Promise.all(
-      state.projects.map(({ id: projectId }) =>
-        window.api.conversations.request({ action: 'list', projectId })
-      )
-    )
+    void Promise.all([window.api.conversations.request({ action: 'list' })])
       .then((replies) => {
         if (!active || replies.some((reply) => !reply.ok)) return
         setConversations(replies.flatMap((reply) => (reply.ok ? (reply.conversations ?? []) : [])))
@@ -460,6 +459,10 @@ function useWorkspaceConversations(state: AppState): {
 function tabTitle(tab: WorkspaceTab, state: AppState, conversations: Conversation[]): string {
   const content = tab.content
   switch (content.kind) {
+    case 'ideas':
+      return 'Ideas'
+    case 'idea':
+      return 'Idea'
     case 'supporting':
       return 'Supporting panel'
     case 'inbox':
@@ -481,8 +484,10 @@ function WorkspaceTabContent({
   tab,
   tabs,
   state,
-  conversations
+  conversations,
+  ideas
 }: {
+  ideas: IdeaState
   tab: WorkspaceTab
   tabs: WorkspaceTabs
   state: AppState
@@ -492,7 +497,7 @@ function WorkspaceTabContent({
   const content = tab.content
   const onSelectionChange = useCallback(
     (selection: ConversationSelection): void => {
-      if (selection.conversationId && selection.projectId)
+      if (selection.conversationId)
         adoptConversation(tab.id, selection.conversationId, selection.projectId)
     },
     [tab.id, adoptConversation]
@@ -500,6 +505,25 @@ function WorkspaceTabContent({
   const openWorkItem = (item: WorkItem, permanent = false): void =>
     tabs.open({ kind: 'workItem', entityId: item.id }, permanent, tab.id)
   switch (content.kind) {
+    case 'ideas':
+      return (
+        <IdeasView
+          state={ideas}
+          projects={state.projects}
+          onOpen={(id) => tabs.open({ kind: 'idea', entityId: id }, true, tab.id)}
+        />
+      )
+    case 'idea': {
+      const idea = ideas.ideas.find((idea) => idea.id === content.entityId)
+      return idea ? (
+        <IdeaView
+          idea={idea}
+          state={ideas}
+          projects={state.projects}
+          conversations={conversations}
+        />
+      ) : null
+    }
     case 'supporting':
       return null
     case 'inbox':
@@ -607,7 +631,10 @@ function WorkspaceNavigation({
           : null
   return (
     <Sidebar
-      conversations={conversations.conversations}
+      onOpenIdeas={() => tabs.open({ kind: 'ideas', entityId: 'all' }, true)}
+      conversations={conversations.conversations.filter(
+        (conversation) => conversation.projectId !== null
+      )}
       currentConversationId={content?.kind === 'conversation' ? content.entityId : null}
       currentProjectId={projectId ?? null}
       currentWorkItemId={content?.kind === 'workItem' ? content.entityId : null}
@@ -637,23 +664,26 @@ function WorkspaceNavigation({
 
 function Workspace(): React.JSX.Element {
   const state = useAppState()
+  const ideas = useIdeas()
   const tabs = useWorkspaceTabs()
   const { setSession } = tabs
   const conversations = useWorkspaceConversations(state)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
-  const ready = state.isLoaded && tabs.loaded && conversations.loaded
+  const ready = state.isLoaded && ideas.loaded && tabs.loaded && conversations.loaded
   useEffect(() => {
     if (!ready) return
     setSession((current) => {
       const valid = current.tabs.filter(({ content }) => {
         if (content.kind === 'supporting') return false
-        if (content.kind === 'inbox') return true
+        if (content.kind === 'inbox' || content.kind === 'ideas') return true
+        if (content.kind === 'idea') return true
         if (content.kind === 'project' || content.kind === 'projectEditor')
           return state.projects.some(({ id }) => id === content.entityId)
         if (content.kind === 'workItem')
           return state.workItems.some(({ id }) => id === content.entityId)
         return (
-          state.projects.some(({ id }) => id === content.projectId) &&
+          (content.projectId === null ||
+            state.projects.some(({ id }) => id === content.projectId)) &&
           (!content.entityId ||
             conversations.conversations.some(({ id }) => id === content.entityId))
         )
@@ -661,7 +691,7 @@ function Workspace(): React.JSX.Element {
       if (valid.length === current.tabs.length) return current
       return pruneWorkspace({ ...current, tabs: valid })
     })
-  }, [ready, state.projects, state.workItems, conversations.conversations, setSession])
+  }, [ready, state.projects, state.workItems, ideas.ideas, conversations.conversations, setSession])
   const active = tabs.session.tabs.find(({ id }) => id === activeTabId(tabs.session))
   const content = active?.content
   const activeConversation =
@@ -682,7 +712,12 @@ function Workspace(): React.JSX.Element {
   const terminalScope = terminalProject?.repositoryLocation
     ? { projectId: terminalProject.id, workItemId: terminalWorkItem?.id ?? null }
     : undefined
-  const title = (tab: WorkspaceTab): string => tabTitle(tab, state, conversations.conversations)
+  const title = (tab: WorkspaceTab): string =>
+    tab.content.kind === 'idea'
+      ? (ideas.ideas.find(
+          (idea) => idea.id === ('entityId' in tab.content ? tab.content.entityId : '')
+        )?.title ?? 'Idea')
+      : tabTitle(tab, state, conversations.conversations)
   return (
     <>
       <ConversationNavigationContext.Provider
@@ -721,6 +756,7 @@ function Workspace(): React.JSX.Element {
             <WorkspaceEditors tabs={tabs} title={title}>
               {(tab) => (
                 <WorkspaceTabContent
+                  ideas={ideas}
                   tab={tab}
                   tabs={tabs}
                   state={state}

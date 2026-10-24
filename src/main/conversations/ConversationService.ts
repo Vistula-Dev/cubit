@@ -12,6 +12,7 @@ import {
 import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { ConversationModelTarget, ConversationRequest } from '../../shared/conversations.ts'
 import { execFile } from 'node:child_process'
+import type { Idea } from '../../shared/ideas.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -146,7 +147,11 @@ export class ConversationService {
       }
       for (const record of result.value.conversations) {
         if (orphaned.has(record.id)) continue
-        if (!canRestoreOrphans && !result.value.projects.some(({ id }) => id === record.projectId))
+        if (
+          record.projectId &&
+          !canRestoreOrphans &&
+          !result.value.projects.some(({ id }) => id === record.projectId)
+        )
           continue
         const recovered = recover(record)
         const conversation = this.create(recovered.projectId, recovered)
@@ -230,7 +235,9 @@ export class ConversationService {
         'conversationId' in request ? this.conversations.get(request.conversationId) : undefined
       if ('conversationId' in request && !conversation)
         return conversationReplySchema.parse({ ok: false, error: 'Conversation was not found.' })
-      const projectId = conversation?.projectId ?? ('projectId' in request ? request.projectId : '')
+      const projectId =
+        conversation?.projectId ??
+        ('projectId' in request ? request.projectId : (conversation?.id ?? ''))
       try {
         const target =
           conversation?.projection().target ?? ('target' in request ? request.target : undefined)
@@ -389,6 +396,10 @@ export class ConversationService {
         try {
           await this.turnDiffTasks.get(conversation.id)
           const current = conversation.projection()
+          const idea = await this.ideaForConversation(current.id)
+          if (idea?.archived) throw new Error('Reopen this Idea before continuing discovery.')
+          if (idea && request.branch)
+            throw new Error('Idea discovery uses the attached Project checkout read-only.')
           const run = (await this.withRun(current)).implementationRun
           const governed = current.purpose === 'implementation' ? run : null
           if (current.purpose === 'implementation' && !governed)
@@ -437,14 +448,15 @@ export class ConversationService {
           let cwd =
             governed || linkedWorkItem?.workspace
               ? await this.workItemDirectory(current.workItemId!)
-              : await this.executionDirectory(conversation.projectId)
+              : await this.conversationDirectory(conversation.projection())
           const planning = Boolean(linkedWorkItem && !governed)
           const planningEstimate = linkedWorkItem?.timeline.findLast(
             ({ type }) => type === 'planning_started'
           )
-          const permission = planning
-            ? 'restricted'
-            : (request.permission ?? (governed ? 'allowAll' : 'restricted'))
+          const permission =
+            planning || idea
+              ? 'restricted'
+              : (request.permission ?? (governed ? 'allowAll' : 'restricted'))
           let temporaryWorktree: string | undefined
           if (request.branch) {
             await executeFile('git', ['show-ref', '--verify', `refs/heads/${request.branch}`], {
@@ -516,7 +528,10 @@ export class ConversationService {
           )
           const skills = skillNames.size
             ? (
-                await this.loadSkills(conversation.projectId, conversation.projection().target)
+                await this.loadSkills(
+                  conversation.projectId ?? conversation.id,
+                  conversation.projection().target
+                )
               ).filter(({ name }) => skillNames.has(name))
             : []
           const beforeTree = permission === 'restricted' ? null : await this.snapshotTree(cwd)
@@ -537,7 +552,11 @@ export class ConversationService {
               governed ? { runId: governed.id, profile: governed.profile } : undefined,
               {
                 permission,
-                developerInstructions: planning ? planningConversationInstructions : undefined,
+                developerInstructions: idea
+                  ? this.ideaInstructions(idea, current)
+                  : planning
+                    ? planningConversationInstructions
+                    : undefined,
                 planningIsAbsurd:
                   planningEstimate?.type === 'planning_started' &&
                   planningEstimate.payload.difficulty === 'absurd',
@@ -556,7 +575,7 @@ export class ConversationService {
             }
             if (temporaryWorktree)
               await executeFile('git', ['worktree', 'remove', '--force', temporaryWorktree], {
-                cwd: await this.executionDirectory(conversation.projectId),
+                cwd: await this.conversationDirectory(conversation.projection()),
                 windowsHide: true
               })
             throw error
@@ -580,7 +599,7 @@ export class ConversationService {
                   }
                 } finally {
                   if (temporaryWorktree) {
-                    const root = await this.executionDirectory(conversation.projectId)
+                    const root = await this.conversationDirectory(conversation.projection())
                     await executeFile('git', ['worktree', 'remove', '--force', temporaryWorktree], {
                       cwd: root,
                       windowsHide: true
@@ -618,6 +637,8 @@ export class ConversationService {
           throw new Error('Choose a supported reasoning effort.')
         await conversation.selectTarget(request.target)
       } else if (request.action === 'delete') {
+        if (await this.ideaForConversation(conversation.id))
+          throw new Error('Archive the Idea to retain its Conversation evidence.')
         if (
           conversation.active ||
           this.planningTasks.has(conversation.id) ||
@@ -666,6 +687,11 @@ export class ConversationService {
             error.message === 'No unaccepted Implementation Plan is available.' ||
             error.message === 'Wait for planning to finish before accepting.' ||
             error.message === 'A Conversation Turn is already active.' ||
+            error.message === 'Reopen this Idea before continuing discovery.' ||
+            error.message === 'Idea discovery uses the attached Project checkout read-only.' ||
+            error.message === 'Archive the Idea to retain its Conversation evidence.' ||
+            error.message ===
+              'Idea discovery cannot be promoted directly. Review its specification first.' ||
             error.message === 'Conversation was not found.' ||
             error.message === 'Choose an available Model Target.' ||
             error.message === 'Choose a supported reasoning effort.' ||
@@ -697,6 +723,11 @@ export class ConversationService {
             error.message ===
               'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.' ||
             error.message === 'A Conversation Turn is already active.' ||
+            error.message === 'Reopen this Idea before continuing discovery.' ||
+            error.message === 'Idea discovery uses the attached Project checkout read-only.' ||
+            error.message === 'Archive the Idea to retain its Conversation evidence.' ||
+            error.message ===
+              'Idea discovery cannot be promoted directly. Review its specification first.' ||
             error.message ===
               'The selected Model Target is unavailable. Retry or choose another target.')
             ? error.message.slice(0, 300)
@@ -767,7 +798,7 @@ export class ConversationService {
     const key = skillCacheKey(projectId, target)
     const cached = this.skillCache.get(key)
     if (cached && !forceReload) return cached.skills
-    const cwd = await this.executionDirectory(projectId)
+    const cwd = await this.scopeDirectory(projectId)
     const connection = await this.connect(new AbortController().signal, target)
     if (!this.skillProcesses.has(connection.process)) {
       this.skillProcesses.add(connection.process)
@@ -805,21 +836,104 @@ export class ConversationService {
     return skills
   }
 
-  private recent(projectId: string): Conversation[] {
+  private recent(projectId?: string): Conversation[] {
     return this.recentConversations(projectId).map((conversation) => conversation.projection())
   }
 
-  private recentConversations(projectId: string): CodexConversation[] {
+  private recentConversations(projectId?: string): CodexConversation[] {
     return [...this.conversations.values()]
-      .filter((conversation) => conversation.projectId === projectId)
+      .filter((conversation) => !projectId || conversation.projectId === projectId)
       .sort((left, right) => {
         const activity = right.projection().updatedAt.localeCompare(left.projection().updatedAt)
         return activity || right.id.localeCompare(left.id)
       })
   }
 
+  private async ideaForConversation(conversationId: string): Promise<Idea | undefined> {
+    const state = await this.persistence?.load()
+    if (state && !state.ok) throw new Error(state.error.message)
+    return state?.ok
+      ? state.value.ideas.find((idea) => idea.conversationIds.includes(conversationId))
+      : undefined
+  }
+
+  private async scopeDirectory(scopeId: string): Promise<string> {
+    const idea = await this.ideaForConversation(scopeId)
+    return idea ? this.ideaDirectory(idea) : this.executionDirectory(scopeId)
+  }
+
+  private async ideaDirectory(idea: Idea): Promise<string> {
+    return idea.projectId
+      ? this.executionDirectory(idea.projectId)
+      : this.persistence!.advisoryDirectory(idea.id)
+  }
+
+  private async conversationDirectory(
+    conversation: Pick<Conversation, 'id' | 'projectId'>
+  ): Promise<string> {
+    if (conversation.projectId) return this.executionDirectory(conversation.projectId)
+    const idea = await this.ideaForConversation(conversation.id)
+    if (!idea) throw new Error('The Conversation has no Idea context.')
+    return this.ideaDirectory(idea)
+  }
+
+  private ideaInstructions(idea: Idea, conversation: Conversation): string {
+    const history = conversation.provider.threadId
+      ? ''
+      : conversation.turns
+          .map((turn) =>
+            turn.messages
+              .map(
+                (message) =>
+                  `[${conversation.id}/${turn.id}/${message.id}] ${message.role}: ${message.content}`
+              )
+              .join('\n')
+          )
+          .join('\n')
+          .slice(-100_000)
+    return `You are discussing Idea ${idea.id}: ${idea.title}. Objective: ${idea.objective}.
+Discovery is advisory and read-only. Never write files, run implementation, create worktrees, commit, publish, deploy, or cause external side effects through tools or MCPs. Findings are proposals; only the human can adopt decisions, answer blocking questions, or review a specification. Repository attachment is context only.
+Retained source Conversation context (latest 100000 characters):\n${history}`
+  }
+
+  async withAdvisoryTransition<T>(ids: string[], operation: () => Promise<T>): Promise<T> {
+    if (ids.some((id) => this.runTransitions.has(id) || this.conversations.get(id)?.active))
+      throw new Error('Stop active Idea Turns before changing Project context.')
+    ids.forEach((id) => this.runTransitions.add(id))
+    try {
+      await Promise.all(ids.map((id) => this.conversations.get(id)?.flush()))
+      return await operation()
+    } finally {
+      ids.forEach((id) => this.runTransitions.delete(id))
+    }
+  }
+
+  newAdvisoryRecord(title: string): ConversationRecord {
+    return { ...toRecord(this.create(null).projection()), title, titleIsCustom: true }
+  }
+
+  restoreAdvisory(record: ConversationRecord): void {
+    for (const [key, cached] of this.skillCache)
+      if (cached.projectId === record.id) {
+        this.skillCache.delete(key)
+        void this.loadSkills(record.id, cached.target, true)
+          .then((skills) =>
+            this.emitSkills({
+              projectId: record.id,
+              skills: publicSkills(skills),
+              target: cached.target
+            })
+          )
+          .catch(() => undefined)
+      }
+    this.conversations.get(record.id)?.dispose()
+    const conversation = this.create(null, record)
+    this.conversations.set(record.id, conversation)
+    this.emit({ conversation: conversation.projection() })
+  }
+
   private create(
-    projectId: string,
+    projectId: string | null,
     saved?: ConversationRecord,
     initialTarget: Conversation['target'] = this.defaultTarget()
   ): CodexConversation {
@@ -892,6 +1006,9 @@ export class ConversationService {
     if (!this.persistence) throw new Error('Conversation promotion is unavailable.')
     const conversation = this.conversations.get(conversationId)?.projection()
     if (!conversation) throw new Error('Conversation was not found.')
+    if (!conversation.projectId)
+      throw new Error('Idea discovery cannot be promoted directly. Review its specification first.')
+    const projectId = conversation.projectId
     if (conversation.workItemId) throw new Error('Conversation is already bound to a Work Item.')
     const objective = conversation.turns[0]?.messages.find(({ role }) => role === 'user')
     const selectedTurn = conversation.turns.find(({ id }) => id === turnId)
@@ -899,7 +1016,7 @@ export class ConversationService {
     if (!objective || selectedTurn?.status !== 'completed' || !design?.content.trim())
       throw new Error('Choose a completed assistant design.')
 
-    const cwd = await this.executionDirectory(conversation.projectId)
+    const cwd = await this.conversationDirectory(conversation)
     const dirtyFiles = await repositoryStatus(cwd)
     const now = new Date().toISOString()
     const workItemId = randomUUID()
@@ -928,7 +1045,7 @@ export class ConversationService {
             ...state.workItems,
             {
               id: workItemId,
-              projectId: conversation.projectId,
+              projectId,
               name: conversationTitleFromPrompt(objective.content),
               description: `## Objective\n\n${objective.content}\n\n## Design\n\n${design.content}`,
               assistanceMode: true,
@@ -1570,7 +1687,7 @@ export class ConversationService {
         const pending = await repositoryChanges(workingDirectory, 'HEAD')
         const project = workItemState.value.projects.find(({ id }) => id === workItem.projectId)!
         const message = await generateCommitMessage(
-          current.projectId,
+          workItem.projectId,
           workingDirectory,
           run.profile.target,
           project.commitInstructions,
@@ -1934,6 +2051,7 @@ export class ConversationService {
       }
       if (
         changed &&
+        changed.projectId &&
         state.projects.length > 0 &&
         !state.projects.some(({ id }) => id === changed.projectId)
       ) {

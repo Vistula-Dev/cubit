@@ -172,6 +172,131 @@ test('Cubit branding is visible and the explicit data directory is preserved', a
   expect(await app!.evaluate(({ app }) => app.getPath('userData'))).toBe(userData)
 })
 
+test('Idea discovery retains personal history, focused decisions and exact reviewed revisions after restart', async () => {
+  test.setTimeout(90_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Offline discovery')
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Retain research before choosing a repository')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Offline discovery', exact: true })).toBeVisible()
+  await page
+    .getByRole('textbox', { name: 'Message Codex' })
+    .fill('Personal evidence before attachment')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  const personal = await page.evaluate(async () => {
+    const reply = await window.api.ideas.request({ action: 'state' })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.ideas[0]
+  })
+  expect(personal.projectId).toBeNull()
+  const repository = join(userData, 'idea-repository')
+  await mkdir(repository)
+  execFileSync('git', ['init', repository], { windowsHide: true })
+  await createProject(repository)
+  await page.getByRole('tab', { name: 'Offline discovery', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Attach existing Project', exact: true }).click()
+  await page.getByRole('option', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('button', { name: 'Attach Project', exact: true }).click()
+  await expect(page.getByText('Context: E2E project', { exact: true })).toBeVisible()
+  await page
+    .getByRole('textbox', { name: 'Focused Conversation title', exact: true })
+    .fill('Storage research')
+  await page.getByRole('button', { name: 'Add focused Conversation', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Investigate local storage')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await page.getByRole('tab', { name: 'Findings', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Proposed finding', exact: true })
+    .fill('Keep evidence in local storage')
+  await page.getByRole('combobox', { name: 'Finding source messages', exact: true }).click()
+  await page
+    .getByRole('option', { name: /Storage research · assistant: Retained response/ })
+    .click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Propose finding', exact: true }).click()
+  await expect(page.getByText('Unresolved proposal', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Adopt decision', exact: true }).click()
+  await expect(page.getByText('Human-confirmed decision', { exact: true })).toBeVisible()
+  await page
+    .getByRole('button', { name: 'Storage research: Retained response', exact: true })
+    .click()
+  await expect(page.getByRole('region', { name: 'Source message', exact: true })).toContainText(
+    'Retained response'
+  )
+  await page.getByRole('tab', { name: 'Details and questions', exact: true }).click()
+  await page.getByRole('textbox', { name: 'New question', exact: true }).fill('Which format?')
+  await page.getByRole('checkbox', { name: 'Blocks specification review', exact: true }).check()
+  await page.getByRole('button', { name: 'Add question', exact: true }).click()
+  await page.getByRole('tab', { name: 'Specification', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Problem', exact: true }).fill('Evidence gets lost')
+  await page
+    .getByRole('textbox', { name: 'Intended behavior', exact: true })
+    .fill('Reopen all evidence')
+  await page.getByRole('textbox', { name: 'Requirement 1', exact: true }).fill('Persist Ideas')
+  await page
+    .getByRole('textbox', { name: 'Acceptance criteria 1 (one per line)', exact: true })
+    .fill('An Idea reopens after restart')
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
+  await page.getByRole('tab', { name: 'Details and questions', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Human answer', exact: true }).fill('JSON')
+  await page.getByRole('button', { name: 'Save answer', exact: true }).click()
+  await page.getByRole('tab', { name: 'Specification', exact: true }).click()
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  const stale = await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const idea = state.ideas[0]
+    return window.api.ideas.request({
+      action: 'review',
+      ideaId: idea.id,
+      revisionId: idea.revisions[0].id
+    })
+  })
+  expect(stale).toMatchObject({ ok: false })
+  await page.getByRole('button', { name: 'Review revision 2', exact: true }).click()
+  await expect(page.getByText('Current: revision 2 · Reviewed', { exact: true })).toBeVisible()
+  await page.getByRole('textbox', { name: 'Non-goals', exact: true }).fill('Cloud storage')
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(page.getByText('Current: revision 3 · Draft', { exact: true })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('idea-specification.png') })
+  await page.getByRole('button', { name: 'Archive Idea', exact: true }).click()
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Open Offline discovery', exact: true })
+  ).toHaveCount(0)
+  await page.getByRole('checkbox', { name: 'Show archived Ideas', exact: true }).check()
+  await page.getByRole('button', { name: 'Open Offline discovery', exact: true }).click()
+  await page.getByRole('button', { name: 'Reopen Idea', exact: true }).click()
+  await app!.close()
+  app = undefined
+  await launchApp()
+  await expect(page.getByRole('tab', { name: 'Offline discovery', exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Offline discovery', exact: true }).click()
+  await page.getByRole('tab', { name: 'Specification', exact: true }).click()
+  await expect(page.getByText('Current: revision 3 · Draft', { exact: true })).toBeVisible()
+  const restored = await page.evaluate(async () => window.api.ideas.request({ action: 'state' }))
+  expect(restored).toMatchObject({
+    ok: true,
+    ideas: [
+      {
+        id: personal.id,
+        archived: false,
+        revisions: [{ reviewedAt: null }, { reviewedAt: expect.any(String) }, { reviewedAt: null }]
+      }
+    ]
+  })
+})
+
 test('GitHub summary shows empty branch and PR states and keeps details available', async () => {
   await createWorkItem('Unstarted task')
   const summary = page
@@ -2923,6 +3048,7 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
     join(persistence, 'app-state.json'),
     JSON.stringify({
       schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      ideas: [],
       projects: [
         {
           id: projectId,
@@ -3280,6 +3406,7 @@ test('right sidebar switches from task conversation changes to Kanban overview a
     join(persistence, 'app-state.json'),
     JSON.stringify({
       schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      ideas: [],
       projects: [
         {
           id: projectId,
