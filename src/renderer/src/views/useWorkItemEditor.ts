@@ -48,8 +48,12 @@ export function useWorkItemEditor(
   }
   const queue = useRef<Promise<string | null> | null>(null)
   const save = (): Promise<string | null> => {
-    const originalName = draft.current.name
-    const next = { ...draft.current, name: originalName.trim() }
+    const originalName = workItem.externalTask ? workItem.name : draft.current.name
+    const next = {
+      ...draft.current,
+      name: originalName.trim(),
+      description: workItem.externalTask ? workItem.description : draft.current.description
+    }
     if (
       !queue.current &&
       next.name === workItem.name &&
@@ -82,8 +86,8 @@ export function useWorkItemEditor(
   }
   useTabGuard('work-item-edit', {
     dirty:
-      name !== workItem.name ||
-      description !== workItem.description ||
+      (!workItem.externalTask &&
+        (name !== workItem.name || description !== workItem.description)) ||
       assistanceMode !== workItem.assistanceMode,
     save,
     discard: () => {

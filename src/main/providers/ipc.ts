@@ -55,7 +55,8 @@ export async function registerProviders(
     (runId) => manager.releaseImplementationRun(runId),
     (workItemId) => projects.workItemExecutionDirectory(workItemId),
     (workItemId) => projects.prepareWorkItemExecutionDirectory(workItemId),
-    (input, signal) => manager.estimateDifficulty(input, signal)
+    (input, signal) => manager.estimateDifficulty(input, signal),
+    (workItemId) => projects.beforeWorkItemExecution(workItemId)
   )
   manager.setBeforeShutdown(() => conversations.flush())
   manager.setConversationActivity(() => conversations.hasActiveTurn())
