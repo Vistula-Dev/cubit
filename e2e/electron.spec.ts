@@ -60,6 +60,7 @@ lines.on('line', (line) => {
       { name: 'review', description: 'Review this change', path: reviewSkillPath, scope: 'repo', enabled: true },
       { name: 'ask-matt', description: 'Ask Matt about this code', path: require('node:path').join(process.env.USERPROFILE, 'skills', 'ask-matt', 'SKILL.md'), scope: 'repo', enabled: true },
       { name: 'docs', description: 'Write documentation', path: require('node:path').join(process.env.USERPROFILE, 'skills', 'docs', 'SKILL.md'), scope: 'repo', enabled: true }
+      ,{ name: 'suite:template-with-a-long-skill-name', description: 'Requires a missing runtime capability', path: require('node:path').join(process.env.USERPROFILE, 'skills', 'blocked', 'SKILL.md'), scope: 'user', enabled: true }
     ], errors: [] }] })
   }
   if (request.method === 'thread/start' || request.method === 'thread/resume') {
@@ -128,14 +129,15 @@ lines.on('line', (line) => {
 `
 
 async function configureFakeCodex(): Promise<void> {
-  for (const name of ['review', 'docs', 'ask-matt']) {
+  for (const name of ['review', 'docs', 'ask-matt', 'blocked']) {
     const packagePath = join(userData, 'skills', name)
     await mkdir(packagePath, { recursive: true })
     await writeFile(join(packagePath, 'SKILL.md'), `# ${name}\nPropose reviewed content.`)
     await writeFile(
       join(packagePath, 'cubit-skill.json'),
       JSON.stringify({
-        slots: name === 'ask-matt' ? [] : ['planning', 'specification', 'implementation', 'review']
+        slots: name === 'ask-matt' ? [] : ['planning', 'specification', 'implementation', 'review'],
+        ...(name === 'blocked' ? { tools: ['delegation'] } : {})
       })
     )
   }
@@ -3496,14 +3498,19 @@ test('Project preset inspection and replacement persist and dispatch the selecte
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
   const flow = page.getByRole('region', { name: 'Prescribed skill flow' })
   await expect(flow).toContainText('Planning → Implementation → Review remains fixed')
-  await expect(flow).toContainText('Agents never commit')
+  await flow.getByRole('button', { name: /^Cubit adaptations/ }).click()
+  const planningDetails = flow.getByRole('article', { name: 'planning step' })
+  await planningDetails.getByRole('button', { name: 'Inputs & approval', exact: true }).click()
+  await expect(planningDetails.getByText('Existing Planning acceptance')).toBeVisible()
+  await expect(flow.getByText(/Agents never commit/)).toBeVisible()
+  await flow.getByRole('button', { name: /^Cubit adaptations/ }).click()
   const planning = flow.getByRole('combobox', { name: 'planning skill', exact: true })
   await planning.click()
   await page.getByRole('option', { name: /^docs · repo/ }).click()
-  await expect(flow).toContainText('configuration revision 1')
+  await expect(flow).toContainText('Revision 1')
   await planning.click()
   await page.getByRole('option', { name: /^review · repo/ }).click()
-  await expect(flow).toContainText('configuration revision 2')
+  await expect(flow).toContainText('Revision 2')
   await page.reload()
   await expect(flow.getByRole('combobox', { name: 'planning skill', exact: true })).toHaveValue(
     /^review · repo/
@@ -3532,6 +3539,45 @@ test('Project preset inspection and replacement persist and dispatch the selecte
   await page.screenshot({
     path: join(process.cwd(), 'output/playwright/prescribed-skill-flow.png'),
     fullPage: true
+  })
+})
+
+test('preset diagnostics stay collapsed, filter by status, and reveal individual package details', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 1000))
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const flow = page.getByRole('region', { name: 'Prescribed skill flow' })
+  await expect(flow.getByRole('article')).toHaveCount(6)
+  await expect(flow.getByRole('textbox', { name: 'Search installed skills' })).not.toBeVisible()
+  await expect(flow.getByText(/requires unsupported runtime tools/)).not.toBeVisible()
+  await flow.scrollIntoViewIfNeeded()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/prescribed-flow-readable.png')
+  })
+  const diagnostics = flow.getByRole('button', { name: /^Installed skill diagnostics/ })
+  await expect(diagnostics).toContainText('4 installed · 2 ready · 1 blocked')
+  await diagnostics.click()
+  await flow.getByRole('button', { name: 'Blocked (1)', exact: true }).click()
+  const blocked = flow.getByRole('button', { name: /template-with-a-long-skill-name/ })
+  await expect(blocked).toBeVisible()
+  await expect(flow.getByRole('button', { name: /^docs repo/ })).not.toBeVisible()
+  await blocked.click()
+  await expect(flow.getByText(/requires unsupported runtime tools: delegation/)).toBeVisible()
+  await expect(flow.getByText(/skills[\\/]blocked[\\/]SKILL.md/)).toBeVisible()
+  const search = flow.getByRole('textbox', { name: 'Search installed skills' })
+  await search.fill('not-an-installed-skill')
+  await expect(flow.getByText('No matching skills.', { exact: true })).toBeVisible()
+  await search.fill('template')
+  await expect(blocked).toBeVisible()
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700))
+  await blocked.scrollIntoViewIfNeeded()
+  const width = await blocked.evaluate((element) => ({
+    element: element.getBoundingClientRect().width,
+    parent: element.parentElement!.getBoundingClientRect().width
+  }))
+  expect(width.element).toBeLessThanOrEqual(width.parent)
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/prescribed-diagnostics-narrow.png')
   })
 })
 

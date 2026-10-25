@@ -1,4 +1,6 @@
-import { Button, Select, Stack, Text, Paper } from '@mantine/core'
+import { Badge, Button, Group, Select, Stack, Text, Paper } from '@mantine/core'
+import { ArrowClockwiseIcon, LockSimpleIcon } from '@phosphor-icons/react'
+import { ProjectSkillCatalog, SkillDisclosure, SkillStatus } from './ProjectSkillCatalog'
 import { useEffect, useState } from 'react'
 import type { ConversationReply } from '../../../shared/conversations'
 import {
@@ -14,6 +16,7 @@ interface PresetStepProps {
   data: PresetReply
   busy: boolean
   onSelect: (skillId: string) => void
+  index: number
 }
 
 function PresetSkillChoice({ step, data, busy, onSelect }: PresetStepProps): React.JSX.Element {
@@ -25,7 +28,7 @@ function PresetSkillChoice({ step, data, busy, onSelect }: PresetStepProps): Rea
   const available = compatible.some(({ skill }) => skill.id === selected?.id)
   const options = compatible.map(({ skill }) => ({
     value: skill.id,
-    label: `${skill.name} · ${skill.scope} · ${skill.path}`
+    label: `${skill.name} · ${skill.scope} · ${skill.id.slice(0, 8)}`
   }))
   if (selected && !available)
     options.push({
@@ -35,10 +38,12 @@ function PresetSkillChoice({ step, data, busy, onSelect }: PresetStepProps): Rea
   return (
     <>
       <Select
-        label={`${step.slot} skill`}
+        aria-label={`${step.slot} skill`}
         value={selected?.id ?? null}
         data={options}
-        placeholder={`Missing ${step.skill}; choose a compatible installed skill`}
+        placeholder={
+          compatible.length ? 'Choose an installed skill' : 'No compatible skill installed'
+        }
         disabled={busy || !compatible.length}
         searchable
         allowDeselect={false}
@@ -54,10 +59,54 @@ function PresetSkillChoice({ step, data, busy, onSelect }: PresetStepProps): Rea
       />
       {selected && !available && (
         <Text role="status" size="sm">
-          Selected method is unavailable or incompatible. Review its requirements below.
+          This selection is unavailable. Open skill diagnostics below for details.
         </Text>
       )}
     </>
+  )
+}
+
+function StepField({
+  label,
+  children
+}: {
+  label: string
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <div>
+      <Text size="xs" className="!text-foreground-secondary">
+        {label}
+      </Text>
+      <Text size="sm" mt={4}>
+        {children}
+      </Text>
+    </div>
+  )
+}
+
+function StepHeading({ step, data, index }: PresetStepProps): React.JSX.Element {
+  const selected = data.preset?.selections[step.slot]
+  const entry = data.compatibility?.find(({ skill }) =>
+    selected ? skill.id === selected.id : skill.name === step.skill
+  )
+  const status = entry?.errors.length
+    ? 'blocked'
+    : selected && entry?.slots.includes(step.slot)
+      ? 'ready'
+      : 'missing'
+  return (
+    <Group justify="space-between" gap="xs">
+      <Group gap="xs">
+        <span className="flex size-7 items-center justify-center rounded-full bg-foreground/10 text-xs text-foreground-secondary">
+          {index + 1}
+        </span>
+        <Text size="sm" fw={600} className="capitalize">
+          {step.slot}
+        </Text>
+      </Group>
+      <SkillStatus status={status} />
+    </Group>
   )
 }
 
@@ -65,43 +114,82 @@ function PresetStep(props: PresetStepProps): React.JSX.Element {
   const { step } = props
   return (
     <Paper
+      component="article"
+      aria-label={`${step.slot} step`}
       withBorder
-      p="sm"
-      className="!border-foreground-secondary/30 !bg-background !text-foreground"
+      p="md"
+      className="!flex !min-w-0 !flex-col !gap-4 !rounded-xl !border-foreground-secondary/20 !bg-background !text-foreground"
     >
-      <Stack gap="xs">
-        <Text fw={600} className="capitalize">
-          {step.slot}: {step.purpose}
+      <StepHeading {...props} />
+      <Text size="sm" className="!text-foreground-secondary">
+        {step.purpose}
+      </Text>
+      <div className="mt-auto">
+        <Text size="xs" mb={6} fw={600}>
+          Selected skill
         </Text>
-        <Text size="sm">
-          Inputs: {step.inputs}. Output: {step.output}.
-        </Text>
-        <Text size="sm">Gate: {step.gate}.</Text>
         <PresetSkillChoice {...props} />
-      </Stack>
+      </div>
+      <StepField label="Result">{step.output}</StepField>
+      <SkillDisclosure label="Inputs & approval">
+        <Stack gap="sm">
+          <StepField label="Inputs">{step.inputs}</StepField>
+          <StepField label="Human gate">{step.gate}</StepField>
+        </Stack>
+      </SkillDisclosure>
     </Paper>
   )
 }
 
 function PresetRequirements({ data }: { data: PresetReply }): React.JSX.Element {
+  const catalog = data.compatibility ?? []
+  const ready = catalog.filter(({ slots, errors }) => slots.length && !errors.length).length
+  const blocked = catalog.filter(({ errors }) => errors.length).length
+  return (
+    <Stack gap="xs">
+      <SkillDisclosure
+        label="Installed skill diagnostics"
+        description={`${catalog.length} installed · ${ready} ready · ${blocked} blocked. Expand to search and inspect requirements.`}
+      >
+        <ProjectSkillCatalog catalog={catalog} />
+      </SkillDisclosure>
+      <SkillDisclosure
+        label="Cubit adaptations"
+        description="Safety, approvals, and how skills run inside Cubit"
+      >
+        <ul className="m-0 list-disc space-y-3 pl-5 text-sm text-foreground-secondary">
+          {skillAdaptations.map((adaptation) => (
+            <li key={adaptation}>{adaptation}</li>
+          ))}
+        </ul>
+      </SkillDisclosure>
+    </Stack>
+  )
+}
+
+function PresetSummary({ data }: { data: PresetReply }): React.JSX.Element {
   return (
     <>
-      <Text fw={600}>Cubit adaptations</Text>
-      {skillAdaptations.map((adaptation) => (
-        <Text size="sm" key={adaptation}>
-          {adaptation}
+      <Group gap="xs">
+        <Badge
+          className="!border-foreground-secondary/20 !bg-foreground/10 !text-foreground !normal-case"
+          variant="outline"
+        >
+          Matt v1
+        </Badge>
+        <Text size="xs" className="!text-foreground-secondary">
+          {data.presetConfigured
+            ? `Revision ${data.preset?.revision}`
+            : 'Preview · select a skill to enable'}
         </Text>
-      ))}
-      <Text fw={600}>Installed method requirements</Text>
-      {data.compatibility?.map(({ skill, errors, slots }) => (
-        <Text size="sm" key={skill.id}>
-          {skill.name} · {skill.scope} · {skill.path}:{' '}
-          {errors.join(' ') ||
-            (slots.length
-              ? `Compatible: ${slots.join(', ')}`
-              : 'Direct mentions only; no declared slot contract.')}
-        </Text>
-      ))}
+      </Group>
+      <Text size="sm" className="!text-foreground-secondary">
+        Choose a skill for each step. Changes apply to future attempts.
+      </Text>
+      <Group gap={6} wrap="nowrap" className="!text-foreground-secondary">
+        <LockSimpleIcon size={14} className="shrink-0" aria-hidden />
+        <Text size="xs">Planning → Implementation → Review remains fixed.</Text>
+      </Group>
     </>
   )
 }
@@ -116,23 +204,20 @@ function PresetDetails({
   select: (slot: PrescribedStep['slot'], skillId: string) => void
 }): React.JSX.Element {
   return (
-    <Stack gap="sm">
-      <Text size="sm">
-        Matt v1 ·{' '}
-        {data.presetConfigured
-          ? `configuration revision ${data.preset?.revision}`
-          : 'preview; choosing a skill enables this preset'}
-        . Changes apply to future attempts. Planning → Implementation → Review remains fixed.
-      </Text>
-      {prescribedSteps.map((step) => (
-        <PresetStep
-          key={step.slot}
-          step={step}
-          data={data}
-          busy={busy}
-          onSelect={(id) => select(step.slot, id)}
-        />
-      ))}
+    <Stack gap="md">
+      <PresetSummary data={data} />
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3">
+        {prescribedSteps.map((step, index) => (
+          <PresetStep
+            key={step.slot}
+            index={index}
+            step={step}
+            data={data}
+            busy={busy}
+            onSelect={(id) => select(step.slot, id)}
+          />
+        ))}
+      </div>
       <PresetRequirements data={data} />
     </Stack>
   )
@@ -195,16 +280,26 @@ export function ProjectSkillPreset({ projectId }: { projectId: string }): React.
   const { data, error, busy, refresh, select } = useProjectSkillPreset(projectId)
   return (
     <Stack component="section" aria-label="Prescribed skill flow" gap="sm">
-      <Text fw={600}>Prescribed skill flow</Text>
+      <Group justify="space-between" align="center">
+        <div>
+          <Text fw={600}>Prescribed skill flow</Text>
+          <Text size="xs" mt={4} className="!text-foreground-secondary">
+            Your development method, step by step
+          </Text>
+        </div>
+        <Button
+          disabled={busy}
+          variant="default"
+          className="!bg-background !text-foreground !border-foreground-secondary/40 hover:!bg-foreground/10"
+          onClick={refresh}
+          size="xs"
+          aria-label="Refresh installed skills"
+          leftSection={<ArrowClockwiseIcon size={14} aria-hidden />}
+        >
+          Refresh
+        </Button>
+      </Group>
       {error && <Text role="alert">{error}</Text>}
-      <Button
-        disabled={busy}
-        variant="default"
-        className="!bg-background !text-foreground !border-foreground-secondary/40 hover:!bg-foreground/10"
-        onClick={refresh}
-      >
-        Refresh installed skills
-      </Button>
       {data ? (
         <PresetDetails data={data} busy={busy} select={(slot, id) => void select(slot, id)} />
       ) : (
