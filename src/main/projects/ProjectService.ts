@@ -368,6 +368,15 @@ export class ProjectService {
       }
     }
     if (command.action === 'delete') {
+      if (state.ideas.some((idea) => idea.projectId === command.projectId))
+        return {
+          ok: false,
+          error: {
+            code: 'invalid',
+            message:
+              'This Project is referenced by an Idea. Retain the Project to preserve discovery evidence.'
+          }
+        }
       if (!state.projects.some(({ id }) => id === command.projectId))
         return {
           ok: false as const,

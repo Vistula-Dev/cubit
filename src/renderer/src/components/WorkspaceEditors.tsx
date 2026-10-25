@@ -209,7 +209,7 @@ function useWorkspaceDrop(
 interface WorkspaceEditorsProps {
   tabs: WorkspaceTabs
   title: (tab: WorkspaceTab) => string
-  children: (tab: WorkspaceTab) => React.ReactNode
+  children: (tab: WorkspaceTab, inner: boolean) => React.ReactNode
 }
 
 interface EditorGroupFrameProps {
@@ -305,11 +305,11 @@ function TabViews({
   return (
     <>
       <WorkspaceTabPane key={tab.id} tab={tab} tabs={tabs} style={primary}>
-        {children(tab)}
+        {children(tab, false)}
       </WorkspaceTabPane>
       {tab.innerView && (
         <WorkspaceTabPane key={`${tab.id}-inner`} tab={tab} tabs={tabs} style={secondary} inner>
-          {children(tab)}
+          {children(tab, true)}
         </WorkspaceTabPane>
       )}
     </>

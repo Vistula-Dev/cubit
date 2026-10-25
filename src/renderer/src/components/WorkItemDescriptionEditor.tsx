@@ -513,7 +513,7 @@ export function WorkItemDescriptionEditor({
         {placeholder && editor && <EditorPlaceholder editor={editor} placeholder={placeholder} />}
         {editor && skillContext ? (
           <ConversationSkillMenu
-            key={`${skillContext.projectId}:${skillContext.target?.providerId}:${skillContext.target?.modelId}:${skillContext.target?.effort}`}
+            key={`${skillContext.conversationId ?? skillContext.projectId}:${skillContext.target?.providerId}:${skillContext.target?.modelId}:${skillContext.target?.effort}`}
             editor={editor}
             context={skillContext}
           >

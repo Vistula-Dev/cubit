@@ -73,7 +73,7 @@ export interface WorkspaceTabs {
     copy?: boolean
   ) => void
   promote: (id: string) => void
-  adoptConversation: (id: string, entityId: string, projectId: string) => void
+  adoptConversation: (id: string, entityId: string, projectId: string | null) => void
   pending: PendingTabAction | null
   resolve: () => void
   registerGuard: (id: string, key: string, guard: TabGuard) => () => void
@@ -320,7 +320,7 @@ export function useWorkspaceTabs(): WorkspaceTabs {
       tabs: current.tabs.map((tab) => (tab.id === id ? { ...tab, temporary: false } : tab))
     }))
   const adoptConversation = useCallback(
-    (id: string, entityId: string, projectId: string): void => {
+    (id: string, entityId: string, projectId: string | null): void => {
       setSession((current) => {
         return {
           ...current,

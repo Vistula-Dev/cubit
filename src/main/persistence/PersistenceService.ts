@@ -38,6 +38,12 @@ export class PersistenceService {
     return join(this.userDataPath, 'workspaces', workItemId, name)
   }
 
+  async advisoryDirectory(ideaId: string): Promise<string> {
+    const directory = join(this.userDataPath, 'advisory', ideaId)
+    await mkdir(directory, { recursive: true })
+    return directory
+  }
+
   private attachmentDirectory(conversationId: string): string {
     return join(this.userDataPath, 'attachments', conversationId)
   }
@@ -71,6 +77,7 @@ export class PersistenceService {
     if (!result.ok) return result
 
     const state: PersistedAppState = {
+      ideas: result.value.ideas,
       projects: result.value.projects,
       conversations: result.value.conversations,
       workItems: result.value.workItems
@@ -118,6 +125,7 @@ export class PersistenceService {
   private emptyDocument(): AppStateDocument {
     return {
       schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      ideas: [],
       projects: [],
       workItems: [],
       conversations: []

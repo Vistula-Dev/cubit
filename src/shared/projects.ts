@@ -48,6 +48,7 @@ export type WorkItemWorkspace = z.infer<typeof workItemWorkspaceSchema>
 export const workItemSchema = z
   .object({
     id: z.uuid(),
+    sourceSpecification: z.object({ ideaId: z.uuid(), revisionId: z.uuid() }).strict().optional(),
     projectId: z.uuid(),
     name: z.string().trim().min(1).max(200),
     description: z.string().max(100_000),

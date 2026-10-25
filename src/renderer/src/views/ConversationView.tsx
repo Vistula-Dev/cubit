@@ -47,6 +47,11 @@ interface ConversationViewProps {
   conversationId: string | null
   onConversationChange: (selection: ConversationSelection) => void
   onOpenWorkItem: (workItemId: string) => void
+  disabled?: boolean
+  onSaveFinding?: (turn: ConversationTurn) => void
+  resultActions?: React.ReactNode
+  advisory?: boolean
+  source?: { turnId: string; messageId: string }
   project?: Project
 }
 
@@ -320,8 +325,10 @@ function TurnActivity({
 function TurnResponse({
   turn,
   conversation,
-  onOpenDiff
+  onOpenDiff,
+  onSaveFinding
 }: {
+  onSaveFinding?: (turn: ConversationTurn) => void
   turn: ConversationTurn
   conversation?: Conversation
   onOpenDiff: (diff: string, file?: string) => void
@@ -339,7 +346,19 @@ function TurnResponse({
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       {turn.error && <Text role="alert">{turn.error}</Text>}
       {!active && assistantText && (
-        <MessageActions content={assistantText} label="agent" time={turn.updatedAt} />
+        <>
+          <MessageActions content={assistantText} label="agent" time={turn.updatedAt} />
+          {onSaveFinding && turn.status === 'completed' && (
+            <Button
+              variant="subtle"
+              className="!text-foreground"
+              size="compact-xs"
+              onClick={() => onSaveFinding(turn)}
+            >
+              Save finding
+            </Button>
+          )}
+        </>
       )}
     </>
   )
@@ -350,8 +369,10 @@ const Turn = memo(function Turn({
   onOpenDiff,
   onOpenAttachment,
   turn,
-  conversation
+  conversation,
+  onSaveFinding
 }: {
+  onSaveFinding?: (turn: ConversationTurn) => void
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
   onOpenAttachment: (turnId: string, index: number, name: string) => void
@@ -410,7 +431,12 @@ const Turn = memo(function Turn({
           onPermission={onPermission}
           turn={turn}
         />
-        <TurnResponse turn={turn} conversation={conversation} onOpenDiff={onOpenDiff} />
+        <TurnResponse
+          onSaveFinding={onSaveFinding}
+          turn={turn}
+          conversation={conversation}
+          onOpenDiff={onOpenDiff}
+        />
       </div>
     </Stack>
   )
@@ -463,7 +489,7 @@ function useConversation(
       setConversation((current) => (current?.id === conversationId ? current : null))
     }, 0)
     const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
-      if (next.projectId === projectId && (next.id === conversationId || creatingRef.current))
+      if (next.id === conversationId || (next.projectId === projectId && creatingRef.current))
         setConversation(next)
     })
     const initial = setTimeout(() => {
@@ -503,14 +529,20 @@ function useConversation(
       return Promise.resolve()
     },
     send: async (prompt, options) => {
-      if (!projectId) return
+      if (!projectId && !conversationId) return
       const selectedId = conversationId ?? conversation?.id
       creatingRef.current = !selectedId
       try {
         await request(
           selectedId
             ? { action: 'send', conversationId: selectedId, prompt, ...options }
-            : { action: 'send', projectId, prompt, target: draftTarget ?? undefined, ...options }
+            : {
+                action: 'send',
+                projectId: projectId!,
+                prompt,
+                target: draftTarget ?? undefined,
+                ...options
+              }
         )
       } finally {
         creatingRef.current = false
@@ -606,12 +638,24 @@ export default function ConversationView({
   conversationId,
   onConversationChange,
   onOpenWorkItem,
-  project
+  project,
+  advisory = false,
+  onSaveFinding,
+  resultActions,
+  disabled = false,
+  source
 }: ConversationViewProps): React.JSX.Element {
   const { active, respondToPermission, conversation, error, selectTarget, send, stop, target } =
     useConversation(project?.id, conversationId, onConversationChange)
   const { show: showSupportingPanel } = useSupportingPanel()
   const { statuses } = useProviderStatuses()
+  const sourceContainer = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!source || !conversation) return
+    sourceContainer.current
+      ?.querySelector(`[data-turn-id="${source.turnId}"]`)
+      ?.scrollIntoView({ block: 'center' })
+  }, [source, conversation])
   const panelVersion = useRef(0)
   const { workItem } = usePlanningContext(conversation)
   const implementation = conversation?.purpose === 'implementation'
@@ -675,23 +719,36 @@ export default function ConversationView({
         key={conversation?.id ?? conversationId ?? 'new'}
         followKey={conversation?.updatedAt}
       >
-        <ConversationHeader
-          conversation={conversation}
-          onOpenWorkItem={onOpenWorkItem}
-          stage={stage}
-          workItem={workItem}
-        />
+        {!advisory && (
+          <ConversationHeader
+            conversation={conversation}
+            onOpenWorkItem={onOpenWorkItem}
+            stage={stage}
+            workItem={workItem}
+          />
+        )}
         {workItem && !implementation && <PlanningEstimate workItem={workItem} />}
-        <Stack aria-live="polite">
+        <Stack aria-live="polite" ref={sourceContainer}>
           {conversation?.turns.map((turn) => (
-            <Turn
+            <div
               key={turn.id}
-              conversation={workItem && conversation ? conversation : undefined}
-              onPermission={respondToPermission}
-              onOpenDiff={openDiff}
-              onOpenAttachment={openAttachment}
-              turn={turn}
-            />
+              data-turn-id={turn.id}
+              className={
+                source?.turnId === turn.id
+                  ? 'rounded border border-foreground-secondary p-2'
+                  : undefined
+              }
+            >
+              <Turn
+                key={turn.id}
+                conversation={workItem && conversation ? conversation : undefined}
+                onPermission={respondToPermission}
+                onOpenDiff={openDiff}
+                onOpenAttachment={openAttachment}
+                turn={turn}
+                onSaveFinding={onSaveFinding}
+              />
+            </div>
           ))}
         </Stack>
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
@@ -733,7 +790,9 @@ export default function ConversationView({
             }}
           />
         )}
+        {!active && resultActions}
         <ConversationComposer
+          advisory={advisory}
           implementation={implementation}
           active={active || estimatePending}
           blocked={modelBlocked || planningBlocked}
@@ -744,7 +803,8 @@ export default function ConversationView({
                 : 'allowAll'
               : 'restricted'
           }
-          disabled={!project}
+          disabled={disabled || (!project && !advisory)}
+          conversationId={advisory ? (conversationId ?? undefined) : undefined}
           projectId={project?.id}
           workItemId={conversation?.workItemId ?? null}
           target={target}

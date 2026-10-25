@@ -75,6 +75,34 @@ lines.on('line', (line) => {
   if (request.method === 'turn/start') {
     const id = 'fake-turn-' + ++turn
     const planResponse = request.params.input.find((item) => item.type === 'text' && item.text.startsWith('PLAN_RESPONSE:'))?.text.slice('PLAN_RESPONSE:'.length)
+    const specificationPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Draft an Idea specification'))?.text
+    let specificationResponse
+    let specificationDelay = 0
+    if (specificationPrompt) {
+      const context = JSON.parse(specificationPrompt.split('\nContext:\n')[1])
+      specificationDelay = context.title === 'Discussed color' ? 2500 : 0
+      const latest = context.messages.filter(message => message.role === 'user').at(-1)
+      specificationResponse = JSON.stringify({
+        problem: context.objective, intendedBehavior: latest.text,
+        requirements: [{existingId: context.currentSpecification?.requirements[0]?.id ?? null,
+          text: latest.text, acceptanceCriteria: ['Verify: ' + latest.text], sources: [latest.source]}],
+        constraints: context.questions.filter(question => !question.answer).map(question => question.text).join('\n'),
+        nonGoals: '', sources: [latest.source]
+      })
+      if (latest.text === 'FAIL_SPECIFICATION') specificationResponse = 'invalid JSON'
+    }
+    const extractionPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Extract Idea discoveries'))?.text
+    let extractionResponse
+    if (extractionPrompt) {
+      const context = JSON.parse(extractionPrompt.split('\nContext:\n')[1])
+      const latest = context.messages.filter(message => message.role === 'user').at(-1)
+      extractionResponse = JSON.stringify({
+        title: 'Action color discovery', objective: 'Use the agreed action color',
+        findings: [{text: 'Decision: ' + latest.text, sources:[latest.source]}],
+        questions: context.questions.some(question => question.text === 'Which format?') ? [] : [{text:'Which format?',blocking:true,sources:[latest.source]}],
+        answers: latest.text.includes('JSON') ? context.questions.filter(question => !question.answer).map(question => ({questionId:question.id,answer:'JSON',sources:[latest.source]})) : []
+      })
+    }
     const implementation = request.params.input.some((item) => item.type === 'text' && item.text.startsWith('Implement the approved Implementation Plan'))
     if (implementation) {
       require('node:fs').writeFileSync(require('node:path').join(runDirectory, 'implemented-' + turn + '.txt'), 'done')
@@ -89,11 +117,11 @@ lines.on('line', (line) => {
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
-    }, implementation ? 2000 : 700))
+    }, implementation ? 2000 : specificationDelay ? specificationDelay + 200 : 700))
     pendingTurns.set(id, timers)
   }
 })
@@ -172,6 +200,809 @@ test('Cubit branding is visible and the explicit data directory is preserved', a
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toContainText('Cubit')
   expect(await app!.evaluate(({ app }) => app.getName())).toBe('Cubit')
   expect(await app!.evaluate(({ app }) => app.getPath('userData'))).toBe(userData)
+})
+
+async function editIdeaSpecification(): Promise<void> {
+  const edit = page.getByRole('button', { name: 'Edit specification', exact: true })
+  if (await edit.count()) await edit.click()
+}
+
+async function specificationMenuAction(name: string): Promise<void> {
+  await page.getByRole('button', { name: 'Specification actions', exact: true }).click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+}
+
+async function openIdeaSpecification(edit = false): Promise<void> {
+  const sidebar = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await sidebar.getByRole('tab', { name: 'Idea', exact: true }).click()
+  await sidebar.getByRole('button', { name: /^(Draft|Open) specification$/ }).click()
+  if (edit) await editIdeaSpecification()
+}
+
+async function openIdeas(): Promise<void> {
+  await expect(page.locator('[aria-label="Workspace editors"]')).toBeAttached()
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+}
+
+test('Idea results follow the planning pattern with a readable proposal and explicit editing and review', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Readable discovery')
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Choose a clear action color')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use indigo for primary actions')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const actions = page.getByRole('group', { name: 'Idea specification actions', exact: true })
+  await expect(actions).toBeVisible()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/idea-chat-plan-pattern.png')
+  })
+  await actions.getByRole('button', { name: 'Draft specification', exact: true }).click()
+  const document = page.getByRole('article', { name: 'Specification document', exact: true })
+  await expect(document).toContainText('Use indigo for primary actions')
+  await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Proposal · unsaved'
+  )
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/idea-specification-document.png')
+  })
+  await editIdeaSpecification()
+  await page
+    .getByRole('textbox', { name: 'Problem', exact: true })
+    .fill('Primary actions need a recognizable color')
+  await page.getByRole('button', { name: 'Preview specification', exact: true }).click()
+  await expect(document).toContainText('Primary actions need a recognizable color')
+  await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Revision 1 · Draft'
+  )
+  await page.getByRole('button', { name: 'Review revision 1', exact: true }).click()
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Revision 1 · Reviewed'
+  )
+  await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const idea = state.ideas[0],
+      revision = idea.revisions.at(-1)!
+    const reply = await window.api.ideas.request({
+      action: 'draft',
+      ideaId: idea.id,
+      baseRevisionId: revision.id,
+      content: { ...revision.content, problem: 'A newer saved definition' }
+    })
+    if (!reply.ok) throw new Error(reply.error)
+  })
+  await expect(page.getByRole('button', { name: 'Review revision 2', exact: true })).toBeDisabled()
+  await expect(document).toContainText('Primary actions need a recognizable color')
+  await page.getByRole('button', { name: 'Load current revision', exact: true }).click()
+  await expect(document).toContainText('A newer saved definition')
+  await expect(page.getByRole('button', { name: 'Review revision 2', exact: true })).toBeEnabled()
+})
+
+test('Ideas live at the bottom of navigation with Personal and project groups or recent activity', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await createProject()
+  await expect(
+    page
+      .getByRole('region', { name: 'Projects', exact: true })
+      .getByRole('button', { name: 'E2E project', exact: true })
+  ).toBeVisible()
+  const ids = await page.evaluate(async () => {
+    const projects = await window.api.projects.request({ action: 'state' })
+    if (!projects.ok) throw new Error(projects.error)
+    const create = async (title: string, projectId?: string): Promise<string> => {
+      const reply = await window.api.ideas.request({
+        action: 'create',
+        title,
+        objective: title,
+        ...(projectId ? { projectId } : {})
+      })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.ideas.at(-1)!.id
+    }
+    const personal = await create('Personal exploration')
+    const attached = await create('Project exploration', projects.projects[0].id)
+    const archived = await create('Archived exploration')
+    await window.api.ideas.request({ action: 'archive', ideaId: archived, archived: true })
+    return { personal, attached, projectId: projects.projects[0].id }
+  })
+  const navigation = page.getByRole('complementary', { name: 'Main navigation', exact: true })
+  const ideas = navigation.getByRole('region', { name: 'Ideas', exact: true })
+  await expect(
+    ideas.getByRole('button', { name: 'Personal exploration', exact: true })
+  ).toBeVisible()
+  await expect(
+    ideas.getByRole('button', { name: 'Archived exploration', exact: true })
+  ).toHaveCount(0)
+  const boxes = await Promise.all([
+    navigation.getByRole('region', { name: 'Projects', exact: true }).boundingBox(),
+    ideas.boundingBox(),
+    navigation.getByRole('button', { name: 'Inbox', exact: true }).boundingBox()
+  ])
+  expect(boxes[0]!.y + boxes[0]!.height).toBeLessThanOrEqual(boxes[1]!.y + 1)
+  expect(boxes[1]!.y + boxes[1]!.height).toBeLessThanOrEqual(boxes[2]!.y + 1)
+  await expect(ideas.locator('[data-sidebar-row]')).toHaveText([
+    'Project explorationE2E project',
+    'Personal explorationPersonal'
+  ])
+  await ideas.getByRole('button', { name: 'Personal exploration', exact: true }).press('Enter')
+  await expect(
+    ideas.getByRole('button', { name: 'Personal exploration', exact: true })
+  ).toHaveAttribute('aria-current', 'page')
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Make this Idea recently active')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await expect(ideas.locator('[data-sidebar-row]').first()).toHaveAccessibleName(
+    'Personal exploration'
+  )
+  await ideas.getByRole('button', { name: 'Ideas by project', exact: true }).click()
+  await expect(ideas.getByRole('button', { name: /^Personal$/ })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  )
+  await expect(
+    ideas.getByRole('button', { name: 'Project exploration', exact: true })
+  ).toBeVisible()
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/idea-left-navigation.png') })
+  await ideas.getByRole('button', { name: /^Personal$/ }).click()
+  await expect(
+    ideas.getByRole('button', { name: 'Personal exploration', exact: true })
+  ).toHaveCount(0)
+  await page.reload()
+  await expect(
+    ideas.getByRole('button', { name: 'Ideas by project', exact: true })
+  ).toHaveAttribute('aria-pressed', 'true')
+  await expect(ideas.getByRole('button', { name: /^Personal$/ })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
+  await page.evaluate(
+    async ({ personal, projectId }) =>
+      window.api.ideas.request({ action: 'attach', ideaId: personal, projectId }),
+    ids
+  )
+  await expect(ideas.getByRole('button', { name: /^Personal$/ })).toHaveCount(0)
+  await expect(
+    ideas.getByRole('button', { name: 'Personal exploration', exact: true })
+  ).toBeVisible()
+  await expect(
+    ideas.getByRole('button', { name: 'Personal exploration', exact: true })
+  ).toHaveCount(1)
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/idea-left-navigation-attached.png')
+  })
+  await ideas.getByRole('button', { name: 'New Idea', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Create Idea', exact: true })).toBeVisible()
+})
+
+test('Idea discussion supplies findings, questions, answers, summaries and research without retyping', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Explore task persistence')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Explore task persistence', exact: true })
+  ).toBeVisible()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Keep task data locally')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await right.getByRole('tab', { name: 'Decisions', exact: true }).click()
+  await right.getByRole('button', { name: 'Keep finding', exact: true }).click()
+  await right.getByRole('button', { name: 'Adopt decision', exact: true }).click()
+  await right.getByRole('tab', { name: 'Idea', exact: true }).click()
+  await right.getByRole('button', { name: 'Track question', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use JSON')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await right.locator('summary').filter({ hasText: 'Which format?' }).click()
+  await right.getByRole('button', { name: 'Confirm answer', exact: true }).click()
+  await expect(right.getByText('Answer: JSON', { exact: true })).toBeVisible()
+  await right.getByText('Write or edit an answer', { exact: true }).click()
+  await expect(right.getByRole('textbox', { name: 'Human answer', exact: true })).toHaveValue(
+    'JSON'
+  )
+  await right.getByRole('button', { name: 'Research this question', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Which format?'
+  )
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Idea actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Edit Idea', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit Idea', exact: true })
+  await dialog.getByRole('button', { name: 'Use discussion summary', exact: true }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Idea title', exact: true })).toHaveValue(
+    'Action color discovery'
+  )
+  await expect(dialog.getByRole('textbox', { name: 'Objective', exact: true })).toHaveValue(
+    'Use the agreed action color'
+  )
+  await dialog.getByRole('button', { name: 'Save Idea', exact: true }).click()
+  const state = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!state.ok) throw new Error(state.error)
+  expect(state.ideas[0]).toMatchObject({
+    title: 'Action color discovery',
+    questions: [{ answer: 'JSON' }],
+    findings: [{ status: 'adopted' }]
+  })
+})
+
+test('specification saves require changes and reverting edits restores the unchanged state', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Avoid duplicate specifications')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use indigo')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  const save = page.getByRole('button', { name: 'Save specification draft', exact: true })
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect(save).toBeDisabled()
+  await editIdeaSpecification()
+  const problem = page.getByRole('textbox', { name: 'Problem', exact: true })
+  await problem.fill('Make the primary action visible')
+  await expect(save).toBeEnabled()
+  await problem.fill('Avoid duplicate specifications')
+  await expect(save).toBeDisabled()
+  await page.getByRole('button', { name: 'Add requirement', exact: true }).click()
+  await expect(save).toBeEnabled()
+  await page.getByRole('button', { name: 'Remove requirement 2', exact: true }).click()
+  await expect(save).toBeDisabled()
+  await page.getByRole('button', { name: 'Preview specification', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Review revision 1', exact: true }).click()
+  await expect(save).toBeDisabled()
+  await page.evaluate(async () => {
+    const reply = await window.api.ideas.request({ action: 'state' })
+    if (!reply.ok) throw new Error(reply.error)
+    const ideaId = reply.ideas[0].id
+    const question = await window.api.ideas.request({
+      action: 'question',
+      ideaId,
+      text: 'Which shade?',
+      blocking: true
+    })
+    if (!question.ok) throw new Error(question.error)
+    const answer = await window.api.ideas.request({
+      action: 'answer',
+      ideaId,
+      questionId: question.ideas[0].questions[0].id,
+      answer: '#4338CA'
+    })
+    if (!answer.ok) throw new Error(answer.error)
+  })
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect(save).toBeDisabled()
+  const reply = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!reply.ok) throw new Error(reply.error)
+  expect(reply.ideas[0].revisions).toHaveLength(2)
+  expect(reply.ideas[0].revisions[0].reviewedAt).not.toBeNull()
+  expect(reply.ideas[0].revisions[1].questions[0].answer).toBe('#4338CA')
+})
+
+test('an unedited Idea proposal follows new choices in the discussion', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  const message = page.getByRole('textbox', { name: 'Message Codex' })
+  await message.fill('Compare possible primary colors')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  const specification = page.getByRole('region', { name: 'Idea specification editor' })
+  await expect(specification).toContainText('Compare possible primary colors')
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await message.fill('I choose indigo for primary actions')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(specification).toContainText('I choose indigo for primary actions')
+  await editIdeaSpecification()
+  const problem = page.getByRole('textbox', { name: 'Problem', exact: true })
+  await problem.fill('Keep this manual correction')
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await message.fill('Use indigo for focus indicators too')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(problem).toHaveValue('Keep this manual correction')
+  await expect(specification).toContainText('New discussion is available. Your edits are retained.')
+  await specificationMenuAction('Discard edits')
+  await expect(problem).toHaveValue('Choose an action color')
+  await expect(page.getByRole('textbox', { name: 'Requirement 1', exact: true })).toHaveValue(
+    'Use indigo for focus indicators too'
+  )
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await specificationMenuAction('Draft from discussion')
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Revision 1 · Draft'
+  )
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeDisabled()
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await message.fill('Use indigo #4338CA')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(specification).toContainText('Use indigo #4338CA')
+  const saved = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!saved.ok) throw new Error(saved.error)
+  expect(saved.ideas[0].revisions).toHaveLength(1)
+  expect(saved.ideas[0].revisions[0].content.requirements[0].text).toBe(
+    'Use indigo for focus indicators too'
+  )
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await message.fill('FAIL_SPECIFICATION')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(specification.getByRole('alert')).toContainText('invalid content')
+  await expect(specification).toContainText('Use indigo #4338CA')
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
+})
+
+test('Idea specification drafts directly from discussion without manually saving findings', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Discussed color')
+  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use indigo for primary actions')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await openIdeaSpecification()
+  await expect(page.getByText('Drafting from discussion…', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Close Discussed color', exact: true }).click()
+  const pendingDialog = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await expect(pendingDialog).toBeVisible()
+  await pendingDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('tab', { name: 'Discussed color', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  await expect(
+    page.getByText('Wait for specification generation before opening a floating window.', {
+      exact: true
+    })
+  ).toBeVisible()
+  expect(app!.windows()).toHaveLength(1)
+  await editIdeaSpecification()
+  const problem = page.getByRole('textbox', { name: 'Problem', exact: true })
+  await expect(problem).toHaveValue('Choose an action color')
+  await expect(page.getByRole('textbox', { name: 'Requirement 1', exact: true })).toHaveValue(
+    'Use indigo for primary actions'
+  )
+  await page.getByRole('button', { name: 'Specification actions', exact: true }).click()
+  await expect(
+    page.getByRole('menuitem', { name: 'Draft from discussion', exact: true })
+  ).toBeDisabled()
+  await page.keyboard.press('Escape')
+  let reply = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  expect(reply.ok && reply.ideas[0]).toMatchObject({ findings: [], revisions: [] })
+  await problem.fill('Primary actions need a distinct color')
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await openIdeaSpecification(true)
+  await expect(problem).toHaveValue('Primary actions need a distinct color')
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Revision 1 · Draft'
+  )
+  reply = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!reply.ok) throw new Error(reply.error)
+  expect(reply.ideas[0].revisions[0].reviewedAt).toBeNull()
+  expect(reply.ideas[0].revisions[0].content.requirements[0].sources).toHaveLength(1)
+  await editIdeaSpecification()
+  await problem.fill('Temporary manual edit')
+  await page.getByRole('button', { name: 'Add requirement', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Requirement 2', exact: true })).toBeVisible()
+  await specificationMenuAction('Discard edits')
+  await expect(problem).toHaveValue('Primary actions need a distinct color')
+  await expect(page.getByRole('textbox', { name: 'Requirement 2', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
+  await specificationMenuAction('Draft from discussion')
+  await expect(problem).toHaveValue('Choose an action color')
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  reply = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!reply.ok) throw new Error(reply.error)
+  expect(reply.ideas[0].revisions[1].content.requirements[0].id).toBe(
+    reply.ideas[0].revisions[0].content.requirements[0].id
+  )
+})
+
+test('Idea discovery retains personal history, focused decisions and exact reviewed revisions after restart', async () => {
+  test.setTimeout(90_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Offline discovery')
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Retain research before choosing a repository')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Offline discovery', exact: true })).toBeVisible()
+  const center = page.getByRole('tabpanel', { name: 'Offline discovery', exact: true })
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await expect(center.getByRole('textbox', { name: 'Idea title', exact: true })).toHaveCount(0)
+  await expect(center.getByRole('textbox', { name: 'Research topic', exact: true })).toHaveCount(0)
+  await expect(center.getByRole('combobox', { name: 'Worktree', exact: true })).toHaveCount(0)
+  await expect(center.getByRole('combobox', { name: 'Permission level', exact: true })).toHaveCount(
+    0
+  )
+  await expect(center.getByText('Read-only', { exact: true })).toBeVisible()
+  await expect(center.getByText('planning', { exact: true })).toHaveCount(0)
+  await right.getByRole('button', { name: 'Close Idea', exact: true }).click()
+  await center.getByRole('button', { name: 'Idea overview', exact: true }).click()
+  await expect(right.getByRole('heading', { name: 'Specification', exact: true })).toBeVisible()
+  await expect(
+    right.getByText('Retain research before choosing a repository', { exact: true })
+  ).toBeVisible()
+
+  await page
+    .getByRole('textbox', { name: 'Message Codex' })
+    .fill('Personal evidence before attachment')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  const personal = await page.evaluate(async () => {
+    const reply = await window.api.ideas.request({ action: 'state' })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.ideas[0]
+  })
+  expect(personal.projectId).toBeNull()
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/idea-chat-first.png') })
+  const repository = join(userData, 'idea-repository')
+  await mkdir(repository)
+  execFileSync('git', ['init', repository], { windowsHide: true })
+  await createProject(repository)
+  await page.getByRole('tab', { name: 'Offline discovery', exact: true }).click()
+  await page.getByRole('button', { name: 'Attach Project', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Attach existing Project', exact: true }).click()
+  await page.getByRole('option', { name: 'E2E project', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Project context', exact: true })
+    .getByRole('button', { name: 'Attach Project', exact: true })
+    .click()
+  await expect(
+    page
+      .getByRole('complementary', { name: 'Supporting panel' })
+      .getByText('E2E project', { exact: true })
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Research chats', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Start research chat', exact: true }).click()
+  await expect(
+    page
+      .getByRole('region', { name: 'Idea discovery', exact: true })
+      .getByText('Research chat', { exact: true })
+  ).toBeVisible()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Investigate local storage')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await page.getByRole('button', { name: 'Save finding', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Proposed finding', exact: true })).toHaveValue(
+    'Retained response'
+  )
+  await page
+    .getByRole('textbox', { name: 'Proposed finding', exact: true })
+    .fill('Keep evidence in local storage')
+  await page
+    .getByRole('dialog', { name: 'Save a finding', exact: true })
+    .getByRole('button', { name: 'Save finding', exact: true })
+    .click()
+  await expect(page.getByRole('heading', { name: 'Findings to review', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Adopt decision', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Decisions', exact: true })).toBeVisible()
+  await page
+    .getByRole('button', { name: 'Investigate local storage: Retained response', exact: true })
+    .click()
+  await expect(page.getByRole('region', { name: 'Source message', exact: true })).toContainText(
+    'Retained response'
+  )
+  await page
+    .getByRole('complementary', { name: 'Supporting panel' })
+    .getByRole('tab', { name: 'Idea', exact: true })
+    .click()
+  await page.getByRole('button', { name: 'Add question', exact: true }).click()
+  await page.getByRole('textbox', { name: 'New question', exact: true }).fill('Which format?')
+  await page.getByRole('checkbox', { name: 'Blocks specification review', exact: true }).check()
+  await page
+    .getByRole('dialog', { name: 'Add question', exact: true })
+    .getByRole('button', { name: 'Add question', exact: true })
+    .click()
+  await openIdeaSpecification(true)
+  await page.getByRole('textbox', { name: 'Problem', exact: true }).fill('Evidence gets lost')
+  await page
+    .getByRole('textbox', { name: 'Intended behavior', exact: true })
+    .fill('Reopen all evidence')
+  await page.getByRole('textbox', { name: 'Requirement 1', exact: true }).fill('Persist Ideas')
+  await page
+    .getByRole('textbox', { name: 'Acceptance criteria 1 (one per line)', exact: true })
+    .fill('An Idea reopens after restart')
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
+  await page
+    .getByRole('complementary', { name: 'Supporting panel' })
+    .getByRole('tab', { name: 'Idea', exact: true })
+    .click()
+  await page.locator('summary').filter({ hasText: 'Which format?' }).click()
+  await page.getByText('Write or edit an answer', { exact: true }).click()
+  await page.getByRole('textbox', { name: 'Human answer', exact: true }).fill('JSON')
+  await page.getByRole('button', { name: 'Save answer', exact: true }).click()
+  await openIdeaSpecification(true)
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  const stale = await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const idea = state.ideas[0]
+    return window.api.ideas.request({
+      action: 'review',
+      ideaId: idea.id,
+      revisionId: idea.revisions[0].id
+    })
+  })
+  expect(stale).toMatchObject({ ok: false })
+  await page.getByRole('button', { name: 'Review revision 2', exact: true }).click()
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Revision 2 · Reviewed'
+  )
+  await editIdeaSpecification()
+  await page.getByRole('textbox', { name: 'Non-goals', exact: true }).fill('Cloud storage')
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Revision 3 · Draft'
+  )
+  await page.screenshot({ path: test.info().outputPath('idea-specification.png') })
+  await page.getByRole('button', { name: 'Idea actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Archive Idea', exact: true }).click()
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Revision 3 · Draft'
+  )
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeDisabled()
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Open Offline discovery', exact: true })
+  ).toHaveCount(0)
+  await page.getByRole('checkbox', { name: 'Show archived Ideas', exact: true }).check()
+  await page.getByRole('button', { name: 'Open Offline discovery', exact: true }).click()
+  await page.getByRole('button', { name: 'Idea actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Reopen Idea', exact: true }).click()
+  await app!.close()
+  app = undefined
+  await launchApp()
+  await expect(page.getByRole('tab', { name: 'Offline discovery', exact: true })).toBeVisible()
+  await page.getByRole('tab', { name: 'Offline discovery', exact: true }).click()
+  await openIdeaSpecification(true)
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Revision 3 · Draft'
+  )
+  const restored = await page.evaluate(async () => window.api.ideas.request({ action: 'state' }))
+  expect(restored).toMatchObject({
+    ok: true,
+    ideas: [
+      {
+        id: personal.id,
+        archived: false,
+        revisions: [{ reviewedAt: null }, { reviewedAt: expect.any(String) }, { reviewedAt: null }]
+      }
+    ]
+  })
+})
+
+test('Idea specification protects structural edits, evidence edits, stale drafts and floating transfer', async () => {
+  test.setTimeout(90_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  const idea = await page.evaluate(async () => {
+    const created = await window.api.ideas.request({
+      action: 'create',
+      title: 'Draft safety',
+      objective: 'Preserve unsaved work'
+    })
+    if (!created.ok) throw new Error(created.error)
+    const idea = created.ideas[0]
+    const content = {
+      problem: 'Evidence is fragile',
+      intendedBehavior: 'Retain drafts',
+      constraints: '',
+      nonGoals: '',
+      decisionIds: [],
+      sources: [],
+      requirements: ['Keep local data', 'Keep source references'].map((text) => ({
+        id: crypto.randomUUID(),
+        text,
+        acceptanceCriteria: ['Survives restart'],
+        sources: []
+      }))
+    }
+    await window.api.ideas.request({
+      action: 'question',
+      ideaId: idea.id,
+      text: 'How are drafts retained?',
+      blocking: false
+    })
+    const draft = await window.api.ideas.request({
+      action: 'draft',
+      ideaId: idea.id,
+      baseRevisionId: null,
+      content
+    })
+    if (!draft.ok) throw new Error(draft.error)
+    return draft.ideas[0]
+  })
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await page.getByRole('button', { name: 'Open Draft safety', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Message Codex' })
+    .fill('Source for an evidence-only edit')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await page.locator('summary').filter({ hasText: 'How are drafts retained?' }).click()
+  await page.getByText('Write or edit an answer', { exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Human answer', exact: true })
+    .fill('Keep this pending answer')
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await expect(
+    page
+      .getByRole('complementary', { name: 'Supporting panel' })
+      .getByRole('heading', { name: 'Specification', exact: true })
+  ).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Draft safety', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Human answer', exact: true })).toHaveValue(
+    'Keep this pending answer'
+  )
+  await openIdeaSpecification(true)
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeDisabled()
+  await page.getByRole('button', { name: 'Remove requirement 2', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Close Draft safety', exact: true }).click()
+  const unsaved = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await expect(unsaved).toBeVisible()
+  await unsaved.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('tab', { name: 'Draft safety', exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
+  await expect(
+    page.getByText('Save or discard the specification draft before opening a floating window.', {
+      exact: true
+    })
+  ).toBeVisible()
+  expect(app!.windows()).toHaveLength(1)
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review revision 2', exact: true })).toBeEnabled()
+  await editIdeaSpecification()
+  await page.getByRole('combobox', { name: 'Evidence', exact: true }).last().click()
+  await page.getByRole('option', { name: /assistant: Retained response/ }).click()
+  await page.keyboard.press('Escape')
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeEnabled()
+  await page.getByRole('combobox', { name: 'Evidence', exact: true }).last().click()
+  await page.getByRole('option', { name: /assistant: Retained response/ }).click()
+  await page.keyboard.press('Escape')
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeDisabled()
+  await page.getByRole('combobox', { name: 'Evidence', exact: true }).last().click()
+  await page.getByRole('option', { name: /assistant: Retained response/ }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Review revision 2', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Close Draft safety', exact: true }).click()
+  await expect(unsaved).toBeVisible()
+  await unsaved.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Problem', exact: true })
+    .fill('My retained unsaved problem')
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await page.getByRole('tab', { name: 'Draft safety', exact: true }).click()
+  await openIdeaSpecification(true)
+  await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveValue(
+    'My retained unsaved problem'
+  )
+
+  await page.evaluate(async (ideaId) => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const idea = state.ideas.find((idea) => idea.id === ideaId)!
+    const base = idea.revisions.at(-1)!
+    const reply = await window.api.ideas.request({
+      action: 'draft',
+      ideaId,
+      baseRevisionId: base.id,
+      content: { ...base.content, problem: 'Another view saved this problem' }
+    })
+    if (!reply.ok) throw new Error(reply.error)
+  }, idea.id)
+  await expect(
+    page.getByText(
+      'The saved specification changed. Your draft is retained; compare revisions before reloading.',
+      { exact: true }
+    )
+  ).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveValue(
+    'My retained unsaved problem'
+  )
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'The specification changed' })
+  ).toBeVisible()
+  await page
+    .getByRole('button', { name: 'Discard draft and reload current revision', exact: true })
+    .click()
+  await expect(page.getByRole('textbox', { name: 'Problem', exact: true })).toHaveValue(
+    'Another view saved this problem'
+  )
+})
+
+test('Idea Project removal is rejected before child runs are discarded', async () => {
+  await createAndOpenProject()
+  await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const projectId = state.projects[0].id
+    const idea = await window.api.ideas.request({
+      action: 'create',
+      title: 'Retain Project evidence',
+      objective: 'Preserve child runs',
+      projectId
+    })
+    if (!idea.ok) throw new Error(idea.error)
+    const item = await window.api.projects.request({
+      action: 'createWorkItem',
+      projectId,
+      name: 'Retained child',
+      description: '',
+      assistanceMode: true
+    })
+    if (!item.ok) throw new Error(item.error)
+  })
+  await app!.evaluate(({ ipcMain }) => {
+    const counters = globalThis as { ideaDiscardCount?: number }
+    counters.ideaDiscardCount = 0
+    ipcMain.removeHandler('agent-runs:request')
+    ipcMain.handle('agent-runs:request', (_event, request) => {
+      if (request.action === 'discard') counters.ideaDiscardCount!++
+      return { accepted: true, runs: [] }
+    })
+  })
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await page.getByRole('button', { name: 'Delete Project', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Delete Project', exact: true })
+    .getByRole('button', { name: 'Confirm Delete', exact: true })
+    .click()
+  await expect(page.getByRole('alert')).toContainText('referenced by an Idea')
+  expect(
+    await app!.evaluate(() => (globalThis as { ideaDiscardCount?: number }).ideaDiscardCount)
+  ).toBe(0)
+  expect(
+    await page.evaluate(async () => window.api.projects.request({ action: 'state' }))
+  ).toMatchObject({ ok: true, workItems: [expect.objectContaining({ name: 'Retained child' })] })
 })
 
 test('GitHub summary shows empty branch and PR states and keeps details available', async () => {
@@ -1909,7 +2740,14 @@ test('left sidebar keeps its controls visible at its minimum width', async () =>
     await expect(sidebar.getByRole('region', { name })).toHaveCSS('overflow-x', 'hidden')
   }
   const sidebarBox = (await sidebar.boundingBox())!
-  for (const name of ['Recent conversations', 'Grouped conversations', 'Inbox']) {
+  for (const name of [
+    'Recent conversations',
+    'Grouped conversations',
+    'Recent Ideas',
+    'Ideas by project',
+    'New Idea',
+    'Inbox'
+  ]) {
     const controlBox = (await sidebar.getByRole('button', { name, exact: true }).boundingBox())!
     expect(controlBox.x).toBeGreaterThanOrEqual(sidebarBox.x)
     expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(sidebarBox.x + sidebarBox.width)
@@ -3173,6 +4011,7 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
     join(persistence, 'app-state.json'),
     JSON.stringify({
       schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      ideas: [],
       projects: [
         {
           id: projectId,
@@ -3530,6 +4369,7 @@ test('right sidebar switches from task conversation changes to Kanban overview a
     join(persistence, 'app-state.json'),
     JSON.stringify({
       schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      ideas: [],
       projects: [
         {
           id: projectId,
@@ -4019,6 +4859,71 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
     'E2E project'
   ])
+})
+
+test('Idea sidebar follows the focused inner editor and survives joining', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Split discovery')
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Keep each editor context')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await page.evaluate(async () => {
+    const state = await window.api.ideas.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const reply = await window.api.ideas.request({
+      action: 'draft',
+      ideaId: state.ideas[0].id,
+      baseRevisionId: null,
+      content: {
+        problem: 'Inspect both editors',
+        intendedBehavior: 'Read a specification in either view',
+        constraints: '',
+        nonGoals: '',
+        decisionIds: [],
+        sources: [],
+        requirements: [
+          {
+            id: crypto.randomUUID(),
+            text: 'Keep each editor independent',
+            acceptanceCriteria: ['Each view opens its own document'],
+            sources: []
+          }
+        ]
+      }
+    })
+    if (!reply.ok) throw new Error(reply.error)
+  })
+  const tab = page.getByRole('tab', { name: 'Split discovery', exact: true })
+  await tab.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Split Editor in Group', exact: true }).click()
+  const panes = page
+    .getByLabel('Workspace editors', { exact: true })
+    .locator('[role="tabpanel"]:visible')
+  await expect(panes).toHaveCount(2)
+  const primary = panes.first()
+  const inner = panes.last()
+  await inner.getByRole('heading', { name: 'Split discovery', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(inner.getByRole('button', { name: 'Back to discussion', exact: true })).toBeVisible()
+  await expect(
+    primary.getByRole('button', { name: 'Back to discussion', exact: true })
+  ).toHaveCount(0)
+  await primary.getByRole('heading', { name: 'Split discovery', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(
+    primary.getByRole('button', { name: 'Back to discussion', exact: true })
+  ).toBeVisible()
+  await inner.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await tab.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Join Editor in Group', exact: true }).click()
+  await expect(panes).toHaveCount(1)
+  await primary.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(
+    primary.getByRole('button', { name: 'Back to discussion', exact: true })
+  ).toBeVisible()
 })
 
 test('split commands copy sole tabs, layouts preserve mounted drafts, and inner splits guard joining', async () => {

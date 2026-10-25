@@ -23,8 +23,10 @@ import { WorkItem } from '../models/WorkItem'
 import { getKanbanColumn } from '../models/kanban'
 import { useSavedState } from '../utils/useSavedState'
 import { useSettings } from '../utils/useSettings'
-import type { TabContent } from '../models/workspaceTabs'
 import { startWorkspaceDrag } from '../models/workspaceDrag'
+import NavigationRow from './SidebarNavigationRow'
+import SidebarModeButton from './SidebarModeButton'
+import SidebarIdeas, { type SidebarIdeasProps } from './SidebarIdeas'
 import ProviderSettings from './ProviderSettings'
 import UsageLimit from './UsageLimit'
 import SearchModal from './SearchModal'
@@ -35,7 +37,7 @@ import {
   type SidebarConversationState
 } from './sidebarState'
 
-interface SidebarProps {
+interface SidebarProps extends SidebarIdeasProps {
   conversations: Conversation[]
   currentConversationId: string | null
   inboxSelected: boolean
@@ -49,7 +51,6 @@ interface SidebarProps {
   onOpenProject: (project: Project, permanent?: boolean) => void
   onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
   onRenameConversation: (conversation: Conversation) => void
-  projects: Project[]
   workItems: WorkItem[]
 }
 
@@ -64,69 +65,6 @@ function initials(name: string): string {
     .map((word) => word[0])
     .join('')
     .toUpperCase()
-}
-
-function NavigationRow({
-  children,
-  content,
-  depth = 0,
-  end,
-  expanded,
-  label,
-  onClick,
-  onToggle,
-  selected = false,
-  trailing
-}: {
-  children?: React.ReactNode
-  content?: TabContent
-  depth?: number
-  end?: React.ReactNode
-  expanded?: boolean
-  label: string
-  onClick: (permanent?: boolean) => void
-  onToggle?: (open: boolean) => void
-  selected?: boolean
-  trailing?: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <div className="group flex min-w-0 items-center rounded-sm">
-      <button
-        aria-current={selected ? 'page' : undefined}
-        aria-expanded={expanded}
-        className={`sidebar-button flex min-w-0 flex-1 items-center gap-1.5 rounded-sm py-1 pr-1 text-left text-xs ${selected ? 'ring-1 ring-inset ring-foreground-secondary' : ''}`}
-        data-sidebar-row
-        draggable={!!content}
-        onDragStart={(event) => {
-          if (content) startWorkspaceDrag(event.dataTransfer, { content })
-        }}
-        onClick={() => onClick(false)}
-        onDoubleClick={() => onClick(true)}
-        onKeyDown={(event) => {
-          if (event.altKey || event.ctrlKey || event.metaKey) return
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            event.stopPropagation()
-            if (!event.repeat) onClick(event.key === 'Enter')
-            return
-          }
-          if (!onToggle || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return
-          event.preventDefault()
-          event.stopPropagation()
-          onToggle(event.key === 'ArrowRight')
-        }}
-        style={{ paddingLeft: 8 + depth * 14 }}
-        type="button"
-      >
-        {children}
-        <Tooltip label={label} openDelay={500}>
-          <span className="min-w-0 flex-1 truncate">{label}</span>
-        </Tooltip>
-        {end && <span className="ml-auto flex shrink-0 items-center gap-1">{end}</span>}
-      </button>
-      {trailing}
-    </div>
-  )
 }
 
 function ConversationStatus({
@@ -317,33 +255,6 @@ function UsagePanel({ opened }: { opened: boolean }): React.JSX.Element {
   )
 }
 
-function ConversationModeButton({
-  icon,
-  label,
-  onClick,
-  selected
-}: {
-  icon: React.ReactNode
-  label: string
-  onClick: () => void
-  selected: boolean
-}): React.JSX.Element {
-  return (
-    <Tooltip label={label}>
-      <ActionIcon
-        aria-label={label}
-        aria-pressed={selected}
-        className="sidebar-button"
-        onClick={onClick}
-        size="md"
-        variant="subtle"
-      >
-        {icon}
-      </ActionIcon>
-    </Tooltip>
-  )
-}
-
 export default function Sidebar(props: SidebarProps): React.JSX.Element {
   const {
     conversations,
@@ -477,13 +388,13 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
               Conversations
             </Text>
             <Group gap={2} wrap="nowrap">
-              <ConversationModeButton
+              <SidebarModeButton
                 icon={<ClockIcon aria-hidden size={16} />}
                 label="Recent conversations"
                 onClick={() => setGrouped(false)}
                 selected={!grouped}
               />
-              <ConversationModeButton
+              <SidebarModeButton
                 icon={<FoldersIcon aria-hidden size={16} />}
                 label="Grouped conversations"
                 onClick={() => setGrouped(true)}
@@ -641,6 +552,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
           ))}
         </section>
       </div>
+      <SidebarIdeas {...props} />
       <Group
         className="shrink-0 border-t border-foreground-secondary/20 pt-2"
         gap={2}

@@ -26,7 +26,7 @@ test('explicit reset recovers incompatible state and preserves worktrees', async
     await resetPersistentState(directory)
     assert.deepEqual(await persistence.load(), {
       ok: true,
-      value: { projects: [], workItems: [], conversations: [] }
+      value: { ideas: [], projects: [], workItems: [], conversations: [] }
     })
     for (const name of ['settings.json', 'providers.json', 'workspace-windows.json'])
       await assert.rejects(readFile(join(directory, name)), { code: 'ENOENT' })
