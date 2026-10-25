@@ -3502,6 +3502,7 @@ test('Project preset inspection and replacement persist and dispatch the selecte
   const planningDetails = flow.getByRole('article', { name: 'planning step' })
   await planningDetails.getByRole('button', { name: 'Inputs & approval', exact: true }).click()
   await expect(planningDetails.getByText('Existing Planning acceptance')).toBeVisible()
+  await expect(planningDetails.getByText('to-spec', { exact: true })).toBeVisible()
   await expect(flow.getByText(/Agents never commit/)).toBeVisible()
   await flow.getByRole('button', { name: /^Cubit adaptations/ }).click()
   const planning = flow.getByRole('combobox', { name: 'planning skill', exact: true })

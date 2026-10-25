@@ -133,6 +133,7 @@ function PresetStep(props: PresetStepProps): React.JSX.Element {
       <StepField label="Result">{step.output}</StepField>
       <SkillDisclosure label="Inputs & approval">
         <Stack gap="sm">
+          <StepField label="Preset default">{step.skill}</StepField>
           <StepField label="Inputs">{step.inputs}</StepField>
           <StepField label="Human gate">{step.gate}</StepField>
         </Stack>
