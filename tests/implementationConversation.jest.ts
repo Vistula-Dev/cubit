@@ -79,6 +79,7 @@ test('accepting plans starts a separate iterative implementation, commits only o
   const children: OwnedProcess[] = []
   const events: ConversationEvent[] = []
   let slot: string | null = null
+  let executionBlocked = false
   let service: ConversationService | undefined
   try {
     for (const name of ['method', 'alternative']) {
@@ -191,7 +192,11 @@ test('accepting plans starts a separate iterative implementation, commits only o
         if (slot === id) slot = null
       },
       (id) => projects.workItemExecutionDirectory(id),
-      (id) => projects.prepareWorkItemExecutionDirectory(id)
+      (id) => projects.prepareWorkItemExecutionDirectory(id),
+      undefined,
+      async () => {
+        if (executionBlocked) throw new Error('Task source blocks execution.')
+      }
     )
     expect((await service.load()).ok).toBe(true)
     const methods = await service.request({ action: 'readPreset', projectId })
@@ -540,6 +545,11 @@ test('accepting plans starts a separate iterative implementation, commits only o
         prompt: 'Continue'
       })
     ).toEqual({ ok: false, error: expect.stringContaining('changed') })
+    executionBlocked = true
+    expect(
+      (await service.request({ action: 'restartMethod', conversationId: implementationId })).ok
+    ).toBe(false)
+    executionBlocked = false
     const restarted = await service.request({
       action: 'restartMethod',
       conversationId: implementationId

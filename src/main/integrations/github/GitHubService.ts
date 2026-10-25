@@ -28,6 +28,7 @@ import {
 import { GitHubStore } from './GitHubStore.ts'
 import type { GitHubDocument } from './GitHubStore.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
+import { clickUpPRReference } from '../../../shared/taskSources.ts'
 import type { PersistedAppState } from '../../persistence/PersistenceService.ts'
 import { GitHubWorkspace } from './GitHubWorkspace.ts'
 import { GitHubError } from './GitHubError.ts'
@@ -519,9 +520,12 @@ export class GitHubService {
     return {
       approval: { headCommit: inspected.headCommit, branch: inspected.branch, binding },
       title: item.name,
-      body: `## Work Item\n\n${item.description}\n\n## Implementation\n\n${accepted.payload.output}\n\n## Verification\n\n${checks || 'No verification results recorded.'}`.slice(
-        0,
-        65000
+      body: clickUpPRReference(
+        item.externalTask,
+        `## Work Item\n\n${item.description}\n\n## Implementation\n\n${accepted.payload.output}\n\n## Verification\n\n${checks || 'No verification results recorded.'}`.slice(
+          0,
+          64000
+        )
       ),
       commits: inspected.commits,
       defaultTargetBranch:

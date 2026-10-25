@@ -57,7 +57,8 @@ export async function registerProviders(
     (runId) => manager.releaseImplementationRun(runId),
     (workItemId) => projects.workItemExecutionDirectory(workItemId),
     (workItemId) => projects.prepareWorkItemExecutionDirectory(workItemId),
-    (input, signal) => manager.estimateDifficulty(input, signal)
+    (input, signal) => manager.estimateDifficulty(input, signal),
+    (workItemId) => projects.beforeWorkItemExecution(workItemId)
   )
   const ideas = new IdeaService(persistence, projects, conversations)
   ipcMain.handle('ideas:request', async (event, input: unknown) => {

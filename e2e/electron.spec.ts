@@ -26,6 +26,8 @@ import type {
   GitHubBranchPublicationStatus
 } from '../src/shared/integrations/github/contracts'
 import type { TerminalRequest } from '../src/shared/terminal'
+import type { ClickUpReply, ClickUpRequest } from '../src/shared/integrations/clickup/contracts'
+import type { TaskSourceBinding } from '../src/shared/taskSources'
 
 let app: ElectronApplication | undefined
 let page: Page
@@ -3084,6 +3086,254 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
 })
 
+test('ClickUp editors share local fields and protect explicit uploads, refresh conflicts and closing drafts', async () => {
+  await createWorkItem('Imported task')
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  await expect(details.getByText('· Local', { exact: true })).toBeVisible()
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  if (!state.ok) throw new Error(state.error)
+  const item = state.workItems[0]
+  item.description = 'A **formatted** description'
+  state.projects[0].taskSource = {
+    vendor: 'clickup',
+    accountId: 7,
+    commentFallback: false,
+    lists: [
+      {
+        id: '100',
+        name: 'Tasks',
+        statuses: ['open', 'building', 'done'],
+        mappings: { implementing: 'building' }
+      }
+    ]
+  }
+  item.externalTask = {
+    vendor: 'clickup',
+    id: 'abc123',
+    accountId: 7,
+    listId: '100',
+    listIds: ['100'],
+    keptRoute: null,
+    url: 'https://app.clickup.com/t/abc123',
+    status: 'open',
+    assignees: [{ id: 7, name: 'Alex' }],
+    priority: 'high',
+    dueDate: null,
+    syncedAt: new Date().toISOString(),
+    availability: 'assigned',
+    notice: null,
+    keptAssignment: null,
+    touched: false,
+    archived: false,
+    lastEvent: null,
+    postedPRs: [],
+    writeError: null
+  }
+  await app!.evaluate(({ ipcMain, BrowserWindow }, state) => {
+    const item = state.workItems[0]
+    const broadcast = (): void => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        window.webContents.send('workspace:projects-changed', state)
+        window.webContents.send('integrations:clickup-changed')
+      }
+    }
+    ipcMain.removeHandler('projects:request')
+    ipcMain.handle('projects:request', (_event, request) => {
+      if (request.action === 'editWorkItem') {
+        if (request.name !== item.name || request.description !== item.description)
+          return { ok: false, error: 'Shared content must be uploaded explicitly.' }
+        item.assistanceMode = request.assistanceMode
+      }
+      if (request.action === 'moveWorkItem') {
+        item.timeline.push({
+          id: crypto.randomUUID(),
+          timestamp: new Date().toISOString(),
+          type: 'moved_to_implementing',
+          description: 'Moved to Implementing.'
+        })
+        broadcast()
+      }
+      return state
+    })
+    ipcMain.removeHandler('integrations:clickup')
+    ipcMain.handle('integrations:clickup', (_event, request: ClickUpRequest) => {
+      if (request.action === 'refresh') {
+        item.name = 'Remote title'
+        item.description = 'Remote **description**'
+        item.externalTask!.syncedAt = new Date().toISOString()
+        broadcast()
+      }
+      if (request.action === 'edit') {
+        if (request.name === 'Rejected title')
+          return { ok: false, error: 'Upload failed. Try again.' }
+        if (
+          request.baseline.name !== item.name ||
+          request.baseline.description !== item.description
+        )
+          return { ok: false, error: 'This task changed in ClickUp. Your draft is retained.' }
+        item.name = request.name
+        item.description = request.description
+        if (request.status !== undefined) item.externalTask!.status = request.status
+        broadcast()
+      }
+      return {
+        ok: true,
+        account: { id: 7, name: 'Alex' },
+        projects: state.projects.map(({ id, name, taskSource }) => ({
+          id,
+          name,
+          binding: taskSource
+        })),
+        items: [
+          {
+            id: item.id,
+            projectId: item.projectId,
+            name: item.name,
+            description: item.description,
+            task: item.externalTask
+          }
+        ],
+        error: null,
+        nextRefreshAt: null
+      }
+    })
+    broadcast()
+  }, state)
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  const description = details.getByRole('textbox', { name: 'Description', exact: true })
+  const upload = details.getByRole('button', { name: 'Upload ClickUp changes', exact: true })
+  const discard = details.getByRole('button', { name: 'Discard ClickUp changes', exact: true })
+  const savedItem = async (): Promise<WorkItemData> =>
+    page.evaluate(async () => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      return state.workItems[0]
+    })
+  await expect(details.getByText('· ClickUp', { exact: true })).toBeVisible()
+  await expect(description.locator('strong')).toHaveText('formatted')
+  await expect(details.getByRole('img', { name: 'Assigned', exact: true })).toBeVisible()
+  await expect(details.getByRole('img', { name: 'Priority', exact: true })).toBeVisible()
+  await expect(details.getByRole('img', { name: 'Due date', exact: true })).toBeVisible()
+  await expect(details.getByText('Alex', { exact: true })).toBeVisible()
+  await expect(details.getByText('High', { exact: true })).toBeVisible()
+  await expect(details.getByRole('link', { name: 'Open in ClickUp' })).toHaveAttribute(
+    'href',
+    item.externalTask.url
+  )
+  await expect(upload).toBeDisabled()
+  await expect(discard).toBeDisabled()
+  const status = details.getByRole('combobox', { name: 'ClickUp status', exact: true })
+  await expect(status).toBeEnabled()
+  await expect(status).toHaveValue('Open')
+  const metadata = (await details
+    .getByRole('img', { name: 'Assigned', exact: true })
+    .boundingBox())!
+  const source = (await details.getByText('· ClickUp', { exact: true }).boundingBox())!
+  const assistance = (await details.getByRole('switch', { name: 'Assistance mode' }).boundingBox())!
+  expect(metadata.y).toBeGreaterThan(source.y)
+  expect((await upload.boundingBox())!.y).toBeGreaterThan(assistance.y)
+  expect((await upload.boundingBox())!.y).toBeGreaterThan((await status.boundingBox())!.y)
+  await expect(details.getByRole('button', { name: 'Update status', exact: true })).toHaveCount(0)
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'clickup-work-item.png')
+  })
+  await name.fill('Draft title')
+  await description.fill('Draft description')
+  await description.blur()
+  expect((await savedItem()).name).toBe('Imported task')
+  expect((await savedItem()).description).toBe('A **formatted** description')
+  await details.getByRole('switch', { name: 'Assistance mode' }).check()
+  await expect.poll(async () => (await savedItem()).assistanceMode).toBe(true)
+  await expect(name).toHaveValue('Draft title')
+  expect((await savedItem()).name).toBe('Imported task')
+  await details.getByRole('button', { name: 'Refresh ClickUp task' }).click()
+  await expect(name).toHaveValue('Draft title')
+  await expect(description).toHaveText('Draft description')
+  const warning = details.getByRole('img', { name: 'ClickUp content changed', exact: true })
+  await warning.hover()
+  await expect(page.getByRole('tooltip', { name: /^ClickUp content changed/ })).toContainText(
+    'Discard your draft to load current content'
+  )
+  expect((await warning.boundingBox())!.x).toBeGreaterThan((await discard.boundingBox())!.x)
+  await upload.click()
+  await expect(details.getByRole('alert')).toContainText('This task changed in ClickUp')
+  await discard.click()
+  await expect(name).toHaveValue('Remote title')
+  await expect(description.locator('strong')).toHaveText('description')
+  await expect(warning).toHaveCount(0)
+  await name.fill('Uploaded title')
+  await description.fill('Uploaded description')
+  await upload.click()
+  await expect(upload).toBeDisabled()
+  expect((await savedItem()).name).toBe('Uploaded title')
+  expect((await savedItem()).description.trim()).toBe('Uploaded description')
+  await status.click()
+  await page.getByRole('option', { name: 'Building', exact: true }).click()
+  await expect(upload).toBeEnabled()
+  expect((await savedItem()).externalTask!.status).toBe('open')
+  await page.getByRole('button', { name: 'Close Uploaded title', exact: true }).click()
+  const statusDialog = page.getByRole('dialog', { name: 'Unuploaded ClickUp changes', exact: true })
+  await statusDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(status).toHaveValue('Building')
+  await upload.click()
+  await expect(upload).toBeDisabled()
+  expect((await savedItem()).externalTask!.status).toBe('building')
+  await status.click()
+  await page.getByRole('option', { name: 'Done', exact: true }).click()
+  await discard.click()
+  await expect(status).toHaveValue('Building')
+  await name.fill('Rejected title')
+  await page.getByRole('button', { name: 'Close Uploaded title', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Unuploaded ClickUp changes', exact: true })
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('Upload failed')
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(name).toHaveValue('Rejected title')
+  await name.fill('Closing title')
+  await page.getByRole('button', { name: 'Close Uploaded title', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Upload', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(details).toHaveCount(0)
+  expect((await savedItem()).name).toBe('Closing title')
+  await page.getByRole('button', { name: 'Expand E2E project', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: /Closing title/ })
+    .press('Enter')
+  await name.fill('Discarded title')
+  await page.getByRole('button', { name: 'Close Closing title', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(details).toHaveCount(0)
+  expect((await savedItem()).name).toBe('Closing title')
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: /Closing title/ })
+    .press('Enter')
+  await status.click()
+  await page.getByRole('option', { name: 'Done', exact: true }).click()
+  await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    await window.api.projects.request({
+      action: 'moveWorkItem',
+      workItemId: state.workItems[0].id,
+      lifecycleState: 'implementing',
+      itemOrder: {}
+    })
+  })
+  await expect(status).toBeDisabled()
+  await expect(status).toHaveValue('Building')
+  await expect(upload).toBeDisabled()
+  await details.getByRole('img', { name: 'ClickUp status', exact: true }).hover()
+  await expect(page.getByRole('tooltip', { name: /controlled by the mapping/ })).toBeVisible()
+  await name.fill('Mapped content edit')
+  await upload.click()
+  await expect(upload).toBeDisabled()
+  expect((await savedItem()).name).toBe('Mapped content edit')
+  expect((await savedItem()).externalTask!.status).toBe('building')
+})
+
 test('work item timeline filters levels and keeps details collapsed', async () => {
   await createWorkItem('Timeline levels')
   await app!.close()
@@ -5291,6 +5541,166 @@ test('project Kanban counts and collapses columns without widening their neighbo
   })
   await planning.getByRole('button', { name: 'Expand Planning column' }).click()
   await expect(planning.getByRole('button', { name: 'Collapse Planning column' })).toBeVisible()
+})
+
+test('ClickUp project settings add and remove lists in a table and save independent mappings with a shared comment toggle', async () => {
+  await createAndOpenProject()
+  await page.setViewportSize({ width: 2000, height: 1400 })
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  if (!state.ok) throw new Error(state.error)
+  await app!.evaluate(({ ipcMain }, projectId) => {
+    const lists: TaskSourceBinding['lists'] = ['Alpha', 'Beta', 'Gamma'].map((name, index) => ({
+      id: String((index + 1) * 100),
+      name,
+      statuses: ['open', 'building', 'done'],
+      mappings: {}
+    }))
+    let binding: TaskSourceBinding | null = {
+      vendor: 'clickup',
+      accountId: 7,
+      lists: lists.slice(0, 2),
+      commentFallback: false
+    }
+    let rejectRemoval = true
+    const snapshot = (): Extract<ClickUpReply, { ok: true }> => ({
+      ok: true,
+      account: { id: 7, name: 'Alex' },
+      projects: [{ id: projectId, name: 'E2E project', binding }],
+      items: [
+        {
+          id: 'b09cc405-a24e-4c4a-8af4-a7ac22764f02',
+          projectId,
+          name: 'Imported task',
+          description: '',
+          task: {
+            vendor: 'clickup',
+            id: 'abc123',
+            accountId: 7,
+            listId: '100',
+            listIds: ['100'],
+            keptRoute: null,
+            url: 'https://app.clickup.com/t/abc123',
+            status: 'open',
+            assignees: [{ id: 7, name: 'Alex' }],
+            priority: null,
+            dueDate: null,
+            syncedAt: new Date().toISOString(),
+            availability: 'assigned',
+            notice: null,
+            keptAssignment: null,
+            touched: false,
+            archived: false,
+            lastEvent: null,
+            postedPRs: [],
+            writeError: null
+          }
+        }
+      ],
+      error: null,
+      nextRefreshAt: null
+    })
+    ipcMain.removeHandler('integrations:clickup')
+    ipcMain.handle('integrations:clickup', (_event, request: ClickUpRequest) => {
+      if (request.action === 'lists') {
+        if (request.ids.includes('999')) return { ok: false, error: 'This List is unavailable.' }
+        return { ...snapshot(), lists: lists.filter(({ id }) => request.ids.includes(id)) }
+      }
+      if (request.action === 'bind') {
+        if (rejectRemoval && (request.binding?.lists.length ?? 0) < (binding?.lists.length ?? 0)) {
+          rejectRemoval = false
+          return { ok: false, error: 'Could not disconnect. Try again.' }
+        }
+        binding = request.binding
+      }
+      return snapshot()
+    })
+  }, state.projects[0].id)
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const section = page.getByRole('region', { name: 'Project task source', exact: true })
+  const table = section.getByRole('table', { name: 'Connected ClickUp lists' })
+  await expect(table.getByRole('columnheader')).toHaveText([
+    'Name',
+    'ClickUp ID',
+    'Imported tasks',
+    'Actions'
+  ])
+  await expect(table.getByRole('row', { name: /Alpha/ }).getByRole('cell')).toHaveText([
+    'Alpha',
+    '100',
+    '1',
+    ''
+  ])
+  await expect(table.getByRole('row', { name: /Beta/ }).getByRole('cell')).toHaveText([
+    'Beta',
+    '200',
+    '0',
+    ''
+  ])
+  await section.getByRole('button', { name: 'Automatic status updates', exact: true }).click()
+  const alpha = section.getByRole('group', { name: 'Alpha automatic status updates', exact: true })
+  const beta = section.getByRole('group', { name: 'Beta automatic status updates', exact: true })
+  await expect(alpha.getByRole('combobox')).toHaveCount(4)
+  await alpha.getByRole('combobox', { name: 'Implementation', exact: true }).click()
+  await page.getByRole('option', { name: 'Building', exact: true }).click()
+  await beta.getByRole('combobox', { name: 'Review', exact: true }).click()
+  await page.getByRole('option', { name: 'Done', exact: true }).click()
+  await alpha.getByRole('checkbox').check()
+  await expect(beta.getByRole('checkbox')).toBeChecked()
+  await alpha.getByRole('button', { name: 'Save', exact: true }).click()
+  const saved = async (): Promise<TaskSourceBinding | null> =>
+    page.evaluate(async () => {
+      const reply = await window.api.integrations.clickup.request({ action: 'state' })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.projects[0].binding
+    })
+  await expect.poll(async () => (await saved())?.lists[0].mappings.implementing).toBe('building')
+  expect((await saved())?.commentFallback).toBe(true)
+  expect((await saved())?.lists[1].mappings).toEqual({})
+  await expect(beta.getByRole('combobox', { name: 'Review', exact: true })).toHaveValue('Done')
+  await beta.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(async () => (await saved())?.lists[1].mappings.review).toBe('done')
+  await section.getByRole('button', { name: 'Add list', exact: true }).click()
+  const add = page.getByRole('dialog', { name: 'Add ClickUp list', exact: true })
+  const input = add.getByRole('textbox', { name: 'ClickUp List link or ID' })
+  await input.fill('https://app.clickup.com/t/not-a-list')
+  await expect(add.getByRole('button', { name: 'Add list', exact: true })).toBeDisabled()
+  await input.fill('999')
+  await add.getByRole('button', { name: 'Add list', exact: true }).click()
+  await expect(add).toContainText('This List is unavailable.')
+  await input.fill('https://app.clickup.com/123/v/li/300')
+  await add.getByRole('button', { name: 'Add list', exact: true }).click()
+  await expect(add).toHaveCount(0)
+  await expect(table.getByRole('row')).toHaveCount(4)
+  expect((await saved())?.lists[0].mappings.implementing).toBe('building')
+  expect((await saved())?.lists[1].mappings.review).toBe('done')
+  expect((await saved())?.commentFallback).toBe(true)
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await table.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'clickup-project-lists.png')
+  })
+  await alpha.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'clickup-project-mappings.png')
+  })
+  await table.getByRole('button', { name: 'Remove Beta', exact: true }).click()
+  const remove = page.getByRole('dialog', { name: 'Remove Beta?', exact: true })
+  await remove.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(table.getByRole('row')).toHaveCount(4)
+  await table.getByRole('button', { name: 'Remove Beta', exact: true }).click()
+  await remove.getByRole('button', { name: 'Remove list', exact: true }).click()
+  await expect(remove.getByRole('alert')).toContainText('Could not disconnect')
+  await remove.getByRole('button', { name: 'Remove list', exact: true }).click()
+  await expect(remove).toHaveCount(0)
+  await expect(table.getByRole('row')).toHaveCount(3)
+  for (const name of ['Gamma', 'Alpha']) {
+    await table.getByRole('button', { name: `Remove ${name}`, exact: true }).click()
+    await page
+      .getByRole('dialog', { name: `Remove ${name}?`, exact: true })
+      .getByRole('button', { name: 'Remove list', exact: true })
+      .click()
+  }
+  await expect(table).toContainText('No Lists connected.')
+  expect(await saved()).toBeNull()
+  await expect(section.getByRole('button', { name: 'Disconnect task source' })).toHaveCount(0)
 })
 
 test('project editor saves GitHub settings on blur, resets the target and disconnects beside the repository', async () => {

@@ -3,6 +3,7 @@ import { useIdeas, type IdeaState } from './utils/useIdeas'
 import IdeaView from './views/IdeaView'
 import IdeasView from './views/IdeasView'
 import { ConversationNavigationContext } from './components/conversationNavigationContext'
+import { ClickUpNotices } from './integrations/clickup/ClickUpNotices'
 import { Project } from './models/Project'
 import { type KanbanColumnId, type KanbanItemOrder } from './models/kanban'
 import { WorkItem } from './models/WorkItem'
@@ -98,32 +99,36 @@ function useAppState(): AppState {
       ({ id, name, description, color, repositoryLocation, checks, commitInstructions }) =>
         new Project(name, description, color, repositoryLocation, id, checks, commitInstructions)
     )
-    const nextWorkItems = reply.workItems.map(
-      ({
-        id,
-        projectId,
-        name,
-        description,
-        assistanceMode,
-        ordering,
-        timeline,
-        promotion,
-        workspace,
-        implementationRuns
-      }) =>
-        new WorkItem(
+    const nextWorkItems = reply.workItems
+      .filter(({ externalTask }) => !externalTask?.archived)
+      .map(
+        ({
+          id,
           projectId,
           name,
           description,
           assistanceMode,
           ordering,
-          id,
           timeline,
           promotion,
           workspace,
-          implementationRuns
-        )
-    )
+          implementationRuns,
+          externalTask
+        }) =>
+          new WorkItem(
+            projectId,
+            name,
+            description,
+            assistanceMode,
+            ordering,
+            id,
+            timeline,
+            promotion,
+            workspace,
+            implementationRuns,
+            externalTask
+          )
+      )
     projectsRef.current = nextProjects
     workItemsRef.current = nextWorkItems
     setProjects(nextProjects)
@@ -828,6 +833,7 @@ function Workspace(): React.JSX.Element {
         opened={newProjectOpen}
       />
       <UnsavedTabModal tabs={tabs} />
+      <ClickUpNotices />
     </>
   )
 }

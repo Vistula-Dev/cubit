@@ -483,7 +483,7 @@ function UnsavedTabActions({
       </Button>
       {tabs.pending?.guards.every((guard) => guard.save) && (
         <Button className="!bg-foreground !text-background" loading={busy} onClick={onSave}>
-          Save
+          {tabs.pending?.guards.some((guard) => guard.saveLabel === 'Upload') ? 'Upload' : 'Save'}
         </Button>
       )}
     </Group>
@@ -547,6 +547,7 @@ function FloatingWindowModal({ opened }: { opened: boolean }): React.JSX.Element
 export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.Element {
   const { busy, error, save } = useUnsavedTabSave(tabs)
   const canSave = tabs.pending?.guards.every((guard) => guard.save)
+  const upload = tabs.pending?.guards.some((guard) => guard.saveLabel === 'Upload')
   return (
     <>
       <FloatingWindowModal opened={tabs.transferring} />
@@ -558,14 +559,16 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.El
           if (!busy) tabs.resolve()
         }}
         opened={!!tabs.pending}
-        title="Unsaved changes"
+        title={upload ? 'Unuploaded ClickUp changes' : 'Unsaved changes'}
         withCloseButton={!busy}
       >
         <Stack>
           <Text>
-            {canSave
-              ? 'Save changes before closing or replacing this tab?'
-              : 'Discard the unsaved draft before closing or replacing this tab?'}
+            {upload
+              ? 'Upload ClickUp changes before closing or replacing this tab?'
+              : canSave
+                ? 'Save changes before closing or replacing this tab?'
+                : 'Discard the unsaved draft before closing or replacing this tab?'}
           </Text>
           {error && <Text role="alert">{error}</Text>}
           <UnsavedTabActions tabs={tabs} busy={busy} onSave={() => void save()} />

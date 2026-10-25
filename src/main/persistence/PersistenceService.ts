@@ -17,6 +17,12 @@ export class PersistenceService {
   private readonly stateFile: AtomicJsonFile<AppStateDocument>
   private readonly userDataPath: string
   private saveQueue: Promise<void> = Promise.resolve()
+  private readonly savedListeners = new Set<(state: PersistedAppState) => void>()
+
+  onSaved(listener: (state: PersistedAppState) => void): () => void {
+    this.savedListeners.add(listener)
+    return () => this.savedListeners.delete(listener)
+  }
 
   constructor(userDataPath: string) {
     this.userDataPath = userDataPath
@@ -108,7 +114,12 @@ export class PersistenceService {
         error: { code: 'invalid', message: 'Refusing to save invalid application state.' }
       }
     }
-    return this.stateFile.write({ ...state, schemaVersion: PERSISTENCE_SCHEMA_VERSION })
+    const result = await this.stateFile.write({
+      ...state,
+      schemaVersion: PERSISTENCE_SCHEMA_VERSION
+    })
+    if (result.ok) for (const listener of this.savedListeners) listener(state)
+    return result
   }
 
   private emptyDocument(): AppStateDocument {

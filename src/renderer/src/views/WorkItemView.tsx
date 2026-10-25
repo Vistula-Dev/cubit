@@ -1,15 +1,13 @@
 import { StartPlanningModal } from '../components/StartPlanningModal'
+import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
-import { WorkItemNameInput } from '@renderer/components/WorkItemNameInput'
-import { Badge, Button, Stack, Text, UnstyledButton } from '@mantine/core'
+import { WorkItemContentFields } from '../components/WorkItemContentFields'
+import { Button, Stack, Text, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { WorkItemAssistanceToggle } from '@renderer/components/WorkItemAssistanceToggle'
-import { WorkItemDescriptionEditor } from '@renderer/components/WorkItemDescriptionEditor'
 import { WorkItemTimeline } from '@renderer/components/WorkItemTimeline'
 import { WorkItemConversations } from '@renderer/components/WorkItemConversations'
 import type { WorkItem } from '@renderer/models/WorkItem'
-import { kanbanColumns } from '@renderer/models/kanban'
-import { useSettings } from '../utils/useSettings'
 import { useState } from 'react'
 import { useWorkItemEditor, type WorkItemEditor } from './useWorkItemEditor'
 
@@ -73,42 +71,22 @@ function WorkItemDetailsFields({
   editor: WorkItemEditor
   workItem: WorkItem
 }): React.JSX.Element {
-  const { reply } = useSettings()
-  const column = kanbanColumns.find((column) =>
-    column.lifecycleStates.includes(workItem.lifecycleState)
-  )!
-  return (
-    <>
-      <WorkItemNameInput
-        value={editor.name}
-        onChange={editor.setName}
-        onBlur={() => void editor.save()}
-      />
-      <Badge className="self-start !text-foreground" style={{ backgroundColor: column.color }}>
-        {workItem.lifecycleState.replaceAll('_', ' ')}
-      </Badge>
-      <div
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) void editor.save()
-        }}
-      >
-        <WorkItemDescriptionEditor
-          description={editor.description}
-          onDescriptionChange={editor.setDescription}
-          hideLabel
-          inline
-          hideToolbar={!reply.settings['workItem.richTextControls']}
-        />
-      </div>
-      <WorkItemAssistanceToggle
-        checked={editor.assistanceMode}
-        disabled={workItem.lifecycleState !== 'draft'}
-        onChange={(assistanceMode) => {
-          editor.setAssistanceMode(assistanceMode)
-          void editor.save()
-        }}
-      />
-    </>
+  const assistance = (
+    <WorkItemAssistanceToggle
+      checked={editor.assistanceMode}
+      disabled={workItem.lifecycleState !== 'draft'}
+      onChange={(assistanceMode) => {
+        editor.setAssistanceMode(assistanceMode)
+        void editor.save()
+      }}
+    />
+  )
+  return workItem.externalTask ? (
+    <ClickUpWorkItem workItem={workItem}>{assistance}</ClickUpWorkItem>
+  ) : (
+    <WorkItemContentFields workItem={workItem} editor={editor} onSave={() => void editor.save()}>
+      {assistance}
+    </WorkItemContentFields>
   )
 }
 
