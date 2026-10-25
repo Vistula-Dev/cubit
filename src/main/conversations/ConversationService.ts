@@ -2220,7 +2220,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     const state = await this.persistence!.load()
     if (!state.ok) throw new Error(state.error.message)
     const item = state.value.workItems.find(({ id }) => id === current.workItemId)!
-    const project = state.value.projects.find(({ id }) => id === current.projectId)!
+    const project = state.value.projects.find(({ id }) => id === item.projectId)!
     if (getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'review')
       throw new Error('This Work Item is not in Review.')
     const implementation = [...this.conversations.values()].find(
@@ -2256,7 +2256,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       }
       const implementationChangePrompt = await generateReviewChanges(
         {
-          projectId: current.projectId,
+          projectId: item.projectId,
           cwd: await this.workItemDirectory(item.id),
           target,
           workItem: item,
@@ -2324,7 +2324,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       if (pending.changedFiles.length) {
         const tree = await this.snapshotTree(cwd)
         const message = await generateCommitMessage(
-          current.projectId,
+          item.projectId,
           cwd,
           run.profile.target,
           project.commitInstructions,

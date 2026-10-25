@@ -737,7 +737,8 @@ export default function ConversationView({
             workItem={workItem}
           />
         )}
-        {workItem && !implementation && <PlanningEstimate workItem={workItem} />}
+        {workItem && !governed && <PlanningEstimate workItem={workItem} />}
+        {workItem && review && <ReviewChecks timeline={workItem.timeline} />}
         <Stack aria-live="polite" ref={sourceContainer}>
           {conversation?.turns.map((turn) => (
             <div
@@ -814,8 +815,6 @@ export default function ConversationView({
           review={review}
           active={active || estimatePending || Boolean(reviewStarting)}
           advisory={advisory}
-          implementation={implementation}
-          active={active || estimatePending}
           blocked={modelBlocked || planningBlocked}
           defaultPermission={
             run?.profile.accessScope === 'workspace-write'

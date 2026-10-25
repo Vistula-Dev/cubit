@@ -34,11 +34,13 @@ function useImplementationActions(conversation: Conversation): {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
+    const projectId = conversation.projectId
+    if (!projectId) return
     let disposed = false
     const refresh = async (): Promise<void> => {
       const list = await window.api.conversations.request({
         action: 'list',
-        projectId: conversation.projectId
+        projectId
       })
       if (!disposed && list.ok) {
         setReview(

@@ -41,10 +41,10 @@ function useReviewActions(conversation: Conversation): {
 }
 
 function useReviewCompletion(
-  conversation: Conversation,
+  workItem: WorkItemData,
   controls: ReturnType<typeof useReviewActions>
 ): { remote: boolean | null; remoteError: string | null; finish: () => Promise<void> } {
-  const { reply } = useGitHubResource({ action: 'project', projectId: conversation.projectId })
+  const { reply } = useGitHubResource({ action: 'project', projectId: workItem.projectId })
   const { show } = useSupportingPanel()
   const remote = reply?.ok ? Boolean(reply.remotes?.length) : null
   const finish = async (): Promise<void> => {
@@ -53,7 +53,7 @@ function useReviewCompletion(
         title: 'Pull request details',
         content: (
           <GitHubPullRequestPanel
-            scope={{ projectId: conversation.projectId, workItemId: conversation.workItemId }}
+            scope={{ projectId: workItem.projectId, workItemId: workItem.id }}
           />
         )
       })
@@ -96,14 +96,16 @@ function ReviewFinishButton({
 
 function ReviewCompletion({
   conversation,
+  workItem,
   active,
   controls
 }: {
   conversation: Conversation
+  workItem: WorkItemData
   active: boolean
   controls: ReturnType<typeof useReviewActions>
 }): React.JSX.Element {
-  const { remote, finish, remoteError } = useReviewCompletion(conversation, controls)
+  const { remote, finish, remoteError } = useReviewCompletion(workItem, controls)
 
   return (
     <>
@@ -144,7 +146,12 @@ export function ReviewActions({
   if (getWorkItemLifecycle(workItem.timeline, workItem.implementationRuns) !== 'review') return null
   return (
     <Stack align="center" gap="xs" className="py-2">
-      <ReviewCompletion conversation={conversation} active={active} controls={controls} />
+      <ReviewCompletion
+        conversation={conversation}
+        workItem={workItem}
+        active={active}
+        controls={controls}
+      />
       {controls.error && (
         <Text role="alert" className="text-danger">
           {controls.error}
