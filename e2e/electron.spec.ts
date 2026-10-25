@@ -1659,7 +1659,9 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
   await expect(target).toHaveValue('main')
   await setup.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(setup).not.toBeVisible()
-  await expect(github.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
+  await expect(
+    github.getByRole('button', { name: 'Open Pull Request', exact: true })
+  ).toBeDisabled()
   await github.getByRole('button', { name: 'Set up pull requests', exact: true }).click()
   await expect(repository).toHaveValue('')
   await repository.click()
@@ -1668,7 +1670,9 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
   await setup.getByRole('button', { name: 'Save settings', exact: true }).click()
   await expect(setup).not.toBeVisible()
   await expect(github).toContainText('Accept the implementation before publishing its changes.')
-  await expect(github.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
+  await expect(
+    github.getByRole('button', { name: 'Open Pull Request', exact: true })
+  ).toBeDisabled()
   await app!.evaluate(() => {
     ;(
       globalThis as unknown as { githubReadiness: { accepted: boolean } }
