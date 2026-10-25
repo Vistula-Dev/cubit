@@ -150,7 +150,7 @@ function SkillMenuContent({
           ↑ ↓ navigate · Enter / Tab select
         </Text>
       </Group>
-      <ScrollArea.Autosize mah={260}>
+      <ScrollArea.Autosize mah={260} classNames={{ content: '!block !w-full !min-w-0' }}>
         <div id={id} role="listbox" aria-label="Skills" aria-busy={catalog.loading}>
           {menu.options.map((skill, index) => (
             <SkillOption
