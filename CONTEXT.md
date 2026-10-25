@@ -159,6 +159,8 @@ reruns checks, and reassesses prior findings against the new changes. Projects w
 remote complete on PR merge; other Projects complete through human acceptance in Review.
 Unresolved actionable findings can generate an editable implementation change prompt. Sending that
 prompt resumes the existing Implementation Conversation; generating it alone does not start changes.
+An accepted implementation on a published branch may open a PR without a successful Review after
+explicit human confirmation. This override preserves the acceptance and publication checks.
 _Avoid_: Treating agent completion as human acceptance
 
 **Distinct Waiting States**:

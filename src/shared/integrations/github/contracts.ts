@@ -40,7 +40,8 @@ export const githubApprovalSchema = z
   .object({
     headCommit: z.string().regex(/^[0-9a-f]{40,64}$/),
     branch,
-    binding: githubBindingSchema
+    binding: githubBindingSchema,
+    skipReview: z.literal(true).optional()
   })
   .strict()
 export const githubPullRequestOptionSchema = githubPullRequestSchema
@@ -105,7 +106,14 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
   z
     .object({ action: z.literal('pullRequests'), projectId: z.uuid(), workItemId: z.uuid() })
     .strict(),
-  z.object({ action: z.literal('preview'), projectId: z.uuid(), workItemId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('preview'),
+      projectId: z.uuid(),
+      workItemId: z.uuid(),
+      skipReview: z.literal(true).optional()
+    })
+    .strict(),
   z
     .object({
       action: z.literal('publish'),
@@ -160,6 +168,7 @@ export const githubReplySchema = z.discriminatedUnion('ok', [
     .object({
       ok: z.literal(false),
       error: z.string(),
+      reviewRequired: z.boolean().optional(),
       publication: githubBranchPublicationStatusSchema.optional(),
       pullRequest: githubPullRequestSchema.nullable().optional()
     })

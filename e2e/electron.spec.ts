@@ -1309,76 +1309,109 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   }
 })
 
-for (const needsPush of [false, true]) {
-  test(`GitHub PR target discovery retries and renders a sole target as text (unpushed=${needsPush})`, async () => {
-    await app!.evaluate(({ ipcMain }, needsPush) => {
-      const fixture = { attempts: 0, selectedBase: '', pushes: 0 }
-      ;(globalThis as unknown as { prTargetFixture: typeof fixture }).prTargetFixture = fixture
-      const binding = {
-        accountId: 1,
-        repositoryId: 5,
-        owner: 'octocat',
-        repository: 'repo',
-        remote: 'origin',
-        baseBranch: 'main'
-      }
-      const approval = { headCommit: 'a'.repeat(40), branch: 'cubit/single-target', binding }
-      ipcMain.removeHandler('integrations:github')
-      ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
-        switch (request.action) {
-          case 'workItem':
-            return { ok: true, connected: true, branch: approval.branch, pullRequest: null }
-          case 'branchStatus':
-            return {
-              ok: true,
-              publication: {
-                state: needsPush && fixture.pushes < 2 ? 'unpushed' : 'published',
-                branch: approval.branch,
-                localCommit: approval.headCommit,
-                remoteCommit: needsPush && fixture.pushes < 2 ? 'b'.repeat(40) : approval.headCommit
-              }
-            }
-          case 'preview':
-            return {
-              ok: true,
-              preview: {
-                approval,
-                title: 'Single target',
-                body: 'Description',
-                defaultTargetBranch: 'dev',
-                commits: [
-                  {
-                    hash: approval.headCommit,
-                    title: 'Implement single target',
-                    files: [{ path: 'file.ts', added: 1, removed: 0 }]
-                  }
-                ]
-              }
-            }
-          case 'repository':
-            return ++fixture.attempts === 1
-              ? { ok: false, error: 'Could not load target branches.' }
-              : { ok: true, branches: [approval.branch, 'dev'], defaultBranch: 'dev' }
-          case 'createPullRequest':
-            fixture.selectedBase = request.baseBranch
-            return { ok: true }
-          case 'publish':
-            fixture.pushes++
-            return needsPush
-              ? fixture.pushes === 1
-                ? { ok: false, error: 'Push rejected; no PR created.' }
-                : { ok: true }
-              : { ok: false, error: 'Creating a PR must not push.' }
-          default:
-            return { ok: false, error: 'Unexpected fixture command' }
+for (const { needsPush, skipReview } of [
+  { needsPush: false, skipReview: false },
+  { needsPush: true, skipReview: false },
+  { needsPush: false, skipReview: true }
+]) {
+  test(`GitHub PR target discovery retries and renders a sole target as text (unpushed=${needsPush}, review override=${skipReview})`, async () => {
+    await app!.evaluate(
+      ({ ipcMain }, { needsPush, skipReview }) => {
+        const fixture = { attempts: 0, selectedBase: '', pushes: 0 }
+        ;(globalThis as unknown as { prTargetFixture: typeof fixture }).prTargetFixture = fixture
+        const binding = {
+          accountId: 1,
+          repositoryId: 5,
+          owner: 'octocat',
+          repository: 'repo',
+          remote: 'origin',
+          baseBranch: 'main'
         }
-      })
-    }, needsPush)
+        const approval = { headCommit: 'a'.repeat(40), branch: 'cubit/single-target', binding }
+        ipcMain.removeHandler('integrations:github')
+        ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+          switch (request.action) {
+            case 'workItem':
+              return { ok: true, connected: true, branch: approval.branch, pullRequest: null }
+            case 'branchStatus':
+              return {
+                ok: true,
+                publication: {
+                  state: needsPush && fixture.pushes < 2 ? 'unpushed' : 'published',
+                  branch: approval.branch,
+                  localCommit: approval.headCommit,
+                  remoteCommit:
+                    needsPush && fixture.pushes < 2 ? 'b'.repeat(40) : approval.headCommit
+                }
+              }
+            case 'preview':
+              if (skipReview && !request.skipReview)
+                return {
+                  ok: false,
+                  error: 'Prepare the completed Review before publishing.',
+                  reviewRequired: true
+                }
+              return {
+                ok: true,
+                preview: {
+                  approval: { ...approval, ...(request.skipReview ? { skipReview: true } : {}) },
+                  title: 'Single target',
+                  body: 'Description',
+                  defaultTargetBranch: 'dev',
+                  commits: [
+                    {
+                      hash: approval.headCommit,
+                      title: 'Implement single target',
+                      files: [{ path: 'file.ts', added: 1, removed: 0 }]
+                    }
+                  ]
+                }
+              }
+            case 'repository':
+              return ++fixture.attempts === 1
+                ? { ok: false, error: 'Could not load target branches.' }
+                : { ok: true, branches: [approval.branch, 'dev'], defaultBranch: 'dev' }
+            case 'createPullRequest':
+              if (skipReview && !request.approval.skipReview)
+                throw new Error('Review override approval missing')
+              fixture.selectedBase = request.baseBranch
+              return { ok: true }
+            case 'publish':
+              fixture.pushes++
+              return needsPush
+                ? fixture.pushes === 1
+                  ? { ok: false, error: 'Push rejected; no PR created.' }
+                  : { ok: true }
+                : { ok: false, error: 'Creating a PR must not push.' }
+            default:
+              return { ok: false, error: 'Unexpected fixture command' }
+          }
+        })
+      },
+      { needsPush, skipReview }
+    )
     await createWorkItem('Single target')
     const summary = page
       .getByRole('main')
       .getByRole('region', { name: 'Work Item GitHub', exact: true })
-    await summary.getByRole('button', { name: 'Open Pull Request', exact: true }).click()
+    if (skipReview) {
+      await expect(
+        summary.getByRole('button', { name: 'Open Pull Request', exact: true })
+      ).toBeDisabled()
+      const force = summary.getByRole('button', { name: 'Open PR without review', exact: true })
+      await force.click()
+      const warning = page.getByRole('dialog', { name: 'Open PR without review?', exact: true })
+      await expect(warning.getByRole('alert')).toContainText('unchecked requirements')
+      await page.screenshot({
+        path: join(process.cwd(), 'output', 'playwright', 'review-override-warning.png')
+      })
+      await warning.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(
+        page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
+      ).toHaveCount(0)
+      await force.click()
+      await warning.getByRole('button', { name: 'Continue without review', exact: true }).click()
+    } else await summary.getByRole('button', { name: 'Open Pull Request', exact: true }).click()
     const modal = page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
     const submit = modal.getByRole('button', {
       name: needsPush ? 'Push changes and create pull request' : 'Create pull request',
@@ -1391,6 +1424,10 @@ for (const needsPush of [false, true]) {
     await expect(
       modal.getByRole('combobox', { name: 'Pull request target branch', exact: true })
     ).toHaveCount(0)
+    if (skipReview)
+      await page.screenshot({
+        path: join(process.cwd(), 'output', 'playwright', 'review-override-pr.png')
+      })
     await submit.click()
     if (needsPush) {
       await expect(modal.getByRole('alert')).toHaveText('Push rejected; no PR created.')

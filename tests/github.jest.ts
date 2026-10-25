@@ -859,3 +859,94 @@ test('publication requires a prepared Review for the current Review Run', async 
   ).toMatchObject({ ok: false, error: expect.stringContaining('Prepare the completed Review') })
   expect(f.push).not.toHaveBeenCalled()
 })
+
+test.each(['missing', 'failed'] as const)(
+  'explicit review override permits a PR with %s review and preserves acceptance',
+  async (reviewStatus) => {
+    const f = await fixture()
+    const context = { projectId: f.projectId, workItemId: f.workItemId }
+    await f.persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        conversations: [],
+        workItems: state.workItems.map((item) => ({
+          ...item,
+          reviewRuns:
+            reviewStatus === 'missing'
+              ? []
+              : item.reviewRuns.map((run) => ({ ...run, status: 'failed' as const })),
+          timeline: item.timeline.filter(({ type }) => type !== 'review_prepared')
+        }))
+      }
+    }))
+    expect(await f.service.request({ action: 'preview', ...context })).toMatchObject({
+      ok: false,
+      reviewRequired: true
+    })
+    const preview = await f.service.request({ action: 'preview', ...context, skipReview: true })
+    if (!preview.ok || !preview.preview) throw new Error('Missing override preview')
+    expect(preview.preview.approval.skipReview).toBe(true)
+    expect(preview.preview.body).toContain(
+      'Opened without a successful review by explicit user confirmation.'
+    )
+    const create = {
+      action: 'createPullRequest',
+      ...context,
+      approval: preview.preview.approval,
+      baseBranch: 'main',
+      title: 'Unreviewed feature',
+      body: preview.preview.body,
+      draft: true
+    } as const
+    const regularApproval = { ...create.approval }
+    delete regularApproval.skipReview
+    expect(await f.service.request({ ...create, approval: regularApproval })).toMatchObject({
+      ok: false,
+      reviewRequired: true
+    })
+    expect(f.postCount()).toBe(0)
+    expect(await f.service.request(create)).toMatchObject({ ok: true, pullRequest: { number: 42 } })
+    expect(f.push).not.toHaveBeenCalled()
+    await f.persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) => ({
+          ...item,
+          timeline: item.timeline.filter(({ type }) => type !== 'implementation_accepted')
+        }))
+      }
+    }))
+    expect(
+      await f.service.request({ action: 'preview', ...context, skipReview: true })
+    ).toMatchObject({ ok: false })
+  }
+)
+
+test('review override cannot bypass an unpublished branch or unaccepted local edits', async () => {
+  const f = await fixture()
+  const request = {
+    action: 'preview',
+    projectId: f.projectId,
+    workItemId: f.workItemId,
+    skipReview: true
+  } as const
+  const original = f.client.api.bind(f.client)
+  const api = jest.spyOn(f.client, 'api').mockImplementation((path, schema, body) => {
+    if (path.includes('/git/ref/heads/')) return Promise.reject(new GitHubError('Not found'))
+    return original(path, schema, body)
+  })
+  expect(await f.service.request(request)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Publish the Work Item branch')
+  })
+  api.mockRestore()
+  await writeFile(join(f.cwd, 'unaccepted.txt'), 'Unaccepted edits')
+  expect(await f.service.request(request)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('branch has changed since acceptance')
+  })
+  expect(f.push).not.toHaveBeenCalled()
+  expect(f.postCount()).toBe(0)
+})
