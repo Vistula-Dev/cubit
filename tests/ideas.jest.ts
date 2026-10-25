@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
-import type { Idea, IdeaRequest, SpecificationContent } from '../src/shared/ideas.ts'
+import type { Idea, IdeaReply, IdeaRequest, SpecificationContent } from '../src/shared/ideas.ts'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -398,6 +398,52 @@ test('review is atomic for an exact revision and cannot bypass blocking or chang
   ])
   expect(review.ok).toBe(true)
   expect(edit.ok && edit.ideas[0].revisions.at(-1)?.reviewedAt).toBeNull()
+})
+
+test('unchanged specifications cannot create duplicate revisions, including after review', async () => {
+  let idea = await command({ action: 'create', objective: 'Avoid duplicate revisions' })
+  const content = specification()
+  idea = await command({ action: 'draft', ideaId: idea.id, baseRevisionId: null, content })
+  const first = idea.revisions[0]
+  const saveAgain = (): Promise<IdeaReply> =>
+    ideas.request({
+      action: 'draft',
+      ideaId: idea.id,
+      baseRevisionId: first.id,
+      content
+    })
+  expect(await saveAgain()).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('No specification changes')
+  })
+  idea = await command({ action: 'review', ideaId: idea.id, revisionId: first.id })
+  const reviewed = structuredClone(idea.revisions[0])
+  expect(await saveAgain()).toMatchObject({ ok: false })
+  idea = await command({ action: 'state' })
+  expect(idea.revisions).toEqual([reviewed])
+  idea = await command({
+    action: 'question',
+    ideaId: idea.id,
+    text: 'Which format?',
+    blocking: true
+  })
+  idea = await command({ action: 'draft', ideaId: idea.id, baseRevisionId: first.id, content })
+  expect(idea.revisions).toHaveLength(2)
+  expect(idea.revisions[1].questions).toEqual(idea.questions)
+  idea = await command({
+    action: 'answer',
+    ideaId: idea.id,
+    questionId: idea.questions[0].id,
+    answer: 'JSON'
+  })
+  idea = await command({
+    action: 'draft',
+    ideaId: idea.id,
+    baseRevisionId: idea.revisions[1].id,
+    content
+  })
+  expect(idea.revisions).toHaveLength(3)
+  expect(idea.revisions[2].questions[0].answer).toBe('JSON')
 })
 
 test('a personal Idea and its main Conversation restore without a Git Project', async () => {

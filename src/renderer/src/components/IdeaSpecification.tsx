@@ -1,5 +1,6 @@
 import { DotsThreeIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { ConversationActionGroup } from './ConversationActionGroup'
+import { specificationHasChanges } from '../../../shared/specificationChanges'
 import SpecificationDocument from './SpecificationDocument'
 import {
   ActionIcon,
@@ -279,6 +280,8 @@ function useSpecificationDraft({
   const [revision, setRevision] = useState(() => idea.revisions.at(-1))
   useEffect(() => onRevision(revision?.id ?? null), [revision?.id, onRevision])
   const form = useRef<HTMLFormElement>(null)
+  const changeFrame = useRef(0)
+  useEffect(() => () => cancelAnimationFrame(changeFrame.current), [])
   const [generated, setGenerated] = useState<SpecificationProposal | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -300,11 +303,16 @@ function useSpecificationDraft({
   const save = async (): Promise<string | null> => {
     if (pending) return 'Wait for the specification draft to finish.'
     if (!form.current?.reportValidity()) return 'Complete the required specification fields.'
+    const updated = readSpecification(form.current, idea)
+    if (!specificationHasChanges(updated, idea, revision)) {
+      clearDirty()
+      return null
+    }
     const reply = await state.request({
       action: 'draft',
       ideaId: idea.id,
       baseRevisionId: revision?.id ?? null,
-      content: readSpecification(form.current, idea)
+      content: updated
     })
     if (!reply)
       return 'The specification could not be saved. Reload and compare the current revision.'
@@ -333,9 +341,23 @@ function useSpecificationDraft({
   }
   const markDirty = (): void => {
     setManuallyEdited(true)
-    setDirty(true)
-    onDirty(true)
+    cancelAnimationFrame(changeFrame.current)
+    // Child controls must commit their hidden fields before comparing the form.
+    changeFrame.current = requestAnimationFrame(() => {
+      if (!form.current) return
+      const changed = specificationHasChanges(readSpecification(form.current, idea), idea, revision)
+      setManuallyEdited(changed)
+      setDirty(changed)
+      onDirty(changed)
+    })
   }
+  useEffect(() => {
+    cancelAnimationFrame(changeFrame.current)
+    if (pending || !content || !form.current) return
+    const changed = specificationHasChanges(readSpecification(form.current, idea), idea, revision)
+    setDirty(changed)
+    onDirty(changed)
+  }, [content, idea, revision, pending, onDirty])
   const reload = (): void => {
     setResetKey((current) => current + 1)
     setRevision(idea.revisions.at(-1))
@@ -527,7 +549,7 @@ function SpecificationDraftActions({
           className={ideaButtonClass}
           aria-label="Save specification draft"
           type="submit"
-          disabled={draft.pending || archived || (!content && !editing)}
+          disabled={draft.pending || archived || !draft.dirty || (!content && !editing)}
         >
           Save draft
         </Button>

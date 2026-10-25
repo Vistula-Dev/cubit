@@ -25,6 +25,7 @@ pnpm test
 pnpm build
 pnpm exec playwright test --grep "Idea results follow|Ideas live|Idea discussion|Idea discovery|Idea specification|Idea Project removal|Idea sidebar"
 pnpm exec playwright test --grep "an unedited Idea proposal"
+pnpm exec playwright test --grep "specification saves require changes|Idea specification protects structural"
 ```
 
 `tests/ideas.jest.ts` exercises public commands and persistence: repository-free creation/restoration, main-derived directories, forced read-only policy, declined external input, directory-bound session replacement with source context, evidence validation, explicit decision adoption, archive retention, derived-item association locks, immutable reviewed revisions, stale edits/reviews, blocking questions, and generated draft validation (source references, requirement identities, chronological corrections, stale input rejection, and no implicit saving or approval).
@@ -50,6 +51,8 @@ The stale-proposal regression reproduced the old color-comparison document after
 Verification: explicit Prettier, targeted ESLint, typechecking, production build, the full unit suite (126 Node tests passed, one skipped; 97 Jest tests passed), and the specification refresh, document/review, and draft-preservation Electron journeys passed. Live-model drafting quality was not checked.
 
 ## Manual journey
+
+Unchanged saves: after saving or reviewing a revision, **Save draft** must be disabled. Edit a field to enable it, then restore the original value to disable it again. Adding/removing requirements and changing evidence must also update the save and review guards. Changing a question answer or included decision counts as a new snapshot even when prose is unchanged. The main process rejects identical saves without creating a revision or changing the previous review.
 
 1. Open **Ideas** from the navigation bar. Describe the objective once, optionally enter a title (otherwise it is derived from the objective), leave Project empty, and create the Idea. Discussion should fill the center; the existing right sidebar should show **Idea** and **Decisions** tabs. There should be no persistent title/objective editor, research-topic field, or empty worktree/branch selectors. Project Ideas use the same creation form with an existing Project selected.
 2. Select a Model Target and send a message. The composer labels discovery **Read-only**, without a permission picker or Planning badge. Ask for a file write or publication: the runtime must remain read-only and reject requests for extra authority. No Work Item or Run should appear.

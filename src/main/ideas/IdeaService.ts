@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { specificationHasChanges } from '../../shared/specificationChanges.ts'
 import { validateDiscussionSources } from './generateIdeaContent.ts'
 import {
   ideaSchema,
@@ -289,6 +290,8 @@ export class IdeaService {
           idea,
           state
         )
+        if (!specificationHasChanges(command.content, idea, idea.revisions.at(-1)))
+          throw new Error('No specification changes to save.')
         idea.revisions.push({
           id: randomUUID(),
           number: idea.revisions.length + 1,

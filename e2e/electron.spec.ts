@@ -435,6 +435,63 @@ test('Idea discussion supplies findings, questions, answers, summaries and resea
   })
 })
 
+test('specification saves require changes and reverting edits restores the unchanged state', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Avoid duplicate specifications')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use indigo')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  const save = page.getByRole('button', { name: 'Save specification draft', exact: true })
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect(save).toBeDisabled()
+  await editIdeaSpecification()
+  const problem = page.getByRole('textbox', { name: 'Problem', exact: true })
+  await problem.fill('Make the primary action visible')
+  await expect(save).toBeEnabled()
+  await problem.fill('Avoid duplicate specifications')
+  await expect(save).toBeDisabled()
+  await page.getByRole('button', { name: 'Add requirement', exact: true }).click()
+  await expect(save).toBeEnabled()
+  await page.getByRole('button', { name: 'Remove requirement 2', exact: true }).click()
+  await expect(save).toBeDisabled()
+  await page.getByRole('button', { name: 'Preview specification', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Review revision 1', exact: true }).click()
+  await expect(save).toBeDisabled()
+  await page.evaluate(async () => {
+    const reply = await window.api.ideas.request({ action: 'state' })
+    if (!reply.ok) throw new Error(reply.error)
+    const ideaId = reply.ideas[0].id
+    const question = await window.api.ideas.request({
+      action: 'question',
+      ideaId,
+      text: 'Which shade?',
+      blocking: true
+    })
+    if (!question.ok) throw new Error(question.error)
+    const answer = await window.api.ideas.request({
+      action: 'answer',
+      ideaId,
+      questionId: question.ideas[0].questions[0].id,
+      answer: '#4338CA'
+    })
+    if (!answer.ok) throw new Error(answer.error)
+  })
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect(save).toBeDisabled()
+  const reply = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!reply.ok) throw new Error(reply.error)
+  expect(reply.ideas[0].revisions).toHaveLength(2)
+  expect(reply.ideas[0].revisions[0].reviewedAt).not.toBeNull()
+  expect(reply.ideas[0].revisions[1].questions[0].answer).toBe('#4338CA')
+})
+
 test('an unedited Idea proposal follows new choices in the discussion', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
   await openIdeas()
@@ -468,8 +525,11 @@ test('an unedited Idea proposal follows new choices in the discussion', async ()
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
   await specificationMenuAction('Draft from discussion')
   await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
-    'Proposal · unsaved'
+    'Revision 1 · Draft'
   )
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeDisabled()
   await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
   await message.fill('Use indigo #4338CA')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
@@ -809,7 +869,13 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
   )
   await openIdeaSpecification(true)
   await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeEnabled()
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeDisabled()
   await page.getByRole('button', { name: 'Remove requirement 2', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: 'Close Draft safety', exact: true }).click()
   const unsaved = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
@@ -826,6 +892,18 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
   await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Review revision 2', exact: true })).toBeEnabled()
   await editIdeaSpecification()
+  await page.getByRole('combobox', { name: 'Evidence', exact: true }).last().click()
+  await page.getByRole('option', { name: /assistant: Retained response/ }).click()
+  await page.keyboard.press('Escape')
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeEnabled()
+  await page.getByRole('combobox', { name: 'Evidence', exact: true }).last().click()
+  await page.getByRole('option', { name: /assistant: Retained response/ }).click()
+  await page.keyboard.press('Escape')
+  await expect(
+    page.getByRole('button', { name: 'Save specification draft', exact: true })
+  ).toBeDisabled()
   await page.getByRole('combobox', { name: 'Evidence', exact: true }).last().click()
   await page.getByRole('option', { name: /assistant: Retained response/ }).click()
   await page.keyboard.press('Escape')
