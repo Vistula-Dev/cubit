@@ -561,6 +561,12 @@ test('accepting plans starts a separate iterative implementation, commits only o
       'Keep this work'
     )
     expect((await git(['rev-list', '--count', 'HEAD'], workspace)).stdout.trim()).toBe(priorCommits)
+    expect((await projects.request({ action: 'resetWorkItem', workItemId })).ok).toBe(true)
+    expect(
+      await service.request({ action: 'restartMethod', conversationId: implementationId })
+    ).toEqual({ ok: false, error: expect.stringContaining('current Stage') })
+    const afterReset = await persistence.load()
+    expect(afterReset.ok && afterReset.value.workItems[0].implementationRuns).toHaveLength(2)
   } finally {
     await service?.flush()
     await Promise.all(children.map((child) => child.stop()))

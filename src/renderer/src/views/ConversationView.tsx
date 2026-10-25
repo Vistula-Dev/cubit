@@ -34,6 +34,7 @@ import {
 import { AssistantMarkdown } from '../components/AssistantMarkdown'
 import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
 import { ConversationMethod } from '../components/ConversationMethod'
+import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle'
 import { ConversationComposer } from '../components/ConversationComposer'
 import { SavedAttachmentPreview } from '../components/ConversationSupport'
 import { AttachmentPreview } from '../components/AttachmentPreview'
@@ -807,17 +808,22 @@ export default function ConversationView({
           />
         )}
         {!active && resultActions}
-        {conversation?.workItemId &&
-          conversation.turns.some((turn) => turn.method?.selected.length) && (
-            <Button
-              disabled={active || estimatePending || run?.status === 'completed'}
-              variant="default"
-              className="!bg-background !text-foreground !border-foreground-secondary/40 hover:!bg-foreground/10"
-              onClick={() => void restartMethod()}
-            >
-              Restart with current Project method
-            </Button>
-          )}
+        {conversation?.workItemId && (
+          <Button
+            disabled={
+              active ||
+              estimatePending ||
+              !workItem ||
+              getWorkItemLifecycle(workItem.timeline, workItem.implementationRuns) !==
+                (implementation ? 'implementing' : 'planning')
+            }
+            variant="default"
+            className="!bg-background !text-foreground !border-foreground-secondary/40 hover:!bg-foreground/10"
+            onClick={() => void restartMethod()}
+          >
+            Restart with current Project method
+          </Button>
+        )}
         {conversation?.sourceIdeaId && (
           <Text size="sm">
             Generation method history is read-only. Continue the original Idea Conversation.

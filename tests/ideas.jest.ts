@@ -555,6 +555,21 @@ test('attaching an Idea refreshes its catalog in the new main-owned Project dire
   for (let attempt = 0; attempt < 100 && !skillEvents.length; attempt++) await delay(10)
   expect(skillEvents.at(-1)?.projectId).toBe(idea.conversationIds[0])
   expect(skillEvents.at(-1)?.skills[0].path).toBe(join(directory, 'method/SKILL.md'))
+  const secondDirectory = join(directory, 'second-project')
+  await mkdir(secondDirectory)
+  await promisify(execFile)('git', ['init', secondDirectory], { windowsHide: true })
+  const secondProject = await projects.request({
+    action: 'create',
+    name: 'Second',
+    description: '',
+    color: 'theme',
+    repositoryLocation: secondDirectory
+  })
+  if (!secondProject.ok) throw new Error(secondProject.error)
+  skillEvents.length = 0
+  await command({ action: 'attach', ideaId: idea.id, projectId: secondProject.project!.id })
+  for (let attempt = 0; attempt < 100 && !skillEvents.length; attempt++) await delay(10)
+  expect(skillEvents.at(-1)?.skills[0].path).toBe(join(secondDirectory, 'method/SKILL.md'))
 })
 
 test('automatic specification drafting uses the Project method with retained native dispatch history', async () => {

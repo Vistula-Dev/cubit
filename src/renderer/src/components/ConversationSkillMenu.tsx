@@ -113,8 +113,8 @@ function SkillOption({
       onMouseDown={(event) => event.preventDefault()}
       onMouseMove={onHighlight}
       onClick={onSelect}
-      className={`!h-auto !justify-start !rounded-lg !px-3 !py-2 !text-foreground ${active ? '!bg-foreground/15' : '!bg-transparent hover:!bg-foreground/10'}`}
-      classNames={{ label: '!w-full !text-left' }}
+      className={`!h-auto !min-w-0 !max-w-full !justify-start !rounded-lg !px-3 !py-2 !text-foreground ${active ? '!bg-foreground/15' : '!bg-transparent hover:!bg-foreground/10'}`}
+      classNames={{ inner: '!min-w-0', label: '!min-w-0 !flex-1 !text-left' }}
     >
       <Group gap="xs" wrap="nowrap" className="w-full min-w-0">
         <LightningIcon aria-hidden size={18} className="shrink-0" />

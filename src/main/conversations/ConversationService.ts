@@ -1221,6 +1221,9 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
   restoreAdvisory(record: ConversationRecord): void {
+    this.conversations.get(record.id)?.dispose()
+    const conversation = this.create(null, record)
+    this.conversations.set(record.id, conversation)
     for (const [key, cached] of this.skillCache)
       if (cached.projectId === record.id) {
         this.skillCache.delete(key)
@@ -1234,9 +1237,6 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           )
           .catch(() => undefined)
       }
-    this.conversations.get(record.id)?.dispose()
-    const conversation = this.create(null, record)
-    this.conversations.set(record.id, conversation)
     this.emit({ conversation: conversation.projection() })
   }
 
@@ -1966,7 +1966,11 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       const item = state.value.workItems.find(({ id }) => id === current.workItemId)
       if (current.purpose === 'planning') {
         const previous = item?.timeline.findLast(({ type }) => type === 'planning_requested')
-        if (!item || !canContinuePlanning(item) || previous?.type !== 'planning_requested')
+        if (
+          !item ||
+          getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'planning' ||
+          previous?.type !== 'planning_requested'
+        )
           throw new SkillMethodError('Planning cannot restart at the current Stage.')
         return await this.startPlanning({
           action: 'startPlanning',
@@ -1977,6 +1981,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       const prior = current.implementationRun
       if (
         current.purpose !== 'implementation' ||
+        !item ||
+        getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'implementing' ||
         !prior ||
         prior.status === 'completed' ||
         !approvedImplementationPlan(item)
