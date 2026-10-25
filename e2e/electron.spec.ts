@@ -1317,7 +1317,7 @@ for (const { needsPush, skipReview } of [
   test(`GitHub PR target discovery retries and renders a sole target as text (unpushed=${needsPush}, review override=${skipReview})`, async () => {
     await app!.evaluate(
       ({ ipcMain }, { needsPush, skipReview }) => {
-        const fixture = { attempts: 0, selectedBase: '', pushes: 0 }
+        const fixture = { attempts: 0, selectedBase: '', pushes: 0, summaries: 0 }
         ;(globalThis as unknown as { prTargetFixture: typeof fixture }).prTargetFixture = fixture
         const binding = {
           accountId: 1,
@@ -1345,6 +1345,7 @@ for (const { needsPush, skipReview } of [
                 }
               }
             case 'preview':
+              if (!request.metadataOnly) fixture.summaries++
               if (skipReview && !request.skipReview)
                 return {
                   ok: false,
@@ -1394,6 +1395,19 @@ for (const { needsPush, skipReview } of [
     const summary = page
       .getByRole('main')
       .getByRole('region', { name: 'Work Item GitHub', exact: true })
+    await expect(
+      summary.getByRole('button', {
+        name: skipReview ? 'Open PR without review' : 'Open Pull Request',
+        exact: true
+      })
+    ).toBeEnabled()
+    expect(
+      await app!.evaluate(
+        () =>
+          (globalThis as unknown as { prTargetFixture: { summaries: number } }).prTargetFixture
+            .summaries
+      )
+    ).toBe(0)
     if (skipReview) {
       await expect(
         summary.getByRole('button', { name: 'Open Pull Request', exact: true })

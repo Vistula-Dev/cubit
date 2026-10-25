@@ -111,6 +111,7 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('preview'),
       projectId: z.uuid(),
       workItemId: z.uuid(),
+      metadataOnly: z.literal(true).optional(),
       skipReview: z.literal(true).optional()
     })
     .strict(),

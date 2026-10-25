@@ -441,6 +441,38 @@ test('repository discovery requires a signed-in account and rejects an account c
   })
 })
 
+test('concurrent publication readiness checks do not start summary agents or cache empty descriptions', async () => {
+  const f = await fixture()
+  const request = {
+    action: 'preview',
+    projectId: f.projectId,
+    workItemId: f.workItemId,
+    metadataOnly: true
+  } as const
+  const replies = await Promise.all([f.service.request(request), f.service.request(request)])
+  for (const reply of replies)
+    expect(reply).toMatchObject({ ok: true, preview: { body: '', commits: [{ hash: f.head }] } })
+  expect(summarize).not.toHaveBeenCalled()
+  const preview = await f.service.request({ ...request, metadataOnly: undefined })
+  expect(preview).toMatchObject({
+    ok: true,
+    preview: { body: expect.stringContaining('Implemented the requested feature.') }
+  })
+  expect(summarize).toHaveBeenCalledTimes(1)
+  const busy = new GitHubService(
+    f.store,
+    f.client,
+    f.projects,
+    f.persistence,
+    undefined,
+    () => true
+  )
+  expect(await busy.request(request)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Wait for active implementation')
+  })
+})
+
 test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and deduplicates retries', async () => {
   const f = await fixture()
   const context = { projectId: f.projectId, workItemId: f.workItemId }

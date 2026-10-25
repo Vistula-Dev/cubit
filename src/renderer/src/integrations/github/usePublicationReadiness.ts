@@ -35,7 +35,7 @@ export function usePublicationReadiness({
     if (blocker || !status) return
     let current = true
     void window.api.integrations.github
-      .request({ action: 'preview', projectId, workItemId })
+      .request({ action: 'preview', projectId, workItemId, metadataOnly: true })
       .catch((): GitHubReply => ({
         ok: false,
         error: 'Could not check accepted changes. Refresh to retry.'

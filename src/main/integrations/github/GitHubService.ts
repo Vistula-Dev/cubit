@@ -578,7 +578,8 @@ export class GitHubService {
         evidence(reviewConversation, reviewRun?.id) ||
         (review?.type === 'review_prepared' ? review.payload.output : '')
     }
-    const summaries = await this.pullRequestSummaries(item.id, input)
+    const metadataOnly = 'metadataOnly' in request && request.metadataOnly === true
+    const summaries = metadataOnly ? null : await this.pullRequestSummaries(item.id, input)
     return {
       approval: {
         headCommit: inspected.headCommit,
@@ -587,16 +588,18 @@ export class GitHubService {
         ...(skipReview ? { skipReview: true as const } : {})
       },
       title: item.name,
-      body: buildPullRequestDescription(
-        item,
-        skipReview
-          ? {
-              ...summaries,
-              review: `Opened without a successful review by explicit user confirmation.\n\n${summaries.review}`
-            }
-          : summaries,
-        reviewRun?.id ?? accepted.agentRunId
-      ),
+      body: summaries
+        ? buildPullRequestDescription(
+            item,
+            skipReview
+              ? {
+                  ...summaries,
+                  review: `Opened without a successful review by explicit user confirmation.\n\n${summaries.review}`
+                }
+              : summaries,
+            reviewRun?.id ?? accepted.agentRunId
+          )
+        : '',
       commits: inspected.commits,
       defaultTargetBranch:
         this.pullRequestTarget() === 'work-item-source'
