@@ -8,6 +8,13 @@ import {
 import { providerIdSchema } from './providers.ts'
 import { implementationRunSchema } from './implementationRuns.ts'
 import { implementationPlanSchema } from './implementationPlan.ts'
+import {
+  installedSkillSchema,
+  skillMethodSchema,
+  skillPresetSchema,
+  skillSlotSchema,
+  skillCompatibilitySchema
+} from './skillMethods.ts'
 
 const id = z.uuid()
 const prompt = z.string().trim().min(1).max(100_000)
@@ -92,6 +99,7 @@ export const conversationTurnRecordSchema = z
     error: z.string().max(300).nullable(),
     diff: z.string().max(10_000_000).optional(),
     implementationPlan: implementationPlanSchema.optional(),
+    method: skillMethodSchema.optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
     runId: id.nullable().default(null)
@@ -141,15 +149,14 @@ export const availableModelTargetSchema = conversationModelTargetSchema
   .strict()
 export type AvailableModelTarget = z.infer<typeof availableModelTargetSchema>
 
-export const conversationSkillSchema = z
-  .object({ name: z.string().min(1).max(200), description: z.string().max(1_000) })
-  .strict()
+export const conversationSkillSchema = installedSkillSchema
 export type ConversationSkill = z.infer<typeof conversationSkillSchema>
 
 export const conversationRecordSchema = z
   .object({
     id,
     projectId: id.nullable(),
+    sourceIdeaId: id.optional(),
     title: z.string().min(1).max(200),
     titleIsCustom: z.boolean(),
     turns: z.array(conversationTurnRecordSchema).max(10_000),
@@ -175,6 +182,23 @@ export const conversationSchema = conversationRecordSchema
 export type Conversation = z.infer<typeof conversationSchema>
 
 export const conversationRequestSchema = z.union([
+  z
+    .object({
+      action: z.literal('readPreset'),
+      projectId: id,
+      target: conversationModelTargetSchema.optional()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('selectPresetSkill'),
+      projectId: id,
+      target: conversationModelTargetSchema.optional(),
+      slot: skillSlotSchema,
+      skillId: z.string().regex(/^[a-f0-9]{64}$/),
+      revision: z.number().int().nonnegative()
+    })
+    .strict(),
   z
     .object({ action: z.literal('listSkills') })
     .strict()
@@ -303,6 +327,9 @@ export const conversationReplySchema = z.discriminatedUnion('ok', [
       diff: z.string().max(10_000_000).optional(),
       hasChanges: z.boolean().optional(),
       skills: z.array(conversationSkillSchema).optional(),
+      preset: skillPresetSchema.optional(),
+      presetConfigured: z.boolean().optional(),
+      compatibility: z.array(skillCompatibilitySchema).optional(),
       attachment: conversationAttachmentSchema.optional(),
       gitContext: z
         .object({

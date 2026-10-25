@@ -3,6 +3,7 @@ import { projectCheckSchema } from './checks.ts'
 import { workItemLifecycleStates } from './workItemLifecycle.ts'
 import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
 import { implementationRunSchema } from './implementationRuns.ts'
+import { skillPresetSchema } from './skillMethods.ts'
 
 export const projectSchema = z
   .object({
@@ -12,7 +13,8 @@ export const projectSchema = z
     color: z.string().min(1).max(200),
     repositoryLocation: z.string().min(1).max(4096),
     commitInstructions: z.string().max(100_000).default(''),
-    checks: z.array(projectCheckSchema).max(100).default([])
+    checks: z.array(projectCheckSchema).max(100).default([]),
+    skillPreset: skillPresetSchema.optional()
   })
   .strict()
 export type ProjectData = z.infer<typeof projectSchema>
@@ -61,7 +63,7 @@ export const workItemSchema = z
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
 
-const projectFields = projectSchema.omit({ id: true, repositoryLocation: true })
+const projectFields = projectSchema.omit({ id: true, repositoryLocation: true, skillPreset: true })
 const workItemFields = workItemSchema.omit({
   id: true,
   projectId: true,
@@ -87,7 +89,7 @@ export const workItemStartingStates = [
 
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
-    .omit({ id: true, checks: true, commitInstructions: true })
+    .omit({ id: true, checks: true, commitInstructions: true, skillPreset: true })
     .extend({ action: z.literal('create') })
     .strict(),
   projectFields.extend({ action: z.literal('edit'), projectId: z.uuid() }).strict(),

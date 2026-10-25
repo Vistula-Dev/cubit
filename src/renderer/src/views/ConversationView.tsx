@@ -33,6 +33,7 @@ import {
 } from '../../../shared/providers'
 import { AssistantMarkdown } from '../components/AssistantMarkdown'
 import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
+import { ConversationMethod } from '../components/ConversationMethod'
 import { ConversationComposer } from '../components/ConversationComposer'
 import { SavedAttachmentPreview } from '../components/ConversationSupport'
 import { AttachmentPreview } from '../components/AttachmentPreview'
@@ -425,6 +426,7 @@ const Turn = memo(function Turn({
         )}
       </div>
       <div className="group">
+        <ConversationMethod method={turn.method} />
         <TurnActivity
           active={active}
           elapsedLabel={elapsedLabel}
@@ -791,6 +793,11 @@ export default function ConversationView({
           />
         )}
         {!active && resultActions}
+        {conversation?.sourceIdeaId && (
+          <Text size="sm">
+            Generation method history is read-only. Continue the original Idea Conversation.
+          </Text>
+        )}
         <ConversationComposer
           advisory={advisory}
           implementation={implementation}
@@ -803,7 +810,7 @@ export default function ConversationView({
                 : 'allowAll'
               : 'restricted'
           }
-          disabled={disabled || (!project && !advisory)}
+          disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
           conversationId={advisory ? (conversationId ?? undefined) : undefined}
           projectId={project?.id}
           workItemId={conversation?.workItemId ?? null}

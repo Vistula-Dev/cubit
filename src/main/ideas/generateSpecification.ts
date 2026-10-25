@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { CodexConnection } from '../conversations/CodexConversation.ts'
-import { generateIdeaContent, validateDiscussionSources } from './generateIdeaContent.ts'
-import type { ConversationModelTarget, ConversationRecord } from '../../shared/conversations.ts'
+import {
+  generateIdeaContent,
+  validateDiscussionSources,
+  type IdeaGenerationInput
+} from './generateIdeaContent.ts'
 import {
   ideaRequirementSchema,
   specificationContentSchema,
-  type Idea,
   type SpecificationContent
 } from '../../shared/ideas.ts'
 
@@ -23,14 +24,11 @@ const generatedContentSchema = specificationContentSchema.omit({ decisionIds: tr
 })
 
 export async function generateSpecification(
-  idea: Idea,
-  conversations: ConversationRecord[],
-  cwd: string,
-  target: ConversationModelTarget,
-  connect: (signal: AbortSignal, target: ConversationModelTarget | null) => Promise<CodexConnection>
+  input: IdeaGenerationInput
 ): Promise<SpecificationContent> {
+  const { idea, conversations } = input
   const generated = await generateIdeaContent(
-    { idea, conversations, cwd, target, connect },
+    input,
     generatedContentSchema,
     'Draft an Idea specification',
     "Use the human's requests, corrections, adopted decisions, and answered questions. Do not turn unaccepted agent suggestions or rejected findings into agreed requirements. Do not invent answers to unresolved questions; keep them as open constraints. Every requirement must cite supplied message source objects. Preserve an existing requirement ID as existingId when updating it; use null for new requirements."

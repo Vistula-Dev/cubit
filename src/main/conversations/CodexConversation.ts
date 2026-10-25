@@ -35,6 +35,7 @@ import {
 } from '../providers/protocol.ts'
 import { OwnedProcess } from '../providers/OwnedProcess.ts'
 import type { ExecutionProfile } from '../../shared/implementationRuns.ts'
+import { cubitMethodInstructions, type SkillMethod } from '../../shared/skillMethods.ts'
 
 export interface CodexConnection {
   process: OwnedProcess
@@ -162,6 +163,8 @@ export class CodexConversation {
     skills: Array<ConversationSkill & { path: string }> = [],
     governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' },
     options: {
+      method?: SkillMethod
+      validateMethod?: () => Promise<void>
       planningIsAbsurd?: boolean
       developerInstructions?: string
       promptOrigin?: 'injected'
@@ -181,6 +184,7 @@ export class CodexConversation {
       id: randomUUID(),
       messages: [this.message('user', prompt, now)],
       activities: [],
+      ...(options.method ? { method: { ...options.method, dispatched: [] } } : {}),
       promptOrigin: governed?.promptOrigin ?? options.promptOrigin ?? 'user',
       attachmentNames: options.attachments?.map(({ name }) => name) ?? [],
       attachmentMimeTypes: options.attachments?.map(({ mimeType }) => mimeType) ?? [],
@@ -269,11 +273,12 @@ export class CodexConversation {
               approvalPolicy:
                 options.permission && options.permission !== 'restricted' ? 'on-request' : 'never',
               serviceName: 'cubit',
-              ...(governed
-                ? { developerInstructions: implementationInstructions }
-                : options.developerInstructions
-                  ? { developerInstructions: options.developerInstructions }
-                  : {}),
+              developerInstructions: [
+                governed ? implementationInstructions : options.developerInstructions,
+                cubitMethodInstructions
+              ]
+                .filter(Boolean)
+                .join('\n\n'),
               ...(connection.model ? { model: connection.model } : {}),
               ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})
             }
@@ -308,6 +313,7 @@ export class CodexConversation {
             .join('\n\n')
             .slice(-100_000)}\n\nCurrent request:\n${prompt}`
         : prompt
+      await options.validateMethod?.()
       const started = await connection.process.request(
         'turn/start',
         {
@@ -344,6 +350,7 @@ export class CodexConversation {
         startupController.signal
       )
       this.record.provider.turnId = started.turn.id
+      if (turn.method) turn.method.dispatched = skills.map(({ id }) => id)
       await this.changed()
       this.resolveReady?.()
       if (started.turn.status === 'inProgress') {

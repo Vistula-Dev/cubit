@@ -1,0 +1,133 @@
+import { z } from 'zod'
+
+export const skillSlotSchema = z.enum([
+  'discovery',
+  'specification',
+  'tickets',
+  'planning',
+  'implementation',
+  'review'
+])
+export type SkillSlot = z.infer<typeof skillSlotSchema>
+
+export const installedSkillSchema = z
+  .object({
+    id: z.string().regex(/^[a-f0-9]{64}$/),
+    name: z.string().min(1).max(200),
+    description: z.string().max(1000),
+    path: z.string().min(1).max(4096),
+    scope: z.string().min(1).max(200)
+  })
+  .strict()
+export type InstalledSkill = z.infer<typeof installedSkillSchema>
+
+export const capturedSkillSchema = installedSkillSchema
+  .extend({
+    digest: z.string().regex(/^[a-f0-9]{64}$/),
+    files: z
+      .array(z.object({ path: z.string().max(4096), content: z.string().max(262144) }).strict())
+      .min(1)
+      .max(32)
+  })
+  .strict()
+export type CapturedSkill = z.infer<typeof capturedSkillSchema>
+
+export const skillMethodSchema = z
+  .object({
+    presetRevision: z.number().int().positive().nullable(),
+    slot: skillSlotSchema.nullable(),
+    selected: z.array(capturedSkillSchema).max(32),
+    dispatched: z.array(z.string()).max(32)
+  })
+  .strict()
+export type SkillMethod = z.infer<typeof skillMethodSchema>
+
+export const skillPresetSchema = z
+  .object({
+    name: z.literal('Matt'),
+    version: z.literal(1),
+    revision: z.number().int().positive(),
+    selections: z.partialRecord(skillSlotSchema, installedSkillSchema)
+  })
+  .strict()
+export type SkillPreset = z.infer<typeof skillPresetSchema>
+
+export interface PrescribedStep {
+  slot: SkillSlot
+  purpose: string
+  inputs: string
+  skill: string
+  output: string
+  gate: string
+}
+
+export const prescribedSteps: PrescribedStep[] = [
+  {
+    slot: 'discovery',
+    purpose: 'Challenge the objective',
+    inputs: 'Discussion and repository evidence',
+    skill: 'grill-me',
+    output: 'Questions and proposed decisions',
+    gate: 'Human confirms decisions'
+  },
+  {
+    slot: 'specification',
+    purpose: 'Synthesize accepted decisions',
+    inputs: 'Accepted decisions and evidence',
+    skill: 'to-spec',
+    output: 'Proposed specification',
+    gate: 'Human reviews before acceptance/publication'
+  },
+  {
+    slot: 'tickets',
+    purpose: 'Slice reviewed scope',
+    inputs: 'Reviewed specification',
+    skill: 'to-tickets',
+    output: 'Proposed tickets, criteria, and blockers',
+    gate: 'Human reviews before creation/publication'
+  },
+  {
+    slot: 'planning',
+    purpose: 'Plan the Work Item',
+    inputs: 'Objective, accepted inputs, and estimate',
+    skill: 'to-spec',
+    output: 'Proposed Implementation Plan',
+    gate: 'Existing Planning acceptance'
+  },
+  {
+    slot: 'implementation',
+    purpose: 'Implement the accepted plan',
+    inputs: 'Accepted Implementation Plan',
+    skill: 'implement',
+    output: 'Workspace changes and verification',
+    gate: 'Human accepts; application creates commit'
+  },
+  {
+    slot: 'review',
+    purpose: 'Review changes and scope',
+    inputs: 'Workspace changes and accepted scope',
+    skill: 'code-review',
+    output: 'Standards and Spec findings',
+    gate: 'Human authorizes publication; merged PR completes delivery'
+  }
+]
+
+export const skillAdaptations = [
+  'Discovery and Planning are read-only. Documentation, specifications, and tickets remain proposals.',
+  'Planning adapts to-spec to the existing Implementation Plan contract.',
+  'Implementation edits and tests only in its Work Item Workspace. Agents never commit; human acceptance creates the application commit.',
+  'Human Stage acceptance and Publication Approval remain required. A skill cannot advance Stages or publish.',
+  'Missing helpers, undeclared replacement contracts, and unsupported tool/delegation requirements block execution.',
+  'Preset changes apply to future attempts. Selected methods and content are pinned per attempt; changed packages require review/restart.',
+  'Selected and explicitly dispatched skills are recorded separately. Dispatch does not prove runtime activation.'
+]
+
+export const cubitMethodInstructions = `Cubit method adaptations (override conflicting skill instructions):\n${skillAdaptations.join('\n')}`
+
+export const skillCompatibilitySchema = z
+  .object({
+    skill: installedSkillSchema,
+    slots: z.array(skillSlotSchema),
+    errors: z.array(z.string().max(1000))
+  })
+  .strict()

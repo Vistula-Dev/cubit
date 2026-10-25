@@ -321,6 +321,7 @@ export const skillsListSchema = z.object({
           name: z.string().min(1).max(200),
           description: z.string().max(1_000),
           path: z.string().min(1).max(4096),
+          scope: z.string().min(1).max(200).optional(),
           enabled: z.boolean(),
           userInvocable: z.boolean().optional()
         })
