@@ -244,6 +244,34 @@ function createFixture(
 }
 
 describe('public Conversation contract', () => {
+  test('retains installed internal helpers without exposing or explicitly dispatching them', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-method-helpers-'))
+    const projectId = crypto.randomUUID()
+    for (const name of ['review', 'model-only']) {
+      await mkdir(join(repository, name))
+      await writeFile(join(repository, name, 'SKILL.md'), '# Method content')
+    }
+    await writeFile(
+      join(repository, 'review/cubit-skill.json'),
+      JSON.stringify({ slots: ['review'], helpers: ['model-only'] })
+    )
+    const { service, child, events } = createFixture(repository, projectId)
+    try {
+      const catalog = await service.request({ action: 'listSkills', projectId })
+      expect(catalog.ok && catalog.skills?.map(({ name }) => name)).toEqual(['review'])
+      expect(
+        (await service.request({ action: 'send', projectId, prompt: '$review selected' })).ok
+      ).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      const method = events.at(-1)!.conversation.turns[0].method!
+      expect(method.selected.map(({ name }) => name)).toEqual(['review', 'model-only'])
+      expect(method.inputs).toEqual([method.selected[0].id])
+      expect(method.dispatched).toEqual(method.inputs)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
   test('captures bounded method content and dispatches an explicitly identified duplicate', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-method-content-'))
     const projectId = crypto.randomUUID()
@@ -271,6 +299,7 @@ describe('public Conversation contract', () => {
       expect(events.at(-1)?.conversation.turns.at(-1)?.method).toEqual({
         slot: null,
         presetRevision: null,
+        inputs: [selected.id],
         dispatched: [selected.id],
         selected: [
           {
@@ -295,53 +324,70 @@ describe('public Conversation contract', () => {
     }
   })
 
-  test.each(['escape', 'oversized', 'missing helper', 'symlink escape', 'unsupported tools'])(
-    'blocks %s packages before native dispatch',
-    async (scenario) => {
-      const repository = await mkdtemp(join(tmpdir(), 'cubit-unsafe-method-'))
-      const projectId = crypto.randomUUID()
-      await mkdir(join(repository, 'review'))
-      await writeFile(join(repository, 'outside.md'), 'outside package')
+  test.each([
+    'escape',
+    'oversized',
+    'missing helper',
+    'symlink escape',
+    'unsupported tools',
+    'sensitive file',
+    'sensitive alias'
+  ])('blocks %s packages before native dispatch', async (scenario) => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-unsafe-method-'))
+    const projectId = crypto.randomUUID()
+    await mkdir(join(repository, 'review'))
+    await writeFile(join(repository, 'outside.md'), 'outside package')
+    await writeFile(
+      join(repository, 'review/SKILL.md'),
+      scenario === 'escape'
+        ? '[escape](../outside.md)'
+        : scenario === 'symlink escape'
+          ? '[escape](linked/outside.md)'
+          : scenario === 'oversized'
+            ? 'x'.repeat(262145)
+            : '# Method'
+    )
+    if (scenario === 'missing helper')
       await writeFile(
-        join(repository, 'review/SKILL.md'),
-        scenario === 'escape'
-          ? '[escape](../outside.md)'
-          : scenario === 'symlink escape'
-            ? '[escape](linked/outside.md)'
-            : scenario === 'oversized'
-              ? 'x'.repeat(262145)
-              : '# Method'
+        join(repository, 'review/cubit-skill.json'),
+        JSON.stringify({ slots: ['review'], helpers: ['not-installed'] })
       )
-      if (scenario === 'missing helper')
-        await writeFile(
-          join(repository, 'review/cubit-skill.json'),
-          JSON.stringify({ slots: ['review'], helpers: ['not-installed'] })
-        )
-      if (scenario === 'unsupported tools')
-        await writeFile(
-          join(repository, 'review/cubit-skill.json'),
-          JSON.stringify({ slots: ['review'], tools: ['delegation'] })
-        )
-      if (scenario === 'symlink escape')
-        await symlink(repository, join(repository, 'review/linked'), 'junction')
-      const { child, service, events } = createFixture(repository, projectId)
-      try {
-        const reply = await service.request({
-          action: 'send',
-          projectId,
-          prompt: '$review selected'
-        })
-        expect(reply).toEqual({
-          ok: false,
-          error: expect.stringMatching(/boundary|limit|missing helper|unsupported runtime tools/)
-        })
-        expect(events.flatMap(({ conversation }) => conversation.turns)).toEqual([])
-      } finally {
-        await child.stop()
-        await rm(repository, { recursive: true, force: true })
-      }
+    if (scenario === 'unsupported tools')
+      await writeFile(
+        join(repository, 'review/cubit-skill.json'),
+        JSON.stringify({ slots: ['review'], tools: ['delegation'] })
+      )
+    if (scenario === 'symlink escape')
+      await symlink(repository, join(repository, 'review/linked'), 'junction')
+    if (scenario === 'sensitive file') {
+      await writeFile(join(repository, 'review/credentials.json'), '{"credential":"private"}')
+      await writeFile(join(repository, 'review/SKILL.md'), '[support](credentials.json)')
     }
-  )
+    if (scenario === 'sensitive alias') {
+      await mkdir(join(repository, 'review/secrets'))
+      await writeFile(join(repository, 'review/secrets/method.md'), 'private')
+      await symlink(join(repository, 'review/secrets'), join(repository, 'review/safe'), 'junction')
+      await writeFile(join(repository, 'review/SKILL.md'), '[support](safe/method.md)')
+    }
+    const { child, service, events } = createFixture(repository, projectId)
+    try {
+      const reply = await service.request({
+        action: 'send',
+        projectId,
+        prompt: '$review selected'
+      })
+      expect(reply).toEqual({
+        ok: false,
+        error: expect.stringMatching(
+          /boundary|limit|missing helper|unsupported runtime tools|sensitive/
+        )
+      })
+      expect(events.flatMap(({ conversation }) => conversation.turns)).toEqual([])
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
   test('distinguishes duplicate skill names and refuses ambiguous direct mentions', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-duplicate-skills-'))
     const projectId = crypto.randomUUID()
@@ -1703,6 +1749,18 @@ describe('conversational planning', () => {
         await service.request({ action: 'send', conversationId, prompt: 'Continue planning' })
       ).toEqual({ ok: false, error: expect.stringContaining('unavailable') })
       expect(events.at(-1)!.conversation.turns).toHaveLength(1)
+      expect((await service.request({ action: 'restartMethod', conversationId })).ok).toBe(true)
+      await waitFor(
+        () =>
+          events.at(-1)?.conversation.turns.length === 2 &&
+          events.at(-1)?.conversation.status === 'completed'
+      )
+      expect(events.at(-1)!.conversation.turns[0].method).toEqual(method)
+      expect(events.at(-1)!.conversation.turns[1].method).toMatchObject({
+        presetRevision: 2,
+        inputs: [second.id],
+        dispatched: [second.id]
+      })
     } finally {
       releaseEstimate?.()
       await service.flush()

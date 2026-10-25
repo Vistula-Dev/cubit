@@ -16,7 +16,8 @@ export const installedSkillSchema = z
     name: z.string().min(1).max(200),
     description: z.string().max(1000),
     path: z.string().min(1).max(4096),
-    scope: z.string().min(1).max(200)
+    scope: z.string().min(1).max(200),
+    userInvocable: z.boolean().optional()
   })
   .strict()
 export type InstalledSkill = z.infer<typeof installedSkillSchema>
@@ -37,10 +38,19 @@ export const skillMethodSchema = z
     presetRevision: z.number().int().positive().nullable(),
     slot: skillSlotSchema.nullable(),
     selected: z.array(capturedSkillSchema).max(32),
+    inputs: z.array(z.string()).max(32),
     dispatched: z.array(z.string()).max(32)
   })
   .strict()
 export type SkillMethod = z.infer<typeof skillMethodSchema>
+
+export function emptySkillMethod(slot: SkillSlot | null): SkillMethod {
+  return { slot, presetRevision: null, selected: [], inputs: [], dispatched: [] }
+}
+
+export function methodInputs(method?: SkillMethod): CapturedSkill[] {
+  return method?.selected.filter(({ id }) => method.inputs.includes(id)) ?? []
+}
 
 export const skillPresetSchema = z
   .object({

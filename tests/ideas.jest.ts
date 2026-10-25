@@ -11,6 +11,7 @@ import { PersistenceService } from '../src/main/persistence/PersistenceService.t
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
 import { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { IdeaService } from '../src/main/ideas/IdeaService.ts'
+import type { ConversationSkillsEvent } from '../src/shared/conversations.ts'
 
 let directory: string
 let persistence: PersistenceService
@@ -74,7 +75,7 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     context = JSON.stringify({cwd:p.cwd, instructions:p.developerInstructions});
     return send({id:m.id,result:{thread:{id:p.threadId}}});
   }
-  if (m.method === 'skills/list') return send({id:m.id,result:{data:[{cwd:p.cwds[0],skills:require('node:fs').existsSync(require('node:path').join(process.cwd(),'method','SKILL.md')) ? [{name:'spec-method',description:'Draft specification',scope:'user',path:require('node:path').join(process.cwd(),'method','SKILL.md'),enabled:true}] : [],errors:[]}]}});
+  if (m.method === 'skills/list') return send({id:m.id,result:{data:[{cwd:p.cwds[0],skills:require('node:fs').existsSync(require('node:path').join(process.cwd(),'method','SKILL.md')) ? [{name:'spec-method',description:'Draft specification',scope:'repo',path:require('node:path').join(p.cwds[0],'method','SKILL.md'),enabled:true}] : [],errors:[]}]}});
   if (m.method === 'thread/start') {
     if (p.sandbox !== 'read-only' || p.approvalPolicy !== 'never') throw new Error('Unsafe thread');
     context = JSON.stringify({cwd:p.cwd, instructions:p.developerInstructions});
@@ -487,7 +488,10 @@ test('a personal Idea and its main Conversation restore without a Git Project', 
   ).toBe(false)
 })
 
-async function prepareDraft(title = 'Draft from discussion'): Promise<Idea> {
+async function prepareDraft(
+  title = 'Draft from discussion',
+  skillEvents?: ConversationSkillsEvent[]
+): Promise<Idea> {
   runtime = new OwnedProcess(
     process.execPath,
     ['-e', fakeRuntime],
@@ -511,7 +515,8 @@ async function prepareDraft(title = 'Draft from discussion'): Promise<Idea> {
         defaultEffort: null
       }
     ],
-    () => ({ providerId: 'codex', modelId: 'test-model', effort: null })
+    () => ({ providerId: 'codex', modelId: 'test-model', effort: null }),
+    (event) => skillEvents?.push(event)
   )
   ideas = new IdeaService(persistence, projects, conversations)
   const idea = await command({ action: 'create', title, objective: 'Identify action colors' })
@@ -523,6 +528,34 @@ async function prepareDraft(title = 'Draft from discussion'): Promise<Idea> {
   await waitForTurn(idea.conversationIds[0])
   return idea
 }
+
+test('attaching an Idea refreshes its catalog in the new main-owned Project directory', async () => {
+  const skillEvents: ConversationSkillsEvent[] = []
+  const idea = await prepareDraft('Attachment catalog', skillEvents)
+  await mkdir(join(directory, 'method'))
+  await writeFile(join(directory, 'method/SKILL.md'), '# Project method')
+  const initial = await conversations.request({
+    action: 'listSkills',
+    conversationId: idea.conversationIds[0]
+  })
+  expect(initial.ok && initial.skills![0].path).toBe(
+    join(directory, 'advisory', idea.id, 'method/SKILL.md')
+  )
+  await promisify(execFile)('git', ['init', directory], { windowsHide: true })
+  const projects = new ProjectService(persistence)
+  const project = await projects.request({
+    action: 'create',
+    name: 'Repo',
+    description: '',
+    color: 'theme',
+    repositoryLocation: directory
+  })
+  if (!project.ok) throw new Error(project.error)
+  await command({ action: 'attach', ideaId: idea.id, projectId: project.project!.id })
+  for (let attempt = 0; attempt < 100 && !skillEvents.length; attempt++) await delay(10)
+  expect(skillEvents.at(-1)?.projectId).toBe(idea.conversationIds[0])
+  expect(skillEvents.at(-1)?.skills[0].path).toBe(join(directory, 'method/SKILL.md'))
+})
 
 test('automatic specification drafting uses the Project method with retained native dispatch history', async () => {
   let idea = await prepareDraft()

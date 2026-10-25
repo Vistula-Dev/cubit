@@ -256,6 +256,7 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z.object({ action: z.literal('gitContext'), projectId: id, workItemId: id.nullable() }).strict(),
   z.object({ action: z.literal('resumeImplementation'), conversationId: id }).strict(),
+  z.object({ action: z.literal('restartMethod'), conversationId: id }).strict(),
   z.object({ action: z.literal('finishImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('rerunChecks'), conversationId: id }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),

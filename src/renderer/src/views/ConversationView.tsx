@@ -78,6 +78,7 @@ interface ConversationController {
     }
   ) => Promise<void>
   stop: () => Promise<void>
+  restartMethod: () => Promise<void>
 }
 
 function ConversationScrollArea({
@@ -550,6 +551,10 @@ function useConversation(
         creatingRef.current = false
       }
     },
+    restartMethod: () =>
+      conversation
+        ? request({ action: 'restartMethod', conversationId: conversation.id })
+        : Promise.resolve(),
     stop: () =>
       conversation
         ? request({ action: 'stop', conversationId: conversation.id })
@@ -647,8 +652,17 @@ export default function ConversationView({
   disabled = false,
   source
 }: ConversationViewProps): React.JSX.Element {
-  const { active, respondToPermission, conversation, error, selectTarget, send, stop, target } =
-    useConversation(project?.id, conversationId, onConversationChange)
+  const {
+    active,
+    respondToPermission,
+    conversation,
+    error,
+    selectTarget,
+    send,
+    stop,
+    restartMethod,
+    target
+  } = useConversation(project?.id, conversationId, onConversationChange)
   const { show: showSupportingPanel } = useSupportingPanel()
   const { statuses } = useProviderStatuses()
   const sourceContainer = useRef<HTMLDivElement>(null)
@@ -793,6 +807,17 @@ export default function ConversationView({
           />
         )}
         {!active && resultActions}
+        {conversation?.workItemId &&
+          conversation.turns.some((turn) => turn.method?.selected.length) && (
+            <Button
+              disabled={active || estimatePending || run?.status === 'completed'}
+              variant="default"
+              className="!bg-background !text-foreground !border-foreground-secondary/40 hover:!bg-foreground/10"
+              onClick={() => void restartMethod()}
+            >
+              Restart with current Project method
+            </Button>
+          )}
         {conversation?.sourceIdeaId && (
           <Text size="sm">
             Generation method history is read-only. Continue the original Idea Conversation.
@@ -811,7 +836,7 @@ export default function ConversationView({
               : 'restricted'
           }
           disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
-          conversationId={advisory ? (conversationId ?? undefined) : undefined}
+          conversationId={conversation?.id ?? conversationId ?? undefined}
           projectId={project?.id}
           workItemId={conversation?.workItemId ?? null}
           target={target}

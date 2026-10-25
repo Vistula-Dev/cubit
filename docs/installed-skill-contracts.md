@@ -34,8 +34,10 @@ does not expose a tool capability inventory. This is conservative compatibility
 validation, not a guarantee that an agent will produce valid output; existing main
 validation and human gates still own acceptance.
 
-Helpers resolve within the selected source/scope first. Missing or ambiguous
-helpers block dispatch. Direct `$name` mentions work only when unique;
+Helpers resolve within the selected source/scope first, including enabled internal
+helpers that cannot be directly invoked by a user. Missing or ambiguous helpers
+block dispatch. Only selected root inputs are explicitly dispatched; helper
+content is captured separately. Direct `$name` mentions work only when unique;
 autocomplete preserves the selected identity as `$name@<identity>` so duplicate
 names remain distinct. Repository-local selections map by exact package location
 relative to the Project into a Work Item Workspace, never by name alone.
@@ -49,10 +51,15 @@ escapes block execution. Unlinked support must be explicitly listed; the package
 directory is never recursively copied. Skills requiring unrelated filesystem
 content must be revised by their author before they can be captured safely.
 
-Each Turn records selected content, identity, and acknowledged native dispatch.
+Each Turn records captured content, selected input identities, and acknowledged native dispatch.
 Implementation Runs pin the method for all continuations. Changed or missing
 content blocks the next dispatch and requires explicit review/new-attempt action;
-restoring the identical captured content permits continuation. Preflight checks
+restoring the identical captured content permits continuation. Work Item
+Conversations offer **Restart with current Project method** to pin the reviewed
+current configuration into a new attempt. Implementation restart preserves prior
+Run history and workspace changes, opens a fresh runtime thread, and does not
+commit or publish. Compatibility is also checked before accepting a plan, so a
+missing Implementation method does not consume its acceptance proposal. Preflight checks
 run again immediately before native dispatch. The runtime still reads native
 package paths; file changes during an already running runtime Turn cannot be
 prevented by this integration.

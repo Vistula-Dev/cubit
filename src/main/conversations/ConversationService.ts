@@ -53,6 +53,8 @@ import { SkillMethods, skillIdentity } from './SkillMethods.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
 import {
   prescribedSteps,
+  methodInputs,
+  emptySkillMethod,
   type SkillMethod,
   type SkillPreset,
   type SkillSlot
@@ -248,9 +250,7 @@ export class ConversationService {
         'conversationId' in request ? this.conversations.get(request.conversationId) : undefined
       if ('conversationId' in request && !conversation)
         return conversationReplySchema.parse({ ok: false, error: 'Conversation was not found.' })
-      const projectId =
-        conversation?.projectId ??
-        ('projectId' in request ? request.projectId : (conversation?.id ?? ''))
+      const projectId = conversation?.id ?? ('projectId' in request ? request.projectId : '')
       try {
         const target =
           conversation?.projection().target ?? ('target' in request ? request.target : undefined)
@@ -368,6 +368,8 @@ export class ConversationService {
     try {
       if (request.action === 'readPreset' || request.action === 'selectPresetSkill')
         return await this.presetRequest(request)
+      if (request.action === 'restartMethod')
+        return await this.restartMethod(request.conversationId)
       if (request.action === 'startPlanning') return await this.startPlanning(request)
       if (request.action === 'promote')
         return await this.promote(request.conversationId, request.turnId)
@@ -553,16 +555,12 @@ export class ConversationService {
             ...request.prompt.matchAll(/(?:^|\s)\$([\w:-]+)(?:@([a-f0-9]{64}))?(?=\s|$)/g)
           ]
           const catalog = mentions.length
-            ? await this.loadSkills(
-                conversation.projectId ?? conversation.id,
-                conversation.projection().target,
-                true,
-                cwd
-              )
+            ? await this.loadSkills(conversation.id, conversation.projection().target, true, cwd)
             : []
           const skills = mentions.map(([, name, id]) => {
             const matching = catalog.filter(
-              (skill) => skill.name === name && (!id || skill.id === id)
+              (skill) =>
+                skill.userInvocable !== false && skill.name === name && (!id || skill.id === id)
             )
             if (matching.length !== 1)
               throw new SkillMethodError(
@@ -570,9 +568,11 @@ export class ConversationService {
               )
             return matching[0]
           })
-          const pinned =
-            governed?.method ??
-            (planning ? current.turns.findLast((turn) => turn.method)?.method : undefined)
+          const pinned = governed
+            ? (governed.method ?? emptySkillMethod('implementation'))
+            : planning
+              ? current.turns.findLast((turn) => turn.method)?.method
+              : undefined
           const method = await this.prepareMethod(
             conversation,
             cwd,
@@ -594,7 +594,7 @@ export class ConversationService {
               request.prompt,
               cwd,
               this.connect,
-              method?.selected ?? skills,
+              method ? methodInputs(method) : skills,
               governed ? { runId: governed.id, profile: governed.profile } : undefined,
               {
                 method,
@@ -603,7 +603,7 @@ export class ConversationService {
                       this.skillMethods.validate(
                         method,
                         await this.loadSkills(
-                          conversation.projectId ?? conversation.id,
+                          conversation.id,
                           conversation.projection().target,
                           true,
                           cwd
@@ -891,13 +891,14 @@ export class ConversationService {
       skillsListSchema
     )
     const skills = (result.data.find((entry) => entry.cwd === cwd)?.skills ?? [])
-      .filter(({ enabled, userInvocable }) => enabled && userInvocable !== false)
-      .map(({ name, description, path, scope = 'unknown' }) => ({
+      .filter(({ enabled }) => enabled)
+      .map(({ name, description, path, scope = 'unknown', userInvocable }) => ({
         name,
         description,
         path,
         scope,
-        id: skillIdentity(scope, path)
+        id: skillIdentity(scope, path),
+        ...(userInvocable === undefined ? {} : { userInvocable })
       }))
     this.skillCache.set(key, { projectId, directory: cwd, skills, target })
     return skills
@@ -910,7 +911,9 @@ export class ConversationService {
       revision: 1,
       selections: Object.fromEntries(
         prescribedSteps.flatMap(({ slot, skill }) => {
-          const matching = catalog.filter(({ name }) => name === skill)
+          const matching = catalog.filter(
+            ({ name, userInvocable }) => name === skill && userInvocable !== false
+          )
           return matching.length === 1 ? [[slot, matching[0]]] : []
         })
       )
@@ -928,10 +931,12 @@ export class ConversationService {
     const catalog = await this.loadSkills(project.id, request.target, true)
     let preset = project.skillPreset ?? this.initialPreset(catalog)
     const compatibility = await Promise.all(
-      catalog.map(async (skill) => ({
-        skill,
-        ...(await this.skillMethods.inspect(skill, catalog))
-      }))
+      catalog
+        .filter(({ userInvocable }) => userInvocable !== false)
+        .map(async (skill) => ({
+          skill,
+          ...(await this.skillMethods.inspect(skill, catalog))
+        }))
     )
     if (request.action === 'selectPresetSkill') {
       if (request.revision !== (project.skillPreset?.revision ?? 0))
@@ -983,17 +988,13 @@ export class ConversationService {
     cwd: string,
     direct: ConversationSkill[],
     slot: SkillSlot | null,
-    pinned?: SkillMethod
+    pinned?: SkillMethod,
+    target = conversation.projection().target
   ): Promise<SkillMethod | undefined> {
     try {
       if (pinned) {
         if (!pinned.selected.length && !direct.length) return { ...pinned, dispatched: [] }
-        const catalog = await this.loadSkills(
-          conversation.projectId ?? conversation.id,
-          conversation.projection().target,
-          true,
-          cwd
-        )
+        const catalog = await this.loadSkills(conversation.id, target, true, cwd)
         await this.skillMethods.validate(pinned, catalog)
         if (direct.some(({ id }) => !pinned.selected.some((skill) => skill.id === id)))
           throw new Error(
@@ -1008,14 +1009,8 @@ export class ConversationService {
         : undefined
       const preset = project?.skillPreset
       if (!direct.length && !slot) return undefined
-      if (!direct.length && !preset)
-        return { slot, presetRevision: null, selected: [], dispatched: [] }
-      const catalog = await this.loadSkills(
-        conversation.projectId ?? conversation.id,
-        conversation.projection().target,
-        true,
-        cwd
-      )
+      if (!direct.length && !preset) return emptySkillMethod(slot)
+      const catalog = await this.loadSkills(conversation.id, target, true, cwd)
       const selection = slot && preset ? preset.selections[slot] : undefined
       if (slot && preset && !selection)
         throw new Error(`Select an available ${slot} method in the Project preset.`)
@@ -1035,7 +1030,7 @@ export class ConversationService {
                 resolve(skill.path) === mappedPath)
           )
         : undefined
-      if (selection && !selected)
+      if (selection && (!selected || selected.userInvocable === false))
         throw new Error(`Selected skill ${selection.name} is missing. Review the Project preset.`)
       return await this.skillMethods.pin(
         selected ? [selected, ...direct] : direct,
@@ -1074,6 +1069,8 @@ export class ConversationService {
   }
 
   private async scopeDirectory(scopeId: string): Promise<string> {
+    const conversation = this.conversations.get(scopeId)
+    if (conversation) return this.conversationDirectory(conversation.projection())
     const idea = await this.ideaForConversation(scopeId)
     return idea ? this.ideaDirectory(idea) : this.executionDirectory(scopeId)
   }
@@ -1185,7 +1182,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       validateMethod: async () =>
         this.skillMethods.validate(
           method,
-          await this.loadSkills(idea.projectId ?? conversationId, record.target, true, cwd)
+          await this.loadSkills(generator.id, record.target, true, cwd)
         )
     }
   }
@@ -1227,7 +1224,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     for (const [key, cached] of this.skillCache)
       if (cached.projectId === record.id) {
         this.skillCache.delete(key)
-        void this.loadSkills(record.id, cached.target, true, cached.directory)
+        void this.loadSkills(record.id, cached.target, true)
           .then((skills) =>
             this.emitSkills({
               projectId: record.id,
@@ -1524,17 +1521,18 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
             }),
             cwd,
             this.connect,
-            method?.selected ?? [],
+            methodInputs(method),
             undefined,
             {
               permission: 'restricted',
+              newAttempt: true,
               method,
               validateMethod: method?.selected.length
                 ? async () =>
                     this.skillMethods.validate(
                       method,
                       await this.loadSkills(
-                        workItem.projectId,
+                        conversation.id,
                         conversation.projection().target,
                         true,
                         cwd
@@ -1625,7 +1623,15 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       if (implementation) await this.turnDiffTasks.get(implementation.id)
       reservation = priorRun?.id ?? randomUUID()
       this.claimRun(reservation)
-      await this.prepareWorkItemDirectory(conversation.workItemId)
+      const methodDirectory = await this.prepareWorkItemDirectory(conversation.workItemId)
+      const method = await this.prepareMethod(
+        this.conversations.get(conversationId)!,
+        methodDirectory,
+        [],
+        'implementation',
+        priorRun ? (priorRun.method ?? emptySkillMethod('implementation')) : undefined,
+        target
+      )
       const saved = await this.persistence.update((state) => {
         const workItem = state.workItems.find(({ id }) => id === conversation.workItemId)
         if (!workItem?.assistanceMode)
@@ -1705,7 +1711,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         started = true
         return reply
       }
-      const reply = await this.startImplementation(next.id, profile, reservation, followUp)
+      const reply = await this.startImplementation(next.id, profile, reservation, followUp, method)
       started = true
       return reply
     } finally {
@@ -1736,7 +1742,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     conversationId: string,
     profile: ExecutionProfile,
     reservedId: string,
-    followUp?: string
+    followUp?: string,
+    pinnedMethod?: SkillMethod
   ): Promise<ConversationReply> {
     if (!this.persistence) throw new Error('Implementation is unavailable.')
     const conversation = this.conversations.get(conversationId)
@@ -1766,7 +1773,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     if (profile.target.effort && !target.efforts?.includes(profile.target.effort))
       throw new Error('Choose a supported reasoning effort.')
     const cwd = await this.prepareWorkItemDirectory(workItem.id)
-    const method = await this.prepareMethod(conversation, cwd, [], 'implementation')
+    const method =
+      pinnedMethod ?? (await this.prepareMethod(conversation, cwd, [], 'implementation'))
     const run: ImplementationRun = {
       id: reservedId,
       profile,
@@ -1890,13 +1898,19 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     prompt: string
   ): Promise<void> {
     await this.turnDiffTasks.get(conversation.id)
-    const method = await this.prepareMethod(conversation, cwd, [], 'implementation', run.method)
+    const method = await this.prepareMethod(
+      conversation,
+      cwd,
+      [],
+      'implementation',
+      run.method ?? emptySkillMethod('implementation')
+    )
     const before = await this.snapshotTree(cwd)
     await conversation.send(
       prompt,
       cwd,
       this.connect,
-      method?.selected,
+      methodInputs(method),
       {
         runId: run.id,
         profile: run.profile,
@@ -1908,7 +1922,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           ? async () =>
               this.skillMethods.validate(
                 method,
-                await this.loadSkills(conversation.projectId!, run.profile.target, true, cwd)
+                await this.loadSkills(conversation.id, run.profile.target, true, cwd)
               )
           : undefined
       }
@@ -1929,6 +1943,84 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         })
         .catch(() => undefined)
     )
+  }
+
+  private async restartMethod(conversationId: string): Promise<ConversationReply> {
+    const conversation = this.conversations.get(conversationId)
+    if (
+      !conversation ||
+      conversation.active ||
+      this.runTransitions.has(conversationId) ||
+      this.planningTasks.has(conversationId)
+    )
+      throw new SkillMethodError('Wait for the current Turn before restarting its method.')
+    this.runTransitions.add(conversationId)
+    let reservation: string | undefined
+    try {
+      await this.turnDiffTasks.get(conversationId)
+      const current = await this.withRun(conversation.projection())
+      if (!current.workItemId || !this.persistence)
+        throw new SkillMethodError('Only Work Item methods can be restarted here.')
+      const state = await this.persistence.load()
+      if (!state.ok) throw new SkillMethodError(state.error.message)
+      const item = state.value.workItems.find(({ id }) => id === current.workItemId)
+      if (current.purpose === 'planning') {
+        const previous = item?.timeline.findLast(({ type }) => type === 'planning_requested')
+        if (!item || !canContinuePlanning(item) || previous?.type !== 'planning_requested')
+          throw new SkillMethodError('Planning cannot restart at the current Stage.')
+        return await this.startPlanning({
+          action: 'startPlanning',
+          workItemId: item.id,
+          ...previous.payload
+        })
+      }
+      const prior = current.implementationRun
+      if (
+        current.purpose !== 'implementation' ||
+        !prior ||
+        prior.status === 'completed' ||
+        !approvedImplementationPlan(item)
+      )
+        throw new SkillMethodError('Implementation method cannot restart at the current Stage.')
+      const cwd = await this.workItemDirectory(current.workItemId)
+      const method = await this.prepareMethod(conversation, cwd, [], 'implementation')
+      reservation = randomUUID()
+      this.claimRun(reservation)
+      const saved = await this.persistence.update((latest) => ({
+        ok: true,
+        value: {
+          ...latest,
+          workItems: latest.workItems.map((workItem) =>
+            workItem.id === current.workItemId
+              ? {
+                  ...workItem,
+                  implementationRuns: workItem.implementationRuns.map((run) =>
+                    run.id === prior.id && !run.finishedAt
+                      ? {
+                          ...run,
+                          status: 'cancelled' as const,
+                          finishedAt: new Date().toISOString()
+                        }
+                      : run
+                  )
+                }
+              : workItem
+          )
+        }
+      }))
+      if (!saved.ok) throw new SkillMethodError(saved.error.message)
+      this.clearDeadline(prior.id)
+      return await this.startImplementation(
+        conversationId,
+        prior.profile,
+        reservation,
+        `Continue the accepted Implementation Plan using this newly reviewed method. Preserve all existing workspace work. Never create commits or interact with remotes.\n\n${approvedImplementationPlan(item)}`,
+        method
+      )
+    } finally {
+      this.runTransitions.delete(conversationId)
+      if (reservation && !conversation.active) this.releaseRun(reservation)
+    }
   }
 
   private async snapshotTree(cwd: string): Promise<string> {
@@ -2428,7 +2520,9 @@ function approvedImplementationPlan(workItem?: WorkItemData): string | null {
 }
 
 function publicSkills(skills: Array<ConversationSkill & { path: string }>): ConversationSkill[] {
-  return skills.map((skill) => ({ ...skill }))
+  return skills
+    .filter(({ userInvocable }) => userInvocable !== false)
+    .map((skill) => ({ ...skill }))
 }
 
 function errorMessage(error: unknown): string {

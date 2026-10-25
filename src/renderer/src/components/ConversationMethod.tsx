@@ -14,6 +14,7 @@ export function ConversationMethod({ method }: { method?: SkillMethod }): React.
           <details key={skill.id}>
             <summary className="cursor-pointer">
               {skill.name} · {skill.scope} ·{' '}
+              {method.inputs.includes(skill.id) ? 'selected input' : 'captured helper'} ·{' '}
               {method.dispatched.includes(skill.id)
                 ? 'explicitly dispatched'
                 : 'selected; dispatch unconfirmed'}

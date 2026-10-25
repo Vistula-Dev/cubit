@@ -165,6 +165,7 @@ export class CodexConversation {
     options: {
       method?: SkillMethod
       validateMethod?: () => Promise<void>
+      newAttempt?: boolean
       planningIsAbsurd?: boolean
       developerInstructions?: string
       promptOrigin?: 'injected'
@@ -201,7 +202,7 @@ export class CodexConversation {
     this.record.status = 'starting'
     this.record.error = null
     this.record.provider.turnId = null
-    if (governed && this.record.turns.at(-2)?.runId !== governed.runId)
+    if (options.newAttempt || (governed && this.record.turns.at(-2)?.runId !== governed.runId))
       this.record.provider.threadId = null
     if (this.permissionRunId !== governed?.runId) this.runPermissions.clear()
     this.permissionRunId = governed?.runId

@@ -47,15 +47,21 @@ function inside(root: string, path: string): boolean {
 }
 
 async function boundedRead(root: string, path: string, remaining: number): Promise<string> {
-  if (!inside(root, path) || !inside(root, await realpath(path)))
+  const canonical = await realpath(path)
+  if (!inside(root, path) || !inside(root, canonical))
     throw new Error('Skill package reference escapes its package boundary.')
-  const local = relative(root, path)
   if (
-    local
-      .split(/[\\/]/)
-      .some((part) => part.startsWith('.') || /^(credentials|secrets?|tokens?)$/i.test(part)) ||
-    !['.md', '.txt', '.json', '.ts', '.js', '.mjs', '.py', '.sh'].includes(
-      extname(path).toLowerCase()
+    [path, canonical].some(
+      (filePath) =>
+        relative(root, filePath)
+          .split(/[\\/]/)
+          .some(
+            (part) =>
+              part.startsWith('.') || /^(credentials|secrets?|tokens?)(?:[.-]|$)/i.test(part)
+          ) ||
+        !['.md', '.txt', '.json', '.ts', '.js', '.mjs', '.py', '.sh'].includes(
+          extname(filePath).toLowerCase()
+        )
     )
   )
     throw new Error('Skill package references unsupported or sensitive content.')
@@ -67,7 +73,7 @@ async function boundedRead(root: string, path: string, remaining: number): Promi
     const buffer = Buffer.alloc(remaining + 1)
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
     if (bytesRead > remaining) throw new Error('Skill package exceeds its content limit (256 KiB).')
-    const content = buffer.subarray(0, bytesRead).toString('utf8')
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead))
     if (content.includes('\0')) throw new Error('Skill package contains binary content.')
     return content
   } finally {
@@ -208,13 +214,19 @@ export class SkillMethods {
       ) > 1_048_576
     )
       throw new Error('Method exceeds its total capture limit (32 skills / 1 MiB).')
-    return { slot, presetRevision, selected, dispatched: [] }
+    return {
+      slot,
+      presetRevision,
+      selected,
+      inputs: [...new Set(skills.map(({ id }) => id))],
+      dispatched: []
+    }
   }
 
   async validate(method: SkillMethod, catalog: InstalledSkill[]): Promise<void> {
     for (const pinned of method.selected) {
       const current = catalog.find(({ id }) => id === pinned.id)
-      if (!current)
+      if (!current || (method.inputs.includes(pinned.id) && current.userInvocable === false))
         throw new Error(
           `Selected skill ${pinned.name} is missing. Review the method and start a new attempt.`
         )
