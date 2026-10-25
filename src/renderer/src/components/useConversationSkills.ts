@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import type { ConversationModelTarget, ConversationSkill } from '../../../shared/conversations'
 
 export interface ConversationSkillContext {
-  projectId: string
+  projectId?: string
+  conversationId?: string
   target: ConversationModelTarget | null
   disabled: boolean
 }
@@ -15,6 +16,7 @@ interface SkillCatalog {
 
 export function useConversationSkills({
   projectId,
+  conversationId,
   target
 }: ConversationSkillContext): SkillCatalog & {
   retry: () => void
@@ -31,7 +33,7 @@ export function useConversationSkills({
       providerId && modelId ? { providerId, modelId, effort: effort ?? '' } : undefined
     const unsubscribe = window.api.conversations.onSkills((event) => {
       if (
-        event.projectId === projectId &&
+        event.projectId === (conversationId ?? projectId) &&
         event.target?.providerId === providerId &&
         event.target?.modelId === modelId &&
         event.target?.effort === effort
@@ -41,7 +43,11 @@ export function useConversationSkills({
       }
     })
     void window.api.conversations
-      .request({ action: 'listSkills', projectId, target: selected })
+      .request(
+        conversationId
+          ? { action: 'listSkills', conversationId }
+          : { action: 'listSkills', projectId: projectId!, target: selected }
+      )
       .then((reply) => {
         if (!cancelled && !refreshed)
           setCatalog(
@@ -58,7 +64,7 @@ export function useConversationSkills({
       cancelled = true
       unsubscribe()
     }
-  }, [projectId, providerId, modelId, effort, attempt])
+  }, [projectId, conversationId, providerId, modelId, effort, attempt])
   return {
     ...catalog,
     retry: () => {

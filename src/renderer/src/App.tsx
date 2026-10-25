@@ -1,4 +1,8 @@
 import { flushSync } from 'react-dom'
+import type { SupportingPanelSection } from './components/supportingPanelContext'
+import { useIdeas, type IdeaState } from './utils/useIdeas'
+import IdeaView from './views/IdeaView'
+import IdeasView from './views/IdeasView'
 import { ConversationNavigationContext } from './components/conversationNavigationContext'
 import { ClickUpNotices } from './integrations/clickup/ClickUpNotices'
 import { Project } from './models/Project'
@@ -233,6 +237,11 @@ function useAppState(): AppState {
     )
 
   const deleteProject = async (project: Project): Promise<void> => {
+    const reply = await sendRequest({ action: 'delete', projectId: project.id })
+    if (!reply?.ok) {
+      if (reply) setPersistenceError(reply.error)
+      return
+    }
     await Promise.all(
       workItems
         .filter(({ projectId }) => projectId === project.id)
@@ -240,7 +249,6 @@ function useAppState(): AppState {
           window.api.agentRuns.request({ action: 'discard', workItemId })
         )
     )
-    await sendCommand({ action: 'delete', projectId: project.id })
   }
 
   const deleteWorkItem = async (workItem: WorkItem): Promise<void> => {
@@ -501,6 +509,10 @@ function useWorkspaceConversations(state: AppState): {
 function tabTitle(tab: WorkspaceTab, state: AppState, conversations: Conversation[]): string {
   const content = tab.content
   switch (content.kind) {
+    case 'ideas':
+      return 'Ideas'
+    case 'idea':
+      return 'Idea'
     case 'supporting':
       return 'Supporting panel'
     case 'inbox':
@@ -522,18 +534,29 @@ function WorkspaceTabContent({
   tab,
   tabs,
   state,
-  conversations
+  conversations,
+  ideas,
+  registerIdeaSections,
+  inner
 }: {
+  registerIdeaSections: (tabId: string, sections: SupportingPanelSection[] | null) => void
+  inner: boolean
+  ideas: IdeaState
   tab: WorkspaceTab
   tabs: WorkspaceTabs
   state: AppState
   conversations: Conversation[]
 }): React.JSX.Element | null {
+  const viewId = inner ? `${tab.id}:inner` : tab.id
+  const onIdeaSections = useCallback(
+    (sections: SupportingPanelSection[] | null) => registerIdeaSections(viewId, sections),
+    [registerIdeaSections, viewId]
+  )
   const { adoptConversation } = tabs
   const content = tab.content
   const onSelectionChange = useCallback(
     (selection: ConversationSelection): void => {
-      if (selection.conversationId && selection.projectId)
+      if (selection.conversationId)
         adoptConversation(tab.id, selection.conversationId, selection.projectId)
     },
     [tab.id, adoptConversation]
@@ -541,6 +564,26 @@ function WorkspaceTabContent({
   const openWorkItem = (item: WorkItem, permanent = false): void =>
     tabs.open({ kind: 'workItem', entityId: item.id }, permanent, tab.id)
   switch (content.kind) {
+    case 'ideas':
+      return (
+        <IdeasView
+          state={ideas}
+          projects={state.projects}
+          onOpen={(id) => tabs.open({ kind: 'idea', entityId: id }, true, tab.id)}
+        />
+      )
+    case 'idea': {
+      const idea = ideas.ideas.find((idea) => idea.id === content.entityId)
+      return idea ? (
+        <IdeaView
+          onSections={onIdeaSections}
+          idea={idea}
+          state={ideas}
+          projects={state.projects}
+          conversations={conversations}
+        />
+      ) : null
+    }
     case 'supporting':
       return null
     case 'inbox':
@@ -640,12 +683,14 @@ function WorkspaceTabContent({
 
 function WorkspaceNavigation({
   state,
+  ideas,
   tabs,
   conversations,
   newProjectOpen,
   onNewProject
 }: {
   state: AppState
+  ideas: IdeaState
   tabs: WorkspaceTabs
   conversations: ReturnType<typeof useWorkspaceConversations>
   newProjectOpen: boolean
@@ -662,7 +707,17 @@ function WorkspaceNavigation({
           : null
   return (
     <Sidebar
-      conversations={conversations.conversations}
+      ideas={ideas.ideas}
+      ideaConversations={conversations.conversations.filter(
+        (conversation) => conversation.projectId === null
+      )}
+      currentIdeaId={content?.kind === 'idea' ? content.entityId : null}
+      ideasSelected={content?.kind === 'ideas'}
+      onOpenIdea={(idea, permanent) => tabs.open({ kind: 'idea', entityId: idea.id }, permanent)}
+      onOpenIdeas={() => tabs.open({ kind: 'ideas', entityId: 'all' }, true)}
+      conversations={conversations.conversations.filter(
+        (conversation) => conversation.projectId !== null
+      )}
       currentConversationId={content?.kind === 'conversation' ? content.entityId : null}
       currentProjectId={projectId ?? null}
       currentWorkItemId={content?.kind === 'workItem' ? content.entityId : null}
@@ -692,23 +747,38 @@ function WorkspaceNavigation({
 
 function Workspace(): React.JSX.Element {
   const state = useAppState()
+  const ideas = useIdeas()
+  const [ideaSections, setIdeaSections] = useState<Record<string, SupportingPanelSection[]>>({})
+  const registerIdeaSections = useCallback(
+    (tabId: string, sections: SupportingPanelSection[] | null): void => {
+      setIdeaSections((current) => {
+        const next = { ...current }
+        if (sections) next[tabId] = sections
+        else delete next[tabId]
+        return next
+      })
+    },
+    []
+  )
   const tabs = useWorkspaceTabs()
   const { setSession } = tabs
   const conversations = useWorkspaceConversations(state)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
-  const ready = state.isLoaded && tabs.loaded && conversations.loaded
+  const ready = state.isLoaded && ideas.loaded && tabs.loaded && conversations.loaded
   useEffect(() => {
     if (!ready) return
     setSession((current) => {
       const valid = current.tabs.filter(({ content }) => {
         if (content.kind === 'supporting') return false
-        if (content.kind === 'inbox') return true
+        if (content.kind === 'inbox' || content.kind === 'ideas') return true
+        if (content.kind === 'idea') return true
         if (content.kind === 'project' || content.kind === 'projectEditor')
           return state.projects.some(({ id }) => id === content.entityId)
         if (content.kind === 'workItem')
           return state.workItems.some(({ id }) => id === content.entityId)
         return (
-          state.projects.some(({ id }) => id === content.projectId) &&
+          (content.projectId === null ||
+            state.projects.some(({ id }) => id === content.projectId)) &&
           (!content.entityId ||
             conversations.conversations.some(({ id }) => id === content.entityId))
         )
@@ -716,8 +786,12 @@ function Workspace(): React.JSX.Element {
       if (valid.length === current.tabs.length) return current
       return pruneWorkspace({ ...current, tabs: valid })
     })
-  }, [ready, state.projects, state.workItems, conversations.conversations, setSession])
+  }, [ready, state.projects, state.workItems, ideas.ideas, conversations.conversations, setSession])
   const active = tabs.session.tabs.find(({ id }) => id === activeTabId(tabs.session))
+  const activeViewId =
+    active?.innerView && tabs.session.innerFocusedId === active.id
+      ? `${active.id}:inner`
+      : active?.id
   const content = active?.content
   const activeConversation =
     content?.kind === 'conversation'
@@ -737,7 +811,12 @@ function Workspace(): React.JSX.Element {
   const terminalScope = terminalProject?.repositoryLocation
     ? { projectId: terminalProject.id, workItemId: terminalWorkItem?.id ?? null }
     : undefined
-  const title = (tab: WorkspaceTab): string => tabTitle(tab, state, conversations.conversations)
+  const title = (tab: WorkspaceTab): string =>
+    tab.content.kind === 'idea'
+      ? (ideas.ideas.find(
+          (idea) => idea.id === ('entityId' in tab.content ? tab.content.entityId : '')
+        )?.title ?? 'Idea')
+      : tabTitle(tab, state, conversations.conversations)
   return (
     <>
       <ConversationNavigationContext.Provider
@@ -753,18 +832,23 @@ function Workspace(): React.JSX.Element {
         <WorkbenchLayout
           context={active ? title(active) : 'Workspace'}
           terminalScope={terminalScope}
-          supportingContextKey={active?.id ?? 'empty'}
-          supportingSections={workspaceSupportingSections({
-            tab: active,
-            projects: state.projects,
-            workItems: state.workItems,
-            conversations: conversations.conversations,
-            runs: state.agentRuns,
-            onOpenWorkItem: (item) => tabs.open({ kind: 'workItem', entityId: item.id }, true)
-          })}
+          supportingContextKey={activeViewId ?? 'empty'}
+          supportingSections={
+            content?.kind === 'idea' && active
+              ? (ideaSections[activeViewId!] ?? [])
+              : workspaceSupportingSections({
+                  tab: active,
+                  projects: state.projects,
+                  workItems: state.workItems,
+                  conversations: conversations.conversations,
+                  runs: state.agentRuns,
+                  onOpenWorkItem: (item) => tabs.open({ kind: 'workItem', entityId: item.id }, true)
+                })
+          }
           hasContent={ready && !!tabs.session.tabs.length}
           navigation={
             <WorkspaceNavigation
+              ideas={ideas}
               state={state}
               tabs={tabs}
               conversations={conversations}
@@ -775,8 +859,11 @@ function Workspace(): React.JSX.Element {
         >
           {ready && (
             <WorkspaceEditors tabs={tabs} title={title}>
-              {(tab) => (
+              {(tab, inner) => (
                 <WorkspaceTabContent
+                  inner={inner}
+                  registerIdeaSections={registerIdeaSections}
+                  ideas={ideas}
                   tab={tab}
                   tabs={tabs}
                   state={state}
@@ -789,7 +876,7 @@ function Workspace(): React.JSX.Element {
       </ConversationNavigationContext.Provider>
       {(state.persistenceError || tabs.error) && (
         <div
-          className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-sm bg-background-secondary p-3 text-foreground"
+          className="pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 rounded-sm bg-background-secondary p-3 text-foreground"
           role="alert"
         >
           {state.persistenceError ?? tabs.error}

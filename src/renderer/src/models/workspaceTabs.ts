@@ -1,8 +1,10 @@
 export type TabContent =
+  | { kind: 'idea'; entityId: string }
+  | { kind: 'ideas'; entityId: string }
   | { kind: 'project'; entityId: string }
   | { kind: 'projectEditor'; entityId: string }
   | { kind: 'workItem'; entityId: string }
-  | { kind: 'conversation'; entityId: string | null; projectId: string }
+  | { kind: 'conversation'; entityId: string | null; projectId: string | null }
   | { kind: 'inbox' }
   | { kind: 'supporting'; entityId: string }
 
@@ -326,13 +328,15 @@ export function restoreWorkspace(value: unknown): WorkspaceSession {
     const content = tab.content
     if (!(
       content.kind === 'inbox' ||
-      ((content.kind === 'project' ||
+      ((content.kind === 'idea' ||
+        content.kind === 'ideas' ||
+        content.kind === 'project' ||
         content.kind === 'projectEditor' ||
         content.kind === 'workItem' ||
         content.kind === 'supporting') &&
         typeof content.entityId === 'string') ||
       (content.kind === 'conversation' &&
-        typeof content.projectId === 'string' &&
+        (content.projectId === null || typeof content.projectId === 'string') &&
         (content.entityId === null || typeof content.entityId === 'string'))
     ))
       continue

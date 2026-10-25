@@ -1,0 +1,445 @@
+import { ActionIcon, Button, Group, Menu, Text, Title } from '@mantine/core'
+import { DotsThreeIcon } from '@phosphor-icons/react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useIdeaDiscussion } from '../utils/useIdeaDiscussion'
+import type { IdeaSource } from '../../../shared/ideas'
+import type { Conversation, ConversationTurn } from '../../../shared/conversations'
+import type { SupportingPanelSection } from '../components/supportingPanelContext'
+import { useSupportingPanel } from '../components/supportingPanelContext'
+import { SupportingPanelMount } from '../components/SupportingPanelMount'
+import type {
+  IdeaDialogKind,
+  IdeaSidebarContext,
+  IdeaWorkspaceContext
+} from '../components/IdeaWorkspaceContext'
+import { IdeaOverview, IdeaDecisions } from '../components/IdeaSidebar'
+import IdeaDialogs from '../components/IdeaDialogs'
+import { useTabValue } from '../components/tabContext'
+import IdeaSpecification from '../components/IdeaSpecification'
+import { IdeaSpecificationActions } from '../components/IdeaSpecificationActions'
+import ConversationView from './ConversationView'
+
+type IdeaViewMode = 'discussion' | 'specification'
+interface IdeaViewProps extends IdeaWorkspaceContext {
+  onSections: (sections: SupportingPanelSection[] | null) => void
+}
+
+// Keep sidebar content mounted with its workspace tab so context switches preserve drafts.
+function useIdeaPanels(onSections: IdeaViewProps['onSections']): HTMLDivElement[] {
+  const [elements] = useState(() =>
+    ['overview', 'decisions'].map(() => document.createElement('div'))
+  )
+  useEffect(() => {
+    onSections(
+      [
+        { id: 'idea-overview', title: 'Idea' },
+        { id: 'idea-decisions', title: 'Decisions' }
+      ].map((section, index) => ({
+        ...section,
+        content: <SupportingPanelMount element={elements[index]} />
+      }))
+    )
+    return () => onSections(null)
+  }, [elements, onSections])
+  return elements
+}
+
+interface DiscussionProps extends IdeaWorkspaceContext {
+  selectedId: string
+  onSelect: (id: string) => void
+  source: IdeaSource | null
+  onFinding: (turn: ConversationTurn) => void
+  onResearch: () => void
+  onSpecification: () => void
+}
+
+function ResearchMenu({
+  idea,
+  conversations,
+  selectedId,
+  onSelect,
+  onResearch
+}: DiscussionProps): React.JSX.Element {
+  return (
+    <Menu>
+      <Menu.Target>
+        <Button
+          variant="subtle"
+          className="!text-foreground hover:!bg-background-secondary"
+          size="xs"
+        >
+          Research chats
+          {idea.conversationIds.length > 1 ? ` (${idea.conversationIds.length - 1})` : ''}
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown className="!bg-background-secondary !border-foreground-secondary/20">
+        {idea.conversationIds.map((id, index) => (
+          <Menu.Item
+            key={id}
+            className="!text-foreground hover:!bg-background-secondary"
+            onClick={() => onSelect(id)}
+            rightSection={selectedId === id ? 'Current' : undefined}
+          >
+            {index === 0
+              ? 'Main discussion'
+              : (conversations.find((conversation) => conversation.id === id)?.title ??
+                'Research chat')}
+          </Menu.Item>
+        ))}
+        <Menu.Divider />
+        <Menu.Item
+          className="!text-foreground hover:!bg-background-secondary"
+          disabled={idea.archived}
+          onClick={onResearch}
+        >
+          Start research chat
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  )
+}
+
+function IdeaActions({
+  idea,
+  state,
+  onEdit
+}: IdeaWorkspaceContext & { onEdit: () => void }): React.JSX.Element {
+  return (
+    <Menu>
+      <Menu.Target>
+        <ActionIcon
+          aria-label="Idea actions"
+          variant="subtle"
+          className="!text-foreground hover:!bg-background-secondary"
+        >
+          <DotsThreeIcon size={20} />
+        </ActionIcon>
+      </Menu.Target>
+      <Menu.Dropdown className="!bg-background-secondary !border-foreground-secondary/20">
+        <Menu.Item
+          className="!text-foreground hover:!bg-background-secondary"
+          disabled={idea.archived}
+          onClick={onEdit}
+        >
+          Edit Idea
+        </Menu.Item>
+        <Menu.Item
+          className="!text-foreground hover:!bg-background-secondary"
+          onClick={() =>
+            void state.request({ action: 'archive', ideaId: idea.id, archived: !idea.archived })
+          }
+        >
+          {idea.archived ? 'Reopen Idea' : 'Archive Idea'}
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  )
+}
+
+function IdeaHeader({
+  onDialog,
+  onOverview,
+  ...props
+}: IdeaWorkspaceContext & {
+  onDialog: (dialog: IdeaDialogKind) => void
+  onOverview: () => void
+}): React.JSX.Element {
+  return (
+    <Group justify="space-between" wrap="nowrap" align="start">
+      <div className="min-w-0">
+        <Title order={1} size="h3">
+          {props.idea.title}
+        </Title>
+        <Text size="xs" className="!text-foreground-secondary">
+          {props.idea.archived
+            ? 'Archived Idea'
+            : 'Discuss your idea, then review a generated specification'}
+        </Text>
+      </div>
+      <Group gap={4} wrap="nowrap">
+        <Button
+          variant="subtle"
+          className="!text-foreground hover:!bg-background-secondary"
+          onClick={onOverview}
+          size="xs"
+        >
+          Idea overview
+        </Button>
+        <IdeaActions {...props} onEdit={() => onDialog('edit')} />
+      </Group>
+    </Group>
+  )
+}
+
+function EvidencePreview({
+  source,
+  conversations
+}: {
+  source: IdeaSource | null
+  conversations: Conversation[]
+}): React.JSX.Element | null {
+  if (!source) return null
+  const conversation = conversations.find(
+    (conversation) => conversation.id === source.conversationId
+  )
+  const message = conversation?.turns
+    .find((turn) => turn.id === source.turnId)
+    ?.messages.find((message) => message.id === source.messageId)
+  return (
+    <section
+      aria-label="Source message"
+      className="max-h-48 overflow-y-auto rounded border border-foreground-secondary p-2"
+    >
+      <Text fw={600}>
+        {conversation?.title} · {message?.role}
+      </Text>
+      <Text className="whitespace-pre-wrap">{message?.content}</Text>
+    </section>
+  )
+}
+
+function Discussion(props: DiscussionProps): React.JSX.Element {
+  const conversation = props.conversations.find(
+    (conversation) => conversation.id === props.selectedId
+  )
+  const main = props.selectedId === props.idea.conversationIds[0]
+  return (
+    <section aria-label="Idea discovery" className="flex h-full min-h-0 flex-col gap-2">
+      <Group justify="space-between">
+        <Text size="sm" className="!text-foreground-secondary">
+          {main ? 'Main discussion' : (conversation?.title ?? 'Research chat')}
+        </Text>
+        <ResearchMenu {...props} />
+      </Group>
+      <EvidencePreview source={props.source} conversations={props.conversations} />
+      {props.idea.archived && <Text>This Idea is archived. Reopen it to continue discussion.</Text>}
+      {!conversation?.turns.length && (
+        <Text size="sm" className="!text-foreground-secondary">
+          Describe what you want to change and explore it here. When you are ready, draft a
+          specification from this discussion. Saving individual findings is optional.
+        </Text>
+      )}
+      <div className="min-h-0 flex-1">
+        <ConversationView
+          key={props.selectedId}
+          conversationId={props.selectedId}
+          advisory
+          disabled={props.idea.archived}
+          onConversationChange={() => {}}
+          onOpenWorkItem={() => {}}
+          onSaveFinding={props.onFinding}
+          resultActions={<IdeaSpecificationActions {...props} onOpen={props.onSpecification} />}
+          source={props.source?.conversationId === props.selectedId ? props.source : undefined}
+        />
+      </div>
+    </section>
+  )
+}
+
+function IdeaEditor({
+  mode,
+  onDiscussion,
+  sidebar,
+  discussion,
+  conversationId
+}: {
+  mode: IdeaViewMode
+  onDiscussion: () => void
+  sidebar: IdeaSidebarContext
+  discussion: React.ReactNode
+  conversationId: string
+}): React.JSX.Element {
+  return (
+    <>
+      <div className="min-h-0 flex-1" hidden={mode !== 'discussion'}>
+        {discussion}
+      </div>
+      <section
+        aria-label="Idea specification editor"
+        className="min-h-0 flex-1 overflow-y-auto"
+        hidden={mode !== 'specification'}
+      >
+        <Button variant="subtle" className="!text-foreground mb-3" onClick={onDiscussion}>
+          Back to discussion
+        </Button>
+        <IdeaSpecification
+          {...sidebar}
+          active={mode === 'specification'}
+          conversationId={conversationId}
+        />
+      </section>
+    </>
+  )
+}
+
+function useIdeaWorkspace(props: IdeaViewProps): {
+  sidebar: IdeaSidebarContext
+  discussion: DiscussionProps
+  mode: IdeaViewMode
+  setMode: (mode: IdeaViewMode) => void
+  dialog: IdeaDialogKind | null
+  findingSource: IdeaSource | null
+  onClose: () => void
+  onOverview: () => void
+  researchError: string | null
+} {
+  const [selected, setSelected] = useTabValue<string | null>('idea-conversation', null)
+  const [mode, setMode] = useTabValue<IdeaViewMode>('idea-view', 'discussion')
+  const [source, setSource] = useState<IdeaSource | null>(null)
+  const [findingSource, setFindingSource] = useState<IdeaSource | null>(null)
+  const [researchError, setResearchError] = useState<string | null>(null)
+  const researchPending = useRef(false)
+  const [dialog, setDialog] = useState<IdeaDialogKind | null>(null)
+  const supporting = useSupportingPanel()
+  const showPanel = (id: string, title: string): void =>
+    supporting.show({ id, title, content: null })
+  const conversations = props.conversations.filter((conversation) =>
+    props.idea.conversationIds.includes(conversation.id)
+  )
+  const selectedId =
+    selected && props.idea.conversationIds.includes(selected)
+      ? selected
+      : props.idea.conversationIds[0]
+  const discovery = useIdeaDiscussion(props.idea, conversations, selectedId)
+  const onSource = (source: IdeaSource): void => {
+    setSource(source)
+    setSelected(source.conversationId)
+    setMode('discussion')
+  }
+  const onDialog = (dialog: IdeaDialogKind): void => {
+    const conversation =
+      conversations.find(
+        (record) =>
+          record.id === selectedId && record.turns.some((turn) => turn.status === 'completed')
+      ) ??
+      conversations
+        .filter((record) => record.turns.some((turn) => turn.status === 'completed'))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+    const turn = conversation?.turns.findLast((turn) => turn.status === 'completed')
+    const message = turn?.messages.findLast((message) => message.role === 'assistant')
+    setFindingSource(
+      dialog === 'finding' && turn && message
+        ? { conversationId: conversation!.id, turnId: turn.id, messageId: message.id }
+        : null
+    )
+    setDialog(dialog)
+  }
+  const onSelect = (id: string): void => {
+    setSelected(id)
+    setSource(null)
+    setMode('discussion')
+  }
+  const startResearch = async (
+    question?: IdeaWorkspaceContext['idea']['questions'][number]
+  ): Promise<void> => {
+    if (researchPending.current) return
+    researchPending.current = true
+    setResearchError(null)
+    try {
+      const reply = await props.state.request({
+        action: 'focus',
+        ideaId: props.idea.id,
+        ...(question ? { title: question.text.slice(0, 200) } : {})
+      })
+      if (!reply) return
+      const id = reply.find((idea) => idea.id === props.idea.id)!.conversationIds.at(-1)!
+      onSelect(id)
+      if (question) {
+        const target = conversations.find((conversation) => conversation.id === selectedId)?.target
+        if (target) {
+          const selection = await window.api.conversations.request({
+            action: 'selectTarget',
+            conversationId: id,
+            target
+          })
+          if (!selection.ok) throw new Error(selection.error)
+        }
+        const sent = await window.api.conversations.request({
+          action: 'send',
+          conversationId: id,
+          prompt: question.text,
+          permission: 'restricted'
+        })
+        if (!sent.ok) throw new Error(sent.error)
+      }
+    } catch (cause) {
+      setResearchError(cause instanceof Error ? cause.message : 'Could not start research.')
+    } finally {
+      researchPending.current = false
+    }
+  }
+  const onFinding = (turn: ConversationTurn): void => {
+    const message = turn.messages.findLast((message) => message.role === 'assistant')
+    if (message) {
+      setFindingSource({ conversationId: selectedId, turnId: turn.id, messageId: message.id })
+      setDialog('finding')
+    }
+  }
+  const sidebar: IdeaSidebarContext = {
+    ...props,
+    discovery,
+    onResearchQuestion: (question) => void startResearch(question),
+    conversations,
+    onSource,
+    onDialog,
+    onSpecification: () => setMode('specification'),
+    onDecisions: () => showPanel('idea-decisions', 'Decisions')
+  }
+  return {
+    sidebar,
+    researchError,
+    discussion: {
+      ...props,
+      conversations,
+      selectedId,
+      onSelect,
+      source,
+      onFinding,
+      onResearch: () => void startResearch(),
+      onSpecification: () => setMode('specification')
+    },
+    mode,
+    setMode,
+    dialog,
+    findingSource,
+    onClose: () => setDialog(null),
+    onOverview: () => showPanel('idea-overview', 'Overview')
+  }
+}
+
+export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
+  const panels = useIdeaPanels(props.onSections)
+  const workspace = useIdeaWorkspace(props)
+  return (
+    <main className="flex h-full min-h-0 flex-col gap-3">
+      <IdeaHeader
+        {...props}
+        onDialog={workspace.sidebar.onDialog}
+        onOverview={workspace.onOverview}
+      />
+      {props.state.error && !workspace.dialog && <Text role="alert">{props.state.error}</Text>}
+      {workspace.researchError && <Text role="alert">{workspace.researchError}</Text>}
+      <IdeaEditor
+        mode={workspace.mode}
+        conversationId={workspace.discussion.selectedId}
+        onDiscussion={() => workspace.setMode('discussion')}
+        sidebar={workspace.sidebar}
+        discussion={<Discussion {...workspace.discussion} />}
+      />
+      {createPortal(<IdeaOverview {...workspace.sidebar} />, panels[0])}
+      {createPortal(<IdeaDecisions {...workspace.sidebar} />, panels[1])}
+      <IdeaDialogs
+        {...props}
+        conversations={workspace.sidebar.conversations}
+        dialog={workspace.dialog}
+        source={workspace.findingSource}
+        onSource={workspace.sidebar.onSource}
+        discovery={workspace.sidebar.discovery}
+        onFindingSaved={workspace.sidebar.onDecisions}
+        onClose={workspace.onClose}
+        onConversation={workspace.discussion.onSelect}
+      />
+    </main>
+  )
+}

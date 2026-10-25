@@ -42,12 +42,14 @@ import {
 } from './conversationSelectAppearance'
 
 interface ComposerProps {
+  advisory?: boolean
   implementation?: boolean
   review?: boolean
   active: boolean
   blocked: boolean
   defaultPermission: ConversationPermission
   disabled: boolean
+  conversationId?: string
   projectId?: string
   workItemId: string | null
   target: ConversationModelTarget | null
@@ -82,6 +84,7 @@ const permissionOptions = [
 ] as const
 
 export function ConversationComposer({
+  advisory = false,
   implementation = false,
   review = false,
   active,
@@ -89,6 +92,7 @@ export function ConversationComposer({
   defaultPermission,
   disabled,
   projectId,
+  conversationId,
   workItemId,
   target,
   targets,
@@ -171,7 +175,8 @@ export function ConversationComposer({
   const [selectedBranch, setBranch] = useTabValue<string | null>('message-branch', null)
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
-  const writable = permission !== 'restricted'
+  const effectivePermission = advisory ? 'restricted' : permission
+  const writable = effectivePermission !== 'restricted'
   const branch =
     (selectedBranch ?? (writable ? context?.primaryBranch : context?.currentBranch)) || null
   const branchOptions = context?.branches.map(({ name }) => ({
@@ -240,8 +245,8 @@ export function ConversationComposer({
           : false
       if (writable && selected && !selected.owned && !confirmUnownedBranch) return
       await onSend(prompt.trim() || 'Please inspect the attached files.', {
-        permission,
-        branch: branch ?? undefined,
+        permission: effectivePermission,
+        branch: advisory ? undefined : (branch ?? undefined),
         confirmUnownedBranch,
         attachments
       })
@@ -328,9 +333,10 @@ export function ConversationComposer({
             onSendShortcut={() => void send()}
             parseMarkdownPaste
             skillContext={
-              projectId
+              projectId || conversationId
                 ? {
                     projectId,
+                    conversationId,
                     target,
                     disabled: active || disabled || blocked || sending
                   }
@@ -363,50 +369,57 @@ export function ConversationComposer({
               opacity={0.4}
               orientation="vertical"
             />
-            <Group gap={2} wrap="nowrap">
-              <Select
-                {...conversationSelectAppearance}
-                aria-label="Permission level"
-                data={permissionOptions
-                  .filter(({ value }) => !implementation || value !== 'restricted')
-                  .map(({ value, label }) => ({ value, label }))}
-                disabled={active}
-                leftSection={<PermissionIcon size={16} />}
-                onChange={(value) => setPermission(value as ConversationPermission)}
-                renderOption={({ option }) => {
-                  const Icon = permissionOptions.find(({ value }) => value === option.value)?.icon
-                  return (
-                    <Group gap="xs">
-                      {Icon && <Icon size={16} />}
-                      {option.label}
-                    </Group>
-                  )
-                }}
-                style={{
-                  width: conversationSelectWidth(
-                    permissionOptions.find(({ value }) => value === permission)?.label ??
-                      'Permission',
-                    4.5
-                  )
-                }}
-                value={permission}
-              />
-              {permission !== 'allowAll' && (
-                <Tooltip
-                  classNames={{ tooltip: '!bg-background !text-foreground' }}
-                  label="This runtime may execute commands without an approval request; this command policy is best effort."
-                >
-                  <span
-                    aria-label="Command policy warning"
-                    className="flex size-5 cursor-help items-center justify-center text-kanban-planning"
-                    role="img"
-                    tabIndex={0}
+            {advisory ? (
+              <Group gap={4}>
+                <LockSimpleIcon aria-hidden size={14} />
+                <Text size="xs">Read-only</Text>
+              </Group>
+            ) : (
+              <Group gap={2} wrap="nowrap">
+                <Select
+                  {...conversationSelectAppearance}
+                  aria-label="Permission level"
+                  data={(advisory ? [permissionOptions[0]] : permissionOptions)
+                    .filter(({ value }) => !implementation || value !== 'restricted')
+                    .map(({ value, label }) => ({ value, label }))}
+                  disabled={active}
+                  leftSection={<PermissionIcon size={16} />}
+                  onChange={(value) => setPermission(value as ConversationPermission)}
+                  renderOption={({ option }) => {
+                    const Icon = permissionOptions.find(({ value }) => value === option.value)?.icon
+                    return (
+                      <Group gap="xs">
+                        {Icon && <Icon size={16} />}
+                        {option.label}
+                      </Group>
+                    )
+                  }}
+                  style={{
+                    width: conversationSelectWidth(
+                      permissionOptions.find(({ value }) => value === permission)?.label ??
+                        'Permission',
+                      4.5
+                    )
+                  }}
+                  value={effectivePermission}
+                />
+                {permission !== 'allowAll' && (
+                  <Tooltip
+                    classNames={{ tooltip: '!bg-background !text-foreground' }}
+                    label="This runtime may execute commands without an approval request; this command policy is best effort."
                   >
-                    <WarningIcon aria-hidden size={18} weight="fill" />
-                  </span>
-                </Tooltip>
-              )}
-            </Group>
+                    <span
+                      aria-label="Command policy warning"
+                      className="flex size-5 cursor-help items-center justify-center text-kanban-planning"
+                      role="img"
+                      tabIndex={0}
+                    >
+                      <WarningIcon aria-hidden size={18} weight="fill" />
+                    </span>
+                  </Tooltip>
+                )}
+              </Group>
+            )}
           </Group>
           <Group gap="xs">
             <input
@@ -449,34 +462,36 @@ export function ConversationComposer({
           </Group>
         </Group>
       </div>
-      <Group
-        className="mx-3 shrink-0 rounded-b-lg bg-background-secondary/60 px-3 py-2"
-        justify="space-between"
-      >
-        <Select
-          {...conversationSelectAppearance}
-          aria-label="Worktree"
-          data={context ? [{ value: context.worktree, label: context.worktreeLabel }] : []}
-          title={context?.worktree}
-          disabled={!writable || !context}
-          leftSection={<FolderOpenIcon className="text-foreground-secondary" size={16} />}
-          placeholder="Worktree"
-          style={{ width: conversationSelectWidth(context?.worktreeLabel ?? 'Worktree', 4.5) }}
-          value={context?.worktree ?? null}
-        />
-        <Select
-          {...conversationSelectAppearance}
-          aria-label="Branch"
-          data={branchOptions ?? []}
-          title={branch ?? undefined}
-          disabled={!context || active || review}
-          leftSection={<GitBranchIcon className="text-foreground-secondary" size={16} />}
-          onChange={setBranch}
-          placeholder="Branch"
-          style={{ width: conversationSelectWidth(branchLabel ?? 'Branch', 4.5) }}
-          value={branch}
-        />
-      </Group>
+      {!advisory && (
+        <Group
+          className="mx-3 shrink-0 rounded-b-lg bg-background-secondary/60 px-3 py-2"
+          justify="space-between"
+        >
+          <Select
+            {...conversationSelectAppearance}
+            aria-label="Worktree"
+            data={context ? [{ value: context.worktree, label: context.worktreeLabel }] : []}
+            title={context?.worktree}
+            disabled={!writable || !context}
+            leftSection={<FolderOpenIcon className="text-foreground-secondary" size={16} />}
+            placeholder="Worktree"
+            style={{ width: conversationSelectWidth(context?.worktreeLabel ?? 'Worktree', 4.5) }}
+            value={context?.worktree ?? null}
+          />
+          <Select
+            {...conversationSelectAppearance}
+            aria-label="Branch"
+            data={branchOptions ?? []}
+            title={branch ?? undefined}
+            disabled={!context || active}
+            leftSection={<GitBranchIcon className="text-foreground-secondary" size={16} />}
+            onChange={setBranch}
+            placeholder="Branch"
+            style={{ width: conversationSelectWidth(branchLabel ?? 'Branch', 4.5) }}
+            value={branch}
+          />
+        </Group>
+      )}
       {error && (
         <Text role="alert" size="sm">
           {error}
