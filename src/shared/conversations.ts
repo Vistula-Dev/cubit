@@ -12,6 +12,7 @@ import {
   installedSkillSchema,
   skillMethodSchema,
   skillPresetSchema,
+  skillPresetNameSchema,
   skillSlotSchema,
   skillCompatibilitySchema
 } from './skillMethods.ts'
@@ -182,6 +183,15 @@ export const conversationSchema = conversationRecordSchema
 export type Conversation = z.infer<typeof conversationSchema>
 
 export const conversationRequestSchema = z.union([
+  z
+    .object({
+      action: z.literal('selectPreset'),
+      projectId: id,
+      target: conversationModelTargetSchema.optional(),
+      name: skillPresetNameSchema,
+      revision: z.number().int().nonnegative()
+    })
+    .strict(),
   z
     .object({
       action: z.literal('readPreset'),

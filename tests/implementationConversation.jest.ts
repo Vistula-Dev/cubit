@@ -32,6 +32,8 @@ let cwd;
 let developer;
 rl.on('line', request => {
   const m = JSON.parse(request);
+  if (m.method === 'plugin/read') return send({id:m.id,error:{code:-32601,message:'Not installed'}});
+  if (m.method === 'experimentalFeature/list') return send({id:m.id,result:{data:[],nextCursor:null}});
   if (m.method === 'skills/list') return send({ id: m.id, result: { data: [{ cwd: m.params.cwds[0], errors: [], skills: ['method', 'alternative'].map(name => ({ name, description: name, path: path.join(m.params.cwds[0], name, 'SKILL.md'), scope: 'repo', enabled: true })) }] } });
   if (m.method === 'thread/resume') return send({ id: m.id, error: { code: -1, message: 'Session lost' } });
   if (m.method === 'thread/start') {

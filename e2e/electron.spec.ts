@@ -54,6 +54,8 @@ lines.on('line', (line) => {
     primary: { usedPercent: 14, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 7200 },
     secondary: { usedPercent: 2, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 604800 }
   } })
+  if (request.method === 'plugin/read') return send({id:request.id,error:{code:-32601,message:'Not installed'}});
+  if (request.method === 'experimentalFeature/list') return reply({data:[],nextCursor:null});
   if (request.method === 'skills/list') {
     reviewSkillPath = require('node:path').join(process.env.USERPROFILE, 'skills', 'review', 'SKILL.md')
     return reply({ data: [{ cwd: request.params.cwds[0], skills: [
@@ -3541,6 +3543,30 @@ test('Project preset inspection and replacement persist and dispatch the selecte
     path: join(process.cwd(), 'output/playwright/prescribed-skill-flow.png'),
     fullPage: true
   })
+})
+
+test('Matt and Superpowers presets can be selected and survive reload', async () => {
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const flow = page.getByRole('region', { name: 'Prescribed skill flow' })
+  const presets = flow.getByRole('combobox', { name: 'Workflow preset' })
+  await expect(presets).toHaveValue('Matt')
+  await presets.click()
+  await page.getByRole('option', { name: 'Matt', exact: true }).click()
+  await expect(flow).toContainText('Revision 1')
+  await presets.click()
+  await page.getByRole('option', { name: 'Superpowers', exact: true }).click()
+  await expect(flow).toContainText('Superpowers v1')
+  await expect(flow).toContainText('Revision 2')
+  const planning = flow.getByRole('article', { name: 'planning step' })
+  await planning.getByRole('button', { name: 'Inputs & approval', exact: true }).click()
+  await expect(planning.getByText('superpowers:writing-plans', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(presets).toHaveValue('Superpowers')
+  await presets.click()
+  await page.getByRole('option', { name: 'Matt', exact: true }).click()
+  await expect(flow).toContainText('Matt v1')
+  await expect(flow).toContainText('Revision 3')
 })
 
 test('preset diagnostics stay collapsed, filter by status, and reveal individual package details', async () => {

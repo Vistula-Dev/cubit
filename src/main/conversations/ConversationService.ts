@@ -21,6 +21,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, isAbsolute, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { z } from 'zod'
 import { getAttachmentPolicy, validateAttachments } from '../../shared/attachmentPolicy.ts'
 import {
   conversationTitleFromPrompt,
@@ -51,8 +52,9 @@ import type { CheckResult, ProjectCheck } from '../../shared/checks.ts'
 import { getWorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 import { SkillMethods, skillIdentity } from './SkillMethods.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
+import { runtimeSkillTools } from './runtimeSkillTools.ts'
 import {
-  prescribedSteps,
+  presetSteps,
   methodInputs,
   emptySkillMethod,
   type SkillMethod,
@@ -68,7 +70,8 @@ interface ConversationSkillCacheEntry {
 }
 
 export class ConversationService {
-  private readonly skillMethods = new SkillMethods()
+  private readonly skillTools = new WeakMap<ConversationSkill[], string[]>()
+  private readonly skillMethods = new SkillMethods((catalog) => this.skillTools.get(catalog) ?? [])
   private readonly recordedPlanningEvents = new Set<string>()
   private readonly planningTasks = new Map<
     string,
@@ -385,7 +388,11 @@ export class ConversationService {
               : null
         if (workItemId) await this.beforeWorkItemExecution(workItemId)
       }
-      if (request.action === 'readPreset' || request.action === 'selectPresetSkill')
+      if (
+        request.action === 'readPreset' ||
+        request.action === 'selectPresetSkill' ||
+        request.action === 'selectPreset'
+      )
         return await this.presetRequest(request)
       if (request.action === 'restartMethod')
         return await this.restartMethod(request.conversationId)
@@ -589,14 +596,14 @@ export class ConversationService {
           })
           const pinned = governed
             ? (governed.method ?? emptySkillMethod('implementation'))
-            : planning
+            : planning || idea
               ? current.turns.findLast((turn) => turn.method)?.method
               : undefined
           const method = await this.prepareMethod(
             conversation,
             cwd,
             skills,
-            planning ? 'planning' : null,
+            planning ? 'planning' : idea ? 'discovery' : null,
             pinned
           )
           const beforeTree = permission === 'restricted' ? null : await this.snapshotTree(cwd)
@@ -904,11 +911,41 @@ export class ConversationService {
         return false
       })
     }
-    const result = await connection.process.request(
+    let result = await connection.process.request(
       'skills/list',
       { cwds: [cwd], forceReload },
       skillsListSchema
     )
+    if (
+      !result.data.some(({ skills }) =>
+        skills.some(({ name }) => name === 'superpowers:brainstorming')
+      )
+    ) {
+      try {
+        // Reading the installed plugin hydrates its native catalog on a fresh CLI connection.
+        const plugin = await connection.process.request(
+          'plugin/read',
+          {
+            remoteMarketplaceName: 'openai-curated-remote',
+            pluginName: 'superpowers'
+          },
+          z.object({
+            plugin: z.object({
+              summary: z.object({ installed: z.boolean(), enabled: z.boolean() })
+            })
+          }),
+          5000
+        )
+        if (plugin.plugin.summary.installed && plugin.plugin.summary.enabled)
+          result = await connection.process.request(
+            'skills/list',
+            { cwds: [cwd], forceReload: true },
+            skillsListSchema
+          )
+      } catch {
+        // Keep native catalog results usable when the optional plugin or endpoint is unavailable.
+      }
+    }
     const skills = (result.data.find((entry) => entry.cwd === cwd)?.skills ?? [])
       .filter(({ enabled }) => enabled)
       .map(({ name, description, path, scope = 'unknown', userInvocable }) => ({
@@ -919,17 +956,21 @@ export class ConversationService {
         id: skillIdentity(scope, path),
         ...(userInvocable === undefined ? {} : { userInvocable })
       }))
+    this.skillTools.set(skills, await runtimeSkillTools(connection.process))
     this.skillCache.set(key, { projectId, directory: cwd, skills, target })
     return skills
   }
 
-  private initialPreset(catalog: ConversationSkill[]): SkillPreset {
+  private initialPreset(
+    catalog: ConversationSkill[],
+    name: SkillPreset['name'] = 'Matt'
+  ): SkillPreset {
     return {
-      name: 'Matt',
+      name,
       version: 1,
       revision: 1,
       selections: Object.fromEntries(
-        prescribedSteps.flatMap(({ slot, skill }) => {
+        presetSteps(name).flatMap(({ slot, skill }) => {
           const matching = catalog.filter(
             ({ name, userInvocable }) => name === skill && userInvocable !== false
           )
@@ -940,7 +981,10 @@ export class ConversationService {
   }
 
   private async presetRequest(
-    request: Extract<ConversationRequest, { action: 'readPreset' | 'selectPresetSkill' }>
+    request: Extract<
+      ConversationRequest,
+      { action: 'readPreset' | 'selectPresetSkill' | 'selectPreset' }
+    >
   ): Promise<ConversationReply> {
     if (!this.persistence) throw new SkillMethodError('Preset persistence is unavailable.')
     const state = await this.persistence.load()
@@ -957,11 +1001,17 @@ export class ConversationService {
           ...(await this.skillMethods.inspect(skill, catalog))
         }))
     )
-    if (request.action === 'selectPresetSkill') {
+    if (request.action !== 'readPreset') {
       if (request.revision !== (project.skillPreset?.revision ?? 0))
         throw new SkillMethodError('Preset changed. Reload before editing.')
-      const candidate = compatibility.find(({ skill }) => skill.id === request.skillId)
-      if (!candidate || candidate.errors.length || !candidate.slots.includes(request.slot))
+      const candidate =
+        request.action === 'selectPresetSkill'
+          ? compatibility.find(({ skill }) => skill.id === request.skillId)
+          : undefined
+      if (
+        request.action === 'selectPresetSkill' &&
+        (!candidate || candidate.errors.length || !candidate.slots.includes(request.slot))
+      )
         throw new SkillMethodError(
           (candidate?.errors.join(' ') || 'Selected skill has no compatible slot contract.').slice(
             0,
@@ -969,9 +1019,11 @@ export class ConversationService {
           )
         )
       preset = {
-        ...preset,
+        ...(request.action === 'selectPreset' ? this.initialPreset(catalog, request.name) : preset),
         revision: (project.skillPreset?.revision ?? 0) + 1,
-        selections: { ...preset.selections, [request.slot]: candidate.skill }
+        ...(request.action === 'selectPresetSkill' && candidate
+          ? { selections: { ...preset.selections, [request.slot]: candidate.skill } }
+          : {})
       }
       const savedPreset = preset
       const saved = await this.persistence.update((current) => {
@@ -998,7 +1050,7 @@ export class ConversationService {
       conversation: null,
       preset,
       compatibility,
-      presetConfigured: !!project.skillPreset || request.action === 'selectPresetSkill'
+      presetConfigured: !!project.skillPreset || request.action !== 'readPreset'
     })
   }
 
@@ -1024,7 +1076,14 @@ export class ConversationService {
       const state = await this.persistence?.load()
       if (state && !state.ok) throw new Error(state.error.message)
       const project = state?.ok
-        ? state.value.projects.find(({ id }) => id === conversation.projectId)
+        ? state.value.projects.find(
+            ({ id }) =>
+              id ===
+              (conversation.projectId ??
+                state.value.ideas.find(({ conversationIds }) =>
+                  conversationIds.includes(conversation.id)
+                )?.projectId)
+          )
         : undefined
       const preset = project?.skillPreset
       if (!direct.length && !slot) return undefined

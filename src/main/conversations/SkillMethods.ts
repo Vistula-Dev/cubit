@@ -4,7 +4,7 @@ import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { isNativeError } from 'node:util/types'
 import {
-  prescribedSteps,
+  presetSteps,
   skillSlotSchema,
   type InstalledSkill,
   type CapturedSkill,
@@ -23,14 +23,34 @@ const declarationSchema = z
   .strict()
 type Declaration = z.infer<typeof declarationSchema>
 
-const curated: Record<string, { helpers: string[]; tools: string[] }> = {
+const pluginManifestSchema = z.object({
+  name: z.literal('superpowers'),
+  skills: z.literal('./skills/')
+})
+
+const curated: Record<string, { helpers: string[]; tools: string[]; support?: string[] }> = {
   'grill-me': { helpers: ['grilling'], tools: [] },
   grilling: { helpers: [], tools: ['delegation'] },
   'to-spec': { helpers: [], tools: [] },
   'to-tickets': { helpers: [], tools: [] },
   implement: { helpers: ['tdd', 'code-review'], tools: [] },
   tdd: { helpers: [], tools: [] },
-  'code-review': { helpers: [], tools: ['delegation'] }
+  'code-review': { helpers: [], tools: ['delegation'] },
+  'superpowers:brainstorming': {
+    helpers: [],
+    tools: ['delegation'],
+    support: ['builder-check-prompt.md', 'visual-companion.md']
+  },
+  'superpowers:writing-plans': { helpers: [], tools: [] },
+  'superpowers:executing-plans': {
+    helpers: [
+      'superpowers:test-driven-development',
+      'superpowers:verification-before-completion',
+      'superpowers:requesting-code-review'
+    ],
+    tools: ['delegation']
+  },
+  'superpowers:requesting-code-review': { helpers: [], tools: ['delegation'] }
 }
 
 export function skillIdentity(scope: string, path: string): string {
@@ -46,7 +66,12 @@ function inside(root: string, path: string): boolean {
   return !!local && !isAbsolute(local) && local !== '..' && !local.startsWith(`..${sep}`)
 }
 
-async function boundedRead(root: string, path: string, remaining: number): Promise<string> {
+async function boundedRead(
+  root: string,
+  path: string,
+  remaining: number,
+  pluginManifest = false
+): Promise<string> {
   const canonical = await realpath(path)
   if (!inside(root, path) || !inside(root, canonical))
     throw new Error('Skill package reference escapes its package boundary.')
@@ -57,7 +82,8 @@ async function boundedRead(root: string, path: string, remaining: number): Promi
           .split(/[\\/]/)
           .some(
             (part) =>
-              part.startsWith('.') || /^(credentials|secrets?|tokens?)(?:[.-]|$)/i.test(part)
+              (part.startsWith('.') && !(pluginManifest && part === '.codex-plugin')) ||
+              /^(credentials|secrets?|tokens?)(?:[.-]|$)/i.test(part)
           ) ||
         !['.md', '.txt', '.json', '.ts', '.js', '.mjs', '.py', '.sh'].includes(
           extname(filePath).toLowerCase()
@@ -84,8 +110,19 @@ async function boundedRead(root: string, path: string, remaining: number): Promi
 async function capture(
   skill: InstalledSkill
 ): Promise<{ captured: CapturedSkill; declaration: Declaration | null }> {
-  const root = await realpath(dirname(skill.path))
-  const manifest = resolve(root, 'cubit-skill.json')
+  const directory = await realpath(dirname(skill.path))
+  let root = directory
+  let pluginManifest: CapturedSkill['files'][number] | undefined
+  // Native plugin catalogs place sibling skills under one declared package.
+  if (skill.name.startsWith('superpowers:') && dirname(directory).endsWith(`${sep}skills`)) {
+    const packageRoot = dirname(dirname(directory))
+    const path = resolve(packageRoot, '.codex-plugin/plugin.json')
+    const content = await boundedRead(packageRoot, path, 16_384, true)
+    pluginManifestSchema.parse(JSON.parse(content))
+    pluginManifest = { path, content }
+    root = await realpath(packageRoot)
+  }
+  const manifest = resolve(directory, 'cubit-skill.json')
   let declaration: Declaration | null = null
   try {
     declaration = declarationSchema.parse(JSON.parse(await boundedRead(root, manifest, 16_384)))
@@ -94,11 +131,15 @@ async function capture(
   }
   const queue = [
     resolve(skill.path),
-    ...(declaration ? [manifest, ...declaration.support.map((path) => resolve(root, path))] : [])
+    ...(declaration ? [manifest] : []),
+    ...(declaration?.support ?? curated[skill.name]?.support ?? []).map((path) =>
+      resolve(directory, path)
+    )
   ]
-  const files: CapturedSkill['files'] = []
-  const visited = new Set<string>()
-  let remaining = 262_144
+  const files: CapturedSkill['files'] = pluginManifest ? [pluginManifest] : []
+  const visited = new Set<string>(files.map(({ path }) => path))
+  let remaining =
+    262_144 - files.reduce((bytes, { content }) => bytes + Buffer.byteLength(content), 0)
   while (queue.length) {
     const path = queue.shift()!
     if (visited.has(path)) continue
@@ -108,7 +149,8 @@ async function capture(
     remaining -= Buffer.byteLength(content)
     files.push({ path, content })
     if (extname(path).toLowerCase() === '.md') {
-      for (const match of content.matchAll(/\[[^\]]*\]\(([^\s)]+)(?:\s+"[^"]*")?\)/g)) {
+      const prose = content.replace(/^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\s*\1\s*$/gm, '')
+      for (const match of prose.matchAll(/\[[^\]]*\]\(([^\s)]+)(?:\s+"[^"]*")?\)/g)) {
         const reference = match[1]
         if (/^(?:https?:|mailto:|#)/i.test(reference)) continue
         const decoded = decodeURIComponent(reference.split('#')[0])
@@ -120,12 +162,19 @@ async function capture(
 }
 
 export class SkillMethods {
+  private readonly runtimeTools: (catalog: InstalledSkill[]) => string[]
+
+  constructor(runtimeTools: (catalog: InstalledSkill[]) => string[] = () => []) {
+    this.runtimeTools = runtimeTools
+  }
+
   async inspect(
     skill: InstalledSkill,
-    catalog: InstalledSkill[]
+    catalog: InstalledSkill[],
+    tools: string[] = this.runtimeTools(catalog)
   ): Promise<{ slots: SkillSlot[]; errors: string[] }> {
     try {
-      const { selected, slots } = await this.collect(skill, catalog)
+      const { selected, slots } = await this.collect(skill, catalog, tools)
       return { slots, errors: selected.length ? [] : ['Skill has no method content.'] }
     } catch (error) {
       return {
@@ -139,7 +188,8 @@ export class SkillMethods {
 
   private async collect(
     skill: InstalledSkill,
-    catalog: InstalledSkill[]
+    catalog: InstalledSkill[],
+    tools: string[]
   ): Promise<{ selected: CapturedSkill[]; slots: SkillSlot[] }> {
     const selected: CapturedSkill[] = []
     const visited = new Set<string>()
@@ -162,10 +212,13 @@ export class SkillMethods {
       if (current.id === skill.id)
         slots =
           declaration?.slots ??
-          prescribedSteps.filter(({ skill: name }) => name === current.name).map(({ slot }) => slot)
-      if (contract?.tools.length)
+          [...presetSteps('Matt'), ...presetSteps('Superpowers')]
+            .filter(({ skill: name }) => name === current.name)
+            .map(({ slot }) => slot)
+      const missing = contract?.tools.filter((tool) => !tools.includes(tool)) ?? []
+      if (missing.length)
         throw new Error(
-          `Skill ${current.name} requires unsupported runtime tools: ${contract.tools.join(', ')}.`
+          `Skill ${current.name} requires unsupported runtime tools: ${missing.join(', ')}. Enable the required capability in the Codex runtime and refresh skills.`
         )
       for (const helper of contract?.helpers ?? []) {
         const candidates = catalog.filter(({ name }) => name === helper)
@@ -194,11 +247,12 @@ export class SkillMethods {
     skills: InstalledSkill[],
     catalog: InstalledSkill[],
     slot: SkillSlot | null,
-    presetRevision: number | null
+    presetRevision: number | null,
+    tools: string[] = this.runtimeTools(catalog)
   ): Promise<SkillMethod> {
     const selected: CapturedSkill[] = []
     for (const skill of skills) {
-      const captured = await this.collect(skill, catalog)
+      const captured = await this.collect(skill, catalog, tools)
       if (slot && !captured.slots.includes(slot))
         throw new Error(`Skill ${skill.name} has no declared ${slot} contract.`)
       selected.push(
@@ -223,7 +277,15 @@ export class SkillMethods {
     }
   }
 
-  async validate(method: SkillMethod, catalog: InstalledSkill[]): Promise<void> {
+  async validate(
+    method: SkillMethod,
+    catalog: InstalledSkill[],
+    tools: string[] = this.runtimeTools(catalog)
+  ): Promise<void> {
+    for (const id of method.inputs) {
+      const current = catalog.find((skill) => skill.id === id)
+      if (current) await this.collect(current, catalog, tools)
+    }
     for (const pinned of method.selected) {
       const current = catalog.find(({ id }) => id === pinned.id)
       if (!current || (method.inputs.includes(pinned.id) && current.userInvocable === false))

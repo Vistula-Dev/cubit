@@ -2,10 +2,12 @@ import { Badge, Button, Group, Select, Stack, Text, Paper } from '@mantine/core'
 import { ArrowClockwiseIcon, LockSimpleIcon } from '@phosphor-icons/react'
 import { ProjectSkillCatalog, SkillDisclosure, SkillStatus } from './ProjectSkillCatalog'
 import { useEffect, useState } from 'react'
-import type { ConversationReply } from '../../../shared/conversations'
+import type { ConversationReply, ConversationRequest } from '../../../shared/conversations'
 import {
-  prescribedSteps,
+  presetSteps,
+  skillPresetNameSchema,
   skillAdaptations,
+  type SkillPresetName,
   type PrescribedStep
 } from '../../../shared/skillMethods'
 
@@ -176,12 +178,12 @@ function PresetSummary({ data }: { data: PresetReply }): React.JSX.Element {
           className="!border-foreground-secondary/20 !bg-foreground/10 !text-foreground !normal-case"
           variant="outline"
         >
-          Matt v1
+          {data.preset?.name} v1
         </Badge>
         <Text size="xs" className="!text-foreground-secondary">
           {data.presetConfigured
             ? `Revision ${data.preset?.revision}`
-            : 'Preview · select a skill to enable'}
+            : 'Preview · choose a preset or skill to enable'}
         </Text>
       </Group>
       <Text size="sm" className="!text-foreground-secondary">
@@ -195,20 +197,52 @@ function PresetSummary({ data }: { data: PresetReply }): React.JSX.Element {
   )
 }
 
+function PresetSelector({
+  name,
+  busy,
+  select
+}: {
+  name: SkillPresetName
+  busy: boolean
+  select: (name: SkillPresetName) => void
+}): React.JSX.Element {
+  return (
+    <Select
+      label="Workflow preset"
+      description="Choosing a preset replaces the defaults for future attempts."
+      value={name}
+      data={skillPresetNameSchema.options}
+      disabled={busy}
+      allowDeselect={false}
+      onOptionSubmit={(value) => select(skillPresetNameSchema.parse(value))}
+      classNames={{
+        input: '!bg-background !text-foreground !border-foreground-secondary/40',
+        label: '!text-foreground',
+        description: '!text-foreground-secondary',
+        dropdown: '!bg-background !text-foreground',
+        option: '!text-foreground hover:!bg-foreground/10 data-[checked]:!bg-foreground/20'
+      }}
+    />
+  )
+}
+
 function PresetDetails({
   data,
   busy,
-  select
+  select,
+  choosePreset
 }: {
   data: PresetReply
   busy: boolean
   select: (slot: PrescribedStep['slot'], skillId: string) => void
+  choosePreset: (name: SkillPresetName) => void
 }): React.JSX.Element {
   return (
     <Stack gap="md">
+      <PresetSelector name={data.preset?.name ?? 'Matt'} busy={busy} select={choosePreset} />
       <PresetSummary data={data} />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3">
-        {prescribedSteps.map((step, index) => (
+        {presetSteps(data.preset?.name ?? 'Matt').map((step, index) => (
           <PresetStep
             key={step.slot}
             index={index}
@@ -230,6 +264,7 @@ interface ProjectPresetEditor {
   busy: boolean
   refresh: () => void
   select: (slot: PrescribedStep['slot'], skillId: string) => Promise<void>
+  choosePreset: (name: SkillPresetName) => Promise<void>
 }
 
 function useProjectSkillPreset(projectId: string): ProjectPresetEditor {
@@ -255,16 +290,18 @@ function useProjectSkillPreset(projectId: string): ProjectPresetEditor {
       cancelled = true
     }
   }, [projectId, refresh])
-  const select = async (slot: PrescribedStep['slot'], skillId: string): Promise<void> => {
+  const save = async (
+    change:
+      | { action: 'selectPresetSkill'; slot: PrescribedStep['slot']; skillId: string }
+      | { action: 'selectPreset'; name: SkillPresetName }
+  ): Promise<void> => {
     setBusy(true)
     try {
       const reply = await window.api.conversations.request({
-        action: 'selectPresetSkill',
+        ...change,
         projectId,
-        slot,
-        skillId,
         revision: data?.presetConfigured ? data.preset!.revision : 0
-      })
+      } satisfies ConversationRequest)
       if (!reply.ok) throw new Error(reply.error)
       setData(reply)
       setError(null)
@@ -274,11 +311,18 @@ function useProjectSkillPreset(projectId: string): ProjectPresetEditor {
       setBusy(false)
     }
   }
-  return { data, error, busy, refresh: () => setRefresh((value) => value + 1), select }
+  return {
+    data,
+    error,
+    busy,
+    refresh: () => setRefresh((value) => value + 1),
+    select: (slot, skillId) => save({ action: 'selectPresetSkill', slot, skillId }),
+    choosePreset: (name) => save({ action: 'selectPreset', name })
+  }
 }
 
 export function ProjectSkillPreset({ projectId }: { projectId: string }): React.JSX.Element {
-  const { data, error, busy, refresh, select } = useProjectSkillPreset(projectId)
+  const { data, error, busy, refresh, select, choosePreset } = useProjectSkillPreset(projectId)
   return (
     <Stack component="section" aria-label="Prescribed skill flow" gap="sm">
       <Group justify="space-between" align="center">
@@ -302,7 +346,12 @@ export function ProjectSkillPreset({ projectId }: { projectId: string }): React.
       </Group>
       {error && <Text role="alert">{error}</Text>}
       {data ? (
-        <PresetDetails data={data} busy={busy} select={(slot, id) => void select(slot, id)} />
+        <PresetDetails
+          data={data}
+          busy={busy}
+          select={(slot, id) => void select(slot, id)}
+          choosePreset={(name) => void choosePreset(name)}
+        />
       ) : (
         !error && <Text role="status">Loading preset…</Text>
       )}

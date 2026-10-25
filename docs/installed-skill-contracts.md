@@ -1,15 +1,35 @@
 # Installed skill contracts
 
-The Project editor's prescribed skill flow previews Matt v1. Choosing an installed
-skill enables the Project configuration. Slots keep the application's fixed
+The Project editor's **Workflow preset** selector offers Matt v1 and Superpowers v1.
+Choosing a preset fills its defaults and enables the Project configuration; each
+slot can still be changed individually. Slots keep the application's fixed
 Planning → Implementation → Review sequence and human gates. Preset changes affect
 future attempts; active attempts retain their captured methods.
+New Idea discussions use their attached Project's Discovery slot automatically.
+Existing discussions keep their pinned method; start a new focused discussion to
+use a changed preset. Personal Ideas without a Project keep their existing flow.
 
 The curated mapping and approved Cubit adaptations are recorded in
 [the review package](prescribed-skill-workflow-review.md). `grill-me` needs
-`grilling`; `implement` needs `tdd` and `code-review`. The current integration cannot
-prove delegation availability, so methods requiring delegation are shown as
-unsupported. It does not claim a native dispatch proves activation.
+`grilling`; `implement` needs `tdd` and `code-review`. Delegation is available when
+the connected Codex runtime reports enabled `multi_agent` or `multi_agent_v2`
+through `experimentalFeature/list`. Disabled, removed, or unverifiable capabilities
+keep dependent methods blocked. Native dispatch alone does not prove activation.
+
+Superpowers uses `brainstorming` for Discovery/Specification, `writing-plans` for
+Tickets/Planning, `executing-plans` for Implementation, and `requesting-code-review`
+for Review. Its execution method captures the TDD, verification, and review helpers.
+Cubit captures brainstorming's builder-check and visual instructions as well.
+Cubit adapts their outputs to its existing contracts: proposals stay in the
+conversation, execution uses the accepted plan and workspace, and review examines
+the workspace diff without requiring Superpowers plan directories or scripts.
+
+Install Superpowers in the Codex runtime configured in Cubit's provider settings.
+A desktop-only installation may belong to a different runtime. Refresh reads the
+native plugin metadata before retrying discovery when Superpowers is absent from
+the skill list; it never installs a plugin automatically. A missing package is
+shown as Missing; a package with unmet requirements is Blocked. Expand installed
+skill diagnostics to see the exact requirement.
 
 Installed replacements declare their contracts with a `cubit-skill.json` next to
 `SKILL.md`, supplied by the package author. Cubit reads declarations and never
@@ -29,8 +49,7 @@ slot declaration, but still pass package capture and declared requirement checks
 Slots are `discovery`, `specification`, `tickets`, `planning`, `implementation`, and
 `review`. Contracts promise the corresponding output and authority described in
 the UI. Arbitrary Markdown is not inferred to satisfy these contracts. Unknown
-runtimes and nonempty tool requirements are rejected because the runtime catalog
-does not expose a tool capability inventory. This is conservative compatibility
+runtimes and unverified tool requirements are rejected. This is conservative compatibility
 validation, not a guarantee that an agent will produce valid output; existing main
 validation and human gates still own acceptance.
 
@@ -43,7 +62,9 @@ names remain distinct. Repository-local selections map by exact package location
 relative to the Project into a Work Item Workspace, never by name alone.
 
 Capture includes `SKILL.md`, its declaration, explicitly listed support files, and
-local Markdown links recursively. It allows at most 32 files / 256 KiB per package
+local Markdown links recursively, excluding fenced code examples. Superpowers links
+may refer to sibling skills inside its validated plugin package. Its manifest is
+bounded, captured in the digest, and cannot escape that package. Capture allows at most 32 files / 256 KiB per package
 and 32 skills / 1 MiB per method. Only Markdown, text, JSON, TypeScript, JavaScript,
 Python, and shell files are retained. Dot paths, credential/secret/token path
 segments, unsupported file types, missing references, package escapes, and symlink

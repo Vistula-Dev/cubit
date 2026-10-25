@@ -75,6 +75,8 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     context = JSON.stringify({cwd:p.cwd, instructions:p.developerInstructions});
     return send({id:m.id,result:{thread:{id:p.threadId}}});
   }
+  if (m.method === 'plugin/read') return send({id:m.id,error:{code:-32601,message:'Not installed'}});
+  if (m.method === 'experimentalFeature/list') return send({id:m.id,result:{data:[],nextCursor:null}});
   if (m.method === 'skills/list') return send({id:m.id,result:{data:[{cwd:p.cwds[0],skills:require('node:fs').existsSync(require('node:path').join(process.cwd(),'method','SKILL.md')) ? [{name:'spec-method',description:'Draft specification',scope:'repo',path:require('node:path').join(p.cwds[0],'method','SKILL.md'),enabled:true}] : [],errors:[]}]}});
   if (m.method === 'thread/start') {
     if (p.sandbox !== 'read-only' || p.approvalPolicy !== 'never') throw new Error('Unsafe thread');
@@ -570,6 +572,81 @@ test('attaching an Idea refreshes its catalog in the new main-owned Project dire
   await command({ action: 'attach', ideaId: idea.id, projectId: secondProject.project!.id })
   for (let attempt = 0; attempt < 100 && !skillEvents.length; attempt++) await delay(10)
   expect(skillEvents.at(-1)?.skills[0].path).toBe(join(secondDirectory, 'method/SKILL.md'))
+})
+
+test('Idea discovery dispatches and pins the Project method across preset changes', async () => {
+  let idea = await prepareDraft()
+  await promisify(execFile)('git', ['init', directory], { windowsHide: true })
+  const projects = new ProjectService(persistence)
+  const project = await projects.request({
+    action: 'create',
+    name: 'Repo',
+    description: '',
+    color: 'theme',
+    repositoryLocation: directory
+  })
+  if (!project.ok) throw new Error(project.error)
+  const projectId = project.project!.id
+  idea = await command({ action: 'attach', ideaId: idea.id, projectId })
+  await mkdir(join(directory, 'method'))
+  await writeFile(join(directory, 'method/SKILL.md'), '# Discover')
+  await writeFile(
+    join(directory, 'method/cubit-skill.json'),
+    JSON.stringify({ slots: ['discovery'] })
+  )
+  const listed = await conversations.request({ action: 'readPreset', projectId })
+  if (!listed.ok) throw new Error(listed.error)
+  const skill = listed.compatibility![0].skill
+  expect(
+    (
+      await conversations.request({
+        action: 'selectPresetSkill',
+        projectId,
+        slot: 'discovery',
+        skillId: skill.id,
+        revision: 0
+      })
+    ).ok
+  ).toBe(true)
+  idea = await command({ action: 'focus', ideaId: idea.id, title: 'New discovery attempt' })
+  const conversationId = idea.conversationIds.at(-1)!
+  expect(
+    (
+      await conversations.request({
+        action: 'send',
+        conversationId,
+        prompt: 'Discover with method'
+      })
+    ).ok
+  ).toBe(true)
+  await waitForTurn(conversationId)
+  const first = await conversations.request({ action: 'read', conversationId })
+  expect(first.ok && first.conversation?.turns.at(-1)?.method).toMatchObject({
+    slot: 'discovery',
+    presetRevision: 1,
+    dispatched: [skill.id]
+  })
+  expect(
+    (
+      await conversations.request({
+        action: 'selectPreset',
+        projectId,
+        name: 'Superpowers',
+        revision: 1
+      })
+    ).ok
+  ).toBe(true)
+  expect(
+    (await conversations.request({ action: 'send', conversationId, prompt: 'Continue discovery' }))
+      .ok
+  ).toBe(true)
+  await waitForTurn(conversationId)
+  const continued = await conversations.request({ action: 'read', conversationId })
+  expect(continued.ok && continued.conversation?.turns.at(-1)?.method).toMatchObject({
+    slot: 'discovery',
+    presetRevision: 1,
+    dispatched: [skill.id]
+  })
 })
 
 test('automatic specification drafting uses the Project method with retained native dispatch history', async () => {

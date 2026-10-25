@@ -27,12 +27,19 @@ const fakeServer = String.raw`
   let skillVersion = 1;
   let externalResponses = 0;
   let lastThreadId = '';
+  let pluginHydrated = false;
   const threads = new Set();
   rl.on('line', line => {
     const message = JSON.parse(line);
+    if (message.method === 'plugin/read') {
+      pluginHydrated = true;
+      return send(process.env.SUPERPOWERS ? { id:message.id,result:{plugin:{summary:{installed:true,enabled:true}}} } : { id: message.id, error: { code: -32601, message: 'Not installed' } });
+    }
+    if (message.method === 'experimentalFeature/list') return send({ id: message.id, result: { data: [{name:'multi_agent',enabled:process.env.DELEGATION_ENABLED === '1',stage:'stable'}], nextCursor:null } });
     if (message.method === 'skills/list') {
       const cwd = message.params.cwds[0];
       send({ id: message.id, result: { data: [{ cwd, skills: [
+        ...(process.env.SUPERPOWERS && pluginHydrated ? ['brainstorming','writing-plans','executing-plans','requesting-code-review','test-driven-development','verification-before-completion'].map(name => ({name:'superpowers:'+name,description:name,path:cwd+'/'+name+'/SKILL.md',scope:'user',enabled:true})) : []),
         { name: 'review', description: 'Review the current change ' + skillVersion, path: cwd + '/review/SKILL.md', scope: 'repo', enabled: true },
         ...(process.env.DUPLICATE_SKILLS ? [{ name: 'review', description: 'Personal review', path: cwd + '/personal-review/SKILL.md', scope: 'user', enabled: true }] : []),
         { name: 'disabled', description: 'Disabled skill', path: cwd + '/disabled/SKILL.md', scope: 'repo', enabled: false },
@@ -318,6 +325,33 @@ describe('public Conversation contract', () => {
           }
         ]
       })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('dispatches delegation-dependent methods when the native runtime enables multi-agent', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-delegation-method-'))
+    await mkdir(join(repository, 'review'))
+    await writeFile(join(repository, 'review/SKILL.md'), '# Review')
+    await writeFile(
+      join(repository, 'review/cubit-skill.json'),
+      JSON.stringify({ slots: ['review'], tools: ['delegation'] })
+    )
+    const { child, service, events } = createFixture(repository, undefined, {
+      ...process.env,
+      DELEGATION_ENABLED: '1'
+    })
+    try {
+      const reply = await service.request({
+        action: 'send',
+        projectId: crypto.randomUUID(),
+        prompt: '$review selected'
+      })
+      expect(reply.ok).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      expect(events.at(-1)?.conversation.turns.at(-1)?.method?.dispatched).toHaveLength(1)
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
@@ -1583,6 +1617,93 @@ test('deleting a Work Item removes its bound conversation and attachments withou
 })
 
 describe('conversational planning', () => {
+  test('preset switching hydrates the native plugin, persists defaults, and rejects stale edits', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-preset-switch-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-preset-switch-state-'))
+    const projectId = crypto.randomUUID()
+    const persistence = new PersistenceService(userData)
+    for (const name of [
+      'brainstorming',
+      'writing-plans',
+      'executing-plans',
+      'requesting-code-review',
+      'test-driven-development',
+      'verification-before-completion'
+    ]) {
+      await mkdir(join(repository, name))
+      await writeFile(join(repository, name, 'SKILL.md'), '# Native Superpowers method')
+      if (name === 'brainstorming') {
+        await writeFile(join(repository, name, 'builder-check-prompt.md'), '# Builder check')
+        await writeFile(join(repository, name, 'visual-companion.md'), '# Visual companion')
+      }
+    }
+    const { child } = createFixture(repository, undefined, {
+      ...process.env,
+      SUPERPOWERS: '1',
+      DELEGATION_ENABLED: '1'
+    })
+    const service = new ConversationService(
+      async () => repository,
+      async () => ({ process: child }),
+      () => {},
+      persistence
+    )
+    try {
+      await persistence.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          projects: [
+            {
+              id: projectId,
+              name: 'Project',
+              description: '',
+              color: 'theme',
+              repositoryLocation: repository,
+              checks: [],
+              commitInstructions: ''
+            }
+          ]
+        }
+      }))
+      const selected = await service.request({
+        action: 'selectPreset',
+        projectId,
+        name: 'Superpowers',
+        revision: 0
+      })
+      expect(selected.ok && selected.preset).toMatchObject({ name: 'Superpowers', revision: 1 })
+      if (!selected.ok) throw new Error(selected.error)
+      expect(Object.keys(selected.preset!.selections)).toHaveLength(6)
+      for (const skill of Object.values(selected.preset!.selections)) {
+        expect(
+          selected.compatibility!.find((entry) => entry.skill.id === skill.id)?.errors
+        ).toEqual([])
+      }
+      const stale = await service.request({
+        action: 'selectPreset',
+        projectId,
+        name: 'Matt',
+        revision: 0
+      })
+      expect(stale).toMatchObject({ ok: false, error: expect.stringMatching(/Preset changed/) })
+      const reloaded = await service.request({ action: 'readPreset', projectId })
+      expect(reloaded.ok && reloaded.preset).toMatchObject({ name: 'Superpowers', revision: 1 })
+      const switched = await service.request({
+        action: 'selectPreset',
+        projectId,
+        name: 'Matt',
+        revision: 1
+      })
+      expect(switched.ok && switched.preset).toMatchObject({ name: 'Matt', revision: 2 })
+      expect(selected.ok && selected.preset).toMatchObject({ name: 'Superpowers', revision: 1 })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   test('inspects compatible replacements, pins automatic Planning before estimation, and rejects changed methods', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-preset-planning-'))
     const userData = await mkdtemp(join(tmpdir(), 'cubit-preset-state-'))
