@@ -87,6 +87,7 @@ lines.on('line', (line) => {
         constraints: context.questions.filter(question => !question.answer).map(question => question.text).join('\n'),
         nonGoals: '', sources: [latest.source]
       })
+      if (latest.text === 'FAIL_SPECIFICATION') specificationResponse = 'invalid JSON'
     }
     const extractionPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Extract Idea discoveries'))?.text
     let extractionResponse
@@ -216,9 +217,14 @@ async function openIdeaSpecification(edit = false): Promise<void> {
   if (edit) await editIdeaSpecification()
 }
 
+async function openIdeas(): Promise<void> {
+  await expect(page.locator('[aria-label="Workspace editors"]')).toBeAttached()
+  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+}
+
 test('Idea results follow the planning pattern with a readable proposal and explicit editing and review', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await openIdeas()
   await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Readable discovery')
   await page
     .getByRole('textbox', { name: 'Objective', exact: true })
@@ -429,9 +435,64 @@ test('Idea discussion supplies findings, questions, answers, summaries and resea
   })
 })
 
+test('an unedited Idea proposal follows new choices in the discussion', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  const message = page.getByRole('textbox', { name: 'Message Codex' })
+  await message.fill('Compare possible primary colors')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  const specification = page.getByRole('region', { name: 'Idea specification editor' })
+  await expect(specification).toContainText('Compare possible primary colors')
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await message.fill('I choose indigo for primary actions')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(specification).toContainText('I choose indigo for primary actions')
+  await editIdeaSpecification()
+  const problem = page.getByRole('textbox', { name: 'Problem', exact: true })
+  await problem.fill('Keep this manual correction')
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await message.fill('Use indigo for focus indicators too')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(problem).toHaveValue('Keep this manual correction')
+  await expect(specification).toContainText('New discussion is available. Your edits are retained.')
+  await specificationMenuAction('Discard edits')
+  await expect(problem).toHaveValue('Choose an action color')
+  await expect(page.getByRole('textbox', { name: 'Requirement 1', exact: true })).toHaveValue(
+    'Use indigo for focus indicators too'
+  )
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await specificationMenuAction('Draft from discussion')
+  await expect(page.getByRole('status', { name: 'Specification status', exact: true })).toHaveText(
+    'Proposal · unsaved'
+  )
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await message.fill('Use indigo #4338CA')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(specification).toContainText('Use indigo #4338CA')
+  const saved = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!saved.ok) throw new Error(saved.error)
+  expect(saved.ideas[0].revisions).toHaveLength(1)
+  expect(saved.ideas[0].revisions[0].content.requirements[0].text).toBe(
+    'Use indigo for focus indicators too'
+  )
+  await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
+  await message.fill('FAIL_SPECIFICATION')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await openIdeaSpecification()
+  await expect(specification.getByRole('alert')).toContainText('invalid content')
+  await expect(specification).toContainText('Use indigo #4338CA')
+  await expect(page.getByRole('button', { name: 'Review revision 1', exact: true })).toBeDisabled()
+})
+
 test('Idea specification drafts directly from discussion without manually saving findings', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await openIdeas()
   await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Discussed color')
   await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
   await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
@@ -4474,7 +4535,7 @@ test('tab context controls pin tabs, preserve them on bulk close, reopen, and pr
 
 test('Idea sidebar follows the focused inner editor and survives joining', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
-  await page.getByRole('button', { name: 'Ideas', exact: true }).click()
+  await openIdeas()
   await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Split discovery')
   await page
     .getByRole('textbox', { name: 'Objective', exact: true })

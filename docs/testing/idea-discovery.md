@@ -24,6 +24,7 @@ pnpm lint
 pnpm test
 pnpm build
 pnpm exec playwright test --grep "Idea results follow|Ideas live|Idea discussion|Idea discovery|Idea specification|Idea Project removal|Idea sidebar"
+pnpm exec playwright test --grep "an unedited Idea proposal"
 ```
 
 `tests/ideas.jest.ts` exercises public commands and persistence: repository-free creation/restoration, main-derived directories, forced read-only policy, declined external input, directory-bound session replacement with source context, evidence validation, explicit decision adoption, archive retention, derived-item association locks, immutable reviewed revisions, stale edits/reviews, blocking questions, and generated draft validation (source references, requirement identities, chronological corrections, stale input rejection, and no implicit saving or approval).
@@ -32,6 +33,8 @@ The Electron journey uses real preload/IPC and UI controls. It creates an Idea p
 
 Additional Electron regressions verify that requirement-only and evidence-only changes activate the unsaved-change guard and disable review; floating-window transfer is blocked until the specification is saved/discarded; another view's revision preserves local edits and rejects stale saving; and rejected Project deletion never discards child Runs.
 
+To verify discussion updates, discuss possible primary colors, open the generated proposal, return to chat, and say "I choose indigo." After the reply completes, reopen the specification: an untouched unsaved proposal must refresh to include that choice without saving a finding. Make a manual edit, send another choice in chat, and reopen: the edit must remain, with a notice that newer discussion is available. Discarding those edits lets the proposal refresh. Saved revisions remain unchanged.
+
 ## Recorded verification — 24 October 2026
 
 - `pnpm typecheck`, `pnpm lint`, explicit Prettier, and production build passed.
@@ -39,6 +42,12 @@ Additional Electron regressions verify that requirement-only and evidence-only c
 - All seven Idea Electron journeys passed, including draft safety, archived specification access, no-cascade deletion, and sidebar ownership across inner splits, and discussion-to-draft generation without saved findings, and automatic discussion capture without retyping. The existing split/join, Conversation keyboard/composer, contextual sidebar, and floating-window journeys also passed after the layout redesign.
 - The complete Electron suite run passed 75 of its then-76 tests. The GitHub automatic-publication preference test timed out on a modal overlay intercepting its reopen click; the isolated rerun passed. The final two additional Idea regressions and the existing Project editor test were checked separately after review fixes.
 - Standards and specification reviews have no remaining blocking findings. Real-provider behavior was not exercised; runtime checks use the fake provider.
+
+## Discussion refresh regression — 25 October 2026
+
+The stale-proposal regression reproduced the old color-comparison document after a new human indigo choice. The fix refreshes untouched unsaved proposals, including proposals based on saved revisions, while preserving manual edits and historical revisions. Failed refreshes retain the previous proposal and keep review disabled.
+
+Verification: explicit Prettier, targeted ESLint, typechecking, production build, the full unit suite (126 Node tests passed, one skipped; 97 Jest tests passed), and the specification refresh, document/review, and draft-preservation Electron journeys passed. Live-model drafting quality was not checked.
 
 ## Manual journey
 

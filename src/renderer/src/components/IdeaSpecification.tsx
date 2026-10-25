@@ -220,7 +220,7 @@ function DraftFields({
   resetKey
 }: Pick<SpecificationProps, 'conversations'> & {
   revision?: SpecificationRevision
-  generated: { id: string; content: SpecificationContent } | null
+  generated: SpecificationProposal | null
   resetKey: number
   onDirty: () => void
 }): React.JSX.Element {
@@ -240,6 +240,12 @@ function DraftFields({
   )
 }
 
+interface SpecificationProposal {
+  id: string
+  content: SpecificationContent
+  discussionKey: string
+}
+
 interface SpecificationDraftProps extends SpecificationProps {
   onDirty: (dirty: boolean) => void
   onRevision: (id: string | null) => void
@@ -255,7 +261,7 @@ function useSpecificationDraft({
   conversations
 }: SpecificationDraftProps): {
   revision?: SpecificationRevision
-  generated: { id: string; content: SpecificationContent } | null
+  generated: SpecificationProposal | null
   resetKey: number
   pending: boolean
   dirty: boolean
@@ -268,13 +274,12 @@ function useSpecificationDraft({
   content?: SpecificationContent
   toggleEdit: () => void
   reload: () => void
+  discussionChanged: boolean
 } {
   const [revision, setRevision] = useState(() => idea.revisions.at(-1))
   useEffect(() => onRevision(revision?.id ?? null), [revision?.id, onRevision])
   const form = useRef<HTMLFormElement>(null)
-  const [generated, setGenerated] = useState<{ id: string; content: SpecificationContent } | null>(
-    null
-  )
+  const [generated, setGenerated] = useState<SpecificationProposal | null>(null)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [resetKey, setResetKey] = useState(0)
@@ -284,10 +289,12 @@ function useSpecificationDraft({
   )
   const key = `${generated?.id ?? revision?.id ?? 'new'}:${resetKey}`
   const content = preview?.key === key ? preview.content : (generated?.content ?? revision?.content)
-  const attempted = useRef(false)
+  const attempted = useRef('')
+  const [manuallyEdited, setManuallyEdited] = useState(false)
   const [dirty, setDirty] = useState(false)
   const clearDirty = (): void => {
     setDirty(false)
+    setManuallyEdited(false)
     onDirty(false)
   }
   const save = async (): Promise<string | null> => {
@@ -325,6 +332,7 @@ function useSpecificationDraft({
     setEditing(!editing)
   }
   const markDirty = (): void => {
+    setManuallyEdited(true)
     setDirty(true)
     onDirty(true)
   }
@@ -335,8 +343,18 @@ function useSpecificationDraft({
     setError(null)
     clearDirty()
   }
+  const discussionKey = conversations
+    .flatMap((conversation) =>
+      conversation.turns.filter((turn) => turn.status === 'completed').map((turn) => turn.id)
+    )
+    .sort()
+    .join(':')
+  const discussing = conversations.some(
+    (conversation) => conversation.status === 'starting' || conversation.status === 'active'
+  )
   const generate = useCallback(async (): Promise<void> => {
-    if (dirty || pending || idea.archived) return
+    if ((dirty && manuallyEdited) || pending || idea.archived) return
+    attempted.current = discussionKey
     setPending(true)
     setError(null)
     onDirty(true)
@@ -349,26 +367,52 @@ function useSpecificationDraft({
       })
       if (!reply.ok) throw new Error(reply.error)
       if (!reply.generatedContent) throw new Error('The agent returned no specification draft.')
-      setGenerated({ id: crypto.randomUUID(), content: reply.generatedContent })
+      setGenerated({ id: crypto.randomUUID(), content: reply.generatedContent, discussionKey })
       setDirty(true)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Specification generation failed.')
-      onDirty(false)
+      onDirty(dirty)
     } finally {
       setPending(false)
     }
-  }, [dirty, pending, idea.archived, idea.id, conversationId, revision, onDirty])
-  const discussed = conversations.some((conversation) =>
-    conversation.turns.some((turn) => turn.status === 'completed')
-  )
+  }, [
+    dirty,
+    manuallyEdited,
+    pending,
+    idea.archived,
+    idea.id,
+    conversationId,
+    revision,
+    onDirty,
+    discussionKey
+  ])
   useEffect(() => {
-    if (!active || revision || !discussed || idea.archived || attempted.current) return
+    if (
+      !active ||
+      (revision && !generated) ||
+      !discussionKey ||
+      discussing ||
+      manuallyEdited ||
+      pending ||
+      idea.archived ||
+      attempted.current === discussionKey
+    )
+      return
     const timer = setTimeout(() => {
-      attempted.current = true
       void generate()
     }, 0)
     return () => clearTimeout(timer)
-  }, [active, revision, discussed, idea.archived, generate])
+  }, [
+    active,
+    revision,
+    generated,
+    discussionKey,
+    discussing,
+    manuallyEdited,
+    pending,
+    idea.archived,
+    generate
+  ])
   return {
     revision,
     generated,
@@ -383,7 +427,8 @@ function useSpecificationDraft({
     editing,
     content,
     toggleEdit,
-    reload
+    reload,
+    discussionChanged: Boolean(generated && generated.discussionKey !== discussionKey)
   }
 }
 
@@ -498,6 +543,13 @@ function SpecificationStaleNotice({
   idea: Idea
   draft: SpecificationDraftControls
 }): React.JSX.Element | null {
+  if (draft.discussionChanged)
+    return (
+      <Text size="sm" mt="sm">
+        New discussion is available. Your edits are retained. Save or discard them before drafting
+        from the latest discussion.
+      </Text>
+    )
   if ((idea.revisions.at(-1)?.id ?? null) === (draft.revision?.id ?? null)) return null
   return (
     <Stack gap="xs" mt="sm">
