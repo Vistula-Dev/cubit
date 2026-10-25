@@ -120,7 +120,7 @@ lines.on('line', (line) => {
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : reviewConversation ? 'Retained response\n\n<!-- cubit-review-changes: ' + reviewStatus + ' -->' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
@@ -1309,91 +1309,110 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   }
 })
 
-test('GitHub PR target discovery retries and renders a sole target as text', async () => {
-  await app!.evaluate(({ ipcMain }) => {
-    const fixture = { attempts: 0, selectedBase: '', pushes: 0 }
-    ;(globalThis as unknown as { prTargetFixture: typeof fixture }).prTargetFixture = fixture
-    const binding = {
-      accountId: 1,
-      repositoryId: 5,
-      owner: 'octocat',
-      repository: 'repo',
-      remote: 'origin',
-      baseBranch: 'main'
-    }
-    const approval = { headCommit: 'a'.repeat(40), branch: 'cubit/single-target', binding }
-    ipcMain.removeHandler('integrations:github')
-    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
-      switch (request.action) {
-        case 'workItem':
-          return { ok: true, connected: true, branch: approval.branch, pullRequest: null }
-        case 'branchStatus':
-          return {
-            ok: true,
-            publication: {
-              state: 'published',
-              branch: approval.branch,
-              localCommit: approval.headCommit,
-              remoteCommit: approval.headCommit
-            }
-          }
-        case 'preview':
-          return {
-            ok: true,
-            preview: {
-              approval,
-              title: 'Single target',
-              body: 'Description',
-              defaultTargetBranch: 'dev',
-              commits: [
-                {
-                  hash: approval.headCommit,
-                  title: 'Implement single target',
-                  files: [{ path: 'file.ts', added: 1, removed: 0 }]
-                }
-              ]
-            }
-          }
-        case 'repository':
-          return ++fixture.attempts === 1
-            ? { ok: false, error: 'Could not load target branches.' }
-            : { ok: true, branches: [approval.branch, 'dev'], defaultBranch: 'dev' }
-        case 'createPullRequest':
-          fixture.selectedBase = request.baseBranch
-          return { ok: true }
-        case 'publish':
-          fixture.pushes++
-          return { ok: false, error: 'Creating a PR must not push.' }
-        default:
-          return { ok: false, error: 'Unexpected fixture command' }
+for (const needsPush of [false, true]) {
+  test(`GitHub PR target discovery retries and renders a sole target as text (unpushed=${needsPush})`, async () => {
+    await app!.evaluate(({ ipcMain }, needsPush) => {
+      const fixture = { attempts: 0, selectedBase: '', pushes: 0 }
+      ;(globalThis as unknown as { prTargetFixture: typeof fixture }).prTargetFixture = fixture
+      const binding = {
+        accountId: 1,
+        repositoryId: 5,
+        owner: 'octocat',
+        repository: 'repo',
+        remote: 'origin',
+        baseBranch: 'main'
       }
+      const approval = { headCommit: 'a'.repeat(40), branch: 'cubit/single-target', binding }
+      ipcMain.removeHandler('integrations:github')
+      ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+        switch (request.action) {
+          case 'workItem':
+            return { ok: true, connected: true, branch: approval.branch, pullRequest: null }
+          case 'branchStatus':
+            return {
+              ok: true,
+              publication: {
+                state: needsPush && fixture.pushes < 2 ? 'unpushed' : 'published',
+                branch: approval.branch,
+                localCommit: approval.headCommit,
+                remoteCommit: needsPush && fixture.pushes < 2 ? 'b'.repeat(40) : approval.headCommit
+              }
+            }
+          case 'preview':
+            return {
+              ok: true,
+              preview: {
+                approval,
+                title: 'Single target',
+                body: 'Description',
+                defaultTargetBranch: 'dev',
+                commits: [
+                  {
+                    hash: approval.headCommit,
+                    title: 'Implement single target',
+                    files: [{ path: 'file.ts', added: 1, removed: 0 }]
+                  }
+                ]
+              }
+            }
+          case 'repository':
+            return ++fixture.attempts === 1
+              ? { ok: false, error: 'Could not load target branches.' }
+              : { ok: true, branches: [approval.branch, 'dev'], defaultBranch: 'dev' }
+          case 'createPullRequest':
+            fixture.selectedBase = request.baseBranch
+            return { ok: true }
+          case 'publish':
+            fixture.pushes++
+            return needsPush
+              ? fixture.pushes === 1
+                ? { ok: false, error: 'Push rejected; no PR created.' }
+                : { ok: true }
+              : { ok: false, error: 'Creating a PR must not push.' }
+          default:
+            return { ok: false, error: 'Unexpected fixture command' }
+        }
+      })
+    }, needsPush)
+    await createWorkItem('Single target')
+    const summary = page
+      .getByRole('main')
+      .getByRole('region', { name: 'Work Item GitHub', exact: true })
+    await summary.getByRole('button', { name: 'Open Pull Request', exact: true }).click()
+    const modal = page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
+    const submit = modal.getByRole('button', {
+      name: needsPush ? 'Push changes and create pull request' : 'Create pull request',
+      exact: true
     })
+    await expect(modal.getByRole('alert')).toContainText('Could not load target branches.')
+    await expect(submit).toBeDisabled()
+    await modal.getByRole('button', { name: 'Retry loading branches', exact: true }).click()
+    await expect(modal.getByText('dev', { exact: true })).toBeVisible()
+    await expect(
+      modal.getByRole('combobox', { name: 'Pull request target branch', exact: true })
+    ).toHaveCount(0)
+    await submit.click()
+    if (needsPush) {
+      await expect(modal.getByRole('alert')).toHaveText('Push rejected; no PR created.')
+      expect(
+        await app!.evaluate(
+          () =>
+            (globalThis as unknown as { prTargetFixture: { selectedBase: string } }).prTargetFixture
+              .selectedBase
+        )
+      ).toBe('')
+      await submit.click()
+    }
+    await expect(modal).not.toBeVisible()
+    expect(
+      await app!.evaluate(
+        () =>
+          (globalThis as unknown as { prTargetFixture: { selectedBase: string; pushes: number } })
+            .prTargetFixture
+      )
+    ).toMatchObject({ selectedBase: 'dev', pushes: needsPush ? 2 : 0 })
   })
-  await createWorkItem('Single target')
-  const summary = page
-    .getByRole('main')
-    .getByRole('region', { name: 'Work Item GitHub', exact: true })
-  await summary.getByRole('button', { name: 'Open Pull Request', exact: true }).click()
-  const modal = page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
-  await expect(modal.getByRole('alert')).toContainText('Could not load target branches.')
-  await expect(
-    modal.getByRole('button', { name: 'Create pull request', exact: true })
-  ).toBeDisabled()
-  await modal.getByRole('button', { name: 'Retry loading branches', exact: true }).click()
-  await expect(modal.getByText('dev', { exact: true })).toBeVisible()
-  await expect(
-    modal.getByRole('combobox', { name: 'Pull request target branch', exact: true })
-  ).toHaveCount(0)
-  await modal.getByRole('button', { name: 'Create pull request', exact: true }).click()
-  await expect(modal).not.toBeVisible()
-  expect(
-    await app!.evaluate(
-      () =>
-        (globalThis as unknown as { prTargetFixture: { selectedBase: string; pushes: number } })
-          .prTargetFixture
-    )
-  ).toMatchObject({ selectedBase: 'dev', pushes: 0 })
-})
+}
 
 test('GitHub PR picker searches repository PRs, explains unrelated branches and retries linking', async () => {
   await app!.evaluate(({ ipcMain }) => {
@@ -1804,7 +1823,7 @@ test('GitHub branch publication shares all states across the main window and sid
     ['failed', 'Publish failed'],
     ['publishing', 'Publishing'],
     ['published', 'Published'],
-    ['unpushed', 'Changes not pushed'],
+    ['unpushed', 'Published (changes not pushed)'],
     ['unknown', 'Status unavailable']
   ] as const) {
     await app!.evaluate((_electron, state) => {

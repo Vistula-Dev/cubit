@@ -110,7 +110,7 @@ function PrimaryAction({
     </Button>
   ) : (
     <Button className={githubButtonClass} disabled={Boolean(blocker)} onClick={onPublish}>
-      {published && !blocker ? 'Open Pull Request' : 'Publish branch'}
+      {published ? 'Open Pull Request' : 'Publish branch'}
     </Button>
   )
 }
@@ -210,7 +210,9 @@ function PublicationFeedback({
       {mode === 'publish' && (
         <GitHubPublishModal {...modalProps} publishedCommit={publication?.remoteCommit} />
       )}
-      {mode === 'pull-request' && <GitHubCreatePullRequestModal {...modalProps} />}
+      {mode === 'pull-request' && (
+        <GitHubCreatePullRequestModal {...modalProps} publishedCommit={publication?.remoteCommit} />
+      )}
     </>
   )
 }
@@ -228,8 +230,8 @@ export function GitHubPublicationControls({
   const [mode, setMode] = useState<PublicationMode>(null)
   const publication = branch.snapshot.publication
   const pr = reply?.pullRequest
-  const openPublication = (): void =>
-    setMode(publication?.state === 'published' && !pr ? 'pull-request' : 'publish')
+  const published = publication?.state === 'published' || publication?.state === 'unpushed'
+  const openPublication = (): void => setMode(published && !pr ? 'pull-request' : 'publish')
   return (
     <>
       {children}
@@ -243,7 +245,7 @@ export function GitHubPublicationControls({
       <SummaryActions
         details={details}
         pr={pr}
-        published={publication?.state === 'published'}
+        published={published}
         blocker={blocker}
         onPublish={openPublication}
       />

@@ -45,7 +45,11 @@ function PullRequestFields({ preview }: { preview: GitHubPreview }): React.JSX.E
   )
 }
 
-interface PullRequestFormProps extends GitHubPublicationModalProps {
+interface CreatePullRequestProps extends GitHubPublicationModalProps {
+  publishedCommit?: string | null
+}
+
+interface PullRequestFormProps extends CreatePullRequestProps {
   preview: GitHubPreview
 }
 
@@ -59,6 +63,16 @@ function usePullRequestCreation(props: PullRequestFormProps): PullRequestCreatio
   const action = useGitHubAction()
   const create = async (form: HTMLFormElement): Promise<void> => {
     const fields = new FormData(form)
+    if (props.publishedCommit !== props.preview.approval.headCommit) {
+      const pushed = await action.run({
+        action: 'publish',
+        projectId: props.projectId,
+        workItemId: props.workItemId,
+        approval: props.preview.approval
+      })
+      if (!pushed.ok) return
+      props.onPublished()
+    }
     const result = await action.run({
       action: 'createPullRequest',
       projectId: props.projectId,
@@ -103,10 +117,7 @@ function TargetBranches({
   )
 }
 
-function PullRequestForm({
-  preview,
-  ...props
-}: GitHubPublicationModalProps & { preview: GitHubPreview }): React.JSX.Element {
+function PullRequestForm({ preview, ...props }: PullRequestFormProps): React.JSX.Element {
   const resource = useGitHubResource({
     action: 'repository',
     projectId: props.projectId,
@@ -126,13 +137,21 @@ function PullRequestForm({
       <Stack gap="xs">
         <TargetBranches resource={resource} preview={preview} targets={targets} />
         <PullRequestFields preview={preview} />
+        {props.publishedCommit !== preview.approval.headCommit && (
+          <Text size="xs" className="!text-foreground-secondary">
+            This will push the accepted changes to the existing branch before creating the pull
+            request.
+          </Text>
+        )}
         <Button
           type="submit"
           className={githubButtonClass}
           disabled={!targets.length || action.busy}
           loading={action.busy}
         >
-          Create pull request
+          {props.publishedCommit !== preview.approval.headCommit
+            ? 'Push changes and create pull request'
+            : 'Create pull request'}
         </Button>
         {action.error && <Text role="alert">{action.error}</Text>}
       </Stack>
@@ -140,9 +159,7 @@ function PullRequestForm({
   )
 }
 
-export function GitHubCreatePullRequestModal(
-  props: GitHubPublicationModalProps
-): React.JSX.Element {
+export function GitHubCreatePullRequestModal(props: CreatePullRequestProps): React.JSX.Element {
   return (
     <GitHubActionModal {...props} title="Create Pull Request">
       {(preview) => (

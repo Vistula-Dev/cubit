@@ -4,7 +4,7 @@ export const publicationLabels: Record<GitHubBranchPublicationStatus['state'], s
   unpublished: 'Unpublished',
   publishing: 'Publishing',
   published: 'Published',
-  unpushed: 'Changes not pushed',
+  unpushed: 'Published (changes not pushed)',
   failed: 'Publish failed',
   unknown: 'Status unavailable'
 }

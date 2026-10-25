@@ -227,7 +227,17 @@ test('create-only lease prevents replacing a branch created by another writer, i
   )
   expect(await git(f.remote, 'rev-parse', 'refs/heads/another-branch')).toBe(f.base)
   const create = jest.spyOn(f.workspace, 'createBranch')
-  await f.publish()
+  expect(await f.publish()).toMatchObject({
+    ok: true,
+    publication: { state: 'published', remoteCommit: other }
+  })
+  expect(create).not.toHaveBeenCalled()
+  expect(await git(f.remote, 'rev-parse', `refs/heads/${f.branch}`)).toBe(other)
+  await git(f.cwd, 'reset', '--hard', f.base)
+  expect(await f.publish()).toMatchObject({
+    ok: true,
+    publication: { state: 'unpushed', localCommit: f.base, remoteCommit: other }
+  })
   expect(create).not.toHaveBeenCalled()
   expect(await git(f.remote, 'rev-parse', `refs/heads/${f.branch}`)).toBe(other)
 })
