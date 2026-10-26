@@ -9,6 +9,7 @@ import type {
 import { githubButtonClass, githubSecondaryButtonClass } from './useGitHub'
 import { GitHubCreatePullRequestModal } from './GitHubCreatePullRequestModal'
 import { GitHubPublishModal } from './GitHubPublishModal'
+import { GitHubReviewOverrideModal } from './GitHubReviewOverrideModal'
 import { GitHubPullRequestPicker } from './GitHubPullRequestPicker'
 import { usePublicationReadiness } from './usePublicationReadiness'
 import type { useGitHubBranchPublication } from './useGitHubBranchPublication'
@@ -110,7 +111,7 @@ function PrimaryAction({
     </Button>
   ) : (
     <Button className={githubButtonClass} disabled={Boolean(blocker)} onClick={onPublish}>
-      {published && !blocker ? 'Open Pull Request' : 'Publish branch'}
+      {published ? 'Open Pull Request' : 'Publish branch'}
     </Button>
   )
 }
@@ -169,7 +170,8 @@ function PublishedActions({
   )
 }
 
-type PublicationMode = 'publish' | 'pull-request' | null
+type PublicationMode =
+  'publish' | 'pull-request' | 'confirm-review-override' | 'unreviewed-pull-request' | null
 
 interface PublicationProps {
   scope: GitHubWorkItemSummaryProps
@@ -186,10 +188,12 @@ function PublicationFeedback({
   branch,
   refresh,
   mode,
-  onClose
+  onClose,
+  onOverride
 }: Pick<PublicationProps, 'scope' | 'branch' | 'refresh'> & {
   mode: PublicationMode
   onClose: () => void
+  onOverride: () => void
 }): React.JSX.Element {
   const publication = branch.snapshot.publication
   const modalProps = {
@@ -210,57 +214,109 @@ function PublicationFeedback({
       {mode === 'publish' && (
         <GitHubPublishModal {...modalProps} publishedCommit={publication?.remoteCommit} />
       )}
-      {mode === 'pull-request' && <GitHubCreatePullRequestModal {...modalProps} />}
+      {mode === 'confirm-review-override' && (
+        <GitHubReviewOverrideModal onClose={onClose} onConfirm={onOverride} />
+      )}
+      {(mode === 'pull-request' || mode === 'unreviewed-pull-request') && (
+        <GitHubCreatePullRequestModal
+          {...modalProps}
+          publishedCommit={publication?.remoteCommit}
+          {...(mode === 'unreviewed-pull-request' ? { skipReview: true as const } : {})}
+        />
+      )}
     </>
   )
 }
 
-export function GitHubPublicationControls({
+function ReviewOverrideAction({
+  published,
+  onClick
+}: {
+  published: boolean
+  onClick: () => void
+}): React.JSX.Element {
+  return (
+    <Stack gap={4}>
+      <Button className={githubSecondaryButtonClass} disabled={!published} onClick={onClick}>
+        Open PR without review
+      </Button>
+      {!published && (
+        <Text size="xs">Publish the Work Item branch before opening a PR without review.</Text>
+      )}
+    </Stack>
+  )
+}
+
+interface PublicationActionsProps extends PublicationProps {
+  blocker: string | null
+  reviewRequired: boolean
+  onPublish: () => void
+  onOverride: () => void
+}
+
+function PublicationActions({
   scope,
   reply,
   branch,
   refresh,
   details,
   detailed = false,
-  children
-}: PublicationProps): React.JSX.Element {
-  const blocker = usePublicationReadiness({ ...scope, status: reply })
-  const [mode, setMode] = useState<PublicationMode>(null)
-  const publication = branch.snapshot.publication
+  blocker,
+  reviewRequired,
+  onPublish,
+  onOverride
+}: PublicationActionsProps): React.JSX.Element {
   const pr = reply?.pullRequest
-  const openPublication = (): void =>
-    setMode(publication?.state === 'published' && !pr ? 'pull-request' : 'publish')
+  const publication = branch.snapshot.publication
+  const published = publication?.state === 'published' || publication?.state === 'unpushed'
   return (
     <>
-      {children}
       {detailed && reply?.ok && reply.connected && !pr && (
-        <GitHubPullRequestPicker
-          {...scope}
-          onLinked={() => void refresh()}
-          onCreate={openPublication}
-        />
+        <GitHubPullRequestPicker {...scope} onLinked={() => void refresh()} onCreate={onPublish} />
       )}
       <SummaryActions
         details={details}
         pr={pr}
-        published={publication?.state === 'published'}
+        published={published}
         blocker={blocker}
-        onPublish={openPublication}
+        onPublish={onPublish}
       />
+      {reviewRequired && !pr && <ReviewOverrideAction published={published} onClick={onOverride} />}
       {detailed && (
         <PublishedActions
           reply={reply}
           publication={publication}
           blocker={blocker}
-          onPublish={openPublication}
+          onPublish={onPublish}
         />
       )}
+    </>
+  )
+}
+
+export function GitHubPublicationControls(props: PublicationProps): React.JSX.Element {
+  const { scope, reply, branch, refresh, children } = props
+  const { blocker, reviewRequired } = usePublicationReadiness({ ...scope, status: reply })
+  const [mode, setMode] = useState<PublicationMode>(null)
+  const publication = branch.snapshot.publication
+  const published = publication?.state === 'published' || publication?.state === 'unpushed'
+  return (
+    <>
+      {children}
+      <PublicationActions
+        {...props}
+        blocker={blocker}
+        reviewRequired={reviewRequired}
+        onPublish={() => setMode(published && !reply?.pullRequest ? 'pull-request' : 'publish')}
+        onOverride={() => setMode('confirm-review-override')}
+      />
       <PublicationFeedback
         scope={scope}
         branch={branch}
         refresh={refresh}
         mode={mode}
         onClose={() => setMode(null)}
+        onOverride={() => setMode('unreviewed-pull-request')}
       />
     </>
   )

@@ -210,7 +210,7 @@ app.whenReady().then(async () => {
     projects,
     persistence,
     settings,
-    () => providers?.governedRunActive ?? false
+    providers
   )
   settings.afterChange = async (previous, next) => {
     for (const id of providerIds)

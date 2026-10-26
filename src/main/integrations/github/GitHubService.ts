@@ -1,3 +1,8 @@
+import {
+  buildPullRequestDescription,
+  type PullRequestSummaries,
+  type PullRequestSummaryInput
+} from './pullRequestDescription.ts'
 import { z } from 'zod'
 import {
   githubRequestSchema,
@@ -28,7 +33,6 @@ import {
 import { GitHubStore } from './GitHubStore.ts'
 import type { GitHubDocument } from './GitHubStore.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
-import { clickUpPRReference } from '../../../shared/taskSources.ts'
 import type { PersistedAppState } from '../../persistence/PersistenceService.ts'
 import { GitHubWorkspace } from './GitHubWorkspace.ts'
 import { GitHubError } from './GitHubError.ts'
@@ -49,6 +53,10 @@ interface WorkItemContext {
 export class GitHubService {
   private readonly publishing = new Set<string>()
   private mutating = false
+  private readonly summaryCache = new Map<
+    string,
+    { source: string; summaries: Promise<PullRequestSummaries> }
+  >()
   constructor(
     private readonly store: GitHubStore,
     private readonly client: GitHubClient,
@@ -58,7 +66,12 @@ export class GitHubService {
     private readonly runActive: () => boolean = () => false,
     private readonly onChanged: (state: PersistedAppState) => void = () => {},
     private readonly pullRequestTarget: () => Preferences['github.pullRequestTarget'] = () =>
-      defaultSettings['github.pullRequestTarget']
+      defaultSettings['github.pullRequestTarget'],
+    private readonly summarize: (
+      input: PullRequestSummaryInput
+    ) => Promise<PullRequestSummaries> = async () => {
+      throw new GitHubError('PR summary generation is unavailable.')
+    }
   ) {}
 
   async request(input: unknown): Promise<GitHubReply> {
@@ -136,6 +149,7 @@ export class GitHubService {
       }
       return {
         ok: false,
+        ...(error instanceof GitHubError && error.reviewRequired ? { reviewRequired: true } : {}),
         error:
           error instanceof GitHubError
             ? error.message
@@ -468,7 +482,10 @@ export class GitHubService {
     return { ok: true, pullRequest: await this.save(request, binding, pr) }
   }
 
-  private async preview(request: ItemRequest): Promise<GitHubPreview> {
+  private async preview(
+    request: ItemRequest,
+    skipReview = 'skipReview' in request && request.skipReview === true
+  ): Promise<GitHubPreview> {
     const { item, binding, state } = await this.context(request)
     if (!item.workspace)
       throw new GitHubError('Start implementation to create this Work Item’s branch first.')
@@ -491,9 +508,23 @@ export class GitHubService {
     const cwd = await this.projects.workItemExecutionDirectory(item.id)
     const inspected = await this.workspace.inspect(cwd, item.workspace.baseCommit)
     const accepted = item.timeline.findLast((entry) => entry.type === 'implementation_accepted')
+    const review = item.timeline.findLast((entry) => entry.type === 'review_prepared')
+    const reviewRun = item.reviewRuns.at(-1)
+    const reviewConversation = state.conversations.find(
+      ({ workItemId, purpose }) => workItemId === item.id && purpose === 'review'
+    )
+    const reviewRequired =
+      item.assistanceMode &&
+      (review?.type !== 'review_prepared' ||
+        review.agentRunId !== reviewRun?.id ||
+        reviewRun?.status !== 'completed' ||
+        reviewConversation?.turns.at(-1)?.id !== reviewRun.turnId ||
+        reviewRun.stageResult?.acceptedAt !== review.timestamp)
     if (
       accepted?.type !== 'implementation_accepted' ||
-      accepted.payload?.commit !== inspected.headCommit ||
+      (!reviewRequired && review?.type === 'review_prepared'
+        ? review.payload.commit
+        : accepted.payload?.commit) !== inspected.headCommit ||
       !inspected.clean ||
       inspected.branch !== item.workspace.branch
     )
@@ -512,21 +543,63 @@ export class GitHubService {
       throw new GitHubError(
         'The GitHub push remote changed. Reconnect this Project repository before publishing.'
       )
-    const checks = item.timeline
-      .filter((entry) => entry.type === 'check_successful' || entry.type === 'check_failed')
-      .filter((entry) => entry.agentRunId === accepted.agentRunId)
-      .map((entry) => `- ${entry.description}`)
-      .join('\n')
-    return {
-      approval: { headCommit: inspected.headCommit, branch: inspected.branch, binding },
-      title: item.name,
-      body: clickUpPRReference(
-        item.externalTask,
-        `## Work Item\n\n${item.description}\n\n## Implementation\n\n${accepted.payload.output}\n\n## Verification\n\n${checks || 'No verification results recorded.'}`.slice(
-          0,
-          64000
+    if (reviewRequired && !skipReview)
+      throw new GitHubError(
+        'Prepare the completed Review before publishing. Open PR details from the Review conversation.',
+        'failed',
+        true
+      )
+    if (skipReview) {
+      try {
+        await this.client.api(
+          `${this.path(binding)}/git/ref/heads/${encodeURIComponent(item.workspace.branch)}`,
+          z.object({ object: z.object({ sha: z.string().regex(/^[0-9a-f]{40,64}$/) }) })
         )
-      ),
+      } catch {
+        throw new GitHubError('Publish the Work Item branch before opening a PR without review.')
+      }
+    }
+    const implementation = state.conversations.find(
+      ({ workItemId, purpose }) => workItemId === item.id && purpose === 'implementation'
+    )
+    const evidence = (conversation: typeof implementation, runId: string | undefined): string =>
+      conversation?.turns
+        .filter((turn) => turn.runId === runId)
+        .flatMap(({ messages }) => messages.map(({ role, content }) => `${role}: ${content}`))
+        .join('\n\n') ?? ''
+    const input: PullRequestSummaryInput = {
+      projectId: item.projectId,
+      target: reviewRun?.profile.target ?? item.implementationRuns.at(-1)?.profile.target ?? null,
+      workItemName: item.name,
+      workItemDescription: item.description,
+      implementation:
+        evidence(implementation, accepted.agentRunId) || accepted.payload?.output || '',
+      review:
+        evidence(reviewConversation, reviewRun?.id) ||
+        (review?.type === 'review_prepared' ? review.payload.output : '')
+    }
+    const metadataOnly = 'metadataOnly' in request && request.metadataOnly === true
+    const summaries = metadataOnly ? null : await this.pullRequestSummaries(item.id, input)
+    return {
+      approval: {
+        headCommit: inspected.headCommit,
+        branch: inspected.branch,
+        binding,
+        ...(skipReview ? { skipReview: true as const } : {})
+      },
+      title: item.name,
+      body: summaries
+        ? buildPullRequestDescription(
+            item,
+            skipReview
+              ? {
+                  ...summaries,
+                  review: `Opened without a successful review by explicit user confirmation.\n\n${summaries.review}`
+                }
+              : summaries,
+            reviewRun?.id ?? accepted.agentRunId
+          )
+        : '',
       commits: inspected.commits,
       defaultTargetBranch:
         this.pullRequestTarget() === 'work-item-source'
@@ -535,8 +608,26 @@ export class GitHubService {
     }
   }
 
+  private async pullRequestSummaries(
+    workItemId: string,
+    input: PullRequestSummaryInput
+  ): Promise<PullRequestSummaries> {
+    const source = JSON.stringify(input)
+    const current = this.summaryCache.get(workItemId)
+    if (current?.source === source) return current.summaries
+    const summaries = this.summarize(input)
+    const entry = { source, summaries }
+    this.summaryCache.set(workItemId, entry)
+    try {
+      return await summaries
+    } catch (error) {
+      if (this.summaryCache.get(workItemId) === entry) this.summaryCache.delete(workItemId)
+      throw error
+    }
+  }
+
   private async validateApproval(request: ItemRequest, approval: GitHubApproval): Promise<void> {
-    const current = (await this.preview(request)).approval
+    const current = (await this.preview(request, approval.skipReview === true)).approval
     if (JSON.stringify(current) !== JSON.stringify(approval))
       throw new GitHubError('Publication details changed. Open a new preview before publishing.')
   }

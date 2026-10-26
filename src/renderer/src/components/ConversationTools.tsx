@@ -42,6 +42,7 @@ export function AgentsPanel({
   conversation?: Conversation
   runs: AgentRunSnapshot[]
 }): React.JSX.Element {
+  const currentRun = conversation?.reviewRun ?? conversation?.implementationRun
   const activities = conversation?.turns.flatMap((turn) => turn.activities) ?? []
   const linked = runs.filter((run) => run.workItemId === conversation?.workItemId)
   return (
@@ -49,14 +50,17 @@ export function AgentsPanel({
       <Text size="xs" className="!text-foreground-secondary">
         Agent activity and task workflows
       </Text>
-      {conversation?.implementationRun && (
-        <Text size="sm">Implementation Run · {conversation.implementationRun.status}</Text>
+      {currentRun && (
+        <Text size="sm">
+          {conversation?.purpose === 'review' ? 'Review' : 'Implementation'} Run ·{' '}
+          {currentRun.status}
+        </Text>
       )}
       {linked.map((run) => (
         <AgentRunDetails key={run.runId} run={run} />
       ))}
       <ConversationActivityTimeline activities={activities} />
-      {!activities.length && !linked.length && !conversation?.implementationRun && (
+      {!activities.length && !linked.length && !currentRun && (
         <Text size="sm">No agent activity yet.</Text>
       )}
     </Stack>

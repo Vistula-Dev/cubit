@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom'
 import type { SupportingPanelSection } from './components/supportingPanelContext'
 import { useIdeas, type IdeaState } from './utils/useIdeas'
 import IdeaView from './views/IdeaView'
@@ -40,7 +41,8 @@ interface AppState {
     description: string,
     color: string,
     checks: ProjectCheck[],
-    commitInstructions: string
+    commitInstructions: string,
+    standardsFiles: string[]
   ) => Promise<string | null>
   editWorkItem: (
     workItem: WorkItem,
@@ -96,8 +98,26 @@ function useAppState(): AppState {
       return false
     }
     const nextProjects = reply.projects.map(
-      ({ id, name, description, color, repositoryLocation, checks, commitInstructions }) =>
-        new Project(name, description, color, repositoryLocation, id, checks, commitInstructions)
+      ({
+        id,
+        name,
+        description,
+        color,
+        repositoryLocation,
+        checks,
+        commitInstructions,
+        standardsFiles
+      }) =>
+        new Project(
+          name,
+          description,
+          color,
+          repositoryLocation,
+          id,
+          checks,
+          commitInstructions,
+          standardsFiles
+        )
     )
     const nextWorkItems = reply.workItems
       .filter(({ externalTask }) => !externalTask?.archived)
@@ -200,7 +220,8 @@ function useAppState(): AppState {
     description: string,
     color: string,
     checks: ProjectCheck[],
-    commitInstructions: string
+    commitInstructions: string,
+    standardsFiles: string[]
   ): Promise<string | null> =>
     sendRequest({
       action: 'edit',
@@ -209,7 +230,8 @@ function useAppState(): AppState {
       description,
       color,
       checks,
-      commitInstructions
+      commitInstructions,
+      standardsFiles
     }).then((reply) =>
       reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
     )
@@ -261,20 +283,17 @@ function useAppState(): AppState {
     columnId: KanbanColumnId,
     itemOrder: KanbanItemOrder
   ): Promise<void> => {
-    const lifecycleState =
-      columnId === 'attention'
-        ? undefined
-        : (
-            {
-              backlog: 'draft',
-              planning: 'planning',
-              running: 'implementing',
-              review: 'review',
-              done: 'completed'
-            } as const
-          )[columnId]
+    const lifecycleState = (
+      {
+        backlog: 'draft',
+        planning: 'planning',
+        running: 'implementing',
+        review: 'review',
+        done: 'completed'
+      } as const
+    )[columnId]
     const workItem = workItems.find(({ id }) => id === workItemId)
-    if (!workItem || !lifecycleState || workItem.assistanceMode) return Promise.resolve()
+    if (!workItem || workItem.assistanceMode) return Promise.resolve()
 
     return sendCommand({
       action: 'moveWorkItem',
@@ -367,6 +386,7 @@ function WorkItemWorkspace({
   onOpenConversation,
   planningConversationId,
   implementationConversationId,
+  reviewConversationId,
   state,
   workItem
 }: {
@@ -374,6 +394,7 @@ function WorkItemWorkspace({
   onOpenConversation: (conversationId: string) => void
   planningConversationId: string | null
   implementationConversationId: string | null
+  reviewConversationId: string | null
   state: AppState
   workItem: WorkItem
 }): React.JSX.Element {
@@ -391,6 +412,7 @@ function WorkItemWorkspace({
       onOpenConversation={onOpenConversation}
       planningConversationId={planningConversationId}
       implementationConversationId={implementationConversationId}
+      reviewConversationId={reviewConversationId}
       workItem={workItem}
     />
   )
@@ -399,18 +421,42 @@ function WorkItemWorkspace({
 function useWorkspaceConversations(state: AppState): {
   conversations: Conversation[]
   loaded: boolean
+  remember: (conversation: Conversation) => void
   rename: (conversation: Conversation) => Promise<void>
   remove: (conversation: Conversation) => Promise<void>
 } {
   const [conversations, setConversations] = useState<Conversation[]>([])
+  const revision = useRef(0)
+  const remember = useCallback((conversation: Conversation): void => {
+    revision.current++
+    setConversations((current) => [
+      conversation,
+      ...current.filter(({ id }) => id !== conversation.id)
+    ])
+  }, [])
   const [loaded, setLoaded] = useState(false)
   useEffect(() => {
     if (!state.isLoaded) return
     let active = true
-    void Promise.all([window.api.conversations.request({ action: 'list' })])
+    const requestedRevision = revision.current
+    void Promise.all(
+      state.projects.map(({ id: projectId }) =>
+        window.api.conversations.request({ action: 'list', projectId })
+      )
+    )
       .then((replies) => {
         if (!active || replies.some((reply) => !reply.ok)) return
-        setConversations(replies.flatMap((reply) => (reply.ok ? (reply.conversations ?? []) : [])))
+        const listed = replies.flatMap((reply) => (reply.ok ? (reply.conversations ?? []) : []))
+        setConversations((current) =>
+          requestedRevision === revision.current
+            ? listed
+            : [
+                ...current,
+                ...listed.filter(
+                  ({ id }) => !current.some((conversation) => conversation.id === id)
+                )
+              ]
+        )
         setLoaded(true)
       })
       .catch(() => undefined)
@@ -419,14 +465,8 @@ function useWorkspaceConversations(state: AppState): {
     }
   }, [state.isLoaded, state.projects])
   useEffect(
-    () =>
-      window.api.conversations.onEvent(({ conversation }) => {
-        setConversations((current) => [
-          conversation,
-          ...current.filter(({ id }) => id !== conversation.id)
-        ])
-      }),
-    []
+    () => window.api.conversations.onEvent(({ conversation }) => remember(conversation)),
+    [remember]
   )
   const rename = async (conversation: Conversation): Promise<void> => {
     const title = window.prompt('Rename Conversation', conversation.title)?.trim()
@@ -463,7 +503,7 @@ function useWorkspaceConversations(state: AppState): {
       window.alert('Conversation controls are unavailable.')
     }
   }
-  return { conversations, loaded, rename, remove }
+  return { conversations, loaded, remember, rename, remove }
 }
 
 function tabTitle(tab: WorkspaceTab, state: AppState, conversations: Conversation[]): string {
@@ -589,8 +629,16 @@ function WorkspaceTabContent({
             tabs.open({ kind: 'project', entityId: project.id }, permanent, tab.id)
           }
           onDelete={() => state.deleteProject(project)}
-          onEdit={(name, description, color, checks, commitInstructions) =>
-            state.editProject(project, name, description, color, checks, commitInstructions)
+          onEdit={(name, description, color, checks, commitInstructions, standardsFiles) =>
+            state.editProject(
+              project,
+              name,
+              description,
+              color,
+              checks,
+              commitInstructions,
+              standardsFiles
+            )
           }
         />
       ) : null
@@ -599,6 +647,11 @@ function WorkspaceTabContent({
       const item = state.workItems.find(({ id }) => id === content.entityId)
       return item ? (
         <WorkItemWorkspace
+          reviewConversationId={
+            conversations.find(
+              ({ workItemId, purpose }) => workItemId === item.id && purpose === 'review'
+            )?.id ?? null
+          }
           implementationConversationId={
             conversations.find(
               ({ workItemId, purpose }) => workItemId === item.id && purpose === 'implementation'
@@ -606,7 +659,8 @@ function WorkspaceTabContent({
           }
           planningConversationId={
             conversations.find(
-              ({ workItemId, purpose }) => workItemId === item.id && purpose !== 'implementation'
+              ({ workItemId, purpose }) =>
+                workItemId === item.id && purpose !== 'implementation' && purpose !== 'review'
             )?.id ?? null
           }
           onBack={(permanent = false) =>
@@ -766,13 +820,14 @@ function Workspace(): React.JSX.Element {
   return (
     <>
       <ConversationNavigationContext.Provider
-        value={(conversation) =>
+        value={(conversation) => {
+          flushSync(() => conversations.remember(conversation))
           tabs.open(
             { kind: 'conversation', entityId: conversation.id, projectId: conversation.projectId },
             true,
             activeTabId(tabs.getSession()) ?? undefined
           )
-        }
+        }}
       >
         <WorkbenchLayout
           context={active ? title(active) : 'Workspace'}

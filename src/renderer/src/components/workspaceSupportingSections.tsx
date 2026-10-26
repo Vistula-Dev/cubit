@@ -9,7 +9,7 @@ import {
   ConversationFiles,
   ConversationTaskContext
 } from './ConversationSupport'
-import { KanbanAttention, KanbanOverview } from './KanbanSupport'
+import { KanbanOverview } from './KanbanSupport'
 import { conversationToolSections } from './conversationToolSections'
 import { GitHubPullRequestPanel } from '../integrations/github/GitHubWorkItem'
 import type { SupportingPanelSection } from './supportingPanelContext'
@@ -76,7 +76,7 @@ function conversationSections(context: WorkspaceSupportingContext): SupportingPa
 export function workspaceSupportingSections(
   context: WorkspaceSupportingContext
 ): SupportingPanelSection[] {
-  const { tab, projects, conversations, workItems, runs, onOpenWorkItem } = context
+  const { tab, projects, conversations, workItems, runs } = context
   if (tab?.content.kind === 'conversation') return conversationSections(context)
   if (tab?.content.kind === 'workItem') {
     const workItemId = tab.content.entityId
@@ -110,13 +110,6 @@ export function workspaceSupportingSections(
           conversations={chats}
           agentRuns={runs}
         />
-      )
-    },
-    {
-      id: 'attention',
-      title: 'Attention',
-      content: (
-        <KanbanAttention workItems={items} conversations={chats} onOpenWorkItem={onOpenWorkItem} />
       )
     }
   ]

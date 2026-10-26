@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto'
+import type { ProviderManager } from '../providers/ProviderManager'
+import { generatePullRequestSummaries } from './github/generatePullRequestSummaries'
 import { app, BrowserWindow, ipcMain, safeStorage } from 'electron'
 import { ClickUpCredentials } from './clickup/ClickUpCredentials'
 import { ClickUpClient } from './clickup/ClickUpClient'
@@ -17,7 +20,7 @@ export function registerIntegrations(
   projects: ProjectService,
   persistence: PersistenceService,
   settings: SettingsStore,
-  runActive: () => boolean
+  providers: ProviderManager
 ): () => Promise<void> {
   const store = new GitHubStore(directory)
   const client = new GitHubClient()
@@ -36,13 +39,26 @@ export function registerIntegrations(
     projects,
     persistence,
     undefined,
-    runActive,
+    () => providers.governedRunActive,
     (state) => {
       for (const window of BrowserWindow.getAllWindows())
         if (!window.isDestroyed() && trusted(window, window.webContents.getURL()))
           window.webContents.send('workspace:projects-changed', { ok: true, ...state })
     },
-    () => settings.snapshot().settings['github.pullRequestTarget']
+    () => settings.snapshot().settings['github.pullRequestTarget'],
+    async (input) => {
+      const reservation = randomUUID()
+      providers.claimImplementationRun(reservation)
+      try {
+        return await generatePullRequestSummaries(
+          { ...input, target: input.target ?? providers.defaultConversationTarget() },
+          await projects.executionDirectory(input.projectId),
+          (signal, target) => providers.connectConversation(signal, target)
+        )
+      } finally {
+        providers.releaseImplementationRun(reservation)
+      }
+    }
   )
   const broadcast = (): void => {
     void projects

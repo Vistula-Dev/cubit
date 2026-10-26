@@ -275,7 +275,8 @@ export class CodexConversation {
                 options.permission && options.permission !== 'restricted' ? 'on-request' : 'never',
               serviceName: 'cubit',
               developerInstructions: [
-                governed ? implementationInstructions : options.developerInstructions,
+                options.developerInstructions ??
+                  (governed ? implementationInstructions : undefined),
                 cubitMethodInstructions
               ]
                 .filter(Boolean)

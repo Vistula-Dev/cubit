@@ -6,6 +6,7 @@ import {
   getKanbanItemOrder,
   getKanbanColumn,
   getKanbanMoveEntry,
+  kanbanColumns,
   moveKanbanItem,
   moveKanbanItemOver,
   recordKanbanMove
@@ -18,7 +19,10 @@ test('maps manual and assisted lifecycle states to Kanban columns', () => {
   assert.equal(getKanbanColumn('implementing').id, 'running')
   assert.equal(getKanbanColumn('review').id, 'review')
   assert.equal(getKanbanMoveEntry('planning')?.type, 'moved_to_planning')
-  assert.equal(getKanbanMoveEntry('attention'), undefined)
+  assert.deepEqual(
+    kanbanColumns.map(({ id }) => id),
+    ['backlog', 'planning', 'running', 'review', 'done']
+  )
 })
 
 test('targets the bottom of a column when hovering its drop zone', () => {
@@ -74,5 +78,4 @@ test('records manual column changes and restricts assisted moves to reordering',
   assert.equal(recordKanbanMove(assisted, 'planning'), false)
   assert.equal(assisted.lifecycleState, 'draft')
   assert.equal(assisted.timeline.length, 1)
-  assert.equal(recordKanbanMove(manual, 'attention'), false)
 })

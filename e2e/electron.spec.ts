@@ -39,6 +39,7 @@ const lines = readline.createInterface({ input: process.stdin })
 const send = (value) => process.stdout.write(JSON.stringify(value) + '\n')
 let reviewSkillPath
 let runDirectory
+let reviewConversation = false
 let turn = 0
 const pendingTurns = new Map()
 if (process.argv.some((argument) => argument.startsWith('model_providers.'))) process.exit(2)
@@ -67,6 +68,7 @@ lines.on('line', (line) => {
   }
   if (request.method === 'thread/start' || request.method === 'thread/resume') {
     runDirectory = request.params.cwd
+    reviewConversation = request.params.developerInstructions?.includes('Review the correctness') || false
     return reply({ thread: { id: request.params.threadId || 'fake-thread' } })
   }
   if (request.method === 'turn/interrupt') {
@@ -77,6 +79,7 @@ lines.on('line', (line) => {
   }
   if (request.method === 'turn/start') {
     const id = 'fake-turn-' + ++turn
+    const reviewStatus = request.params.input.some(item => item.type === 'text' && item.text.includes('No implementation changes remain')) ? 'none' : 'required'
     const planResponse = request.params.input.find((item) => item.type === 'text' && item.text.startsWith('PLAN_RESPONSE:'))?.text.slice('PLAN_RESPONSE:'.length)
     const specificationPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Draft an Idea specification'))?.text
     let specificationResponse
@@ -120,7 +123,7 @@ lines.on('line', (line) => {
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : reviewConversation ? 'Retained response\n\n<!-- cubit-review-changes: ' + reviewStatus + ' -->' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
@@ -1321,91 +1324,161 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   }
 })
 
-test('GitHub PR target discovery retries and renders a sole target as text', async () => {
-  await app!.evaluate(({ ipcMain }) => {
-    const fixture = { attempts: 0, selectedBase: '', pushes: 0 }
-    ;(globalThis as unknown as { prTargetFixture: typeof fixture }).prTargetFixture = fixture
-    const binding = {
-      accountId: 1,
-      repositoryId: 5,
-      owner: 'octocat',
-      repository: 'repo',
-      remote: 'origin',
-      baseBranch: 'main'
-    }
-    const approval = { headCommit: 'a'.repeat(40), branch: 'cubit/single-target', binding }
-    ipcMain.removeHandler('integrations:github')
-    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
-      switch (request.action) {
-        case 'workItem':
-          return { ok: true, connected: true, branch: approval.branch, pullRequest: null }
-        case 'branchStatus':
-          return {
-            ok: true,
-            publication: {
-              state: 'published',
-              branch: approval.branch,
-              localCommit: approval.headCommit,
-              remoteCommit: approval.headCommit
-            }
-          }
-        case 'preview':
-          return {
-            ok: true,
-            preview: {
-              approval,
-              title: 'Single target',
-              body: 'Description',
-              defaultTargetBranch: 'dev',
-              commits: [
-                {
-                  hash: approval.headCommit,
-                  title: 'Implement single target',
-                  files: [{ path: 'file.ts', added: 1, removed: 0 }]
-                }
-              ]
-            }
-          }
-        case 'repository':
-          return ++fixture.attempts === 1
-            ? { ok: false, error: 'Could not load target branches.' }
-            : { ok: true, branches: [approval.branch, 'dev'], defaultBranch: 'dev' }
-        case 'createPullRequest':
-          fixture.selectedBase = request.baseBranch
-          return { ok: true }
-        case 'publish':
-          fixture.pushes++
-          return { ok: false, error: 'Creating a PR must not push.' }
-        default:
-          return { ok: false, error: 'Unexpected fixture command' }
-      }
-    })
-  })
-  await createWorkItem('Single target')
-  const summary = page
-    .getByRole('main')
-    .getByRole('region', { name: 'Work Item GitHub', exact: true })
-  await summary.getByRole('button', { name: 'Open Pull Request', exact: true }).click()
-  const modal = page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
-  await expect(modal.getByRole('alert')).toContainText('Could not load target branches.')
-  await expect(
-    modal.getByRole('button', { name: 'Create pull request', exact: true })
-  ).toBeDisabled()
-  await modal.getByRole('button', { name: 'Retry loading branches', exact: true }).click()
-  await expect(modal.getByText('dev', { exact: true })).toBeVisible()
-  await expect(
-    modal.getByRole('combobox', { name: 'Pull request target branch', exact: true })
-  ).toHaveCount(0)
-  await modal.getByRole('button', { name: 'Create pull request', exact: true }).click()
-  await expect(modal).not.toBeVisible()
-  expect(
+for (const { needsPush, skipReview } of [
+  { needsPush: false, skipReview: false },
+  { needsPush: true, skipReview: false },
+  { needsPush: false, skipReview: true }
+]) {
+  test(`GitHub PR target discovery retries and renders a sole target as text (unpushed=${needsPush}, review override=${skipReview})`, async () => {
     await app!.evaluate(
-      () =>
-        (globalThis as unknown as { prTargetFixture: { selectedBase: string; pushes: number } })
-          .prTargetFixture
+      ({ ipcMain }, { needsPush, skipReview }) => {
+        const fixture = { attempts: 0, selectedBase: '', pushes: 0, summaries: 0 }
+        ;(globalThis as unknown as { prTargetFixture: typeof fixture }).prTargetFixture = fixture
+        const binding = {
+          accountId: 1,
+          repositoryId: 5,
+          owner: 'octocat',
+          repository: 'repo',
+          remote: 'origin',
+          baseBranch: 'main'
+        }
+        const approval = { headCommit: 'a'.repeat(40), branch: 'cubit/single-target', binding }
+        ipcMain.removeHandler('integrations:github')
+        ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+          switch (request.action) {
+            case 'workItem':
+              return { ok: true, connected: true, branch: approval.branch, pullRequest: null }
+            case 'branchStatus':
+              return {
+                ok: true,
+                publication: {
+                  state: needsPush && fixture.pushes < 2 ? 'unpushed' : 'published',
+                  branch: approval.branch,
+                  localCommit: approval.headCommit,
+                  remoteCommit:
+                    needsPush && fixture.pushes < 2 ? 'b'.repeat(40) : approval.headCommit
+                }
+              }
+            case 'preview':
+              if (!request.metadataOnly) fixture.summaries++
+              if (skipReview && !request.skipReview)
+                return {
+                  ok: false,
+                  error: 'Prepare the completed Review before publishing.',
+                  reviewRequired: true
+                }
+              return {
+                ok: true,
+                preview: {
+                  approval: { ...approval, ...(request.skipReview ? { skipReview: true } : {}) },
+                  title: 'Single target',
+                  body: 'Description',
+                  defaultTargetBranch: 'dev',
+                  commits: [
+                    {
+                      hash: approval.headCommit,
+                      title: 'Implement single target',
+                      files: [{ path: 'file.ts', added: 1, removed: 0 }]
+                    }
+                  ]
+                }
+              }
+            case 'repository':
+              return ++fixture.attempts === 1
+                ? { ok: false, error: 'Could not load target branches.' }
+                : { ok: true, branches: [approval.branch, 'dev'], defaultBranch: 'dev' }
+            case 'createPullRequest':
+              if (skipReview && !request.approval.skipReview)
+                throw new Error('Review override approval missing')
+              fixture.selectedBase = request.baseBranch
+              return { ok: true }
+            case 'publish':
+              fixture.pushes++
+              return needsPush
+                ? fixture.pushes === 1
+                  ? { ok: false, error: 'Push rejected; no PR created.' }
+                  : { ok: true }
+                : { ok: false, error: 'Creating a PR must not push.' }
+            default:
+              return { ok: false, error: 'Unexpected fixture command' }
+          }
+        })
+      },
+      { needsPush, skipReview }
     )
-  ).toMatchObject({ selectedBase: 'dev', pushes: 0 })
-})
+    await createWorkItem('Single target')
+    const summary = page
+      .getByRole('main')
+      .getByRole('region', { name: 'Work Item GitHub', exact: true })
+    await expect(
+      summary.getByRole('button', {
+        name: skipReview ? 'Open PR without review' : 'Open Pull Request',
+        exact: true
+      })
+    ).toBeEnabled()
+    expect(
+      await app!.evaluate(
+        () =>
+          (globalThis as unknown as { prTargetFixture: { summaries: number } }).prTargetFixture
+            .summaries
+      )
+    ).toBe(0)
+    if (skipReview) {
+      await expect(
+        summary.getByRole('button', { name: 'Open Pull Request', exact: true })
+      ).toBeDisabled()
+      const force = summary.getByRole('button', { name: 'Open PR without review', exact: true })
+      await force.click()
+      const warning = page.getByRole('dialog', { name: 'Open PR without review?', exact: true })
+      await expect(warning.getByRole('alert')).toContainText('unchecked requirements')
+      await page.screenshot({
+        path: join(process.cwd(), 'output', 'playwright', 'review-override-warning.png')
+      })
+      await warning.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(
+        page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
+      ).toHaveCount(0)
+      await force.click()
+      await warning.getByRole('button', { name: 'Continue without review', exact: true }).click()
+    } else await summary.getByRole('button', { name: 'Open Pull Request', exact: true }).click()
+    const modal = page.getByRole('dialog', { name: 'Create Pull Request', exact: true })
+    const submit = modal.getByRole('button', {
+      name: needsPush ? 'Push changes and create pull request' : 'Create pull request',
+      exact: true
+    })
+    await expect(modal.getByRole('alert')).toContainText('Could not load target branches.')
+    await expect(submit).toBeDisabled()
+    await modal.getByRole('button', { name: 'Retry loading branches', exact: true }).click()
+    await expect(modal.getByText('dev', { exact: true })).toBeVisible()
+    await expect(
+      modal.getByRole('combobox', { name: 'Pull request target branch', exact: true })
+    ).toHaveCount(0)
+    if (skipReview)
+      await page.screenshot({
+        path: join(process.cwd(), 'output', 'playwright', 'review-override-pr.png')
+      })
+    await submit.click()
+    if (needsPush) {
+      await expect(modal.getByRole('alert')).toHaveText('Push rejected; no PR created.')
+      expect(
+        await app!.evaluate(
+          () =>
+            (globalThis as unknown as { prTargetFixture: { selectedBase: string } }).prTargetFixture
+              .selectedBase
+        )
+      ).toBe('')
+      await submit.click()
+    }
+    await expect(modal).not.toBeVisible()
+    expect(
+      await app!.evaluate(
+        () =>
+          (globalThis as unknown as { prTargetFixture: { selectedBase: string; pushes: number } })
+            .prTargetFixture
+      )
+    ).toMatchObject({ selectedBase: 'dev', pushes: needsPush ? 2 : 0 })
+  })
+}
 
 test('GitHub PR picker searches repository PRs, explains unrelated branches and retries linking', async () => {
   await app!.evaluate(({ ipcMain }) => {
@@ -1652,7 +1725,9 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
   await expect(target).toHaveValue('main')
   await setup.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(setup).not.toBeVisible()
-  await expect(github.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
+  await expect(
+    github.getByRole('button', { name: 'Open Pull Request', exact: true })
+  ).toBeDisabled()
   await github.getByRole('button', { name: 'Set up pull requests', exact: true }).click()
   await expect(repository).toHaveValue('')
   await repository.click()
@@ -1661,7 +1736,9 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
   await setup.getByRole('button', { name: 'Save settings', exact: true }).click()
   await expect(setup).not.toBeVisible()
   await expect(github).toContainText('Accept the implementation before publishing its changes.')
-  await expect(github.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
+  await expect(
+    github.getByRole('button', { name: 'Open Pull Request', exact: true })
+  ).toBeDisabled()
   await app!.evaluate(() => {
     ;(
       globalThis as unknown as { githubReadiness: { accepted: boolean } }
@@ -1816,7 +1893,7 @@ test('GitHub branch publication shares all states across the main window and sid
     ['failed', 'Publish failed'],
     ['publishing', 'Publishing'],
     ['published', 'Published'],
-    ['unpushed', 'Changes not pushed'],
+    ['unpushed', 'Published (changes not pushed)'],
     ['unknown', 'Status unavailable']
   ] as const) {
     await app!.evaluate((_electron, state) => {
@@ -4421,13 +4498,16 @@ test('middle click closes active and inactive right sidebar tabs', async () => {
     .last()
     .click()
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
-  const overview = right.getByRole('tab', { name: 'Overview', exact: true })
-  const attention = right.getByRole('tab', { name: 'Attention', exact: true })
-  await overview.click()
-  await attention.click({ button: 'middle' })
-  await expect(attention).toHaveCount(0)
-  await expect(overview).toHaveAttribute('aria-selected', 'true')
-  await overview.click({ button: 'middle' })
+  await restoreProjectConversation(page)
+  const changes = right.getByRole('tab', { name: 'Changes', exact: true })
+  const files = right.getByRole('tab', { name: 'Files', exact: true })
+  await changes.click()
+  await files.click({ button: 'middle' })
+  await expect(files).toHaveCount(0)
+  await expect(changes).toHaveAttribute('aria-selected', 'true')
+  await changes.click({ button: 'middle' })
+  await expect(changes).toHaveCount(0)
+  await right.getByRole('tab', { name: 'Task context', exact: true }).click({ button: 'middle' })
   await expect(right.getByRole('tab')).toHaveCount(0)
   await expect(right.getByRole('button', { name: 'Add supporting tab' })).toBeVisible()
 })
@@ -4444,8 +4524,6 @@ test('closing right sidebar tabs keeps the workspace mounted', async () => {
   const right = page.getByRole('complementary', { name: 'Supporting panel' })
   await right.getByRole('button', { name: 'Close Overview', exact: true }).click()
   await expect(right.getByRole('tab', { name: 'Overview', exact: true })).toHaveCount(0)
-  await expect(right.getByRole('tab', { name: 'Attention', exact: true })).toBeVisible()
-  await right.getByRole('button', { name: 'Close Attention', exact: true }).click()
   await expect(right.getByRole('button', { name: 'Add supporting tab' })).toBeVisible()
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
   await restoreProjectConversation(page)
@@ -4483,7 +4561,7 @@ test('closing right sidebar tabs keeps the workspace mounted', async () => {
   expect(errors).toEqual([])
 })
 
-test('right sidebar switches from task conversation changes to Kanban overview and attention', async () => {
+test('right sidebar switches from task conversation changes to Kanban overview', async () => {
   await app?.close()
   app = undefined
   const projectId = randomUUID()
@@ -4637,11 +4715,7 @@ test('right sidebar switches from task conversation changes to Kanban overview a
   await expect(right.getByRole('tab', { name: 'Task context', exact: true })).toHaveCount(0)
   await expect(right.getByRole('tab', { name: 'Turn 1 diff', exact: true })).toHaveCount(0)
   await expect(right.getByLabel('Review Work Items')).toHaveText('1')
-  await right.getByRole('tab', { name: 'Attention', exact: true }).click()
-  await expect(right.getByText('Ready for review', { exact: true })).toBeVisible()
   await page.screenshot({ path: test.info().outputPath('kanban-sidebar.png') })
-  await right.getByRole('button', { name: 'Review item', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Review item')
 })
 
 test('a Project creates a Conversation and reopens its tab from the sidebar', async () => {
@@ -5495,7 +5569,7 @@ test('supporting tabs retain context and provide scrollbar-free overflow navigat
   await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBe(0)
   const mainTabs = page.getByRole('tablist', { name: 'Workspace tabs' })
   await mainTabs.getByRole('tab', { name: 'E2E project', exact: true }).click()
-  await expect(right.getByRole('tab')).toHaveText(['Overview', 'Attention'])
+  await expect(right.getByRole('tab')).toHaveText(['Overview'])
   await mainTabs.getByRole('tab', { name: /New conversation/ }).click()
   await expect(right.getByRole('tab', { name: 'Browser', exact: true })).toHaveAttribute(
     'aria-selected',
@@ -5590,6 +5664,9 @@ test('project Kanban counts and collapses columns without widening their neighbo
     .boundingBox()
   const before = (await planning.boundingBox())!
   const neighbor = (await running.boundingBox())!
+  const board = (await page.locator('.kanban-columns').boundingBox())!
+  const done = (await page.getByRole('region', { name: 'Done column', exact: true }).boundingBox())!
+  expect(done.x + done.width).toBeCloseTo(board.x + board.width, 0)
   expect(create!.y + create!.height).toBeLessThanOrEqual(before.y)
   await planning.hover()
   await planning.getByRole('button', { name: 'Collapse Planning column' }).click()
@@ -5909,12 +5986,27 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
   await description.fill('Project description')
   await name.focus()
   await expect.poll(async () => (await persisted()).description).toContain('Project description')
-  await details.getByRole('button', { name: 'Add check', exact: true }).click()
-  await details.getByRole('textbox', { name: 'Check 1 name' }).fill('  Typecheck  ')
-  await details.getByRole('textbox', { name: 'Shell script' }).fill('  pnpm typecheck  ')
-  await name.focus()
+  await details.getByRole('button', { name: 'New check', exact: true }).click()
+  const checkModal = page.getByRole('dialog', { name: 'New check', exact: true })
+  await checkModal.getByRole('textbox', { name: 'Name', exact: true }).fill('  Typecheck  ')
+  await checkModal
+    .getByRole('textbox', { name: 'Command / script', exact: true })
+    .fill('  pnpm typecheck  ')
+  await checkModal.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(async () => (await persisted()).checks[0]?.name).toBe('Typecheck')
   await expect.poll(async () => (await persisted()).checks[0]?.script).toBe('pnpm typecheck')
+  await details.getByRole('button', { name: 'Edit Typecheck', exact: true }).click()
+  const checkEditor = page.getByRole('dialog', { name: 'Edit check', exact: true })
+  await checkEditor.getByRole('textbox', { name: 'Name', exact: true }).fill('Unwanted edit')
+  await checkEditor.getByRole('button', { name: 'Cancel', exact: true }).click()
+  const discardCheck = page.getByRole('dialog', { name: 'Discard unsaved changes?', exact: true })
+  await discardCheck.getByRole('button', { name: 'Keep editing', exact: true }).click()
+  await expect(checkEditor.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Unwanted edit'
+  )
+  await checkEditor.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await discardCheck.getByRole('button', { name: 'Discard', exact: true }).click()
+  expect((await persisted()).checks[0].name).toBe('Typecheck')
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'project-editor.png') })
   await name.fill('')
   await description.focus()
@@ -5928,7 +6020,7 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
   await name.fill('Updated project')
   await name.blur()
   await expect(details.getByRole('alert')).toHaveCount(0)
-  await details.getByRole('button', { name: 'Remove Typecheck' }).click()
+  await details.getByRole('button', { name: 'Delete Typecheck' }).click()
   await name.focus()
   await expect.poll(async () => (await persisted()).checks.length).toBe(0)
   await details.getByRole('button', { name: 'Delete Project', exact: true }).click()
@@ -5940,6 +6032,7 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
 })
 
 test('planning proposals, estimate details and saved versions share the conversation sidebar', async () => {
+  test.setTimeout(45000)
   const repository = join(userData, 'repository')
   await mkdir(repository)
   execFileSync('git', ['init', '--initial-branch=main', repository])
@@ -5950,6 +6043,12 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expectTabIcon('E2E project')
   await expectTabIcon('Planning sidebar')
   await page.getByRole('switch', { name: 'Assistance mode' }).check()
+  await expect
+    .poll(async () => {
+      const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+      return state.ok && state.workItems[0].assistanceMode
+    })
+    .toBe(true)
   const bound = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
@@ -5958,6 +6057,7 @@ test('planning proposals, estimate details and saved versions share the conversa
       workItemId: state.workItems[0].id
     })
   })
+  if (!bound.ok) throw new Error(bound.error)
   expect(bound.ok).toBe(true)
   await app!.close()
   app = undefined
@@ -6038,6 +6138,18 @@ test('planning proposals, estimate details and saved versions share the conversa
   })
   conversation.status = 'interrupted'
   conversation.target = target
+  document.projects[0].checks = [
+    {
+      id: randomUUID(),
+      name: 'Review output',
+      script: `node -e "console.log('review-check-output')"`
+    },
+    {
+      id: randomUUID(),
+      name: 'Review failure',
+      script: `node -e "console.error('review-check-error'); process.exit(1)"`
+    }
+  ]
   await writeFile(path, JSON.stringify(document))
   await launchApp()
   await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
@@ -6155,6 +6267,9 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(page.getByRole('option', { name: 'Restricted', exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Accept implementation', exact: true }).click()
+  const reviewModal = page.getByRole('dialog', { name: 'Start review', exact: true })
+  await expect(reviewModal).toBeVisible()
+  await reviewModal.getByRole('button', { name: 'Accept and review', exact: true }).click()
   await expect
     .poll(async () => {
       const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
@@ -6162,8 +6277,112 @@ test('planning proposals, estimate details and saved versions share the conversa
     })
     .toBe('completed')
   await expect(
+    page.getByRole('tab', { name: 'Planning sidebar - Review', exact: true })
+  ).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('button', { name: 'Automated checks', exact: false })).toBeVisible()
+  await expect(
     page.getByRole('button', { name: 'Accept implementation', exact: true })
-  ).toBeDisabled()
+  ).toBeEnabled()
+  await expect(page.getByRole('combobox', { name: 'Model Target', exact: true })).toBeDisabled()
+  await page
+    .getByRole('textbox', { name: 'Message Codex' })
+    .fill('Continue the review conversation')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect
+    .poll(async () =>
+      page.evaluate(async () => {
+        const state = await window.api.projects.request({ action: 'state' })
+        if (!state.ok) return false
+        const reply = await window.api.conversations.request({
+          action: 'list',
+          projectId: state.projects[0].id
+        })
+        const review = reply.ok && reply.conversations?.find(({ purpose }) => purpose === 'review')
+        return review && review.turns.length === 2 && review.status === 'completed'
+      })
+    )
+    .toBe(true)
+  await expect(
+    page.getByRole('button', { name: 'Accept implementation', exact: true })
+  ).toBeEnabled()
+  const checksWidget = page.getByRole('button', { name: 'Automated checks', exact: false })
+  await expect(checksWidget).toContainText('1 successful')
+  await expect(checksWidget).toContainText('1 failed')
+  await expect(checksWidget.locator('.mantine-Loader-root')).toHaveCount(0)
+  await checksWidget.click()
+  await page.getByRole('button', { name: /Review output/ }).click()
+  await expect(page.getByText('review-check-output', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /Review failure/ }).click()
+  await expect(page.getByText('review-check-error', { exact: true })).toBeVisible()
+  await checksWidget.scrollIntoViewIfNeeded()
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'review-conversation.png')
+  })
+  const updateReview = async (prompt: string, count: number): Promise<void> => {
+    await page.getByRole('textbox', { name: 'Message Codex' }).fill(prompt)
+    await page.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect
+      .poll(async () =>
+        page.evaluate(async (count) => {
+          const state = await window.api.projects.request({ action: 'state' })
+          if (!state.ok) return false
+          const reply = await window.api.conversations.request({
+            action: 'list',
+            projectId: state.projects[0].id
+          })
+          const review =
+            reply.ok && reply.conversations?.find(({ purpose }) => purpose === 'review')
+          return review && review.turns.length === count && review.status === 'completed'
+        }, count)
+      )
+      .toBe(true)
+  }
+  await updateReview('No implementation changes remain', 3)
+  await page.getByRole('button', { name: 'Review options', exact: true }).click()
+  await expect(
+    page.getByRole('menuitem', { name: 'Generate implementation changes', exact: true })
+  ).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await updateReview('Reopen the selected finding', 4)
+  await page.getByRole('button', { name: 'Review options', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Generate implementation changes', exact: true }).click()
+  const changeModal = page.getByRole('dialog', {
+    name: 'Post-review implementation changes',
+    exact: true
+  })
+  const changeDraft = changeModal.getByRole('textbox', {
+    name: 'Implementation change prompt',
+    exact: true
+  })
+  await expect(changeDraft).toBeEnabled()
+  await expect(changeDraft).toHaveValue('Retained response')
+  const beforeChanges = await page.evaluate(
+    (id) => window.api.conversations.request({ action: 'read', conversationId: id }),
+    implementation!.id
+  )
+  expect(beforeChanges.ok && beforeChanges.conversation?.turns.length).toBe(1)
+  await changeDraft.fill('Post-review selected corrections: address only the selected finding.')
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'review-change-prompt.png')
+  })
+  await changeModal.getByRole('button', { name: 'Send to implementation', exact: true }).click()
+  await expect(changeModal).toHaveCount(0)
+  await expect(implementationTab).toHaveAttribute('aria-selected', 'true')
+  await expect
+    .poll(async () => {
+      const reply = await page.evaluate(
+        (id) => window.api.conversations.request({ action: 'read', conversationId: id }),
+        implementation!.id
+      )
+      return (
+        reply.ok &&
+        reply.conversation?.turns.length === 2 &&
+        reply.conversation.turns.at(-1)?.status === 'completed' &&
+        reply.conversation.turns.at(-1)?.prompt ===
+          'Post-review selected corrections: address only the selected finding.'
+      )
+    })
+    .toBe(true)
   await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
   const followUp = await page.evaluate(
     ({ conversationId, content }) =>

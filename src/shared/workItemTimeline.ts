@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { checkResultSchema } from './checks.ts'
+import { checkResultSchema, projectCheckSchema } from './checks.ts'
 import { conversationModelTargetSchema, type ConversationModelTarget } from './conversations.ts'
 import { difficultyEstimateSchema, type DifficultyEstimate } from './difficultyEstimate.ts'
 import { executionLimitsSchema } from './difficultyEstimate.ts'
@@ -40,6 +40,10 @@ export const workItemTimelineEntryTypes = [
   'pull_request_merged',
   'pull_request_closed',
   'task_completed',
+  'review_requested',
+  'review_started',
+  'check_started',
+  'review_prepared',
   'checks_started',
   'check_successful',
   'check_failed',
@@ -79,6 +83,10 @@ export const workItemTimelineEntryCatalog = {
   pull_request_merged: { label: 'Pull Request Merged', level: 'decision' },
   pull_request_closed: { label: 'Pull Request Closed', level: 'decision' },
   task_completed: { label: 'Task Completed', level: 'fate' },
+  review_requested: { label: 'Review Requested', level: 'decision' },
+  review_started: { label: 'Review Started', level: 'info' },
+  check_started: { label: 'Check Started', level: 'debug' },
+  review_prepared: { label: 'Review Prepared', level: 'decision' },
   checks_started: { label: 'Checks Started', level: 'info' },
   check_successful: { label: 'Check Successful', level: 'debug' },
   check_failed: { label: 'Check Failed', level: 'debug' },
@@ -109,7 +117,8 @@ const entryWithoutPayloadSchema = z
     type: z.enum([
       'work_item_created',
       'execution_proposal_requested',
-      'checks_started',
+      'review_requested',
+      'review_started',
       'task_completed',
       'moved_to_draft',
       'moved_to_planning',
@@ -122,6 +131,28 @@ const entryWithoutPayloadSchema = z
 
 export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
   entryWithoutPayloadSchema,
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('checks_started'),
+      payload: z.array(projectCheckSchema).optional()
+    })
+    .strict(),
+  z
+    .object({ ...baseEntry, type: z.literal('check_started'), payload: projectCheckSchema })
+    .strict(),
+  z
+    .object({
+      ...baseEntry,
+      type: z.literal('review_prepared'),
+      payload: z
+        .object({
+          commit: z.string().regex(/^[0-9a-f]{40,64}$/),
+          output: z.string().max(1_000_000)
+        })
+        .strict()
+    })
+    .strict(),
   z
     .object({
       ...baseEntry,

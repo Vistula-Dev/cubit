@@ -1,96 +1,100 @@
-# Refactoring implementation
+# Refactoring review
 
-We will be refactoring the implementation stage into a more streamlined and user-friendly form.
+We will be improving (or rather, bringing back) the proper review step.
 
-## Concept
+## General concept
 
-The implementation stage will have the form of a free-flowing conversation with the agent. The final work product of this stage is a set of changes. The process should be iterative: the agent produces changes, the user reviews the code and the application and asks for improvements.
+The review step is focused on verifying the correctness of the implementation.
+
+The review will consist of 3 main parts:
+
+- automated checks,
+- compliance check,
+- fulfillment check.
+
+The review, like other steps, will have the form of a conversation.
 
 ## Entry
 
-- The implementation stage starts automatically once an implementation plan has been accepted.
-- On plan acceptance, a modal should prompt for the model target for implementation.
-  - Accepting it starts implementation with the indicated model target.
-  - Rejecting it cancels the interaction and does not accept the plan or start implementation.
+Review begins automatically after accepting the implementation. As with other transitions, this requires confirming the model in a modal.
 
-## Process
+It is possible that the user changes the implementation after initial acceptance and re-accepts. As with the planning-implementation transition, this should prompt a re-review with the same model target.
 
-- Implementation has the form of a conversation.
-- The conversation starts with an automatic prompt (mostly already existing) which asks the agent to implement the requested feature.
-- The user can then inspect Git changes and the application, and provide feedback.
-- The agent should improve the implementation based on user feedback.
-- Once the user is happy with the changes, they can accept the implementation to proceed to review.
-- The user may not re-accept the implementation if nothing changed, but they may ask for more changes and accept the new outcome.
+## Automated checks
 
-### Worktree
+- The core mechanics behind automated checks already exist.
+- The checks should run after accepting the implementation.
 
-- Each implementation conversation should use a separate Git worktree, created automatically when the user requests implementation.
-- The logic for worktrees already exists in this codebase.
-- The worktrees and branches should use a short name relevant to the task (e.g., "Change the main interface color to yellow" should create a name like "yellow-interface"). Branches must never use names composed of random characters (e.g. UUIDs).
-- The agent should generally stay on a single branch during implementation, but creating and merging branches is allowed in complex scenarios.
-  - Work given to the user for review must only have a single head.
-  - The agent must never attempt to merge or perform other Git actions outside the work item's worktree.
-  - The agent must not interact with Git remotes.
-- The agent must not create commits during implementation.
-- Accepting an implementation should instantly create a Git commit with a generated description. The agent should use the following hierarchy for selecting a commit format:
-  - The instructions set in project preferences.
-  - Any instructions contained in the project repository.
-  - If no instructions are found, a lightweight commit message, with a short imperative title and a terse description paragraph as the body (only if required).
+### User interface
 
-### Permissions
+Project settings:
 
-- The agent may do anything in the isolated worktree, subject to the chosen permissions level.
-- The agent may read files outside the repository, but it must create, edit, or remove them.
-- The agent may use any tools and MCPs it understands to obtain information, but it must not use them to cause external side effects (e.g. upload information to a database).
-- Implementation conversations should not allow the "Restricted" permissions level, since it prevents file writes.
+- The checks should be displayed as a table with columns "Name" and "Command".
+- Each table row should have "Edit" and "Delete" icon buttons.
+- There should be an "+ New check" button below the table.
+- The button should open a modal for creating a check, with inputs for name and command/script (the latter being a textarea).
+- The check editor modal should look substantially like the creator.
+- The check editor should have a save button and a confirmation prompt on unsaved close.
 
-### Handling failure
+Review conversation:
 
-- Given the possible duration of implementation runs, it is likely that some of them will fail, be interrupted, or exhaust provider limits.
-- The design of the implementation stage must allow clean recovery from a failed or interrupted turn with minimal information loss.
-- The interface must display a retry button if and only if retrying is possible.
-- Retrying from a failed turn should not create a visible user message.
+- There should be an automated checks widget on top of the conversation, similar to the difficulty widget in planning.
+- When collapsed, the widget should display the number of pending, running, successful, and failed checks.
+- When expanded, it should display a list of checks with their status.
+- Status symbols should be: yellow dot for pending, spinner for running, green dot for successful, red dot for failed.
+- Checks should be further expandable to show the command, stdout, and stderr.
 
-### Interaction with planning
+## Compliance check
 
-- It is possible that the user will update and re-accept the implementation plan while an implementation run already exists.
-- The new version of the plan should be injected into the implementation conversation and construed as a request for follow-up changes.
-- While addressing such requests, the agent should focus on the changes compared to prior versions of the plan.
-- Accepting a new implementation plan should re-open an accepted implementation conversation.
+- The aim of the compliance check is to verify the implementation against project standards.
+- Each project will have a list of files which contain coding standards.
+- The list should be initially populated through automated discovery, with the possibility of change by the user.
+  - The files discovered should include: README.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md.
+  - Do research to find other common names for files with standards.
+  - Avoid auto-adding entire directories like `docs/`, although adding specific relevant files is allowed.
+- The compliance check will be performed by the review agent through an engineered prompt.
+- Project standards should be considered absolute truth.
 
-### Lifecycle
+## Fulfillment check
 
-- All work items in the implementation stage will use a single "implementing" lifecycle state.
-- Remove other existing implementation-related states.
-- Remove the "planning_completed" placeholder state.
-- Use a placeholder state for items that have finished implementation (one might already exist in the codebase).
-- The user may simultaneously work in planning and implementation conversations in the same work item.
-  - This has the potential to cause state oscillation and flood the timeline.
-  - This is NOT the intended behavior. Every work item should display the most advanced state for which a conversation has been started.
+- The aim of the fulfillment check is to verify that the implementation matches the initial work item.
+- The check is performed by the review agent.
+- The agent must verify that all requirements are met, and all stated constraints are satisfied.
+- The work item is considered absolute truth.
+  - If a part of the work item is clearly not fulfilled, it is an error-level issue.
+  - If the user provided planning or implementation comments that contradict the initial work item, this should be pointed out in the review, but it is not critical.
 
-### Timeline
+## Review conversation
 
-The following timeline events will be required:
+The agent performing the review should instantly receive:
 
-- Implementation Started (decision); triggered when the user accepts the model target
-- Implementation Accepted (decision); triggered on every permitted plan acceptance
-- any error and warning needed
+- the work item name and description,
+- the last accepted implementation plan,
+- the list of files with Git changes,
+- the list of failing automated checks.
 
-Remove any timeline events that no longer make sense in the new setup.
+The agent should be readily able to access:
 
-The timeline should memorialize every implementation plan and implementation acceptance, but no associated state changes are expected.
+- the full planning conversation,
+- the full implementation conversation,
+- the full list of automated checks,
+- stdout and stderr of automated checks.
 
-## Interface
+The agent should start after automated checks finish. The agent should first run the compliance and fulfillment checks, and then produce a report.
 
-- Implementation should use the existing conversation interface. All required additions are detailed in this section.
-- Any agent turn which produces Git changes should have a button to view the changes directly below it.
-- There should be buttons to view all Git changes in the worktree, and to accept the implementation, analogous to the buttons in the planning view.
-- Use existing Git change views, adapting them if necessary.
+The report should contain sections about:
 
-## Other business
+- automated checks (omitted if all pass),
+- compliance,
+- fulfillment.
 
-- Remember to add default model settings for the implementation stage.
-- In the project editor, add a section for commit message instructions, right above the checks section.
+After the report is generated, the conversation proceeds freely. While the aim of this step is mostly minor quality improvements, the agent has full read-write permissions in the work item worktree.
+
+## Acceptance
+
+- For projects with a configured remote, there should be no acceptance action, and review should lead to opening a PR.
+- For these projects, the conversation should have a button to open the PR details viewer, styled similarly to the buttons in previous steps.
+- Only in projects without a remote, there should be an "Accept implementation" button which completes the work item.
 
 ## Final remarks
 

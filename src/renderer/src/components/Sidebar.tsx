@@ -83,7 +83,7 @@ function ConversationStatus({
         className="flex size-4 shrink-0 items-center justify-center"
       >
         {state === 'attention' ? (
-          <WarningCircleIcon aria-hidden className="text-kanban-attention" size={14} />
+          <WarningCircleIcon aria-hidden className="text-danger" size={14} />
         ) : state === 'working' ? (
           <GearSixIcon
             aria-hidden

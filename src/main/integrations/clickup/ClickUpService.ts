@@ -302,7 +302,7 @@ export class ClickUpService {
       await this.updateItem(item.id, (current, state) => {
         if (
           isPlanningEstimatePending(current) ||
-          current.implementationRuns.some(
+          [...current.implementationRuns, ...current.reviewRuns].some(
             ({ status }) => status === 'active' || status === 'starting'
           ) ||
           state.conversations.some(
@@ -680,6 +680,7 @@ export class ClickUpService {
           manualPlanningResult: null,
           workspace: null,
           implementationRuns: [],
+          reviewRuns: [],
           externalTask
         })
       }

@@ -1,3 +1,6 @@
+import { StartReviewModal } from './StartReviewModal'
+import { useOpenConversation } from './conversationNavigationContext'
+import type { ConversationModelTarget } from '../../../shared/conversations'
 import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, GitDiffIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
@@ -16,15 +19,38 @@ function useImplementationActions(conversation: Conversation): {
   busy: boolean
   error: string | null
   changes: { diff: string; hasChanges: boolean } | null
-  action: (action: 'finishImplementation' | 'resumeImplementation') => Promise<void>
+  action: (
+    action: 'finishImplementation' | 'resumeImplementation',
+    target?: ConversationModelTarget
+  ) => Promise<boolean>
+  review: Conversation | null
+  loaded: boolean
 } {
+  const openConversation = useOpenConversation()
+  const [review, setReview] = useState<Conversation | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const active = isConversationTurnActive(conversation.turns.at(-1))
   const [changes, setChanges] = useState<{ diff: string; hasChanges: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
+    const projectId = conversation.projectId
+    if (!projectId) return
     let disposed = false
     const refresh = async (): Promise<void> => {
+      const list = await window.api.conversations.request({
+        action: 'list',
+        projectId
+      })
+      if (!disposed && list.ok) {
+        setReview(
+          list.conversations?.find(
+            (candidate) =>
+              candidate.purpose === 'review' && candidate.workItemId === conversation.workItemId
+          ) ?? null
+        )
+        setLoaded(true)
+      }
       const reply = await window.api.conversations.request({
         action: 'implementationChanges',
         conversationId: conversation.id
@@ -49,33 +75,42 @@ function useImplementationActions(conversation: Conversation): {
       disposed = true
       clearInterval(timer)
     }
-  }, [conversation.id, active])
-  const action = async (action: 'finishImplementation' | 'resumeImplementation'): Promise<void> => {
+  }, [conversation.id, conversation.projectId, conversation.workItemId, active])
+  const action = async (
+    action: 'finishImplementation' | 'resumeImplementation',
+    target?: ConversationModelTarget
+  ): Promise<boolean> => {
     setBusy(true)
     setError(null)
     try {
       const reply = await window.api.conversations.request({
         action,
-        conversationId: conversation.id
+        conversationId: conversation.id,
+        ...(action === 'finishImplementation' && target ? { target } : {})
       })
       if (!reply.ok) throw new Error(reply.error)
       setChanges(null)
+      if (reply.conversation?.purpose === 'review') openConversation(reply.conversation)
+      return true
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Implementation action failed.')
+      return false
     } finally {
       setBusy(false)
     }
   }
-  return { active, busy, error, changes, action }
+  return { active, busy, error, changes, action, review, loaded }
 }
 
 function ImplementationButtons({
   onOpenDiff,
-  controls
-}: Pick<ImplementationActionsProps, 'onOpenDiff'> & {
+  controls,
+  conversation
+}: Pick<ImplementationActionsProps, 'onOpenDiff' | 'conversation'> & {
   controls: ReturnType<typeof useImplementationActions>
 }): React.JSX.Element {
-  const { active, busy, changes, action } = controls
+  const { active, busy, changes, action, review, loaded } = controls
+  const [modal, setModal] = useState(false)
   return (
     <ConversationActionGroup label="Implementation actions">
       <Button
@@ -92,11 +127,25 @@ function ImplementationButtons({
         className="!bg-foreground !text-background"
         rightSection={<ArrowRightIcon aria-hidden size={16} />}
         loading={busy}
-        disabled={active || busy || !changes?.hasChanges}
-        onClick={() => void action('finishImplementation')}
+        disabled={active || busy || !loaded || !changes?.hasChanges}
+        onClick={() => {
+          if (review) void action('finishImplementation')
+          else setModal(true)
+        }}
       >
         Accept implementation
       </Button>
+      {modal && (
+        <StartReviewModal
+          initialTarget={conversation.target}
+          busy={busy}
+          error={controls.error}
+          onClose={() => setModal(false)}
+          onConfirm={async (target) => {
+            if (await action('finishImplementation', target)) setModal(false)
+          }}
+        />
+      )}
     </ConversationActionGroup>
   )
 }
@@ -113,7 +162,9 @@ export function ImplementationActions(props: ImplementationActionsProps): React.
           <RetryConversationButton
             label="Retry"
             disabled={controls.busy}
-            retry={() => controls.action('resumeImplementation')}
+            retry={async () => {
+              await controls.action('resumeImplementation')
+            }}
           />
         )}
       {controls.error && (

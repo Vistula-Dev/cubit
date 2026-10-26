@@ -8,6 +8,7 @@ export interface GitHubPublicationModalProps {
   workItemId: string
   onClose: () => void
   onPublished: () => void
+  skipReview?: true
 }
 
 export function GitHubActionModal({
@@ -15,12 +16,18 @@ export function GitHubActionModal({
   workItemId,
   onClose,
   title,
+  skipReview,
   children
 }: GitHubPublicationModalProps & {
   title: string
   children: (preview: GitHubPreview) => ReactNode
 }): React.JSX.Element {
-  const { reply, refresh } = useGitHubResource({ action: 'preview', projectId, workItemId })
+  const { reply, refresh } = useGitHubResource({
+    action: 'preview',
+    projectId,
+    workItemId,
+    ...(skipReview ? { skipReview } : {})
+  })
   return (
     <Modal
       opened
