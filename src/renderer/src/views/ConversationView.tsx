@@ -775,7 +775,7 @@ export default function ConversationView({
       </ConversationScrollArea>
       <section
         aria-label="Message composer"
-        className="mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto"
+        className="mt-4 flex max-h-[50%] min-h-0 shrink-0 flex-col overflow-y-auto [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto"
       >
         {conversation && proposal && (
           <PlanActionGroup conversation={conversation} proposalId={proposal.id} />
