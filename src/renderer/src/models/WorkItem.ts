@@ -51,7 +51,9 @@ export class WorkItem {
     this.workspace = workspace
     this.implementationRuns = implementationRuns
     this.externalTask = externalTask
-    this.sourceSpecification = sourceSpecification
+    this.sourceSpecification = executionInput
+      ? { ideaId: executionInput.ideaId, revisionId: executionInput.specificationRevisionId }
+      : sourceSpecification
     this.executionInput = executionInput
     this.timelineEntries = timeline?.length
       ? timeline.map((entry) => structuredClone(entry))

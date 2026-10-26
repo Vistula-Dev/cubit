@@ -30,19 +30,43 @@ export class IdeaService {
   private readonly delivery: IdeaDeliveryService
 
   private queue: Promise<unknown> = Promise.resolve()
+  private readonly generations = new Map<string, { cancelled: boolean }>()
 
   request(input: unknown): Promise<IdeaReply> {
     const parsed = ideaRequestSchema.safeParse(input)
+    if (parsed.success && parsed.data.action === 'cancelGeneration')
+      for (const [key, generation] of this.generations)
+        if (key.startsWith(`${parsed.data.ideaId}:`)) generation.cancelled = true
+    if (
+      parsed.success &&
+      (parsed.data.action === 'generate' ||
+        parsed.data.action === 'extract' ||
+        parsed.data.action === 'generateBreakdown')
+    ) {
+      const command = parsed.data
+      const key = `${command.ideaId}:${command.action === 'extract' ? 'discovery' : 'artifact'}`
+      if (this.generations.has(key))
+        return Promise.resolve({ ok: false, error: 'Idea generation is already active.' })
+      const generation = { cancelled: false }
+      this.generations.set(key, generation)
+      const assertActive = (): void => {
+        if (generation.cancelled) throw new Error('Idea generation was cancelled.')
+      }
+      const result =
+        command.action === 'generateBreakdown'
+          ? this.delivery.request(command, assertActive)
+          : this.generate(command, assertActive)
+      return result.finally(() => this.generations.delete(key))
+    }
     if (parsed.success && isDeliveryRequest(parsed.data)) return this.delivery.request(parsed.data)
-    if (parsed.success && (parsed.data.action === 'generate' || parsed.data.action === 'extract'))
-      return this.generate(parsed.data)
     const result = this.queue.then(() => this.execute(input))
     this.queue = result.catch(() => undefined)
     return result
   }
 
   private async generate(
-    command: Extract<IdeaRequest, { action: 'generate' | 'extract' }>
+    command: Extract<IdeaRequest, { action: 'generate' | 'extract' }>,
+    assertActive: () => void
   ): Promise<IdeaReply> {
     try {
       const initial = await this.persistence.load()
@@ -62,6 +86,7 @@ export class IdeaService {
       const records = loaded.value.conversations.filter(({ id }) =>
         idea.conversationIds.includes(id)
       )
+      assertActive()
       const generated =
         command.action === 'generate'
           ? await this.conversations.draftIdeaSpecification(idea, records, command.conversationId)
@@ -79,6 +104,7 @@ export class IdeaService {
               )
             }
       await this.conversations.flushIdeaConversations(idea.conversationIds)
+      assertActive()
       const current = await this.persistence.load()
       if (!current.ok) throw new Error(current.error.message)
       if (
@@ -93,6 +119,7 @@ export class IdeaService {
         )
       if (generated) {
         const saved = await this.persistence.update((state) => {
+          assertActive()
           if (
             JSON.stringify(state.ideas.find(({ id }) => id === idea.id)) !== JSON.stringify(idea) ||
             JSON.stringify(
@@ -251,6 +278,7 @@ export class IdeaService {
         if (
           state.workItems.some(
             (item) =>
+              item.executionInput?.ideaId === idea.id ||
               item.sourceSpecification?.ideaId === idea.id ||
               (item.promotion && idea.conversationIds.includes(item.promotion.sourceConversationId))
           )

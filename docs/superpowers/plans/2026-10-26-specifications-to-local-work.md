@@ -36,3 +36,5 @@ Stale approvals and concurrent batch retries; invalid output preserving prior dr
 - Implementation choice: changed scope in started/delivered work creates a separate follow-up Work Item/attempt. The original workspace, Run, and accepted inputs remain intact. Unstarted adoption resets Planning while retaining history.
 - Implementation choice: automatic discovery extraction can run independently of explicit artifact generation; duplicate specification/ticket generation is rejected and cancellation stops the Idea's generators.
 - PR target is `dev`: prerequisite PR #56 was already merged there. No dependency or tracker task was added.
+- Standards review found one duplicate stored source link; new batches now derive that projection from the accepted input. Spec review found no requirement gaps. The source link remains available for existing standalone associations.
+- Immediate cancellation before runtime startup now has a RED→GREEN public-command regression test; the prior durable proposal remains unchanged. The final full-suite pre-push hook remains the publication gate.

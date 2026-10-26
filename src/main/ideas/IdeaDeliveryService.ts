@@ -126,7 +126,6 @@ function workItemFromInput(
     description: `${ticket.objective}\n\nAcceptance criteria:\n${ticket.acceptanceCriteria.map((text) => `- ${text}`).join('\n')}\n\nExclusions:\n${ticket.exclusions}`,
     assistanceMode: true,
     ordering,
-    sourceSpecification: { ideaId: input.ideaId, revisionId: input.specificationRevisionId },
     executionInput: input,
     timeline: [
       createWorkItemTimelineEntry({
@@ -147,12 +146,12 @@ export class IdeaDeliveryService {
     private readonly conversations: ConversationService
   ) {}
 
-  async request(command: DeliveryRequest): Promise<IdeaReply> {
+  async request(command: DeliveryRequest, assertActive: () => void = () => {}): Promise<IdeaReply> {
     try {
       if (command.action === 'cancelGeneration') {
         await this.conversations.cancelIdeaGeneration(command.ideaId)
       } else if (command.action === 'generateBreakdown') {
-        await this.generate(command)
+        await this.generate(command, assertActive)
       } else if (command.action === 'createBatch') {
         await this.createBatch(command)
       } else if (command.action === 'adoptSpecification') {
@@ -216,7 +215,8 @@ export class IdeaDeliveryService {
   }
 
   private async generate(
-    command: Extract<DeliveryRequest, { action: 'generateBreakdown' }>
+    command: Extract<DeliveryRequest, { action: 'generateBreakdown' }>,
+    assertActive: () => void
   ): Promise<void> {
     const initial = await this.persistence.load()
     if (!initial.ok) throw new Error(initial.error.message)
@@ -236,11 +236,13 @@ export class IdeaDeliveryService {
         'This batch was already created. Review specification impact to change derived work.'
       )
     const records = loaded.value.conversations.filter(({ id }) => idea.conversationIds.includes(id))
+    assertActive()
     const result = await this.conversations.draftIdeaBreakdown(
       idea,
       records,
       command.conversationId
     )
+    assertActive()
     const proposal: BreakdownRevision = {
       id: randomUUID(),
       number: (idea.breakdowns?.length ?? 0) + 1,
@@ -253,6 +255,7 @@ export class IdeaDeliveryService {
     validateProposal(proposal, revision, false)
     await this.conversations.flushIdeaConversations(idea.conversationIds)
     const saved = await this.persistence.update((state) => {
+      assertActive()
       const current = activeIdea(state, idea.id)
       if (
         JSON.stringify(current) !== JSON.stringify(idea) ||
@@ -425,7 +428,6 @@ export class IdeaDeliveryService {
               ? {
                   ...i,
                   executionInput: input,
-                  sourceSpecification: { ideaId: idea.id, revisionId: revision.id },
                   manualPlanningResult: null,
                   promotion: null,
                   timeline: [

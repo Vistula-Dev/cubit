@@ -153,10 +153,15 @@ test('separate exact revision reviews precede one atomic repeat-safe batch and r
   expect(persisted.workItems[0]).toMatchObject({
     workspace: null,
     implementationRuns: [],
-    sourceSpecification: { ideaId: idea.id, revisionId: idea.revisions[0].id },
-    executionInput: { methods, ticket: { id: idea.breakdowns![0].content.tickets[0].id } }
+    executionInput: {
+      ideaId: idea.id,
+      specificationRevisionId: idea.revisions[0].id,
+      methods,
+      ticket: { id: idea.breakdowns![0].content.tickets[0].id }
+    }
   })
   expect(persisted.workItems[0].timeline.map((e) => e.type)).toEqual(['work_item_created'])
+  expect(persisted.workItems[0].sourceSpecification).toBeUndefined()
   expect(
     persisted.conversations.find((c) => c.id === idea.conversationIds[0])?.workItemId
   ).toBeNull()
@@ -309,6 +314,26 @@ test('generated invalid or stale proposals preserve the previous durable artifac
   resolve({ content: breakdown(idea) })
   expect(await pending).toMatchObject({ ok: false, error: expect.stringMatching(/changed/) })
   expect((await state()).ideas[0].breakdowns).toEqual(previous.breakdowns)
+})
+
+test('cancelling immediately before generation startup preserves the prior draft', async () => {
+  const idea = await savedBreakdown(await reviewedIdea())
+  const generate = jest
+    .spyOn(conversations, 'draftIdeaBreakdown')
+    .mockResolvedValue({ content: breakdown(idea) })
+  const pending = ideas.request({
+    action: 'generateBreakdown',
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0],
+    revisionId: idea.revisions[0].id,
+    baseBreakdownId: idea.breakdowns![0].id
+  })
+  expect(await ideas.request({ action: 'cancelGeneration', ideaId: idea.id })).toMatchObject({
+    ok: true
+  })
+  expect(await pending).toMatchObject({ ok: false, error: expect.stringMatching(/cancelled/) })
+  expect(generate).not.toHaveBeenCalled()
+  expect((await state()).ideas[0]).toEqual(idea)
 })
 
 async function deliveredBatch(): Promise<Idea> {

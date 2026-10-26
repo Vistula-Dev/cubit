@@ -324,8 +324,7 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
   expect(persisted.items[0]).toMatchObject({
     workspace: null,
     implementationRuns: [],
-    sourceSpecification: { ideaId: persisted.idea.id },
-    executionInput: { ticket: { title: 'Reviewed action indicators' } }
+    executionInput: { ideaId: persisted.idea.id, ticket: { title: 'Reviewed action indicators' } }
   })
   await page
     .getByRole('button', { name: 'Open Work Item: Reviewed action indicators', exact: true })
