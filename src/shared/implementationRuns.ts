@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { executionLimitsSchema } from './difficultyEstimate.ts'
 import { providerIdSchema } from './providers.ts'
+import { skillMethodSchema } from './skillMethods.ts'
 
 const runNameAdjectives = [
   'amber',
@@ -100,6 +101,7 @@ export const implementationRunSchema = z
   .object({
     id: z.uuid(),
     profile: executionProfileSchema,
+    method: skillMethodSchema.optional(),
     status: z.enum([
       'starting',
       'active',

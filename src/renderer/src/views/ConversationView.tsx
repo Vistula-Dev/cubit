@@ -36,6 +36,8 @@ import {
 } from '../../../shared/providers'
 import { AssistantMarkdown } from '../components/AssistantMarkdown'
 import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
+import { ConversationMethod } from '../components/ConversationMethod'
+import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle'
 import { ConversationComposer } from '../components/ConversationComposer'
 import { SavedAttachmentPreview } from '../components/ConversationSupport'
 import { AttachmentPreview } from '../components/AttachmentPreview'
@@ -80,6 +82,7 @@ interface ConversationController {
     }
   ) => Promise<void>
   stop: () => Promise<void>
+  restartMethod: () => Promise<void>
 }
 
 function ConversationScrollArea({
@@ -432,6 +435,7 @@ const Turn = memo(function Turn({
         )}
       </div>
       <div className="group">
+        <ConversationMethod method={turn.method} />
         <TurnActivity
           active={active}
           elapsedLabel={elapsedLabel}
@@ -555,6 +559,10 @@ function useConversation(
         creatingRef.current = false
       }
     },
+    restartMethod: () =>
+      conversation
+        ? request({ action: 'restartMethod', conversationId: conversation.id })
+        : Promise.resolve(),
     stop: () =>
       conversation
         ? request({ action: 'stop', conversationId: conversation.id })
@@ -652,8 +660,17 @@ export default function ConversationView({
   disabled = false,
   source
 }: ConversationViewProps): React.JSX.Element {
-  const { active, respondToPermission, conversation, error, selectTarget, send, stop, target } =
-    useConversation(project?.id, conversationId, onConversationChange)
+  const {
+    active,
+    respondToPermission,
+    conversation,
+    error,
+    selectTarget,
+    send,
+    stop,
+    restartMethod,
+    target
+  } = useConversation(project?.id, conversationId, onConversationChange)
   const { show: showSupportingPanel } = useSupportingPanel()
   const { statuses } = useProviderStatuses()
   const sourceContainer = useRef<HTMLDivElement>(null)
@@ -769,7 +786,7 @@ export default function ConversationView({
       </ConversationScrollArea>
       <section
         aria-label="Message composer"
-        className="mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto"
+        className={`mt-4 flex min-h-0 flex-col [&_[role=textbox]]:max-h-40 [&_[role=textbox]]:overflow-y-auto ${workItem ? 'max-h-[50%] shrink-0 overflow-y-auto' : ''}`}
       >
         {conversation && proposal && (
           <PlanActionGroup conversation={conversation} proposalId={proposal.id} />
@@ -810,6 +827,27 @@ export default function ConversationView({
           />
         )}
         {!active && resultActions}
+        {conversation?.workItemId && (
+          <Button
+            disabled={
+              active ||
+              estimatePending ||
+              !workItem ||
+              getWorkItemLifecycle(workItem.timeline, workItem.implementationRuns) !==
+                (implementation ? 'implementing' : 'planning')
+            }
+            variant="default"
+            className="!bg-background !text-foreground !border-foreground-secondary/40 hover:!bg-foreground/10"
+            onClick={() => void restartMethod()}
+          >
+            Restart with current Project method
+          </Button>
+        )}
+        {conversation?.sourceIdeaId && (
+          <Text size="sm">
+            Generation method history is read-only. Continue the original Idea Conversation.
+          </Text>
+        )}
         <ConversationComposer
           implementation={governed}
           review={review}
@@ -823,8 +861,8 @@ export default function ConversationView({
                 : 'allowAll'
               : 'restricted'
           }
-          disabled={disabled || (!project && !advisory)}
-          conversationId={advisory ? (conversationId ?? undefined) : undefined}
+          disabled={disabled || !!conversation?.sourceIdeaId || (!project && !advisory)}
+          conversationId={conversation?.id ?? conversationId ?? undefined}
           projectId={project?.id}
           workItemId={conversation?.workItemId ?? null}
           target={target}

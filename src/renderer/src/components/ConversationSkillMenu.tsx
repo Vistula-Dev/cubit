@@ -41,7 +41,7 @@ function useSkillAutocomplete(
   const options = searchSkills(skills, trigger?.query ?? '')
   const index = Math.max(
     0,
-    options.findIndex(({ name }) => name === activeName)
+    options.findIndex(({ id }) => id === activeName)
   )
   const opened = !!trigger && !dismissed && !disabled
   const select = (skill: ConversationSkill): void => {
@@ -50,7 +50,10 @@ function useSkillAutocomplete(
       .chain()
       .focus()
       .insertContentAt({ from: trigger.from, to: trigger.to }, [
-        { type: 'skillMention', attrs: { name: skill.name } },
+        {
+          type: 'skillMention',
+          attrs: { name: skill.name, id: skill.id, scope: skill.scope, path: skill.path }
+        },
         { type: 'text', text: ' ' }
       ])
       .run()
@@ -71,7 +74,7 @@ function useSkillAutocomplete(
       } else if (options.length) {
         setActiveName(
           options[(index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length]
-            .name
+            .id
         )
       }
     }
@@ -103,20 +106,21 @@ function SkillOption({
       id={id}
       role="option"
       aria-selected={active}
+      title={skill.path}
       tabIndex={-1}
       fullWidth
       variant="subtle"
       onMouseDown={(event) => event.preventDefault()}
       onMouseMove={onHighlight}
       onClick={onSelect}
-      className={`!h-auto !justify-start !rounded-lg !px-3 !py-2 !text-foreground ${active ? '!bg-foreground/15' : '!bg-transparent hover:!bg-foreground/10'}`}
-      classNames={{ label: '!w-full !text-left' }}
+      className={`!h-auto !min-w-0 !max-w-full !justify-start !rounded-lg !px-3 !py-2 !text-foreground ${active ? '!bg-foreground/15' : '!bg-transparent hover:!bg-foreground/10'}`}
+      classNames={{ inner: '!min-w-0', label: '!min-w-0 !flex-1 !text-left' }}
     >
-      <Group gap="xs" wrap="nowrap">
+      <Group gap="xs" wrap="nowrap" className="w-full min-w-0">
         <LightningIcon aria-hidden size={18} className="shrink-0" />
-        <Stack gap={2} className="min-w-0">
+        <Stack gap={2} className="min-w-0 flex-1">
           <Text size="sm" fw={600} truncate>
-            ${skill.name}
+            ${skill.name} · {skill.scope} · {skill.id.slice(0, 8)}
           </Text>
           <Text size="xs" fw={400} className="!text-foreground-secondary" truncate>
             {skill.description}
@@ -146,15 +150,15 @@ function SkillMenuContent({
           ↑ ↓ navigate · Enter / Tab select
         </Text>
       </Group>
-      <ScrollArea.Autosize mah={260}>
+      <ScrollArea.Autosize mah={260} classNames={{ content: '!block !w-full !min-w-0' }}>
         <div id={id} role="listbox" aria-label="Skills" aria-busy={catalog.loading}>
           {menu.options.map((skill, index) => (
             <SkillOption
-              key={skill.name}
+              key={skill.id}
               id={`${id}-${index}`}
               skill={skill}
               active={index === menu.index}
-              onHighlight={() => menu.setActiveName(skill.name)}
+              onHighlight={() => menu.setActiveName(skill.id)}
               onSelect={() => menu.select(skill)}
             />
           ))}

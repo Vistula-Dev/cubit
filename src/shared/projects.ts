@@ -3,6 +3,7 @@ import { projectCheckSchema } from './checks.ts'
 import { workItemLifecycleStates } from './workItemLifecycle.ts'
 import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
 import { implementationRunSchema } from './implementationRuns.ts'
+import { skillPresetSchema } from './skillMethods.ts'
 import { externalTaskSchema, taskSourceBindingSchema } from './taskSources.ts'
 
 export const projectSchema = z
@@ -15,6 +16,7 @@ export const projectSchema = z
     commitInstructions: z.string().max(100_000).default(''),
     checks: z.array(projectCheckSchema).max(100).default([]),
     standardsFiles: z.array(z.string().trim().min(1).max(4096)).max(1000).optional(),
+    skillPreset: skillPresetSchema.optional(),
     taskSource: taskSourceBindingSchema.nullable().optional()
   })
   .strict()
@@ -66,7 +68,12 @@ export const workItemSchema = z
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
 
-const projectFields = projectSchema.omit({ id: true, repositoryLocation: true, taskSource: true })
+const projectFields = projectSchema.omit({
+  id: true,
+  repositoryLocation: true,
+  skillPreset: true,
+  taskSource: true
+})
 const workItemFields = workItemSchema.omit({
   id: true,
   projectId: true,
@@ -98,6 +105,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       id: true,
       checks: true,
       standardsFiles: true,
+      skillPreset: true,
       commitInstructions: true,
       taskSource: true
     })

@@ -20,7 +20,9 @@ export function skillTrigger(editor: Editor): SkillTrigger | null {
 export function searchSkills(skills: ConversationSkill[], query: string): ConversationSkill[] {
   const needle = query.toLowerCase()
   return skills
-    .filter(({ name, description }) => `${name} ${description}`.toLowerCase().includes(needle))
+    .filter(({ name, description, scope, path }) =>
+      `${name} ${description} ${scope} ${path}`.toLowerCase().includes(needle)
+    )
     .sort(
       (a, b) =>
         Number(b.name.toLowerCase().startsWith(needle)) -

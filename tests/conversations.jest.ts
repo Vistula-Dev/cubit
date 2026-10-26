@@ -5,7 +5,7 @@ import { getWorkItemLifecycle } from '../src/shared/workItemLifecycle.ts'
 import { setTimeout as delay } from 'node:timers/promises'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -27,13 +27,21 @@ const fakeServer = String.raw`
   let skillVersion = 1;
   let externalResponses = 0;
   let lastThreadId = '';
+  let pluginHydrated = false;
   const threads = new Set();
   rl.on('line', line => {
     const message = JSON.parse(line);
+    if (message.method === 'plugin/read') {
+      pluginHydrated = true;
+      return send(process.env.SUPERPOWERS ? { id:message.id,result:{plugin:{summary:{installed:true,enabled:true}}} } : { id: message.id, error: { code: -32601, message: 'Not installed' } });
+    }
+    if (message.method === 'experimentalFeature/list') return send({ id: message.id, result: { data: [{name:'multi_agent',enabled:process.env.DELEGATION_ENABLED === '1',stage:'stable'}], nextCursor:null } });
     if (message.method === 'skills/list') {
       const cwd = message.params.cwds[0];
       send({ id: message.id, result: { data: [{ cwd, skills: [
+        ...(process.env.SUPERPOWERS && pluginHydrated ? ['brainstorming','writing-plans','executing-plans','requesting-code-review','test-driven-development','verification-before-completion'].map(name => ({name:'superpowers:'+name,description:name,path:cwd+'/'+name+'/SKILL.md',scope:'user',enabled:true})) : []),
         { name: 'review', description: 'Review the current change ' + skillVersion, path: cwd + '/review/SKILL.md', scope: 'repo', enabled: true },
+        ...(process.env.DUPLICATE_SKILLS ? [{ name: 'review', description: 'Personal review', path: cwd + '/personal-review/SKILL.md', scope: 'user', enabled: true }] : []),
         { name: 'disabled', description: 'Disabled skill', path: cwd + '/disabled/SKILL.md', scope: 'repo', enabled: false },
         { name: 'model-only', description: 'Model-only skill', path: cwd + '/model-only/SKILL.md', scope: 'repo', enabled: true, userInvocable: false }
       ], errors: [] }] } });
@@ -215,17 +223,16 @@ interface ConversationFixture {
   }>
 }
 
-function createFixture(repository: string, projectId?: string): ConversationFixture {
+function createFixture(
+  repository: string,
+  projectId?: string,
+  env = process.env
+): ConversationFixture {
   const events: ConversationEvent[] = []
   const skillEvents: ConversationFixture['skillEvents'] = []
   let processStopped = (): void => {}
-  const child = new OwnedProcess(
-    process.execPath,
-    ['-e', fakeServer],
-    process.env,
-    repository,
-    true,
-    () => processStopped()
+  const child = new OwnedProcess(process.execPath, ['-e', fakeServer], env, repository, true, () =>
+    processStopped()
   )
   const service = new ConversationService(
     async (requestedProjectId) => {
@@ -244,6 +251,207 @@ function createFixture(repository: string, projectId?: string): ConversationFixt
 }
 
 describe('public Conversation contract', () => {
+  test('retains installed internal helpers without exposing or explicitly dispatching them', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-method-helpers-'))
+    const projectId = crypto.randomUUID()
+    for (const name of ['review', 'model-only']) {
+      await mkdir(join(repository, name))
+      await writeFile(join(repository, name, 'SKILL.md'), '# Method content')
+    }
+    await writeFile(
+      join(repository, 'review/cubit-skill.json'),
+      JSON.stringify({ slots: ['review'], helpers: ['model-only'] })
+    )
+    const { service, child, events } = createFixture(repository, projectId)
+    try {
+      const catalog = await service.request({ action: 'listSkills', projectId })
+      expect(catalog.ok && catalog.skills?.map(({ name }) => name)).toEqual(['review'])
+      expect(
+        (await service.request({ action: 'send', projectId, prompt: '$review selected' })).ok
+      ).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      const method = events.at(-1)!.conversation.turns[0].method!
+      expect(method.selected.map(({ name }) => name)).toEqual(['review', 'model-only'])
+      expect(method.inputs).toEqual([method.selected[0].id])
+      expect(method.dispatched).toEqual(method.inputs)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+  test('captures bounded method content and dispatches an explicitly identified duplicate', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-method-content-'))
+    const projectId = crypto.randomUUID()
+    await mkdir(join(repository, 'personal-review'))
+    await writeFile(
+      join(repository, 'personal-review/SKILL.md'),
+      '# Personal review\nRead [contract](contract.md).'
+    )
+    await writeFile(join(repository, 'personal-review/contract.md'), 'Return proposed findings.')
+    const { child, service, events } = createFixture(repository, projectId, {
+      ...process.env,
+      DUPLICATE_SKILLS: '1'
+    })
+    try {
+      const listed = await service.request({ action: 'listSkills', projectId })
+      if (!listed.ok) throw new Error(listed.error)
+      const selected = listed.skills!.find(({ scope }) => scope === 'user')!
+      const reply = await service.request({
+        action: 'send',
+        projectId,
+        prompt: `$review@${selected.id} selected`
+      })
+      expect(reply.ok).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      expect(events.at(-1)?.conversation.turns.at(-1)?.method).toEqual({
+        slot: null,
+        presetRevision: null,
+        inputs: [selected.id],
+        dispatched: [selected.id],
+        selected: [
+          {
+            ...selected,
+            digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+            files: [
+              {
+                path: join(repository, 'personal-review/SKILL.md'),
+                content: '# Personal review\nRead [contract](contract.md).'
+              },
+              {
+                path: join(repository, 'personal-review/contract.md'),
+                content: 'Return proposed findings.'
+              }
+            ]
+          }
+        ]
+      })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test('dispatches delegation-dependent methods when the native runtime enables multi-agent', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-delegation-method-'))
+    await mkdir(join(repository, 'review'))
+    await writeFile(join(repository, 'review/SKILL.md'), '# Review')
+    await writeFile(
+      join(repository, 'review/cubit-skill.json'),
+      JSON.stringify({ slots: ['review'], tools: ['delegation'] })
+    )
+    const { child, service, events } = createFixture(repository, undefined, {
+      ...process.env,
+      DELEGATION_ENABLED: '1'
+    })
+    try {
+      const reply = await service.request({
+        action: 'send',
+        projectId: crypto.randomUUID(),
+        prompt: '$review selected'
+      })
+      expect(reply.ok).toBe(true)
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      expect(events.at(-1)?.conversation.turns.at(-1)?.method?.dispatched).toHaveLength(1)
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+
+  test.each([
+    'escape',
+    'oversized',
+    'missing helper',
+    'symlink escape',
+    'unsupported tools',
+    'sensitive file',
+    'sensitive alias'
+  ])('blocks %s packages before native dispatch', async (scenario) => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-unsafe-method-'))
+    const projectId = crypto.randomUUID()
+    await mkdir(join(repository, 'review'))
+    await writeFile(join(repository, 'outside.md'), 'outside package')
+    await writeFile(
+      join(repository, 'review/SKILL.md'),
+      scenario === 'escape'
+        ? '[escape](../outside.md)'
+        : scenario === 'symlink escape'
+          ? '[escape](linked/outside.md)'
+          : scenario === 'oversized'
+            ? 'x'.repeat(262145)
+            : '# Method'
+    )
+    if (scenario === 'missing helper')
+      await writeFile(
+        join(repository, 'review/cubit-skill.json'),
+        JSON.stringify({ slots: ['review'], helpers: ['not-installed'] })
+      )
+    if (scenario === 'unsupported tools')
+      await writeFile(
+        join(repository, 'review/cubit-skill.json'),
+        JSON.stringify({ slots: ['review'], tools: ['delegation'] })
+      )
+    if (scenario === 'symlink escape')
+      await symlink(repository, join(repository, 'review/linked'), 'junction')
+    if (scenario === 'sensitive file') {
+      await writeFile(join(repository, 'review/credentials.json'), '{"credential":"private"}')
+      await writeFile(join(repository, 'review/SKILL.md'), '[support](credentials.json)')
+    }
+    if (scenario === 'sensitive alias') {
+      await mkdir(join(repository, 'review/secrets'))
+      await writeFile(join(repository, 'review/secrets/method.md'), 'private')
+      await symlink(join(repository, 'review/secrets'), join(repository, 'review/safe'), 'junction')
+      await writeFile(join(repository, 'review/SKILL.md'), '[support](safe/method.md)')
+    }
+    const { child, service, events } = createFixture(repository, projectId)
+    try {
+      const reply = await service.request({
+        action: 'send',
+        projectId,
+        prompt: '$review selected'
+      })
+      expect(reply).toEqual({
+        ok: false,
+        error: expect.stringMatching(
+          /boundary|limit|missing helper|unsupported runtime tools|sensitive/
+        )
+      })
+      expect(events.flatMap(({ conversation }) => conversation.turns)).toEqual([])
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
+  test('distinguishes duplicate skill names and refuses ambiguous direct mentions', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-duplicate-skills-'))
+    const projectId = crypto.randomUUID()
+    const { child, service } = createFixture(repository, projectId, {
+      ...process.env,
+      DUPLICATE_SKILLS: '1'
+    })
+    try {
+      const listed = await service.request({ action: 'listSkills', projectId })
+      expect(listed.ok && listed.skills).toEqual([
+        expect.objectContaining({
+          name: 'review',
+          scope: 'repo',
+          path: `${repository}/review/SKILL.md`,
+          id: expect.any(String)
+        }),
+        expect.objectContaining({
+          name: 'review',
+          scope: 'user',
+          path: `${repository}/personal-review/SKILL.md`,
+          id: expect.any(String)
+        })
+      ])
+      const reply = await service.request({ action: 'send', projectId, prompt: '$review selected' })
+      expect(reply).toEqual({ ok: false, error: expect.stringContaining('ambiguous') })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+    }
+  })
   test('routes safe and unsafe command approvals by permission level', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-permissions-'))
     const child = new OwnedProcess(
@@ -469,13 +677,23 @@ describe('public Conversation contract', () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-skills-'))
     const projectId = crypto.randomUUID()
     const { child, events, service, skillEvents } = createFixture(repository, projectId)
+    await mkdir(join(repository, 'review'))
+    await writeFile(join(repository, 'review/SKILL.md'), '# Review')
 
     try {
       const listed = await service.request({ action: 'listSkills', projectId })
       expect(listed).toEqual({
         ok: true,
         conversation: null,
-        skills: [{ name: 'review', description: 'Review the current change 1' }]
+        skills: [
+          expect.objectContaining({
+            name: 'review',
+            description: 'Review the current change 1',
+            scope: 'repo',
+            id: expect.any(String),
+            path: `${repository}/review/SKILL.md`
+          })
+        ]
       })
       await waitFor(() => skillEvents.at(-1)?.skills[0]?.description.endsWith('2') === true)
 
@@ -888,6 +1106,8 @@ describe('public Conversation contract', () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-external-tools-'))
     const projectId = crypto.randomUUID()
     const { child, events, service } = createFixture(repository, projectId)
+    await mkdir(join(repository, 'review'))
+    await writeFile(join(repository, 'review/SKILL.md'), '# Review')
 
     try {
       const sent = await service.request({
@@ -1397,6 +1617,280 @@ test('deleting a Work Item removes its bound conversation and attachments withou
 })
 
 describe('conversational planning', () => {
+  test('preset switching hydrates the native plugin, persists defaults, and rejects stale edits', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-preset-switch-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-preset-switch-state-'))
+    const projectId = crypto.randomUUID()
+    const persistence = new PersistenceService(userData)
+    for (const name of [
+      'brainstorming',
+      'writing-plans',
+      'executing-plans',
+      'requesting-code-review',
+      'test-driven-development',
+      'verification-before-completion'
+    ]) {
+      await mkdir(join(repository, name))
+      await writeFile(join(repository, name, 'SKILL.md'), '# Native Superpowers method')
+      if (name === 'brainstorming') {
+        await writeFile(join(repository, name, 'builder-check-prompt.md'), '# Builder check')
+        await writeFile(join(repository, name, 'visual-companion.md'), '# Visual companion')
+      }
+    }
+    const { child } = createFixture(repository, undefined, {
+      ...process.env,
+      SUPERPOWERS: '1',
+      DELEGATION_ENABLED: '1'
+    })
+    const service = new ConversationService(
+      async () => repository,
+      async () => ({ process: child }),
+      () => {},
+      persistence
+    )
+    try {
+      await persistence.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          projects: [
+            {
+              id: projectId,
+              name: 'Project',
+              description: '',
+              color: 'theme',
+              repositoryLocation: repository,
+              checks: [],
+              commitInstructions: ''
+            }
+          ]
+        }
+      }))
+      const selected = await service.request({
+        action: 'selectPreset',
+        projectId,
+        name: 'Superpowers',
+        revision: 0
+      })
+      expect(selected.ok && selected.preset).toMatchObject({ name: 'Superpowers', revision: 1 })
+      if (!selected.ok) throw new Error(selected.error)
+      expect(Object.keys(selected.preset!.selections)).toHaveLength(6)
+      for (const skill of Object.values(selected.preset!.selections)) {
+        expect(
+          selected.compatibility!.find((entry) => entry.skill.id === skill.id)?.errors
+        ).toEqual([])
+      }
+      const stale = await service.request({
+        action: 'selectPreset',
+        projectId,
+        name: 'Matt',
+        revision: 0
+      })
+      expect(stale).toMatchObject({ ok: false, error: expect.stringMatching(/Preset changed/) })
+      const reloaded = await service.request({ action: 'readPreset', projectId })
+      expect(reloaded.ok && reloaded.preset).toMatchObject({ name: 'Superpowers', revision: 1 })
+      const switched = await service.request({
+        action: 'selectPreset',
+        projectId,
+        name: 'Matt',
+        revision: 1
+      })
+      expect(switched.ok && switched.preset).toMatchObject({ name: 'Matt', revision: 2 })
+      expect(selected.ok && selected.preset).toMatchObject({ name: 'Superpowers', revision: 1 })
+    } finally {
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  test('inspects compatible replacements, pins automatic Planning before estimation, and rejects changed methods', async () => {
+    const repository = await mkdtemp(join(tmpdir(), 'cubit-preset-planning-'))
+    const userData = await mkdtemp(join(tmpdir(), 'cubit-preset-state-'))
+    const projectId = crypto.randomUUID()
+    const workItemId = crypto.randomUUID()
+    const target = { providerId: 'codex', modelId: 'planning-model', effort: null } as const
+    const persistence = new PersistenceService(userData)
+    for (const name of ['review', 'personal-review']) {
+      await mkdir(join(repository, name))
+      await writeFile(join(repository, name, 'SKILL.md'), '# Proposed plan')
+      await writeFile(
+        join(repository, name, 'cubit-skill.json'),
+        JSON.stringify({ slots: ['planning'] })
+      )
+    }
+    const { child } = createFixture(repository, undefined, {
+      ...process.env,
+      DUPLICATE_SKILLS: '1'
+    })
+    const events: ConversationEvent[] = []
+    let releaseEstimate!: () => void
+    let estimating = false
+    const gate = new Promise<void>((resolve) => {
+      releaseEstimate = resolve
+    })
+    const service = new ConversationService(
+      async () => repository,
+      async () => ({ process: child }),
+      (event) => events.push(event),
+      persistence,
+      () => [{ ...target, name: 'Planner', efforts: null, defaultEffort: null }],
+      () => target,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async () => {
+        estimating = true
+        await gate
+        return {
+          difficulty: 'easy',
+          rationale: 'Scoped.',
+          modelCategory: 'balanced',
+          reasoningEffort: 'low',
+          uncertainty: 'low',
+          missingContext: '',
+          executionLimits: { wallClockMinutes: 30 }
+        }
+      }
+    )
+    try {
+      expect(
+        (
+          await persistence.update((state) => ({
+            ok: true,
+            value: {
+              ...state,
+              projects: [
+                {
+                  id: projectId,
+                  name: 'Project',
+                  description: '',
+                  color: 'theme',
+                  repositoryLocation: repository,
+                  checks: [],
+                  commitInstructions: ''
+                }
+              ],
+              workItems: [
+                workItemSchema.parse({
+                  id: workItemId,
+                  projectId,
+                  name: 'Plan',
+                  description: 'Plan this task.',
+                  assistanceMode: true,
+                  ordering: 0,
+                  timeline: [
+                    createWorkItemTimelineEntry({
+                      type: 'work_item_created',
+                      description: 'Created.'
+                    })
+                  ]
+                })
+              ]
+            }
+          }))
+        ).ok
+      ).toBe(true)
+      const listed = await service.request({ action: 'readPreset', projectId })
+      if (!listed.ok) throw new Error(listed.error)
+      expect(listed.presetConfigured).toBe(false)
+      expect(listed.compatibility).toHaveLength(2)
+      expect(listed.compatibility?.map(({ slots }) => slots)).toEqual([['planning'], ['planning']])
+      const first = listed.compatibility![0].skill
+      const second = listed.compatibility![1].skill
+      expect(
+        (
+          await service.request({
+            action: 'selectPresetSkill',
+            projectId,
+            slot: 'implementation',
+            skillId: first.id,
+            revision: 0
+          })
+        ).ok
+      ).toBe(false)
+      const selected = await service.request({
+        action: 'selectPresetSkill',
+        projectId,
+        slot: 'planning',
+        skillId: first.id,
+        revision: 0
+      })
+      expect(selected.ok && selected.preset?.revision).toBe(1)
+      const started = await service.request({
+        action: 'startPlanning',
+        workItemId,
+        estimateTarget: target,
+        planningTarget: target
+      })
+      if (!started.ok || !started.conversation) throw new Error('Planning did not start.')
+      await waitFor(() => estimating)
+      expect(
+        (
+          await service.request({
+            action: 'selectPresetSkill',
+            projectId,
+            slot: 'planning',
+            skillId: second.id,
+            revision: 1
+          })
+        ).ok
+      ).toBe(true)
+      expect(
+        (
+          await service.request({
+            action: 'selectPresetSkill',
+            projectId,
+            slot: 'planning',
+            skillId: first.id,
+            revision: 1
+          })
+        ).ok
+      ).toBe(false)
+      releaseEstimate()
+      await waitFor(() => events.at(-1)?.conversation.status === 'completed')
+      const method = events.at(-1)!.conversation.turns[0].method!
+      expect(method).toMatchObject({
+        slot: 'planning',
+        presetRevision: 1,
+        dispatched: [first.id],
+        selected: [expect.objectContaining({ id: first.id })]
+      })
+      const conversationId = started.conversation.id
+      await writeFile(join(repository, 'review/SKILL.md'), '# Changed instructions')
+      expect(
+        await service.request({ action: 'send', conversationId, prompt: 'Continue planning' })
+      ).toEqual({ ok: false, error: expect.stringContaining('changed') })
+      const state = await persistence.load()
+      expect(state.ok && state.value.conversations[0].turns[0].method).toEqual(method)
+      await rm(join(repository, 'review/SKILL.md'))
+      expect(
+        await service.request({ action: 'send', conversationId, prompt: 'Continue planning' })
+      ).toEqual({ ok: false, error: expect.stringContaining('unavailable') })
+      expect(events.at(-1)!.conversation.turns).toHaveLength(1)
+      expect((await service.request({ action: 'restartMethod', conversationId })).ok).toBe(true)
+      await waitFor(
+        () =>
+          events.at(-1)?.conversation.turns.length === 2 &&
+          events.at(-1)?.conversation.status === 'completed'
+      )
+      expect(events.at(-1)!.conversation.turns[0].method).toEqual(method)
+      expect(events.at(-1)!.conversation.turns[1].method).toMatchObject({
+        presetRevision: 2,
+        inputs: [second.id],
+        dispatched: [second.id]
+      })
+    } finally {
+      releaseEstimate?.()
+      await service.flush()
+      await child.stop()
+      await rm(repository, { recursive: true, force: true })
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   test('starts explicitly, estimates before conversation, and extracts an implementation proposal', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-planning-'))
     const userData = await mkdtemp(join(tmpdir(), 'cubit-planning-state-'))

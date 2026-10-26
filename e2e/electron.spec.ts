@@ -55,12 +55,15 @@ lines.on('line', (line) => {
     primary: { usedPercent: 14, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + 7200 },
     secondary: { usedPercent: 2, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 604800 }
   } })
+  if (request.method === 'plugin/read') return send({id:request.id,error:{code:-32601,message:'Not installed'}});
+  if (request.method === 'experimentalFeature/list') return reply({data:[],nextCursor:null});
   if (request.method === 'skills/list') {
-    reviewSkillPath = request.params.cwds[0] + '/review/SKILL.md'
+    reviewSkillPath = require('node:path').join(process.env.USERPROFILE, 'skills', 'review', 'SKILL.md')
     return reply({ data: [{ cwd: request.params.cwds[0], skills: [
       { name: 'review', description: 'Review this change', path: reviewSkillPath, scope: 'repo', enabled: true },
-      { name: 'ask-matt', description: 'Ask Matt about this code', path: request.params.cwds[0] + '/ask-matt/SKILL.md', scope: 'repo', enabled: true },
-      { name: 'docs', description: 'Write documentation', path: request.params.cwds[0] + '/docs/SKILL.md', scope: 'repo', enabled: true }
+      { name: 'ask-matt', description: 'Ask Matt about this code', path: require('node:path').join(process.env.USERPROFILE, 'skills', 'ask-matt', 'SKILL.md'), scope: 'repo', enabled: true },
+      { name: 'docs', description: 'Write documentation', path: require('node:path').join(process.env.USERPROFILE, 'skills', 'docs', 'SKILL.md'), scope: 'repo', enabled: true }
+      ,{ name: 'suite:template-with-a-long-skill-name', description: 'Requires a missing runtime capability', path: require('node:path').join(process.env.USERPROFILE, 'skills', 'blocked', 'SKILL.md'), scope: 'user', enabled: true }
     ], errors: [] }] })
   }
   if (request.method === 'thread/start' || request.method === 'thread/resume') {
@@ -114,8 +117,8 @@ lines.on('line', (line) => {
         JSON.stringify(request.params.input) !== JSON.stringify([
           { type: 'skill', name: 'review', path: reviewSkillPath },
           ...(request.params.input.some((item) => item.type === 'text' && item.text.includes('$docs'))
-            ? [{ type: 'skill', name: 'docs', path: reviewSkillPath.replace('/review/SKILL.md', '/docs/SKILL.md') }] : []),
-          { type: 'text', text: request.params.input.some((item) => item.type === 'text' && item.text.includes('$docs')) ? '$review inspect this $docs' : '$review inspect this' }
+            ? [{ type: 'skill', name: 'docs', path: require('node:path').join(process.env.USERPROFILE, 'skills', 'docs', 'SKILL.md') }] : []),
+          { type: 'text', text: '$review@' + require('node:crypto').createHash('sha256').update(JSON.stringify(['repo', reviewSkillPath])).digest('hex') + ' inspect this' + (request.params.input.some(item => item.type === 'text' && item.text.includes('$docs')) ? ' $docs@' + require('node:crypto').createHash('sha256').update(JSON.stringify(['repo', require('node:path').join(process.env.USERPROFILE, 'skills', 'docs', 'SKILL.md')])).digest('hex') : '') }
         ])) return send({ id: request.id, error: { code: -1, message: 'wrong skill input' } })
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
@@ -131,6 +134,18 @@ lines.on('line', (line) => {
 `
 
 async function configureFakeCodex(): Promise<void> {
+  for (const name of ['review', 'docs', 'ask-matt', 'blocked']) {
+    const packagePath = join(userData, 'skills', name)
+    await mkdir(packagePath, { recursive: true })
+    await writeFile(join(packagePath, 'SKILL.md'), `# ${name}\nPropose reviewed content.`)
+    await writeFile(
+      join(packagePath, 'cubit-skill.json'),
+      JSON.stringify({
+        slots: name === 'ask-matt' ? [] : ['planning', 'specification', 'implementation', 'review'],
+        ...(name === 'blocked' ? { tools: ['delegation'] } : {})
+      })
+    )
+  }
   const script = join(userData, 'app-server')
   await writeFile(script, fakeCodex)
   await chmod(script, 0o700)
@@ -3557,6 +3572,119 @@ test('Conversation sends with the keyboard', async () => {
   await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
 })
 
+test('Project preset inspection and replacement persist and dispatch the selected installed method', async () => {
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const flow = page.getByRole('region', { name: 'Prescribed skill flow' })
+  await expect(flow).toContainText('Planning → Implementation → Review remains fixed')
+  await flow.getByRole('button', { name: /^Cubit adaptations/ }).click()
+  const planningDetails = flow.getByRole('article', { name: 'planning step' })
+  await planningDetails.getByRole('button', { name: 'Inputs & approval', exact: true }).click()
+  await expect(planningDetails.getByText('Existing Planning acceptance')).toBeVisible()
+  await expect(planningDetails.getByText('to-spec', { exact: true })).toBeVisible()
+  await expect(flow.getByText(/Agents never commit/)).toBeVisible()
+  await flow.getByRole('button', { name: /^Cubit adaptations/ }).click()
+  const planning = flow.getByRole('combobox', { name: 'planning skill', exact: true })
+  await planning.click()
+  await page.getByRole('option', { name: /^docs · repo/ }).click()
+  await expect(flow).toContainText('Revision 1')
+  await planning.click()
+  await page.getByRole('option', { name: /^review · repo/ }).click()
+  await expect(flow).toContainText('Revision 2')
+  await page.reload()
+  await expect(flow.getByRole('combobox', { name: 'planning skill', exact: true })).toHaveValue(
+    /^review · repo/
+  )
+  const selection = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const preset = state.projects[0].skillPreset!
+    const method = preset.selections.planning!
+    const result = await window.api.conversations.request({
+      action: 'send',
+      projectId: state.projects[0].id,
+      prompt: `$${method.name}@${method.id} inspect this`
+    })
+    if (!result.ok) throw new Error(result.error)
+    return { conversationId: result.conversation!.id, skillId: method.id }
+  })
+  await expect
+    .poll(async () =>
+      page.evaluate(async ({ conversationId }) => {
+        const reply = await window.api.conversations.request({ action: 'read', conversationId })
+        return reply.ok ? reply.conversation?.turns.at(-1)?.method?.dispatched : []
+      }, selection)
+    )
+    .toEqual([selection.skillId])
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/prescribed-skill-flow.png'),
+    fullPage: true
+  })
+})
+
+test('Matt and Superpowers presets can be selected and survive reload', async () => {
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const flow = page.getByRole('region', { name: 'Prescribed skill flow' })
+  const presets = flow.getByRole('combobox', { name: 'Workflow preset' })
+  await expect(presets).toHaveValue('Matt')
+  await presets.click()
+  await page.getByRole('option', { name: 'Matt', exact: true }).click()
+  await expect(flow).toContainText('Revision 1')
+  await presets.click()
+  await page.getByRole('option', { name: 'Superpowers', exact: true }).click()
+  await expect(flow).toContainText('Superpowers v1')
+  await expect(flow).toContainText('Revision 2')
+  const planning = flow.getByRole('article', { name: 'planning step' })
+  await planning.getByRole('button', { name: 'Inputs & approval', exact: true }).click()
+  await expect(planning.getByText('superpowers:writing-plans', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(presets).toHaveValue('Superpowers')
+  await presets.click()
+  await page.getByRole('option', { name: 'Matt', exact: true }).click()
+  await expect(flow).toContainText('Matt v1')
+  await expect(flow).toContainText('Revision 3')
+})
+
+test('preset diagnostics stay collapsed, filter by status, and reveal individual package details', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 1000))
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const flow = page.getByRole('region', { name: 'Prescribed skill flow' })
+  await expect(flow.getByRole('article')).toHaveCount(6)
+  await expect(flow.getByRole('textbox', { name: 'Search installed skills' })).not.toBeVisible()
+  await expect(flow.getByText(/requires unsupported runtime tools/)).not.toBeVisible()
+  await flow.scrollIntoViewIfNeeded()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/prescribed-flow-readable.png')
+  })
+  const diagnostics = flow.getByRole('button', { name: /^Installed skill diagnostics/ })
+  await expect(diagnostics).toContainText('4 installed · 2 ready · 1 blocked')
+  await diagnostics.click()
+  await flow.getByRole('button', { name: 'Blocked (1)', exact: true }).click()
+  const blocked = flow.getByRole('button', { name: /template-with-a-long-skill-name/ })
+  await expect(blocked).toBeVisible()
+  await expect(flow.getByRole('button', { name: /^docs repo/ })).not.toBeVisible()
+  await blocked.click()
+  await expect(flow.getByText(/requires unsupported runtime tools: delegation/)).toBeVisible()
+  await expect(flow.getByText(/skills[\\/]blocked[\\/]SKILL.md/)).toBeVisible()
+  const search = flow.getByRole('textbox', { name: 'Search installed skills' })
+  await search.fill('not-an-installed-skill')
+  await expect(flow.getByText('No matching skills.', { exact: true })).toBeVisible()
+  await search.fill('template')
+  await expect(blocked).toBeVisible()
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 700))
+  await blocked.scrollIntoViewIfNeeded()
+  const width = await blocked.evaluate((element) => ({
+    element: element.getBoundingClientRect().width,
+    parent: element.parentElement!.getBoundingClientRect().width
+  }))
+  expect(width.element).toBeLessThanOrEqual(width.parent)
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/prescribed-diagnostics-narrow.png')
+  })
+})
+
 test('chat skill autocomplete inserts a chip and invokes the skill natively', async () => {
   await createProject()
   await page
@@ -3575,7 +3703,7 @@ test('chat skill autocomplete inserts a chip and invokes the skill natively', as
   await expect(option).toContainText('Review this change')
   await composer.press('ArrowDown')
   await composer.press('Enter')
-  await expect(composer.locator('[data-skill="review"]')).toHaveText('$review')
+  await expect(composer.locator('[data-skill="review"]')).toHaveText('$review · repo')
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
   await composer.fill('/')
   await expect(option).toBeVisible()
@@ -3583,7 +3711,7 @@ test('chat skill autocomplete inserts a chip and invokes the skill natively', as
   await expect(option).toBeVisible()
   await expect(page.getByRole('option', { name: /\$docs/ })).toHaveCount(0)
   await composer.press('Enter')
-  await expect(composer.locator('[data-skill="review"]')).toHaveText('$review')
+  await expect(composer.locator('[data-skill="review"]')).toHaveText('$review · repo')
   await composer.fill('/skill:rev')
   await expect(option).toBeVisible()
   await composer.press('Tab')
@@ -3595,7 +3723,7 @@ test('chat skill autocomplete inserts a chip and invokes the skill natively', as
   await option.click()
   await composer.pressSequentially('inspect this $doc')
   await page.getByRole('option', { name: /\$docs/ }).click()
-  await expect(composer.locator('[data-skill="docs"]')).toHaveText('$docs')
+  await expect(composer.locator('[data-skill="docs"]')).toHaveText('$docs · repo')
   await composer.press('Enter')
   await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
   await expect(composer).toHaveText('')
@@ -4035,7 +4163,7 @@ test('slash skills stay visible while typing a hyphenated name', async () => {
     await expect(composer).toBeFocused()
   }
   await composer.press('Enter')
-  await expect(composer.locator('[data-skill="ask-matt"]')).toHaveText('$ask-matt')
+  await expect(composer.locator('[data-skill="ask-matt"]')).toHaveText('$ask-matt · repo')
 })
 
 test('model harness collapse preferences survive an application restart', async () => {
@@ -6034,6 +6162,11 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(retry).toHaveCount(0)
   await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
   const estimateWidget = page.getByRole('region', { name: 'Difficulty estimate', exact: true })
+  const messageViewport = page.getByRole('region', { name: 'Conversation messages', exact: true })
+  const main = page.getByRole('main')
+  const messagesHeight = await messageViewport.evaluate((element) => element.clientHeight)
+  const mainHeight = await main.evaluate((element) => element.clientHeight)
+  expect(messagesHeight).toBeGreaterThan(mainHeight * 0.4)
   await expect(estimateWidget.getByText('Difficulty', { exact: true })).toBeVisible()
   await expect(estimateWidget.getByText('Scoped repository change.', { exact: true })).toBeHidden()
   await estimateWidget.locator('summary').click()
