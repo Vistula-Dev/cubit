@@ -113,7 +113,9 @@ function useAppState(): AppState {
           promotion,
           workspace,
           implementationRuns,
-          externalTask
+          externalTask,
+          sourceSpecification,
+          executionInput
         }) =>
           new WorkItem(
             projectId,
@@ -126,7 +128,9 @@ function useAppState(): AppState {
             promotion,
             workspace,
             implementationRuns,
-            externalTask
+            externalTask,
+            sourceSpecification,
+            executionInput
           )
       )
     projectsRef.current = nextProjects
@@ -365,6 +369,7 @@ function ProjectWorkspace({
 function WorkItemWorkspace({
   onBack,
   onOpenConversation,
+  onOpenIdea,
   planningConversationId,
   implementationConversationId,
   state,
@@ -372,6 +377,7 @@ function WorkItemWorkspace({
 }: {
   onBack: (permanent?: boolean) => void
   onOpenConversation: (conversationId: string) => void
+  onOpenIdea: (ideaId: string) => void
   planningConversationId: string | null
   implementationConversationId: string | null
   state: AppState
@@ -380,6 +386,7 @@ function WorkItemWorkspace({
   return (
     <WorkItemView
       key={workItem.id}
+      onOpenIdea={onOpenIdea}
       projectName={state.projects.find(({ id }) => id === workItem.projectId)?.name ?? 'Project'}
       onClose={onBack}
       onDelete={() => {
@@ -536,6 +543,8 @@ function WorkspaceTabContent({
       const idea = ideas.ideas.find((idea) => idea.id === content.entityId)
       return idea ? (
         <IdeaView
+          workItems={state.workItems}
+          onOpenWorkItem={(id) => tabs.open({ kind: 'workItem', entityId: id }, true, tab.id)}
           onSections={onIdeaSections}
           idea={idea}
           state={ideas}
@@ -599,6 +608,7 @@ function WorkspaceTabContent({
       const item = state.workItems.find(({ id }) => id === content.entityId)
       return item ? (
         <WorkItemWorkspace
+          onOpenIdea={(id) => tabs.open({ kind: 'idea', entityId: id }, true, tab.id)}
           implementationConversationId={
             conversations.find(
               ({ workItemId, purpose }) => workItemId === item.id && purpose === 'implementation'

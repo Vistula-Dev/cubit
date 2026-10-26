@@ -44,6 +44,8 @@ export function registerIntegrations(
     },
     () => settings.snapshot().settings['github.pullRequestTarget']
   )
+  projects.codeDependencyEvidence = (projectId, blockers) =>
+    github.codeDependencyEvidence(projectId, blockers)
   const broadcast = (): void => {
     void projects
       .request({ action: 'state' })

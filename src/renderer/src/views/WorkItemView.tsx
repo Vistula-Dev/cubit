@@ -1,3 +1,4 @@
+import WorkItemSource from '../components/WorkItemSource'
 import { StartPlanningModal } from '../components/StartPlanningModal'
 import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
@@ -12,6 +13,7 @@ import { useState } from 'react'
 import { useWorkItemEditor, type WorkItemEditor } from './useWorkItemEditor'
 
 interface WorkItemViewProps {
+  onOpenIdea: (ideaId: string) => void
   onClose: (permanent?: boolean) => void
   onDelete: () => void
   onEdit: (name: string, description: string, assistanceMode: boolean) => Promise<string | null>
@@ -125,6 +127,7 @@ function WorkItemActions({
 
 function WorkItemDetails({
   onClose,
+  onOpenIdea,
   onDelete,
   onOpenConversation,
   implementationConversationId,
@@ -156,6 +159,7 @@ function WorkItemDetails({
           onStarted={controls.started}
         />
       )}
+      <WorkItemSource workItem={workItem} onOpenIdea={onOpenIdea} />
       <WorkItemDetailsFields editor={editor} workItem={workItem} />
       <GitHubWorkItemSummary
         key={workItem.id}

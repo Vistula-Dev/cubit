@@ -59,6 +59,7 @@ export async function generateIdeaContent<T extends z.ZodType>(
     objective: idea.objective,
     findings: idea.findings,
     questions: idea.questions,
+    currentBreakdown: idea.breakdowns?.at(-1)?.content ?? null,
     currentSpecification: idea.revisions.at(-1)?.content ?? null,
     messages
   })

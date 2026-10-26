@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
+import { CodexConversation } from '../src/main/conversations/CodexConversation.ts'
 import { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { IdeaService } from '../src/main/ideas/IdeaService.ts'
 import type { ConversationSkillsEvent } from '../src/shared/conversations.ts'
@@ -95,6 +96,7 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
       const methodPath = require('node:path').join(process.cwd(),'method','SKILL.md');
       if (require('node:fs').existsSync(methodPath) && !p.input.some(item => item.type === 'skill' && item.path === methodPath)) throw Error('Missing selected specification method');
       const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
+      if (evidence.title === 'Cancelled generation') return;
       const latest = evidence.messages.filter(message => message.role === 'user').at(-1);
       const result = {
         problem: evidence.objective, intendedBehavior: latest.text,
@@ -107,6 +109,12 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
       if (evidence.title === 'Bad requirement') result.requirements[0].existingId = require('node:crypto').randomUUID();
       if (evidence.title === 'Missing evidence') result.requirements[0].sources = [];
       answer = evidence.title === 'Bad JSON' ? 'invalid' : JSON.stringify(result);
+    }
+    if (prompt.startsWith('Draft an end-to-end Idea task breakdown')) {
+      const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
+      const requirementId = evidence.currentSpecification.requirements[0].id;
+      const id = evidence.currentBreakdown?.tickets[0]?.id ?? require('node:crypto').randomUUID();
+      answer = JSON.stringify({tickets:[{id,title:'Deliver action colors',objective:'Implement accepted action colors',exclusions:'No layout changes',acceptanceCriteria:['Actions use accepted colors'],requirementIds:[requirementId],decisionIds:[],blockers:evidence.title === 'Cyclic breakdown' ? [{ticketId:id,kind:'code'}] : []}],deferrals:[]});
     }
     if (prompt.startsWith('Extract Idea discoveries')) {
       const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
@@ -765,7 +773,22 @@ test('generating from discussion returns an editable sourced draft without savin
     revisions: [],
     questions: [{ answer: null }]
   })
-  expect(await persistence.load()).toEqual(before)
+  const after = await persistence.load()
+  if (!before.ok || !after.ok) throw new Error('State unavailable')
+  expect(after.value).toEqual({
+    ...before.value,
+    ideas: before.value.ideas.map((record) =>
+      record.id === idea.id
+        ? {
+            ...record,
+            generatedSpecification: {
+              content: reply.generatedContent,
+              method: expect.objectContaining({ slot: 'specification' })
+            }
+          }
+        : record
+    )
+  })
   expect(shutdownFlush).not.toHaveBeenCalled()
   shutdownFlush.mockRestore()
   idea = await command({
@@ -822,7 +845,7 @@ test('generation does not block Idea commands and rejects a result when its inpu
   })
   jest.spyOn(conversations, 'draftIdeaSpecification').mockImplementation(() => {
     started()
-    return generated
+    return generated.then((content) => ({ content }))
   })
   const pending = ideas.request({
     action: 'generate',
@@ -936,3 +959,101 @@ test('Idea and research titles can be derived without asking the human to re-ent
     titleIsCustom: false
   })
 })
+
+test('fallback generation is cancellable, rejects concurrent generation, and preserves artifacts', async () => {
+  let idea = await prepareDraft('Cancelled generation')
+  idea = await command({
+    action: 'draft',
+    ideaId: idea.id,
+    baseRevisionId: null,
+    content: specification()
+  })
+  await conversations.flushIdeaConversations(idea.conversationIds)
+  let ready!: () => void
+  const started = new Promise<void>((resolve) => {
+    ready = resolve
+  })
+  const send = CodexConversation.prototype.send
+  jest.spyOn(CodexConversation.prototype, 'send').mockImplementation(async function (...args) {
+    await send.apply(this, args)
+    if (args[0].startsWith('Draft an Idea specification')) ready()
+  })
+  const before = await persistence.load()
+  const request = {
+    action: 'generate' as const,
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0],
+    baseRevisionId: idea.revisions[0].id
+  }
+  const pending = ideas.request(request)
+  await started
+  expect(
+    await ideas.request({
+      action: 'extract',
+      ideaId: idea.id,
+      conversationId: idea.conversationIds[0]
+    })
+  ).toMatchObject({ ok: true })
+  expect(await ideas.request(request)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('already active')
+  })
+  expect(await ideas.request({ action: 'cancelGeneration', ideaId: idea.id })).toMatchObject({
+    ok: true
+  })
+  expect(await pending).toMatchObject({ ok: false, error: expect.stringContaining('cancelled') })
+  expect(await persistence.load()).toEqual(before)
+})
+
+test.each(['Valid breakdown', 'Cyclic breakdown'])(
+  'runtime breakdown validates reviewed requirements and code blockers: %s',
+  async (title) => {
+    let idea = await prepareDraft(title)
+    idea = await command({
+      action: 'draft',
+      ideaId: idea.id,
+      baseRevisionId: null,
+      content: specification()
+    })
+    const revisionId = idea.revisions[0].id
+    expect(
+      await ideas.request({
+        action: 'generateBreakdown',
+        ideaId: idea.id,
+        conversationId: idea.conversationIds[0],
+        revisionId,
+        baseBreakdownId: null
+      })
+    ).toMatchObject({ ok: false, error: expect.stringContaining('Review') })
+    idea = await command({ action: 'review', ideaId: idea.id, revisionId })
+    const before = await persistence.load()
+    const generated = await ideas.request({
+      action: 'generateBreakdown',
+      ideaId: idea.id,
+      conversationId: idea.conversationIds[0],
+      revisionId,
+      baseBreakdownId: null
+    })
+    if (title === 'Cyclic breakdown') {
+      expect(generated).toMatchObject({ ok: false, error: expect.stringContaining('itself') })
+      expect(await persistence.load()).toEqual(before)
+    } else {
+      expect(generated).toMatchObject({
+        ok: true,
+        ideas: [
+          {
+            breakdowns: [
+              {
+                content: {
+                  tickets: [
+                    { requirementIds: [idea.revisions[0].content.requirements[0].id], blockers: [] }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      })
+    }
+  }
+)

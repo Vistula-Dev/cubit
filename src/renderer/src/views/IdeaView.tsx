@@ -1,3 +1,5 @@
+import IdeaDelivery from '../components/IdeaDelivery'
+import type { WorkItem } from '../models/WorkItem'
 import { ActionIcon, Button, Group, Menu, Text, Title } from '@mantine/core'
 import { DotsThreeIcon } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
@@ -22,6 +24,8 @@ import ConversationView from './ConversationView'
 
 type IdeaViewMode = 'discussion' | 'specification'
 interface IdeaViewProps extends IdeaWorkspaceContext {
+  workItems: WorkItem[]
+  onOpenWorkItem: (id: string) => void
   onSections: (sections: SupportingPanelSection[] | null) => void
 }
 
@@ -242,8 +246,10 @@ function IdeaEditor({
   onDiscussion,
   sidebar,
   discussion,
-  conversationId
+  conversationId,
+  delivery
 }: {
+  delivery: React.ReactNode
   mode: IdeaViewMode
   onDiscussion: () => void
   sidebar: IdeaSidebarContext
@@ -268,6 +274,7 @@ function IdeaEditor({
           active={mode === 'specification'}
           conversationId={conversationId}
         />
+        {delivery}
       </section>
     </>
   )
@@ -421,6 +428,7 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
       {props.state.error && !workspace.dialog && <Text role="alert">{props.state.error}</Text>}
       {workspace.researchError && <Text role="alert">{workspace.researchError}</Text>}
       <IdeaEditor
+        delivery={<IdeaDelivery {...props} conversationId={workspace.discussion.selectedId} />}
         mode={workspace.mode}
         conversationId={workspace.discussion.selectedId}
         onDiscussion={() => workspace.setMode('discussion')}

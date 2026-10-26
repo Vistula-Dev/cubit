@@ -95,6 +95,18 @@ lines.on('line', (line) => {
       if (latest.text === 'FAIL_SPECIFICATION') specificationResponse = 'invalid JSON'
     }
     const extractionPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Extract Idea discoveries'))?.text
+    const breakdownPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Draft an end-to-end Idea task breakdown'))?.text
+    let breakdownResponse
+    if (breakdownPrompt) {
+      const context = JSON.parse(breakdownPrompt.split('\nContext:\n')[1])
+      breakdownResponse = JSON.stringify({tickets:[{
+        id:context.currentBreakdown?.tickets[0]?.id ?? require('node:crypto').randomUUID(),
+        title:'Deliver action indicators', objective:context.currentSpecification.intendedBehavior,
+        exclusions:'No automatic execution', acceptanceCriteria:['Indicators use the reviewed color'],
+        requirementIds:context.currentSpecification.requirements.map(requirement=>requirement.id),
+        decisionIds:context.currentSpecification.decisionIds, blockers:[]
+      }],deferrals:[]})
+    }
     let extractionResponse
     if (extractionPrompt) {
       const context = JSON.parse(extractionPrompt.split('\nContext:\n')[1])
@@ -120,7 +132,7 @@ lines.on('line', (line) => {
     reply({ turn: { id, status: 'inProgress' } })
     const timers = []
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: breakdownResponse || extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
@@ -238,6 +250,118 @@ async function openIdeas(): Promise<void> {
   await expect(page.locator('[aria-label="Workspace editors"]')).toBeAttached()
   await page.getByRole('button', { name: 'Ideas', exact: true }).click()
 }
+
+test('reviewed Idea delivery generates editable slices, creates one local batch, retains sources and adopts changes after restart', async () => {
+  test.setTimeout(90_000)
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  const repository = join(userData, 'delivery-repository')
+  await mkdir(repository)
+  execFileSync('git', ['init', repository], { windowsHide: true })
+  await createProject(repository)
+  await openIdeas()
+  await page
+    .getByRole('textbox', { name: 'Idea title', exact: true })
+    .fill('Local delivery journey')
+  await page
+    .getByRole('textbox', { name: 'Objective', exact: true })
+    .fill('Recognizable action indicators')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  await page
+    .getByRole('textbox', { name: 'Message Codex' })
+    .fill('Use indigo for action indicators')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
+    'Retained response'
+  )
+  await openIdeaSpecification()
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await page.getByRole('button', { name: 'Review revision 1', exact: true }).click()
+  await page.getByRole('button', { name: 'Generate task breakdown', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Ticket title', exact: true })).toHaveValue(
+    'Deliver action indicators'
+  )
+  await expect(
+    page.getByRole('button', { name: 'Create local Work Item batch', exact: true })
+  ).toBeDisabled()
+  await page.getByRole('button', { name: 'Split ticket', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Ticket title', exact: true })).toHaveCount(2)
+  await page
+    .getByRole('textbox', { name: 'Ticket title', exact: true })
+    .last()
+    .fill('Second indicator slice')
+  await page.getByRole('button', { name: 'Remove ticket', exact: true }).last().click()
+  await expect(page.getByRole('textbox', { name: 'Ticket title', exact: true })).toHaveCount(1)
+  await page
+    .getByRole('textbox', { name: 'Ticket title', exact: true })
+    .fill('Reviewed action indicators')
+  await page.getByRole('button', { name: 'Save breakdown draft', exact: true }).click()
+  await page.getByRole('button', { name: 'Mark breakdown reviewed', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Create local Work Item batch', exact: true })
+  ).toBeDisabled()
+  await page.getByRole('button', { name: 'Idea overview', exact: true }).click()
+  await page.getByRole('button', { name: 'Attach Project', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Attach existing Project', exact: true }).click()
+  await page.getByRole('option', { name: 'E2E project', exact: true }).click()
+  await page
+    .getByRole('dialog', { name: 'Project context', exact: true })
+    .getByRole('button', { name: 'Attach Project', exact: true })
+    .click()
+  await page.getByRole('button', { name: 'Create local Work Item batch', exact: true }).click()
+  await expect(
+    page.getByRole('button', { name: 'Open Work Item: Reviewed action indicators', exact: true })
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Reconcile local batch', exact: true }).click()
+  const persisted = await page.evaluate(async () => {
+    const projects = await window.api.projects.request({ action: 'state' })
+    const ideas = await window.api.ideas.request({ action: 'state' })
+    if (!projects.ok || !ideas.ok) throw Error('Cannot read delivery state')
+    return { items: projects.workItems, idea: ideas.ideas[0] }
+  })
+  expect(persisted.items).toHaveLength(1)
+  expect(persisted.items[0]).toMatchObject({
+    workspace: null,
+    implementationRuns: [],
+    sourceSpecification: { ideaId: persisted.idea.id },
+    executionInput: { ticket: { title: 'Reviewed action indicators' } }
+  })
+  await page
+    .getByRole('button', { name: 'Open Work Item: Reviewed action indicators', exact: true })
+    .click()
+  await expect(
+    page.getByRole('button', { name: 'Open source Idea and specification', exact: true })
+  ).toBeVisible()
+  await page.getByText('Accepted execution scope', { exact: true }).click()
+  await expect(
+    page.getByText('Requirement: Use indigo for action indicators', { exact: true })
+  ).toBeVisible()
+  await page
+    .getByRole('button', { name: 'Open source Idea and specification', exact: true })
+    .click()
+  await openIdeaSpecification(true)
+  await page
+    .getByRole('textbox', { name: 'Constraints', exact: true })
+    .fill('High contrast indicators')
+  await page.getByRole('button', { name: 'Save specification draft', exact: true }).click()
+  await page.getByRole('button', { name: 'Review revision 2', exact: true }).click()
+  await expect(page.getByText('Accepted scope changed', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Adopt reviewed specification', exact: true }).click()
+  await expect(page.getByText('Current accepted specification', { exact: true })).toBeVisible()
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/specification-local-delivery.png')
+  })
+  expect(errors).toEqual([])
+  await app!.close()
+  app = undefined
+  await launchApp()
+  const restored = await page.evaluate(async () => window.api.projects.request({ action: 'state' }))
+  expect(restored.ok && restored.workItems).toHaveLength(1)
+  if (!restored.ok) throw Error(restored.error)
+  expect(restored.workItems[0].executionInput?.constraints).toBe('High contrast indicators')
+  expect(restored.workItems[0].timeline.at(-1)?.type).toBe('moved_to_draft')
+})
 
 test('Idea results follow the planning pattern with a readable proposal and explicit editing and review', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))

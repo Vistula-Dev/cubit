@@ -32,6 +32,10 @@ import {
 } from '../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../shared/planning.ts'
 import {
+  assertCodeDependencyBase,
+  type CodeDependencyEvidenceProvider
+} from './codeDependencyReadiness.ts'
+import {
   PersistenceService,
   type PersistedAppState,
   type PersistenceResult
@@ -48,6 +52,9 @@ export class ProjectService {
   private workItemDeleted: (workItemId: string) => void = () => {}
   private workspaceCreated: (workItemId: string) => void = () => {}
   beforeWorkItemExecution: (workItemId: string) => Promise<void> = async () => {}
+  codeDependencyEvidence: CodeDependencyEvidenceProvider = async () => {
+    throw new Error('Prerequisite delivery is unavailable. Connect GitHub and retry.')
+  }
 
   constructor(persistence: PersistenceService) {
     this.persistence = persistence
@@ -157,7 +164,37 @@ export class ProjectService {
     } catch {
       throw new Error('Work Item Workspace no longer matches its recorded branch and base.')
     }
+    await this.assertCodeDependencies(
+      workItem,
+      state.value,
+      path,
+      workItem.workspace.baseCommit,
+      false
+    )
     return repository.path
+  }
+
+  private async assertCodeDependencies(
+    workItem: WorkItemData,
+    state: PersistedAppState,
+    cwd: string,
+    baseCommit: string,
+    requireCurrentTarget: boolean
+  ): Promise<void> {
+    const blockers = workItem.executionInput?.blockerWorkItemIds ?? []
+    if (!blockers.length) return
+    if (
+      blockers.some(
+        (id) =>
+          id === workItem.id ||
+          !state.workItems.some((item) => item.id === id && item.projectId === workItem.projectId)
+      )
+    )
+      throw new Error(
+        'A code prerequisite is missing or belongs to another Project. Review the breakdown.'
+      )
+    const evidence = await this.codeDependencyEvidence(workItem.projectId, blockers)
+    await assertCodeDependencyBase(cwd, baseCommit, blockers, evidence, requireCurrentTarget)
   }
 
   async prepareWorkItemExecutionDirectory(workItemId: string): Promise<string> {
@@ -182,6 +219,7 @@ export class ProjectService {
       windowsHide: true
     })
     const baseCommit = stdout.trim()
+    await this.assertCodeDependencies(workItem, state.value, cwd, baseCommit, true)
     const sourceRef = (
       await executeFile('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd, windowsHide: true })
     ).stdout.trim()
@@ -473,6 +511,19 @@ export class ProjectService {
       }
     }
     if (command.action === 'deleteWorkItem') {
+      if (
+        state.workItems.some((item) =>
+          item.executionInput?.blockerWorkItemIds.includes(command.workItemId)
+        )
+      )
+        return {
+          ok: false as const,
+          error: {
+            code: 'invalid' as const,
+            message:
+              'This Work Item is a required code prerequisite. Review its dependent work before deleting it.'
+          }
+        }
       const deleting = state.workItems.find(({ id }) => id === command.workItemId)
       if (!deleting)
         return {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { executionInputSchema } from './executionInput.ts'
 import {
   attachmentMaxFileBytes,
   attachmentMaxFiles,
@@ -101,6 +102,7 @@ export const conversationTurnRecordSchema = z
     diff: z.string().max(10_000_000).optional(),
     implementationPlan: implementationPlanSchema.optional(),
     method: skillMethodSchema.optional(),
+    executionInput: executionInputSchema.optional(),
     createdAt: timestamp,
     updatedAt: timestamp,
     runId: id.nullable().default(null)

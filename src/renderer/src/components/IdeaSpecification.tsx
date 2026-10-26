@@ -519,7 +519,19 @@ function DraftGenerationControls({
               ? `Revision ${draft.revision.number}${reviewed ? ' · Reviewed' : ' · Draft'}`
               : 'No specification yet'}
       </Badge>
-      <SpecificationDraftMenu draft={draft} archived={archived} />
+      <Group>
+        {draft.pending && (
+          <Button
+            className={ideaButtonClass}
+            onClick={() =>
+              void window.api.ideas.request({ action: 'cancelGeneration', ideaId: idea.id })
+            }
+          >
+            Cancel generation
+          </Button>
+        )}
+        <SpecificationDraftMenu draft={draft} archived={archived} />
+      </Group>
     </Group>
   )
 }

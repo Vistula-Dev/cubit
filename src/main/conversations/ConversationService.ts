@@ -1,4 +1,7 @@
 import { generateCommitMessage } from './generateCommitMessage.ts'
+import { generateBreakdown } from '../ideas/generateBreakdown.ts'
+import { executionInputContext, type ExecutionInput } from '../../shared/executionInput.ts'
+import type { BreakdownContent, ExecutionMethods } from '../../shared/ideaDelivery.ts'
 import { generateSpecification } from '../ideas/generateSpecification.ts'
 import { extractDiscussion } from '../ideas/extractDiscussion.ts'
 import type { IdeaGenerationInput } from '../ideas/generateIdeaContent.ts'
@@ -16,7 +19,7 @@ import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { ConversationModelTarget, ConversationRequest } from '../../shared/conversations.ts'
 import { execFile } from 'node:child_process'
 import type { Idea, SpecificationContent, IdeaDiscussionSuggestions } from '../../shared/ideas.ts'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, isAbsolute, sep } from 'node:path'
@@ -42,6 +45,7 @@ import type { PersistenceResult } from '../persistence/AtomicJsonFile.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import {
   createWorkItemTimelineEntry,
+  getCurrentWorkItemTimeline,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
@@ -70,6 +74,10 @@ interface ConversationSkillCacheEntry {
 }
 
 export class ConversationService {
+  private readonly ideaGenerators = new Map<
+    string,
+    { generator?: CodexConversation; cancelled: boolean }
+  >()
   private readonly skillTools = new WeakMap<ConversationSkill[], string[]>()
   private readonly skillMethods = new SkillMethods((catalog) => this.skillTools.get(catalog) ?? [])
   private readonly recordedPlanningEvents = new Set<string>()
@@ -499,8 +507,9 @@ export class ConversationService {
             throw new Error('Planning is already starting.')
           if (linkedWorkItem && !governed && !canContinuePlanning(linkedWorkItem))
             throw new Error('Start planning from the Work Item to generate a difficulty estimate.')
-          let cwd =
-            governed || linkedWorkItem?.workspace
+          let cwd = governed
+            ? await this.checkImplementationReadiness(current.workItemId!)
+            : linkedWorkItem?.workspace
               ? await this.workItemDirectory(current.workItemId!)
               : await this.conversationDirectory(conversation.projection())
           const planning = Boolean(linkedWorkItem && !governed)
@@ -594,10 +603,15 @@ export class ConversationService {
               )
             return matching[0]
           })
+          if (governed) await this.checkImplementationReadiness(current.workItemId!)
+          const executionInput = governed ? governed.executionInput : linkedWorkItem?.executionInput
           const pinned = governed
-            ? (governed.method ?? emptySkillMethod('implementation'))
+            ? (governed.executionInput?.methods.implementation ??
+              governed.method ??
+              emptySkillMethod('implementation'))
             : planning || idea
-              ? current.turns.findLast((turn) => turn.method)?.method
+              ? (executionInput?.methods.planning ??
+                current.turns.findLast((turn) => turn.method)?.method)
               : undefined
           const method = await this.prepareMethod(
             conversation,
@@ -624,6 +638,7 @@ export class ConversationService {
               governed ? { runId: governed.id, profile: governed.profile } : undefined,
               {
                 method,
+                executionInput,
                 validateMethod: method?.selected.length
                   ? async () =>
                       this.skillMethods.validate(
@@ -831,6 +846,10 @@ export class ConversationService {
   }
 
   async processStopped(): Promise<void> {
+    for (const active of this.ideaGenerators.values()) {
+      active.cancelled = true
+      await active.generator?.processStopped()
+    }
     for (const task of this.planningTasks.values()) task.controller.abort()
     await Promise.all(
       [...this.conversations.values()].map((conversation) => conversation.processStopped())
@@ -838,6 +857,9 @@ export class ConversationService {
   }
 
   async flush(): Promise<void> {
+    await Promise.all(
+      [...this.ideaGenerators.keys()].map((id) => this.cancelIdeaGeneration(id.split(':')[0]))
+    )
     for (const task of this.planningTasks.values()) task.controller.abort()
     await Promise.all([...this.conversations.values()].map((conversation) => conversation.stop()))
     await Promise.all([...this.planningTasks.values()].map(({ done }) => done))
@@ -1066,12 +1088,53 @@ export class ConversationService {
       if (pinned) {
         if (!pinned.selected.length && !direct.length) return { ...pinned, dispatched: [] }
         const catalog = await this.loadSkills(conversation.id, target, true, cwd)
-        await this.skillMethods.validate(pinned, catalog)
-        if (direct.some(({ id }) => !pinned.selected.some((skill) => skill.id === id)))
+        const state = await this.persistence?.load()
+        if (state && !state.ok) throw new Error(state.error.message)
+        const repository = state?.ok
+          ? state.value.projects.find(({ id }) => id === conversation.projectId)?.repositoryLocation
+          : undefined
+        const relocate = (path: string): string => {
+          if (!repository) return path
+          const local = relative(repository, path)
+          return !isAbsolute(local) && local !== '..' && !local.startsWith(`..${sep}`)
+            ? resolve(cwd, local)
+            : path
+        }
+        const selected = pinned.selected.map((skill) => {
+          const path = relocate(skill.path)
+          if (path === skill.path) return skill
+          const current = catalog.find(
+            (entry) =>
+              entry.scope === skill.scope &&
+              entry.name === skill.name &&
+              resolve(entry.path) === path
+          )
+          if (!current)
+            throw new Error(`Selected skill ${skill.name} is missing in the Work Item Workspace.`)
+          // Package digests include absolute filenames; only relocate paths, preserving accepted contents.
+          const files = skill.files.map((file) => ({ ...file, path: relocate(file.path) }))
+          return {
+            ...skill,
+            id: current.id,
+            path: current.path,
+            files,
+            digest: createHash('sha256').update(JSON.stringify(files)).digest('hex')
+          }
+        })
+        const mapped = {
+          ...pinned,
+          selected,
+          inputs: pinned.inputs.map(
+            (id) => selected[pinned.selected.findIndex((skill) => skill.id === id)]!.id
+          ),
+          dispatched: []
+        }
+        await this.skillMethods.validate(mapped, catalog)
+        if (direct.some(({ id }) => !mapped.selected.some((skill) => skill.id === id)))
           throw new Error(
             'This attempt pins a different method. Review and start a new attempt to change skills.'
           )
-        return { ...pinned, dispatched: [] }
+        return mapped
       }
       const state = await this.persistence?.load()
       if (state && !state.ok) throw new Error(state.error.message)
@@ -1226,10 +1289,84 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     idea: Idea,
     records: ConversationRecord[],
     conversationId: string
-  ): Promise<SpecificationContent> {
-    const input = await this.ideaGenerationInput(idea, records, conversationId)
-    const context = await this.advisoryMethodContext(idea, conversationId, 'specification')
-    return generateSpecification({ ...input, ...context })
+  ): Promise<{ content: SpecificationContent; method?: SkillMethod }> {
+    return this.generateIdeaArtifact(
+      idea,
+      records,
+      conversationId,
+      'specification',
+      generateSpecification
+    )
+  }
+
+  async draftIdeaBreakdown(
+    idea: Idea,
+    records: ConversationRecord[],
+    conversationId: string
+  ): Promise<{ content: BreakdownContent; method?: SkillMethod }> {
+    return this.generateIdeaArtifact(idea, records, conversationId, 'tickets', generateBreakdown)
+  }
+
+  private async generateIdeaArtifact<T>(
+    idea: Idea,
+    records: ConversationRecord[],
+    conversationId: string,
+    slot: 'discovery' | 'specification' | 'tickets',
+    generate: (input: IdeaGenerationInput) => Promise<T>
+  ): Promise<{ content: T; method?: SkillMethod }> {
+    const generationId = `${idea.id}:${slot === 'discovery' ? 'discovery' : 'artifact'}`
+    if (this.ideaGenerators.has(generationId)) throw new Error('Idea generation is already active.')
+    const active: { generator?: CodexConversation; cancelled: boolean } = { cancelled: false }
+    this.ideaGenerators.set(generationId, active)
+    try {
+      const input = await this.ideaGenerationInput(idea, records, conversationId)
+      const context = await this.advisoryMethodContext(idea, conversationId, slot)
+      active.generator = context.generator
+      if (active.cancelled) throw new Error('Idea generation was cancelled.')
+      const content = await generate({ ...input, ...context })
+      if (active.cancelled) throw new Error('Idea generation was cancelled.')
+      return {
+        content,
+        method: context.generator?.projection().turns.at(-1)?.method ?? context.method
+      }
+    } finally {
+      active.generator?.dispose()
+      this.ideaGenerators.delete(generationId)
+    }
+  }
+
+  async cancelIdeaGeneration(ideaId: string): Promise<void> {
+    await Promise.all(
+      [...this.ideaGenerators]
+        .filter(([id]) => id.startsWith(`${ideaId}:`))
+        .map(async ([, active]) => {
+          active.cancelled = true
+          await active.generator?.stop('Idea generation was cancelled.')
+        })
+    )
+  }
+
+  async captureIdeaExecutionMethods(idea: Idea, conversationId: string): Promise<ExecutionMethods> {
+    const source = this.conversations.get(conversationId)
+    if (!idea.projectId || !source || !idea.conversationIds.includes(conversationId))
+      throw new Error('Attach one Project and choose a Conversation belonging to this Idea.')
+    const target = source.projection().target ?? this.defaultTarget()
+    if (!target) throw new Error('Select a Model Target before creating work.')
+    this.validatePlanningTarget(target)
+    const cwd = await this.ideaDirectory(idea)
+    const temporary = new CodexConversation(idea.projectId, () => {}, undefined, target)
+    try {
+      return {
+        planning:
+          (await this.prepareMethod(temporary, cwd, [], 'planning')) ??
+          emptySkillMethod('planning'),
+        implementation:
+          (await this.prepareMethod(temporary, cwd, [], 'implementation')) ??
+          emptySkillMethod('implementation')
+      }
+    } finally {
+      temporary.dispose()
+    }
   }
 
   async advisoryMethodContext(
@@ -1247,21 +1384,23 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       sourceIdeaId: idea.id,
       target: source.projection().target ?? this.defaultTarget()
     }
-    const generator = this.create(idea.projectId, record)
+    let generator = this.create(idea.projectId, record)
     const method = await this.prepareMethod(generator, cwd, [], slot)
-    if (!method?.selected.length) {
+    if (method?.selected.length) this.conversations.set(generator.id, generator)
+    else {
       generator.dispose()
-      return {}
+      generator = new CodexConversation(idea.projectId, () => {}, record, record.target)
     }
-    this.conversations.set(generator.id, generator)
     return {
       method,
       generator,
-      validateMethod: async () =>
-        this.skillMethods.validate(
-          method,
-          await this.loadSkills(generator.id, record.target, true, cwd)
-        )
+      validateMethod: method
+        ? async () =>
+            this.skillMethods.validate(
+              method,
+              await this.loadSkills(generator.id, record.target, true, cwd)
+            )
+        : undefined
     }
   }
 
@@ -1270,7 +1409,9 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     records: ConversationRecord[],
     conversationId: string
   ): Promise<IdeaDiscussionSuggestions> {
-    return extractDiscussion(await this.ideaGenerationInput(idea, records, conversationId))
+    return (
+      await this.generateIdeaArtifact(idea, records, conversationId, 'discovery', extractDiscussion)
+    ).content
   }
 
   private async ideaGenerationInput(
@@ -1541,14 +1682,19 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
   private async startPlanning(
-    request: Extract<ConversationRequest, { action: 'startPlanning' }>
+    request: Extract<ConversationRequest, { action: 'startPlanning' }>,
+    restarting = false
   ): Promise<ConversationReply> {
     this.validatePlanningTarget(request.estimateTarget)
     this.validatePlanningTarget(request.planningTarget)
     const reply = await this.bindWorkItem(request.workItemId)
     if (!reply.ok || !reply.conversation) return reply
     const conversation = this.conversations.get(reply.conversation.id)!
-    if (conversation.active || this.planningTasks.has(conversation.id))
+    if (
+      conversation.active ||
+      this.planningTasks.has(conversation.id) ||
+      (!restarting && this.runTransitions.has(conversation.id))
+    )
       throw new Error('Planning is already starting.')
     const runId = randomUUID()
     this.claimRun(runId)
@@ -1572,12 +1718,19 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           const workItem = state.value.workItems.find(({ id }) => id === request.workItemId)
           if (!workItem) throw new Error('Work Item was not found.')
           const cwd = await this.conversationDirectory(conversation.projection())
-          const method = await this.prepareMethod(conversation, cwd, [], 'planning')
+          const method = await this.prepareMethod(
+            conversation,
+            cwd,
+            [],
+            'planning',
+            workItem.executionInput?.methods.planning
+          )
           const estimate = await this.estimateDifficulty(
             {
               cwd,
               workItemName: workItem.name,
-              workItemDescription: workItem.description,
+              workItemDescription:
+                workItem.description + executionInputContext(workItem.executionInput),
               workItemId: workItem.id,
               runId,
               target: request.estimateTarget
@@ -1604,6 +1757,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
             {
               permission: 'restricted',
               newAttempt: true,
+              executionInput: workItem.executionInput,
               method,
               validateMethod: method?.selected.length
                 ? async () =>
@@ -1670,6 +1824,12 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     try {
       const item = await this.planningWorkItem(conversation.workItemId)
       const proposal = getPlanningProposal(conversation, item)
+      if (
+        item.executionInput &&
+        conversation.turns.find(({ id }) => id === proposalId)?.executionInput?.id !==
+          item.executionInput.id
+      )
+        throw new Error('The accepted Idea input changed. Generate a new plan before accepting.')
       if (!proposal || proposal.id !== proposalId)
         throw new Error('The plan proposal changed. Review the current proposal.')
       const implementation = [...this.conversations.values()].find(
@@ -1707,7 +1867,10 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         methodDirectory,
         [],
         'implementation',
-        priorRun ? (priorRun.method ?? emptySkillMethod('implementation')) : undefined,
+        priorRun?.executionInput?.methods.implementation ??
+          priorRun?.method ??
+          item.executionInput?.methods.implementation,
+
         target
       )
       const saved = await this.persistence.update((state) => {
@@ -1722,6 +1885,18 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           return {
             ok: false,
             error: { code: 'invalid', message: 'Wait for planning to finish before accepting.' }
+          }
+        if (
+          workItem.executionInput &&
+          latest.turns.find(({ id }) => id === proposalId)?.executionInput?.id !==
+            workItem.executionInput.id
+        )
+          return {
+            ok: false,
+            error: {
+              code: 'invalid',
+              message: 'The accepted Idea input changed. Generate a new plan before accepting.'
+            }
           }
         const proposal = getPlanningProposal(latest, workItem)
         if (!proposal)
@@ -1821,7 +1996,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     profile: ExecutionProfile,
     reservedId: string,
     followUp?: string,
-    pinnedMethod?: SkillMethod
+    pinnedMethod?: SkillMethod,
+    pinnedInput?: ExecutionInput
   ): Promise<ConversationReply> {
     if (!this.persistence) throw new Error('Implementation is unavailable.')
     const conversation = this.conversations.get(conversationId)
@@ -1852,10 +2028,19 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       throw new Error('Choose a supported reasoning effort.')
     const cwd = await this.prepareWorkItemDirectory(workItem.id)
     const method =
-      pinnedMethod ?? (await this.prepareMethod(conversation, cwd, [], 'implementation'))
+      pinnedMethod ??
+      (await this.prepareMethod(
+        conversation,
+        cwd,
+        [],
+        'implementation',
+        workItem.executionInput?.methods.implementation
+      ))
+    const executionInput = pinnedInput ?? workItem.executionInput
     const run: ImplementationRun = {
       id: reservedId,
       profile,
+      ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
       ...(method ? { method } : {}),
       status: 'starting',
       startedAt: new Date().toISOString(),
@@ -1969,6 +2154,15 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     })
   }
 
+  private async checkImplementationReadiness(workItemId: string): Promise<string> {
+    try {
+      await this.beforeWorkItemExecution(workItemId)
+      return await this.workItemDirectory(workItemId)
+    } catch (error) {
+      throw new SkillMethodError(errorMessage(error))
+    }
+  }
+
   private async sendImplementation(
     conversation: CodexConversation,
     cwd: string,
@@ -1976,12 +2170,13 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     prompt: string
   ): Promise<void> {
     await this.turnDiffTasks.get(conversation.id)
+    await this.checkImplementationReadiness(conversation.projection().workItemId!)
     const method = await this.prepareMethod(
       conversation,
       cwd,
       [],
       'implementation',
-      run.method ?? emptySkillMethod('implementation')
+      run.executionInput?.methods.implementation ?? run.method ?? emptySkillMethod('implementation')
     )
     const before = await this.snapshotTree(cwd)
     await conversation.send(
@@ -1995,6 +2190,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         promptOrigin: 'injected'
       },
       {
+        executionInput: run.executionInput,
         method,
         validateMethod: method?.selected.length
           ? async () =>
@@ -2050,11 +2246,49 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           previous?.type !== 'planning_requested'
         )
           throw new SkillMethodError('Planning cannot restart at the current Stage.')
-        return await this.startPlanning({
-          action: 'startPlanning',
-          workItemId: item.id,
-          ...previous.payload
-        })
+        if (item.executionInput) {
+          const cwd = await this.conversationDirectory(conversation.projection())
+          const method = await this.prepareMethod(
+            conversation,
+            cwd,
+            [],
+            'planning',
+            undefined,
+            previous.payload.planningTarget
+          )
+          const executionInput = {
+            ...item.executionInput,
+            id: randomUUID(),
+            createdAt: new Date().toISOString(),
+            methods: {
+              ...item.executionInput.methods,
+              planning: method ?? emptySkillMethod('planning')
+            }
+          }
+          const saved = await this.persistence.update((latest) => {
+            const workItem = latest.workItems.find(({ id }) => id === item.id)
+            if (workItem?.executionInput?.id !== item.executionInput?.id)
+              throw new Error('The accepted Idea input changed. Retry restarting planning.')
+            return {
+              ok: true,
+              value: {
+                ...latest,
+                workItems: latest.workItems.map((workItem) =>
+                  workItem.id === item.id ? { ...workItem, executionInput } : workItem
+                )
+              }
+            }
+          })
+          if (!saved.ok) throw new SkillMethodError(saved.error.message)
+        }
+        return await this.startPlanning(
+          {
+            action: 'startPlanning',
+            workItemId: item.id,
+            ...previous.payload
+          },
+          true
+        )
       }
       const prior = current.implementationRun
       if (
@@ -2099,7 +2333,18 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         prior.profile,
         reservation,
         `Continue the accepted Implementation Plan using this newly reviewed method. Preserve all existing workspace work. Never create commits or interact with remotes.\n\n${approvedImplementationPlan(item)}`,
-        method
+        method,
+        prior.executionInput
+          ? {
+              ...prior.executionInput,
+              id: randomUUID(),
+              createdAt: new Date().toISOString(),
+              methods: {
+                ...prior.executionInput.methods,
+                implementation: method ?? emptySkillMethod('implementation')
+              }
+            }
+          : undefined
       )
     } finally {
       this.runTransitions.delete(conversationId)
@@ -2599,8 +2844,13 @@ function planningIsAccepted(workItem?: WorkItemData): boolean {
 }
 
 function approvedImplementationPlan(workItem?: WorkItemData): string | null {
-  if (!workItem?.timeline.some(({ type }) => type === 'implementation_plan_accepted')) return null
-  return getSavedPlans(workItem).at(-1)?.content ?? null
+  if (!workItem) return null
+  const accepted = getCurrentWorkItemTimeline(workItem.timeline).findLast(
+    ({ type }) => type === 'implementation_plan_accepted'
+  )
+  return accepted?.type === 'implementation_plan_accepted'
+    ? (accepted.payload?.content ?? null)
+    : null
 }
 
 function publicSkills(skills: Array<ConversationSkill & { path: string }>): ConversationSkill[] {
@@ -2686,6 +2936,7 @@ function toRecord(conversation: Conversation): ConversationRecord {
       error: turn.error,
       ...(turn.implementationPlan ? { implementationPlan: turn.implementationPlan } : {}),
       ...(turn.method ? { method: turn.method } : {}),
+      ...(turn.executionInput ? { executionInput: turn.executionInput } : {}),
       ...(turn.diff ? { diff: turn.diff } : {}),
       createdAt: turn.createdAt,
       updatedAt: turn.updatedAt

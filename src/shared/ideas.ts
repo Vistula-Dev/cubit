@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
+import { skillMethodSchema } from './skillMethods.ts'
 
 const id = z.uuid()
 const text = z.string().trim().min(1).max(100_000)
@@ -51,7 +53,8 @@ export const specificationRevisionSchema = z
     ),
     decisions: z.array(z.object({ id, text, sources }).strict()),
     createdAt: z.iso.datetime(),
-    reviewedAt: z.iso.datetime().nullable()
+    reviewedAt: z.iso.datetime().nullable(),
+    method: skillMethodSchema.optional()
   })
   .strict()
 export type SpecificationRevision = z.infer<typeof specificationRevisionSchema>
@@ -88,6 +91,11 @@ export const ideaSchema = z
       )
       .max(1000),
     revisions: z.array(specificationRevisionSchema).max(1000),
+    breakdowns: z.array(breakdownRevisionSchema).max(1000).optional(),
+    generatedSpecification: z
+      .object({ content: specificationContentSchema, method: skillMethodSchema.optional() })
+      .strict()
+      .optional(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime()
   })
@@ -95,6 +103,40 @@ export const ideaSchema = z
 export type Idea = z.infer<typeof ideaSchema>
 
 export const ideaRequestSchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('generateBreakdown'),
+      ideaId: id,
+      conversationId: id,
+      revisionId: id,
+      baseBreakdownId: id.nullable()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('saveBreakdown'),
+      ideaId: id,
+      revisionId: id,
+      baseBreakdownId: id.nullable(),
+      content: breakdownContentSchema
+    })
+    .strict(),
+  z.object({ action: z.literal('reviewBreakdown'), ideaId: id, breakdownId: id }).strict(),
+  z
+    .object({ action: z.literal('createBatch'), ideaId: id, breakdownId: id, conversationId: id })
+    .strict(),
+  z
+    .object({
+      action: z.literal('adoptSpecification'),
+      ideaId: id,
+      workItemId: id,
+      revisionId: id,
+      inputId: id,
+      mode: z.enum(['adopt', 'followUp']),
+      conversationId: id
+    })
+    .strict(),
+  z.object({ action: z.literal('cancelGeneration'), ideaId: id }).strict(),
   z.object({ action: z.literal('state') }).strict(),
   z
     .object({

@@ -1,3 +1,4 @@
+import { executionInputContext, type ExecutionInput } from '../../shared/executionInput.ts'
 import { randomUUID } from 'node:crypto'
 import { implementationPlanSchema } from '../../shared/implementationPlan.ts'
 import { extractImplementationPlan } from '../../shared/planning.ts'
@@ -163,6 +164,7 @@ export class CodexConversation {
     skills: Array<ConversationSkill & { path: string }> = [],
     governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' },
     options: {
+      executionInput?: ExecutionInput
       method?: SkillMethod
       validateMethod?: () => Promise<void>
       newAttempt?: boolean
@@ -185,6 +187,9 @@ export class CodexConversation {
       id: randomUUID(),
       messages: [this.message('user', prompt, now)],
       activities: [],
+      ...(options.executionInput
+        ? { executionInput: structuredClone(options.executionInput) }
+        : {}),
       ...(options.method ? { method: { ...options.method, dispatched: [] } } : {}),
       promptOrigin: governed?.promptOrigin ?? options.promptOrigin ?? 'user',
       attachmentNames: options.attachments?.map(({ name }) => name) ?? [],
@@ -305,6 +310,7 @@ export class CodexConversation {
           }
         }
       })()
+      const contextPrompt = prompt + executionInputContext(turn.executionInput)
       const turnPrompt = restoredFromHistory
         ? `The provider session was lost. Continue using this retained conversation history, preserving existing work.\n\n${this.record.turns
             .slice(0, -1)
@@ -312,8 +318,8 @@ export class CodexConversation {
               previous.messages.map(({ role, content }) => `${role}: ${content}`).join('\n')
             )
             .join('\n\n')
-            .slice(-100_000)}\n\nCurrent request:\n${prompt}`
-        : prompt
+            .slice(-100_000)}\n\nCurrent request:\n${contextPrompt}`
+        : contextPrompt
       await options.validateMethod?.()
       const started = await connection.process.request(
         'turn/start',

@@ -32,6 +32,7 @@ import { clickUpPRReference } from '../../../shared/taskSources.ts'
 import type { PersistedAppState } from '../../persistence/PersistenceService.ts'
 import { GitHubWorkspace } from './GitHubWorkspace.ts'
 import { GitHubError } from './GitHubError.ts'
+import type { CodeDependencyEvidence } from '../../projects/codeDependencyReadiness.ts'
 
 type ItemRequest = Extract<GitHubRequest, { workItemId: string }>
 type PullRequestTimelineEntry = Extract<
@@ -60,6 +61,72 @@ export class GitHubService {
     private readonly pullRequestTarget: () => Preferences['github.pullRequestTarget'] = () =>
       defaultSettings['github.pullRequestTarget']
   ) {}
+
+  async codeDependencyEvidence(
+    projectId: string,
+    blockerWorkItemIds: string[]
+  ): Promise<CodeDependencyEvidence> {
+    try {
+      const stored = await this.store.read()
+      const binding = stored.projects[projectId]
+      if (!binding) throw new GitHubError('Connect this Project to GitHub in Project settings.')
+      if ((await this.client.account()).id !== binding.accountId)
+        throw new GitHubError('Reconnect this Project to the active GitHub account.')
+      const repository = await this.client.api(this.path(binding), remoteRepositorySchema)
+      if (repository.id !== binding.repositoryId)
+        throw new GitHubError('The GitHub repository changed. Reconnect the Project.')
+      const targetPath = `${this.path(binding)}/git/ref/heads/${encodeURIComponent(binding.baseBranch)}`
+      const targetSchema = z.object({
+        object: z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/i) })
+      })
+      const target = await this.client.api(targetPath, targetSchema)
+      const state = await this.persistence.load()
+      if (!state.ok)
+        throw new GitHubError('Project data is unavailable. Retry prerequisite verification.')
+      const mergeCommits: Record<string, string> = {}
+      for (const id of blockerWorkItemIds) {
+        const blocker = state.value.workItems.find(
+          (item) => item.id === id && item.projectId === projectId
+        )
+        const linked = stored.workItems[id]
+        if (
+          !blocker?.workspace ||
+          !linked ||
+          linked.projectId !== projectId ||
+          linked.repositoryId !== binding.repositoryId
+        )
+          throw new GitHubError(
+            'A prerequisite has no linked delivery in this GitHub repository. Deliver and link its pull request, then retry.'
+          )
+        const pr = await this.client.api(
+          `${this.path(binding)}/pulls/${linked.number}`,
+          remotePullRequestSchema.extend({ merge_commit_sha: z.string().nullable() })
+        )
+        this.assertPullRequest(pr, binding, blocker.workspace.branch)
+        if (!pr.merged_at || pr.base.ref !== binding.baseBranch || !pr.merge_commit_sha)
+          throw new GitHubError(
+            'A prerequisite must be merged into the configured GitHub target branch before implementation. Refresh and retry after delivery.'
+          )
+        mergeCommits[id] = pr.merge_commit_sha
+      }
+      const refreshed = await this.client.api(targetPath, targetSchema)
+      if (
+        refreshed.object.sha !== target.object.sha ||
+        (await this.client.account()).id !== binding.accountId ||
+        JSON.stringify((await this.store.read()).projects[projectId]) !== JSON.stringify(binding)
+      )
+        throw new GitHubError(
+          'GitHub prerequisite evidence changed during verification. Refresh and retry.'
+        )
+      return { targetCommit: target.object.sha, mergeCommits }
+    } catch (error) {
+      throw new GitHubError(
+        error instanceof GitHubError
+          ? error.message
+          : 'Prerequisite delivery could not be verified. Refresh GitHub and retry.'
+      )
+    }
+  }
 
   async request(input: unknown): Promise<GitHubReply> {
     const parsed = githubRequestSchema.safeParse(input)
