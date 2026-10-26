@@ -263,7 +263,7 @@ export function ConversationComposer({
     <Stack
       gap={0}
       data-file-dragging={dragging || undefined}
-      className={`relative min-h-0 flex-1 rounded-xl ${dragging ? '[&_[contenteditable]]:pointer-events-none' : ''}`}
+      className={`relative min-h-0 ${workItemId ? 'shrink-0' : 'flex-1'} rounded-xl ${dragging ? '[&_[contenteditable]]:pointer-events-none' : ''}`}
       onPaste={(event) => {
         if (event.clipboardData.files.length) {
           event.preventDefault()

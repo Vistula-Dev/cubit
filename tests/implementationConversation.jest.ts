@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -32,6 +32,9 @@ let cwd;
 let developer;
 rl.on('line', request => {
   const m = JSON.parse(request);
+  if (m.method === 'plugin/read') return send({id:m.id,error:{code:-32601,message:'Not installed'}});
+  if (m.method === 'experimentalFeature/list') return send({id:m.id,result:{data:[],nextCursor:null}});
+  if (m.method === 'skills/list') return send({ id: m.id, result: { data: [{ cwd: m.params.cwds[0], errors: [], skills: ['method', 'alternative'].map(name => ({ name, description: name, path: path.join(m.params.cwds[0], name, 'SKILL.md'), scope: 'repo', enabled: true })) }] } });
   if (m.method === 'thread/resume') return send({ id: m.id, error: { code: -1, message: 'Session lost' } });
   if (m.method === 'thread/start') {
     cwd = m.params.cwd;
@@ -50,6 +53,7 @@ rl.on('line', request => {
       send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'progress', phase: 'commentary', text: "I'll check the repository's commit-message guidance." } } });
       response = 'feat: Make the interface yellow';
     } else {
+      if (!m.params.input.some(item => item.type === 'skill' && item.path === path.join(cwd, 'method', 'SKILL.md'))) throw Error('Missing pinned native method');
       if (!developer.includes('Never create commits') || !developer.includes('external side effects')) throw Error('Missing implementation boundaries');
       if (m.params.sandboxPolicy.type !== 'workspaceWrite') throw Error('Missing workspace writes');
       fs.writeFileSync(path.join(cwd, 'implementation.txt'), text.includes('follow-up') ? 'revised yellow' : text.startsWith('Retry') ? 'recovered yellow' : 'yellow');
@@ -77,8 +81,17 @@ test('accepting plans starts a separate iterative implementation, commits only o
   const children: OwnedProcess[] = []
   const events: ConversationEvent[] = []
   let slot: string | null = null
+  let executionBlocked = false
   let service: ConversationService | undefined
   try {
+    for (const name of ['method', 'alternative']) {
+      await mkdir(join(repository, name), { recursive: true })
+      await writeFile(join(repository, name, 'SKILL.md'), '# Implement accepted scope')
+      await writeFile(
+        join(repository, name, 'cubit-skill.json'),
+        JSON.stringify({ slots: ['implementation'] })
+      )
+    }
     await execute('git', ['init', repository])
     await git(['config', 'user.name', 'Test'])
     await git(['config', 'user.email', 'test@example.com'])
@@ -181,9 +194,32 @@ test('accepting plans starts a separate iterative implementation, commits only o
         if (slot === id) slot = null
       },
       (id) => projects.workItemExecutionDirectory(id),
-      (id) => projects.prepareWorkItemExecutionDirectory(id)
+      (id) => projects.prepareWorkItemExecutionDirectory(id),
+      undefined,
+      async () => {
+        if (executionBlocked) throw new Error('Task source blocks execution.')
+      }
     )
     expect((await service.load()).ok).toBe(true)
+    const methods = await service.request({ action: 'readPreset', projectId })
+    if (!methods.ok) throw new Error(methods.error)
+    const selectedMethod = methods.compatibility!.find(
+      ({ skill }) => skill.name === 'method'
+    )!.skill
+    const alternative = methods.compatibility!.find(
+      ({ skill }) => skill.name === 'alternative'
+    )!.skill
+    expect(
+      (
+        await service.request({
+          action: 'selectPresetSkill',
+          projectId,
+          slot: 'implementation',
+          skillId: selectedMethod.id,
+          revision: 0
+        })
+      ).ok
+    ).toBe(true)
     expect(
       await service.request({ action: 'acceptPlanning', conversationId: record.id, proposalId })
     ).toMatchObject({ ok: true, implementationTargetRequired: true })
@@ -203,6 +239,28 @@ test('accepting plans starts a separate iterative implementation, commits only o
       0
     )
     slot = null
+    const prepared = await projects.prepareWorkItemExecutionDirectory(workItemId)
+    await writeFile(
+      join(prepared, 'method/cubit-skill.json'),
+      JSON.stringify({ slots: ['review'] })
+    )
+    expect(
+      (
+        await service.request({
+          action: 'acceptPlanning',
+          conversationId: record.id,
+          proposalId,
+          target
+        })
+      ).ok
+    ).toBe(false)
+    expect(getSavedPlans((await projects.request({ action: 'state' })).workItems[0])).toHaveLength(
+      0
+    )
+    await writeFile(
+      join(prepared, 'method/cubit-skill.json'),
+      JSON.stringify({ slots: ['implementation'] })
+    )
     const started = await service.request({
       action: 'acceptPlanning',
       conversationId: record.id,
@@ -218,6 +276,55 @@ test('accepting plans starts a separate iterative implementation, commits only o
     await waitFor(() => latest()?.status === 'completed' && Boolean(latest()?.turns.at(-1)?.diff))
     expect(slot).toBeNull()
     expect(latest()?.turns.at(-1)?.promptOrigin).toBe('injected')
+    expect(latest()?.turns.at(-1)?.method).toMatchObject({
+      slot: 'implementation',
+      presetRevision: 1,
+      dispatched: [expect.any(String)]
+    })
+    expect(
+      (
+        await service.request({
+          action: 'selectPresetSkill',
+          projectId,
+          slot: 'implementation',
+          skillId: alternative.id,
+          revision: 1
+        })
+      ).ok
+    ).toBe(true)
+    const pinnedRun = latest()!.implementationRun!
+    const methodPath = latest()!.turns.at(-1)!.method!.selected[0].path
+    const workspaceCatalog = await service.request({
+      action: 'listSkills',
+      conversationId: implementationId
+    })
+    expect(workspaceCatalog.ok && workspaceCatalog.skills![0].path).toBe(methodPath)
+    expect(methodPath).not.toBe(selectedMethod.path)
+    expect(methodPath).toBe(
+      join(await projects.workItemExecutionDirectory(workItemId), 'method/SKILL.md')
+    )
+    await writeFile(methodPath, '# Changed')
+    expect(
+      await service.request({
+        action: 'send',
+        conversationId: implementationId,
+        prompt: 'Continue'
+      })
+    ).toEqual({ ok: false, error: expect.stringContaining('changed') })
+    expect(latest()!.implementationRun!.id).toBe(pinnedRun.id)
+    await writeFile(methodPath, '# Implement accepted scope')
+    // Keep subsequent new attempts on the original method; the active Run kept revision 1.
+    expect(
+      (
+        await service.request({
+          action: 'selectPresetSkill',
+          projectId,
+          slot: 'implementation',
+          skillId: selectedMethod.id,
+          revision: 2
+        })
+      ).ok
+    ).toBe(true)
     const workspace = await projects.workItemExecutionDirectory(workItemId)
     expect((await git(['branch', '--show-current'], workspace)).stdout.trim()).toBe(
       'cubit/yellow-interface'
@@ -428,6 +535,50 @@ test('accepting plans starts a separate iterative implementation, commits only o
       modelState.ok &&
         modelState.value.workItems[0].implementationRuns.map((run) => run.profile.target.modelId)
     ).toEqual(['test-model'])
+    const priorRun = latest()!.implementationRun!
+    const priorMethod = structuredClone(priorRun.method!)
+    const priorCommits = (await git(['rev-list', '--count', 'HEAD'], workspace)).stdout.trim()
+    await writeFile(join(workspace, 'retained-human-work.txt'), 'Keep this work')
+    await writeFile(methodPath, '# Reviewed method revision 2')
+    expect(
+      await service.request({
+        action: 'send',
+        conversationId: implementationId,
+        prompt: 'Continue'
+      })
+    ).toEqual({ ok: false, error: expect.stringContaining('changed') })
+    executionBlocked = true
+    expect(
+      (await service.request({ action: 'restartMethod', conversationId: implementationId })).ok
+    ).toBe(false)
+    executionBlocked = false
+    const restarted = await service.request({
+      action: 'restartMethod',
+      conversationId: implementationId
+    })
+    expect(restarted).toMatchObject({ ok: true })
+    await waitFor(() => latest()?.status === 'completed' && latest()?.turns.length === 7)
+    expect(latest()!.implementationRun!.id).not.toBe(priorRun.id)
+    expect(latest()!.implementationRun!.method!.selected[0].digest).not.toBe(
+      priorMethod.selected[0].digest
+    )
+    const retained = await persistence.load()
+    if (!retained.ok) throw new Error(retained.error.message)
+    expect(retained.value.workItems[0].implementationRuns[0]).toMatchObject({
+      id: priorRun.id,
+      method: priorMethod,
+      status: 'cancelled'
+    })
+    expect(await readFile(join(workspace, 'retained-human-work.txt'), 'utf8')).toBe(
+      'Keep this work'
+    )
+    expect((await git(['rev-list', '--count', 'HEAD'], workspace)).stdout.trim()).toBe(priorCommits)
+    expect((await projects.request({ action: 'resetWorkItem', workItemId })).ok).toBe(true)
+    expect(
+      await service.request({ action: 'restartMethod', conversationId: implementationId })
+    ).toEqual({ ok: false, error: expect.stringContaining('current Stage') })
+    const afterReset = await persistence.load()
+    expect(afterReset.ok && afterReset.value.workItems[0].implementationRuns).toHaveLength(2)
   } finally {
     await service?.flush()
     await Promise.all(children.map((child) => child.stop()))

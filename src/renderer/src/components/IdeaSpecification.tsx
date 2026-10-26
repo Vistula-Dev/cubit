@@ -353,7 +353,7 @@ function useSpecificationDraft({
   }
   useEffect(() => {
     cancelAnimationFrame(changeFrame.current)
-    if (pending || !content || !form.current) return
+    if (pending || idea.archived || !content || !form.current) return
     const changed = specificationHasChanges(readSpecification(form.current, idea), idea, revision)
     setDirty(changed)
     onDirty(changed)

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -11,6 +11,7 @@ import { PersistenceService } from '../src/main/persistence/PersistenceService.t
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
 import { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { IdeaService } from '../src/main/ideas/IdeaService.ts'
+import type { ConversationSkillsEvent } from '../src/shared/conversations.ts'
 
 let directory: string
 let persistence: PersistenceService
@@ -74,7 +75,9 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     context = JSON.stringify({cwd:p.cwd, instructions:p.developerInstructions});
     return send({id:m.id,result:{thread:{id:p.threadId}}});
   }
-  if (m.method === 'skills/list') return send({id:m.id,result:{data:[{cwd:p.cwds[0],skills:[],errors:[]}]}});
+  if (m.method === 'plugin/read') return send({id:m.id,error:{code:-32601,message:'Not installed'}});
+  if (m.method === 'experimentalFeature/list') return send({id:m.id,result:{data:[],nextCursor:null}});
+  if (m.method === 'skills/list') return send({id:m.id,result:{data:[{cwd:p.cwds[0],skills:require('node:fs').existsSync(require('node:path').join(process.cwd(),'method','SKILL.md')) ? [{name:'spec-method',description:'Draft specification',scope:'repo',path:require('node:path').join(p.cwds[0],'method','SKILL.md'),enabled:true}] : [],errors:[]}]}});
   if (m.method === 'thread/start') {
     if (p.sandbox !== 'read-only' || p.approvalPolicy !== 'never') throw new Error('Unsafe thread');
     context = JSON.stringify({cwd:p.cwd, instructions:p.developerInstructions});
@@ -89,6 +92,8 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     let answer = context;
     const prompt = p.input.find(item => item.type === 'text')?.text ?? '';
     if (prompt.startsWith('Draft an Idea specification')) {
+      const methodPath = require('node:path').join(process.cwd(),'method','SKILL.md');
+      if (require('node:fs').existsSync(methodPath) && !p.input.some(item => item.type === 'skill' && item.path === methodPath)) throw Error('Missing selected specification method');
       const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
       const latest = evidence.messages.filter(message => message.role === 'user').at(-1);
       const result = {
@@ -485,7 +490,10 @@ test('a personal Idea and its main Conversation restore without a Git Project', 
   ).toBe(false)
 })
 
-async function prepareDraft(title = 'Draft from discussion'): Promise<Idea> {
+async function prepareDraft(
+  title = 'Draft from discussion',
+  skillEvents?: ConversationSkillsEvent[]
+): Promise<Idea> {
   runtime = new OwnedProcess(
     process.execPath,
     ['-e', fakeRuntime],
@@ -509,7 +517,8 @@ async function prepareDraft(title = 'Draft from discussion'): Promise<Idea> {
         defaultEffort: null
       }
     ],
-    () => ({ providerId: 'codex', modelId: 'test-model', effort: null })
+    () => ({ providerId: 'codex', modelId: 'test-model', effort: null }),
+    (event) => skillEvents?.push(event)
   )
   ideas = new IdeaService(persistence, projects, conversations)
   const idea = await command({ action: 'create', title, objective: 'Identify action colors' })
@@ -521,6 +530,188 @@ async function prepareDraft(title = 'Draft from discussion'): Promise<Idea> {
   await waitForTurn(idea.conversationIds[0])
   return idea
 }
+
+test('attaching an Idea refreshes its catalog in the new main-owned Project directory', async () => {
+  const skillEvents: ConversationSkillsEvent[] = []
+  const idea = await prepareDraft('Attachment catalog', skillEvents)
+  await mkdir(join(directory, 'method'))
+  await writeFile(join(directory, 'method/SKILL.md'), '# Project method')
+  const initial = await conversations.request({
+    action: 'listSkills',
+    conversationId: idea.conversationIds[0]
+  })
+  expect(initial.ok && initial.skills![0].path).toBe(
+    join(directory, 'advisory', idea.id, 'method/SKILL.md')
+  )
+  await promisify(execFile)('git', ['init', directory], { windowsHide: true })
+  const projects = new ProjectService(persistence)
+  const project = await projects.request({
+    action: 'create',
+    name: 'Repo',
+    description: '',
+    color: 'theme',
+    repositoryLocation: directory
+  })
+  if (!project.ok) throw new Error(project.error)
+  await command({ action: 'attach', ideaId: idea.id, projectId: project.project!.id })
+  for (let attempt = 0; attempt < 100 && !skillEvents.length; attempt++) await delay(10)
+  expect(skillEvents.at(-1)?.projectId).toBe(idea.conversationIds[0])
+  expect(skillEvents.at(-1)?.skills[0].path).toBe(join(directory, 'method/SKILL.md'))
+  const secondDirectory = join(directory, 'second-project')
+  await mkdir(secondDirectory)
+  await promisify(execFile)('git', ['init', secondDirectory], { windowsHide: true })
+  const secondProject = await projects.request({
+    action: 'create',
+    name: 'Second',
+    description: '',
+    color: 'theme',
+    repositoryLocation: secondDirectory
+  })
+  if (!secondProject.ok) throw new Error(secondProject.error)
+  skillEvents.length = 0
+  await command({ action: 'attach', ideaId: idea.id, projectId: secondProject.project!.id })
+  for (let attempt = 0; attempt < 100 && !skillEvents.length; attempt++) await delay(10)
+  expect(skillEvents.at(-1)?.skills[0].path).toBe(join(secondDirectory, 'method/SKILL.md'))
+})
+
+test('Idea discovery dispatches and pins the Project method across preset changes', async () => {
+  let idea = await prepareDraft()
+  await promisify(execFile)('git', ['init', directory], { windowsHide: true })
+  const projects = new ProjectService(persistence)
+  const project = await projects.request({
+    action: 'create',
+    name: 'Repo',
+    description: '',
+    color: 'theme',
+    repositoryLocation: directory
+  })
+  if (!project.ok) throw new Error(project.error)
+  const projectId = project.project!.id
+  idea = await command({ action: 'attach', ideaId: idea.id, projectId })
+  await mkdir(join(directory, 'method'))
+  await writeFile(join(directory, 'method/SKILL.md'), '# Discover')
+  await writeFile(
+    join(directory, 'method/cubit-skill.json'),
+    JSON.stringify({ slots: ['discovery'] })
+  )
+  const listed = await conversations.request({ action: 'readPreset', projectId })
+  if (!listed.ok) throw new Error(listed.error)
+  const skill = listed.compatibility![0].skill
+  expect(
+    (
+      await conversations.request({
+        action: 'selectPresetSkill',
+        projectId,
+        slot: 'discovery',
+        skillId: skill.id,
+        revision: 0
+      })
+    ).ok
+  ).toBe(true)
+  idea = await command({ action: 'focus', ideaId: idea.id, title: 'New discovery attempt' })
+  const conversationId = idea.conversationIds.at(-1)!
+  expect(
+    (
+      await conversations.request({
+        action: 'send',
+        conversationId,
+        prompt: 'Discover with method'
+      })
+    ).ok
+  ).toBe(true)
+  await waitForTurn(conversationId)
+  const first = await conversations.request({ action: 'read', conversationId })
+  expect(first.ok && first.conversation?.turns.at(-1)?.method).toMatchObject({
+    slot: 'discovery',
+    presetRevision: 1,
+    dispatched: [skill.id]
+  })
+  expect(
+    (
+      await conversations.request({
+        action: 'selectPreset',
+        projectId,
+        name: 'Superpowers',
+        revision: 1
+      })
+    ).ok
+  ).toBe(true)
+  expect(
+    (await conversations.request({ action: 'send', conversationId, prompt: 'Continue discovery' }))
+      .ok
+  ).toBe(true)
+  await waitForTurn(conversationId)
+  const continued = await conversations.request({ action: 'read', conversationId })
+  expect(continued.ok && continued.conversation?.turns.at(-1)?.method).toMatchObject({
+    slot: 'discovery',
+    presetRevision: 1,
+    dispatched: [skill.id]
+  })
+})
+
+test('automatic specification drafting uses the Project method with retained native dispatch history', async () => {
+  let idea = await prepareDraft()
+  await promisify(execFile)('git', ['init', directory], { windowsHide: true })
+  const projects = new ProjectService(persistence)
+  const project = await projects.request({
+    action: 'create',
+    name: 'Repo',
+    description: '',
+    color: 'theme',
+    repositoryLocation: directory
+  })
+  if (!project.ok) throw new Error(project.error)
+  idea = await command({ action: 'attach', ideaId: idea.id, projectId: project.project!.id })
+  await mkdir(join(directory, 'method'))
+  await writeFile(join(directory, 'method/SKILL.md'), '# Propose a specification')
+  await writeFile(
+    join(directory, 'method/cubit-skill.json'),
+    JSON.stringify({ slots: ['specification'] })
+  )
+  const listed = await conversations.request({
+    action: 'readPreset',
+    projectId: project.project!.id
+  })
+  if (!listed.ok) throw new Error(listed.error)
+  const skill = listed.compatibility![0].skill
+  expect(
+    (
+      await conversations.request({
+        action: 'selectPresetSkill',
+        projectId: project.project!.id,
+        slot: 'specification',
+        skillId: skill.id,
+        revision: 0
+      })
+    ).ok
+  ).toBe(true)
+  const generated = await ideas.request({
+    action: 'generate',
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0],
+    baseRevisionId: null
+  })
+  expect(generated.ok && generated.generatedContent?.requirements[0].text).toBe(
+    'Use indigo for primary actions'
+  )
+  const state = await persistence.load()
+  if (!state.ok) throw new Error(state.error.message)
+  expect(state.value.ideas[0].revisions).toEqual([])
+  const attempt = state.value.conversations.find(({ sourceIdeaId }) => sourceIdeaId === idea.id)!
+  expect(attempt.turns[0].method).toMatchObject({
+    slot: 'specification',
+    presetRevision: 1,
+    dispatched: [skill.id]
+  })
+  expect(
+    await conversations.request({
+      action: 'send',
+      conversationId: attempt.id,
+      prompt: 'Implement now',
+      permission: 'allowAll'
+    })
+  ).toEqual({ ok: false, error: expect.stringContaining('read-only') })
+})
 
 test('generating from discussion returns an editable sourced draft without saving or approving anything', async () => {
   let idea = await prepareDraft()

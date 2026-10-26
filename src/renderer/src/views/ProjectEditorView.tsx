@@ -1,4 +1,5 @@
 import { WorkItemNameInput } from '../components/WorkItemNameInput'
+import { ProjectSkillPreset } from '../components/ProjectSkillPreset'
 import { FieldHeader } from '../components/FieldHeader'
 import { useId, type ReactNode } from 'react'
 import { GitHubProjectSettings } from '../integrations/github/GitHubProjectSettings'
@@ -147,6 +148,7 @@ export default function ProjectEditorView({
           {project.name}
         </UnstyledButton>
         <ProjectEditorFields editor={editor} />
+        <ProjectSkillPreset key={`preset-${project.id}`} projectId={project.id} />
         <GitHubProjectSettings key={project.id} projectId={project.id} showAccount={false} />
         <ClickUpProjectSettings projectId={project.id} />
         {editor.error && <Text role="alert">{editor.error}</Text>}
