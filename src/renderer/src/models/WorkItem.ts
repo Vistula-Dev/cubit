@@ -1,3 +1,4 @@
+import type { ExecutionInput } from '../../../shared/executionInput.ts'
 import type { ImplementationRun } from '../../../shared/implementationRuns.ts'
 import type { ExternalTask } from '../../../shared/taskSources'
 import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
@@ -20,6 +21,8 @@ export class WorkItem {
   public readonly promotion: ConversationPromotion | null
   public readonly workspace: WorkItemWorkspace | null
   public readonly implementationRuns: readonly ImplementationRun[]
+  public readonly sourceSpecification?: { ideaId: string; revisionId: string }
+  public readonly executionInput?: ExecutionInput
   public readonly externalTask?: ExternalTask
   private readonly timelineEntries: WorkItemTimelineEntry[]
 
@@ -34,7 +37,9 @@ export class WorkItem {
     promotion: ConversationPromotion | null = null,
     workspace: WorkItemWorkspace | null = null,
     implementationRuns: readonly ImplementationRun[] = [],
-    externalTask?: ExternalTask
+    externalTask?: ExternalTask,
+    sourceSpecification?: { ideaId: string; revisionId: string },
+    executionInput?: ExecutionInput
   ) {
     this.id = id
     this.projectId = projectId
@@ -46,6 +51,10 @@ export class WorkItem {
     this.workspace = workspace
     this.implementationRuns = implementationRuns
     this.externalTask = externalTask
+    this.sourceSpecification = executionInput
+      ? { ideaId: executionInput.ideaId, revisionId: executionInput.specificationRevisionId }
+      : sourceSpecification
+    this.executionInput = executionInput
     this.timelineEntries = timeline?.length
       ? timeline.map((entry) => structuredClone(entry))
       : [

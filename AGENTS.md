@@ -42,11 +42,16 @@ This list may be updated as the project develops, but the foundations will stay 
 - Use Mantine styling, but always override Mantine colors with theme colors.
 - When a button cannot be used at a given moment, prefer disabling it to making it empty.
 - Always ensure that the content and background of a button, no matter the Mantine class, are visually distinct. Double-check Mantine styling priority as required.
+- Prefer icons to text for control/action buttons (e.g. add, delete, refresh).
+  - If the meaning of the button may be unclear for some users, use a tooltip.
+  - For highly non-standard buttons, you may use text.
+  - Form submit buttons must always use text.
 
 ## Workplace rules
 
 - Ask questions liberally. Make sure to ask whenever the prompt is ambiguous, or when creative decisions need to be made.
 - When asked to fix an issue, with or without prior diagnosis, only apply the changes needed to address that issue, without touching unrelated or superfluous functionality.
+- Only run tests whose outcome may plausibly have changed.
 
 ## Agent skills
 

@@ -72,16 +72,16 @@ export default function SpecificationDocument(
         />
       </div>
       {sources.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-sm text-foreground-secondary">
-            Source messages ({sources.length})
-          </summary>
+        <section aria-label="Source messages">
+          <Text size="sm" className="!text-foreground-secondary">
+            Source messages
+          </Text>
           <SourceLinks
             sources={sources}
             conversations={props.conversations}
             onSource={props.onSource}
           />
-        </details>
+        </section>
       )}
     </Stack>
   )

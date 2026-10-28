@@ -1,3 +1,4 @@
+import WorkItemSource from '../components/WorkItemSource'
 import { StartPlanningModal } from '../components/StartPlanningModal'
 import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
@@ -12,6 +13,8 @@ import { useState } from 'react'
 import { useWorkItemEditor, type WorkItemEditor } from './useWorkItemEditor'
 
 interface WorkItemViewProps {
+  onOpenIdea: (ideaId: string) => void
+  ideaName?: string
   onClose: (permanent?: boolean) => void
   onDelete: () => void
   onEdit: (name: string, description: string, assistanceMode: boolean) => Promise<string | null>
@@ -67,10 +70,14 @@ function usePlanningConversation(
 
 function WorkItemDetailsFields({
   editor,
-  workItem
+  workItem,
+  ideaName,
+  onOpenIdea
 }: {
   editor: WorkItemEditor
   workItem: WorkItem
+  ideaName?: string
+  onOpenIdea: (id: string) => void
 }): React.JSX.Element {
   const assistance = (
     <WorkItemAssistanceToggle
@@ -85,7 +92,13 @@ function WorkItemDetailsFields({
   return workItem.externalTask ? (
     <ClickUpWorkItem workItem={workItem}>{assistance}</ClickUpWorkItem>
   ) : (
-    <WorkItemContentFields workItem={workItem} editor={editor} onSave={() => void editor.save()}>
+    <WorkItemContentFields
+      workItem={workItem}
+      editor={editor}
+      ideaName={ideaName}
+      onOpenIdea={onOpenIdea}
+      onSave={() => void editor.save()}
+    >
       {assistance}
     </WorkItemContentFields>
   )
@@ -126,6 +139,8 @@ function WorkItemActions({
 
 function WorkItemDetails({
   onClose,
+  onOpenIdea,
+  ideaName,
   onDelete,
   onOpenConversation,
   implementationConversationId,
@@ -158,7 +173,13 @@ function WorkItemDetails({
           onStarted={controls.started}
         />
       )}
-      <WorkItemDetailsFields editor={editor} workItem={workItem} />
+      <WorkItemDetailsFields
+        editor={editor}
+        workItem={workItem}
+        ideaName={ideaName}
+        onOpenIdea={onOpenIdea}
+      />
+      <WorkItemSource workItem={workItem} />
       <GitHubWorkItemSummary
         key={workItem.id}
         projectId={workItem.projectId}

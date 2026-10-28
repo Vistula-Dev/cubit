@@ -6,6 +6,7 @@ import type {
 } from './conversations.ts'
 import type { ConversationTurn } from './conversations.ts'
 import type { WorkItemData } from './projects.ts'
+import type { ExecutionInput } from './executionInput.ts'
 import { getCurrentWorkItemTimeline } from './workItemTimeline.ts'
 
 export interface SavedPlan {
@@ -33,7 +34,9 @@ export function extractImplementationPlan(text: string, absurd = false): string 
     : null
 }
 
-export function getSavedPlans(workItem: Pick<WorkItemData, 'timeline'>): SavedPlan[] {
+export function getSavedPlans(workItem: {
+  timeline: Readonly<WorkItemData['timeline']>
+}): SavedPlan[] {
   return workItem.timeline.flatMap((entry) =>
     entry.type === 'implementation_plan_accepted' && entry.payload
       ? [{ id: entry.id, timestamp: entry.timestamp, ...entry.payload }]
@@ -43,7 +46,7 @@ export function getSavedPlans(workItem: Pick<WorkItemData, 'timeline'>): SavedPl
 
 export function getPlanningProposal(
   conversation: Conversation | null,
-  workItem: Pick<WorkItemData, 'timeline' | 'promotion'>
+  workItem: Pick<WorkItemData, 'timeline' | 'promotion'> & { executionInput?: ExecutionInput }
 ): PlanProposal | null {
   const current = getCurrentWorkItemTimeline(workItem.timeline)
   const requestedAt = current.findLast(
@@ -51,6 +54,7 @@ export function getPlanningProposal(
   )?.timestamp
   let proposal: PlanProposal | null = null
   for (const turn of conversation?.turns.toReversed() ?? []) {
+    if (workItem.executionInput && turn.executionInput?.id !== workItem.executionInput.id) continue
     if (turn.status !== 'completed' || (requestedAt && turn.createdAt < requestedAt)) continue
     const estimate = current.findLast((entry) => entry.type === 'planning_started')
     const content =
@@ -69,7 +73,7 @@ export function getPlanningProposal(
       id: workItem.promotion.sourceDesignMessageId,
       content: workItem.promotion.planningResult.content
     }
-  const accepted = getSavedPlans(workItem).at(-1)
+  const accepted = getSavedPlans({ timeline: current }).at(-1)
   return proposal && accepted?.content !== proposal.content ? proposal : null
 }
 

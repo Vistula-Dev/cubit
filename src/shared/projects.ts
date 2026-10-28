@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { executionInputSchema } from './executionInput.ts'
 import { projectCheckSchema } from './checks.ts'
 import { workItemLifecycleStates } from './workItemLifecycle.ts'
 import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
@@ -52,6 +53,7 @@ export const workItemSchema = z
   .object({
     id: z.uuid(),
     sourceSpecification: z.object({ ideaId: z.uuid(), revisionId: z.uuid() }).strict().optional(),
+    executionInput: executionInputSchema.optional(),
     projectId: z.uuid(),
     name: z.string().trim().min(1).max(200),
     description: z.string().max(100_000),
@@ -75,6 +77,8 @@ const projectFields = projectSchema.omit({
   taskSource: true
 })
 const workItemFields = workItemSchema.omit({
+  sourceSpecification: true,
+  executionInput: true,
   id: true,
   projectId: true,
   ordering: true,

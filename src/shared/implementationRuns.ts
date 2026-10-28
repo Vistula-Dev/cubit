@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { executionInputSchema } from './executionInput.ts'
 import { executionLimitsSchema } from './difficultyEstimate.ts'
 import { providerIdSchema } from './providers.ts'
 import { skillMethodSchema } from './skillMethods.ts'
@@ -102,6 +103,7 @@ export const implementationRunSchema = z
     id: z.uuid(),
     profile: executionProfileSchema,
     method: skillMethodSchema.optional(),
+    executionInput: executionInputSchema.optional(),
     status: z.enum([
       'starting',
       'active',

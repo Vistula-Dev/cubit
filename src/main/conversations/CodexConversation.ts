@@ -1,3 +1,4 @@
+import { executionInputContext, type ExecutionInput } from '../../shared/executionInput.ts'
 import { randomUUID } from 'node:crypto'
 import { implementationPlanSchema } from '../../shared/implementationPlan.ts'
 import { extractImplementationPlan } from '../../shared/planning.ts'
@@ -13,6 +14,7 @@ import {
   conversationTitleFromPrompt,
   conversationActivityTitleMax,
   conversationTextMax,
+  conversationCitationSchema,
   isConversationTurnActive,
   type ConversationActivity,
   type Conversation,
@@ -163,6 +165,7 @@ export class CodexConversation {
     skills: Array<ConversationSkill & { path: string }> = [],
     governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' },
     options: {
+      executionInput?: ExecutionInput
       method?: SkillMethod
       validateMethod?: () => Promise<void>
       newAttempt?: boolean
@@ -185,6 +188,9 @@ export class CodexConversation {
       id: randomUUID(),
       messages: [this.message('user', prompt, now)],
       activities: [],
+      ...(options.executionInput
+        ? { executionInput: structuredClone(options.executionInput) }
+        : {}),
       ...(options.method ? { method: { ...options.method, dispatched: [] } } : {}),
       promptOrigin: governed?.promptOrigin ?? options.promptOrigin ?? 'user',
       attachmentNames: options.attachments?.map(({ name }) => name) ?? [],
@@ -306,6 +312,7 @@ export class CodexConversation {
           }
         }
       })()
+      const contextPrompt = prompt + executionInputContext(turn.executionInput)
       const turnPrompt = restoredFromHistory
         ? `The provider session was lost. Continue using this retained conversation history, preserving existing work.\n\n${this.record.turns
             .slice(0, -1)
@@ -313,8 +320,8 @@ export class CodexConversation {
               previous.messages.map(({ role, content }) => `${role}: ${content}`).join('\n')
             )
             .join('\n\n')
-            .slice(-100_000)}\n\nCurrent request:\n${prompt}`
-        : prompt
+            .slice(-100_000)}\n\nCurrent request:\n${contextPrompt}`
+        : contextPrompt
       await options.validateMethod?.()
       const started = await connection.process.request(
         'turn/start',
@@ -578,6 +585,8 @@ export class CodexConversation {
           this.touch()
           void this.changed().catch((error: unknown) => this.persistFailure(error))
         }
+      } else if (item.type === 'webSearch') {
+        if (completed && item.results) this.recordSearchResults(item.results)
       } else this.recordActivityItem(item, completed)
       return true
     }
@@ -649,6 +658,41 @@ export class CodexConversation {
     else if (remembered || autoApprove) this.process?.approve(message.id)
     else this.process?.decline(message.id)
     return true
+  }
+
+  private mergeSearchResults(turn: ConversationTurnRecord, results: unknown[]): boolean {
+    const citations = new Map((turn.citations ?? []).map((citation) => [citation.refId, citation]))
+    let changed = false
+    for (const result of results) {
+      if (!result || typeof result !== 'object' || Array.isArray(result)) continue
+      const source = result as Record<string, unknown>
+      const citation = conversationCitationSchema.safeParse({
+        refId: source.ref_id,
+        title: source.title,
+        url: source.url
+      })
+      if (citation.success && (citations.has(citation.data.refId) || citations.size < 1000)) {
+        changed ||=
+          JSON.stringify(citations.get(citation.data.refId)) !== JSON.stringify(citation.data)
+        citations.set(citation.data.refId, citation.data)
+      }
+    }
+    if (!changed) return false
+    turn.citations = [...citations.values()]
+    return true
+  }
+
+  async restoreSearchResults(turnId: string, results: unknown[]): Promise<void> {
+    const turn = this.record.turns.find(({ id }) => id === turnId)
+    if (!turn || isConversationTurnActive(turn) || !this.mergeSearchResults(turn, results)) return
+    await this.changed()
+  }
+
+  private recordSearchResults(results: unknown[]): void {
+    const turn = this.record.turns.at(-1)
+    if (!turn || !this.active || !this.mergeSearchResults(turn, results)) return
+    this.touch()
+    void this.changed().catch((error: unknown) => this.persistFailure(error))
   }
 
   private updateAssistantText(itemId: string, text: string, append = false): void {

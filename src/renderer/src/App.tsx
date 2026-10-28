@@ -133,7 +133,9 @@ function useAppState(): AppState {
           promotion,
           workspace,
           implementationRuns,
-          externalTask
+          externalTask,
+          sourceSpecification,
+          executionInput
         }) =>
           new WorkItem(
             projectId,
@@ -146,7 +148,9 @@ function useAppState(): AppState {
             promotion,
             workspace,
             implementationRuns,
-            externalTask
+            externalTask,
+            sourceSpecification,
+            executionInput
           )
       )
     projectsRef.current = nextProjects
@@ -384,6 +388,8 @@ function ProjectWorkspace({
 function WorkItemWorkspace({
   onBack,
   onOpenConversation,
+  onOpenIdea,
+  ideaName,
   planningConversationId,
   implementationConversationId,
   reviewConversationId,
@@ -392,6 +398,8 @@ function WorkItemWorkspace({
 }: {
   onBack: (permanent?: boolean) => void
   onOpenConversation: (conversationId: string) => void
+  onOpenIdea: (ideaId: string) => void
+  ideaName?: string
   planningConversationId: string | null
   implementationConversationId: string | null
   reviewConversationId: string | null
@@ -401,6 +409,8 @@ function WorkItemWorkspace({
   return (
     <WorkItemView
       key={workItem.id}
+      onOpenIdea={onOpenIdea}
+      ideaName={ideaName}
       projectName={state.projects.find(({ id }) => id === workItem.projectId)?.name ?? 'Project'}
       onClose={onBack}
       onDelete={() => {
@@ -576,6 +586,8 @@ function WorkspaceTabContent({
       const idea = ideas.ideas.find((idea) => idea.id === content.entityId)
       return idea ? (
         <IdeaView
+          workItems={state.workItems}
+          onOpenWorkItem={(id) => tabs.open({ kind: 'workItem', entityId: id }, true, tab.id)}
           onSections={onIdeaSections}
           idea={idea}
           state={ideas}
@@ -647,6 +659,8 @@ function WorkspaceTabContent({
       const item = state.workItems.find(({ id }) => id === content.entityId)
       return item ? (
         <WorkItemWorkspace
+          ideaName={ideas.ideas.find((idea) => idea.id === item.sourceSpecification?.ideaId)?.title}
+          onOpenIdea={(id) => tabs.open({ kind: 'idea', entityId: id }, true, tab.id)}
           reviewConversationId={
             conversations.find(
               ({ workItemId, purpose }) => workItemId === item.id && purpose === 'review'

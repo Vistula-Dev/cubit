@@ -75,6 +75,18 @@ export async function registerProviders(
       typeof input === 'object' &&
       input !== null &&
       'action' in input &&
+      (input.action === 'createBatch' || input.action === 'adoptSpecification')
+    ) {
+      const projectsReply = await projects.request({ action: 'state' })
+      for (const other of BrowserWindow.getAllWindows())
+        if (!other.webContents.isDestroyed() && trusted(other, other.webContents.getURL()))
+          other.webContents.send('workspace:projects-changed', projectsReply)
+    }
+    if (
+      reply.ok &&
+      typeof input === 'object' &&
+      input !== null &&
+      'action' in input &&
       input.action !== 'state' &&
       input.action !== 'generate' &&
       input.action !== 'extract'

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { IdeaDeliveryService, isDeliveryRequest } from './IdeaDeliveryService.ts'
 import { specificationHasChanges } from '../../shared/specificationChanges.ts'
 import { validateDiscussionSources } from './generateIdeaContent.ts'
 import {
@@ -22,21 +23,50 @@ export class IdeaService {
     private readonly persistence: PersistenceService,
     private readonly projects: ProjectService,
     private readonly conversations: ConversationService
-  ) {}
+  ) {
+    this.delivery = new IdeaDeliveryService(persistence, conversations)
+  }
+
+  private readonly delivery: IdeaDeliveryService
 
   private queue: Promise<unknown> = Promise.resolve()
+  private readonly generations = new Map<string, { cancelled: boolean }>()
 
   request(input: unknown): Promise<IdeaReply> {
     const parsed = ideaRequestSchema.safeParse(input)
-    if (parsed.success && (parsed.data.action === 'generate' || parsed.data.action === 'extract'))
-      return this.generate(parsed.data)
+    if (parsed.success && parsed.data.action === 'cancelGeneration')
+      for (const [key, generation] of this.generations)
+        if (key.startsWith(`${parsed.data.ideaId}:`)) generation.cancelled = true
+    if (
+      parsed.success &&
+      (parsed.data.action === 'generate' ||
+        parsed.data.action === 'extract' ||
+        parsed.data.action === 'generateBreakdown')
+    ) {
+      const command = parsed.data
+      const key = `${command.ideaId}:${command.action === 'extract' ? 'discovery' : 'artifact'}`
+      if (this.generations.has(key))
+        return Promise.resolve({ ok: false, error: 'Idea generation is already active.' })
+      const generation = { cancelled: false }
+      this.generations.set(key, generation)
+      const assertActive = (): void => {
+        if (generation.cancelled) throw new Error('Idea generation was cancelled.')
+      }
+      const result =
+        command.action === 'generateBreakdown'
+          ? this.delivery.request(command, assertActive)
+          : this.generate(command, assertActive)
+      return result.finally(() => this.generations.delete(key))
+    }
+    if (parsed.success && isDeliveryRequest(parsed.data)) return this.delivery.request(parsed.data)
     const result = this.queue.then(() => this.execute(input))
     this.queue = result.catch(() => undefined)
     return result
   }
 
   private async generate(
-    command: Extract<IdeaRequest, { action: 'generate' | 'extract' }>
+    command: Extract<IdeaRequest, { action: 'generate' | 'extract' }>,
+    assertActive: () => void
   ): Promise<IdeaReply> {
     try {
       const initial = await this.persistence.load()
@@ -56,14 +86,15 @@ export class IdeaService {
       const records = loaded.value.conversations.filter(({ id }) =>
         idea.conversationIds.includes(id)
       )
+      assertActive()
+      const generated =
+        command.action === 'generate'
+          ? await this.conversations.draftIdeaSpecification(idea, records, command.conversationId)
+          : undefined
       const output =
         command.action === 'generate'
           ? {
-              generatedContent: await this.conversations.draftIdeaSpecification(
-                idea,
-                records,
-                command.conversationId
-              )
+              generatedContent: generated!.content
             }
           : {
               discussionSuggestions: await this.conversations.extractIdeaDiscussion(
@@ -73,6 +104,7 @@ export class IdeaService {
               )
             }
       await this.conversations.flushIdeaConversations(idea.conversationIds)
+      assertActive()
       const current = await this.persistence.load()
       if (!current.ok) throw new Error(current.error.message)
       if (
@@ -85,7 +117,33 @@ export class IdeaService {
         throw new Error(
           'The Idea discussion changed while drafting. Retry using the latest discussion.'
         )
-      return ideaReplySchema.parse({ ok: true, ideas: current.value.ideas, ...output })
+      if (generated) {
+        const saved = await this.persistence.update((state) => {
+          assertActive()
+          if (
+            JSON.stringify(state.ideas.find(({ id }) => id === idea.id)) !== JSON.stringify(idea) ||
+            JSON.stringify(
+              state.conversations.filter(({ id }) => idea.conversationIds.includes(id))
+            ) !== JSON.stringify(records)
+          )
+            throw new Error(
+              'The Idea discussion changed while drafting. Retry using the latest discussion.'
+            )
+          return {
+            ok: true,
+            value: {
+              ...state,
+              ideas: state.ideas.map((record) =>
+                record.id === idea.id ? { ...record, generatedSpecification: generated } : record
+              )
+            }
+          }
+        })
+        if (!saved.ok) throw new Error(saved.error.message)
+      }
+      const final = await this.persistence.load()
+      if (!final.ok) throw new Error(final.error.message)
+      return ideaReplySchema.parse({ ok: true, ideas: final.value.ideas, ...output })
     } catch (error) {
       return {
         ok: false,
@@ -101,6 +159,7 @@ export class IdeaService {
     const parsed = ideaRequestSchema.safeParse(input)
     if (!parsed.success) return { ok: false, error: 'Invalid Idea request.' }
     const command = parsed.data
+    if (isDeliveryRequest(command)) return this.delivery.request(command)
     try {
       if (command.action === 'create') {
         if (command.projectId) await this.projects.executionDirectory(command.projectId)
@@ -144,8 +203,9 @@ export class IdeaService {
           const focused =
             command.action === 'focus'
               ? {
-                  ...this.conversations.newAdvisoryRecord(command.title ?? 'Research chat'),
-                  titleIsCustom: Boolean(command.title)
+                  ...this.conversations.newAdvisoryRecord(
+                    this.researchTitle(idea, state.value, command.title)
+                  )
                 }
               : undefined
           let refreshed: ConversationRecord[] = []
@@ -192,8 +252,29 @@ export class IdeaService {
       }
     }
   }
+  private researchTitle(idea: Idea, state: PersistedAppState, preferred?: string): string {
+    const titles = new Set(
+      state.conversations
+        .filter(({ id }) => idea.conversationIds.includes(id))
+        .map(({ title }) => title)
+    )
+    titles.add('Main discussion')
+    const base = preferred ?? 'Research chat'
+    let title = preferred ?? ''
+    let index = 1
+    while (!title || titles.has(title)) {
+      const suffix = ` ${index++}`
+      title = `${base.slice(0, 200 - suffix.length)}${suffix}`
+    }
+    return title
+  }
+
   private apply(
-    command: Exclude<IdeaRequest, { action: 'state' | 'create' | 'generate' | 'extract' }>,
+    command: Exclude<
+      IdeaRequest,
+      | { action: 'state' | 'create' | 'generate' | 'extract' }
+      | import('./IdeaDeliveryService.ts').DeliveryRequest
+    >,
     idea: Idea,
     state: PersistedAppState,
     focused?: ConversationRecord
@@ -215,6 +296,7 @@ export class IdeaService {
         if (
           state.workItems.some(
             (item) =>
+              item.executionInput?.ideaId === idea.id ||
               item.sourceSpecification?.ideaId === idea.id ||
               (item.promotion && idea.conversationIds.includes(item.promotion.sourceConversationId))
           )
@@ -249,6 +331,9 @@ export class IdeaService {
           blocking: command.blocking,
           answer: null
         })
+        break
+      case 'dismissQuestion':
+        idea.dismissedQuestions = [...new Set([...(idea.dismissedQuestions ?? []), command.text])]
         break
       case 'confirmAnswer':
       case 'answer': {
@@ -299,8 +384,12 @@ export class IdeaService {
           questions: structuredClone(idea.questions),
           decisions: structuredClone(decisions),
           createdAt: new Date().toISOString(),
-          reviewedAt: null
+          reviewedAt: null,
+          ...(idea.generatedSpecification?.method
+            ? { method: idea.generatedSpecification.method }
+            : {})
         })
+        delete idea.generatedSpecification
         break
       }
       case 'review': {

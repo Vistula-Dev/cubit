@@ -60,6 +60,8 @@ export function registerIntegrations(
       }
     }
   )
+  projects.codeDependencyEvidence = (projectId, blockers) =>
+    github.codeDependencyEvidence(projectId, blockers)
   const broadcast = (): void => {
     void projects
       .request({ action: 'state' })

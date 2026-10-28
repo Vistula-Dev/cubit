@@ -13,6 +13,8 @@ import {
 } from '../src/shared/planning.ts'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
 import { getWorkItemLifecycle } from '../src/shared/workItemLifecycle.ts'
+import { executionInputSchema } from '../src/shared/executionInput.ts'
+import { emptySkillMethod } from '../src/shared/skillMethods.ts'
 
 const target = { providerId: 'codex', modelId: 'model', effort: null } as const
 const plan = implementationPlanSections
@@ -146,6 +148,59 @@ test('reset keeps saved history but hides previous proposals', () => {
   assert.equal(getPlanningProposal(conversation, workItem), null)
   assert.equal(getSavedPlans(workItem).length, 1)
   assert.equal(canContinuePlanning(workItem), false)
+})
+
+test('adopting specification inputs hides same-millisecond proposals and permits a fresh plan with unchanged wording', () => {
+  const { workItem, conversation, addPlan } = fixture()
+  const input = executionInputSchema.parse({
+    id: crypto.randomUUID(),
+    ideaId: crypto.randomUUID(),
+    specificationRevisionId: crypto.randomUUID(),
+    breakdownRevisionId: crypto.randomUUID(),
+    ticket: {
+      id: crypto.randomUUID(),
+      title: 'Slice',
+      objective: 'Goal',
+      exclusions: '',
+      acceptanceCriteria: ['Works'],
+      requirementIds: [crypto.randomUUID()],
+      decisionIds: [],
+      blockers: []
+    },
+    problem: 'Problem',
+    intendedBehavior: 'Behavior',
+    constraints: '',
+    nonGoals: '',
+    requirements: [],
+    decisions: [],
+    methods: {
+      planning: emptySkillMethod('planning'),
+      implementation: emptySkillMethod('implementation')
+    },
+    blockerWorkItemIds: [],
+    createdAt: new Date().toISOString()
+  })
+  workItem.executionInput = input
+  const old = addPlan(plan)
+  conversation.turns[0].executionInput = { ...input, id: crypto.randomUUID() }
+  workItem.timeline.push(
+    createWorkItemTimelineEntry({
+      type: 'implementation_plan_accepted',
+      description: 'Previously accepted.',
+      payload: { content: plan, proposalId: old, version: 1 }
+    })
+  )
+  workItem.timeline.push(
+    createWorkItemTimelineEntry(
+      { type: 'moved_to_draft', description: 'Changed scope adopted.' },
+      conversation.turns[0].createdAt
+    )
+  )
+  assert.equal(getPlanningProposal(conversation, workItem), null)
+  const fresh = addPlan(plan)
+  conversation.turns[1].executionInput = input
+  assert.deepEqual(getPlanningProposal(conversation, workItem), { id: fresh, content: plan })
+  assert.equal(getSavedPlans(workItem).length, 1)
 })
 
 test('planning messages show confirmations while plan Markdown remains a separate artifact', () => {

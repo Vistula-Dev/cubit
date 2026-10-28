@@ -1,10 +1,11 @@
-import { ArrowClockwiseIcon } from '@phosphor-icons/react'
+import { ArrowClockwiseIcon, LockSimpleIcon, PlusIcon, XIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { ActionIcon, Button, Group, Stack, Text, Tooltip } from '@mantine/core'
 import type { IdeaDiscussionSuggestions, IdeaSource } from '../../../shared/ideas'
 import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
 import { SourceLinks } from './IdeaSources'
 import { ideaButtonClass } from '../utils/ideaForms'
+import { IdeaIconButton } from './IdeaIconButton'
 
 export function DiscussionRefresh({ discovery, idea }: IdeaSidebarContext): React.JSX.Element {
   return (
@@ -99,6 +100,45 @@ function SuggestionAction({
   )
 }
 
+function SuggestedFinding({
+  finding,
+  ...props
+}: IdeaSidebarContext & {
+  finding: IdeaDiscussionSuggestions['findings'][number]
+}): React.JSX.Element {
+  const [pending, setPending] = useState(false)
+  return (
+    <Stack gap="xs" className="border-b border-foreground-secondary/20 pb-3">
+      <Text size="xs" className="!text-foreground-secondary">
+        Suggested finding
+      </Text>
+      <Group justify="space-between" align="start" wrap="nowrap">
+        <Text size="sm" className="min-w-0 break-words">
+          {finding.text}
+        </Text>
+        <IdeaIconButton
+          label="Keep finding"
+          icon={<PlusIcon aria-hidden size={16} />}
+          disabled={props.idea.archived || pending}
+          onClick={async () => {
+            setPending(true)
+            try {
+              await props.state.request({ action: 'propose', ideaId: props.idea.id, ...finding })
+            } finally {
+              setPending(false)
+            }
+          }}
+        />
+      </Group>
+      <SourceLinks
+        sources={finding.sources}
+        conversations={props.conversations}
+        onSource={props.onSource}
+      />
+    </Stack>
+  )
+}
+
 export function SuggestedFindings(props: IdeaSidebarContext): React.JSX.Element {
   const findings =
     props.discovery.suggestions?.findings.filter(
@@ -107,47 +147,125 @@ export function SuggestedFindings(props: IdeaSidebarContext): React.JSX.Element 
   return (
     <Stack gap="sm">
       {findings.map((finding, index) => (
-        <DiscussionSuggestion key={index} {...props} {...finding} caption="Suggested finding">
-          <SuggestionAction
-            disabled={props.idea.archived}
-            onConfirm={() =>
-              props.state.request({ action: 'propose', ideaId: props.idea.id, ...finding })
-            }
-          >
-            Keep finding
-          </SuggestionAction>
-        </DiscussionSuggestion>
+        <SuggestedFinding key={index} finding={finding} {...props} />
       ))}
     </Stack>
   )
 }
 
-export function SuggestedQuestions(props: IdeaSidebarContext): React.JSX.Element {
+function SuggestedQuestionTitle({
+  question
+}: {
+  question: IdeaDiscussionSuggestions['questions'][number]
+}): React.JSX.Element {
+  return (
+    <Group gap={4} wrap="nowrap" className="min-w-0 flex-1">
+      <Text size="sm" className="min-w-0 break-words">
+        {question.text}
+      </Text>
+      {question.blocking && (
+        <Tooltip
+          label="Suggested review blocker"
+          classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
+        >
+          <span
+            role="img"
+            aria-label="Suggested review blocker"
+            className="inline-flex shrink-0 text-foreground-secondary"
+          >
+            <LockSimpleIcon aria-hidden size={14} />
+          </span>
+        </Tooltip>
+      )}
+    </Group>
+  )
+}
+
+function SuggestedQuestionActions({
+  disabled,
+  onTrack,
+  onDiscard
+}: {
+  disabled: boolean
+  onTrack: () => void
+  onDiscard: () => void
+}): React.JSX.Element {
+  return (
+    <Group gap={2} wrap="nowrap">
+      <IdeaIconButton
+        label="Track question"
+        icon={<PlusIcon aria-hidden size={16} />}
+        disabled={disabled}
+        onClick={onTrack}
+      />
+      <IdeaIconButton
+        label="Discard suggested question"
+        icon={<XIcon aria-hidden size={16} />}
+        disabled={disabled}
+        onClick={onDiscard}
+      />
+    </Group>
+  )
+}
+
+function SuggestedQuestion({
+  question,
+  ...props
+}: IdeaSidebarContext & {
+  question: IdeaDiscussionSuggestions['questions'][number]
+}): React.JSX.Element {
+  const [pending, setPending] = useState(false)
+  const act = async (action: 'question' | 'dismissQuestion'): Promise<void> => {
+    setPending(true)
+    try {
+      await props.state.request(
+        action === 'question'
+          ? { action, ideaId: props.idea.id, text: question.text, blocking: question.blocking }
+          : { action, ideaId: props.idea.id, text: question.text }
+      )
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <Stack
+      role="group"
+      aria-label={question.text}
+      gap="xs"
+      className="border-b border-foreground-secondary/20 pb-3"
+    >
+      <Group justify="space-between" align="start" wrap="nowrap">
+        <SuggestedQuestionTitle question={question} />
+        <SuggestedQuestionActions
+          disabled={props.idea.archived || pending}
+          onTrack={() => void act('question')}
+          onDiscard={() => void act('dismissQuestion')}
+        />
+      </Group>
+      <SourceLinks
+        sources={question.sources}
+        conversations={props.conversations}
+        onSource={props.onSource}
+      />
+    </Stack>
+  )
+}
+
+export function SuggestedQuestions(props: IdeaSidebarContext): React.JSX.Element | null {
   const questions =
     props.discovery.suggestions?.questions.filter(
-      (candidate) => !props.idea.questions.some((question) => question.text === candidate.text)
+      (candidate) =>
+        !props.idea.questions.some((question) => question.text === candidate.text) &&
+        !props.idea.dismissedQuestions?.includes(candidate.text)
     ) ?? []
+  if (!questions.length) return null
   return (
     <Stack gap="sm">
+      <Text size="xs" className="!text-foreground-secondary">
+        Suggested questions
+      </Text>
       {questions.map((question, index) => (
-        <DiscussionSuggestion key={index} {...props} {...question} caption="Suggested question">
-          <Text size="xs">
-            {question.blocking ? 'Suggested review blocker' : 'Suggested open question'}
-          </Text>
-          <SuggestionAction
-            disabled={props.idea.archived}
-            onConfirm={() =>
-              props.state.request({
-                action: 'question',
-                ideaId: props.idea.id,
-                text: question.text,
-                blocking: question.blocking
-              })
-            }
-          >
-            Track question
-          </SuggestionAction>
-        </DiscussionSuggestion>
+        <SuggestedQuestion key={index} {...props} question={question} />
       ))}
     </Stack>
   )
