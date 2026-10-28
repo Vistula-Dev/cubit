@@ -16,6 +16,7 @@ export type RemoteTask = z.infer<typeof remoteTaskSchema>
 export const remoteListSchema = z.object({
   id: z.string().regex(/^\d+$/),
   name: z.string(),
+  permission_level: z.string().optional(),
   statuses: z.array(z.object({ status: z.string() }))
 })
 export type RemoteList = z.infer<typeof remoteListSchema>
@@ -76,7 +77,8 @@ export class ClickUpClient {
       })
     } catch {
       throw new ClickUpError(
-        'ClickUp could not be reached. Local work was preserved; refresh before retrying.'
+        'ClickUp could not be reached. Local work was preserved; refresh before retrying.',
+        'pending'
       )
     }
     const remaining = response.headers.get('X-RateLimit-Remaining')
@@ -116,14 +118,50 @@ export class ClickUpClient {
     )
     return { id: user.id, name: user.username }
   }
-  list(id: string): Promise<RemoteList> {
-    return this.api(`list/${id}`, remoteListSchema)
+  async list(id: string): Promise<RemoteList> {
+    const list = await this.api(`list/${id}`, remoteListSchema)
+    if (list.id !== id || ['read', 'comment'].includes(list.permission_level ?? ''))
+      throw new ClickUpError('ClickUp destination is mismatched or does not allow task editing.')
+    if (!list.statuses.length)
+      throw new ClickUpError('ClickUp destination has no available statuses.')
+    return list
   }
-  task(id: string): Promise<RemoteTask> {
-    return this.api(
+  async task(id: string): Promise<RemoteTask> {
+    const task = await this.api(
       `task/${encodeURIComponent(id)}?include_markdown_description=true`,
       remoteTaskSchema
     )
+    if (task.id !== id) throw new ClickUpError('ClickUp returned a mismatched task identity.')
+    return task
+  }
+  create(
+    listId: string,
+    input: { name: string; markdown_content: string; parent: string | null }
+  ): Promise<RemoteTask> {
+    return this.api(`list/${listId}/task`, remoteTaskSchema, { ...input, notify_all: false })
+  }
+  async markerMatches(listId: string, marker: string): Promise<RemoteTask[]> {
+    const matches = new Map<string, RemoteTask>()
+    for (const archived of [false, true]) {
+      for (let page = 0; ; page++) {
+        const query = new URLSearchParams({
+          page: String(page),
+          archived: String(archived),
+          include_closed: 'true',
+          subtasks: 'true',
+          include_timl: 'true',
+          include_markdown_description: 'true'
+        })
+        const result = await this.api(
+          `list/${listId}/task?${query}`,
+          z.object({ tasks: z.array(remoteTaskSchema), last_page: z.boolean().optional() })
+        )
+        for (const task of result.tasks)
+          if (taskContent(task).description.split('\n').includes(marker)) matches.set(task.id, task)
+        if (result.last_page === true || result.tasks.length < 100) break
+      }
+    }
+    return [...matches.values()]
   }
   async assigned(listIds: string[], accountId: number): Promise<Map<string, DiscoveredTask>> {
     const key = JSON.stringify([accountId, listIds])
@@ -170,7 +208,13 @@ export class ClickUpClient {
   }
   async update(
     id: string,
-    body: { name?: string; markdown_content?: string; status?: string }
+    body: {
+      name?: string
+      markdown_content?: string
+      status?: string
+      priority?: number | null
+      assignees?: { add: number[]; rem: number[] }
+    }
   ): Promise<RemoteTask> {
     await this.api(`task/${encodeURIComponent(id)}`, z.unknown(), body, 'PUT')
     return this.task(id)

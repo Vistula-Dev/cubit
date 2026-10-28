@@ -17,6 +17,7 @@ import type { WorkItem } from '../../models/WorkItem'
 import { ClickUpTaskNotice } from './ClickUpNotices'
 import { clickUpLabel } from './clickUpLabels'
 import { useClickUpWorkItemEditor, type ClickUpWorkItemEditor } from './useClickUpWorkItemEditor'
+import { ClickUpPendingChanges } from './ClickUpPendingChanges'
 import { secondaryClass, inputClasses, useClickUp, type ClickUpSnapshot } from './useClickUp'
 
 type TaskItem = ClickUpSnapshot['items'][number]
@@ -282,6 +283,11 @@ function ClickUpEditor({
       />
       <ClickUpContentControls item={item} editor={editor} busy={busy} run={run} />
       <ClickUpTaskNotice item={item} snapshot={snapshot!} run={run} busy={busy} />
+      <ClickUpPendingChanges
+        item={item}
+        controls={controls}
+        acceptedDescription={workItem.description}
+      />
       {(editor.error || error) && <Text role="alert">{editor.error || error}</Text>}
     </>
   )

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import {
   clickUpRequestSchema,
   type ClickUpReply,
@@ -11,7 +10,6 @@ import {
   type ExternalTask,
   type TaskSourceBinding
 } from '../../../shared/taskSources.ts'
-import { createWorkItemTimelineEntry } from '../../../shared/workItemTimeline.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../../shared/planning.ts'
@@ -19,6 +17,9 @@ import type { PersistenceService, PersistedAppState } from '../../persistence/Pe
 import { ClickUpClient, taskContent, type RemoteTask } from './ClickUpClient.ts'
 import { ClickUpCredentials } from './ClickUpCredentials.ts'
 import { ClickUpError } from './ClickUpError.ts'
+import { ClickUpPublication } from './ClickUpPublication.ts'
+import { clickUpPriorities } from '../../../shared/integrations/clickup/metadata.ts'
+import { remoteFields } from './externalTask.ts'
 
 type LinkedItem = WorkItemData & { externalTask: ExternalTask }
 export function hasTaskProgress(item: WorkItemData, state: PersistedAppState): boolean {
@@ -41,44 +42,45 @@ function assignment(task: RemoteTask): string {
 function linked(item: WorkItemData): item is LinkedItem {
   return Boolean(item.externalTask)
 }
-function remoteFields(
-  task: RemoteTask
-): Pick<ExternalTask, 'status' | 'assignees' | 'priority' | 'dueDate' | 'syncedAt'> {
-  return {
-    status: task.status.status,
-    assignees: task.assignees.map((user) => ({
-      id: user.id,
-      name: user.username ?? String(user.id)
-    })),
-    priority: task.priority?.priority ?? null,
-    dueDate: task.due_date ?? null,
-    syncedAt: new Date().toISOString()
-  }
-}
-function reconcileTask(
-  item: LinkedItem,
-  state: PersistedAppState,
-  task: RemoteTask
-): WorkItemData | null {
+function reconcileTask(item: LinkedItem, task: RemoteTask): WorkItemData | null {
   const assigned = task.assignees.some(({ id }) => id === item.externalTask.accountId)
   const acknowledged = item.externalTask.keptAssignment === assignment(task)
-  if (!assigned && !acknowledged && !item.externalTask.archived && !hasTaskProgress(item, state))
-    return null
+  const description = taskContent(task).description
+  const baseline =
+    item.externalTask.pendingScope?.baseline ??
+    item.externalTask.confirmedDescription ??
+    item.description
+  const changedScope = description !== baseline
+  const moved =
+    task.list.id !== item.externalTask.listId && !item.externalTask.listIds.includes(task.list.id)
   return {
     ...item,
-    ...taskContent(task),
+    name: task.name,
     externalTask: {
       ...item.externalTask,
       ...remoteFields(task),
+      confirmedDescription: description,
+      pendingScope: changedScope
+        ? {
+            baseline,
+            content: description,
+            acceptedRevisionId: item.executionInput?.specificationRevisionId ?? null,
+            detectedAt:
+              item.externalTask.pendingScope?.content === description
+                ? item.externalTask.pendingScope.detectedAt
+                : new Date().toISOString()
+          }
+        : undefined,
       availability:
-        item.externalTask.availability === 'conflict'
+        moved || item.externalTask.availability === 'conflict'
           ? 'conflict'
           : assigned
             ? 'assigned'
             : 'unassigned',
       keptAssignment: assigned ? null : acknowledged ? assignment(task) : null,
-      notice:
-        item.externalTask.availability === 'conflict'
+      notice: moved
+        ? 'This task moved to another List. Review the destination before continuing.'
+        : item.externalTask.availability === 'conflict'
           ? item.externalTask.notice
           : assigned || acknowledged || item.externalTask.archived
             ? null
@@ -88,22 +90,21 @@ function reconcileTask(
 }
 
 export class ClickUpService {
+  private readonly publication: ClickUpPublication
   private queue: Promise<unknown> = Promise.resolve()
   private refreshing: Promise<void> | null = null
-  private timer: ReturnType<typeof setTimeout> | undefined
-  private outboundTimer: ReturnType<typeof setTimeout> | undefined
-  private interval = 30_000
   private error: string | null = null
   private nextRefreshAt: string | null = null
   private closed = false
-  private observed = ''
   constructor(
     private readonly persistence: PersistenceService,
     private readonly credentials: ClickUpCredentials,
     private readonly client: ClickUpClient,
     private readonly changed: () => void = () => {},
     private readonly pullRequest: (item: WorkItemData) => Promise<string | null> = async () => null
-  ) {}
+  ) {
+    this.publication = new ClickUpPublication(persistence, credentials, client)
+  }
 
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.queue.then(async () => {
@@ -143,7 +144,10 @@ export class ClickUpService {
     }))
   }
   private async snapshot(
-    lists?: Extract<ClickUpReply, { ok: true }>['lists']
+    lists?: Extract<ClickUpReply, { ok: true }>['lists'],
+    extra: Partial<
+      Pick<Extract<ClickUpReply, { ok: true }>, 'publicationPreviews' | 'linkPreview'>
+    > = {}
   ): Promise<ClickUpReply> {
     const state = await this.state()
     return {
@@ -158,12 +162,22 @@ export class ClickUpService {
         id: item.id,
         projectId: item.projectId,
         name: item.name,
-        description: item.description,
+        description: item.externalTask.confirmedDescription ?? item.description,
         task: item.externalTask
       })),
       lists,
+      publications: state.workItems.flatMap((item) =>
+        item.clickUpPublication ? [{ workItemId: item.id, outcome: item.clickUpPublication }] : []
+      ),
+      localItems: state.workItems
+        .filter((item) => !item.externalTask)
+        .map(({ id, projectId, name }) => ({ id, projectId, name })),
+      history: state.workItems.flatMap((item) =>
+        (item.taskSourceHistory ?? []).map((task) => ({ workItemId: item.id, task }))
+      ),
       error: this.error,
-      nextRefreshAt: this.nextRefreshAt
+      nextRefreshAt: this.nextRefreshAt,
+      ...extra
     }
   }
   async request(input: unknown): Promise<ClickUpReply> {
@@ -178,6 +192,35 @@ export class ClickUpService {
       return await this.exclusive(async () => {
         const command = parsed.data
         switch (command.action) {
+          case 'previewPublish':
+            return this.snapshot(undefined, {
+              publicationPreviews: await this.publication.preview(
+                command.projectId,
+                command.listId,
+                command.workItemIds,
+                command.parentId
+              )
+            })
+          case 'publish':
+            await this.publication.publish(command.previews)
+            break
+          case 'reconcilePublication':
+            await this.publication.reconcile(command.workItemId, command.taskId)
+            break
+          case 'previewLink':
+            return this.snapshot(undefined, {
+              linkPreview: await this.publication.previewLink(
+                command.projectId,
+                command.taskId,
+                command.workItemId
+              )
+            })
+          case 'link':
+            await this.publication.link(command.preview)
+            break
+          case 'unlink':
+            await this.publication.unlink(command.workItemId)
+            break
           case 'connect': {
             const account = await this.client.account(command.token)
             await this.credentials.save(command.token, account)
@@ -211,10 +254,32 @@ export class ClickUpService {
           case 'edit':
             await this.edit(command)
             break
+          case 'retryEdit': {
+            const item = (await this.state()).workItems.find(({ id }) => id === command.workItemId)
+            if (!item?.externalTask?.pendingEdit)
+              throw new ClickUpError('No approved pending edit exists.')
+            await this.edit(
+              item.externalTask.pendingEdit.command,
+              true,
+              item.externalTask.pendingEdit.mappingEvent
+            )
+            break
+          }
+          case 'discardEdit':
+            await this.updateItem(command.workItemId, (item) => ({
+              ...item,
+              externalTask: {
+                ...item.externalTask,
+                lastEvent:
+                  item.externalTask.pendingEdit?.mappingEvent ?? item.externalTask.lastEvent,
+                pendingEdit: undefined,
+                writeError: null
+              }
+            }))
+            break
         }
         this.error = null
         this.changed()
-        this.schedule(0)
         return this.snapshot()
       })
     } catch (error) {
@@ -227,6 +292,10 @@ export class ClickUpService {
   private async bind(command: Extract<ClickUpRequest, { action: 'bind' }>): Promise<void> {
     const account = (await this.credentials.read()).account
     const binding = command.binding
+    if (binding && (!account || (await this.client.account()).id !== account.id))
+      throw new ClickUpError(
+        'Reconnect the original ClickUp identity before saving the destination.'
+      )
     if (binding && account?.id !== binding.accountId)
       throw new ClickUpError('Refresh the connected ClickUp account before saving settings.')
     if (binding) {
@@ -245,6 +314,19 @@ export class ClickUpService {
     await this.change((state) => {
       if (!state.projects.some(({ id }) => id === command.projectId))
         throw new ClickUpError('Project was not found.')
+      if (
+        !command.reviewedLinkedChanges &&
+        state.workItems.some(
+          (item) =>
+            item.projectId === command.projectId &&
+            item.externalTask &&
+            (binding?.accountId !== item.externalTask.accountId ||
+              !binding.lists.some((list) => list.id === item.externalTask!.listId))
+        )
+      )
+        throw new ClickUpError(
+          'Review the linked Work Items before disconnecting or changing their destination.'
+        )
       if (
         binding &&
         state.projects.some(
@@ -356,15 +438,93 @@ export class ClickUpService {
       }
     })
   }
-  private async edit(command: Extract<ClickUpRequest, { action: 'edit' }>): Promise<void> {
-    const { item, remote } = await this.prepareEdit(command.workItemId)
+  private async edit(
+    command: Extract<ClickUpRequest, { action: 'edit' }>,
+    retry = false,
+    mappingEvent?: string
+  ): Promise<void> {
+    await this.updateItem(command.workItemId, (item) => {
+      if (
+        command.association.taskId !== item.externalTask.id ||
+        command.association.accountId !== item.externalTask.accountId ||
+        command.association.listId !== item.externalTask.listId
+      )
+        throw new ClickUpError('The reviewed ClickUp association changed. Review this edit again.')
+      if (item.externalTask.pendingEdit && !retry)
+        throw new ClickUpError('Resolve or discard the existing approved edit first.')
+      return {
+        ...item,
+        externalTask: {
+          ...item.externalTask,
+          pendingEdit: {
+            command,
+            mappingEvent,
+            createdAt: item.externalTask.pendingEdit?.createdAt ?? new Date().toISOString(),
+            state: 'pending',
+            error: null
+          }
+        }
+      }
+    })
+    try {
+      await this.applyEdit(command, mappingEvent)
+      await this.updateItem(command.workItemId, (item) => ({
+        ...item,
+        externalTask: { ...item.externalTask, pendingEdit: undefined }
+      }))
+    } catch (error) {
+      await this.updateItem(command.workItemId, (item) => ({
+        ...item,
+        externalTask: {
+          ...item.externalTask,
+          pendingEdit: {
+            command,
+            mappingEvent,
+            createdAt: item.externalTask.pendingEdit!.createdAt,
+            state: error instanceof ClickUpError ? error.code : 'failed',
+            error: error instanceof Error ? error.message.slice(0, 500) : 'ClickUp edit failed.'
+          }
+        }
+      }))
+      throw error
+    }
+  }
+  private async applyEdit(
+    command: Extract<ClickUpRequest, { action: 'edit' }>,
+    mappingEvent?: string
+  ): Promise<void> {
+    const { item, remote, statuses } = await this.prepareEdit(command.workItemId)
     const content = taskContent(remote)
-    if (command.status !== undefined) {
+    const titleChanged = command.name !== command.baseline.name
+    const scopeChanged = command.description !== command.baseline.description
+    const statusChanged = command.status !== undefined && command.status !== command.baseline.status
+    const priority = command.priority == null ? null : clickUpPriorities[command.priority - 1]
+    const sameIds = (left: number[] | undefined, right: number[] | undefined): boolean =>
+      JSON.stringify([...(left ?? [])].sort((a, b) => a - b)) ===
+      JSON.stringify([...(right ?? [])].sort((a, b) => a - b))
+    const remoteIds = remote.assignees.map(({ id }) => id)
+    const priorityChanged =
+      command.priority !== undefined && priority !== (command.baseline.priority ?? null)
+    const assigneesChanged =
+      command.assigneeIds !== undefined &&
+      !sameIds(command.assigneeIds, command.baseline.assigneeIds)
+    if (statusChanged) {
       const state = await this.state()
       const latest = state.workItems.find(({ id }) => id === item.id)
       if (!latest) throw new ClickUpError('Linked Work Item was not found.')
       const binding = state.projects.find(({ id }) => id === item.projectId)?.taskSource
+      const stage = getWorkItemLifecycle(latest.timeline, latest.implementationRuns)
+      const mapped = mappedTaskStatus(binding, item.externalTask.listId, stage)
       if (
+        mappingEvent &&
+        (mappingEvent !== `${stage}:${mapped ?? ''}` || command.status !== mapped)
+      )
+        throw new ClickUpError(
+          'Status mapping changed. Discard this pending command and review the mapping.',
+          'conflict'
+        )
+      if (
+        !mappingEvent &&
         mappedTaskStatus(
           binding,
           item.externalTask.listId,
@@ -374,26 +534,47 @@ export class ClickUpService {
         throw new ClickUpError(
           'ClickUp status is controlled by the mapping for the current Cubit stage.'
         )
-      const list = binding?.lists.find(({ id }) => id === item.externalTask.listId)
-      if (!list?.statuses.includes(command.status))
+      if (!statuses.includes(command.status!))
         throw new ClickUpError('Refresh Project List settings and choose an available status.')
     }
     if (
-      content.name !== command.baseline.name ||
-      content.description !== command.baseline.description ||
-      (command.status !== undefined && remote.status.status !== command.baseline.status)
+      (titleChanged && content.name !== command.baseline.name && content.name !== command.name) ||
+      (scopeChanged &&
+        content.description !== command.baseline.description &&
+        content.description !== command.description) ||
+      (statusChanged &&
+        remote.status.status !== command.baseline.status &&
+        remote.status.status !== command.status) ||
+      (priorityChanged &&
+        remote.priority?.priority !== (command.baseline.priority ?? undefined) &&
+        (remote.priority?.priority ?? null) !== priority) ||
+      (assigneesChanged &&
+        !sameIds(remoteIds, command.baseline.assigneeIds) &&
+        !sameIds(remoteIds, command.assigneeIds))
     ) {
       throw new ClickUpError(
-        'This task changed in ClickUp. Your draft is retained; reload the current content before saving.'
+        'This task changed in ClickUp. Your draft is retained; reload the current content before saving.',
+        'conflict'
       )
     }
     const body = {
-      ...(command.name !== content.name ? { name: command.name } : {}),
-      ...(command.description !== content.description
+      ...(titleChanged && command.name !== content.name ? { name: command.name } : {}),
+      ...(scopeChanged && command.description !== content.description
         ? { markdown_content: command.description }
         : {}),
-      ...(command.status !== undefined && command.status !== remote.status.status
+      ...(statusChanged && command.status !== remote.status.status
         ? { status: command.status }
+        : {}),
+      ...(priorityChanged && (remote.priority?.priority ?? null) !== priority
+        ? { priority: command.priority }
+        : {}),
+      ...(assigneesChanged && !sameIds(remoteIds, command.assigneeIds)
+        ? {
+            assignees: {
+              add: command.assigneeIds!.filter((id) => !remoteIds.includes(id)),
+              rem: remoteIds.filter((id) => !command.assigneeIds!.includes(id))
+            }
+          }
         : {})
     }
     const updated = Object.keys(body).length
@@ -402,16 +583,29 @@ export class ClickUpService {
     await this.reconcile(item.id, updated)
     const saved = taskContent(updated)
     if (
-      saved.name !== command.name ||
-      saved.description !== command.description ||
-      (command.status !== undefined && updated.status.status !== command.status)
+      (titleChanged && saved.name !== command.name) ||
+      (scopeChanged && saved.description !== command.description) ||
+      (statusChanged && updated.status.status !== command.status) ||
+      (priorityChanged && (updated.priority?.priority ?? null) !== priority) ||
+      (assigneesChanged &&
+        !sameIds(
+          updated.assignees.map(({ id }) => id),
+          command.assigneeIds
+        ))
     )
       throw new ClickUpError(
-        'ClickUp saved different content. Inspect the refreshed task before retrying; your draft was retained.'
+        'ClickUp saved different content. Inspect the refreshed task before retrying; your draft was retained.',
+        'conflict'
       )
   }
-  private async prepareEdit(id: string): Promise<{ item: LinkedItem; remote: RemoteTask }> {
+  private async prepareEdit(
+    id: string
+  ): Promise<{ item: LinkedItem; remote: RemoteTask; statuses: string[] }> {
     const item = await this.editable(id)
+    const { selected } = await this.publication.destination(
+      item.projectId,
+      item.externalTask.listId
+    )
     await this.updateItem(item.id, (current) => ({
       ...current,
       externalTask: { ...current.externalTask, touched: true }
@@ -419,7 +613,7 @@ export class ClickUpService {
     const remote = await this.client.task(item.externalTask.id)
     await this.reconcile(item.id, remote)
     await this.editable(item.id)
-    return { item, remote }
+    return { item, remote, statuses: selected!.statuses }
   }
   private async editable(id: string): Promise<LinkedItem> {
     const state = await this.state()
@@ -461,7 +655,7 @@ export class ClickUpService {
     })
   }
   private async reconcile(id: string, task: RemoteTask): Promise<void> {
-    await this.updateItem(id, (item, state) => reconcileTask(item, state, task))
+    await this.updateItem(id, (item) => reconcileTask(item, task))
   }
   private async unavailable(id: string): Promise<void> {
     await this.updateItem(id, (item) => ({
@@ -479,12 +673,14 @@ export class ClickUpService {
     // A manual item refresh must not be satisfied by an unrelated in-flight board refresh.
     if (!scope.projectId && !scope.workItemId && this.refreshing) return this.refreshing
     const operation = this.exclusive(async () => {
-      let shouldPoll = false
       try {
         const account = (await this.credentials.read()).account
         if (!account) return
         const state = await this.state()
-        shouldPoll = state.projects.some(({ taskSource }) => taskSource?.accountId === account.id)
+        if ((await this.client.account()).id !== account.id)
+          throw new ClickUpError(
+            'Connected ClickUp identity changed. Reconnect the original account.'
+          )
         if (scope.workItemId) {
           const item = state.workItems.find(({ id }) => id === scope.workItemId)
           if (!item || !linked(item) || item.externalTask.accountId !== account.id)
@@ -496,20 +692,15 @@ export class ClickUpService {
             throw error
           }
         } else await this.discover(state, account.id, scope.projectId)
-        await this.outbound()
+        await this.outbound(scope, state)
         this.error = null
-        this.interval = 30_000
       } catch (error) {
         this.error =
           error instanceof Error ? error.message.slice(0, 500) : 'ClickUp refresh failed.'
-        this.interval = Math.min(30 * 60_000, Math.max(60_000, this.interval * 2))
         throw error
       } finally {
-        if (shouldPoll) this.schedule()
-        else {
-          clearTimeout(this.timer)
-          this.nextRefreshAt = null
-        }
+        this.nextRefreshAt =
+          this.client.retryAt > Date.now() ? new Date(this.client.retryAt).toISOString() : null
         this.changed()
       }
     })
@@ -618,7 +809,7 @@ export class ClickUpService {
             }
           }
         }
-        const reconciled = reconcileTask(item, current, task)
+        const reconciled = reconcileTask(item, task)
         if (reconciled) {
           if (!discovered && task.assignees.some(({ id }) => id === accountId))
             reconciled.externalTask = {
@@ -630,70 +821,24 @@ export class ClickUpService {
           workItems.push(reconciled)
         }
       }
-      const known = new Set(
-        current.workItems.filter(linked).map(({ externalTask }) => externalTask.id)
-      )
-      for (const { task, listIds } of tasks.values()) {
-        if (known.has(task.id) || !task.assignees.some(({ id }) => id === accountId)) continue
-        const targets = routes(listIds)
-        if (!targets.length || !current.projects.some(({ id }) => id === targets[0])) continue
-        const externalTask: ExternalTask = {
-          vendor: 'clickup',
-          id: task.id,
-          accountId,
-          listId: listIds[0],
-          listIds,
-          keptRoute: null,
-          url: `https://app.clickup.com/t/${task.id}`,
-          ...remoteFields(task),
-          availability: targets.length > 1 ? 'conflict' : 'assigned',
-          notice:
-            targets.length > 1
-              ? 'This task belongs to Lists feeding multiple Projects. Choose its Project.'
-              : null,
-          keptAssignment: null,
-          touched: false,
-          archived: false,
-          lastEvent: null,
-          postedPRs: [],
-          writeError: null
-        }
-        workItems.push({
-          id: randomUUID(),
-          projectId: targets[0],
-          ...taskContent(task),
-          assistanceMode: true,
-          ordering:
-            Math.max(
-              -1,
-              ...workItems
-                .filter(({ projectId }) => projectId === targets[0])
-                .map(({ ordering }) => ordering)
-            ) + 1,
-          timeline: [
-            createWorkItemTimelineEntry({
-              type: 'work_item_created',
-              description: 'Imported from ClickUp.'
-            })
-          ],
-          promotion: null,
-          manualPlanningResult: null,
-          workspace: null,
-          implementationRuns: [],
-          reviewRuns: [],
-          externalTask
-        })
-      }
       return { ...current, workItems }
     })
     if (failure) throw failure
   }
-  private async outbound(): Promise<void> {
+  private async outbound(
+    scope: { projectId?: string; workItemId?: string },
+    baseline: PersistedAppState
+  ): Promise<void> {
     const account = (await this.credentials.read()).account
     if (!account) return
     const state = await this.state()
     const quietEvents = new Map<string, string>()
     for (const item of state.workItems.filter(linked)) {
+      if (
+        (scope.projectId && item.projectId !== scope.projectId) ||
+        (scope.workItemId && item.id !== scope.workItemId)
+      )
+        continue
       const task = item.externalTask
       const binding = state.projects.find(({ id }) => id === item.projectId)?.taskSource
       if (
@@ -701,6 +846,7 @@ export class ClickUpService {
         binding.accountId !== account.id ||
         task.accountId !== account.id ||
         task.archived ||
+        task.pendingEdit ||
         task.notice ||
         ['unavailable', 'conflict'].includes(task.availability)
       )
@@ -728,8 +874,35 @@ export class ClickUpService {
             throw new ClickUpError(
               'Mapped ClickUp status is no longer available. Refresh List settings.'
             )
-          if (remote.status.status !== target)
-            await this.reconcile(item.id, await this.client.update(task.id, { status: target }))
+          const confirmed = baseline.workItems.find(
+            (previous) => previous.id === item.id
+          )?.externalTask
+          if (
+            !confirmed ||
+            confirmed.id !== task.id ||
+            confirmed.accountId !== task.accountId ||
+            confirmed.listId !== task.listId
+          )
+            throw new ClickUpError(
+              'Review the changed task association before applying a status mapping.'
+            )
+          await this.edit(
+            {
+              action: 'edit',
+              workItemId: item.id,
+              association: { taskId: task.id, accountId: task.accountId, listId: task.listId },
+              baseline: {
+                name: remote.name,
+                description: taskContent(remote).description,
+                status: confirmed.status
+              },
+              name: remote.name,
+              description: taskContent(remote).description,
+              status: target
+            },
+            false,
+            event
+          )
         }
         if (pr && !task.postedPRs.includes(pr)) await this.client.postPR(task.id, pr)
         await this.updateItem(item.id, (current) => ({
@@ -772,42 +945,8 @@ export class ClickUpService {
         )
       }))
   }
-  stateChanged(state: PersistedAppState): void {
-    const key = JSON.stringify([
-      state.projects.map(({ id, taskSource }) => [id, taskSource]),
-      state.workItems
-        .filter(linked)
-        .map((item) => [item.id, getWorkItemLifecycle(item.timeline, item.implementationRuns)])
-    ])
-    if (key === this.observed) return
-    this.observed = key
-    if (this.closed || this.outboundTimer) return
-    this.outboundTimer = setTimeout(() => {
-      this.outboundTimer = undefined
-      void this.exclusive(() => this.outbound()).catch((error) => {
-        this.error = error instanceof Error ? error.message : 'ClickUp update failed.'
-        this.changed()
-      })
-    }, 1000)
-    this.outboundTimer.unref()
-  }
-  start(): void {
-    this.schedule(0)
-  }
-  private schedule(delay = this.interval): void {
-    if (this.closed) return
-    clearTimeout(this.timer)
-    const wait = Math.max(delay, this.client.retryAt - Date.now(), 0)
-    this.nextRefreshAt = new Date(Date.now() + wait).toISOString()
-    this.timer = setTimeout(() => {
-      void this.refresh().catch(() => undefined)
-    }, wait)
-    this.timer.unref()
-  }
   async close(): Promise<void> {
     this.closed = true
-    clearTimeout(this.timer)
-    clearTimeout(this.outboundTimer)
     await this.queue
   }
 }

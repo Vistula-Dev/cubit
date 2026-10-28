@@ -6,6 +6,7 @@ import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
 import { implementationRunSchema } from './implementationRuns.ts'
 import { skillPresetSchema } from './skillMethods.ts'
 import { externalTaskSchema, taskSourceBindingSchema } from './taskSources.ts'
+import { publicationOutcomeSchema } from './integrations/clickup/publication.ts'
 
 export const projectSchema = z
   .object({
@@ -65,7 +66,9 @@ export const workItemSchema = z
     workspace: workItemWorkspaceSchema.nullable().default(null),
     implementationRuns: z.array(implementationRunSchema).default([]),
     reviewRuns: z.array(implementationRunSchema).default([]),
-    externalTask: externalTaskSchema.optional()
+    externalTask: externalTaskSchema.optional(),
+    taskSourceHistory: z.array(externalTaskSchema).optional(),
+    clickUpPublication: publicationOutcomeSchema.optional()
   })
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
@@ -88,7 +91,9 @@ const workItemFields = workItemSchema.omit({
   workspace: true,
   implementationRuns: true,
   reviewRuns: true,
-  externalTask: true
+  externalTask: true,
+  taskSourceHistory: true,
+  clickUpPublication: true
 })
 const stateReply = {
   projects: z.array(projectSchema),

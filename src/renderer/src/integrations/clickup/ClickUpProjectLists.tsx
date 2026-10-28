@@ -140,6 +140,7 @@ function RemoveList({
     const result = await props.run({
       action: 'bind',
       projectId: props.projectId,
+      reviewedLinkedChanges: true,
       binding: lists.length ? { ...saved, lists } : null
     })
     if (result.ok) setOpened(false)

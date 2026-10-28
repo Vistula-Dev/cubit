@@ -3,10 +3,10 @@
 ## Setup
 
 1. Start Cubit with `pnpm dev`. Open Settings → Integrations → ClickUp.
-2. Get a personal API token from ClickUp Settings → Apps and connect it. Cubit uses the token's user as “me”; it stores the token with operating-system encryption. OS encryption must be available.
+2. For individual/testing installations, get a personal API token from ClickUp Settings → Apps and connect it. Cubit resolves its authenticated user and stores the token with operating-system encryption, without a plaintext fallback. Disconnect clears local credentials; regenerate the token in ClickUp to revoke it at the provider. See the [approved authentication contract](clickup-authentication-contract.md). Distribution to other users requires a separately approved OAuth deployment.
 3. Open a Project's settings, or select Connect ClickUp on its board. Select Add list below the connected Lists table. In the modal, paste the full ClickUp List URL or its numeric ID; separate multiple Lists with commas.
-4. Select Add list in the modal. Cubit validates the Lists, adds them without replacing existing connections, and refreshes assigned work. The table shows each List's name, ClickUp ID, and active imported task count. The remove button asks for confirmation; disconnecting a List preserves its imported Work Items and development history.
-5. Automatic status updates contains one bordered card per List, with selectors for planning, implementation, review, and completed. Each card's Save authorizes that List's selected automatic writes. Unmapped events do nothing; importing tasks requires no mappings. The PR-comment toggle appears in every card but remains one shared Project setting; saving any card saves that setting too. Keep the comment fallback off when using native GitHub linking.
+4. Select Add list. Cubit validates identity, available statuses, and reported permissions. A successful List read does not guarantee that every write is permitted; provider write failures remain visible. The table shows each List's name, ID, and imported task count. Removing a List requires review and preserves linked Work Items and history.
+5. Status mappings on refresh contains one card per List. Save authorizes the selected status writes during explicit refreshes. Unmapped events do nothing. The optional PR-comment permission remains shared across the Project; leave it off when using native GitHub linking.
 
 Only one task source can be selected per Project. Local Work Items and the Project's GitHub connection remain available. A List feeds one Project; overlapping task membership across different Projects requires an explicit routing decision. Native task IDs prevent duplicates across refreshes, restarts, or account changes. Changing accounts preserves existing task ownership; reconnect the original account to continue its linked work.
 
@@ -20,29 +20,41 @@ If native integration is unavailable, explicitly enable the PR-comment fallback 
 
 ## Sync behavior
 
-Board polling starts at 30 seconds while Cubit is open, with startup/focus refresh and manual Refresh ClickUp board / Refresh task controls. All operations share a conservative budget and honor ClickUp rate-limit responses. Failures increase the polling interval, up to 30 minutes; large paginated discoveries resume after budget pauses. Manual refresh uses the same limits. No syncing continues after Cubit exits.
+Refresh is explicit, through Refresh ClickUp board or Refresh task. There is no startup/focus polling, background sync, or closed-app service. Requests share the existing conservative budget and respect provider rate limits. The UI shows the last successful refresh and current, stale (after five minutes), pending, conflicting, failed, or disconnected state. Failed reads retain known values and never prove deletion.
 
-ClickUp owns task title, Markdown description, and external status. Imported Work Items use the same name and rich description fields as local Work Items, with a ClickUp source label beside the development status. Metadata uses icons with tooltips; priority and status display in title case. ClickUp content does not save on blur: use Upload ClickUp changes to publish title, description, and status edits together. The status selector sits above the controls and is disabled when a status mapping controls the current Cubit stage. The controls below the assistance toggle also open the task, refresh it, discard changes, and show the last refresh time. Closing an editor with unuploaded changes offers Upload, Discard, or Cancel; a failed upload keeps the editor and draft open. Drafts survive refreshes and detected conflicts; a yellow warning icon beside the controls explains a conflict in its tooltip. Use Discard ClickUp changes to adopt the latest content. External statuses remain separate from Cubit's development lifecycle. Cubit completion means human acceptance, independently of PR merge.
+ClickUp owns the linked title, priority, assignees, and business status. Cubit keeps the accepted Work Item description, specification input, lifecycle, and execution. The shared-description editor displays the cached ClickUp description; explicit uploads affect ClickUp, while the accepted local scope stays separate below. Changed remote descriptions become pending scope proposals with their baseline and accepted revision. This task provides no scope-adoption action. Remote Done/cancelled never accepts, starts, commits, merges, or deletes local work.
 
-Confirmed unassignment removes an untouched imported task. Once a task has deliberate local input, a conversation, plan, run, or workspace, Cubit preserves it and shows an in-app notice. Choose Keep working or stop the agent and archive it locally. Archived work retains its history and can be restored through ClickUp notices. Assignment is checked again before agent execution. A task that may be deleted or inaccessible is marked unavailable; failed network/authentication requests never justify deletion.
+Use Upload ClickUp changes for reviewed title/description/status edits, or Save metadata for priority and comma-separated assignee IDs. Approved commands are persisted before network access, survive restart, and show pending/error/conflict state. Retry approved edit reads current values before writing only changed fields, then reads again. A conflicting command must be discarded and reviewed again against fresh data. Unsubmitted editor drafts still use the existing tab-close guard.
 
-Disconnecting the account or Project source preserves local history and blocks further execution for linked tasks until their original connection is restored. API failures are shown in ClickUp notices; successful local development never depends on an automatic status write succeeding.
+Edit approval is bound to the exact task/account/List association, so a stale editor cannot update a replacement link. A task/Project refresh only applies mappings in that scope. Mapped writes use the previously confirmed status as their baseline, retain conflicting/offline commands, and never run over another pending edit. Discarding a mapped command keeps the remote status for that lifecycle event.
+
+Reassignment retains local work and asks whether to keep working or archive locally; execution still revalidates assignment. Movement, inaccessible/deleted tasks, destination changes, and account disconnect preserve local records. Unlink requires confirmation, retains the old association and pending commands as history, and leaves local work available. Original account/destination identities cannot silently retarget.
+
+## Publish, link, or import
+
+Open a local Work Item to preview publication or link an existing task by native ID. Project settings additionally support selecting several local Work Items for publication and importing an existing task without an Idea. Refresh never imports unreviewed tasks.
+
+Publication previews show the title, portable scope content, separately recorded exclusions/criteria/accepted decisions when available, revision, authenticated account, destination, and optional same-List parent. Only reviewed Work Item data leaves Cubit; conversations are not copied. Linking/import previews show remote values and require explicit acceptance of metadata authority. Linking preserves existing accepted local scope; importing creates one draft with the reviewed initial description and starts no agent.
+
+Before each create, Cubit persists an operation identity, immutable preview, and uncertain outcome on the Work Item. A stable marker in the generated description lets Reconcile publication search all accessible destination pages, including closed/archived tasks. Repeated/concurrent requests reuse the intent. Exactly one marker match can restore an association; zero/multiple matches require manual reconciliation and never trigger another create. Use a verified existing task ID to resolve ambiguity. If creation never reached ClickUp, manually create the task with the retained reviewed content/marker, then associate its ID. Partial batch successes remain published. No remote task is deleted to compensate failures.
+
+The public `previewPublish`, `publish`, `reconcilePublication`, `previewLink`, `link`, `refresh`, `edit`, `retryEdit`, `discardEdit`, and `unlink` commands provide the seam for later specification/delivery integration. `ClickUpReply.publications` exposes durable per-item outcomes; no second identity map is needed.
 
 ## Manual acceptance test
 
 Use a disposable ClickUp List and task, and a test GitHub repository for external writes.
 
-1. Connect and select the List. Assign its task to yourself. Refresh the board: exactly one draft Work Item should appear. Refresh again and restart Cubit: the same Work Item remains, with no agent started.
+1. Connect and select the List. Preview and import an existing task in Project settings, confirming remote metadata ownership. Exactly one draft should appear; repeat linking must not duplicate it. Refresh and restart: no agent starts.
 2. Open the Work Item. Check the ClickUp source label, assignee, priority, due date, title, formatted description, and external status. Edit the title and description, blur both fields, and confirm ClickUp remains unchanged. Upload explicitly and verify the result in ClickUp. Edit again and close the editor: check Upload, Discard, and Cancel, including a failed upload that retains the draft.
 3. Make a draft edit in Cubit; independently change the same task in ClickUp. Refreshing must retain the draft, and uploading must report a conflict. Discard deliberately to load current content before retrying.
 4. Set a lifecycle/status mapping, save it, then start the relevant development stage. Verify the ClickUp status updates. Change the status in ClickUp directly: Cubit's development stage must remain unchanged.
-5. Unassign an untouched imported task and refresh: its local Work Item disappears. Reassign it and start planning. Unassign it again and refresh: its history remains and a notice asks for a decision. Starting another turn must be blocked until resolved.
+5. Unassign the task and refresh: its local Work Item and accepted scope remain, and a notice asks for a decision. Starting another turn must be blocked until resolved. Change its remote description and status to Done: a scope proposal appears without changing accepted scope or lifecycle.
 6. Keep working on the reassigned task and verify another turn is possible. Stop active work, archive it locally, refresh, and verify it is hidden from the board without being reimported. Restore it through ClickUp notices.
 7. Revoke access or disconnect the network. Refresh/startup must show a recoverable error and retain existing work. Reconnect and refresh to recover. Manual refresh must not bypass a displayed request-budget pause.
 8. Configure native GitHub integration as above. Accept implementation, review/push, and create a PR whose preview includes the task reference. Verify the PR appears in the ClickUp task's native GitHub panel. Cubit does not merge it automatically.
 9. Optional fallback: enable PR comments, link a PR, and verify exactly one ClickUp comment after repeated refreshes.
 
-Automated checks: `pnpm check` and `pnpm exec electron-vite build`. The ClickUp regression suite is `pnpm exec jest --runInBand tests/clickup.jest.ts`; it uses fake HTTP responses and encrypted test credentials, without contacting real ClickUp/GitHub accounts.
+Automated checks: `pnpm check` and `pnpm build`. Focused suites: `pnpm exec jest --runInBand tests/clickup.jest.ts tests/clickupPublication.jest.ts`, `node --test tests/publicationDescription.test.ts`, and `pnpm exec playwright test e2e/electron.spec.ts --grep ClickUp`. The publication journey uses the real service and persistence with fake HTTP and credential encryption, without contacting real ClickUp/GitHub accounts.
 
 ## POC limits
 
@@ -52,4 +64,4 @@ Automated checks: `pnpm check` and `pnpm exec electron-vite build`. The ClickUp 
 - Live Markdown round trips and native GitHub association require acceptance testing with your configured account.
 - OAuth distribution, Cubit team accounts, custom-field editing, attachment/full-comment sync, and time tracking are outside this PR.
 
-The confirmed scope and API sources are recorded in [the plan](clickup-plan.md).
+The current implementation scope is recorded in [the publication plan](clickup-publication-plan.md); the [original integration plan](clickup-plan.md) records earlier behavior superseded here.

@@ -35,10 +35,24 @@ export function useClickUpWorkItemEditor(
     [item.name, item.description, item.task.status]
   )
   const fallback = useMemo(
-    () => ({ baseline: current, content: clickUpEditorContent(current) }),
-    [current]
+    () =>
+      item.task.pendingEdit
+        ? {
+            baseline: item.task.pendingEdit.command.baseline,
+            content: clickUpEditorContent({
+              ...item.task.pendingEdit.command,
+              status:
+                item.task.pendingEdit.command.status ??
+                item.task.pendingEdit.command.baseline.status
+            })
+          }
+        : { baseline: current, content: clickUpEditorContent(current) },
+    [current, item.task.pendingEdit]
   )
-  const [stored, setStored] = useTabValue<ClickUpEditorDraft>('clickup-content', fallback)
+  const [stored, setStored] = useTabValue<ClickUpEditorDraft>(
+    `clickup-content:${item.task.accountId}:${item.task.listId}:${item.task.id}`,
+    fallback
+  )
   const storedBaseline = useMemo(
     () => (statusLocked ? { ...stored.baseline, status: current.status } : stored.baseline),
     [stored.baseline, statusLocked, current.status]
@@ -85,6 +99,11 @@ export function useClickUpWorkItemEditor(
         const reply = await run({
           action: 'edit',
           workItemId: item.id,
+          association: {
+            taskId: item.task.id,
+            accountId: item.task.accountId,
+            listId: item.task.listId
+          },
           baseline,
           ...content,
           ...(!statusLocked && submitted.status !== baseline.status

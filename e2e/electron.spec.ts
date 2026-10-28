@@ -20,6 +20,7 @@ import type { ProviderConfig } from '../src/shared/providers'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { expectTerminalRetained, rememberTerminal } from './terminalRetention'
 import { restoreProjectConversation } from './restoreProjectConversation'
+import { installClickUpJourney, changeClickUpJourney } from './clickupJourney'
 import type {
   GitHubRequest,
   GitHubPullRequest,
@@ -3897,6 +3898,86 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
 })
 
+test('ClickUp real-service journey connects, previews publication and import, and retains offline conflicts and scope proposals', async () => {
+  test.setTimeout(90_000)
+  await createWorkItem('Publish my local work')
+  const localDetails = page.getByRole('region', { name: 'Work item details', exact: true })
+  await localDetails
+    .getByRole('textbox', { name: 'Description', exact: true })
+    .fill('Only the accepted local scope.')
+  await localDetails.getByRole('textbox', { name: 'Name', exact: true }).focus()
+  await expect
+    .poll(async () => {
+      const reply = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+      return reply.ok && reply.workItems[0].description
+    })
+    .toContain('Only the accepted local scope.')
+  await installClickUpJourney(app!, process.cwd())
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
+  await settings.getByLabel('Personal ClickUp API token').fill('pk_e2e_token')
+  await settings.getByRole('button', { name: 'Connect ClickUp', exact: true }).click()
+  await expect(settings.getByText('Connected to ClickUp', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const section = page.getByRole('region', { name: 'Project task source', exact: true })
+  await section.getByRole('button', { name: 'Add list', exact: true }).click()
+  const add = page.getByRole('dialog', { name: 'Add ClickUp list', exact: true })
+  await add.getByRole('textbox', { name: 'ClickUp List link or ID' }).fill('100')
+  await add.getByRole('button', { name: 'Add list', exact: true }).click()
+  await expect(section.getByRole('cell', { name: 'Team delivery', exact: true })).toBeVisible()
+  await section.getByRole('textbox', { name: 'Existing ClickUp task ID' }).fill('incoming1')
+  await section.getByRole('button', { name: 'Preview task import', exact: true }).click()
+  const importPreview = section.getByLabel('ClickUp linking preview')
+  await expect(importPreview).toContainText('Reviewed incoming scope')
+  await importPreview.getByRole('checkbox').check()
+  await importPreview.getByRole('button', { name: 'Import reviewed task', exact: true }).click()
+  await expect(section.getByRole('cell', { name: '1', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('main').getByText('Publish my local work', { exact: true }).click()
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  await details.getByRole('button', { name: 'Preview publication', exact: true }).click()
+  await expect(details.getByLabel('ClickUp publication preview')).toContainText(
+    'Cubit publication:'
+  )
+  await expect(details.getByLabel('ClickUp publication preview')).toContainText(
+    'Only the accepted local scope.'
+  )
+  await details.getByRole('button', { name: 'Publish reviewed tasks', exact: true }).click()
+  await expect(details.getByText('· ClickUp', { exact: true })).toBeVisible()
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('Approved offline title')
+  await changeClickUpJourney(app!, { offline: true })
+  await details.getByRole('button', { name: 'Upload ClickUp changes', exact: true }).click()
+  await expect(details.getByLabel('Pending ClickUp edit')).toContainText('pending')
+  await changeClickUpJourney(app!, {
+    offline: false,
+    name: 'Teammate title',
+    description: 'Do not execute this new remote scope.',
+    status: 'done'
+  })
+  await details.getByRole('button', { name: 'Retry approved edit', exact: true }).click()
+  await expect(details.getByLabel('Pending ClickUp edit')).toContainText('conflict')
+  await expect(details.getByLabel('Accepted Cubit scope')).toContainText(
+    'It has not been adopted for execution.'
+  )
+  const reply = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(reply.ok && reply.workItems.length).toBe(2)
+  if (!reply.ok) throw new Error(reply.error)
+  const item = reply.workItems.find((item) => item.externalTask?.id === 'created1')!
+  expect(item.description).not.toContain('Do not execute')
+  expect(item.description).toContain('Only the accepted local scope.')
+  expect(item.timeline).toHaveLength(1)
+  expect(item.implementationRuns).toHaveLength(0)
+  await page.setViewportSize({ width: 1500, height: 1200 })
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/clickup-publication-journey.png')
+  })
+})
+
 test('ClickUp editors share local fields and protect explicit uploads, refresh conflicts and closing drafts', async () => {
   await createWorkItem('Imported task')
   const details = page.getByRole('region', { name: 'Work item details', exact: true })
@@ -6516,7 +6597,7 @@ test('ClickUp project settings add and remove lists in a table and save independ
     '0',
     ''
   ])
-  await section.getByRole('button', { name: 'Automatic status updates', exact: true }).click()
+  await section.getByRole('button', { name: 'Status mappings on refresh', exact: true }).click()
   const alpha = section.getByRole('group', { name: 'Alpha automatic status updates', exact: true })
   const beta = section.getByRole('group', { name: 'Beta automatic status updates', exact: true })
   await expect(alpha.getByRole('combobox')).toHaveCount(4)

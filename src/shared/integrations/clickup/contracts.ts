@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { publicationPreviewSchema, linkPreviewSchema, taskIdSchema } from './publication.ts'
+import { publicationOutcomeSchema } from './publication.ts'
+import { clickUpEditSchema } from './metadata.ts'
 import {
   externalTaskSchema,
   taskSourceBindingSchema,
@@ -7,6 +10,34 @@ import {
 
 const item = { workItemId: z.uuid() }
 export const clickUpRequestSchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('previewPublish'),
+      projectId: z.uuid(),
+      listId: z.string().regex(/^\d+$/),
+      workItemIds: z.array(z.uuid()).min(1).max(100),
+      parentId: taskIdSchema.nullable().default(null)
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('publish'),
+      previews: z.array(publicationPreviewSchema).min(1).max(100)
+    })
+    .strict(),
+  z
+    .object({ action: z.literal('reconcilePublication'), ...item, taskId: taskIdSchema.optional() })
+    .strict(),
+  z
+    .object({
+      action: z.literal('previewLink'),
+      projectId: z.uuid(),
+      taskId: taskIdSchema,
+      workItemId: z.uuid().optional()
+    })
+    .strict(),
+  z.object({ action: z.literal('link'), preview: linkPreviewSchema }).strict(),
+  z.object({ action: z.literal('unlink'), ...item }).strict(),
   z.object({ action: z.literal('state') }).strict(),
   z.object({ action: z.literal('connect'), token: z.string().trim().min(1).max(4096) }).strict(),
   z.object({ action: z.literal('disconnect') }).strict(),
@@ -17,6 +48,7 @@ export const clickUpRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('bind'),
       projectId: z.uuid(),
+      reviewedLinkedChanges: z.boolean().optional(),
       binding: taskSourceBindingSchema.nullable()
     })
     .strict(),
@@ -31,18 +63,9 @@ export const clickUpRequestSchema = z.discriminatedUnion('action', [
     .object({ action: z.literal('resolve'), ...item, resolution: z.enum(['keep', 'archive']) })
     .strict(),
   z.object({ action: z.literal('route'), ...item, projectId: z.uuid() }).strict(),
-  z
-    .object({
-      action: z.literal('edit'),
-      ...item,
-      baseline: z
-        .object({ name: z.string(), description: z.string(), status: z.string() })
-        .strict(),
-      name: z.string().trim().min(1).max(200),
-      description: z.string().max(100_000),
-      status: z.string().min(1).max(200).optional()
-    })
-    .strict()
+  clickUpEditSchema,
+  z.object({ action: z.literal('retryEdit'), ...item }).strict(),
+  z.object({ action: z.literal('discardEdit'), ...item }).strict()
 ])
 export type ClickUpRequest = z.infer<typeof clickUpRequestSchema>
 export const clickUpReplySchema = z.discriminatedUnion('ok', [
@@ -63,6 +86,15 @@ export const clickUpReplySchema = z.discriminatedUnion('ok', [
         })
       ),
       lists: z.array(taskSourceListSchema).optional(),
+      publicationPreviews: z.array(publicationPreviewSchema).optional(),
+      linkPreview: linkPreviewSchema.optional(),
+      publications: z
+        .array(z.object({ workItemId: z.uuid(), outcome: publicationOutcomeSchema }))
+        .optional(),
+      history: z.array(z.object({ workItemId: z.uuid(), task: externalTaskSchema })).optional(),
+      localItems: z
+        .array(z.object({ id: z.uuid(), projectId: z.uuid(), name: z.string() }))
+        .optional(),
       error: z.string().nullable(),
       nextRefreshAt: z.iso.datetime().nullable()
     })

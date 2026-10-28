@@ -2,6 +2,8 @@
 
 Status: confirmed by the user on 2026-10-22; implementation tracked in the ClickUp integration PR.
 
+Historical plan: the [Work Item publication task](clickup-publication-plan.md) supersedes automatic import/polling, unassignment cleanup, and scope replacement with reviewed linking/import, explicit refresh, and retained scope proposals. See [current usage](clickup.md).
+
 ## Goal and scope
 
 Deliver one PR adding a personal-use ClickUp task source to Cubit. Assigned tasks arrive as linked draft Work Items; the user can read and edit shared content, manage external status, and connect development activity back to ClickUp. Import never starts an agent.
