@@ -1,6 +1,15 @@
-import { useEffect, useRef } from 'react'
-import { Button, Group, Menu, Stack, Text, TextInput, Title } from '@mantine/core'
-import { DotsThreeIcon } from '@phosphor-icons/react'
+import { useEffect, useRef, useState } from 'react'
+import { Button, Group, Menu, Modal, Stack, Text, Textarea, Title } from '@mantine/core'
+import {
+  ArrowCounterClockwiseIcon,
+  CheckIcon,
+  DotsThreeIcon,
+  FolderSimpleIcon,
+  MagnifyingGlassIcon,
+  PencilSimpleIcon,
+  PlusIcon,
+  XIcon
+} from '@phosphor-icons/react'
 import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
 import type { Idea } from '../../../shared/ideas'
 import { ideaButtonClass, ideaInputClasses } from '../utils/ideaForms'
@@ -11,20 +20,23 @@ import {
   SuggestedAnswer
 } from './IdeaDiscussionSuggestions'
 import { SourceLinks } from './IdeaSources'
+import { IdeaIconButton } from './IdeaIconButton'
 
 function HumanAnswerInput({ answer }: { answer: string | null }): React.JSX.Element {
-  const input = useRef<HTMLInputElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
   const edited = useRef(false)
   useEffect(() => {
     if (input.current && !edited.current) input.current.value = answer ?? ''
   }, [answer])
   return (
-    <TextInput
+    <Textarea
       ref={input}
       classNames={ideaInputClasses}
       label="Human answer"
       name="answer"
       required
+      autosize
+      minRows={3}
       defaultValue={answer ?? ''}
       onChange={() => {
         edited.current = true
@@ -33,38 +45,94 @@ function HumanAnswerInput({ answer }: { answer: string | null }): React.JSX.Elem
   )
 }
 
-function QuestionAnswerForm({
+interface QuestionAnswerProps extends Pick<IdeaSidebarContext, 'idea' | 'state'> {
+  question: Idea['questions'][number]
+}
+
+function AnswerFields({
   question,
   idea,
-  state
-}: { question: Idea['questions'][number] } & Pick<
-  IdeaSidebarContext,
-  'idea' | 'state'
->): React.JSX.Element {
+  state,
+  onSaved
+}: QuestionAnswerProps & { onSaved: () => void }): React.JSX.Element {
+  const [pending, setPending] = useState(false)
   return (
-    <details>
-      <summary className="cursor-pointer text-sm text-foreground-secondary">
-        Write or edit an answer
-      </summary>
-      <form
-        onSubmit={async (event) => {
-          event.preventDefault()
-          await state.request({
-            action: 'answer',
-            ideaId: idea.id,
-            questionId: question.id,
-            answer: String(new FormData(event.currentTarget).get('answer'))
-          })
+    <form
+      onSubmit={async (event) => {
+        event.preventDefault()
+        const answer = String(new FormData(event.currentTarget).get('answer'))
+        setPending(true)
+        try {
+          if (
+            await state.request({
+              action: 'answer',
+              ideaId: idea.id,
+              questionId: question.id,
+              answer
+            })
+          )
+            onSaved()
+        } finally {
+          setPending(false)
+        }
+      }}
+    >
+      <Stack gap="xs" mt="xs">
+        <Text size="sm">{question.text}</Text>
+        <HumanAnswerInput answer={question.answer} />
+        {state.error && (
+          <Text role="alert" size="sm">
+            {state.error}
+          </Text>
+        )}
+        <Button
+          className={ideaButtonClass}
+          type="submit"
+          disabled={idea.archived}
+          loading={pending}
+          loaderProps={{ color: 'var(--color-background)' }}
+        >
+          Save answer
+        </Button>
+      </Stack>
+    </form>
+  )
+}
+
+function QuestionAnswerForm(props: QuestionAnswerProps): React.JSX.Element {
+  const [opened, setOpened] = useState(false)
+  const [version, setVersion] = useState(0)
+  return (
+    <>
+      <IdeaIconButton
+        label="Edit answer"
+        icon={<PencilSimpleIcon aria-hidden size={16} />}
+        disabled={props.idea.archived}
+        onClick={() => setOpened(true)}
+      />
+      <Modal
+        opened={opened}
+        onClose={() => setOpened(false)}
+        title="Edit answer"
+        size="sm"
+        centered
+        keepMounted
+        classNames={{
+          content: '!bg-background !text-foreground',
+          header: '!bg-background !text-foreground',
+          close: 'sidebar-button'
         }}
       >
-        <Stack gap="xs" mt="xs">
-          <HumanAnswerInput answer={question.answer} />
-          <Button className={ideaButtonClass} type="submit" disabled={idea.archived}>
-            Save answer
-          </Button>
-        </Stack>
-      </form>
-    </details>
+        <AnswerFields
+          key={version}
+          {...props}
+          onSaved={() => {
+            setOpened(false)
+            setVersion((current) => current + 1)
+          }}
+        />
+      </Modal>
+    </>
   )
 }
 
@@ -88,16 +156,15 @@ function QuestionAnswer({
         </Text>
       )}
       {answer && <SuggestedAnswer {...props} answer={answer} />}
-      <Button
-        variant="subtle"
-        className="!text-foreground"
-        size="xs"
-        disabled={idea.archived}
-        onClick={() => props.onResearchQuestion(question)}
-      >
-        Research this question
-      </Button>
-      <QuestionAnswerForm question={question} idea={idea} state={state} />
+      <Group gap={2}>
+        <IdeaIconButton
+          label="Research this question"
+          icon={<MagnifyingGlassIcon aria-hidden size={16} />}
+          disabled={idea.archived}
+          onClick={() => props.onResearchQuestion(question)}
+        />
+        <QuestionAnswerForm question={question} idea={idea} state={state} />
+      </Group>
     </details>
   )
 }
@@ -150,32 +217,28 @@ function IdeaIdentity(props: IdeaSidebarContext): React.JSX.Element {
           <Title order={3} size="h5">
             Objective
           </Title>
-          <Button
-            variant="subtle"
-            className="!text-foreground hover:!bg-background-secondary"
-            size="compact-xs"
+          <IdeaIconButton
+            label="Edit objective"
+            icon={<PencilSimpleIcon aria-hidden size={16} />}
             disabled={props.idea.archived}
             onClick={() => props.onDialog('edit')}
-          >
-            Edit
-          </Button>
+          />
         </Group>
         <Text size="sm">{props.idea.objective}</Text>
       </Stack>
       <Stack gap={4}>
-        <Title order={3} size="h5">
-          Project
-        </Title>
-        <Text size="sm">{project?.name ?? 'Personal Idea · no Project attached'}</Text>
-        <Button
-          variant="subtle"
-          className="!text-foreground self-start hover:!bg-background-secondary"
-          size="compact-xs"
-          disabled={props.idea.archived || !props.projects.length}
-          onClick={() => props.onDialog('project')}
-        >
-          {project ? 'Change Project' : 'Attach Project'}
-        </Button>
+        <Group justify="space-between">
+          <Title order={3} size="h5">
+            Project
+          </Title>
+          <IdeaIconButton
+            label={project ? 'Change Project' : 'Attach Project'}
+            icon={<FolderSimpleIcon aria-hidden size={16} />}
+            disabled={props.idea.archived || !props.projects.length}
+            onClick={() => props.onDialog('project')}
+          />
+        </Group>
+        <Text size="sm">{project?.name ?? 'No project attached'}</Text>
       </Stack>
     </>
   )
@@ -192,25 +255,22 @@ export function IdeaOverview(props: IdeaSidebarContext): React.JSX.Element {
           <Title order={3} size="h5">
             Open questions
           </Title>
-          <Button
-            variant="subtle"
-            className="!text-foreground hover:!bg-background-secondary"
-            size="compact-xs"
+          <IdeaIconButton
+            label="Add question"
+            icon={<PlusIcon aria-hidden size={16} />}
             disabled={props.idea.archived}
             onClick={() => props.onDialog('question')}
-          >
-            Add question
-          </Button>
+          />
         </Group>
         {!props.idea.questions.length && (
           <Text size="sm" className="!text-foreground-secondary">
             No tracked questions yet.
           </Text>
         )}
-        <SuggestedQuestions {...props} />
         {props.idea.questions.map((question) => (
           <QuestionAnswer key={question.id} question={question} {...props} />
         ))}
+        <SuggestedQuestions {...props} />
       </Stack>
     </Stack>
   )
@@ -274,6 +334,7 @@ function FindingActions({
         size="xs"
         disabled={idea.archived}
         onClick={() => decide('adopted')}
+        leftSection={<CheckIcon aria-hidden size={14} />}
       >
         Adopt decision
       </Button>
@@ -283,9 +344,25 @@ function FindingActions({
         size="xs"
         disabled={idea.archived}
         onClick={() => decide('rejected')}
+        leftSection={<XIcon aria-hidden size={14} />}
       >
         Reject
       </Button>
+    </Group>
+  ) : finding.status === 'adopted' ? (
+    <Group gap={2}>
+      <IdeaIconButton
+        label="Leave unresolved"
+        icon={<ArrowCounterClockwiseIcon aria-hidden size={16} />}
+        disabled={idea.archived}
+        onClick={() => decide('proposed')}
+      />
+      <IdeaIconButton
+        label="Reject finding"
+        icon={<XIcon aria-hidden size={16} />}
+        disabled={idea.archived}
+        onClick={() => decide('rejected')}
+      />
     </Group>
   ) : (
     <FindingStatusMenu finding={finding} disabled={idea.archived} onDecide={decide} />
@@ -336,7 +413,6 @@ export function IdeaDecisions(props: IdeaSidebarContext): React.JSX.Element {
   return (
     <Stack gap="lg" aria-label="Idea decisions">
       <DiscussionRefresh {...props} />
-      <SuggestedFindings {...props} />
       {!props.idea.findings.length && (
         <Text size="sm">
           Findings from your discussion appear here. Keep what matters, then adopt decisions you
@@ -345,6 +421,7 @@ export function IdeaDecisions(props: IdeaSidebarContext): React.JSX.Element {
       )}
       <FindingGroup {...props} status="adopted" title="Decisions" />
       <FindingGroup {...props} status="proposed" title="Findings to review" />
+      <SuggestedFindings {...props} />
       {props.idea.findings.some((finding) => finding.status === 'rejected') && (
         <details>
           <summary className="cursor-pointer text-sm text-foreground-secondary">
@@ -368,6 +445,7 @@ export function IdeaDecisions(props: IdeaSidebarContext): React.JSX.Element {
           )
         }
         onClick={() => props.onDialog('finding')}
+        leftSection={<PlusIcon aria-hidden size={16} />}
       >
         Save a reply
       </Button>

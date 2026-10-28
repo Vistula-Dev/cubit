@@ -10,8 +10,18 @@ import {
   isPlanningEstimatePending
 } from '../../../shared/planning'
 import { useTabActive, useTabValue } from '../components/tabContext'
-import { ActionIcon, Anchor, Badge, Button, Group, Loader, Stack, Text } from '@mantine/core'
-import { ArrowDownIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
+import {
+  ActionIcon,
+  Anchor,
+  Badge,
+  Button,
+  Group,
+  Loader,
+  Stack,
+  Text,
+  Tooltip
+} from '@mantine/core'
+import { ArrowDownIcon, BookmarkSimpleIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   isConversationTurnActive,
@@ -166,12 +176,14 @@ function MessageActions({
   content,
   time,
   label,
-  align = 'flex-start'
+  align = 'flex-start',
+  onSaveFinding
 }: {
   content: string
   time: string
   label: 'user' | 'agent'
   align?: 'flex-start' | 'flex-end'
+  onSaveFinding?: () => void
 }): React.JSX.Element {
   return (
     <Group
@@ -188,6 +200,18 @@ function MessageActions({
       >
         <CopyIcon />
       </ActionIcon>
+      {onSaveFinding && (
+        <Tooltip label="Save finding">
+          <ActionIcon
+            aria-label="Save finding"
+            className="sidebar-button"
+            variant="subtle"
+            onClick={onSaveFinding}
+          >
+            <BookmarkSimpleIcon />
+          </ActionIcon>
+        </Tooltip>
+      )}
     </Group>
   )
 }
@@ -342,26 +366,21 @@ function TurnResponse({
   return (
     <>
       {assistantText ? (
-        <AssistantMarkdown content={assistantText} />
+        <AssistantMarkdown content={assistantText} citations={turn.citations} />
       ) : (
         !active && <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
       )}
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       {turn.error && <Text role="alert">{turn.error}</Text>}
       {!active && assistantText && (
-        <>
-          <MessageActions content={assistantText} label="agent" time={turn.updatedAt} />
-          {onSaveFinding && turn.status === 'completed' && (
-            <Button
-              variant="subtle"
-              className="!text-foreground"
-              size="compact-xs"
-              onClick={() => onSaveFinding(turn)}
-            >
-              Save finding
-            </Button>
-          )}
-        </>
+        <MessageActions
+          content={assistantText}
+          label="agent"
+          time={turn.updatedAt}
+          onSaveFinding={
+            onSaveFinding && turn.status === 'completed' ? () => onSaveFinding(turn) : undefined
+          }
+        />
       )}
     </>
   )
@@ -373,8 +392,10 @@ const Turn = memo(function Turn({
   onOpenAttachment,
   turn,
   conversation,
-  onSaveFinding
+  onSaveFinding,
+  sourceMessageId
 }: {
+  sourceMessageId?: string
   onSaveFinding?: (turn: ConversationTurn) => void
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
@@ -383,6 +404,7 @@ const Turn = memo(function Turn({
   conversation?: Conversation
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
+  const sourceRole = turn.messages.find((message) => message.id === sourceMessageId)?.role
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!active) return
@@ -397,7 +419,10 @@ const Turn = memo(function Turn({
   return (
     <Stack gap="md">
       <div className="group ml-auto max-w-[85%]">
-        <div className="rounded-xl bg-background-secondary px-4 py-3 text-left">
+        <div
+          data-source-message={sourceRole === 'user' ? sourceMessageId : undefined}
+          className={`rounded-xl bg-background-secondary px-4 py-3 text-left ${sourceRole === 'user' ? 'ring-1 ring-foreground-secondary' : ''}`}
+        >
           <TurnPrompt turn={turn} />
         </div>
         {turn.attachmentNames.length > 0 && (
@@ -427,7 +452,10 @@ const Turn = memo(function Turn({
           />
         )}
       </div>
-      <div className="group">
+      <div
+        className={`group rounded-sm ${sourceRole === 'assistant' ? 'ring-1 ring-foreground-secondary' : ''}`}
+        data-source-message={sourceRole === 'assistant' ? sourceMessageId : undefined}
+      >
         <ConversationMethod method={turn.method} />
         <TurnActivity
           active={active}
@@ -669,9 +697,16 @@ export default function ConversationView({
   const sourceContainer = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!source || !conversation) return
-    sourceContainer.current
-      ?.querySelector(`[data-turn-id="${source.turnId}"]`)
-      ?.scrollIntoView({ block: 'center' })
+    const target = sourceContainer.current?.querySelector<HTMLElement>(
+      `[data-source-message="${source.messageId}"]`
+    )
+    if (!target) return
+    target.scrollIntoView({ block: 'center' })
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+      target.animate(
+        [{ transform: 'scale(1)' }, { transform: 'scale(1.025)' }, { transform: 'scale(1)' }],
+        { duration: 600, easing: 'ease-out' }
+      )
   }, [source, conversation])
   const panelVersion = useRef(0)
   const { workItem } = usePlanningContext(conversation)
@@ -747,15 +782,7 @@ export default function ConversationView({
         {workItem && !implementation && <PlanningEstimate workItem={workItem} />}
         <Stack aria-live="polite" ref={sourceContainer}>
           {conversation?.turns.map((turn) => (
-            <div
-              key={turn.id}
-              data-turn-id={turn.id}
-              className={
-                source?.turnId === turn.id
-                  ? 'rounded border border-foreground-secondary p-2'
-                  : undefined
-              }
-            >
+            <div key={turn.id} data-turn-id={turn.id}>
               <Turn
                 key={turn.id}
                 conversation={workItem && conversation ? conversation : undefined}
@@ -764,6 +791,7 @@ export default function ConversationView({
                 onOpenAttachment={openAttachment}
                 turn={turn}
                 onSaveFinding={onSaveFinding}
+                sourceMessageId={source?.turnId === turn.id ? source.messageId : undefined}
               />
             </div>
           ))}

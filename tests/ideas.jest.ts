@@ -274,6 +274,24 @@ test('derived Work Items lock Project association and Project-owned Ideas start 
   })
 })
 
+test('discarded question suggestions persist without creating tracked questions', async () => {
+  let idea = await command({
+    action: 'create',
+    title: 'Question suggestions',
+    objective: 'Clarify the goal'
+  })
+  idea = await command({ action: 'dismissQuestion', ideaId: idea.id, text: 'Which format?' })
+  idea = await command({ action: 'dismissQuestion', ideaId: idea.id, text: 'Which format?' })
+  expect(idea.dismissedQuestions).toEqual(['Which format?'])
+  expect(idea.questions).toEqual([])
+  const restored = await new PersistenceService(directory).load()
+  expect(restored.ok && restored.value.ideas[0].dismissedQuestions).toEqual(['Which format?'])
+  await command({ action: 'archive', ideaId: idea.id, archived: true })
+  expect(
+    await ideas.request({ action: 'dismissQuestion', ideaId: idea.id, text: 'Other?' })
+  ).toMatchObject({ ok: false })
+})
+
 test('focused findings retain evidence and conflicting proposals require explicit human adoption', async () => {
   runtime = new OwnedProcess(
     process.execPath,
@@ -946,18 +964,27 @@ test('extraction and answer confirmation reject agent-authored answer evidence',
   expect((await command({ action: 'state' })).questions[0].answer).toBeNull()
 })
 
-test('Idea and research titles can be derived without asking the human to re-enter a description', async () => {
+test('research chat names are unique within an Idea, including custom titles', async () => {
   let idea = await command({ action: 'create', objective: 'Explore local task storage' })
   expect(idea.title).toBe('Explore local task storage')
   idea = await command({ action: 'focus', ideaId: idea.id })
-  const reply = await conversations.request({
-    action: 'read',
-    conversationId: idea.conversationIds[1]
-  })
-  expect(reply.ok && reply.conversation).toMatchObject({
-    title: 'Research chat',
-    titleIsCustom: false
-  })
+  idea = await command({ action: 'focus', ideaId: idea.id, title: 'Research chat 2' })
+  idea = await command({ action: 'focus', ideaId: idea.id })
+  idea = await command({ action: 'focus', ideaId: idea.id, title: 'Research chat 2' })
+  const titles = await Promise.all(
+    idea.conversationIds.slice(1).map(async (conversationId) => {
+      const reply = await conversations.request({ action: 'read', conversationId })
+      if (!reply.ok || !reply.conversation) throw new Error('Missing discussion')
+      expect(reply.conversation.titleIsCustom).toBe(true)
+      return reply.conversation.title
+    })
+  )
+  expect(titles).toEqual([
+    'Research chat 1',
+    'Research chat 2',
+    'Research chat 3',
+    'Research chat 2 1'
+  ])
 })
 
 test('fallback generation is cancellable, rejects concurrent generation, and preserves artifacts', async () => {

@@ -13,18 +13,42 @@ export interface WorkItemContentEditor {
   setDescription: (description: string) => void
 }
 
-function WorkItemStatus({ workItem }: { workItem: WorkItem }): React.JSX.Element {
+function WorkItemStatus({
+  workItem,
+  ideaName,
+  onOpenIdea
+}: {
+  workItem: WorkItem
+  ideaName?: string
+  onOpenIdea?: (id: string) => void
+}): React.JSX.Element {
   const column = kanbanColumns.find((column) =>
     column.lifecycleStates.includes(workItem.lifecycleState)
   )!
   return (
-    <Group gap="xs">
+    <Group gap="xs" wrap="nowrap" className="min-w-0">
       <Badge className="!text-foreground" style={{ backgroundColor: column.color }}>
         {workItem.lifecycleState.replaceAll('_', ' ')}
       </Badge>
       <Text size="sm" className="!text-foreground-secondary">
         · {workItem.externalTask ? 'ClickUp' : 'Local'}
       </Text>
+      {workItem.sourceSpecification && ideaName && onOpenIdea && (
+        <Text size="sm" className="!text-foreground-secondary min-w-0 truncate">
+          · From Idea:{' '}
+          <a
+            href="#"
+            title={ideaName}
+            className="text-foreground hover:underline"
+            onClick={(event) => {
+              event.preventDefault()
+              onOpenIdea(workItem.sourceSpecification!.ideaId)
+            }}
+          >
+            {ideaName}
+          </a>
+        </Text>
+      )}
     </Group>
   )
 }
@@ -59,18 +83,22 @@ export function WorkItemContentFields({
   editor,
   onSave,
   metadata,
+  ideaName,
+  onOpenIdea,
   children
 }: {
   workItem: WorkItem
   editor: WorkItemContentEditor
   onSave?: () => void
   metadata?: ReactNode
+  ideaName?: string
+  onOpenIdea?: (id: string) => void
   children: ReactNode
 }): React.JSX.Element {
   return (
     <>
       <WorkItemNameInput value={editor.name} onChange={editor.setName} onBlur={onSave} />
-      <WorkItemStatus workItem={workItem} />
+      <WorkItemStatus workItem={workItem} ideaName={ideaName} onOpenIdea={onOpenIdea} />
       {metadata}
       <WorkItemDescriptionField editor={editor} onSave={onSave} />
       {children}

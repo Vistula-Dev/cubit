@@ -1,4 +1,5 @@
-import { Button, Group, Stack, Text, Title } from '@mantine/core'
+import { Badge, Button, Group, Stack, Text, Title, UnstyledButton } from '@mantine/core'
+import { ArrowRightIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { specificationImpact } from '../../../shared/specificationImpact'
 import type { SpecificationRevision } from '../../../shared/ideas'
@@ -16,9 +17,8 @@ function WorkItemImpactSummary({
   item,
   revision,
   idea,
-  changed,
-  onOpenWorkItem
-}: Pick<DeliveryProps, 'idea' | 'onOpenWorkItem'> & {
+  changed
+}: Pick<DeliveryProps, 'idea'> & {
   item: WorkItem
   revision: SpecificationRevision
   changed: boolean
@@ -35,25 +35,57 @@ function WorkItemImpactSummary({
           : 'Queued'
   return (
     <>
-      <Group>
-        <Button className={ideaButtonClass} onClick={() => onOpenWorkItem(item.id)}>
+      <Group justify="space-between" wrap="nowrap">
+        <Text fw={600} className="min-w-0 break-words">
           {item.name}
-        </Button>
-        <Text size="sm">
-          {input.specificationRevisionId === revision.id
-            ? 'Current accepted specification'
-            : changed
-              ? 'Accepted scope changed'
-              : 'Scope unchanged · existing input remains valid'}
+        </Text>
+        <ArrowRightIcon aria-hidden className="shrink-0 text-foreground-secondary" size={18} />
+      </Group>
+      <Group gap="xs">
+        <Badge className="!bg-foreground-secondary/20 !text-foreground !normal-case">
+          Specification revision {source?.number ?? input.specificationRevisionId}
+        </Badge>
+        <Text size="sm" className="!text-foreground-secondary">
+          {delivery} · {item.lifecycleState}
         </Text>
       </Group>
-      <Text size="sm">
-        {delivery} · {item.lifecycleState} · source specification revision{' '}
-        {source?.number ?? input.specificationRevisionId}
+      <Text size="sm" className="!text-foreground-secondary">
+        {input.specificationRevisionId === revision.id
+          ? 'Current accepted specification'
+          : changed
+            ? 'Accepted scope changed'
+            : 'Scope unchanged · existing input remains valid'}
       </Text>
     </>
   )
 }
+function ImpactAction({
+  started,
+  disabled,
+  onAdopt
+}: {
+  started: boolean
+  disabled: boolean
+  onAdopt: () => void
+}): React.JSX.Element {
+  return (
+    <>
+      <Text size="sm">
+        {started
+          ? 'Original execution scope and history stay intact. Create a follow-up for the changed scope.'
+          : 'Adopting replaces the accepted input and clears superseded plans before execution.'}
+      </Text>
+      <Button
+        className={`${ideaButtonClass} relative z-10 self-start`}
+        disabled={disabled}
+        onClick={onAdopt}
+      >
+        {started ? 'Create follow-up with reviewed scope' : 'Adopt reviewed specification'}
+      </Button>
+    </>
+  )
+}
+
 function WorkItemImpact({
   item,
   revision,
@@ -80,29 +112,22 @@ function WorkItemImpact({
     }
   }
   return (
-    <Stack gap="xs" className="rounded border border-foreground-secondary/40 p-3">
-      <WorkItemImpactSummary
-        item={item}
-        revision={revision}
-        idea={props.idea}
-        changed={changed}
-        onOpenWorkItem={props.onOpenWorkItem}
+    <Stack
+      gap="xs"
+      className="relative rounded border border-foreground-secondary/40 p-3 hover:bg-background-secondary/60"
+    >
+      <UnstyledButton
+        aria-label={`Open Work Item: ${item.name}`}
+        className="absolute inset-0 rounded focus-visible:ring-1 focus-visible:ring-foreground"
+        onClick={() => props.onOpenWorkItem(item.id)}
       />
+      <WorkItemImpactSummary item={item} revision={revision} idea={props.idea} changed={changed} />
       {changed && (
-        <>
-          <Text size="sm">
-            {started
-              ? 'Original execution scope and history stay intact. Create a follow-up for the changed scope.'
-              : 'Adopting replaces the accepted input and clears superseded plans before execution.'}
-          </Text>
-          <Button
-            className={`${ideaButtonClass} self-start`}
-            disabled={pending || props.idea.archived}
-            onClick={() => void adopt()}
-          >
-            {started ? 'Create follow-up with reviewed scope' : 'Adopt reviewed specification'}
-          </Button>
-        </>
+        <ImpactAction
+          started={started}
+          disabled={pending || props.idea.archived || !revision.reviewedAt}
+          onAdopt={() => void adopt()}
+        />
       )}
     </Stack>
   )
@@ -110,10 +135,10 @@ function WorkItemImpact({
 function SpecificationImpact(props: DeliveryProps): React.JSX.Element | null {
   const revision = props.idea.revisions.at(-1)
   const items = props.workItems.filter((item) => item.executionInput?.ideaId === props.idea.id)
-  if (!revision?.reviewedAt || !items.length) return null
+  if (!revision || !items.length) return null
   return (
     <Stack>
-      <Title order={3}>Accepted work and specification impact</Title>
+      <Title order={3}>Accepted work</Title>
       {items.map((item) => (
         <WorkItemImpact
           key={`${item.id}:${item.executionInput?.id}`}

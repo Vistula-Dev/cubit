@@ -1,4 +1,16 @@
-import { Button, Group, Stack, Text, Title } from '@mantine/core'
+import { Group, Stack, Text, Title } from '@mantine/core'
+import {
+  ArrowCounterClockwiseIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CheckCircleIcon,
+  FloppyDiskIcon,
+  ListPlusIcon,
+  MagicWandIcon,
+  PencilSimpleIcon,
+  PlusIcon,
+  StopIcon
+} from '@phosphor-icons/react'
 import { useRef, useState } from 'react'
 import {
   breakdownContentSchema,
@@ -6,11 +18,11 @@ import {
   type BreakdownContent
 } from '../../../shared/ideaDelivery'
 import type { Idea, IdeaRequest, SpecificationRevision } from '../../../shared/ideas'
-import { ideaButtonClass } from '../utils/ideaForms'
 import { mergeTickets, readBreakdown } from '../utils/breakdownForms'
 import { useTabGuard } from './tabContext'
 import type { IdeaState } from '../utils/useIdeas'
 import { BreakdownCoverage, TicketFields } from './BreakdownFields'
+import { BreakdownIconButton } from './BreakdownIconButton'
 
 interface BreakdownProps {
   idea: Idea
@@ -44,19 +56,24 @@ interface BreakdownActionProps {
 }
 function BreakdownCommand({
   label,
+  icon,
   disabled,
   input,
   request
 }: {
   label: string
+  icon: React.ReactNode
   disabled: boolean
   input: IdeaRequest
   request: (input: IdeaRequest) => Promise<boolean>
 }): React.JSX.Element {
   return (
-    <Button className={ideaButtonClass} disabled={disabled} onClick={() => void request(input)}>
-      {label}
-    </Button>
+    <BreakdownIconButton
+      label={label}
+      icon={icon}
+      disabled={disabled}
+      onClick={() => void request(input)}
+    />
   )
 }
 function BreakdownReviewActions({
@@ -65,59 +82,68 @@ function BreakdownReviewActions({
   current,
   dirty,
   pending,
-  request
-}: BreakdownActionProps): React.JSX.Element | null {
+  request,
+  errors
+}: BreakdownActionProps & { errors: string[] }): React.JSX.Element | null {
   const breakdown = current?.at(-1)
   if (!breakdown) return null
-  const errors = validateBreakdown(
-    breakdown.content,
-    revision.content.requirements.map(({ id }) => id),
-    revision.decisions.map(({ id }) => id),
-    true
-  )
   const blocked =
     pending || workspace.idea.archived || dirty || !revision.reviewedAt || errors.length > 0
   return (
     <>
-      <Group>
-        <BreakdownCommand
-          label="Mark breakdown reviewed"
-          disabled={blocked || Boolean(breakdown.reviewedAt)}
-          input={{
-            action: 'reviewBreakdown',
-            ideaId: workspace.idea.id,
-            breakdownId: breakdown.id
-          }}
-          request={request}
-        />
-        <BreakdownCommand
-          label={breakdown.batch ? 'Reconcile local batch' : 'Create local Work Item batch'}
-          disabled={blocked || !breakdown.reviewedAt || !workspace.idea.projectId}
-          input={{
-            action: 'createBatch',
-            ideaId: workspace.idea.id,
-            breakdownId: breakdown.id,
-            conversationId: workspace.conversationId
-          }}
-          request={request}
-        />
-      </Group>
-      {errors.map((error) => (
-        <Text key={error} role="alert">
-          {error}
-        </Text>
-      ))}
+      <BreakdownCommand
+        label="Mark breakdown reviewed"
+        icon={<CheckCircleIcon aria-hidden size={18} />}
+        disabled={blocked || Boolean(breakdown.reviewedAt)}
+        input={{
+          action: 'reviewBreakdown',
+          ideaId: workspace.idea.id,
+          breakdownId: breakdown.id
+        }}
+        request={request}
+      />
+      <BreakdownCommand
+        label={breakdown.batch ? 'Reconcile local batch' : 'Create local Work Item batch'}
+        icon={<ListPlusIcon aria-hidden size={18} />}
+        disabled={blocked || !breakdown.reviewedAt || !workspace.idea.projectId}
+        input={{
+          action: 'createBatch',
+          ideaId: workspace.idea.id,
+          breakdownId: breakdown.id,
+          conversationId: workspace.conversationId
+        }}
+        request={request}
+      />
     </>
   )
 }
-function BreakdownActions(options: BreakdownActionProps): React.JSX.Element {
+function BreakdownActions({
+  children,
+  ...options
+}: BreakdownActionProps & { children: React.ReactNode }): React.JSX.Element {
   const { workspace, revision, current, dirty, pending, request, save } = options
-  const blocked = pending || workspace.idea.archived || Boolean(current?.at(-1)?.batch)
+  const breakdown = current?.at(-1)
+  const blocked = pending || workspace.idea.archived || Boolean(breakdown?.batch)
+  const errors = breakdown
+    ? validateBreakdown(
+        breakdown.content,
+        revision.content.requirements.map(({ id }) => id),
+        revision.decisions.map(({ id }) => id),
+        true
+      )
+    : []
   return (
     <Stack gap="xs">
-      <Group>
+      <Group
+        gap={2}
+        wrap="nowrap"
+        className="overflow-x-auto"
+        role="group"
+        aria-label="Task breakdown controls"
+      >
         <BreakdownCommand
           label="Generate task breakdown"
+          icon={<MagicWandIcon aria-hidden size={18} />}
           disabled={blocked || dirty || !revision.reviewedAt}
           input={{
             action: 'generateBreakdown',
@@ -129,27 +155,31 @@ function BreakdownActions(options: BreakdownActionProps): React.JSX.Element {
           request={request}
         />
         {pending && (
-          <Button
-            className={ideaButtonClass}
+          <BreakdownIconButton
+            label="Cancel generation"
+            icon={<StopIcon aria-hidden size={18} />}
             onClick={() =>
               void workspace.state.request({
                 action: 'cancelGeneration',
                 ideaId: workspace.idea.id
               })
             }
-          >
-            Cancel generation
-          </Button>
+          />
         )}
-        <Button
-          className={ideaButtonClass}
+        <BreakdownIconButton
+          label="Save breakdown draft"
+          icon={<FloppyDiskIcon aria-hidden size={18} />}
           disabled={blocked || !dirty}
           onClick={() => void save()}
-        >
-          Save breakdown draft
-        </Button>
+        />
+        <BreakdownReviewActions {...options} errors={errors} />
+        {children}
       </Group>
-      <BreakdownReviewActions {...options} />
+      {errors.map((error) => (
+        <Text key={error} role="alert">
+          {error}
+        </Text>
+      ))}
       {!workspace.idea.projectId && (
         <Text size="sm">
           Attach this Idea to one Project in Idea overview before creating work.
@@ -158,52 +188,153 @@ function BreakdownActions(options: BreakdownActionProps): React.JSX.Element {
     </Stack>
   )
 }
-function BreakdownTickets({
-  content,
-  revision,
-  change,
-  read
-}: {
+interface BreakdownTicketsProps {
   content: BreakdownContent
   revision: SpecificationRevision
+  editing: boolean
+  dirty: boolean
   change: (content: BreakdownContent) => void
+  snapshot: (content: BreakdownContent) => void
   read: () => BreakdownContent
-}): React.JSX.Element {
+  onDirty: () => void
+  index: number
+  setIndex: (index: number) => void
+}
+
+function AddTicketButton({
+  content,
+  editing,
+  read,
+  change,
+  setIndex
+}: Pick<
+  BreakdownTicketsProps,
+  'content' | 'editing' | 'read' | 'change' | 'setIndex'
+>): React.JSX.Element {
+  const count = content.tickets.length
   return (
-    <>
-      {content.tickets.map((ticket) => (
-        <TicketFields
-          key={ticket.id}
-          ticket={ticket}
-          content={content}
-          revision={revision}
-          onSplit={() => {
-            const current = read()
-            const source = current.tickets.find(({ id }) => id === ticket.id)!
-            change({
-              ...current,
-              tickets: [
-                ...current.tickets,
-                { ...source, id: crypto.randomUUID(), title: `${source.title} (split)` }
-              ]
-            })
-          }}
-          onRemove={() => {
-            const current = read()
-            change({
-              ...current,
-              tickets: current.tickets
-                .filter(({ id }) => id !== ticket.id)
-                .map((item) => ({
-                  ...item,
-                  blockers: item.blockers.filter(({ ticketId }) => ticketId !== ticket.id)
-                }))
-            })
-          }}
-          onMerge={(target) => change(mergeTickets(read(), ticket.id, target))}
+    <BreakdownIconButton
+      label="Add ticket"
+      icon={<PlusIcon aria-hidden size={18} />}
+      disabled={!editing || count >= 100}
+      onClick={() => {
+        const current = read()
+        change({
+          ...current,
+          tickets: [
+            ...current.tickets,
+            {
+              id: crypto.randomUUID(),
+              title: '',
+              objective: '',
+              exclusions: '',
+              acceptanceCriteria: [],
+              requirementIds: [],
+              decisionIds: [],
+              blockers: []
+            }
+          ]
+        })
+        setIndex(count)
+      }}
+    />
+  )
+}
+
+function TicketCarouselControls({
+  content,
+  editing,
+  change,
+  read,
+  index,
+  setIndex,
+  dirty,
+  snapshot
+}: BreakdownTicketsProps): React.JSX.Element {
+  const count = content.tickets.length
+  const navigate = (next: number): void => {
+    if (editing && dirty) snapshot(read())
+    setIndex(next)
+  }
+  return (
+    <Group justify="space-between" wrap="nowrap">
+      <Group gap={2} wrap="nowrap" aria-label="Ticket navigation">
+        <BreakdownIconButton
+          label="Previous ticket"
+          icon={<ArrowLeftIcon aria-hidden size={18} />}
+          disabled={index <= 0}
+          onClick={() => navigate(index - 1)}
         />
-      ))}
-    </>
+        <Text aria-live="polite" size="sm">
+          {count ? index + 1 : 0} of {count}
+        </Text>
+        <BreakdownIconButton
+          label="Next ticket"
+          icon={<ArrowRightIcon aria-hidden size={18} />}
+          disabled={index >= count - 1}
+          onClick={() => navigate(index + 1)}
+        />
+      </Group>
+      <AddTicketButton
+        content={content}
+        editing={editing}
+        read={read}
+        change={change}
+        setIndex={setIndex}
+      />
+    </Group>
+  )
+}
+
+function BreakdownTickets(props: BreakdownTicketsProps): React.JSX.Element {
+  const { content, revision, change, read, editing, index, setIndex, onDirty } = props
+  return (
+    <section aria-label="Tickets" className="min-w-0">
+      <Stack gap="xs">
+        <TicketCarouselControls {...props} />
+        {content.tickets.map((ticket, position) => (
+          <div key={ticket.id} hidden={position !== index}>
+            <TicketFields
+              ticket={ticket}
+              content={content}
+              revision={revision}
+              editing={editing}
+              onChange={onDirty}
+              onSplit={() => {
+                const current = read()
+                const source = current.tickets.find(({ id }) => id === ticket.id)!
+                change({
+                  ...current,
+                  tickets: [
+                    ...current.tickets,
+                    { ...source, id: crypto.randomUUID(), title: `${source.title} (split)` }
+                  ]
+                })
+                setIndex(current.tickets.length)
+              }}
+              onRemove={() => {
+                const current = read()
+                change({
+                  ...current,
+                  tickets: current.tickets
+                    .filter(({ id }) => id !== ticket.id)
+                    .map((item) => ({
+                      ...item,
+                      blockers: item.blockers.filter(({ ticketId }) => ticketId !== ticket.id)
+                    }))
+                })
+                setIndex(Math.min(index, current.tickets.length - 2))
+              }}
+              onMerge={(target) => {
+                const merged = mergeTickets(read(), ticket.id, target)
+                change(merged)
+                setIndex(merged.tickets.findIndex(({ id }) => id === target))
+              }}
+            />
+          </div>
+        ))}
+      </Stack>
+    </section>
   )
 }
 function useBreakdownEditor(
@@ -218,6 +349,7 @@ function useBreakdownEditor(
   version: number
   baseId: string | undefined
   change: (content: BreakdownContent) => void
+  snapshot: (content: BreakdownContent) => void
   markDirty: () => void
   save: () => Promise<string | null>
   read: () => BreakdownContent
@@ -253,7 +385,6 @@ function useBreakdownEditor(
     setError(null)
   }
   const save = async (): Promise<string | null> => {
-    if (!form.current?.reportValidity()) return 'Complete all required ticket fields.'
     const next = read()
     const schema = breakdownContentSchema.safeParse(next)
     const errors = validateBreakdown(
@@ -291,6 +422,7 @@ function useBreakdownEditor(
     version,
     baseId: current?.id,
     change,
+    snapshot: setEdited,
     markDirty,
     save,
     read,
@@ -302,13 +434,15 @@ function BreakdownForm({
   form,
   editor,
   revision,
-  disabled
+  editing
 }: {
   form: React.RefObject<HTMLFormElement | null>
   editor: BreakdownEditorState
   revision: SpecificationRevision
-  disabled: boolean
+  editing: boolean
 }): React.JSX.Element {
+  const [index, setIndex] = useState(0)
+  const selected = Math.min(index, Math.max(0, editor.content.tickets.length - 1))
   return (
     <form
       ref={form}
@@ -319,19 +453,30 @@ function BreakdownForm({
         void editor.save()
       }}
     >
-      <fieldset disabled={disabled} className="min-w-0 border-0 p-0">
-        <Stack>
-          <BreakdownTickets
-            content={editor.content}
+      <Stack>
+        <BreakdownTickets
+          content={editor.content}
+          revision={revision}
+          change={editor.change}
+          snapshot={editor.snapshot}
+          read={editor.read}
+          editing={editing}
+          dirty={editor.dirty}
+          onDirty={editor.markDirty}
+          index={selected}
+          setIndex={setIndex}
+        />
+        {editor.content.tickets.length > 0 && (
+          <BreakdownCoverage
             revision={revision}
-            change={editor.change}
-            read={editor.read}
+            content={editor.content}
+            editing={editing}
+            onRefresh={() => {
+              if (editor.dirty) editor.snapshot(editor.read())
+            }}
           />
-          {editor.content.tickets.length > 0 && (
-            <BreakdownCoverage revision={revision} content={editor.content} />
-          )}
-        </Stack>
-      </fieldset>
+        )}
+      </Stack>
     </form>
   )
 }
@@ -361,27 +506,7 @@ function BreakdownEditorStatus({
           before saving.
         </Text>
       )}
-      {breakdown?.batch && (
-        <Text size="sm">Review specification impact to change derived work.</Text>
-      )}
       {editor.error && <Text role="alert">{editor.error}</Text>}
-    </>
-  )
-}
-function BreakdownBatchLinks({
-  breakdown,
-  onOpen
-}: {
-  breakdown: NonNullable<Idea['breakdowns']>[number] | undefined
-  onOpen: (id: string) => void
-}): React.JSX.Element {
-  return (
-    <>
-      {breakdown?.batch?.map(({ workItemId, ticketId }) => (
-        <Button key={ticketId} className={ideaButtonClass} onClick={() => onOpen(workItemId)}>
-          Open Work Item: {breakdown.content.tickets.find(({ id }) => id === ticketId)?.title}
-        </Button>
-      ))}
     </>
   )
 }
@@ -390,6 +515,7 @@ function BreakdownEditor({
   ...props
 }: BreakdownProps & { revision: SpecificationRevision }): React.JSX.Element {
   const { pending, request } = useBreakdownRequest(props)
+  const [editing, setEditing] = useState(false)
   const { form, ...editor } = useBreakdownEditor(props, revision, request)
   const current = props.idea.breakdowns?.filter(
     (item) => item.specificationRevisionId === revision.id
@@ -407,23 +533,29 @@ function BreakdownEditor({
         pending={pending}
         request={request}
         save={editor.save}
-      />
-      <BreakdownForm form={form} editor={editor} revision={revision} disabled={disabled} />
-      {editor.content.tickets.length > 0 && (
-        <Button
-          className={ideaButtonClass}
+      >
+        <BreakdownIconButton
+          label={editing && !disabled ? 'Finish editing breakdown' : 'Edit breakdown'}
+          icon={<PencilSimpleIcon aria-hidden size={18} />}
           disabled={disabled}
-          onClick={() => editor.change(editor.read())}
-        >
-          Refresh coverage preview
-        </Button>
-      )}
-      {editor.dirty && (
-        <Button className={ideaButtonClass} disabled={pending} onClick={editor.discard}>
-          Discard breakdown edits
-        </Button>
-      )}
-      <BreakdownBatchLinks breakdown={breakdown} onOpen={props.onOpenWorkItem} />
+          onClick={() => {
+            if (editing && editor.dirty) editor.snapshot(editor.read())
+            setEditing(!editing)
+          }}
+        />
+        <BreakdownIconButton
+          label="Discard breakdown edits"
+          icon={<ArrowCounterClockwiseIcon aria-hidden size={18} />}
+          disabled={pending || !editor.dirty}
+          onClick={editor.discard}
+        />
+      </BreakdownActions>
+      <BreakdownForm
+        form={form}
+        editor={editor}
+        revision={revision}
+        editing={editing && !disabled}
+      />
     </Stack>
   )
 }

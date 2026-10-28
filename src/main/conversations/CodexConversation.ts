@@ -14,6 +14,7 @@ import {
   conversationTitleFromPrompt,
   conversationActivityTitleMax,
   conversationTextMax,
+  conversationCitationSchema,
   isConversationTurnActive,
   type ConversationActivity,
   type Conversation,
@@ -583,6 +584,8 @@ export class CodexConversation {
           this.touch()
           void this.changed().catch((error: unknown) => this.persistFailure(error))
         }
+      } else if (item.type === 'webSearch') {
+        if (completed && item.results) this.recordSearchResults(item.results)
       } else this.recordActivityItem(item, completed)
       return true
     }
@@ -654,6 +657,41 @@ export class CodexConversation {
     else if (remembered || autoApprove) this.process?.approve(message.id)
     else this.process?.decline(message.id)
     return true
+  }
+
+  private mergeSearchResults(turn: ConversationTurnRecord, results: unknown[]): boolean {
+    const citations = new Map((turn.citations ?? []).map((citation) => [citation.refId, citation]))
+    let changed = false
+    for (const result of results) {
+      if (!result || typeof result !== 'object' || Array.isArray(result)) continue
+      const source = result as Record<string, unknown>
+      const citation = conversationCitationSchema.safeParse({
+        refId: source.ref_id,
+        title: source.title,
+        url: source.url
+      })
+      if (citation.success && (citations.has(citation.data.refId) || citations.size < 1000)) {
+        changed ||=
+          JSON.stringify(citations.get(citation.data.refId)) !== JSON.stringify(citation.data)
+        citations.set(citation.data.refId, citation.data)
+      }
+    }
+    if (!changed) return false
+    turn.citations = [...citations.values()]
+    return true
+  }
+
+  async restoreSearchResults(turnId: string, results: unknown[]): Promise<void> {
+    const turn = this.record.turns.find(({ id }) => id === turnId)
+    if (!turn || isConversationTurnActive(turn) || !this.mergeSearchResults(turn, results)) return
+    await this.changed()
+  }
+
+  private recordSearchResults(results: unknown[]): void {
+    const turn = this.record.turns.at(-1)
+    if (!turn || !this.active || !this.mergeSearchResults(turn, results)) return
+    this.touch()
+    void this.changed().catch((error: unknown) => this.persistFailure(error))
   }
 
   private updateAssistantText(itemId: string, text: string, append = false): void {

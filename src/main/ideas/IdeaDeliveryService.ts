@@ -112,6 +112,14 @@ function acceptedInput(
   executionInputContext(input)
   return input
 }
+function descriptionHtml(text: string): string {
+  return `<p>${text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replace(/\r\n|\r|\n/g, '<br>')}</p>`
+}
+
 function workItemFromInput(
   projectId: string,
   input: ExecutionInput,
@@ -123,7 +131,9 @@ function workItemFromInput(
     id,
     projectId,
     name: ticket.title,
-    description: `${ticket.objective}\n\nAcceptance criteria:\n${ticket.acceptanceCriteria.map((text) => `- ${text}`).join('\n')}\n\nExclusions:\n${ticket.exclusions}`,
+    description: descriptionHtml(
+      `${ticket.objective}\n\nAcceptance criteria:\n${ticket.acceptanceCriteria.map((text) => `- ${text}`).join('\n')}\n\nExclusions:\n${ticket.exclusions}`
+    ),
     assistanceMode: true,
     ordering,
     executionInput: input,

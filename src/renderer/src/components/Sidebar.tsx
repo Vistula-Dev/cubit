@@ -14,7 +14,7 @@ import {
   UserCircleIcon,
   WarningCircleIcon
 } from '@phosphor-icons/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import banner from '../../../../resources/banner.png'
 import type { Conversation } from '../../../shared/conversations'
 import { providerNames, type ProviderStatus } from '../../../shared/providers'
@@ -26,6 +26,7 @@ import { useSettings } from '../utils/useSettings'
 import { startWorkspaceDrag } from '../models/workspaceDrag'
 import NavigationRow from './SidebarNavigationRow'
 import SidebarModeButton from './SidebarModeButton'
+import SidebarSplit from './SidebarSplit'
 import SidebarIdeas, { type SidebarIdeasProps } from './SidebarIdeas'
 import ProviderSettings from './ProviderSettings'
 import UsageLimit from './UsageLimit'
@@ -287,14 +288,13 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
     []
   )
   const [seen, setSeen] = useSavedState<Record<string, string>>('sidebar-seen-messages', {})
-  const [dragSplit, setDragSplit] = useState<number | null>(null)
-  const split = dragSplit ?? settingsReply.settings['sidebar.split']
+  const [ideasSplit, setIdeasSplit] = useSavedState('sidebar-ideas-split', 67)
+  const split = settingsReply.settings['sidebar.split']
   const setSplit = (value: number): void => {
     void settingsRequest({ action: 'patch', patch: { 'sidebar.split': value } })
   }
   const [searchOpen, setSearchOpen] = useState(false)
   const [usageOpen, setUsageOpen] = useState(false)
-  const middle = useRef<HTMLDivElement>(null)
   const sorted = useMemo(
     () => [...conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [conversations]
@@ -377,182 +377,148 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
           </ActionIcon>
         </Tooltip>
       </Group>
-      <div
-        className="mt-2 grid min-h-0 flex-1"
-        ref={middle}
-        style={{ gridTemplateRows: `minmax(0, ${split}fr) 6px minmax(0, ${100 - split}fr)` }}
+      <SidebarSplit
+        className="mt-2"
+        label="Resize Projects and Ideas"
+        value={ideasSplit}
+        onChange={setIdeasSplit}
       >
-        <section aria-label="Conversations" className="min-h-0 overflow-x-hidden overflow-y-auto">
-          <Group justify="space-between" pl="xs" py={4} wrap="nowrap">
-            <Text fw={600} size="sm">
-              Conversations
-            </Text>
-            <Group gap={2} wrap="nowrap">
-              <SidebarModeButton
-                icon={<ClockIcon aria-hidden size={16} />}
-                label="Recent conversations"
-                onClick={() => setGrouped(false)}
-                selected={!grouped}
-              />
-              <SidebarModeButton
-                icon={<FoldersIcon aria-hidden size={16} />}
-                label="Grouped conversations"
-                onClick={() => setGrouped(true)}
-                selected={grouped}
-              />
+        <SidebarSplit label="Resize Conversations and Projects" value={split} onChange={setSplit}>
+          <section aria-label="Conversations" className="min-h-0 overflow-x-hidden overflow-y-auto">
+            <Group justify="space-between" pl="xs" py={4} wrap="nowrap">
+              <Text fw={600} size="sm">
+                Conversations
+              </Text>
+              <Group gap={2} wrap="nowrap">
+                <SidebarModeButton
+                  icon={<ClockIcon aria-hidden size={16} />}
+                  label="Recent conversations"
+                  onClick={() => setGrouped(false)}
+                  selected={!grouped}
+                />
+                <SidebarModeButton
+                  icon={<FoldersIcon aria-hidden size={16} />}
+                  label="Grouped conversations"
+                  onClick={() => setGrouped(true)}
+                  selected={grouped}
+                />
+              </Group>
             </Group>
-          </Group>
-          {grouped
-            ? projects.map((project) => (
-                <div key={project.id}>
-                  <NavigationRow
-                    expanded={expandedConversations.includes(project.id)}
-                    label={project.name}
-                    onClick={() =>
-                      toggle(expandedConversations, project.id, setExpandedConversations)
-                    }
-                    onToggle={(open) =>
-                      setExpandedConversations((items) =>
-                        open
-                          ? [...new Set([...items, project.id])]
-                          : items.filter((id) => id !== project.id)
-                      )
-                    }
-                  >
-                    <span className="shrink-0">
-                      {expandedConversations.includes(project.id) ? (
+            {grouped
+              ? projects.map((project) => (
+                  <div key={project.id}>
+                    <NavigationRow
+                      expanded={expandedConversations.includes(project.id)}
+                      label={project.name}
+                      onClick={() =>
+                        toggle(expandedConversations, project.id, setExpandedConversations)
+                      }
+                      onToggle={(open) =>
+                        setExpandedConversations((items) =>
+                          open
+                            ? [...new Set([...items, project.id])]
+                            : items.filter((id) => id !== project.id)
+                        )
+                      }
+                    >
+                      <span className="shrink-0">
+                        {expandedConversations.includes(project.id) ? (
+                          <CaretDownIcon size={12} />
+                        ) : (
+                          <CaretRightIcon size={12} />
+                        )}
+                      </span>
+                    </NavigationRow>
+                    {expandedConversations.includes(project.id) &&
+                      sorted
+                        .filter(({ projectId }) => projectId === project.id)
+                        .map((conversation) => (
+                          <ConversationRow
+                            conversation={conversation}
+                            grouped
+                            key={conversation.id}
+                            onDelete={() => onDeleteConversation(conversation)}
+                            onOpen={(permanent) => openConversation(conversation, permanent)}
+                            onRename={() => onRenameConversation(conversation)}
+                            selected={currentConversationId === conversation.id}
+                            seen={seen[conversation.id]}
+                            workItem={workItems.find(({ id }) => id === conversation.workItemId)}
+                          />
+                        ))}
+                  </div>
+                ))
+              : sorted.map((conversation) => (
+                  <ConversationRow
+                    conversation={conversation}
+                    grouped={false}
+                    key={conversation.id}
+                    onDelete={() => onDeleteConversation(conversation)}
+                    onOpen={(permanent) => openConversation(conversation, permanent)}
+                    onRename={() => onRenameConversation(conversation)}
+                    project={projects.find(({ id }) => id === conversation.projectId)}
+                    selected={currentConversationId === conversation.id}
+                    seen={seen[conversation.id]}
+                    workItem={workItems.find(({ id }) => id === conversation.workItemId)}
+                  />
+                ))}
+          </section>
+          <section aria-label="Projects" className="min-h-0 overflow-x-hidden overflow-y-auto">
+            <Text fw={600} px="xs" py={4} size="sm">
+              Projects
+            </Text>
+            {projects.map((project) => (
+              <div key={project.id}>
+                <NavigationRow
+                  depth={0}
+                  content={{ kind: 'project', entityId: project.id }}
+                  expanded={expandedProjects.includes(project.id)}
+                  label={project.name}
+                  onClick={(permanent) => onOpenProject(project, permanent)}
+                  onToggle={(open) =>
+                    setExpandedProjects((items) =>
+                      open
+                        ? [...new Set([...items, project.id])]
+                        : items.filter((id) => id !== project.id)
+                    )
+                  }
+                  selected={
+                    currentProjectId === project.id && !currentWorkItemId && !currentConversationId
+                  }
+                  trailing={
+                    <button
+                      aria-label={`${expandedProjects.includes(project.id) ? 'Collapse' : 'Expand'} ${project.name}`}
+                      className="sidebar-button rounded-sm px-1"
+                      onClick={() => toggle(expandedProjects, project.id, setExpandedProjects)}
+                      type="button"
+                    >
+                      {expandedProjects.includes(project.id) ? (
                         <CaretDownIcon size={12} />
                       ) : (
                         <CaretRightIcon size={12} />
                       )}
-                    </span>
-                  </NavigationRow>
-                  {expandedConversations.includes(project.id) &&
-                    sorted
-                      .filter(({ projectId }) => projectId === project.id)
-                      .map((conversation) => (
-                        <ConversationRow
-                          conversation={conversation}
-                          grouped
-                          key={conversation.id}
-                          onDelete={() => onDeleteConversation(conversation)}
-                          onOpen={(permanent) => openConversation(conversation, permanent)}
-                          onRename={() => onRenameConversation(conversation)}
-                          selected={currentConversationId === conversation.id}
-                          seen={seen[conversation.id]}
-                          workItem={workItems.find(({ id }) => id === conversation.workItemId)}
-                        />
-                      ))}
-                </div>
-              ))
-            : sorted.map((conversation) => (
-                <ConversationRow
-                  conversation={conversation}
-                  grouped={false}
-                  key={conversation.id}
-                  onDelete={() => onDeleteConversation(conversation)}
-                  onOpen={(permanent) => openConversation(conversation, permanent)}
-                  onRename={() => onRenameConversation(conversation)}
-                  project={projects.find(({ id }) => id === conversation.projectId)}
-                  selected={currentConversationId === conversation.id}
-                  seen={seen[conversation.id]}
-                  workItem={workItems.find(({ id }) => id === conversation.workItemId)}
+                    </button>
+                  }
                 />
-              ))}
-        </section>
-        <div
-          aria-label="Resize Conversations and Projects"
-          aria-orientation="horizontal"
-          aria-valuenow={split}
-          className="cursor-row-resize border-t border-foreground-secondary/20 hover:bg-foreground-secondary/20"
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-              event.preventDefault()
-              setSplit(Math.max(15, Math.min(85, split + (event.key === 'ArrowDown' ? 5 : -5))))
-            }
-          }}
-          onPointerDown={(event) => {
-            setDragSplit(split)
-            event.currentTarget.setPointerCapture(event.pointerId)
-            event.preventDefault()
-          }}
-          onPointerMove={(event) => {
-            if (event.currentTarget.hasPointerCapture(event.pointerId) && middle.current) {
-              const box = middle.current.getBoundingClientRect()
-              setDragSplit(
-                Math.max(
-                  15,
-                  Math.min(85, Math.round(((event.clientY - box.top) / box.height) * 100))
-                )
-              )
-            }
-          }}
-          onPointerUp={(event) => {
-            if (dragSplit !== null) setSplit(dragSplit)
-            setDragSplit(null)
-            if (event.currentTarget.hasPointerCapture(event.pointerId))
-              event.currentTarget.releasePointerCapture(event.pointerId)
-          }}
-          onPointerCancel={() => setDragSplit(null)}
-          role="separator"
-          tabIndex={0}
-        />
-        <section aria-label="Projects" className="min-h-0 overflow-x-hidden overflow-y-auto">
-          <Text fw={600} px="xs" py={4} size="sm">
-            Projects
-          </Text>
-          {projects.map((project) => (
-            <div key={project.id}>
-              <NavigationRow
-                depth={0}
-                content={{ kind: 'project', entityId: project.id }}
-                expanded={expandedProjects.includes(project.id)}
-                label={project.name}
-                onClick={(permanent) => onOpenProject(project, permanent)}
-                onToggle={(open) =>
-                  setExpandedProjects((items) =>
-                    open
-                      ? [...new Set([...items, project.id])]
-                      : items.filter((id) => id !== project.id)
-                  )
-                }
-                selected={
-                  currentProjectId === project.id && !currentWorkItemId && !currentConversationId
-                }
-                trailing={
-                  <button
-                    aria-label={`${expandedProjects.includes(project.id) ? 'Collapse' : 'Expand'} ${project.name}`}
-                    className="sidebar-button rounded-sm px-1"
-                    onClick={() => toggle(expandedProjects, project.id, setExpandedProjects)}
-                    type="button"
-                  >
-                    {expandedProjects.includes(project.id) ? (
-                      <CaretDownIcon size={12} />
-                    ) : (
-                      <CaretRightIcon size={12} />
-                    )}
-                  </button>
-                }
-              />
-              {expandedProjects.includes(project.id) &&
-                workItems
-                  .filter(({ projectId }) => projectId === project.id)
-                  .map((item) => (
-                    <NavigationRow
-                      depth={1}
-                      content={{ kind: 'workItem', entityId: item.id }}
-                      end={<WorkItemStage workItem={item} />}
-                      key={item.id}
-                      label={item.name}
-                      onClick={(permanent) => onOpenWorkItem(item, permanent)}
-                      selected={currentWorkItemId === item.id}
-                    />
-                  ))}
-            </div>
-          ))}
-        </section>
-      </div>
-      <SidebarIdeas {...props} />
+                {expandedProjects.includes(project.id) &&
+                  workItems
+                    .filter(({ projectId }) => projectId === project.id)
+                    .map((item) => (
+                      <NavigationRow
+                        depth={1}
+                        content={{ kind: 'workItem', entityId: item.id }}
+                        end={<WorkItemStage workItem={item} />}
+                        key={item.id}
+                        label={item.name}
+                        onClick={(permanent) => onOpenWorkItem(item, permanent)}
+                        selected={currentWorkItemId === item.id}
+                      />
+                    ))}
+              </div>
+            ))}
+          </section>
+        </SidebarSplit>
+        <SidebarIdeas {...props} />
+      </SidebarSplit>
       <Group
         className="shrink-0 border-t border-foreground-secondary/20 pt-2"
         gap={2}

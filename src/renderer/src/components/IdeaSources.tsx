@@ -1,4 +1,5 @@
-import { Button, MultiSelect, Stack, Text } from '@mantine/core'
+import { ActionIcon, Group, MultiSelect, Tooltip } from '@mantine/core'
+import { ChatCircleTextIcon } from '@phosphor-icons/react'
 import type { Conversation } from '../../../shared/conversations'
 import type { IdeaSource } from '../../../shared/ideas'
 import { ideaInputClasses, sourceKey } from '../utils/ideaForms'
@@ -52,25 +53,34 @@ export function SourceLinks({
   onSource: (source: IdeaSource) => void
 }): React.JSX.Element {
   return (
-    <Stack gap={2}>
+    <Group gap="xs">
       {sources.map((source) => {
         const conversation = conversations.find((record) => record.id === source.conversationId)
         const message = conversation?.turns
           .find((turn) => turn.id === source.turnId)
           ?.messages.find((message) => message.id === source.messageId)
+        const label = `${conversation?.title ?? 'Conversation'}: ${message?.content.slice(0, 100) ?? 'Open evidence'}`
         return (
-          <Button
+          <Tooltip
             key={sourceKey(source)}
-            className="!text-foreground !bg-background-secondary"
-            variant="subtle"
-            onClick={() => onSource(source)}
+            label={label}
+            multiline
+            w={280}
+            withArrow
+            classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
           >
-            <Text truncate size="xs">
-              {conversation?.title}: {message?.content.slice(0, 100) ?? 'Open evidence'}
-            </Text>
-          </Button>
+            <ActionIcon
+              aria-label={label}
+              className="!bg-foreground-secondary/30 !text-foreground hover:!bg-foreground-secondary/50"
+              radius="xl"
+              variant="filled"
+              onClick={() => onSource(source)}
+            >
+              <ChatCircleTextIcon aria-hidden size={16} />
+            </ActionIcon>
+          </Tooltip>
         )
       })}
-    </Stack>
+    </Group>
   )
 }

@@ -1,7 +1,15 @@
 import IdeaDelivery from '../components/IdeaDelivery'
 import type { WorkItem } from '../models/WorkItem'
-import { ActionIcon, Button, Group, Menu, Text, Title } from '@mantine/core'
-import { DotsThreeIcon } from '@phosphor-icons/react'
+import { ActionIcon, Button, Group, Menu, Text, Title, Tooltip } from '@mantine/core'
+import {
+  ArchiveIcon,
+  ArrowLeftIcon,
+  ArrowCounterClockwiseIcon,
+  CaretDownIcon,
+  InfoIcon,
+  PencilSimpleIcon,
+  PlusIcon
+} from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useIdeaDiscussion } from '../utils/useIdeaDiscussion'
@@ -58,44 +66,68 @@ interface DiscussionProps extends IdeaWorkspaceContext {
   onSpecification: () => void
 }
 
-function ResearchMenu({
+function discussionName(
+  id: string,
+  idea: IdeaWorkspaceContext['idea'],
+  conversations: Conversation[]
+): string {
+  const index = idea.conversationIds.indexOf(id)
+  return index === 0
+    ? 'Main discussion'
+    : (conversations.find((conversation) => conversation.id === id)?.title ??
+        `Research chat ${index}`)
+}
+
+function DiscussionEntries({
   idea,
   conversations,
   selectedId,
-  onSelect,
-  onResearch
+  onSelect
 }: DiscussionProps): React.JSX.Element {
   return (
-    <Menu>
+    <>
+      {idea.conversationIds.map((id) => (
+        <Menu.Item
+          key={id}
+          aria-current={selectedId === id ? 'true' : undefined}
+          title={discussionName(id, idea, conversations)}
+          className={`!text-foreground ${selectedId === id ? '!bg-foreground-secondary/20' : 'hover:!bg-foreground-secondary/10'}`}
+          classNames={{ itemLabel: 'min-w-0' }}
+          onClick={() => onSelect(id)}
+        >
+          <span className="block truncate">{discussionName(id, idea, conversations)}</span>
+        </Menu.Item>
+      ))}
+    </>
+  )
+}
+
+function ResearchMenu(props: DiscussionProps): React.JSX.Element {
+  const selectedName = discussionName(props.selectedId, props.idea, props.conversations)
+  return (
+    <Menu position="bottom-start" width={320}>
       <Menu.Target>
         <Button
+          aria-label="Select discussion"
+          aria-description={selectedName}
+          title={selectedName}
           variant="subtle"
-          className="!text-foreground hover:!bg-background-secondary"
+          className="max-w-full !text-foreground hover:!bg-background-secondary"
+          classNames={{ inner: 'min-w-0', label: 'min-w-0', section: 'shrink-0' }}
+          rightSection={<CaretDownIcon aria-hidden size={14} />}
           size="xs"
         >
-          Research chats
-          {idea.conversationIds.length > 1 ? ` (${idea.conversationIds.length - 1})` : ''}
+          <span className="block min-w-0 truncate">{selectedName}</span>
         </Button>
       </Menu.Target>
-      <Menu.Dropdown className="!bg-background-secondary !border-foreground-secondary/20">
-        {idea.conversationIds.map((id, index) => (
-          <Menu.Item
-            key={id}
-            className="!text-foreground hover:!bg-background-secondary"
-            onClick={() => onSelect(id)}
-            rightSection={selectedId === id ? 'Current' : undefined}
-          >
-            {index === 0
-              ? 'Main discussion'
-              : (conversations.find((conversation) => conversation.id === id)?.title ??
-                'Research chat')}
-          </Menu.Item>
-        ))}
-        <Menu.Divider />
+      <Menu.Dropdown className="max-w-[calc(100vw-1rem)] !bg-background-secondary !border-foreground-secondary/20">
+        <DiscussionEntries {...props} />
+        <Menu.Divider className="!border-foreground-secondary/20" />
         <Menu.Item
-          className="!text-foreground hover:!bg-background-secondary"
-          disabled={idea.archived}
-          onClick={onResearch}
+          className="!bg-foreground-secondary/10 !font-semibold !text-foreground hover:!bg-foreground-secondary/20"
+          leftSection={<PlusIcon aria-hidden size={16} />}
+          disabled={props.idea.archived}
+          onClick={props.onResearch}
         >
           Start research chat
         </Menu.Item>
@@ -104,102 +136,73 @@ function ResearchMenu({
   )
 }
 
-function IdeaActions({
-  idea,
-  state,
-  onEdit
-}: IdeaWorkspaceContext & { onEdit: () => void }): React.JSX.Element {
+function IdeaActionButton({
+  label,
+  icon,
+  onClick,
+  disabled
+}: {
+  label: string
+  icon: React.ReactNode
+  onClick: () => void
+  disabled?: boolean
+}): React.JSX.Element {
   return (
-    <Menu>
-      <Menu.Target>
-        <ActionIcon
-          aria-label="Idea actions"
-          variant="subtle"
-          className="!text-foreground hover:!bg-background-secondary"
-        >
-          <DotsThreeIcon size={20} />
-        </ActionIcon>
-      </Menu.Target>
-      <Menu.Dropdown className="!bg-background-secondary !border-foreground-secondary/20">
-        <Menu.Item
-          className="!text-foreground hover:!bg-background-secondary"
-          disabled={idea.archived}
-          onClick={onEdit}
-        >
-          Edit Idea
-        </Menu.Item>
-        <Menu.Item
-          className="!text-foreground hover:!bg-background-secondary"
-          onClick={() =>
-            void state.request({ action: 'archive', ideaId: idea.id, archived: !idea.archived })
-          }
-        >
-          {idea.archived ? 'Reopen Idea' : 'Archive Idea'}
-        </Menu.Item>
-      </Menu.Dropdown>
-    </Menu>
+    <Tooltip label={label}>
+      <ActionIcon
+        aria-label={label}
+        variant="subtle"
+        className="sidebar-button shrink-0"
+        disabled={disabled}
+        onClick={onClick}
+      >
+        {icon}
+      </ActionIcon>
+    </Tooltip>
   )
 }
 
 function IdeaHeader({
   onDialog,
   onOverview,
-  ...props
+  idea,
+  state
 }: IdeaWorkspaceContext & {
   onDialog: (dialog: IdeaDialogKind) => void
   onOverview: () => void
 }): React.JSX.Element {
   return (
     <Group justify="space-between" wrap="nowrap" align="start">
-      <div className="min-w-0">
-        <Title order={1} size="h3">
-          {props.idea.title}
-        </Title>
-        <Text size="xs" className="!text-foreground-secondary">
-          {props.idea.archived
-            ? 'Archived Idea'
-            : 'Discuss your idea, then review a generated specification'}
-        </Text>
-      </div>
-      <Group gap={4} wrap="nowrap">
-        <Button
-          variant="subtle"
-          className="!text-foreground hover:!bg-background-secondary"
+      <Title order={1} size="h3" className="min-w-0">
+        {idea.title}
+      </Title>
+      <Group gap={4} wrap="nowrap" className="shrink-0">
+        <IdeaActionButton
+          label="Idea overview"
+          icon={<InfoIcon aria-hidden size={20} />}
           onClick={onOverview}
-          size="xs"
-        >
-          Idea overview
-        </Button>
-        <IdeaActions {...props} onEdit={() => onDialog('edit')} />
+        />
+        <IdeaActionButton
+          label="Edit Idea"
+          icon={<PencilSimpleIcon aria-hidden size={20} />}
+          disabled={idea.archived}
+          onClick={() => onDialog('edit')}
+        />
+        <IdeaActionButton
+          label={idea.archived ? 'Reopen Idea' : 'Archive Idea'}
+          icon={
+            idea.archived ? (
+              <ArrowCounterClockwiseIcon aria-hidden size={20} />
+            ) : (
+              <ArchiveIcon aria-hidden size={20} />
+            )
+          }
+          onClick={() =>
+            void state.request({ action: 'archive', ideaId: idea.id, archived: !idea.archived })
+          }
+        />
       </Group>
     </Group>
-  )
-}
-
-function EvidencePreview({
-  source,
-  conversations
-}: {
-  source: IdeaSource | null
-  conversations: Conversation[]
-}): React.JSX.Element | null {
-  if (!source) return null
-  const conversation = conversations.find(
-    (conversation) => conversation.id === source.conversationId
-  )
-  const message = conversation?.turns
-    .find((turn) => turn.id === source.turnId)
-    ?.messages.find((message) => message.id === source.messageId)
-  return (
-    <section
-      aria-label="Source message"
-      className="max-h-48 overflow-y-auto rounded border border-foreground-secondary p-2"
-    >
-      <Text fw={600}>
-        {conversation?.title} · {message?.role}
-      </Text>
-      <Text className="whitespace-pre-wrap">{message?.content}</Text>
-    </section>
   )
 }
 
@@ -207,16 +210,11 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
   const conversation = props.conversations.find(
     (conversation) => conversation.id === props.selectedId
   )
-  const main = props.selectedId === props.idea.conversationIds[0]
   return (
     <section aria-label="Idea discovery" className="flex h-full min-h-0 flex-col gap-2">
-      <Group justify="space-between">
-        <Text size="sm" className="!text-foreground-secondary">
-          {main ? 'Main discussion' : (conversation?.title ?? 'Research chat')}
-        </Text>
+      <div>
         <ResearchMenu {...props} />
-      </Group>
-      <EvidencePreview source={props.source} conversations={props.conversations} />
+      </div>
       {props.idea.archived && <Text>This Idea is archived. Reopen it to continue discussion.</Text>}
       {!conversation?.turns.length && (
         <Text size="sm" className="!text-foreground-secondary">
@@ -261,14 +259,21 @@ function IdeaEditor({
       <div className="min-h-0 flex-1" hidden={mode !== 'discussion'}>
         {discussion}
       </div>
-      <section
-        aria-label="Idea specification editor"
-        className="min-h-0 flex-1 overflow-y-auto"
-        hidden={mode !== 'specification'}
-      >
-        <Button variant="subtle" className="!text-foreground mb-3" onClick={onDiscussion}>
+      <div hidden={mode !== 'specification'}>
+        <Button
+          variant="subtle"
+          className="!text-foreground hover:!bg-foreground-secondary/20"
+          leftSection={<ArrowLeftIcon aria-hidden size={16} />}
+          onClick={onDiscussion}
+        >
           Back to discussion
         </Button>
+      </div>
+      <section
+        aria-label="Idea specification editor"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1.5 [overflow-wrap:anywhere]"
+        hidden={mode !== 'specification'}
+      >
         <IdeaSpecification
           {...sidebar}
           active={mode === 'specification'}
@@ -310,7 +315,8 @@ function useIdeaWorkspace(props: IdeaViewProps): {
       : props.idea.conversationIds[0]
   const discovery = useIdeaDiscussion(props.idea, conversations, selectedId)
   const onSource = (source: IdeaSource): void => {
-    setSource(source)
+    setSource({ ...source })
+    setDialog(null)
     setSelected(source.conversationId)
     setMode('discussion')
   }

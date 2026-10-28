@@ -49,6 +49,11 @@ import {
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
 import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
+import {
+  citationThreadSchema,
+  missingSearchCitations,
+  recoverSearchCitations
+} from './recoverSearchCitations.ts'
 import type { ExecutionProfile, ImplementationRun } from '../../shared/implementationRuns.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import { CheckRunner } from '../checks/CheckRunner.ts'
@@ -87,6 +92,8 @@ export class ConversationService {
   >()
   private readonly checkRunner = new CheckRunner()
   private readonly conversations = new Map<string, CodexConversation>()
+  private readonly citationRecovery = new Set<string>()
+  private readonly citationRecoveryCompleted = new Set<string>()
   private readonly implementationDeadlines = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly recordedActivityIds = new Set<string>()
   private readonly runTransitions = new Set<string>()
@@ -135,6 +142,39 @@ export class ConversationService {
     },
     private readonly beforeWorkItemExecution: (workItemId: string) => Promise<void> = async () => {}
   ) {}
+
+  private recoverCitations(conversation: Conversation): void {
+    const threadId = conversation.provider.threadId
+    if (
+      !threadId ||
+      conversation.turns.some(isConversationTurnActive) ||
+      !conversation.turns.some(missingSearchCitations) ||
+      this.citationRecovery.has(conversation.id) ||
+      this.citationRecoveryCompleted.has(conversation.id)
+    )
+      return
+    const owner = this.conversations.get(conversation.id)
+    if (!owner) return
+    this.citationRecovery.add(conversation.id)
+    void (async () => {
+      try {
+        const connection = await this.connect(new AbortController().signal, conversation.target)
+        const thread = await connection.process.request(
+          'thread/read',
+          { threadId, includeTurns: true },
+          citationThreadSchema
+        )
+        if (this.conversations.get(conversation.id) !== owner) return
+        for (const { turnId, results } of recoverSearchCitations(conversation, thread))
+          await owner.restoreSearchResults(turnId, results)
+        this.citationRecoveryCompleted.add(conversation.id)
+      } catch {
+        // The conversation remains readable if the provider or its history is unavailable.
+      } finally {
+        this.citationRecovery.delete(conversation.id)
+      }
+    })()
+  }
 
   async load(): Promise<PersistenceResult<void>> {
     if (!this.persistence) return { ok: true, value: undefined }
@@ -294,6 +334,7 @@ export class ConversationService {
         'projectId' in request
           ? this.recent(request.projectId)[0]
           : this.conversations.get(request.conversationId)?.projection()
+      if (conversation) setTimeout(() => this.recoverCitations(conversation), 0)
       return conversationReplySchema.parse({
         ok: true,
         conversation: conversation ? await this.withRun(conversation) : null,
@@ -2927,6 +2968,7 @@ function toRecord(conversation: Conversation): ConversationRecord {
     turns: conversation.turns.map((turn) => ({
       id: turn.id,
       messages: turn.messages,
+      citations: turn.citations,
       activities: turn.activities,
       promptOrigin: turn.promptOrigin,
       attachmentNames: turn.attachmentNames,

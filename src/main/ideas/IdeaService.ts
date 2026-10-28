@@ -203,8 +203,9 @@ export class IdeaService {
           const focused =
             command.action === 'focus'
               ? {
-                  ...this.conversations.newAdvisoryRecord(command.title ?? 'Research chat'),
-                  titleIsCustom: Boolean(command.title)
+                  ...this.conversations.newAdvisoryRecord(
+                    this.researchTitle(idea, state.value, command.title)
+                  )
                 }
               : undefined
           let refreshed: ConversationRecord[] = []
@@ -251,6 +252,23 @@ export class IdeaService {
       }
     }
   }
+  private researchTitle(idea: Idea, state: PersistedAppState, preferred?: string): string {
+    const titles = new Set(
+      state.conversations
+        .filter(({ id }) => idea.conversationIds.includes(id))
+        .map(({ title }) => title)
+    )
+    titles.add('Main discussion')
+    const base = preferred ?? 'Research chat'
+    let title = preferred ?? ''
+    let index = 1
+    while (!title || titles.has(title)) {
+      const suffix = ` ${index++}`
+      title = `${base.slice(0, 200 - suffix.length)}${suffix}`
+    }
+    return title
+  }
+
   private apply(
     command: Exclude<
       IdeaRequest,
@@ -313,6 +331,9 @@ export class IdeaService {
           blocking: command.blocking,
           answer: null
         })
+        break
+      case 'dismissQuestion':
+        idea.dismissedQuestions = [...new Set([...(idea.dismissedQuestions ?? []), command.text])]
         break
       case 'confirmAnswer':
       case 'answer': {

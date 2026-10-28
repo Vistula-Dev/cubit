@@ -82,6 +82,18 @@ export const conversationAttachmentSchema = z
     { message: 'Attachment exceeds the file size limit.', path: ['data'] }
   )
 export type ConversationAttachment = z.infer<typeof conversationAttachmentSchema>
+export const conversationCitationSchema = z
+  .object({
+    refId: z.string().min(1).max(200),
+    title: z.string().min(1).max(1000),
+    url: z
+      .string()
+      .url()
+      .max(4096)
+      .refine((value) => /^https?:\/\//i.test(value))
+  })
+  .strict()
+export type ConversationCitation = z.infer<typeof conversationCitationSchema>
 const sendOptions = {
   permission: conversationPermissionSchema.optional(),
   branch: z.string().min(1).max(4096).optional(),
@@ -93,6 +105,7 @@ export const conversationTurnRecordSchema = z
   .object({
     id,
     messages: z.array(conversationMessageSchema).max(10_000),
+    citations: z.array(conversationCitationSchema).max(1000).optional(),
     activities: z.array(conversationActivitySchema).max(10_000).default([]),
     promptOrigin: z.enum(['user', 'injected']).default('user'),
     attachmentNames: z.array(z.string().min(1).max(255)).default([]),

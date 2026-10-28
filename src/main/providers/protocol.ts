@@ -216,6 +216,11 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
       item: z.union([
         codexActivityItemSchema,
         z.object({
+          type: z.literal('webSearch'),
+          id: z.string().min(1).max(200),
+          results: z.array(z.unknown()).max(1000).nullish()
+        }),
+        z.object({
           type: z.literal('agentMessage'),
           id: z.string().min(1).max(200),
           text: z.string().max(1_000_000),

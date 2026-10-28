@@ -1,4 +1,4 @@
-import { ActionIcon, Group, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, Group, Text, Tooltip } from '@mantine/core'
 import {
   CaretDownIcon,
   CaretRightIcon,
@@ -95,15 +95,9 @@ function IdeasHeading({
 }): React.JSX.Element {
   return (
     <Group justify="space-between" pl="xs" py={4} wrap="nowrap">
-      <button
-        type="button"
-        aria-label="Ideas"
-        aria-current={props.ideasSelected ? 'page' : undefined}
-        className="sidebar-button rounded-sm text-sm font-semibold"
-        onClick={props.onOpenIdeas}
-      >
+      <Text fw={600} size="sm">
         Ideas
-      </button>
+      </Text>
       <Group gap={2} wrap="nowrap">
         <SidebarModeButton
           icon={<ClockIcon aria-hidden size={16} />}
@@ -132,45 +126,57 @@ function IdeasHeading({
   )
 }
 
-export default function SidebarIdeas(props: SidebarIdeasProps): React.JSX.Element {
-  const [grouped, setGrouped] = useSavedState('sidebar-ideas-grouped', false)
+function IdeasList(props: SidebarIdeasProps & { grouped: boolean }): React.JSX.Element {
   const [collapsed, setCollapsed] = useSavedState<string[]>('sidebar-idea-collapsed-groups', [])
   const entries = useMemo(
     () => sidebarIdeaEntries(props.ideas, props.projects, props.ideaConversations),
     [props.ideas, props.projects, props.ideaConversations]
   )
   return (
-    <section
-      aria-label="Ideas"
-      className={`flex min-h-0 shrink-0 flex-col border-t border-foreground-secondary/20 ${entries.length ? 'basis-1/3' : ''}`}
-    >
+    <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+      {!entries.length && (
+        <Text size="xs" px="xs" pb="sm" className="!text-foreground-secondary">
+          Start an Idea to explore a change.
+        </Text>
+      )}
+      {props.grouped
+        ? sidebarIdeaGroups(entries).map((group) => (
+            <IdeaGroup
+              key={group.id}
+              {...props}
+              group={group}
+              open={!collapsed.includes(group.id)}
+              onToggle={() =>
+                setCollapsed((current) =>
+                  current.includes(group.id)
+                    ? current.filter((id) => id !== group.id)
+                    : [...current, group.id]
+                )
+              }
+            />
+          ))
+        : entries.map((entry) => (
+            <IdeaRow key={entry.idea.id} {...props} entry={entry} grouped={false} />
+          ))}
+    </div>
+  )
+}
+
+export default function SidebarIdeas(props: SidebarIdeasProps): React.JSX.Element {
+  const [grouped, setGrouped] = useSavedState('sidebar-ideas-grouped', false)
+  return (
+    <section aria-label="Ideas" className="flex min-h-0 flex-col">
       <IdeasHeading {...props} grouped={grouped} setGrouped={setGrouped} />
-      <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
-        {!entries.length && (
-          <Text size="xs" px="xs" pb="sm" className="!text-foreground-secondary">
-            Start an Idea to explore a change.
-          </Text>
-        )}
-        {grouped
-          ? sidebarIdeaGroups(entries).map((group) => (
-              <IdeaGroup
-                key={group.id}
-                {...props}
-                group={group}
-                open={!collapsed.includes(group.id)}
-                onToggle={() =>
-                  setCollapsed((current) =>
-                    current.includes(group.id)
-                      ? current.filter((id) => id !== group.id)
-                      : [...current, group.id]
-                  )
-                }
-              />
-            ))
-          : entries.map((entry) => (
-              <IdeaRow key={entry.idea.id} {...props} entry={entry} grouped={false} />
-            ))}
-      </div>
+      <Button
+        aria-current={props.ideasSelected ? 'page' : undefined}
+        className="sidebar-button shrink-0 self-center"
+        onClick={props.onOpenIdeas}
+        size="compact-sm"
+        variant="subtle"
+      >
+        All Ideas
+      </Button>
+      <IdeasList {...props} grouped={grouped} />
     </section>
   )
 }

@@ -1,50 +1,96 @@
-import { Button, Group, Stack, Text, Textarea, TextInput } from '@mantine/core'
+import {
+  Button,
+  Group,
+  Modal,
+  MultiSelect,
+  Select,
+  Stack,
+  Text,
+  Textarea,
+  TextInput,
+  Tooltip
+} from '@mantine/core'
+import {
+  ArrowsClockwiseIcon,
+  ArrowsMergeIcon,
+  ArrowsSplitIcon,
+  TrashIcon
+} from '@phosphor-icons/react'
+import { useState } from 'react'
 import type { BreakdownContent, TicketProposal } from '../../../shared/ideaDelivery'
 import type { SpecificationRevision } from '../../../shared/ideas'
 import { ideaButtonClass, ideaInputClasses } from '../utils/ideaForms'
+import { BreakdownIconButton } from './BreakdownIconButton'
 
 interface ReferenceOption {
   id: string
   text: string
 }
+
 function References({
   label,
   name,
   options,
-  selected
+  selected,
+  editing,
+  onChange
 }: {
   label: string
   name: string
   options: ReferenceOption[]
   selected: string[]
+  editing: boolean
+  onChange: () => void
 }): React.JSX.Element {
+  const [values, setValues] = useState(selected)
   return (
-    <label className="flex flex-col gap-1 text-sm text-foreground">
-      {label}
-      <select
-        multiple
-        name={name}
-        aria-label={label}
-        defaultValue={selected}
-        className="rounded border border-foreground-secondary/40 bg-background p-2 text-foreground"
-      >
-        {options.map(({ id, text }) => (
-          <option key={id} value={id}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
+    <>
+      <div hidden={!editing}>
+        <MultiSelect
+          label={label}
+          classNames={ideaInputClasses}
+          data={options.map(({ id, text }) => ({ value: id, label: text }))}
+          value={values}
+          onChange={(next) => {
+            setValues(next)
+            onChange()
+          }}
+          searchable
+          clearable
+          comboboxProps={{ withinPortal: false }}
+        />
+      </div>
+      {values.map((value) => (
+        <input key={value} type="hidden" name={name} value={value} />
+      ))}
+      {!editing && (
+        <div>
+          <Text size="sm" fw={600}>
+            {label}
+          </Text>
+          <Text size="sm" className="!text-foreground-secondary">
+            {values
+              .map((id) => options.find((option) => option.id === id)?.text ?? id)
+              .join(', ') || 'None'}
+          </Text>
+        </div>
+      )}
+    </>
   )
 }
+
 function TicketReferences({
   ticket,
   content,
-  revision
+  revision,
+  editing,
+  onChange
 }: {
   ticket: TicketProposal
   content: BreakdownContent
   revision: SpecificationRevision
+  editing: boolean
+  onChange: () => void
 }): React.JSX.Element {
   return (
     <>
@@ -53,12 +99,16 @@ function TicketReferences({
         name={`${ticket.id}:requirements`}
         options={revision.content.requirements}
         selected={ticket.requirementIds}
+        editing={editing}
+        onChange={onChange}
       />
       <References
         label="Decision references"
         name={`${ticket.id}:decisions`}
         options={revision.decisions}
         selected={ticket.decisionIds}
+        editing={editing}
+        onChange={onChange}
       />
       <References
         label="Required code blockers"
@@ -67,149 +117,207 @@ function TicketReferences({
           .filter(({ id }) => id !== ticket.id)
           .map(({ id, title }) => ({ id, text: title }))}
         selected={ticket.blockers.map(({ ticketId }) => ticketId)}
+        editing={editing}
+        onChange={onChange}
       />
     </>
   )
 }
-function TicketText({ ticket }: { ticket: TicketProposal }): React.JSX.Element {
+
+function TicketReadOnly({ ticket }: { ticket: TicketProposal }): React.JSX.Element {
+  return (
+    <Stack gap="xs">
+      <div>
+        <Text size="sm" fw={600}>
+          Objective
+        </Text>
+        <Text className="whitespace-pre-wrap">{ticket.objective || 'None'}</Text>
+      </div>
+      <div>
+        <Text size="sm" fw={600}>
+          Scope exclusions
+        </Text>
+        <Text className="whitespace-pre-wrap">{ticket.exclusions || 'None'}</Text>
+      </div>
+      <div>
+        <Text size="sm" fw={600}>
+          Acceptance criteria
+        </Text>
+        {ticket.acceptanceCriteria.map((criterion, index) => (
+          <Text key={index}>• {criterion}</Text>
+        ))}
+      </div>
+    </Stack>
+  )
+}
+
+function TicketText({
+  ticket,
+  editing
+}: {
+  ticket: TicketProposal
+  editing: boolean
+}): React.JSX.Element {
   return (
     <>
-      <Text size="xs">Stable ticket ID: {ticket.id}</Text>
-      <TextInput
-        label="Ticket title"
-        name={`${ticket.id}:title`}
-        defaultValue={ticket.title}
-        required
-        maxLength={200}
-        classNames={ideaInputClasses}
-      />
-      <Textarea
-        label="Objective"
-        name={`${ticket.id}:objective`}
-        defaultValue={ticket.objective}
-        required
-        autosize
-        classNames={ideaInputClasses}
-      />
-      <Textarea
-        label="Scope exclusions"
-        name={`${ticket.id}:exclusions`}
-        defaultValue={ticket.exclusions}
-        autosize
-        classNames={ideaInputClasses}
-      />
-      <Textarea
-        label="Acceptance criteria (one per line)"
-        name={`${ticket.id}:criteria`}
-        defaultValue={ticket.acceptanceCriteria.join('\n')}
-        required
-        autosize
-        classNames={ideaInputClasses}
-      />
+      <Stack gap="xs" hidden={!editing}>
+        <TextInput
+          label="Ticket title"
+          name={`${ticket.id}:title`}
+          defaultValue={ticket.title}
+          required
+          maxLength={200}
+          classNames={ideaInputClasses}
+        />
+        <Textarea
+          label="Objective"
+          name={`${ticket.id}:objective`}
+          defaultValue={ticket.objective}
+          required
+          autosize
+          classNames={ideaInputClasses}
+        />
+        <Textarea
+          label="Scope exclusions"
+          name={`${ticket.id}:exclusions`}
+          defaultValue={ticket.exclusions}
+          autosize
+          classNames={ideaInputClasses}
+        />
+        <Textarea
+          label="Acceptance criteria (one per line)"
+          name={`${ticket.id}:criteria`}
+          defaultValue={ticket.acceptanceCriteria.join('\n')}
+          required
+          autosize
+          classNames={ideaInputClasses}
+        />
+      </Stack>
+      {!editing && <TicketReadOnly ticket={ticket} />}
     </>
   )
 }
+
 interface TicketActionsProps {
   ticket: TicketProposal
   content: BreakdownContent
+  editing: boolean
   onSplit: () => void
   onRemove: () => void
   onMerge: (target: string) => void
 }
-function TicketActions({
+
+function MergeDialog({
   ticket,
   content,
-  onSplit,
-  onRemove,
+  opened,
+  onClose,
   onMerge
-}: TicketActionsProps): React.JSX.Element {
+}: TicketActionsProps & { opened: boolean; onClose: () => void }): React.JSX.Element {
+  const [target, setTarget] = useState<string | null>(null)
   return (
-    <>
-      <Group>
-        <Button type="button" className={ideaButtonClass} onClick={onSplit}>
-          Split ticket
-        </Button>
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title="Merge ticket"
+      centered
+      size="sm"
+      classNames={{
+        content: '!bg-background !text-foreground',
+        header: '!bg-background !text-foreground',
+        close: 'sidebar-button'
+      }}
+    >
+      <Stack>
+        <Select
+          label="Merge into"
+          data={content.tickets
+            .filter(({ id }) => id !== ticket.id)
+            .map(({ id, title }) => ({ value: id, label: title }))}
+          value={target}
+          onChange={setTarget}
+          classNames={ideaInputClasses}
+          comboboxProps={{ withinPortal: false }}
+        />
         <Button
-          type="button"
           className={ideaButtonClass}
-          onClick={onRemove}
-          disabled={content.tickets.length < 2}
-        >
-          Remove ticket
-        </Button>
-      </Group>
-      <label className="text-sm text-foreground">
-        Merge into
-        <select
-          aria-label="Merge into"
-          defaultValue=""
-          className="ml-2 rounded border border-foreground-secondary/40 bg-background p-1 text-foreground"
-          onChange={(event) => {
-            if (event.target.value) onMerge(event.target.value)
+          disabled={!target}
+          onClick={() => {
+            if (target) onMerge(target)
+            onClose()
           }}
         >
-          <option value="">Choose ticket</option>
-          {content.tickets
-            .filter(({ id }) => id !== ticket.id)
-            .map(({ id, title }) => (
-              <option key={id} value={id}>
-                {title}
-              </option>
-            ))}
-        </select>
-      </label>
+          Merge
+        </Button>
+      </Stack>
+    </Modal>
+  )
+}
+
+function TicketActions(props: TicketActionsProps): React.JSX.Element {
+  const [opened, setOpened] = useState(false)
+  return (
+    <>
+      <Group gap={2} wrap="nowrap">
+        <BreakdownIconButton
+          label="Split ticket"
+          icon={<ArrowsSplitIcon aria-hidden size={18} />}
+          disabled={!props.editing}
+          onClick={props.onSplit}
+        />
+        <BreakdownIconButton
+          label="Merge ticket"
+          icon={<ArrowsMergeIcon aria-hidden size={18} />}
+          disabled={!props.editing || props.content.tickets.length < 2}
+          onClick={() => setOpened(true)}
+        />
+        <BreakdownIconButton
+          label="Remove ticket"
+          icon={<TrashIcon aria-hidden size={18} />}
+          disabled={!props.editing || props.content.tickets.length < 2}
+          onClick={props.onRemove}
+        />
+      </Group>
+      {opened && <MergeDialog {...props} opened onClose={() => setOpened(false)} />}
     </>
   )
 }
-export function TicketFields({
-  ticket,
-  content,
-  revision,
-  onSplit,
-  onRemove,
-  onMerge
-}: {
-  ticket: TicketProposal
-  content: BreakdownContent
-  revision: SpecificationRevision
-  onSplit: () => void
-  onRemove: () => void
-  onMerge: (target: string) => void
-}): React.JSX.Element {
+
+export function TicketFields(
+  props: TicketActionsProps & { revision: SpecificationRevision; onChange: () => void }
+): React.JSX.Element {
   return (
-    <fieldset className="min-w-0 rounded border border-foreground-secondary/40 p-3">
-      <legend>{ticket.title || 'New ticket'}</legend>
+    <section
+      aria-label={`Ticket: ${props.ticket.title || 'New ticket'}`}
+      className="min-w-0 rounded border border-foreground-secondary/40 p-3"
+    >
       <Stack gap="xs">
-        <TicketText ticket={ticket} />
-        <TicketReferences ticket={ticket} content={content} revision={revision} />
-        <TicketActions
-          ticket={ticket}
-          content={content}
-          onSplit={onSplit}
-          onRemove={onRemove}
-          onMerge={onMerge}
-        />
+        <Group justify="space-between" wrap="nowrap">
+          <Tooltip label={`Ticket ID: ${props.ticket.id}`}>
+            <Text fw={600} className="min-w-0 break-words" tabIndex={0}>
+              {props.ticket.title || 'New ticket'}
+            </Text>
+          </Tooltip>
+          <TicketActions {...props} />
+        </Group>
+        <TicketText ticket={props.ticket} editing={props.editing} />
+        <TicketReferences {...props} />
       </Stack>
-    </fieldset>
+    </section>
   )
 }
-function RequirementCoverage({
+
+function CoverageFields({
   requirement,
-  content
+  deferral,
+  editing
 }: {
   requirement: ReferenceOption
-  content: BreakdownContent
+  deferral: BreakdownContent['deferrals'][number] | undefined
+  editing: boolean
 }): React.JSX.Element {
-  const deferral = content.deferrals.find(({ requirementId }) => requirementId === requirement.id)
-  const covered = content.tickets.filter((ticket) => ticket.requirementIds.includes(requirement.id))
   return (
-    <Stack gap={4}>
-      <Text fw={600}>{requirement.text}</Text>
-      <Text size="sm">
-        {covered.length
-          ? `Covered by: ${covered.map(({ title }) => title).join(', ')}`
-          : 'Uncovered requirement'}
-      </Text>
+    <div hidden={!editing}>
       <label className="text-sm text-foreground">
         Coverage disposition
         <select
@@ -230,21 +338,71 @@ function RequirementCoverage({
         autosize
         classNames={ideaInputClasses}
       />
+    </div>
+  )
+}
+
+function RequirementCoverage({
+  requirement,
+  content,
+  editing
+}: {
+  requirement: ReferenceOption
+  content: BreakdownContent
+  editing: boolean
+}): React.JSX.Element {
+  const deferral = content.deferrals.find(({ requirementId }) => requirementId === requirement.id)
+  const covered = content.tickets.filter((ticket) => ticket.requirementIds.includes(requirement.id))
+  return (
+    <Stack
+      gap={4}
+      className="rounded border border-foreground-secondary/20 bg-background-secondary p-3"
+    >
+      <Text fw={600}>{requirement.text}</Text>
+      <Text size="sm" className="!text-foreground-secondary">
+        {covered.length
+          ? `Covered by: ${covered.map(({ title }) => title).join(', ')}`
+          : 'Uncovered requirement'}
+      </Text>
+      {!editing && deferral && (
+        <Text size="sm">
+          {deferral.kind === 'gap' ? 'Coverage gap' : 'Deferred'}: {deferral.reason}
+        </Text>
+      )}
+      <CoverageFields requirement={requirement} deferral={deferral} editing={editing} />
     </Stack>
   )
 }
+
 export function BreakdownCoverage({
   revision,
-  content
+  content,
+  editing,
+  onRefresh
 }: {
   revision: SpecificationRevision
   content: BreakdownContent
+  editing: boolean
+  onRefresh: () => void
 }): React.JSX.Element {
   return (
     <Stack>
-      <Text fw={600}>Requirement coverage and deferrals</Text>
+      <Group justify="space-between" wrap="nowrap">
+        <Text fw={600}>Requirement coverage and deferrals</Text>
+        <BreakdownIconButton
+          label="Refresh coverage preview"
+          icon={<ArrowsClockwiseIcon aria-hidden size={18} />}
+          disabled={!editing}
+          onClick={onRefresh}
+        />
+      </Group>
       {revision.content.requirements.map((requirement) => (
-        <RequirementCoverage key={requirement.id} requirement={requirement} content={content} />
+        <RequirementCoverage
+          key={requirement.id}
+          requirement={requirement}
+          content={content}
+          editing={editing}
+        />
       ))}
     </Stack>
   )

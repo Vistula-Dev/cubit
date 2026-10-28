@@ -370,6 +370,7 @@ function WorkItemWorkspace({
   onBack,
   onOpenConversation,
   onOpenIdea,
+  ideaName,
   planningConversationId,
   implementationConversationId,
   state,
@@ -378,6 +379,7 @@ function WorkItemWorkspace({
   onBack: (permanent?: boolean) => void
   onOpenConversation: (conversationId: string) => void
   onOpenIdea: (ideaId: string) => void
+  ideaName?: string
   planningConversationId: string | null
   implementationConversationId: string | null
   state: AppState
@@ -387,6 +389,7 @@ function WorkItemWorkspace({
     <WorkItemView
       key={workItem.id}
       onOpenIdea={onOpenIdea}
+      ideaName={ideaName}
       projectName={state.projects.find(({ id }) => id === workItem.projectId)?.name ?? 'Project'}
       onClose={onBack}
       onDelete={() => {
@@ -608,6 +611,7 @@ function WorkspaceTabContent({
       const item = state.workItems.find(({ id }) => id === content.entityId)
       return item ? (
         <WorkItemWorkspace
+          ideaName={ideas.ideas.find((idea) => idea.id === item.sourceSpecification?.ideaId)?.title}
           onOpenIdea={(id) => tabs.open({ kind: 'idea', entityId: id }, true, tab.id)}
           implementationConversationId={
             conversations.find(

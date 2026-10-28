@@ -2,19 +2,8 @@ import { DotsThreeIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { ConversationActionGroup } from './ConversationActionGroup'
 import { specificationHasChanges } from '../../../shared/specificationChanges'
 import SpecificationDocument from './SpecificationDocument'
-import {
-  ActionIcon,
-  Badge,
-  Button,
-  Group,
-  Menu,
-  Select,
-  Stack,
-  Table,
-  Text,
-  Textarea,
-  Title
-} from '@mantine/core'
+import SpecificationComparison from './SpecificationComparison'
+import { ActionIcon, Badge, Button, Group, Menu, Stack, Text, Textarea, Title } from '@mantine/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Conversation } from '../../../shared/conversations'
 import type {
@@ -26,7 +15,7 @@ import type {
 import type { IdeaState } from '../utils/useIdeas'
 import { useTabGuard } from './tabContext'
 import { ideaButtonClass, ideaInputClasses, readSources } from '../utils/ideaForms'
-import { SourceLinks, SourceSelect } from './IdeaSources'
+import { SourceSelect } from './IdeaSources'
 
 interface SpecificationProps {
   active: boolean
@@ -671,171 +660,6 @@ function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
   )
 }
 
-function RevisionRequirements({
-  requirements,
-  conversations,
-  onSource
-}: Pick<SpecificationProps, 'conversations' | 'onSource'> & {
-  requirements: SpecificationContent['requirements']
-}): React.JSX.Element {
-  return (
-    <>
-      {requirements.map((requirement) => (
-        <Stack key={requirement.id} gap={2}>
-          <Text fw={600}>{requirement.text}</Text>
-          {requirement.acceptanceCriteria.map((criterion, index) => (
-            <Text key={index}>• {criterion}</Text>
-          ))}
-          <SourceLinks
-            sources={requirement.sources}
-            conversations={conversations}
-            onSource={onSource}
-          />
-        </Stack>
-      ))}
-    </>
-  )
-}
-
-function RevisionDecisions({
-  revision,
-  conversations,
-  onSource
-}: { revision: SpecificationRevision } & Pick<
-  SpecificationProps,
-  'conversations' | 'onSource'
->): React.JSX.Element {
-  return (
-    <>
-      <Text fw={600}>Decisions</Text>
-      {revision.decisions.map((decision) => (
-        <Stack key={decision.id} gap={2}>
-          <Text>{decision.text}</Text>
-          <SourceLinks
-            sources={decision.sources}
-            conversations={conversations}
-            onSource={onSource}
-          />
-        </Stack>
-      ))}
-      <Text fw={600}>Questions at this revision</Text>
-      {revision.questions.map((question) => (
-        <Text key={question.id}>
-          {question.text} ·{' '}
-          {question.answer ?? (question.blocking ? 'Unresolved — blocking' : 'Unresolved')}
-        </Text>
-      ))}
-    </>
-  )
-}
-
-function RevisionContent({
-  revision,
-  conversations,
-  onSource
-}: { revision: SpecificationRevision } & Pick<
-  SpecificationProps,
-  'conversations' | 'onSource'
->): React.JSX.Element {
-  return (
-    <Stack gap="xs">
-      <Title order={4}>
-        Revision {revision.number} · {revision.reviewedAt ? 'Reviewed' : 'Draft'}
-      </Title>
-      <Text fw={600}>Problem</Text>
-      <Text className="whitespace-pre-wrap">{revision.content.problem}</Text>
-      <Text fw={600}>Intended behavior</Text>
-      <Text className="whitespace-pre-wrap">{revision.content.intendedBehavior}</Text>
-      <RevisionRequirements
-        requirements={revision.content.requirements}
-        conversations={conversations}
-        onSource={onSource}
-      />
-      <Text fw={600}>Constraints</Text>
-      <Text className="whitespace-pre-wrap">{revision.content.constraints || 'None'}</Text>
-      <Text fw={600}>Non-goals</Text>
-      <Text className="whitespace-pre-wrap">{revision.content.nonGoals || 'None'}</Text>
-      <RevisionDecisions revision={revision} conversations={conversations} onSource={onSource} />
-      <SourceLinks
-        sources={revision.content.sources}
-        conversations={conversations}
-        onSource={onSource}
-      />
-    </Stack>
-  )
-}
-
-function RevisionPair({
-  before,
-  after,
-  conversations,
-  onSource
-}: Pick<SpecificationProps, 'conversations' | 'onSource'> & {
-  before: SpecificationRevision
-  after: SpecificationRevision
-}): React.JSX.Element {
-  return (
-    <Table className="table-fixed" withColumnBorders>
-      <Table.Tbody>
-        <Table.Tr>
-          <Table.Td className="align-top">
-            <RevisionContent revision={before} conversations={conversations} onSource={onSource} />
-          </Table.Td>
-          <Table.Td className="align-top">
-            <RevisionContent revision={after} conversations={conversations} onSource={onSource} />
-          </Table.Td>
-        </Table.Tr>
-      </Table.Tbody>
-    </Table>
-  )
-}
-
-function RevisionComparison({
-  idea,
-  conversations,
-  onSource
-}: SpecificationProps): React.JSX.Element | null {
-  const [beforeId, setBeforeId] = useState<string | null>(null)
-  const [afterId, setAfterId] = useState<string | null>(null)
-  if (!idea.revisions.length) return null
-  const before =
-    idea.revisions.find((revision) => revision.id === beforeId) ??
-    idea.revisions.at(-2) ??
-    idea.revisions[0]
-  const after = idea.revisions.find((revision) => revision.id === afterId) ?? idea.revisions.at(-1)!
-  const data = idea.revisions.map((revision) => ({
-    value: revision.id,
-    label: `Revision ${revision.number}${revision.reviewedAt ? ' · Reviewed' : ' · Draft'}`
-  }))
-  return (
-    <Stack>
-      <Title order={3}>Compare revisions</Title>
-      <Group grow>
-        <Select
-          classNames={ideaInputClasses}
-          label="Earlier revision"
-          data={data}
-          value={before.id}
-          onChange={setBeforeId}
-        />
-        <Select
-          classNames={ideaInputClasses}
-          label="Later revision"
-          data={data}
-          value={after.id}
-          onChange={setAfterId}
-        />
-      </Group>
-      <RevisionPair
-        before={before}
-        after={after}
-        conversations={conversations}
-        onSource={onSource}
-      />
-    </Stack>
-  )
-}
-
 function SpecificationReview({
   idea,
   state,
@@ -896,7 +720,7 @@ export default function IdeaSpecification(props: SpecificationProps): React.JSX.
           <summary className="cursor-pointer text-sm text-foreground-secondary">
             Compare saved revisions
           </summary>
-          <RevisionComparison {...props} />
+          <SpecificationComparison {...props} />
         </details>
       )}
     </Stack>
