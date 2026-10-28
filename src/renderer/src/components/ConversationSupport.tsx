@@ -70,7 +70,7 @@ function ContextField({
 }
 
 function RunContext({ conversation }: { conversation?: Conversation }): React.JSX.Element {
-  const run = conversation?.implementationRun
+  const run = conversation?.reviewRun ?? conversation?.implementationRun
   return (
     <>
       <ContextField label="Run status" value={run?.status ?? 'No Implementation Run'} />

@@ -146,7 +146,8 @@ function workItemFromInput(
     promotion: null,
     manualPlanningResult: null,
     workspace: null,
-    implementationRuns: []
+    implementationRuns: [],
+    reviewRuns: []
   }
 }
 

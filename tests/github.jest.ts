@@ -1,3 +1,6 @@
+import type { PullRequestSummaries } from '../src/main/integrations/github/pullRequestDescription'
+import { conversationRecordSchema } from '../src/shared/conversations'
+import { implementationRunSchema } from '../src/shared/implementationRuns'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -17,10 +20,15 @@ import { getWorkItemLifecycle } from '../src/shared/workItemLifecycle'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { githubReplySchema, githubRequestSchema } from '../src/shared/integrations/github/contracts'
 
+const summarize = jest.fn(async (): Promise<PullRequestSummaries> => ({
+  implementation: 'Implemented the requested feature.',
+  review: 'Reviewed compliance and fulfillment.'
+}))
 const execute = promisify(execFile)
 const account = { id: 1, login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' }
 let directory: string
 beforeEach(async () => {
+  summarize.mockClear()
   directory = await mkdtemp(join(tmpdir(), 'cubit-github-'))
 })
 afterEach(async () => {
@@ -221,19 +229,71 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
     'implementation'
   )
   const head = await git(cwd, 'rev-parse', 'HEAD')
+  const reviewId = randomUUID()
+  const turnId = randomUUID()
+  const now = new Date().toISOString()
+  const reviewRun = implementationRunSchema.parse({
+    id: reviewId,
+    profile: {
+      target: { providerId: 'codex', modelId: 'test', effort: null },
+      accessScope: 'workspace-write',
+      interactionMode: 'autonomous'
+    },
+    status: 'completed',
+    startedAt: now,
+    finishedAt: now,
+    turnId,
+    stageResult: { content: 'Reviewed', changedFiles: ['example.txt'], acceptedAt: now }
+  })
+  const reviewConversation = conversationRecordSchema.parse({
+    id: randomUUID(),
+    projectId,
+    workItemId,
+    purpose: 'review',
+    title: 'Review',
+    titleIsCustom: true,
+    turns: [
+      {
+        id: turnId,
+        runId: reviewId,
+        status: 'completed',
+        error: null,
+        messages: [],
+        createdAt: now,
+        updatedAt: now
+      }
+    ],
+    selectedTurnId: turnId,
+    status: 'completed',
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+    provider: { threadId: null, turnId: null }
+  })
   await persistence.update((state) => ({
     ok: true,
     value: {
       ...state,
+      conversations: [reviewConversation],
       workItems: state.workItems.map((item) => ({
         ...item,
+        reviewRuns: [reviewRun],
         timeline: [
           ...item.timeline,
           createWorkItemTimelineEntry({
             type: 'implementation_accepted',
             description: 'Accepted',
             payload: { commit: head, message: 'implementation', output: 'Feature implemented' }
-          })
+          }),
+          createWorkItemTimelineEntry(
+            {
+              type: 'review_prepared',
+              agentRunId: reviewId,
+              description: 'Reviewed',
+              payload: { commit: head, output: 'Reviewed' }
+            },
+            now
+          )
         ]
       }))
     }
@@ -291,7 +351,17 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
   const workspace = new GitHubWorkspace()
   const push = jest.spyOn(workspace, 'push').mockResolvedValue()
   const client = new GitHubClient(fetcher)
-  const service = new GitHubService(store, client, projects, persistence, workspace)
+  const service = new GitHubService(
+    store,
+    client,
+    projects,
+    persistence,
+    workspace,
+    undefined,
+    undefined,
+    undefined,
+    summarize
+  )
   const binding = await service.request({
     action: 'bind',
     projectId,
@@ -371,6 +441,38 @@ test('repository discovery requires a signed-in account and rejects an account c
   })
 })
 
+test('concurrent publication readiness checks do not start summary agents or cache empty descriptions', async () => {
+  const f = await fixture()
+  const request = {
+    action: 'preview',
+    projectId: f.projectId,
+    workItemId: f.workItemId,
+    metadataOnly: true
+  } as const
+  const replies = await Promise.all([f.service.request(request), f.service.request(request)])
+  for (const reply of replies)
+    expect(reply).toMatchObject({ ok: true, preview: { body: '', commits: [{ hash: f.head }] } })
+  expect(summarize).not.toHaveBeenCalled()
+  const preview = await f.service.request({ ...request, metadataOnly: undefined })
+  expect(preview).toMatchObject({
+    ok: true,
+    preview: { body: expect.stringContaining('Implemented the requested feature.') }
+  })
+  expect(summarize).toHaveBeenCalledTimes(1)
+  const busy = new GitHubService(
+    f.store,
+    f.client,
+    f.projects,
+    f.persistence,
+    undefined,
+    () => true
+  )
+  expect(await busy.request(request)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Wait for active implementation')
+  })
+})
+
 test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and deduplicates retries', async () => {
   const f = await fixture()
   const context = { projectId: f.projectId, workItemId: f.workItemId }
@@ -379,6 +481,12 @@ test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and 
     'implementation'
   )
   if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  expect(summarize).toHaveBeenCalledWith(
+    expect.objectContaining({ implementation: 'Feature implemented', review: 'Reviewed' })
+  )
+  expect(preview.preview.body).toContain('Implemented the requested feature.')
+  expect(preview.preview.body).toContain('Reviewed compliance and fulfillment.')
+  expect(preview.preview.body).not.toContain('Feature implemented')
   expect(preview.preview.commits).toEqual([
     {
       hash: f.head,
@@ -408,6 +516,7 @@ test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and 
     pullRequest: { number: 42, draft: true }
   })
   expect(await f.service.request(create)).toMatchObject({ ok: true, pullRequest: { number: 42 } })
+  expect(summarize).toHaveBeenCalledTimes(1)
   expect(f.postCount()).toBe(1)
   f.setPr({ ...f.remotePr(), state: 'closed', merged_at: new Date().toISOString() })
   expect(await f.service.request({ action: 'workItem', ...context })).toMatchObject({
@@ -662,7 +771,8 @@ test('preview uses the preferred target and falls back to the Project default wi
       undefined,
       undefined,
       undefined,
-      () => preference
+      () => preference,
+      summarize
     )
     for (const mode of ['project-default', 'work-item-source', 'project-default'] as const) {
       preference = mode
@@ -754,7 +864,7 @@ test('failed pushes do not record publication and repeated pushes of the same SH
   f.push.mockRejectedValueOnce(new Error('push rejected'))
   expect(await f.service.request(request)).toMatchObject({ ok: false })
   let state = await f.persistence.load()
-  expect(state.ok && state.value.workItems[0].timeline.at(-1)?.type).toBe('implementation_accepted')
+  expect(state.ok && state.value.workItems[0].timeline.at(-1)?.type).toBe('review_prepared')
   expect(await f.service.request(request)).toMatchObject({ ok: true })
   expect(await f.service.request(request)).toMatchObject({ ok: true })
   state = await f.persistence.load()
@@ -762,4 +872,113 @@ test('failed pushes do not record publication and repeated pushes of the same SH
   expect(
     state.value.workItems[0].timeline.filter(({ type }) => type === 'changes_pushed_to_github')
   ).toHaveLength(1)
+})
+
+test('publication requires a prepared Review for the current Review Run', async () => {
+  const f = await fixture()
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((item) => ({
+        ...item,
+        timeline: item.timeline.filter(({ type }) => type !== 'review_prepared')
+      }))
+    }
+  }))
+  expect(
+    await f.service.request({ action: 'preview', projectId: f.projectId, workItemId: f.workItemId })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('Prepare the completed Review') })
+  expect(f.push).not.toHaveBeenCalled()
+})
+
+test.each(['missing', 'failed'] as const)(
+  'explicit review override permits a PR with %s review and preserves acceptance',
+  async (reviewStatus) => {
+    const f = await fixture()
+    const context = { projectId: f.projectId, workItemId: f.workItemId }
+    await f.persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        conversations: [],
+        workItems: state.workItems.map((item) => ({
+          ...item,
+          reviewRuns:
+            reviewStatus === 'missing'
+              ? []
+              : item.reviewRuns.map((run) => ({ ...run, status: 'failed' as const })),
+          timeline: item.timeline.filter(({ type }) => type !== 'review_prepared')
+        }))
+      }
+    }))
+    expect(await f.service.request({ action: 'preview', ...context })).toMatchObject({
+      ok: false,
+      reviewRequired: true
+    })
+    const preview = await f.service.request({ action: 'preview', ...context, skipReview: true })
+    if (!preview.ok || !preview.preview) throw new Error('Missing override preview')
+    expect(preview.preview.approval.skipReview).toBe(true)
+    expect(preview.preview.body).toContain(
+      'Opened without a successful review by explicit user confirmation.'
+    )
+    const create = {
+      action: 'createPullRequest',
+      ...context,
+      approval: preview.preview.approval,
+      baseBranch: 'main',
+      title: 'Unreviewed feature',
+      body: preview.preview.body,
+      draft: true
+    } as const
+    const regularApproval = { ...create.approval }
+    delete regularApproval.skipReview
+    expect(await f.service.request({ ...create, approval: regularApproval })).toMatchObject({
+      ok: false,
+      reviewRequired: true
+    })
+    expect(f.postCount()).toBe(0)
+    expect(await f.service.request(create)).toMatchObject({ ok: true, pullRequest: { number: 42 } })
+    expect(f.push).not.toHaveBeenCalled()
+    await f.persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) => ({
+          ...item,
+          timeline: item.timeline.filter(({ type }) => type !== 'implementation_accepted')
+        }))
+      }
+    }))
+    expect(
+      await f.service.request({ action: 'preview', ...context, skipReview: true })
+    ).toMatchObject({ ok: false })
+  }
+)
+
+test('review override cannot bypass an unpublished branch or unaccepted local edits', async () => {
+  const f = await fixture()
+  const request = {
+    action: 'preview',
+    projectId: f.projectId,
+    workItemId: f.workItemId,
+    skipReview: true
+  } as const
+  const original = f.client.api.bind(f.client)
+  const api = jest.spyOn(f.client, 'api').mockImplementation((path, schema, body) => {
+    if (path.includes('/git/ref/heads/')) return Promise.reject(new GitHubError('Not found'))
+    return original(path, schema, body)
+  })
+  expect(await f.service.request(request)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Publish the Work Item branch')
+  })
+  api.mockRestore()
+  await writeFile(join(f.cwd, 'unaccepted.txt'), 'Unaccepted edits')
+  expect(await f.service.request(request)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('branch has changed since acceptance')
+  })
+  expect(f.push).not.toHaveBeenCalled()
+  expect(f.postCount()).toBe(0)
 })

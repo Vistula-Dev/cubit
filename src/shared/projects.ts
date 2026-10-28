@@ -16,6 +16,7 @@ export const projectSchema = z
     repositoryLocation: z.string().min(1).max(4096),
     commitInstructions: z.string().max(100_000).default(''),
     checks: z.array(projectCheckSchema).max(100).default([]),
+    standardsFiles: z.array(z.string().trim().min(1).max(4096)).max(1000).optional(),
     skillPreset: skillPresetSchema.optional(),
     taskSource: taskSourceBindingSchema.nullable().optional()
   })
@@ -63,6 +64,7 @@ export const workItemSchema = z
     manualPlanningResult: planningStageResultSchema.nullable().default(null),
     workspace: workItemWorkspaceSchema.nullable().default(null),
     implementationRuns: z.array(implementationRunSchema).default([]),
+    reviewRuns: z.array(implementationRunSchema).default([]),
     externalTask: externalTaskSchema.optional()
   })
   .strict()
@@ -85,6 +87,7 @@ const workItemFields = workItemSchema.omit({
   manualPlanningResult: true,
   workspace: true,
   implementationRuns: true,
+  reviewRuns: true,
   externalTask: true
 })
 const stateReply = {
@@ -102,7 +105,14 @@ export const workItemStartingStates = [
 
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
-    .omit({ id: true, checks: true, commitInstructions: true, skillPreset: true, taskSource: true })
+    .omit({
+      id: true,
+      checks: true,
+      standardsFiles: true,
+      skillPreset: true,
+      commitInstructions: true,
+      taskSource: true
+    })
     .extend({ action: z.literal('create') })
     .strict(),
   projectFields.extend({ action: z.literal('edit'), projectId: z.uuid() }).strict(),

@@ -1,3 +1,4 @@
+import { discoverProjectStandards, resolveStandardFile } from './projectStandards.ts'
 import { execFile } from 'node:child_process'
 import { access, mkdir, realpath, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -94,6 +95,7 @@ export class ProjectService {
           color: command.color,
           repositoryLocation: repository.path,
           checks: [],
+          standardsFiles: await discoverProjectStandards(repository.path),
           commitInstructions: ''
         }
         const saved = await this.persistence.update((state) => ({
@@ -106,6 +108,17 @@ export class ProjectService {
       if (command.action === 'delete' && (await this.conversationActivity(command.projectId)))
         return this.failure('The Project cannot be deleted during an active Conversation Turn.')
 
+      if (command.action === 'edit' && command.standardsFiles) {
+        const loaded = await this.persistence.load()
+        if (!loaded.ok) return this.failure(loaded.error.message)
+        const project = loaded.value.projects.find(({ id }) => id === command.projectId)
+        if (!project) return this.failure('Project was not found.')
+        await Promise.all(
+          command.standardsFiles.map((path) =>
+            resolveStandardFile(project.repositoryLocation, path)
+          )
+        )
+      }
       const saved = await this.persistence.update((state) => this.apply(command, state))
       if (saved.ok && command.action === 'delete') this.projectDeleted(command.projectId)
       if (saved.ok && command.action === 'deleteWorkItem') this.workItemDeleted(command.workItemId)
@@ -367,7 +380,32 @@ export class ProjectService {
   }
 
   private async stateReply(projectId?: string): Promise<ProjectReply> {
-    const state = await this.persistence.load()
+    let state = await this.persistence.load()
+    if (state.ok) {
+      for (const project of state.value.projects.filter(
+        ({ standardsFiles }) => standardsFiles === undefined
+      )) {
+        let standardsFiles: string[]
+        try {
+          standardsFiles = await discoverProjectStandards(project.repositoryLocation)
+        } catch {
+          continue
+        }
+        const saved = await this.persistence.update((current) => ({
+          ok: true,
+          value: {
+            ...current,
+            projects: current.projects.map((candidate) =>
+              candidate.id === project.id && candidate.standardsFiles === undefined
+                ? { ...candidate, standardsFiles }
+                : candidate
+            )
+          }
+        }))
+        if (!saved.ok) return this.failure(saved.error.message)
+      }
+      state = await this.persistence.load()
+    }
     return state.ok
       ? this.success(
           state.value,
@@ -398,6 +436,7 @@ export class ProjectService {
                   description: command.description,
                   color: command.color,
                   checks: command.checks,
+                  standardsFiles: command.standardsFiles ?? project.standardsFiles,
                   commitInstructions: command.commitInstructions
                 })
               : project
@@ -468,7 +507,8 @@ export class ProjectService {
         promotion: null,
         manualPlanningResult: null,
         workspace: null,
-        implementationRuns: []
+        implementationRuns: [],
+        reviewRuns: []
       }
       return { ok: true as const, value: { ...state, workItems: [...state.workItems, workItem] } }
     }
@@ -531,13 +571,13 @@ export class ProjectService {
           error: { code: 'invalid' as const, message: 'Work Item was not found.' }
         }
       if (
-        deleting.implementationRuns.some(
+        [...deleting.implementationRuns, ...deleting.reviewRuns].some(
           ({ status }) => status === 'starting' || status === 'active'
         )
       )
         return {
           ok: false as const,
-          error: { code: 'invalid' as const, message: 'Stop the active Implementation Run first.' }
+          error: { code: 'invalid' as const, message: 'Stop the active Run first.' }
         }
       if (
         isPlanningEstimatePending(deleting) ||

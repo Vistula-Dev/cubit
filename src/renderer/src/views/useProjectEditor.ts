@@ -9,6 +9,7 @@ interface ProjectDraft {
   color: string
   commitInstructions: string
   checks: ProjectCheck[]
+  standardsFiles: string[]
 }
 
 export type EditProject = (
@@ -16,7 +17,8 @@ export type EditProject = (
   description: string,
   color: string,
   checks: ProjectCheck[],
-  commitInstructions: string
+  commitInstructions: string,
+  standardsFiles: string[]
 ) => Promise<string | null>
 
 export interface ProjectEditor {
@@ -32,6 +34,7 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
     description: project.description,
     color: project.color,
     checks: project.checks,
+    standardsFiles: project.standardsFiles,
     commitInstructions: project.commitInstructions
   }
   const [draft, setDraft] = useTabValue('project-draft', original)
@@ -75,7 +78,8 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
             next.description,
             next.color,
             next.checks,
-            next.commitInstructions
+            next.commitInstructions,
+            next.standardsFiles
           )
         } catch {
           return 'Project could not be saved. Try again.'

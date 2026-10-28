@@ -44,6 +44,7 @@ import {
 interface ComposerProps {
   advisory?: boolean
   implementation?: boolean
+  review?: boolean
   active: boolean
   blocked: boolean
   defaultPermission: ConversationPermission
@@ -85,6 +86,7 @@ const permissionOptions = [
 export function ConversationComposer({
   advisory = false,
   implementation = false,
+  review = false,
   active,
   blocked,
   defaultPermission,
@@ -354,7 +356,7 @@ export function ConversationComposer({
           <Group gap="xs">
             <ModelTargetSelect
               active={active}
-              disabled={disabled}
+              disabled={disabled || review}
               id="conversation-model-target"
               showLabels={false}
               onSelect={(next) => void onTarget(next)}

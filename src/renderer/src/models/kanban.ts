@@ -2,7 +2,7 @@ import type { WorkItemLifecycle } from './WorkItem'
 import type { WorkItem } from './WorkItem'
 import type { WorkItemTimelineEntryInput } from '../../../shared/workItemTimeline.ts'
 
-export type KanbanColumnId = 'backlog' | 'planning' | 'running' | 'review' | 'done' | 'attention'
+export type KanbanColumnId = 'backlog' | 'planning' | 'running' | 'review' | 'done'
 
 export interface KanbanColumn {
   id: KanbanColumnId
@@ -50,12 +50,6 @@ export const kanbanColumns: KanbanColumn[] = [
     name: 'Done',
     color: 'var(--color-kanban-done)',
     lifecycleStates: ['completed']
-  },
-  {
-    id: 'attention',
-    name: 'Attention',
-    color: 'var(--color-kanban-attention)',
-    lifecycleStates: []
   }
 ]
 

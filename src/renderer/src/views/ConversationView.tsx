@@ -1,3 +1,6 @@
+import { getReviewMessage } from '../../../shared/review'
+import { ReviewChecks } from '../components/ReviewChecks'
+import { ReviewActions } from '../components/ReviewActions'
 import { DiffCounts } from '../components/DiffCounts'
 import { ImplementationActions } from '../components/ImplementationActions'
 import { PlanningEstimate } from '../components/PlanningEstimate'
@@ -362,7 +365,11 @@ function TurnResponse({
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
   const planning = conversation && !turn.runId
-  const assistantText = planning ? getPlanningMessage(turn) : turn.assistantText
+  const assistantText = planning
+    ? getPlanningMessage(turn)
+    : conversation?.purpose === 'review'
+      ? getReviewMessage(turn.assistantText)
+      : turn.assistantText
   return (
     <>
       {assistantText ? (
@@ -710,19 +717,22 @@ export default function ConversationView({
   }, [source, conversation])
   const panelVersion = useRef(0)
   const { workItem } = usePlanningContext(conversation)
+  const review = conversation?.purpose === 'review'
   const implementation = conversation?.purpose === 'implementation'
-  const proposal = workItem && !implementation ? getPlanningProposal(conversation, workItem) : null
+  const governed = implementation || review
+  const proposal = workItem && !governed ? getPlanningProposal(conversation, workItem) : null
   const planningBlocked = Boolean(
-    workItem && !conversation?.implementationRun && !canContinuePlanning(workItem)
+    workItem && !governed && !conversation?.implementationRun && !canContinuePlanning(workItem)
   )
   const estimatePending = workItem ? isPlanningEstimatePending(workItem) : false
   const selectedProvider = statuses.find(({ id }) => id === target?.providerId)
   const selectedModel = selectedProvider?.models.some(({ id }) => id === target?.modelId)
-  const run = conversation?.implementationRun
+  const run = conversation?.reviewRun ?? conversation?.implementationRun
   const modelBlocked = Boolean(
     (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
   )
-  const stage = implementation ? 'implementing' : 'planning'
+  const stage = review ? 'review' : implementation ? 'implementing' : 'planning'
+  const reviewStarting = review && run?.status === 'starting'
   const targets = useMemo<AvailableModelTarget[]>(
     () =>
       statuses.flatMap((status) =>
@@ -779,7 +789,8 @@ export default function ConversationView({
             workItem={workItem}
           />
         )}
-        {workItem && !implementation && <PlanningEstimate workItem={workItem} />}
+        {workItem && !governed && <PlanningEstimate workItem={workItem} />}
+        {workItem && review && <ReviewChecks timeline={workItem.timeline} />}
         <Stack aria-live="polite" ref={sourceContainer}>
           {conversation?.turns.map((turn) => (
             <div key={turn.id} data-turn-id={turn.id}>
@@ -809,6 +820,7 @@ export default function ConversationView({
           <PlanActionGroup conversation={conversation} proposalId={proposal.id} />
         )}
         {workItem &&
+          !governed &&
           !run &&
           !planningBlocked &&
           ['failed', 'interrupted'].includes(conversation?.turns.at(-1)?.status ?? '') && (
@@ -835,6 +847,13 @@ export default function ConversationView({
             }}
           />
         )}
+        {review && conversation && workItem && (
+          <ReviewActions
+            conversation={conversation}
+            workItem={workItem}
+            active={active || Boolean(reviewStarting)}
+          />
+        )}
         {!active && resultActions}
         {conversation?.workItemId && (
           <Button
@@ -858,9 +877,10 @@ export default function ConversationView({
           </Text>
         )}
         <ConversationComposer
+          implementation={governed}
+          review={review}
+          active={active || estimatePending || Boolean(reviewStarting)}
           advisory={advisory}
-          implementation={implementation}
-          active={active || estimatePending}
           blocked={modelBlocked || planningBlocked}
           defaultPermission={
             run?.profile.accessScope === 'workspace-write'

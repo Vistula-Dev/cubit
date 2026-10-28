@@ -1,53 +1,173 @@
+import { useState } from 'react'
+import { ActionIcon, Button, Group, Modal, Stack, Table, TextInput, Textarea } from '@mantine/core'
+import { PencilIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react'
+import { projectCheckSchema, type ProjectCheck } from '../../../shared/checks'
 import { FieldHeader } from './FieldHeader'
-import { ActionIcon, Button, Group, Stack, TextInput, Textarea } from '@mantine/core'
-import { PlusIcon, TrashIcon } from '@phosphor-icons/react'
-import type { ProjectCheck } from '../../../shared/checks'
 
 interface ProjectChecksInputProps {
   checks: ProjectCheck[]
   onChange: (checks: ProjectCheck[]) => void
 }
 
-interface ProjectCheckRowProps {
-  check: ProjectCheck
-  index: number
-  onRemove: () => void
-  onUpdate: (fields: Partial<ProjectCheck>) => void
-}
-
-function ProjectCheckRow({
-  check,
-  index,
-  onRemove,
-  onUpdate
-}: ProjectCheckRowProps): React.JSX.Element {
+function CheckFields({
+  draft,
+  update
+}: {
+  draft: ProjectCheck
+  update: (check: ProjectCheck) => void
+}): React.JSX.Element {
   return (
-    <Group align="end" wrap="nowrap">
+    <>
       <TextInput
-        className="flex-1"
-        label={`Check ${index + 1} name`}
-        onChange={(event) => onUpdate({ name: event.currentTarget.value })}
+        label="Name"
         required
-        value={check.name}
+        maxLength={200}
+        value={draft.name}
+        onChange={(event) => update({ ...draft, name: event.currentTarget.value })}
       />
       <Textarea
-        autosize
-        className="flex-[2]"
-        label="Shell script"
-        minRows={1}
-        onChange={(event) => onUpdate({ script: event.currentTarget.value })}
+        label="Command / script"
         required
-        value={check.script}
+        autosize
+        minRows={4}
+        maxRows={15}
+        maxLength={100_000}
+        value={draft.script}
+        onChange={(event) => update({ ...draft, script: event.currentTarget.value })}
       />
-      <ActionIcon
-        aria-label={`Remove ${check.name || `check ${index + 1}`}`}
-        onClick={onRemove}
-        style={{ color: 'var(--color-foreground-secondary)' }}
-        variant="subtle"
-      >
-        <TrashIcon aria-hidden />
-      </ActionIcon>
-    </Group>
+    </>
+  )
+}
+
+function DiscardCheckModal({
+  opened,
+  keepEditing,
+  discard
+}: {
+  opened: boolean
+  keepEditing: () => void
+  discard: () => void
+}): React.JSX.Element {
+  return (
+    <Modal opened={opened} onClose={keepEditing} title="Discard unsaved changes?">
+      <Group justify="flex-end">
+        <Button className="!bg-background-secondary !text-foreground" onClick={keepEditing}>
+          Keep editing
+        </Button>
+        <Button className="!bg-danger !text-foreground" onClick={discard}>
+          Discard
+        </Button>
+      </Group>
+    </Modal>
+  )
+}
+
+function CheckEditor({
+  check,
+  creating,
+  onSave,
+  onClose
+}: {
+  check: ProjectCheck
+  creating: boolean
+  onSave: (check: ProjectCheck) => void
+  onClose: () => void
+}): React.JSX.Element {
+  const [draft, update] = useState(check)
+  const [confirm, setConfirm] = useState(false)
+  const parsed = projectCheckSchema.safeParse(draft)
+  const close = (): void => {
+    if (draft.name !== check.name || draft.script !== check.script) setConfirm(true)
+    else onClose()
+  }
+  return (
+    <Modal opened onClose={close} title={creating ? 'New check' : 'Edit check'}>
+      <Stack>
+        <CheckFields draft={draft} update={update} />
+        <Group justify="flex-end">
+          <Button className="!bg-background-secondary !text-foreground" onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            className="!bg-foreground !text-background"
+            disabled={!parsed.success}
+            onClick={() => {
+              if (parsed.success) onSave(parsed.data)
+            }}
+          >
+            Save
+          </Button>
+        </Group>
+      </Stack>
+      <DiscardCheckModal opened={confirm} keepEditing={() => setConfirm(false)} discard={onClose} />
+    </Modal>
+  )
+}
+
+function CheckRow({
+  check,
+  edit,
+  remove
+}: {
+  check: ProjectCheck
+  edit: () => void
+  remove: () => void
+}): React.JSX.Element {
+  return (
+    <Table.Tr>
+      <Table.Td>{check.name}</Table.Td>
+      <Table.Td>
+        <pre className="max-w-xl whitespace-pre-wrap break-all text-sm">{check.script}</pre>
+      </Table.Td>
+      <Table.Td>
+        <Group gap="xs" justify="flex-end" wrap="nowrap">
+          <ActionIcon
+            aria-label={`Edit ${check.name}`}
+            className="!bg-background-secondary !text-foreground"
+            onClick={edit}
+          >
+            <PencilIcon aria-hidden />
+          </ActionIcon>
+          <ActionIcon
+            aria-label={`Delete ${check.name}`}
+            className="!bg-background-secondary !text-foreground"
+            onClick={remove}
+          >
+            <TrashIcon aria-hidden />
+          </ActionIcon>
+        </Group>
+      </Table.Td>
+    </Table.Tr>
+  )
+}
+
+function ChecksTable({
+  checks,
+  onChange,
+  edit
+}: ProjectChecksInputProps & { edit: (check: ProjectCheck) => void }): React.JSX.Element {
+  return (
+    <Table>
+      <Table.Thead>
+        <Table.Tr>
+          <Table.Th>Name</Table.Th>
+          <Table.Th>Command</Table.Th>
+          <Table.Th>
+            <span className="sr-only">Actions</span>
+          </Table.Th>
+        </Table.Tr>
+      </Table.Thead>
+      <Table.Tbody>
+        {checks.map((check) => (
+          <CheckRow
+            key={check.id}
+            check={check}
+            edit={() => edit(check)}
+            remove={() => onChange(checks.filter(({ id }) => id !== check.id))}
+          />
+        ))}
+      </Table.Tbody>
+    </Table>
   )
 }
 
@@ -55,32 +175,38 @@ export function ProjectChecksInput({
   checks,
   onChange
 }: ProjectChecksInputProps): React.JSX.Element {
-  const update = (id: string, fields: Partial<ProjectCheck>): void =>
-    onChange(checks.map((check) => (check.id === id ? { ...check, ...fields } : check)))
-
+  const [editing, setEditing] = useState<ProjectCheck | null>(null)
   return (
     <Stack gap="xs">
       <FieldHeader
         label="Automated checks"
-        description="Shell scripts run in the Work Item workspace to verify implementation changes. Each check needs a name and script."
+        description="Shell scripts run in the Work Item workspace after implementation acceptance."
       />
-      {checks.map((check, index) => (
-        <ProjectCheckRow
-          check={check}
-          index={index}
-          key={check.id}
-          onRemove={() => onChange(checks.filter(({ id }) => id !== check.id))}
-          onUpdate={(fields) => update(check.id, fields)}
-        />
-      ))}
+      <ChecksTable checks={checks} onChange={onChange} edit={setEditing} />
       <Button
-        className="!bg-background-secondary !text-foreground"
+        className="self-start !bg-background-secondary !text-foreground"
         leftSection={<PlusIcon aria-hidden />}
-        onClick={() => onChange([...checks, { id: crypto.randomUUID(), name: '', script: '' }])}
-        type="button"
+        disabled={checks.length >= 100}
+        onClick={() => setEditing({ id: crypto.randomUUID(), name: '', script: '' })}
       >
-        Add check
+        New check
       </Button>
+      {editing && (
+        <CheckEditor
+          key={editing.id}
+          check={editing}
+          creating={!checks.some(({ id }) => id === editing.id)}
+          onClose={() => setEditing(null)}
+          onSave={(check) => {
+            onChange(
+              checks.some(({ id }) => id === check.id)
+                ? checks.map((candidate) => (candidate.id === check.id ? check : candidate))
+                : [...checks, check]
+            )
+            setEditing(null)
+          }}
+        />
+      )}
     </Stack>
   )
 }
