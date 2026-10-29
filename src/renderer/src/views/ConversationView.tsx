@@ -164,13 +164,14 @@ function ConversationScrollArea({
 }
 
 function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
-  if (turn.promptOrigin === 'user') return <AssistantMarkdown content={turn.prompt} />
+  if (turn.promptOrigin === 'user')
+    return <AssistantMarkdown className="chat-content" content={turn.prompt} />
   return (
     <details>
       <summary className="cursor-pointer text-sm text-foreground-secondary">
         Show injected prompt
       </summary>
-      <AssistantMarkdown content={turn.prompt} />
+      <AssistantMarkdown className="chat-content" content={turn.prompt} />
     </details>
   )
 }
@@ -373,7 +374,11 @@ function TurnResponse({
   return (
     <>
       {assistantText ? (
-        <AssistantMarkdown content={assistantText} citations={turn.citations} />
+        <AssistantMarkdown
+          className="chat-content"
+          content={assistantText}
+          citations={turn.citations}
+        />
       ) : (
         !active && <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
       )}

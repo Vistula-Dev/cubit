@@ -2836,6 +2836,112 @@ test('GitHub settings explain missing and signed-out CLI setup without applicati
   await expect(signIn).toHaveCount(0)
 })
 
+test('font selectors group built-ins before system fonts and apply independent preferences', async () => {
+  const nativeFonts = await page.evaluate(async () => {
+    const source = window as Window & { queryLocalFonts?: () => Promise<{ family: string }[]> }
+    try {
+      return (await source.queryLocalFonts?.())?.length ?? 0
+    } catch {
+      return 0
+    }
+  })
+  expect(nativeFonts).toBeGreaterThan(0)
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'queryLocalFonts', {
+      configurable: true,
+      value: async () => [
+        { family: 'Zed Test Font' },
+        { family: 'Arial' },
+        { family: 'Arial' },
+        { family: 'Inter' }
+      ]
+    })
+  })
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const section = modal.getByRole('region', { name: 'Fonts', exact: true })
+  const interfaceFont = section.getByRole('combobox', { name: 'Interface font', exact: true })
+  await interfaceFont.click()
+  await expect(page.getByRole('option')).toHaveText([
+    'JetBrains Mono',
+    'Inter',
+    'Joan',
+    'Atkinson Hyperlegible',
+    'Arial',
+    'Zed Test Font'
+  ])
+  await page.getByRole('option', { name: 'Joan', exact: true }).click()
+  const chatFont = section.getByRole('combobox', { name: 'Chat font', exact: true })
+  await chatFont.fill('Atkinson')
+  await page.getByRole('option', { name: 'Atkinson Hyperlegible', exact: true }).click()
+  await section
+    .getByRole('combobox', { name: 'Code font', exact: true })
+    .fill("'Custom Code', monospace")
+  await section
+    .getByRole('combobox', { name: 'Terminal font family', exact: true })
+    .fill('Consolas')
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const style = document.documentElement.style
+        return ['--font-sans', '--font-chat', '--font-mono'].map((key) =>
+          style.getPropertyValue(key)
+        )
+      })
+    )
+    .toEqual(['Joan', 'Atkinson Hyperlegible', "'Custom Code', monospace"])
+  const settings = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).settings
+  )
+  expect(settings['terminal.fontFamily']).toBe('Consolas')
+  await page.keyboard.press('Escape')
+  await createAndOpenProject()
+  await restoreProjectConversation(page)
+  const editor = page.locator('.conversation-composer .tiptap').first()
+  await expect(editor).toHaveCSS('font-family', '"Atkinson Hyperlegible"')
+  await editor.fill('Text')
+  await editor.press('End')
+  await editor.press('Control+e')
+  await editor.pressSequentially('code')
+  await expect(editor.locator('code')).toHaveCSS('font-family', '"Custom Code", monospace')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  await expect(messages.locator('.chat-content').first()).toHaveCSS(
+    'font-family',
+    '"Atkinson Hyperlegible"'
+  )
+  await expect(messages.locator('code').first()).toHaveCSS(
+    'font-family',
+    '"Custom Code", monospace'
+  )
+})
+
+test('font selectors retain built-in choices and manual entry when discovery fails', async () => {
+  await page.evaluate(() =>
+    Object.defineProperty(window, 'queryLocalFonts', {
+      value: async () => {
+        throw new Error('Unavailable')
+      }
+    })
+  )
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const input = modal.getByRole('combobox', { name: 'Interface font', exact: true })
+  await input.click()
+  await expect(page.getByRole('option')).toHaveText([
+    'JetBrains Mono',
+    'Inter',
+    'Joan',
+    'Atkinson Hyperlegible'
+  ])
+  await input.fill('My Font, sans-serif')
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--font-sans')))
+    .toBe('My Font, sans-serif')
+})
+
 test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const modal = page.getByRole('dialog', { name: 'Settings', exact: true })

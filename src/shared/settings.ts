@@ -10,6 +10,13 @@ export const preferenceSchema = z
       .min(1)
       .max(200)
       .default("'JetBrains Mono', monospace"),
+    'appearance.chatFontFamily': z.string().trim().min(1).max(200).default('Inter, sans-serif'),
+    'appearance.codeFontFamily': z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .default("'JetBrains Mono', monospace"),
     'appearance.fontSize': z.number().int().min(10).max(24).default(16),
     'appearance.zoom': z.number().min(0.75).max(2).default(1),
     'sidebar.groupByProject': z.boolean().default(true),

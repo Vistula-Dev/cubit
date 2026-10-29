@@ -7,6 +7,8 @@ export function SettingsProvider({ children }: { children: ReactNode }): React.J
   const settings = value.reply.settings
   useEffect(() => {
     document.documentElement.style.setProperty('--font-sans', settings['appearance.fontFamily'])
+    document.documentElement.style.setProperty('--font-chat', settings['appearance.chatFontFamily'])
+    document.documentElement.style.setProperty('--font-mono', settings['appearance.codeFontFamily'])
     document.documentElement.style.fontSize = `${settings['appearance.fontSize']}px`
     document.body.style.zoom = String(settings['appearance.zoom'])
   }, [settings])
