@@ -2,12 +2,21 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTabGuard, useTabValue } from '../../components/tabContext'
 import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import type { WorkItemContentEditor } from '../../components/WorkItemContentFields'
+import type { ClickUpEdit } from '../../../../shared/integrations/clickup/metadata'
+import { clickUpPriorities } from '../../../../shared/integrations/clickup/metadata'
+import { clickUpDate } from '../../../../shared/integrations/clickup/date'
 import { clickUpEditorContent, sameClickUpContent, type ClickUpContent } from './clickUpContent'
-import type { ClickUpSnapshot, useClickUp } from './useClickUp'
+import {
+  metadataDraft,
+  sameMetadata,
+  type ClickUpMetadata,
+  type ClickUpTaskItem
+} from './clickUpMetadata'
+import type { useClickUp } from './useClickUp'
 
 export interface ClickUpWorkItemEditor extends WorkItemContentEditor {
-  status: string
-  setStatus: (status: string) => void
+  metadata: ClickUpMetadata
+  updateMetadata: (patch: Partial<ClickUpMetadata>) => void
   dirty: boolean
   changed: boolean
   uploading: boolean
@@ -17,54 +26,80 @@ export interface ClickUpWorkItemEditor extends WorkItemContentEditor {
 }
 
 interface ClickUpEditorDraft {
-  baseline: ClickUpContent
+  baseline: ClickUpEdit['baseline']
   content: ClickUpContent
+  initialMetadata: ClickUpMetadata
+  metadata: ClickUpMetadata
+}
+
+function remoteDraft(item: ClickUpTaskItem): ClickUpEditorDraft {
+  const current = metadataDraft(item)
+  return {
+    baseline: current.baseline,
+    content: clickUpEditorContent(item),
+    initialMetadata: current.value,
+    metadata: current.value
+  }
+}
+
+function pendingDraft(item: ClickUpTaskItem, current: ClickUpEditorDraft): ClickUpEditorDraft {
+  const command = item.task.pendingEdit?.command
+  if (!command) return current
+  const priorityIndex = clickUpPriorities.indexOf(
+    command.baseline.priority as (typeof clickUpPriorities)[number]
+  )
+  const initialMetadata = {
+    status: command.baseline.status,
+    priority:
+      command.baseline.priority === undefined
+        ? current.metadata.priority
+        : priorityIndex < 0
+          ? null
+          : priorityIndex + 1,
+    assigneeIds: command.baseline.assigneeIds ?? current.metadata.assigneeIds,
+    dueDate:
+      command.baseline.dueDate === undefined
+        ? current.metadata.dueDate
+        : clickUpDate(command.baseline.dueDate)
+  }
+  return {
+    baseline: command.baseline,
+    content: clickUpEditorContent(command),
+    initialMetadata,
+    metadata: {
+      status: command.status ?? initialMetadata.status,
+      priority: command.priority === undefined ? initialMetadata.priority : command.priority,
+      assigneeIds: command.assigneeIds ?? initialMetadata.assigneeIds,
+      dueDate:
+        command.dueDate === undefined ? initialMetadata.dueDate : clickUpDate(command.dueDate)
+    }
+  }
 }
 
 export function useClickUpWorkItemEditor(
-  item: ClickUpSnapshot['items'][number],
+  item: ClickUpTaskItem,
   run: ReturnType<typeof useClickUp>['run'],
   statusLocked: boolean
 ): ClickUpWorkItemEditor {
-  const current = useMemo(
-    () => ({
-      name: item.name,
-      description: item.description,
-      status: item.task.status
-    }),
-    [item.name, item.description, item.task.status]
-  )
-  const fallback = useMemo(
-    () =>
-      item.task.pendingEdit
-        ? {
-            baseline: item.task.pendingEdit.command.baseline,
-            content: clickUpEditorContent({
-              ...item.task.pendingEdit.command,
-              status:
-                item.task.pendingEdit.command.status ??
-                item.task.pendingEdit.command.baseline.status
-            })
-          }
-        : { baseline: current, content: clickUpEditorContent(current) },
-    [current, item.task.pendingEdit]
-  )
+  const current = useMemo(() => remoteDraft(item), [item])
+  const fallback = useMemo(() => pendingDraft(item, current), [item, current])
   const [stored, setStored] = useTabValue<ClickUpEditorDraft>(
     `clickup-content:${item.task.accountId}:${item.task.listId}:${item.task.id}`,
     fallback
   )
-  const storedBaseline = useMemo(
-    () => (statusLocked ? { ...stored.baseline, status: current.status } : stored.baseline),
-    [stored.baseline, statusLocked, current.status]
-  )
-  const storedContent = statusLocked
-    ? { ...stored.content, status: current.status }
-    : stored.content
-  const storedInitial = useMemo(() => clickUpEditorContent(storedBaseline), [storedBaseline])
-  const dirty = !sameClickUpContent(storedContent, storedInitial)
-  const baseline = dirty ? storedBaseline : current
-  const initial = useMemo(() => clickUpEditorContent(baseline), [baseline])
-  const draft = dirty ? storedContent : initial
+  const normalized = statusLocked
+    ? {
+        ...stored,
+        initialMetadata: { ...stored.initialMetadata, status: current.metadata.status },
+        metadata: { ...stored.metadata, status: current.metadata.status }
+      }
+    : stored
+  const dirty =
+    (!sameClickUpContent(normalized.content, clickUpEditorContent(normalized.baseline)) ||
+      !sameMetadata(normalized.metadata, normalized.initialMetadata)) &&
+    (!sameClickUpContent(normalized.content, current.content) ||
+      !sameMetadata(normalized.metadata, current.metadata))
+  const draft = dirty ? normalized : current
   const latest = useRef(draft)
   useLayoutEffect(() => {
     latest.current = draft
@@ -72,29 +107,32 @@ export function useClickUpWorkItemEditor(
   const [error, setError] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const pending = useRef<Promise<string | null> | null>(null)
-  const changed = !sameClickUpContent(current, baseline)
-  const update = (content: ClickUpContent): void => {
-    latest.current = content
-    setStored({ baseline, content })
+  const changed =
+    !sameClickUpContent(current.baseline, draft.baseline) ||
+    !sameMetadata(current.metadata, draft.initialMetadata)
+  const update = (next: ClickUpEditorDraft): void => {
+    latest.current = next
+    setStored(next)
   }
   const discard = (): void => {
-    latest.current = clickUpEditorContent(current)
-    setStored({ baseline: current, content: latest.current })
+    update(current)
     setError(null)
   }
   const upload = (): Promise<string | null> => {
     if (pending.current) return pending.current
-    const submitted = { ...latest.current }
+    const submitted = latest.current
     setUploading(true)
     const result = (async (): Promise<string | null> => {
       try {
-        if (!submitted.name.trim()) throw new Error('Work item name is required')
+        if (!submitted.content.name.trim()) throw new Error('Work item name is required')
+        const { baseline, metadata, initialMetadata } = submitted
+        const initialContent = clickUpEditorContent(baseline)
         const content = {
-          name: submitted.name.trim(),
+          name: submitted.content.name.trim(),
           description:
-            submitted.description === initial.description
+            submitted.content.description === initialContent.description
               ? baseline.description
-              : await convertHtmlToMarkdown(submitted.description)
+              : await convertHtmlToMarkdown(submitted.content.description)
         }
         const reply = await run({
           action: 'edit',
@@ -106,20 +144,39 @@ export function useClickUpWorkItemEditor(
           },
           baseline,
           ...content,
-          ...(!statusLocked && submitted.status !== baseline.status
-            ? { status: submitted.status }
+          ...(!statusLocked && metadata.status !== initialMetadata.status
+            ? { status: metadata.status }
+            : {}),
+          ...(metadata.priority !== initialMetadata.priority
+            ? { priority: metadata.priority }
+            : {}),
+          // ClickUp anchors dates without a time at 04:00 local time.
+          ...(metadata.dueDate !== initialMetadata.dueDate
+            ? {
+                dueDate: metadata.dueDate
+                  ? new Date(`${metadata.dueDate}T04:00:00`).getTime()
+                  : null
+              }
+            : {}),
+          ...(!sameMetadata(
+            { ...initialMetadata, assigneeIds: metadata.assigneeIds },
+            initialMetadata
+          )
+            ? { assigneeIds: metadata.assigneeIds }
             : {})
         })
         if (!reply.ok) throw new Error(reply.error)
         const saved = reply.items.find(({ id }) => id === item.id)
         if (!saved) throw new Error('Uploaded task was not returned. Refresh before retrying.')
-        const savedContent = { ...content, status: saved.task.status }
-        setStored({
-          baseline: savedContent,
-          content: sameClickUpContent(latest.current, submitted)
-            ? clickUpEditorContent(savedContent)
-            : latest.current
-        })
+        const next = remoteDraft(saved)
+        const unchanged =
+          sameClickUpContent(latest.current.content, submitted.content) &&
+          sameMetadata(latest.current.metadata, submitted.metadata)
+        update(
+          unchanged
+            ? next
+            : { ...next, content: latest.current.content, metadata: latest.current.metadata }
+        )
         setError(null)
         return null
       } catch (cause) {
@@ -137,10 +194,13 @@ export function useClickUpWorkItemEditor(
   }
   useTabGuard('clickup-content', { dirty, saveLabel: 'Upload', save: upload, discard })
   return {
-    ...draft,
-    setName: (name) => update({ ...latest.current, name }),
-    setDescription: (description) => update({ ...latest.current, description }),
-    setStatus: (status) => update({ ...latest.current, status }),
+    ...draft.content,
+    metadata: draft.metadata,
+    setName: (name) => update({ ...latest.current, content: { ...latest.current.content, name } }),
+    setDescription: (description) =>
+      update({ ...latest.current, content: { ...latest.current.content, description } }),
+    updateMetadata: (patch) =>
+      update({ ...latest.current, metadata: { ...latest.current.metadata, ...patch } }),
     dirty,
     changed,
     uploading,

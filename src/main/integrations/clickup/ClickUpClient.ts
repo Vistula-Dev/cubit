@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ClickUpError } from './ClickUpError.ts'
+import type { ClickUpTaskOptions } from '../../../shared/integrations/clickup/metadata.ts'
 
 export const remoteTaskSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
@@ -10,14 +11,16 @@ export const remoteTaskSchema = z.object({
   assignees: z.array(z.object({ id: z.number(), username: z.string().nullable().optional() })),
   priority: z.object({ priority: z.string() }).nullable().optional(),
   due_date: z.string().nullable().optional(),
-  list: z.object({ id: z.string() })
+  list: z.object({ id: z.string() }),
+  team_id: z.string().optional()
 })
 export type RemoteTask = z.infer<typeof remoteTaskSchema>
 export const remoteListSchema = z.object({
   id: z.string().regex(/^\d+$/),
   name: z.string(),
   permission_level: z.string().optional(),
-  statuses: z.array(z.object({ status: z.string() }))
+  statuses: z.array(z.object({ status: z.string() })),
+  space: z.object({ id: z.string() }).optional()
 })
 export type RemoteList = z.infer<typeof remoteListSchema>
 export interface DiscoveredTask {
@@ -134,6 +137,50 @@ export class ClickUpClient {
     if (task.id !== id) throw new ClickUpError('ClickUp returned a mismatched task identity.')
     return task
   }
+  async taskOptions(taskId: string, listId: string): Promise<ClickUpTaskOptions> {
+    const task = await this.task(taskId)
+    const list = await this.list(listId)
+    if (!task.team_id || !list.space)
+      throw new ClickUpError(
+        'ClickUp did not return the task Workspace and Space. Refresh before editing metadata.'
+      )
+    const { teams } = await this.api(
+      'team',
+      z.object({
+        teams: z.array(
+          z.object({
+            id: z.string(),
+            members: z.array(
+              z.object({
+                user: z.object({
+                  id: z.number().int().positive(),
+                  username: z.string().nullable(),
+                  email: z.string().optional()
+                })
+              })
+            )
+          })
+        )
+      })
+    )
+    const workspace = teams.find(({ id }) => id === task.team_id)
+    if (!workspace)
+      throw new ClickUpError('The task Workspace is unavailable to this ClickUp account.')
+    const space = await this.api(
+      `space/${list.space.id}`,
+      z.object({
+        features: z.object({ multiple_assignees: z.object({ enabled: z.boolean() }) })
+      })
+    )
+    return {
+      statuses: list.statuses.map(({ status }) => status),
+      members: workspace.members.map(({ user }) => ({
+        id: user.id,
+        name: user.username || user.email || String(user.id)
+      })),
+      multipleAssignees: space.features.multiple_assignees.enabled
+    }
+  }
   create(
     listId: string,
     input: { name: string; markdown_content: string; parent: string | null }
@@ -213,6 +260,8 @@ export class ClickUpClient {
       markdown_content?: string
       status?: string
       priority?: number | null
+      due_date?: number | null
+      due_date_time?: boolean
       assignees?: { add: number[]; rem: number[] }
     }
   ): Promise<RemoteTask> {

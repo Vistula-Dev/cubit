@@ -137,7 +137,7 @@ function PublicationDestination({
   )
 }
 
-function PublishForm({
+export function PublishForm({
   projectId,
   workItemId,
   controls
@@ -199,7 +199,7 @@ function LinkSummary({ preview }: { preview: LinkPreview }): React.JSX.Element {
   )
 }
 
-function LinkReview({
+export function LinkReview({
   preview,
   controls,
   onClose
@@ -324,15 +324,20 @@ function PublicationReconciliation({
   )
 }
 
-function PublicationOutcomeCard({
+export function PublicationOutcomeCard({
   workItemId,
   outcome,
-  controls
+  controls,
+  bordered = true
 }: NonNullable<ClickUpSnapshot['publications']>[number] & {
   controls: Controls
+  bordered?: boolean
 }): React.JSX.Element {
   return (
-    <Stack gap="xs" className="border border-foreground-secondary/30 rounded p-3">
+    <Stack
+      gap="xs"
+      className={bordered ? 'border border-foreground-secondary/30 rounded p-3' : undefined}
+    >
       <Text>
         {outcome.preview.name}: {outcome.state}
         {outcome.taskId ? ` (${outcome.taskId})` : ''}

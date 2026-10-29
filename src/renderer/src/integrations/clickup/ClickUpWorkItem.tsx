@@ -1,13 +1,9 @@
-import { ActionIcon, Group, Select, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Group, Text, Tooltip } from '@mantine/core'
 import {
   ArrowClockwiseIcon,
   ArrowCounterClockwiseIcon,
   ArrowSquareOutIcon,
   UploadSimpleIcon,
-  CalendarBlankIcon,
-  FlagIcon,
-  ListChecksIcon,
-  UserIcon,
   WarningIcon
 } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
@@ -15,10 +11,11 @@ import { mappedTaskStatus } from '../../../../shared/taskSources'
 import { WorkItemContentFields } from '../../components/WorkItemContentFields'
 import type { WorkItem } from '../../models/WorkItem'
 import { ClickUpTaskNotice } from './ClickUpNotices'
-import { clickUpLabel } from './clickUpLabels'
 import { useClickUpWorkItemEditor, type ClickUpWorkItemEditor } from './useClickUpWorkItemEditor'
-import { ClickUpPendingChanges } from './ClickUpPendingChanges'
-import { secondaryClass, inputClasses, useClickUp, type ClickUpSnapshot } from './useClickUp'
+import { ClickUpPendingChanges, ClickUpTaskFreshness } from './ClickUpPendingChanges'
+import { secondaryClass, useClickUp, type ClickUpSnapshot } from './useClickUp'
+import { ClickUpTaskMetadata } from './ClickUpTaskMetadata'
+import { ClickUpUnlinkTask } from './ClickUpUnlinkTask'
 
 type TaskItem = ClickUpSnapshot['items'][number]
 type ClickUpControls = ReturnType<typeof useClickUp>
@@ -118,15 +115,13 @@ function ClickUpContentWarning(): React.JSX.Element {
 function ClickUpContentControls({
   item,
   editor,
-  busy,
-  run
+  controls
 }: {
   item: TaskItem
   editor: ClickUpWorkItemEditor
-  busy: boolean
-  run: ClickUpControls['run']
+  controls: ClickUpControls
 }): React.JSX.Element {
-  const actions = clickUpControlActions(item, editor, busy, run)
+  const actions = clickUpControlActions(item, editor, controls.busy, controls.run)
   return (
     <Group gap="xs" aria-label="ClickUp task controls">
       <ClickUpIconButton label="Open in ClickUp" href={item.task.url}>
@@ -137,115 +132,13 @@ function ClickUpContentControls({
           <Icon size={18} />
         </ClickUpIconButton>
       ))}
+      <ClickUpUnlinkTask
+        workItemId={item.id}
+        controls={controls}
+        disabled={controls.busy || editor.uploading || editor.dirty}
+      />
       {editor.changed && editor.dirty && <ClickUpContentWarning />}
-      <Text size="xs" className="!text-foreground-secondary">
-        Last refreshed: {new Date(item.task.syncedAt).toLocaleString()}
-      </Text>
-    </Group>
-  )
-}
-
-function ClickUpFieldIcon({
-  label,
-  tooltip = label,
-  icon: Icon
-}: {
-  label: string
-  tooltip?: string
-  icon: typeof UserIcon
-}): React.JSX.Element {
-  return (
-    <Tooltip label={tooltip} classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}>
-      <span
-        role="img"
-        aria-label={label}
-        tabIndex={0}
-        className="inline-flex shrink-0 !text-foreground-secondary"
-      >
-        <Icon size={18} aria-hidden />
-      </span>
-    </Tooltip>
-  )
-}
-
-function ExternalStatus({
-  item,
-  snapshot,
-  editor,
-  busy,
-  locked
-}: {
-  item: TaskItem
-  snapshot: ClickUpSnapshot
-  editor: ClickUpWorkItemEditor
-  busy: boolean
-  locked: boolean
-}): React.JSX.Element {
-  const statuses =
-    snapshot.projects
-      .find(({ id }) => id === item.projectId)
-      ?.binding?.lists.find(({ id }) => id === item.task.listId)?.statuses ?? []
-  return (
-    <Group gap="xs" wrap="nowrap">
-      <ClickUpFieldIcon
-        label="ClickUp status"
-        icon={ListChecksIcon}
-        tooltip={
-          locked
-            ? 'ClickUp status is controlled by the mapping for the current Cubit stage.'
-            : 'ClickUp status (separate from development stage)'
-        }
-      />
-      <Select
-        className="grow"
-        classNames={inputClasses}
-        aria-label="ClickUp status"
-        allowDeselect={false}
-        disabled={busy || locked}
-        data={[...new Set([item.task.status, editor.status, ...statuses])].map((value) => ({
-          value,
-          label: clickUpLabel(value)
-        }))}
-        value={editor.status}
-        onChange={(status) => {
-          if (status) editor.setStatus(status)
-        }}
-      />
-    </Group>
-  )
-}
-
-function MetadataValue({
-  label,
-  icon,
-  children
-}: {
-  label: string
-  icon: typeof UserIcon
-  children: ReactNode
-}): React.JSX.Element {
-  return (
-    <Group gap={6} wrap="nowrap">
-      <ClickUpFieldIcon label={label} icon={icon} />
-      <Text size="sm">{children}</Text>
-    </Group>
-  )
-}
-
-function TaskMetadata({ item }: { item: TaskItem }): React.JSX.Element {
-  return (
-    <Group gap="sm" aria-label="ClickUp task metadata">
-      <MetadataValue label="Assigned" icon={UserIcon}>
-        {item.task.assignees.map(({ name }) => name).join(', ') || 'Nobody'}
-      </MetadataValue>
-      <MetadataValue label="Priority" icon={FlagIcon}>
-        {clickUpLabel(item.task.priority ?? 'None')}
-      </MetadataValue>
-      <MetadataValue label="Due date" icon={CalendarBlankIcon}>
-        {item.task.dueDate && Number.isFinite(Number(item.task.dueDate))
-          ? new Date(Number(item.task.dueDate)).toLocaleDateString()
-          : 'None'}
-      </MetadataValue>
+      <ClickUpTaskFreshness item={item} controls={controls} />
     </Group>
   )
 }
@@ -270,18 +163,19 @@ function ClickUpEditor({
       <WorkItemContentFields
         workItem={workItem}
         editor={editor}
-        metadata={<TaskMetadata item={item} />}
+        metadata={
+          <ClickUpTaskMetadata
+            key={`${item.task.id}:${item.task.accountId}:${item.task.listId}`}
+            item={item}
+            controls={controls}
+            statusLocked={statusLocked}
+            editor={editor}
+          />
+        }
       >
         {children}
       </WorkItemContentFields>
-      <ExternalStatus
-        item={item}
-        snapshot={snapshot!}
-        editor={editor}
-        busy={busy || editor.uploading}
-        locked={statusLocked}
-      />
-      <ClickUpContentControls item={item} editor={editor} busy={busy} run={run} />
+      <ClickUpContentControls item={item} editor={editor} controls={controls} />
       <ClickUpTaskNotice item={item} snapshot={snapshot!} run={run} busy={busy} />
       <ClickUpPendingChanges
         item={item}

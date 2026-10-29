@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { publicationPreviewSchema, linkPreviewSchema, taskIdSchema } from './publication.ts'
 import { publicationOutcomeSchema } from './publication.ts'
-import { clickUpEditSchema } from './metadata.ts'
+import { clickUpEditSchema, clickUpTaskOptionsSchema } from './metadata.ts'
 import {
   externalTaskSchema,
   taskSourceBindingSchema,
@@ -39,6 +39,7 @@ export const clickUpRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('link'), preview: linkPreviewSchema }).strict(),
   z.object({ action: z.literal('unlink'), ...item }).strict(),
   z.object({ action: z.literal('state') }).strict(),
+  z.object({ action: z.literal('taskOptions'), ...item }).strict(),
   z.object({ action: z.literal('connect'), token: z.string().trim().min(1).max(4096) }).strict(),
   z.object({ action: z.literal('disconnect') }).strict(),
   z
@@ -86,6 +87,7 @@ export const clickUpReplySchema = z.discriminatedUnion('ok', [
         })
       ),
       lists: z.array(taskSourceListSchema).optional(),
+      taskOptions: clickUpTaskOptionsSchema.optional(),
       publicationPreviews: z.array(publicationPreviewSchema).optional(),
       linkPreview: linkPreviewSchema.optional(),
       publications: z

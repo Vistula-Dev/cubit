@@ -35,6 +35,8 @@ interface PublicationFixture {
     afterUpdate?: (task: RemoteTask) => void
     malformedCreate?: boolean
     failCreateName?: string
+    multipleAssignees: boolean
+    statuses: string[]
   }
 }
 async function fixture(): Promise<PublicationFixture> {
@@ -98,7 +100,9 @@ async function fixture(): Promise<PublicationFixture> {
     timeout: false,
     creates: 0,
     updates: [] as Record<string, unknown>[],
-    tasks: new Map<string, RemoteTask>()
+    tasks: new Map<string, RemoteTask>(),
+    multipleAssignees: true,
+    statuses: ['open', 'done']
   }
   const fetcher: typeof fetch = async (url, options) => {
     if (remote.offline) throw new Error('offline pk_secret must never escape')
@@ -111,8 +115,20 @@ async function fixture(): Promise<PublicationFixture> {
         id: remote.listId,
         name: 'Delivery',
         permission_level: remote.permission,
-        statuses: [{ status: 'open' }, { status: 'done' }]
+        statuses: remote.statuses.map((status) => ({ status })),
+        space: { id: 'space1' }
       }
+    else if (path === 'team')
+      body = {
+        teams: [
+          {
+            id: 'workspace1',
+            members: [{ user: { id: 7, username: 'Me' } }, { user: { id: 8, username: 'Pat' } }]
+          }
+        ]
+      }
+    else if (path === 'space/space1')
+      body = { features: { multiple_assignees: { enabled: remote.multipleAssignees } } }
     else if (path === 'list/100/task') {
       if (options?.method === 'POST') {
         const input = JSON.parse(String(options.body))
@@ -144,6 +160,8 @@ async function fixture(): Promise<PublicationFixture> {
             input.priority === null
               ? null
               : { priority: ['urgent', 'high', 'normal', 'low'][input.priority - 1] }
+        if (input.due_date !== undefined)
+          task.due_date = input.due_date === null ? null : String(input.due_date)
         if (input.assignees !== undefined)
           task.assignees = [
             ...task.assignees.filter((user) => !input.assignees.rem.includes(user.id)),
@@ -465,6 +483,118 @@ test('reviewed import has no Idea dependency and overlapping links cannot duplic
   assert.equal(imported.description, 'Reviewed scope')
   assert.equal(imported.timeline.length, 1)
   assert.equal(imported.implementationRuns.length, 0)
+})
+
+test('task options follow the remote List, Workspace members, and multiple-assignee setting', async () => {
+  const f = await fixture()
+  f.remote.tasks.set('incoming', {
+    id: 'incoming',
+    name: 'Task',
+    markdown_description: 'Scope',
+    status: { status: 'open' },
+    assignees: [{ id: 7 }],
+    list: { id: '100' },
+    team_id: 'workspace1'
+  })
+  const preview = await f.service.request({
+    action: 'previewLink',
+    projectId: f.projectId,
+    taskId: 'incoming',
+    workItemId: f.workItemId
+  })
+  assert.ok(preview.ok && preview.linkPreview)
+  await f.service.request({ action: 'link', preview: preview.linkPreview })
+  const result = await f.service.request({ action: 'taskOptions', workItemId: f.workItemId })
+  assert.ok(result.ok)
+  assert.deepEqual(result.taskOptions, {
+    statuses: ['open', 'done'],
+    members: [
+      { id: 7, name: 'Me' },
+      { id: 8, name: 'Pat' }
+    ],
+    multipleAssignees: true
+  })
+  f.remote.statuses = ['open', 'reviewing', 'done']
+  f.remote.multipleAssignees = false
+  const refreshed = await f.service.request({ action: 'taskOptions', workItemId: f.workItemId })
+  assert.ok(refreshed.ok)
+  assert.deepEqual(refreshed.taskOptions?.statuses, f.remote.statuses)
+  assert.equal(refreshed.taskOptions?.multipleAssignees, false)
+  f.remote.offline = true
+  assert.equal(
+    (await f.service.request({ action: 'taskOptions', workItemId: f.workItemId })).ok,
+    false
+  )
+})
+
+test('date-only edits retain offline commands, detect remote conflicts, and verify saved dates', async () => {
+  const f = await fixture()
+  const task: RemoteTask = {
+    id: 'incoming',
+    name: 'Incoming',
+    markdown_description: 'Team scope',
+    status: { status: 'open' },
+    assignees: [{ id: 7 }],
+    list: { id: '100' },
+    due_date: null
+  }
+  f.remote.tasks.set(task.id, task)
+  const preview = await f.service.request({
+    action: 'previewLink',
+    projectId: f.projectId,
+    taskId: task.id,
+    workItemId: f.workItemId
+  })
+  assert.ok(preview.ok && preview.linkPreview)
+  await f.service.request({ action: 'link', preview: preview.linkPreview })
+  const dueDate = new Date('2026-11-12T04:00:00').getTime()
+  const command = {
+    action: 'edit',
+    workItemId: f.workItemId,
+    association: { taskId: task.id, accountId: 7, listId: '100' },
+    baseline: { name: task.name, description: 'Team scope', status: 'open', dueDate: null },
+    name: task.name,
+    description: 'Team scope',
+    dueDate
+  }
+  f.remote.offline = true
+  assert.equal((await f.service.request(command)).ok, false)
+  assert.equal(
+    (await f.service.state()).workItems[0].externalTask?.pendingEdit?.command.dueDate,
+    dueDate
+  )
+  f.remote.offline = false
+  assert.ok((await f.service.request({ action: 'retryEdit', workItemId: f.workItemId })).ok)
+  assert.deepEqual(f.remote.updates, [{ due_date: dueDate, due_date_time: false }])
+  assert.equal((await f.service.state()).workItems[0].description, 'Only the accepted scope.')
+  task.due_date = String(new Date('2026-11-15T04:00:00').getTime())
+  assert.equal(
+    (
+      await f.service.request({
+        ...command,
+        baseline: { ...command.baseline, dueDate: String(dueDate) },
+        dueDate: null
+      })
+    ).ok,
+    false
+  )
+  assert.equal(f.remote.updates.length, 1)
+  assert.equal((await f.service.state()).workItems[0].externalTask?.pendingEdit?.state, 'conflict')
+  await f.service.request({ action: 'discardEdit', workItemId: f.workItemId })
+  f.remote.afterUpdate = (saved) => {
+    saved.due_date = String(new Date('2026-11-20T04:00:00').getTime())
+  }
+  assert.equal(
+    (
+      await f.service.request({
+        ...command,
+        baseline: { ...command.baseline, dueDate: task.due_date },
+        dueDate
+      })
+    ).ok,
+    false
+  )
+  assert.equal((await f.service.state()).workItems[0].externalTask?.pendingEdit?.state, 'conflict')
 })
 
 test('selective priority and assignee edits detect post-write races without overwriting scope', async () => {

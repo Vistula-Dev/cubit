@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { ClickUpListSyncCard } from './ClickUpListSyncCard'
 import { ClickUpProjectLists, type ClickUpProjectBindingProps } from './ClickUpProjectLists'
 import { useClickUp } from './useClickUp'
-import { ClickUpPublicationControls } from './ClickUpPublicationControls'
+import { ClickUpProjectPublication } from './ClickUpProjectPublication'
 
 function SyncOptions(props: ClickUpProjectBindingProps): React.JSX.Element {
   const saved = props.snapshot.projects.find(({ id }) => id === props.projectId)?.binding
@@ -84,7 +84,7 @@ function BindingForm(props: ClickUpProjectBindingProps): React.JSX.Element {
       </Text>
       <ClickUpProjectLists {...props} />
       {saved && <ConnectedOptions {...props} />}
-      {saved && <ClickUpPublicationControls projectId={props.projectId} />}
+      {saved && <ClickUpProjectPublication projectId={props.projectId} />}
     </Stack>
   )
 }

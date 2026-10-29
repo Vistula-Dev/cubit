@@ -20,6 +20,7 @@ import { ClickUpError } from './ClickUpError.ts'
 import { ClickUpPublication } from './ClickUpPublication.ts'
 import { clickUpPriorities } from '../../../shared/integrations/clickup/metadata.ts'
 import { remoteFields } from './externalTask.ts'
+import { clickUpDate } from '../../../shared/integrations/clickup/date.ts'
 
 type LinkedItem = WorkItemData & { externalTask: ExternalTask }
 export function hasTaskProgress(item: WorkItemData, state: PersistedAppState): boolean {
@@ -146,7 +147,10 @@ export class ClickUpService {
   private async snapshot(
     lists?: Extract<ClickUpReply, { ok: true }>['lists'],
     extra: Partial<
-      Pick<Extract<ClickUpReply, { ok: true }>, 'publicationPreviews' | 'linkPreview'>
+      Pick<
+        Extract<ClickUpReply, { ok: true }>,
+        'publicationPreviews' | 'linkPreview' | 'taskOptions'
+      >
     > = {}
   ): Promise<ClickUpReply> {
     const state = await this.state()
@@ -192,6 +196,15 @@ export class ClickUpService {
       return await this.exclusive(async () => {
         const command = parsed.data
         switch (command.action) {
+          case 'taskOptions': {
+            const item = await this.editable(command.workItemId)
+            return this.snapshot(undefined, {
+              taskOptions: await this.client.taskOptions(
+                item.externalTask.id,
+                item.externalTask.listId
+              )
+            })
+          }
           case 'previewPublish':
             return this.snapshot(undefined, {
               publicationPreviews: await this.publication.preview(
@@ -508,6 +521,9 @@ export class ClickUpService {
     const assigneesChanged =
       command.assigneeIds !== undefined &&
       !sameIds(command.assigneeIds, command.baseline.assigneeIds)
+    const dueDate = clickUpDate(command.dueDate)
+    const dueDateChanged =
+      command.dueDate !== undefined && dueDate !== clickUpDate(command.baseline.dueDate)
     if (statusChanged) {
       const state = await this.state()
       const latest = state.workItems.find(({ id }) => id === item.id)
@@ -550,7 +566,10 @@ export class ClickUpService {
         (remote.priority?.priority ?? null) !== priority) ||
       (assigneesChanged &&
         !sameIds(remoteIds, command.baseline.assigneeIds) &&
-        !sameIds(remoteIds, command.assigneeIds))
+        !sameIds(remoteIds, command.assigneeIds)) ||
+      (dueDateChanged &&
+        clickUpDate(remote.due_date) !== clickUpDate(command.baseline.dueDate) &&
+        clickUpDate(remote.due_date) !== dueDate)
     ) {
       throw new ClickUpError(
         'This task changed in ClickUp. Your draft is retained; reload the current content before saving.',
@@ -558,6 +577,9 @@ export class ClickUpService {
       )
     }
     const body = {
+      ...(dueDateChanged && clickUpDate(remote.due_date) !== dueDate
+        ? { due_date: command.dueDate, due_date_time: false }
+        : {}),
       ...(titleChanged && command.name !== content.name ? { name: command.name } : {}),
       ...(scopeChanged && command.description !== content.description
         ? { markdown_content: command.description }
@@ -587,6 +609,7 @@ export class ClickUpService {
       (scopeChanged && saved.description !== command.description) ||
       (statusChanged && updated.status.status !== command.status) ||
       (priorityChanged && (updated.priority?.priority ?? null) !== priority) ||
+      (dueDateChanged && clickUpDate(updated.due_date) !== dueDate) ||
       (assigneesChanged &&
         !sameIds(
           updated.assignees.map(({ id }) => id),

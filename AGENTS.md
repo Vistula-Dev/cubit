@@ -46,6 +46,9 @@ This list may be updated as the project develops, but the foundations will stay 
   - If the meaning of the button may be unclear for some users, use a tooltip.
   - For highly non-standard buttons, you may use text.
   - Form submit buttons must always use text.
+- When adding new elements to an existing view, try to harmonize with the existing elements.
+  - For example, when adding a new control, find the controls and add it with a matching style.
+  - Respect any prior section structure and add new sections where most suitable.
 
 ## Workplace rules
 
