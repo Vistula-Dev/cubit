@@ -387,11 +387,12 @@ test('Codex search citations resolve, persist, and recover from retained thread 
     ).toBe('blocked')
     expect(iconRequests).not.toContain('/tracking.png')
     await expect(secondSource.locator('svg')).toBeVisible()
-    expect(
-      await firstSource
-        .locator('span')
-        .evaluate((element) => element.scrollWidth > element.clientWidth)
-    ).toBe(true)
+    await expect(firstSource).toBeVisible()
+    await expect
+      .poll(() =>
+        firstSource.locator('span').evaluate((element) => element.scrollWidth > element.clientWidth)
+      )
+      .toBe(true)
     await firstSource.hover()
     await expect(page.getByRole('tooltip')).toHaveText(
       'First source with a very long title that should be truncated in the citation pill'
@@ -5845,6 +5846,17 @@ test('dragging creates equal nested splits, retains mounted drafts, resizes and 
   await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(1)
 })
 
+async function activateArrangeAction(name: string, groupIndex = 0): Promise<void> {
+  await page.getByRole('button', { name: 'Arrange tabs' }).nth(groupIndex).press('Enter')
+  const menu = page.getByRole('menu')
+  // Mantine moves focus asynchronously after opening the menu.
+  await expect.poll(() => menu.evaluate((node) => node.contains(document.activeElement))).toBe(true)
+  const action = menu.getByRole('menuitem', { name, exact: true })
+  await action.focus()
+  await expect(action).toBeFocused()
+  await page.keyboard.press('Enter')
+}
+
 test('arrange controls reorder, split and move tabs using the keyboard', async () => {
   await createProject()
   const project = page
@@ -5852,18 +5864,15 @@ test('arrange controls reorder, split and move tabs using the keyboard', async (
     .getByRole('button', { name: 'E2E project', exact: true })
   await project.press('Enter')
   await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
-  await page.getByRole('button', { name: 'Arrange tabs' }).press('Enter')
-  await page.getByRole('menuitem', { name: 'Move tab left', exact: true }).press('Enter')
+  await activateArrangeAction('Move tab left')
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
     'Inbox',
     'E2E project'
   ])
-  await page.getByRole('button', { name: 'Arrange tabs' }).press('Enter')
-  await page.getByRole('menuitem', { name: 'Split below', exact: true }).press('Enter')
+  await activateArrangeAction('Split below')
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(2)
   await expect(page.getByRole('tab', { name: 'Inbox', exact: true })).toHaveCount(2)
-  await page.getByRole('button', { name: 'Arrange tabs' }).nth(1).press('Enter')
-  await page.getByRole('menuitem', { name: 'Move to group 1', exact: true }).press('Enter')
+  await activateArrangeAction('Move to group 1', 1)
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(1)
 })
 
