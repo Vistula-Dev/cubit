@@ -16,7 +16,7 @@ function TokenForm({
     <Stack gap="xs">
       <PasswordInput
         label="Personal ClickUp API token"
-        description="Stored encrypted by your operating system. Never shared with agents."
+        description="Individual/testing use. Encrypted by your operating system; never shared with agents. Regenerate in ClickUp to revoke."
         classNames={inputClasses}
         value={token}
         onChange={(event) => setToken(event.currentTarget.value)}

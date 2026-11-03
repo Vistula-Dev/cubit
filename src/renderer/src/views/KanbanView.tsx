@@ -71,8 +71,28 @@ function ProjectHeader({ onEdit, project }: ProjectHeaderProps): React.JSX.Eleme
         </Group>
         {project.description && <ProjectDescription description={project.description} />}
       </header>
-      <ClickUpBoardRefresh projectId={project.id} onConnect={onEdit} />
     </Stack>
+  )
+}
+
+function KanbanActions({
+  projectId,
+  onCreate
+}: {
+  projectId: string
+  onCreate: () => void
+}): React.JSX.Element {
+  return (
+    <Group gap="sm" mb="sm">
+      <Button
+        className="!bg-foreground !text-background"
+        leftSection={<PlusIcon aria-hidden />}
+        onClick={onCreate}
+      >
+        New Work Item
+      </Button>
+      <ClickUpBoardRefresh projectId={projectId} />
+    </Group>
   )
 }
 
@@ -90,13 +110,7 @@ function KanbanView({
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader onEdit={onEditProject} project={project} />
       <Box mt="md" pt="sm" style={{ borderTop: `2px solid ${project.color}` }}>
-        <Button
-          className="mb-3 !bg-foreground !text-background"
-          leftSection={<PlusIcon aria-hidden />}
-          onClick={() => setCreatingWorkItem(true)}
-        >
-          New Work Item
-        </Button>
+        <KanbanActions projectId={project.id} onCreate={() => setCreatingWorkItem(true)} />
         <KanbanBoard
           onMoveWorkItem={onMoveWorkItem}
           onOpenWorkItem={onOpenWorkItem}

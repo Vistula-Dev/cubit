@@ -7,7 +7,6 @@ import remarkGfm from 'remark-gfm'
 export interface ClickUpContent {
   name: string
   description: string
-  status: string
 }
 
 export function clickUpDescriptionHtml(markdown: string): string {
@@ -23,9 +22,5 @@ export function clickUpEditorContent(content: ClickUpContent): ClickUpContent {
 }
 
 export function sameClickUpContent(left: ClickUpContent, right: ClickUpContent): boolean {
-  return (
-    left.name === right.name &&
-    left.description === right.description &&
-    left.status === right.status
-  )
+  return left.name === right.name && left.description === right.description
 }

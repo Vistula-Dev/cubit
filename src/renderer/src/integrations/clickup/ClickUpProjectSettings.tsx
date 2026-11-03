@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { ClickUpListSyncCard } from './ClickUpListSyncCard'
 import { ClickUpProjectLists, type ClickUpProjectBindingProps } from './ClickUpProjectLists'
 import { useClickUp } from './useClickUp'
+import { ClickUpProjectPublication } from './ClickUpProjectPublication'
 
 function SyncOptions(props: ClickUpProjectBindingProps): React.JSX.Element {
   const saved = props.snapshot.projects.find(({ id }) => id === props.projectId)?.binding
@@ -11,8 +12,8 @@ function SyncOptions(props: ClickUpProjectBindingProps): React.JSX.Element {
   return (
     <Stack gap="sm">
       <Text size="sm" className="!text-foreground-secondary">
-        Task import works without these options. Choose mappings only if you want Cubit to update
-        ClickUp statuses automatically.
+        Import works without these options. Saved mappings authorize status updates during explicit
+        refreshes.
       </Text>
       {lists.map((list) => (
         <ClickUpListSyncCard
@@ -59,7 +60,7 @@ function ConnectedOptions(props: ClickUpProjectBindingProps): React.JSX.Element 
       }}
     >
       <Accordion.Item value="sync">
-        <Accordion.Control>Automatic status updates</Accordion.Control>
+        <Accordion.Control>Status mappings on refresh</Accordion.Control>
         <Accordion.Panel>
           <SyncOptions {...props} />
         </Accordion.Panel>
@@ -83,6 +84,7 @@ function BindingForm(props: ClickUpProjectBindingProps): React.JSX.Element {
       </Text>
       <ClickUpProjectLists {...props} />
       {saved && <ConnectedOptions {...props} />}
+      {saved && <ClickUpProjectPublication projectId={props.projectId} />}
     </Stack>
   )
 }
