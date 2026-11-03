@@ -145,7 +145,7 @@ async function fixture(): Promise<{
     async () => 'https://github.com/example/app/pull/1'
   )
   cleanup.push(async () => {
-    service.close()
+    await service.close()
     const target = resolve(directory)
     assert.ok(
       target.startsWith(resolve(tmpdir()) + '\\') || target.startsWith(resolve(tmpdir()) + '/')
@@ -153,6 +153,13 @@ async function fixture(): Promise<{
     assert.ok(target.includes('cubit-clickup-'))
     await rm(target, { recursive: true, force: true })
   })
+  const preview = await service.request({
+    action: 'previewLink',
+    projectId,
+    taskId: remote.task.id
+  })
+  assert.ok(preview.ok && preview.linkPreview)
+  assert.ok((await service.request({ action: 'link', preview: preview.linkPreview })).ok)
   return { directory, persistence, credentials, client, service, projectId, remote }
 }
 
@@ -169,14 +176,15 @@ test('assigned tasks import once across Lists, simultaneous refreshes, and resta
   assert.equal((await restarted.state()).workItems[0].id, item.id)
 })
 
-test('confirmed unassignment removes only untouched tasks; reading does not count as progress', async () => {
+test('confirmed unassignment preserves reviewed imported tasks and their accepted scope', async () => {
   const f = await fixture()
   await f.service.refresh()
   assert.equal((await f.service.request({ action: 'state' })).ok, true)
   f.remote.assigned = false
   f.remote.task.assignees = []
   await f.service.refresh()
-  assert.equal((await f.service.state()).workItems.length, 0)
+  assert.equal((await f.service.state()).workItems.length, 1)
+  assert.equal((await f.service.state()).workItems[0].description, '**Markdown**')
 })
 
 test('progress survives reassignment and requires a decision before execution', async () => {
@@ -198,13 +206,13 @@ test('progress survives reassignment and requires a decision before execution', 
   await assert.rejects(f.service.checkExecution(id), /Resolve/)
 })
 
-test('execution rechecks assignment even before the next poll', async () => {
+test('execution rechecks assignment before the next explicit refresh', async () => {
   const f = await fixture()
   await f.service.refresh()
   const id = (await f.service.state()).workItems[0].id
   f.remote.task.assignees = []
   await assert.rejects(f.service.checkExecution(id))
-  assert.equal((await f.service.state()).workItems.length, 0)
+  assert.equal((await f.service.state()).workItems.length, 1)
 })
 
 test('authentication errors never infer deletion and block starting an agent', async () => {
@@ -224,6 +232,11 @@ test('content edits detect remote conflicts and update only changed fields', asy
   const item = (await f.service.state()).workItems[0]
   const command = {
     action: 'edit',
+    association: {
+      taskId: item.externalTask!.id,
+      accountId: item.externalTask!.accountId,
+      listId: item.externalTask!.listId
+    },
     workItemId: item.id,
     baseline: { name: item.name, description: item.description, status: item.externalTask!.status },
     name: 'Changed title',
@@ -233,6 +246,7 @@ test('content edits detect remote conflicts and update only changed fields', asy
   const conflict = await f.service.request(command)
   assert.equal(conflict.ok, false)
   assert.equal(f.remote.updates.length, 0)
+  await f.service.request({ action: 'discardEdit', workItemId: item.id })
   const result = await f.service.request({
     ...command,
     baseline: {
@@ -252,6 +266,11 @@ test('one upload validates and saves content and status together, retaining remo
   const item = (await f.service.state()).workItems[0]
   const command = {
     action: 'edit',
+    association: {
+      taskId: item.externalTask!.id,
+      accountId: item.externalTask!.accountId,
+      listId: item.externalTask!.listId
+    },
     workItemId: item.id,
     baseline: { name: item.name, description: item.description, status: item.externalTask!.status },
     name: 'New title',
@@ -261,6 +280,7 @@ test('one upload validates and saves content and status together, retaining remo
   const invalid = await f.service.request({ ...command, status: 'missing' })
   assert.equal(invalid.ok, false)
   assert.equal(f.remote.updates.length, 0)
+  await f.service.request({ action: 'discardEdit', workItemId: item.id })
   assert.equal((await f.service.request(command)).ok, true)
   assert.deepEqual(f.remote.updates, [
     { name: 'New title', markdown_content: '**New content**', status: 'building' }
@@ -273,6 +293,7 @@ test('one upload validates and saves content and status together, retaining remo
   f.remote.task.status = { status: 'open' }
   assert.equal((await f.service.request(statusOnly)).ok, false)
   assert.equal(f.remote.updates.length, 1)
+  await f.service.request({ action: 'discardEdit', workItemId: item.id })
   assert.equal(
     (
       await f.service.request({
@@ -317,6 +338,11 @@ test('stage mappings block manual status uploads but allow content edits', async
   const item = (await f.service.state()).workItems[0]
   const command = {
     action: 'edit',
+    association: {
+      taskId: item.externalTask!.id,
+      accountId: item.externalTask!.accountId,
+      listId: item.externalTask!.listId
+    },
     workItemId: item.id,
     baseline: { name: item.name, description: item.description, status: item.externalTask!.status },
     name: 'New title',
@@ -326,6 +352,7 @@ test('stage mappings block manual status uploads but allow content edits', async
   assert.equal(blocked.ok, false)
   if (!blocked.ok) assert.match(blocked.error, /controlled by the mapping/)
   assert.equal(f.remote.updates.length, 0)
+  await f.service.request({ action: 'discardEdit', workItemId: item.id })
   assert.equal((await f.service.request(command)).ok, true)
   assert.deepEqual(f.remote.updates, [{ name: 'New title' }])
 })
@@ -597,12 +624,13 @@ test('switching authenticated account does not duplicate task identity or retarg
       }))
     }
   }))
-  await f.service.refresh()
+  await assert.rejects(f.service.refresh(), /identity changed/)
   const items = (await f.service.state()).workItems
   assert.equal(items.length, 1)
   assert.equal(items[0].id, id)
   assert.equal(items[0].externalTask?.accountId, 7)
-  assert.match(items[0].externalTask?.notice ?? '', /another ClickUp account/)
+  const reply = await f.service.request({ action: 'state' })
+  assert.ok(reply.ok && reply.error?.includes('identity changed'))
 })
 
 test('saving a draft after reassignment preserves the Work Item and blocks the external write', async () => {
@@ -612,6 +640,11 @@ test('saving a draft after reassignment preserves the Work Item and blocks the e
   f.remote.task.assignees = []
   const result = await f.service.request({
     action: 'edit',
+    association: {
+      taskId: item.externalTask!.id,
+      accountId: item.externalTask!.accountId,
+      listId: item.externalTask!.listId
+    },
     workItemId: item.id,
     baseline: { name: item.name, description: item.description, status: item.externalTask!.status },
     name: 'My draft',
@@ -630,6 +663,11 @@ test('manual status writes revalidate assignment and preserve the user’s task'
   f.remote.task.assignees = []
   const result = await f.service.request({
     action: 'edit',
+    association: {
+      taskId: item.externalTask!.id,
+      accountId: item.externalTask!.accountId,
+      listId: item.externalTask!.listId
+    },
     workItemId: item.id,
     baseline: { name: item.name, description: item.description, status: item.externalTask!.status },
     name: item.name,

@@ -92,15 +92,9 @@ export function registerIntegrations(
     }
   )
   projects.beforeWorkItemExecution = (id) => clickup.checkExecution(id)
-  const unsubscribe = persistence.onSaved((state) => clickup.stateChanged(state))
-  app.on('browser-window-focus', () => {
-    void clickup.refresh().catch(() => undefined)
-  })
   app.on('will-quit', () => {
-    unsubscribe()
     void clickup.close()
   })
-  clickup.start()
   ipcMain.handle('integrations:clickup', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (
@@ -125,7 +119,6 @@ export function registerIntegrations(
     return github.request(input)
   })
   return async () => {
-    unsubscribe()
     await clickup.close()
   }
 }

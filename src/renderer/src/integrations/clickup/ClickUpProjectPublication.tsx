@@ -1,0 +1,203 @@
+import { Button, Group, Modal, Stack, Table, Text, TextInput } from '@mantine/core'
+import { DownloadSimpleIcon, UploadSimpleIcon } from '@phosphor-icons/react'
+import { useState } from 'react'
+import type { LinkPreview } from '../../../../shared/integrations/clickup/publication'
+import { useTabActive } from '../../components/tabContext'
+import { LinkReview, PublicationOutcomeCard, PublishForm } from './ClickUpPublicationControls'
+import { parseClickUpTask } from './parseClickUpTask'
+import { inputClasses, secondaryClass, useClickUp, type ClickUpSnapshot } from './useClickUp'
+
+type Controls = ReturnType<typeof useClickUp>
+interface ProjectPublicationProps {
+  projectId: string
+  controls: Controls
+}
+
+function ImportTaskInput({
+  projectId,
+  controls,
+  onPreview
+}: ProjectPublicationProps & {
+  onPreview: (preview: LinkPreview | null) => void
+}): React.JSX.Element {
+  const [value, setValue] = useState('')
+  const [error, setError] = useState('')
+  const load = async (): Promise<void> => {
+    const taskId = parseClickUpTask(value)
+    if (!taskId) {
+      setError('Enter a ClickUp task URL or ID.')
+      return
+    }
+    onPreview(null)
+    const reply = await controls.run({ action: 'previewLink', projectId, taskId })
+    if (reply.ok && reply.linkPreview) onPreview(reply.linkPreview)
+  }
+  return (
+    <Stack gap="sm">
+      <TextInput
+        label="ClickUp task URL or ID"
+        classNames={inputClasses}
+        value={value}
+        disabled={controls.busy}
+        error={error}
+        onChange={(event) => {
+          setValue(event.currentTarget.value)
+          onPreview(null)
+          setError('')
+        }}
+      />
+      <Button
+        className={secondaryClass}
+        disabled={controls.busy || !value.trim()}
+        onClick={() => void load()}
+      >
+        Preview task import
+      </Button>
+    </Stack>
+  )
+}
+
+function ImportForm({
+  projectId,
+  controls,
+  onClose
+}: ProjectPublicationProps & { onClose: () => void }): React.JSX.Element {
+  const [preview, setPreview] = useState<LinkPreview | null>(null)
+  return (
+    <Stack gap="sm">
+      <ImportTaskInput projectId={projectId} controls={controls} onPreview={setPreview} />
+      {preview && <LinkReview preview={preview} controls={controls} onClose={onClose} />}
+    </Stack>
+  )
+}
+
+function PublishedWorkItems({
+  projectId,
+  snapshot,
+  controls
+}: ProjectPublicationProps & { snapshot: ClickUpSnapshot }): React.JSX.Element {
+  const outcomes = (snapshot.publications ?? []).filter(
+    (item) => item.outcome.preview.projectId === projectId
+  )
+  return (
+    <Stack gap="xs">
+      <Text fw={600}>Published work items</Text>
+      <Table
+        aria-label="Published work items"
+        classNames={{ tr: '!border-foreground-secondary/20' }}
+      >
+        <Table.Tbody>
+          {!outcomes.length && (
+            <Table.Tr>
+              <Table.Td className="!text-foreground-secondary">
+                No published work items yet.
+              </Table.Td>
+            </Table.Tr>
+          )}
+          {outcomes.map((item) => (
+            <Table.Tr key={item.workItemId}>
+              <Table.Td>
+                <PublicationOutcomeCard {...item} controls={controls} bordered={false} />
+              </Table.Td>
+            </Table.Tr>
+          ))}
+        </Table.Tbody>
+      </Table>
+    </Stack>
+  )
+}
+
+type PublicationModalKind = 'publish' | 'import' | null
+
+function PublicationModal({
+  projectId,
+  controls,
+  modal,
+  onClose
+}: ProjectPublicationProps & {
+  modal: PublicationModalKind
+  onClose: () => void
+}): React.JSX.Element {
+  const active = useTabActive()
+  return (
+    <Modal
+      opened={modal !== null && active}
+      onClose={() => {
+        if (!controls.busy) onClose()
+      }}
+      title={modal === 'publish' ? 'Publish work items' : 'Import ClickUp task'}
+      size="lg"
+      centered
+      closeOnEscape={!controls.busy}
+      closeOnClickOutside={!controls.busy}
+      withCloseButton={!controls.busy}
+    >
+      <Stack gap="sm">
+        {modal === 'publish' && <PublishForm projectId={projectId} controls={controls} />}
+        {modal === 'import' && (
+          <ImportForm projectId={projectId} controls={controls} onClose={onClose} />
+        )}
+        {controls.error && <Text role="alert">{controls.error}</Text>}
+      </Stack>
+    </Modal>
+  )
+}
+
+function PublicationActions({ projectId, controls }: ProjectPublicationProps): React.JSX.Element {
+  const [modal, setModal] = useState<PublicationModalKind>(null)
+  return (
+    <>
+      <Group gap="sm">
+        <Button
+          className={secondaryClass}
+          leftSection={<UploadSimpleIcon size={16} />}
+          disabled={controls.busy}
+          onClick={() => setModal('publish')}
+        >
+          Publish work items
+        </Button>
+        <Button
+          className={secondaryClass}
+          leftSection={<DownloadSimpleIcon size={16} />}
+          disabled={controls.busy}
+          onClick={() => setModal('import')}
+        >
+          Import ClickUp task
+        </Button>
+      </Group>
+      <PublicationModal
+        projectId={projectId}
+        controls={controls}
+        modal={modal}
+        onClose={() => setModal(null)}
+      />
+    </>
+  )
+}
+
+export function ClickUpProjectPublication({
+  projectId
+}: {
+  projectId: string
+}): React.JSX.Element | null {
+  const controls = useClickUp()
+  const snapshot = controls.snapshot
+  if (!snapshot) return null
+  const connected =
+    snapshot.account &&
+    snapshot.projects.find(({ id }) => id === projectId)?.binding?.accountId === snapshot.account.id
+  return (
+    <Stack component="section" aria-label="ClickUp publication and linking" gap="sm">
+      <PublishedWorkItems projectId={projectId} snapshot={snapshot} controls={controls} />
+      {connected ? (
+        <PublicationActions projectId={projectId} controls={controls} />
+      ) : (
+        <Text size="sm">
+          Connect the original ClickUp account and select a Project List to publish, link, or
+          reconcile.
+        </Text>
+      )}
+      {controls.error && <Text role="alert">{controls.error}</Text>}
+    </Stack>
+  )
+}

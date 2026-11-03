@@ -20,6 +20,7 @@ import type { ProviderConfig } from '../src/shared/providers'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { expectTerminalRetained, rememberTerminal } from './terminalRetention'
 import { restoreProjectConversation } from './restoreProjectConversation'
+import { installClickUpJourney, changeClickUpJourney } from './clickupJourney'
 import type {
   GitHubRequest,
   GitHubPullRequest,
@@ -646,8 +647,8 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
   const description = details.getByRole('textbox', { name: 'Description', exact: true })
   await expect(description).toContainText('First objective line')
   expect(await description.innerHTML()).toContain('First objective line<br>Second objective line')
-  await details.getByText('Accepted execution scope', { exact: true }).click()
-  const scope = details.getByRole('region', { name: 'Accepted execution scope', exact: true })
+  await details.getByText('Accepted Idea ticket', { exact: true }).click()
+  const scope = details.getByRole('region', { name: 'Accepted Idea ticket', exact: true })
   await expect(scope.getByRole('heading', { name: 'Requirements', exact: true })).toBeVisible()
   await expect(scope.getByText('Use indigo for action indicators', { exact: true })).toBeVisible()
   await expect(details.getByRole('switch', { name: 'Assistance mode' })).toBeVisible()
@@ -4004,9 +4005,172 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
 })
 
+test('ClickUp real-service journey connects, previews publication and import, and retains offline conflicts and scope proposals', async () => {
+  test.setTimeout(90_000)
+  await createWorkItem('Publish my local work')
+  const localDetails = page.getByRole('region', { name: 'Work item details', exact: true })
+  await localDetails
+    .getByRole('textbox', { name: 'Description', exact: true })
+    .fill('Only the accepted local scope.')
+  await localDetails.getByRole('textbox', { name: 'Name', exact: true }).focus()
+  await expect
+    .poll(async () => {
+      const reply = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+      return reply.ok && reply.workItems[0].description
+    })
+    .toContain('Only the accepted local scope.')
+  await installClickUpJourney(app!, process.cwd())
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
+  await settings.getByLabel('Personal ClickUp API token').fill('pk_e2e_token')
+  await settings.getByRole('button', { name: 'Connect ClickUp', exact: true }).click()
+  await expect(settings.getByText('Connected to ClickUp', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await expect(
+    page.getByRole('main').getByRole('button', { name: 'ClickUp', exact: true })
+  ).toHaveCount(0)
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const section = page.getByRole('region', { name: 'Project task source', exact: true })
+  await section.getByRole('button', { name: 'Add list', exact: true }).click()
+  const add = page.getByRole('dialog', { name: 'Add ClickUp list', exact: true })
+  await add.getByRole('textbox', { name: 'ClickUp List link or ID' }).fill('100')
+  await add.getByRole('button', { name: 'Add list', exact: true }).click()
+  await expect(section.getByRole('cell', { name: 'Team delivery', exact: true })).toBeVisible()
+  const published = section.getByRole('table', { name: 'Published work items', exact: true })
+  await expect(published).toBeVisible()
+  await expect(section.getByText('No published work items yet.', { exact: true })).toBeVisible()
+  await expect(section.getByLabel('Local Work Items to publish')).toHaveCount(0)
+  await section.getByRole('button', { name: 'Publish work items', exact: true }).click()
+  const publication = page.getByRole('dialog', { name: 'Publish work items', exact: true })
+  await publication.locator('.mantine-MultiSelect-input').click()
+  await page.getByRole('option', { name: 'Publish my local work', exact: true }).click()
+  await publication.getByText('Publish work items', { exact: true }).click()
+  await publication.getByRole('button', { name: 'Preview publication', exact: true }).click()
+  await expect(publication.getByLabel('ClickUp publication preview')).toContainText(
+    'Cubit publication:'
+  )
+  await expect(publication.getByLabel('ClickUp publication preview')).toContainText(
+    'Only the accepted local scope.'
+  )
+  await publication.getByRole('button', { name: 'Publish reviewed tasks', exact: true }).click()
+  await expect(
+    publication.getByRole('button', { name: 'Preview publication', exact: true })
+  ).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(published.getByRole('row')).toHaveCount(1)
+  await expect(published).toContainText('Publish my local work: published (created1)')
+  await section.getByRole('button', { name: 'Import ClickUp task', exact: true }).click()
+  const importing = page.getByRole('dialog', { name: 'Import ClickUp task', exact: true })
+  const taskInput = importing.getByRole('textbox', { name: 'ClickUp task URL or ID' })
+  await taskInput.fill('https://app.clickup.com/t/incoming1')
+  await importing.getByRole('button', { name: 'Preview task import', exact: true }).click()
+  const importPreview = importing.getByLabel('ClickUp linking preview')
+  await expect(importPreview).toContainText('Reviewed incoming scope')
+  await expect(taskInput).toBeVisible()
+  await importPreview.getByRole('checkbox').check()
+  await taskInput.fill('incoming1')
+  await expect(importPreview).toHaveCount(0)
+  await importing.getByRole('button', { name: 'Preview task import', exact: true }).click()
+  await expect(importPreview.getByRole('checkbox')).not.toBeChecked()
+  await expect(
+    importPreview.getByRole('button', { name: 'Import reviewed task', exact: true })
+  ).toBeDisabled()
+  await importPreview.getByRole('checkbox').check()
+  await importPreview.getByRole('button', { name: 'Import reviewed task', exact: true }).click()
+  await expect(importing).toHaveCount(0)
+  await expect(section.getByRole('cell', { name: '2', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  const refreshClickUp = page
+    .getByRole('main')
+    .getByRole('button', { name: 'ClickUp', exact: true })
+  const newWorkItem = page
+    .getByRole('main')
+    .getByRole('button', { name: 'New Work Item', exact: true })
+  await expect(refreshClickUp).toBeVisible()
+  const refreshBounds = (await refreshClickUp.boundingBox())!
+  const createBounds = (await newWorkItem.boundingBox())!
+  expect(refreshBounds.x).toBeGreaterThanOrEqual(createBounds.x + createBounds.width)
+  expect(refreshBounds.y).toBe(createBounds.y)
+  await refreshClickUp.click()
+  await expect(refreshClickUp).toBeEnabled()
+  await page.getByRole('main').getByText('Publish my local work', { exact: true }).click()
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  await expect(details.getByText('· ClickUp', { exact: true })).toBeVisible()
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('Approved offline title')
+  await changeClickUpJourney(app!, { offline: true })
+  await details.getByRole('button', { name: 'Upload ClickUp changes', exact: true }).click()
+  await expect(details.getByLabel('Pending ClickUp edit')).toContainText('pending')
+  await changeClickUpJourney(app!, {
+    offline: false,
+    name: 'Teammate title',
+    description: 'Do not execute this new remote scope.',
+    status: 'done'
+  })
+  await details.getByRole('button', { name: 'Retry approved edit', exact: true }).click()
+  await expect(details.getByLabel('Pending ClickUp edit')).toContainText('conflict')
+  await expect(details.getByLabel('Cubit description', { exact: true })).toContainText(
+    'It has not been adopted for execution.'
+  )
+  const scopeCard = details.getByRole('region', { name: 'Cubit description', exact: true })
+  await expect(scopeCard.locator('details')).not.toHaveAttribute('open')
+  await scopeCard.locator('summary').click()
+  await expect(
+    scopeCard.getByRole('region', { name: 'Retained Cubit description', exact: true })
+  ).toContainText('Only the accepted local scope.')
+  await expect(
+    scopeCard.getByRole('region', { name: 'Retained Cubit description', exact: true })
+  ).not.toContainText('<p>')
+  await expect(
+    scopeCard.getByRole('region', {
+      name: 'Changed ClickUp description · not adopted',
+      exact: true
+    })
+  ).toContainText('Do not execute this new remote scope.')
+  await expect(scopeCard.getByRole('status')).toContainText('ClickUp description changed')
+  await scopeCard.locator('summary').click()
+  await expect(
+    scopeCard.getByRole('region', { name: 'Retained Cubit description', exact: true })
+  ).toBeHidden()
+  await scopeCard.locator('summary').click()
+  const reply = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(reply.ok && reply.workItems.length).toBe(2)
+  if (!reply.ok) throw new Error(reply.error)
+  const item = reply.workItems.find((item) => item.externalTask?.id === 'created1')!
+  expect(item.description).not.toContain('Do not execute')
+  expect(item.description).toContain('Only the accepted local scope.')
+  expect(item.timeline).toHaveLength(1)
+  expect(item.implementationRuns).toHaveLength(0)
+  await page.setViewportSize({ width: 1500, height: 1200 })
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/clickup-publication-journey.png')
+  })
+  await details.getByRole('button', { name: 'Discard ClickUp changes', exact: true }).click()
+  const unlink = details
+    .getByLabel('ClickUp task controls')
+    .getByRole('button', { name: 'Unlink ClickUp task', exact: true })
+  await unlink.click()
+  const unlinkDialog = page.getByRole('dialog', { name: 'Unlink ClickUp task', exact: true })
+  await unlinkDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(unlinkDialog).toHaveCount(0)
+  await expect(unlink).toBeVisible()
+  await unlink.click()
+  await unlinkDialog.getByRole('button', { name: 'Confirm unlink', exact: true }).click()
+  await expect(details.getByText('· Local', { exact: true })).toBeVisible()
+  const afterUnlink = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(
+    afterUnlink.ok && afterUnlink.workItems.find(({ id }) => id === item.id)?.description
+  ).toContain('Only the accepted local scope.')
+})
+
 test('ClickUp editors share local fields and protect explicit uploads, refresh conflicts and closing drafts', async () => {
   await createWorkItem('Imported task')
   const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  if (!(await details.isVisible()))
+    await page.getByRole('button', { name: 'Imported task draft', exact: true }).press('Enter')
   await expect(details.getByText('· Local', { exact: true })).toBeVisible()
   const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
   if (!state.ok) throw new Error(state.error)
@@ -4037,7 +4201,7 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
     assignees: [{ id: 7, name: 'Alex' }],
     priority: 'high',
     dueDate: null,
-    syncedAt: new Date().toISOString(),
+    syncedAt: new Date(Date.now() - 6 * 60_000).toISOString(),
     availability: 'assigned',
     notice: null,
     keptAssignment: null,
@@ -4092,6 +4256,18 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
         item.name = request.name
         item.description = request.description
         if (request.status !== undefined) item.externalTask!.status = request.status
+        if (request.priority !== undefined)
+          item.externalTask!.priority =
+            request.priority === null
+              ? null
+              : ['urgent', 'high', 'normal', 'low'][request.priority - 1]
+        if (request.dueDate !== undefined)
+          item.externalTask!.dueDate = request.dueDate === null ? null : String(request.dueDate)
+        if (request.assigneeIds !== undefined)
+          item.externalTask!.assignees = request.assigneeIds.map((id) => ({
+            id,
+            name: id === 7 ? 'Alex' : 'Pat'
+          }))
         broadcast()
       }
       return {
@@ -4112,7 +4288,15 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
           }
         ],
         error: null,
-        nextRefreshAt: null
+        nextRefreshAt: null,
+        taskOptions: {
+          statuses: ['open', 'building', 'done'],
+          members: [
+            { id: 7, name: 'Alex' },
+            { id: 8, name: 'Pat' }
+          ],
+          multipleAssignees: true
+        }
       }
     })
     broadcast()
@@ -4133,7 +4317,9 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   await expect(details.getByRole('img', { name: 'Priority', exact: true })).toBeVisible()
   await expect(details.getByRole('img', { name: 'Due date', exact: true })).toBeVisible()
   await expect(details.getByText('Alex', { exact: true })).toBeVisible()
-  await expect(details.getByText('High', { exact: true })).toBeVisible()
+  await expect(
+    details.getByRole('combobox', { name: 'ClickUp priority', exact: true })
+  ).toHaveValue('High')
   await expect(details.getByRole('link', { name: 'Open in ClickUp' })).toHaveAttribute(
     'href',
     item.externalTask.url
@@ -4143,6 +4329,14 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   const status = details.getByRole('combobox', { name: 'ClickUp status', exact: true })
   await expect(status).toBeEnabled()
   await expect(status).toHaveValue('Open')
+  const assignees = details.getByRole('button', { name: 'ClickUp assignees', exact: true })
+  const priorityField = details.getByRole('combobox', { name: 'ClickUp priority', exact: true })
+  const dateField = details.getByLabel('ClickUp due date', { exact: true })
+  expect((await status.boundingBox())!.y).toBe((await assignees.boundingBox())!.y)
+  expect((await priorityField.boundingBox())!.y).toBe((await dateField.boundingBox())!.y)
+  expect((await priorityField.boundingBox())!.y).toBeGreaterThan((await status.boundingBox())!.y)
+  const freshness = details.getByLabel('ClickUp task controls').getByRole('status')
+  await expect(freshness).toHaveText(/^ClickUp: stale · Last refreshed: /)
   const metadata = (await details
     .getByRole('img', { name: 'Assigned', exact: true })
     .boundingBox())!
@@ -4166,6 +4360,7 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   await expect(name).toHaveValue('Draft title')
   expect((await savedItem()).name).toBe('Imported task')
   await details.getByRole('button', { name: 'Refresh ClickUp task' }).click()
+  await expect(freshness).toHaveText(/^ClickUp: current · Last refreshed: /)
   await expect(name).toHaveValue('Draft title')
   await expect(description).toHaveText('Draft description')
   const warning = details.getByRole('img', { name: 'ClickUp content changed', exact: true })
@@ -4188,19 +4383,49 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   expect((await savedItem()).description.trim()).toBe('Uploaded description')
   await status.click()
   await page.getByRole('option', { name: 'Building', exact: true }).click()
+  await status.blur()
   await expect(upload).toBeEnabled()
   expect((await savedItem()).externalTask!.status).toBe('open')
-  await page.getByRole('button', { name: 'Close Uploaded title', exact: true }).click()
-  const statusDialog = page.getByRole('dialog', { name: 'Unuploaded ClickUp changes', exact: true })
-  await statusDialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(status).toHaveValue('Building')
+  const dueDate = details.getByLabel('ClickUp due date', { exact: true })
+  await dueDate.fill('2026-11-12')
+  await dueDate.blur()
+  await details.getByRole('button', { name: 'ClickUp assignees', exact: true }).click()
+  await details.getByRole('textbox', { name: 'Search assignees', exact: true }).fill('Pat')
+  await details.getByRole('checkbox', { name: 'Pat', exact: true }).check()
+  await details.getByRole('button', { name: 'ClickUp assignees', exact: true }).click()
+  const priority = details.getByRole('combobox', { name: 'ClickUp priority', exact: true })
+  await priority.click()
+  await page.getByRole('option', { name: 'Low', exact: true }).click()
+  await priority.blur()
+  const beforeUpload = (await savedItem()).externalTask!
+  expect(beforeUpload.status).toBe('open')
+  expect(beforeUpload.dueDate).toBeNull()
+  expect(beforeUpload.assignees.map(({ id }) => id)).toEqual([7])
+  expect(beforeUpload.priority).toBe('high')
   await upload.click()
   await expect(upload).toBeDisabled()
-  expect((await savedItem()).externalTask!.status).toBe('building')
+  const uploadedMetadata = (await savedItem()).externalTask!
+  expect(uploadedMetadata.status).toBe('building')
+  expect(uploadedMetadata.dueDate).toBe(String(new Date('2026-11-12T04:00:00').getTime()))
+  expect(uploadedMetadata.assignees.map(({ id }) => id)).toEqual([7, 8])
+  expect(uploadedMetadata.priority).toBe('low')
+  await details.getByRole('button', { name: 'ClickUp assignees', exact: true }).click()
+  await details.getByRole('button', { name: 'Clear assignees', exact: true }).click()
+  await details.getByRole('button', { name: 'Assign me', exact: true }).click()
+  await details.getByRole('button', { name: 'ClickUp assignees', exact: true }).click()
   await status.click()
   await page.getByRole('option', { name: 'Done', exact: true }).click()
+  await status.blur()
+  await name.fill('Content draft')
   await discard.click()
   await expect(status).toHaveValue('Building')
+  await expect(
+    details.getByRole('button', { name: 'ClickUp assignees', exact: true })
+  ).toContainText('Pat')
+  await expect(name).toHaveValue('Uploaded title')
+  await expect(upload).toBeDisabled()
+  await expect(details.getByRole('button', { name: 'Save metadata', exact: true })).toHaveCount(0)
+  await expect(details.getByText(/Last successful refresh:/)).toHaveCount(0)
   await name.fill('Rejected title')
   await page.getByRole('button', { name: 'Close Uploaded title', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Unuploaded ClickUp changes', exact: true })
@@ -6631,7 +6856,7 @@ test('ClickUp project settings add and remove lists in a table and save independ
     '0',
     ''
   ])
-  await section.getByRole('button', { name: 'Automatic status updates', exact: true }).click()
+  await section.getByRole('button', { name: 'Status mappings on refresh', exact: true }).click()
   const alpha = section.getByRole('group', { name: 'Alpha automatic status updates', exact: true })
   const beta = section.getByRole('group', { name: 'Beta automatic status updates', exact: true })
   await expect(alpha.getByRole('combobox')).toHaveCount(4)

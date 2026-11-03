@@ -515,6 +515,17 @@ export class ProjectService {
     if (command.action === 'editWorkItem') {
       const workItem = state.workItems.find(({ id }) => id === command.workItemId)
       if (
+        workItem?.clickUpPublication?.state === 'uncertain' &&
+        (workItem.name !== command.name || workItem.description !== command.description)
+      )
+        return {
+          ok: false,
+          error: {
+            code: 'invalid',
+            message: 'Reconcile the uncertain ClickUp publication before changing this Work Item.'
+          }
+        }
+      if (
         workItem?.externalTask &&
         (workItem.name !== command.name || workItem.description !== command.description)
       )

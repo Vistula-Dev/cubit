@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { pendingEditSchema } from './integrations/clickup/metadata.ts'
 import type { WorkItemLifecycle } from './workItemLifecycle.ts'
 
 export const taskSyncEvents = ['planning', 'implementing', 'review', 'completed'] as const
@@ -52,7 +53,18 @@ export const externalTaskSchema = z
     archived: z.boolean(),
     lastEvent: z.string().nullable(),
     postedPRs: z.array(z.url()),
-    writeError: z.string().nullable()
+    writeError: z.string().nullable(),
+    confirmedDescription: z.string().max(100_000).optional(),
+    pendingEdit: pendingEditSchema.optional(),
+    pendingScope: z
+      .object({
+        baseline: z.string(),
+        content: z.string().max(100_000),
+        acceptedRevisionId: z.uuid().nullable(),
+        detectedAt: z.iso.datetime()
+      })
+      .strict()
+      .optional()
   })
   .strict()
 export type ExternalTask = z.infer<typeof externalTaskSchema>

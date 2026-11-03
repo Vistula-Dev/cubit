@@ -1,6 +1,7 @@
 import WorkItemSource from '../components/WorkItemSource'
 import { StartPlanningModal } from '../components/StartPlanningModal'
 import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
+import { ClickUpPublicationControls } from '../integrations/clickup/ClickUpPublicationControls'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
 import { WorkItemContentFields } from '../components/WorkItemContentFields'
 import { Button, Stack, Text, UnstyledButton } from '@mantine/core'
@@ -100,6 +101,7 @@ function WorkItemDetailsFields({
       onSave={() => void editor.save()}
     >
       {assistance}
+      <ClickUpPublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
     </WorkItemContentFields>
   )
 }
@@ -137,6 +139,43 @@ function WorkItemActions({
   )
 }
 
+function WorkItemProjectLink({
+  projectName,
+  onClose
+}: Pick<WorkItemViewProps, 'projectName' | 'onClose'>): React.JSX.Element {
+  return (
+    <UnstyledButton
+      className="self-start text-sm !text-foreground-secondary hover:underline"
+      onClick={() => onClose(false)}
+      onDoubleClick={() => onClose(true)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault()
+          onClose(true)
+        }
+      }}
+    >
+      {projectName}
+    </UnstyledButton>
+  )
+}
+
+function WorkItemPlanningModal({
+  workItemId,
+  controls
+}: {
+  workItemId: string
+  controls: PlanningConversationControls
+}): React.JSX.Element | null {
+  return controls.modalOpened ? (
+    <StartPlanningModal
+      workItemId={workItemId}
+      onClose={controls.closeModal}
+      onStarted={controls.started}
+    />
+  ) : null
+}
+
 function WorkItemDetails({
   onClose,
   onOpenIdea,
@@ -153,26 +192,8 @@ function WorkItemDetails({
   const controls = usePlanningConversation(editor, onOpenConversation)
   return (
     <Stack component="section" aria-label="Work item details" className="min-w-0" gap="lg">
-      <UnstyledButton
-        className="self-start text-sm !text-foreground-secondary hover:underline"
-        onClick={() => onClose(false)}
-        onDoubleClick={() => onClose(true)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault()
-            onClose(true)
-          }
-        }}
-      >
-        {projectName}
-      </UnstyledButton>
-      {controls.modalOpened && (
-        <StartPlanningModal
-          workItemId={workItem.id}
-          onClose={controls.closeModal}
-          onStarted={controls.started}
-        />
-      )}
+      <WorkItemProjectLink projectName={projectName} onClose={onClose} />
+      <WorkItemPlanningModal workItemId={workItem.id} controls={controls} />
       <WorkItemDetailsFields
         editor={editor}
         workItem={workItem}
