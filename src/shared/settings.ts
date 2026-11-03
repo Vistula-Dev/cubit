@@ -4,6 +4,12 @@ import { defaultProviderConfig, providerConfigSchema, providerIds } from './prov
 
 export const preferenceSchema = z
   .object({
+    'projects.defaultRepositoryLocation': z
+      .string()
+      .trim()
+      .min(1)
+      .max(4096)
+      .default('~/CubitProjects'),
     'appearance.fontFamily': z
       .string()
       .trim()

@@ -2,7 +2,8 @@ import { discoverProjectStandards, resolveStandardFile } from './projectStandard
 import { execFile } from 'node:child_process'
 import { access, mkdir, realpath, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import {
   projectSchema,
@@ -86,7 +87,9 @@ export class ProjectService {
       const command = request.data
       if (command.action === 'state') return this.stateReply()
       if (command.action === 'create') {
-        const repository = await resolveRepository(command.repositoryLocation)
+        const repository = command.newRepositoryName
+          ? await initializeRepository(command.repositoryLocation, command.newRepositoryName)
+          : await resolveRepository(command.repositoryLocation)
         if (!repository.ok) return projectReplySchema.parse(repository)
         const project: ProjectData = {
           id: randomUUID(),
@@ -102,7 +105,13 @@ export class ProjectService {
           ok: true,
           value: { ...state, projects: [...state.projects, project] }
         }))
-        return saved.ok ? this.stateReply(project.id) : this.failure(saved.error.message)
+        return saved.ok
+          ? this.stateReply(project.id)
+          : this.failure(
+              command.newRepositoryName
+                ? 'The repository was created, but the Project could not be saved. Use its folder as an existing repository to retry.'
+                : saved.error.message
+            )
       }
 
       if (command.action === 'delete' && (await this.conversationActivity(command.projectId)))
@@ -759,6 +768,37 @@ function moveTimelineEntry(lifecycleState: WorkItemLifecycle): WorkItemTimelineE
     completed: { type: 'moved_to_complete', description: 'Moved to Complete.' }
   } as const satisfies Record<WorkItemLifecycle, WorkItemTimelineEntryInput>
   return entries[lifecycleState]
+}
+
+async function initializeRepository(parent: string, name: string): Promise<RepositoryResult> {
+  const location = /^~(?:[/\\]|$)/.test(parent) ? join(homedir(), parent.slice(2)) : parent
+  if (!isAbsolute(location))
+    return {
+      ok: false,
+      error: 'Choose an absolute repository parent location or a path starting with ~/.'
+    }
+  const destination = join(location, name)
+  try {
+    await mkdir(location, { recursive: true })
+    await mkdir(destination)
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        isErrorWithCode(error) && error.code === 'EEXIST'
+          ? 'The repository destination already exists. Choose a different name or location.'
+          : 'The repository folder could not be created. Check the location and its permissions.'
+    }
+  }
+  try {
+    await executeFile('git', ['init', '--', destination], { windowsHide: true })
+  } catch (error) {
+    return {
+      ok: false,
+      error: `${gitDiagnostic(error) ?? 'Git initialization failed.'} The new folder was kept; remove it or choose another name before retrying.`
+    }
+  }
+  return resolveRepository(destination)
 }
 
 async function resolveRepository(location: string): Promise<RepositoryResult> {

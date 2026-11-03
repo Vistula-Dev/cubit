@@ -43,6 +43,11 @@ interface PreferenceField {
 }
 const fields: PreferenceField[] = [
   {
+    key: 'projects.defaultRepositoryLocation',
+    label: 'Default repository location',
+    description: 'Parent folder for new repositories. ~ refers to your home directory.'
+  },
+  {
     key: 'github.pullRequestTarget',
     label: 'Default pull request target',
     description:
@@ -158,6 +163,7 @@ const fields: PreferenceField[] = [
 ]
 const buttonClass = '!bg-background-secondary !text-foreground !border-foreground-secondary/30'
 const preferenceSections = {
+  projects: 'Projects',
   github: 'GitHub',
   planning: 'Planning',
   implementation: 'Implementation',

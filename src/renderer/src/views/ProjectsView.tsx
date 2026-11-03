@@ -1,7 +1,8 @@
-import { ActionIcon, Button, Card, Modal, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Button, Card, Modal, Stack, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
-import { ArrowRightIcon, ChatCircleTextIcon, FolderOpenIcon, PlusIcon } from '@phosphor-icons/react'
+import { ArrowRightIcon, ChatCircleTextIcon, PlusIcon } from '@phosphor-icons/react'
 import { useState, type SubmitEvent } from 'react'
+import { RepositoryCreationFields } from '../components/RepositoryCreationFields'
 import { ProjectFormFields } from '@renderer/components/ProjectFormFields'
 import { Project } from '@renderer/models/Project'
 import { getProjectColorSwatches } from '@renderer/utils/getProjectColorSwatches'
@@ -39,9 +40,6 @@ interface ProjectCreationFieldsProps {
   onColorChange: (color: string) => void
   onDescriptionChange: (description: string) => void
   onNameChange: (name: string) => void
-  onRepositoryLocationChange: (repositoryLocation: string) => void
-  onSelectRepository: () => void
-  repositoryLocation: string
 }
 
 function ProjectCard({ onOpenProject, project }: ProjectCardProps): React.JSX.Element {
@@ -74,10 +72,7 @@ function ProjectCreationFields({
   name,
   onColorChange,
   onDescriptionChange,
-  onNameChange,
-  onRepositoryLocationChange,
-  onSelectRepository,
-  repositoryLocation
+  onNameChange
 }: ProjectCreationFieldsProps): React.JSX.Element {
   return (
     <>
@@ -89,84 +84,77 @@ function ProjectCreationFields({
         onDescriptionChange={onDescriptionChange}
         onNameChange={onNameChange}
       />
-      <TextInput
-        description="Choose an existing local Git repository."
-        error={Boolean(error)}
-        label="Local repository folder"
-        onChange={(event) => onRepositoryLocationChange(event.currentTarget.value)}
-        required
-        rightSection={
-          <ActionIcon
-            aria-label="Browse local repository folders"
-            onClick={onSelectRepository}
-            style={{ color: 'var(--color-foreground-secondary)' }}
-            variant="transparent"
-          >
-            <FolderOpenIcon aria-hidden />
-          </ActionIcon>
-        }
-        value={repositoryLocation}
-      />
+      <RepositoryCreationFields projectName={name} />
       {error && <Text role="alert">{error}</Text>}
     </>
   )
 }
 
-function NewProjectForm({ onCreateProject, onCreated }: NewProjectFormProps): React.JSX.Element {
+interface ProjectCreationForm extends ProjectCreationFieldsProps {
+  creating: boolean
+  onSubmit: (event: SubmitEvent<HTMLFormElement>) => Promise<void>
+}
+
+function useProjectCreation({
+  onCreateProject,
+  onCreated
+}: NewProjectFormProps): ProjectCreationForm {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const projectColorSwatches = getProjectColorSwatches()
   const [color, setColor] = useState(projectColorSwatches[0])
-  const [repositoryLocation, setRepositoryLocation] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
 
-  const selectRepository = async (): Promise<void> => {
-    const location = await window.api.projects.selectRepository()
-    if (location) {
-      setRepositoryLocation(location)
-      setError(null)
-    }
-  }
-
   const createProject = async (event: SubmitEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const newRepositoryName = data.get('newRepositoryName')
     setCreating(true)
     setError(null)
-    const failure = await onCreateProject({
-      action: 'create',
-      name,
-      description,
-      color,
-      repositoryLocation
-    })
-    setCreating(false)
-    if (failure) setError(failure)
-    else onCreated()
+    try {
+      const failure = await onCreateProject({
+        action: 'create',
+        name,
+        description,
+        color,
+        repositoryLocation: String(data.get('repositoryLocation') ?? ''),
+        ...(typeof newRepositoryName === 'string' ? { newRepositoryName } : {})
+      })
+      if (failure) setError(failure)
+      else onCreated()
+    } catch {
+      setError('Project creation failed. Please try again.')
+    } finally {
+      setCreating(false)
+    }
   }
+  return {
+    name,
+    description,
+    color,
+    error,
+    creating,
+    onNameChange: setName,
+    onDescriptionChange: setDescription,
+    onColorChange: setColor,
+    onSubmit: createProject
+  }
+}
+
+function NewProjectForm(props: NewProjectFormProps): React.JSX.Element {
+  const { creating, onSubmit, ...fields } = useProjectCreation(props)
 
   return (
-    <form onSubmit={createProject}>
-      <Stack>
-        <ProjectCreationFields
-          color={color}
-          description={description}
-          error={error}
-          name={name}
-          onColorChange={setColor}
-          onDescriptionChange={setDescription}
-          onNameChange={setName}
-          onRepositoryLocationChange={(repositoryLocation) => {
-            setRepositoryLocation(repositoryLocation)
-            setError(null)
-          }}
-          onSelectRepository={() => void selectRepository()}
-          repositoryLocation={repositoryLocation}
-        />
-        <Button loading={creating} type="submit">
-          Create
-        </Button>
-      </Stack>
+    <form onSubmit={onSubmit}>
+      <fieldset disabled={creating} className="m-0 min-w-0 border-0 p-0">
+        <Stack>
+          <ProjectCreationFields {...fields} />
+          <Button loading={creating} type="submit">
+            Create
+          </Button>
+        </Stack>
+      </fieldset>
     </form>
   )
 }

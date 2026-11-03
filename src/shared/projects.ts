@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { repositoryNameSchema } from './repositoryCreation.ts'
 import { executionInputSchema } from './executionInput.ts'
 import { projectCheckSchema } from './checks.ts'
 import { workItemLifecycleStates } from './workItemLifecycle.ts'
@@ -118,7 +119,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       commitInstructions: true,
       taskSource: true
     })
-    .extend({ action: z.literal('create') })
+    .extend({ action: z.literal('create'), newRepositoryName: repositoryNameSchema.optional() })
     .strict(),
   projectFields.extend({ action: z.literal('edit'), projectId: z.uuid() }).strict(),
   z.object({ action: z.literal('delete'), projectId: z.uuid() }).strict(),

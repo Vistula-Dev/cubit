@@ -254,7 +254,7 @@ app.whenReady().then(async () => {
 
     const result = await dialog.showOpenDialog(window, {
       properties: ['openDirectory'],
-      title: 'Choose local Git repository'
+      title: 'Choose repository folder'
     })
     return result.canceled ? null : result.filePaths[0]
   })

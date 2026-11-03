@@ -1,35 +1,22 @@
-# Adding more fonts
+# Adding repo initialization in the project creator
 
-We will be adding new font preferences and expanding font options.
+We will be adding the option to initialize a repo while creating a project.
 
-## Font options
+## Behavior
 
-The application should make the following fonts available through Google Fonts import:
+- The project creator should have the option to create a new Git repository while creating a new project.
+- This option should create a new directory/folder on the user machine and initialize Git inside it.
+- The creator should allow the user to specify the name and location of the repo.
+  - The location should have a default value.
+  - The name should default to being a kebab-cased version of the project name (e.g. "Python calculator" becomes "python-calculator")
+- There should be a preference for the default repo location, in turn defaulting to something reasonable on each platform.
+- The repo creation workflow should work on both Windows and *nix systems.
 
-- JetBrains Mono (already there)
-- Inter
-- Joan
-- Atkinson Hyperlegible.
+Out of scope: GitHub/remote creation.
 
-Additionally, where possible, the application should discover installed fonts from the user's machine.
+## Interface
 
-## Font preferences
-
-There will be 3 separate font selections:
-
-- Interface font
-  - Used everywhere where no other font applies
-  - Default: JetBrains Mono
-- Chat font
-  - Used in chat messages and chat composer content
-  - Default: Inter
-- Code font
-  - Used in Markdown inline code and code blocks
-  - Default: JetBrains Mono
-
-## Font selector
-
-The font selectors in Preferences should display the built-in fonts before system fonts.
+The location selector and name input should be at the end of the project creation form.
 
 ## Final remarks
 
