@@ -11,6 +11,7 @@ const theme = createTheme({
   white: 'var(--color-foreground)',
   colors: { dark: colorsTuple('var(--color-background-secondary)') },
   fontFamily: 'var(--font-sans)',
+  fontFamilyMonospace: 'var(--font-mono)',
   primaryColor: 'dark'
 })
 

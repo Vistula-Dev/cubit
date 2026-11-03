@@ -17,7 +17,9 @@ directory. Settings are local to this installation, with no account synchronizat
 
 | Key                            | Purpose                                       |
 | ------------------------------ | --------------------------------------------- |
-| `appearance.fontFamily`        | UI font family and fallback fonts             |
+| `appearance.fontFamily`        | Interface font family and fallback fonts      |
+| `appearance.chatFontFamily`    | Chat message and composer font                |
+| `appearance.codeFontFamily`    | Markdown inline code and code block font      |
 | `appearance.fontSize`          | Base UI font size in pixels                   |
 | `appearance.zoom`              | Interface scale; `1` means 100%               |
 | `sidebar.groupByProject`       | Group conversations by project                |
@@ -33,6 +35,15 @@ Provider configuration contains `enabled`, `executable`, `home`, `port`, `model`
 and `effort`. The home directory applies to Codex; local server ports apply to
 Ollama and LM Studio. Choose default models and efforts from each provider's
 reported catalog. Existing conversations retain their selected Model Target.
+
+The **Fonts** section groups interface, chat, code, and terminal font preferences.
+Each field supports selection and manual font-family/fallback entry. Built-in
+Google Fonts (JetBrains Mono, Inter, Joan, and Atkinson Hyperlegible) appear before
+discovered system fonts. If local font access is unavailable, built-in choices and
+manual entry remain available. Google Fonts require network access; otherwise
+installed fonts and the configured fallbacks apply. Interface and code fonts
+default to JetBrains Mono, chat defaults to Inter, and the terminal independently
+defaults to monospace.
 
 ## Editing and recovery
 

@@ -23,13 +23,15 @@ const sanitizeSchema = {
 
 export const AssistantMarkdown = memo(function AssistantMarkdown({
   content,
-  citations = []
+  citations = [],
+  className = ''
 }: {
   content: string
   citations?: ConversationCitation[]
+  className?: string
 }): React.JSX.Element {
   return (
-    <div className="assistant-markdown">
+    <div className={`assistant-markdown ${className}`}>
       <ReactMarkdown
         components={{
           a: ({ children, href, className }) =>

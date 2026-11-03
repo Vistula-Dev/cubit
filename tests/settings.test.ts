@@ -9,6 +9,39 @@ import { ProviderStore } from '../src/main/providers/ProviderStore.ts'
 import { defaultSettings, settingsRequestSchema, settingsSchema } from '../src/shared/settings.ts'
 import { defaultProviderConfig } from '../src/shared/providers.ts'
 
+test('font preferences have independent defaults and persist selected families and manual fallbacks', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const store = new SettingsStore(directory)
+    await store.load()
+    assert.equal(store.snapshot().settings['appearance.fontFamily'], "'JetBrains Mono', monospace")
+    assert.equal(store.snapshot().settings['appearance.chatFontFamily'], 'Inter, sans-serif')
+    assert.equal(
+      store.snapshot().settings['appearance.codeFontFamily'],
+      "'JetBrains Mono', monospace"
+    )
+    assert.equal(store.snapshot().settings['terminal.fontFamily'], 'monospace')
+    const fonts = {
+      'appearance.fontFamily': 'Joan',
+      'appearance.chatFontFamily': 'Atkinson Hyperlegible',
+      'appearance.codeFontFamily': "'My Custom Font', monospace",
+      'terminal.fontFamily': 'Consolas'
+    }
+    await store.patch(fonts)
+    for (const value of ['', ' ', 'x'.repeat(201)]) {
+      await assert.rejects(store.patch({ 'appearance.chatFontFamily': value }))
+      await assert.rejects(store.patch({ 'appearance.codeFontFamily': value }))
+    }
+    const restored = new SettingsStore(directory)
+    await restored.load()
+    for (const key of Object.keys(fonts) as (keyof typeof fonts)[]) {
+      assert.equal(restored.snapshot().settings[key], fonts[key])
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('settings validate known keys, use defaults, and patch without resetting other preferences', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {

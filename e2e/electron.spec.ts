@@ -388,11 +388,12 @@ test('Codex search citations resolve, persist, and recover from retained thread 
     ).toBe('blocked')
     expect(iconRequests).not.toContain('/tracking.png')
     await expect(secondSource.locator('svg')).toBeVisible()
-    expect(
-      await firstSource
-        .locator('span')
-        .evaluate((element) => element.scrollWidth > element.clientWidth)
-    ).toBe(true)
+    await expect(firstSource).toBeVisible()
+    await expect
+      .poll(() =>
+        firstSource.locator('span').evaluate((element) => element.scrollWidth > element.clientWidth)
+      )
+      .toBe(true)
     await firstSource.hover()
     await expect(page.getByRole('tooltip')).toHaveText(
       'First source with a very long title that should be truncated in the citation pill'
@@ -2835,6 +2836,112 @@ test('GitHub settings explain missing and signed-out CLI setup without applicati
   await signIn.locator('textarea').press('Enter')
   await expect(settings.getByText('@octocat', { exact: true })).toBeVisible()
   await expect(signIn).toHaveCount(0)
+})
+
+test('font selectors group built-ins before system fonts and apply independent preferences', async () => {
+  const nativeFonts = await page.evaluate(async () => {
+    const source = window as Window & { queryLocalFonts?: () => Promise<{ family: string }[]> }
+    try {
+      return (await source.queryLocalFonts?.())?.length ?? 0
+    } catch {
+      return 0
+    }
+  })
+  expect(nativeFonts).toBeGreaterThan(0)
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'queryLocalFonts', {
+      configurable: true,
+      value: async () => [
+        { family: 'Zed Test Font' },
+        { family: 'Arial' },
+        { family: 'Arial' },
+        { family: 'Inter' }
+      ]
+    })
+  })
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const section = modal.getByRole('region', { name: 'Fonts', exact: true })
+  const interfaceFont = section.getByRole('combobox', { name: 'Interface font', exact: true })
+  await interfaceFont.click()
+  await expect(page.getByRole('option')).toHaveText([
+    'JetBrains Mono',
+    'Inter',
+    'Joan',
+    'Atkinson Hyperlegible',
+    'Arial',
+    'Zed Test Font'
+  ])
+  await page.getByRole('option', { name: 'Joan', exact: true }).click()
+  const chatFont = section.getByRole('combobox', { name: 'Chat font', exact: true })
+  await chatFont.fill('Atkinson')
+  await page.getByRole('option', { name: 'Atkinson Hyperlegible', exact: true }).click()
+  await section
+    .getByRole('combobox', { name: 'Code font', exact: true })
+    .fill("'Custom Code', monospace")
+  await section
+    .getByRole('combobox', { name: 'Terminal font family', exact: true })
+    .fill('Consolas')
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const style = document.documentElement.style
+        return ['--font-sans', '--font-chat', '--font-mono'].map((key) =>
+          style.getPropertyValue(key)
+        )
+      })
+    )
+    .toEqual(['Joan', 'Atkinson Hyperlegible', "'Custom Code', monospace"])
+  const settings = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).settings
+  )
+  expect(settings['terminal.fontFamily']).toBe('Consolas')
+  await page.keyboard.press('Escape')
+  await createAndOpenProject()
+  await restoreProjectConversation(page)
+  const editor = page.locator('.conversation-composer .tiptap').first()
+  await expect(editor).toHaveCSS('font-family', '"Atkinson Hyperlegible"')
+  await editor.fill('Text')
+  await editor.press('End')
+  await editor.press('Control+e')
+  await editor.pressSequentially('code')
+  await expect(editor.locator('code')).toHaveCSS('font-family', '"Custom Code", monospace')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  await expect(messages.locator('.chat-content').first()).toHaveCSS(
+    'font-family',
+    '"Atkinson Hyperlegible"'
+  )
+  await expect(messages.locator('code').first()).toHaveCSS(
+    'font-family',
+    '"Custom Code", monospace'
+  )
+})
+
+test('font selectors retain built-in choices and manual entry when discovery fails', async () => {
+  await page.evaluate(() =>
+    Object.defineProperty(window, 'queryLocalFonts', {
+      value: async () => {
+        throw new Error('Unavailable')
+      }
+    })
+  )
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const input = modal.getByRole('combobox', { name: 'Interface font', exact: true })
+  await input.click()
+  await expect(page.getByRole('option')).toHaveText([
+    'JetBrains Mono',
+    'Inter',
+    'Joan',
+    'Atkinson Hyperlegible'
+  ])
+  await input.fill('My Font, sans-serif')
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--font-sans')))
+    .toBe('My Font, sans-serif')
 })
 
 test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {
@@ -5964,6 +6071,17 @@ test('dragging creates equal nested splits, retains mounted drafts, resizes and 
   await expect(page.getByRole('region', { name: 'Editor group', exact: true })).toHaveCount(1)
 })
 
+async function activateArrangeAction(name: string, groupIndex = 0): Promise<void> {
+  await page.getByRole('button', { name: 'Arrange tabs' }).nth(groupIndex).press('Enter')
+  const menu = page.getByRole('menu')
+  // Mantine moves focus asynchronously after opening the menu.
+  await expect.poll(() => menu.evaluate((node) => node.contains(document.activeElement))).toBe(true)
+  const action = menu.getByRole('menuitem', { name, exact: true })
+  await action.focus()
+  await expect(action).toBeFocused()
+  await page.keyboard.press('Enter')
+}
+
 test('arrange controls reorder, split and move tabs using the keyboard', async () => {
   await createProject()
   const project = page
@@ -5971,18 +6089,15 @@ test('arrange controls reorder, split and move tabs using the keyboard', async (
     .getByRole('button', { name: 'E2E project', exact: true })
   await project.press('Enter')
   await page.getByRole('button', { name: 'Inbox', exact: true }).press('Enter')
-  await page.getByRole('button', { name: 'Arrange tabs' }).press('Enter')
-  await page.getByRole('menuitem', { name: 'Move tab left', exact: true }).press('Enter')
+  await activateArrangeAction('Move tab left')
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' }).getByRole('tab')).toHaveText([
     'Inbox',
     'E2E project'
   ])
-  await page.getByRole('button', { name: 'Arrange tabs' }).press('Enter')
-  await page.getByRole('menuitem', { name: 'Split below', exact: true }).press('Enter')
+  await activateArrangeAction('Split below')
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(2)
   await expect(page.getByRole('tab', { name: 'Inbox', exact: true })).toHaveCount(2)
-  await page.getByRole('button', { name: 'Arrange tabs' }).nth(1).press('Enter')
-  await page.getByRole('menuitem', { name: 'Move to group 1', exact: true }).press('Enter')
+  await activateArrangeAction('Move to group 1', 1)
   await expect(page.getByRole('tablist', { name: 'Workspace tabs' })).toHaveCount(1)
 })
 

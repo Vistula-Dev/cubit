@@ -1,4 +1,5 @@
 import { FieldAction, FieldHeader } from './FieldHeader'
+import { FontPreference } from './FontPreference'
 import { ModelTargetSelect } from './ModelTargetSelect'
 import { IntegrationSettings } from '../integrations/IntegrationSettings'
 import { useModelTargets } from '../utils/useModelTargets'
@@ -38,6 +39,7 @@ interface PreferenceField {
   description: string
   step?: number
   options?: { value: string; label: string }[]
+  section?: string
 }
 const fields: PreferenceField[] = [
   {
@@ -85,8 +87,24 @@ const fields: PreferenceField[] = [
   },
   {
     key: 'appearance.fontFamily',
-    label: 'UI font family',
-    description: 'Font family or comma-separated fallback list.'
+    label: 'Interface font',
+    description:
+      'Used wherever no other font applies. Select a font or enter a font family and fallbacks.',
+    section: 'fonts'
+  },
+  {
+    key: 'appearance.chatFontFamily',
+    label: 'Chat font',
+    description:
+      'Used in chat messages and composer content. Select a font or enter a font family and fallbacks.',
+    section: 'fonts'
+  },
+  {
+    key: 'appearance.codeFontFamily',
+    label: 'Code font',
+    description:
+      'Used in Markdown inline code and code blocks. Select a font or enter a font family and fallbacks.',
+    section: 'fonts'
   },
   {
     key: 'appearance.fontSize',
@@ -112,7 +130,9 @@ const fields: PreferenceField[] = [
   {
     key: 'terminal.fontFamily',
     label: 'Terminal font family',
-    description: 'A monospace font is recommended.'
+    description:
+      'Select a font or enter a font family and fallbacks. A monospace font is recommended.',
+    section: 'fonts'
   },
   {
     key: 'terminal.fontSize',
@@ -142,6 +162,7 @@ const preferenceSections = {
   planning: 'Planning',
   implementation: 'Implementation',
   appearance: 'Appearance',
+  fonts: 'Fonts',
   sidebar: 'Sidebar',
   search: 'Search',
   workItem: 'Work Items',
@@ -204,6 +225,15 @@ function StageModelPreference({
 }
 
 function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): React.JSX.Element {
+  if (field.section === 'fonts')
+    return (
+      <FontPreference
+        id={id}
+        label={field.label}
+        value={typeof value === 'string' ? value : ''}
+        onChange={onChange}
+      />
+    )
   if (
     field.key === 'planning.estimateTarget' ||
     field.key === 'planning.planningTarget' ||
@@ -452,7 +482,7 @@ function PreferenceList({
       label,
       fields: fields.filter(
         (field) =>
-          field.key.startsWith(`${prefix}.`) &&
+          (field.section ?? field.key.split('.')[0]) === prefix &&
           `${field.key} ${field.label} ${field.description}`
             .toLowerCase()
             .includes(search.toLowerCase())
