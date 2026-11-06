@@ -29,10 +29,23 @@ import type {
 import type { TerminalRequest } from '../src/shared/terminal'
 import type { ClickUpReply, ClickUpRequest } from '../src/shared/integrations/clickup/contracts'
 import type { TaskSourceBinding } from '../src/shared/taskSources'
+import { diagnosticReportSchema } from '../src/shared/diagnostics'
 
 let app: ElectronApplication | undefined
 let page: Page
 let userData: string
+const diagnosticArtifacts = join(process.cwd(), 'output', 'playwright', 'diagnostic-demo')
+
+async function recordDiagnosticTrace(name: string, action: () => Promise<void>): Promise<void> {
+  const context = app!.context()
+  await mkdir(diagnosticArtifacts, { recursive: true })
+  await context.tracing.start({ screenshots: true, snapshots: true, sources: true })
+  try {
+    await test.step(name, action)
+  } finally {
+    await context.tracing.stop({ path: join(diagnosticArtifacts, `${name}.zip`) })
+  }
+}
 
 const fakeCodex = String.raw`#!/usr/bin/env node
 const readline = require('node:readline')
@@ -246,94 +259,125 @@ test.afterEach(async () => {
 })
 
 test('diagnostic reports capture renderer errors, export redacted JSON, and offer next-launch review', async () => {
-  await createWorkItem('Diagnostic evidence')
-  await expect(
-    page.getByRole('button', { name: 'Export Work Item debug report', exact: true })
-  ).toBeVisible()
-  const destination = join(userData, 'manual-report.json')
-  await app!.evaluate(({ dialog }, filePath) => {
-    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
-    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
-  }, destination)
-  await page.getByRole('button', { name: 'Export Work Item debug report', exact: true }).click()
-  await expect
-    .poll(async () => {
-      try {
-        return JSON.parse(await readFile(destination, 'utf8')).trigger
-      } catch {
-        return null
-      }
+  await rm(join(diagnosticArtifacts, 'result.txt'), { force: true })
+  await recordDiagnosticTrace('before-restart', async () => {
+    await createWorkItem('Diagnostic evidence')
+    await expect(
+      page.getByRole('button', { name: 'Export Work Item debug report', exact: true })
+    ).toBeVisible()
+    const destination = join(userData, 'manual-report.json')
+    await app!.evaluate(({ dialog }, filePath) => {
+      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    }, destination)
+    await page.getByRole('button', { name: 'Export Work Item debug report', exact: true }).click()
+    await expect
+      .poll(async () => {
+        try {
+          return JSON.parse(await readFile(destination, 'utf8')).trigger
+        } catch {
+          return null
+        }
+      })
+      .toBe('manual')
+    expect(await readFile(destination, 'utf8')).toContain('Diagnostic evidence')
+    await writeFile(join(diagnosticArtifacts, 'manual-report.json'), await readFile(destination))
+    await page.evaluate(() => {
+      const error = new Error(
+        'Unexpected bug password="secret-for-test" alice@example.com C:\\Users\\Alice\\repo'
+      )
+      window.dispatchEvent(new ErrorEvent('error', { error }))
+      window.dispatchEvent(new ErrorEvent('error', { error }))
     })
-    .toBe('manual')
-  expect(await readFile(destination, 'utf8')).toContain('Diagnostic evidence')
-  await page.evaluate(() => {
-    const error = new Error(
-      'Unexpected bug password="secret-for-test" alice@example.com C:\\Users\\Alice\\repo'
-    )
-    window.dispatchEvent(new ErrorEvent('error', { error }))
-    window.dispatchEvent(new ErrorEvent('error', { error }))
+    await expect
+      .poll(
+        async () =>
+          (await page.evaluate(() => window.api.diagnostics.request({ action: 'state' })))
+            .reports[0]?.occurrences
+      )
+      .toBe(2)
   })
-  await expect
-    .poll(
-      async () =>
-        (await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))).reports[0]
-          ?.occurrences
-    )
-    .toBe(2)
   await app!.close()
   app = undefined
   await launchApp()
-  await page.getByRole('button', { name: 'Open Diagnostics', exact: true }).click()
-  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
-  await expect(settings.getByRole('tab', { name: 'Diagnostics', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true'
+  await recordDiagnosticTrace('after-restart', async () => {
+    await page.getByRole('button', { name: 'Open Diagnostics', exact: true }).click()
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+    await expect(settings.getByRole('tab', { name: 'Diagnostics', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
+    await expect(settings.getByRole('region', { name: 'Diagnostics', exact: true })).toContainText(
+      '2 occurrences'
+    )
+    await page.screenshot({ path: join(diagnosticArtifacts, 'diagnostics.png') })
+    const automatic = join(userData, 'automatic-report.json')
+    await app!.evaluate(({ dialog }, filePath) => {
+      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+    }, automatic)
+    await settings.getByRole('button', { name: 'Save diagnostic report', exact: true }).click()
+    await expect
+      .poll(async () => {
+        try {
+          return JSON.parse(await readFile(automatic, 'utf8')).trigger
+        } catch {
+          return null
+        }
+      })
+      .toBe('app-error')
+    const exported = await readFile(automatic, 'utf8')
+    expect(exported).toContain('Diagnostic evidence')
+    for (const secret of ['secret-for-test', 'alice@example.com', 'Alice'])
+      expect(exported).not.toContain(secret)
+    await writeFile(join(diagnosticArtifacts, 'automatic-report.json'), exported)
+    await settings.getByRole('button', { name: 'Delete diagnostic report', exact: true }).click()
+    await expect(settings.getByText('No diagnostic reports saved.', { exact: true })).toBeVisible()
+  })
+  await writeFile(
+    join(diagnosticArtifacts, 'result.txt'),
+    [
+      'PASS: manual Work Item JSON export contains the selected evidence.',
+      'PASS: two renderer errors are grouped as two occurrences.',
+      'PASS: next-launch notice opens Settings -> Diagnostics.',
+      'PASS: automatic JSON export contains evidence and redacts the fake password, email, and username.',
+      'PASS: deleting the report removes it from Diagnostics.',
+      'Artifacts: manual-report.json, automatic-report.json, diagnostics.png, before-restart.zip, after-restart.zip.',
+      'Trace files contain synthetic test inputs; all app data was created in an isolated temporary directory.'
+    ].join('\n') + '\n'
   )
-  await expect(settings.getByRole('region', { name: 'Diagnostics', exact: true })).toContainText(
-    '2 occurrences'
-  )
-  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
-  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'diagnostics.png') })
-  const automatic = join(userData, 'automatic-report.json')
-  await app!.evaluate(({ dialog }, filePath) => {
-    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
-    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
-  }, automatic)
-  await settings.getByRole('button', { name: 'Save diagnostic report', exact: true }).click()
-  await expect
-    .poll(async () => {
-      try {
-        return JSON.parse(await readFile(automatic, 'utf8')).trigger
-      } catch {
-        return null
-      }
-    })
-    .toBe('app-error')
-  const exported = await readFile(automatic, 'utf8')
-  expect(exported).toContain('Diagnostic evidence')
-  for (const secret of ['secret-for-test', 'alice@example.com', 'Alice'])
-    expect(exported).not.toContain(secret)
-  await settings.getByRole('button', { name: 'Delete diagnostic report', exact: true }).click()
-  await expect(settings.getByText('No diagnostic reports saved.', { exact: true })).toBeVisible()
+  console.log(`Diagnostic demo output: ${diagnosticArtifacts}`)
 })
 
 test('diagnostic reports survive renderer crashes and unexpected application exit', async () => {
-  await createWorkItem('Crash evidence')
-  await app!.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()
-  )
+  await rm(join(diagnosticArtifacts, 'crash-result.txt'), { force: true })
+  await recordDiagnosticTrace('renderer-crash', async () => {
+    await createWorkItem('Crash evidence')
+    await app!.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()
+    )
+    const reportsPath = join(userData, 'diagnostics', 'reports.json')
+    await expect
+      .poll(async () => {
+        try {
+          return JSON.parse(await readFile(reportsPath, 'utf8')).reports.some(
+            (report: { trigger: string }) => report.trigger === 'renderer-crash'
+          )
+        } catch {
+          return false
+        }
+      })
+      .toBe(true)
+  })
   const reportsPath = join(userData, 'diagnostics', 'reports.json')
-  await expect
-    .poll(async () => {
-      try {
-        return JSON.parse(await readFile(reportsPath, 'utf8')).reports.some(
-          (report: { trigger: string }) => report.trigger === 'renderer-crash'
-        )
-      } catch {
-        return false
-      }
-    })
-    .toBe(true)
+  const crashReport = diagnosticReportSchema.parse(
+    JSON.parse(await readFile(reportsPath, 'utf8')).reports[0]
+  )
+  expect(JSON.stringify(crashReport.evidence)).toContain('Crash evidence')
+  await writeFile(
+    join(diagnosticArtifacts, 'renderer-crash-report.json'),
+    JSON.stringify(crashReport, null, 2)
+  )
   await app!.close()
   app = undefined
   await launchApp()
@@ -341,15 +385,43 @@ test('diagnostic reports survive renderer crashes and unexpected application exi
   expect(afterCrash.reports).toHaveLength(1)
   expect(afterCrash.reports[0].trigger).toBe('renderer-crash')
   expect(await readFile(reportsPath, 'utf8')).toContain('Crash evidence')
+  await page.getByRole('main').getByText('Crash evidence', { exact: true }).click()
+  await expect
+    .poll(
+      async () =>
+        JSON.parse(await readFile(join(userData, 'diagnostics', 'session.json'), 'utf8'))
+          .lastWorkItemId
+    )
+    .toBe(crashReport.workItemIds[0])
   const exited = once(app!.process(), 'exit')
   await app!.evaluate(({ app }) => app.exit(1)).catch(() => undefined)
   await exited
   app = undefined
   await launchApp()
-  const afterExit = await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))
-  expect(afterExit.reports).toHaveLength(2)
-  expect(afterExit.reports[0].trigger).toBe('unexpected-shutdown')
-  expect(await readFile(reportsPath, 'utf8')).toContain('Crash evidence')
+  await recordDiagnosticTrace('unexpected-shutdown-recovery', async () => {
+    const afterExit = await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))
+    expect(afterExit.reports).toHaveLength(2)
+    expect(afterExit.reports[0].trigger).toBe('unexpected-shutdown')
+    expect(await readFile(reportsPath, 'utf8')).toContain('Crash evidence')
+    const shutdownReport = diagnosticReportSchema.parse(
+      JSON.parse(await readFile(reportsPath, 'utf8')).reports[0]
+    )
+    expect(JSON.stringify(shutdownReport.evidence)).toContain('Crash evidence')
+    await writeFile(
+      join(diagnosticArtifacts, 'unexpected-shutdown-report.json'),
+      JSON.stringify(shutdownReport, null, 2)
+    )
+    await page.getByRole('button', { name: 'Open Diagnostics', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'Diagnostics', exact: true })).toContainText(
+      'unexpected shutdown'
+    )
+    await page.screenshot({ path: join(diagnosticArtifacts, 'crash-recovery.png') })
+  })
+  await writeFile(
+    join(diagnosticArtifacts, 'crash-result.txt'),
+    'PASS: a real Electron renderer crash produced a report with Work Item evidence.\nPASS: forced app exit produced an unexpected-shutdown report on restart.\nTraces: renderer-crash.zip and unexpected-shutdown-recovery.zip.\n'
+  )
+  console.log(`Crash recovery demo output: ${diagnosticArtifacts}`)
 })
 
 test('Cubit branding is visible and the explicit data directory is preserved', async () => {
