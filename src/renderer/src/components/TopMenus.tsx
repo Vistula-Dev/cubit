@@ -143,7 +143,7 @@ function DesktopMenuTrigger({
         ref={(button) => {
           if (button) buttons.current.set(name, button)
         }}
-        className="rounded px-2 py-1 text-xs text-foreground-secondary hover:bg-background hover:text-foreground focus-visible:bg-background focus-visible:text-foreground"
+        className="flex items-center whitespace-nowrap rounded !px-2 !py-1 !text-xs !text-foreground-secondary hover:!bg-background hover:!text-foreground focus-visible:!bg-background focus-visible:!text-foreground"
         onMouseEnter={() => {
           if (opened && opened !== name) switched.current = true
           if (opened) setOpened(name)

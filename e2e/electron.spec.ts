@@ -258,6 +258,23 @@ test('Cubit branding is visible and the explicit data directory is preserved', a
 test('top menus expose existing actions, keyboard navigation and hidden-sidebar controls', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
   await expect(page.getByRole('navigation', { name: 'Application menus' })).toBeVisible()
+  const labels = await page
+    .getByRole('navigation', { name: 'Application menus' })
+    .getByRole('button')
+    .evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const range = document.createRange()
+        range.selectNodeContents(button)
+        const bounds = range.getBoundingClientRect()
+        return { left: bounds.left, right: bounds.right }
+      })
+    )
+  for (let index = 1; index < labels.length; index++) {
+    expect(labels[index].left - labels[index - 1].right).toBeGreaterThanOrEqual(15.5)
+  }
+  await page
+    .getByRole('navigation', { name: 'Application menus' })
+    .screenshot({ path: test.info().outputPath('top-menus.png') })
   const menu = (name: string): ReturnType<Page['getByRole']> =>
     page.getByRole('button', { name, exact: true })
   const item = (name: string): ReturnType<Page['getByRole']> =>
