@@ -17,6 +17,7 @@ import {
 } from '@mantine/core'
 import { ArrowClockwiseIcon, GearIcon, PlayIcon, StopIcon } from '@phosphor-icons/react'
 import UsageLimit from './UsageLimit'
+import { useWorkbenchCommands } from './useWorkbenchCommands'
 import SettingsContent from './SettingsContent'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
@@ -554,10 +555,33 @@ export default function ProviderSettings({
   compact?: boolean
 }): React.JSX.Element {
   const [opened, setOpened] = useState(false)
+  const open = (): void => setOpened(true)
+  useWorkbenchCommands(
+    [
+      { id: 'file.settings', run: open },
+      { id: 'view.appearance', run: open }
+    ],
+    compact
+  )
   useEffect(() => {
     const open = (): void => setOpened(true)
     window.addEventListener('open-provider-settings', open)
     return () => window.removeEventListener('open-provider-settings', open)
+  }, [])
+  useEffect(() => {
+    const key = (event: KeyboardEvent): void => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key === ','
+      ) {
+        event.preventDefault()
+        open()
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
   }, [])
   return (
     <>

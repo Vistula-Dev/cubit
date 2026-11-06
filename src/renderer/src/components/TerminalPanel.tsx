@@ -10,11 +10,12 @@ import {
   TerminalWindowIcon,
   XIcon
 } from '@phosphor-icons/react'
-import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
 import '@xterm/xterm/css/xterm.css'
 import type { TerminalScope } from '../../../shared/terminal'
 import type { TerminalInstance } from '../models/TerminalInstance'
 import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
+import { useTerminalMenuCommands } from './useTerminalMenuCommands'
 
 interface TerminalPanelProps {
   scope?: TerminalScope
@@ -331,9 +332,18 @@ function TerminalCommands({ terminals }: { terminals: Terminals }): React.JSX.El
   )
 }
 
-function TerminalShellPicker({ terminals }: { terminals: Terminals }): React.JSX.Element {
+interface ShellMenuControls {
+  shellMenuOpen: boolean
+  onShellMenuChange: (open: boolean) => void
+}
+
+function TerminalShellPicker({
+  terminals,
+  shellMenuOpen,
+  onShellMenuChange
+}: { terminals: Terminals } & ShellMenuControls): React.JSX.Element {
   return (
-    <Menu position="bottom-end">
+    <Menu position="bottom-end" opened={shellMenuOpen} onChange={onShellMenuChange}>
       <Menu.Target>
         <ActionIcon
           size="sm"
@@ -363,7 +373,10 @@ function TerminalShellPicker({ terminals }: { terminals: Terminals }): React.JSX
   )
 }
 
-function TerminalSessionActions({ terminals }: { terminals: Terminals }): React.JSX.Element {
+function TerminalSessionActions({
+  terminals,
+  ...shellMenu
+}: { terminals: Terminals } & ShellMenuControls): React.JSX.Element {
   return (
     <>
       <Group
@@ -379,7 +392,7 @@ function TerminalSessionActions({ terminals }: { terminals: Terminals }): React.
           disabled={terminals.busy || !terminals.shellId}
           onClick={() => void terminals.create()}
         />
-        <TerminalShellPicker terminals={terminals} />
+        <TerminalShellPicker terminals={terminals} {...shellMenu} />
       </Group>
       {terminals.projectGroups.reduce((count, group) => count + group.panes.length, 0) < 2 && (
         <TerminalTargetActions terminals={terminals} pane={terminals.active} />
@@ -409,10 +422,12 @@ function TerminalToolbar({
   terminals,
   maximized,
   onClose,
-  onMaximize
-}: Pick<TerminalPanelProps, 'maximized' | 'onClose' | 'onMaximize'> & {
-  terminals: Terminals
-}): React.JSX.Element {
+  onMaximize,
+  ...shellMenu
+}: ShellMenuControls &
+  Pick<TerminalPanelProps, 'maximized' | 'onClose' | 'onMaximize'> & {
+    terminals: Terminals
+  }): React.JSX.Element {
   return (
     <Group
       gap={4}
@@ -426,7 +441,7 @@ function TerminalToolbar({
           <TerminalWindowIcon aria-hidden size={15} className="text-foreground-secondary" />
         )}
       </div>
-      <TerminalSessionActions terminals={terminals} />
+      <TerminalSessionActions terminals={terminals} {...shellMenu} />
       <TerminalCommands terminals={terminals} />
       <TerminalPanelActions maximized={maximized} onClose={onClose} onMaximize={onMaximize} />
     </Group>
@@ -548,6 +563,12 @@ function TerminalGroups({
 export default function TerminalPanel(props: TerminalPanelProps): React.JSX.Element {
   const terminals = useTerminals(props.scope, props.open, props.onClose)
   const root = useRef<HTMLElement>(null)
+  const [shellMenuOpen, setShellMenuOpen] = useState(false)
+  useTerminalMenuCommands(terminals, {
+    ...props,
+    available: !!props.scope,
+    onSelectShell: () => setShellMenuOpen(true)
+  })
   useTerminalKeyboard(terminals, props, root)
   return (
     <section
@@ -557,6 +578,8 @@ export default function TerminalPanel(props: TerminalPanelProps): React.JSX.Elem
       ref={root}
     >
       <TerminalToolbar
+        shellMenuOpen={shellMenuOpen}
+        onShellMenuChange={setShellMenuOpen}
         terminals={terminals}
         maximized={props.maximized}
         onClose={props.onClose}

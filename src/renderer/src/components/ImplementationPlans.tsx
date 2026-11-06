@@ -2,6 +2,7 @@ import { useOpenConversation } from './conversationNavigationContext'
 import { Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
+import { useWorkbenchCommands } from './useWorkbenchCommands'
 import { StartImplementationModal } from './StartImplementationModal'
 import { isConversationTurnActive, type Conversation } from '../../../shared/conversations'
 import {
@@ -185,6 +186,23 @@ export function RetryConversationButton({
   label?: string
 }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
+  const run = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      await retry().catch(() => undefined)
+    } finally {
+      setBusy(false)
+    }
+  }
+  useWorkbenchCommands([
+    {
+      id: 'run.retry',
+      enabled: !disabled && !busy,
+      run: () => {
+        void run()
+      }
+    }
+  ])
   return (
     <Group justify="center" className="py-2">
       <Button
@@ -195,14 +213,7 @@ export function RetryConversationButton({
         leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
         disabled={disabled || busy}
         loading={busy}
-        onClick={async () => {
-          setBusy(true)
-          try {
-            await retry().catch(() => undefined)
-          } finally {
-            setBusy(false)
-          }
-        }}
+        onClick={() => void run()}
       >
         {label}
       </Button>

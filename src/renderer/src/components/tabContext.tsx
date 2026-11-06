@@ -10,6 +10,7 @@ export interface TabGuard {
 
 export interface TabControls {
   active: boolean
+  focused: boolean
   getDraft: () => string
   setDraft: (html: string) => void
   values: Record<string, unknown>

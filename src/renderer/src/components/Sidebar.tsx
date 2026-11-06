@@ -31,6 +31,7 @@ import SidebarIdeas, { type SidebarIdeasProps } from './SidebarIdeas'
 import ProviderSettings from './ProviderSettings'
 import UsageLimit from './UsageLimit'
 import SearchModal from './SearchModal'
+import { useWorkbenchCommands } from './useWorkbenchCommands'
 import {
   avatarTextColor,
   getConversationState,
@@ -294,6 +295,8 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
     void settingsRequest({ action: 'patch', patch: { 'sidebar.split': value } })
   }
   const [searchOpen, setSearchOpen] = useState(false)
+  const openSearch = (): void => setSearchOpen(true)
+  useWorkbenchCommands([{ id: 'go.search', run: openSearch }])
   const [usageOpen, setUsageOpen] = useState(false)
   const sorted = useMemo(
     () => [...conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
@@ -320,7 +323,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
         !event.shiftKey
       ) {
         event.preventDefault()
-        setSearchOpen(true)
+        openSearch()
       }
     }
     window.addEventListener('keydown', onShortcut, true)

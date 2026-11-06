@@ -4,6 +4,7 @@ import type { ConversationModelTarget } from '../../../shared/conversations'
 import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, GitDiffIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
+import { useWorkbenchCommands } from './useWorkbenchCommands'
 import { isConversationTurnActive, type Conversation } from '../../../shared/conversations'
 import { ConversationActionGroup } from './ConversationActionGroup'
 import { RetryConversationButton } from './ImplementationPlans'
@@ -111,6 +112,13 @@ function ImplementationButtons({
 }): React.JSX.Element {
   const { active, busy, changes, action, review, loaded } = controls
   const [modal, setModal] = useState(false)
+  const accept = (): void => {
+    if (review) void action('finishImplementation')
+    else setModal(true)
+  }
+  useWorkbenchCommands([
+    { id: 'run.accept', enabled: !active && !busy && loaded && !!changes?.hasChanges, run: accept }
+  ])
   return (
     <ConversationActionGroup label="Implementation actions">
       <Button
@@ -128,10 +136,7 @@ function ImplementationButtons({
         rightSection={<ArrowRightIcon aria-hidden size={16} />}
         loading={busy}
         disabled={active || busy || !loaded || !changes?.hasChanges}
-        onClick={() => {
-          if (review) void action('finishImplementation')
-          else setModal(true)
-        }}
+        onClick={accept}
       >
         Accept implementation
       </Button>

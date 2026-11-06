@@ -1,4 +1,5 @@
 import type { IdeaAPI } from '../shared/ideas'
+import type { EditingAPI } from '../shared/editing'
 import type { AgentRunAPI } from '../shared/agentRuns'
 import type { IntegrationsAPI } from '../shared/integrations/contracts'
 import type { SettingsAPI } from '../shared/settings'
@@ -10,6 +11,7 @@ import type { WorkspaceToolsAPI } from '../shared/workspaceTools'
 import type { WorkspaceWindowAPI } from '../shared/workspaceWindows'
 
 interface AppApi {
+  editing: EditingAPI
   ideas: IdeaAPI
   integrations: IntegrationsAPI
   settings: SettingsAPI

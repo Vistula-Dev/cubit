@@ -1,5 +1,6 @@
 import { ideaRequestSchema, ideaReplySchema, type IdeaAPI } from '../shared/ideas'
 import { contextBridge, ipcRenderer } from 'electron'
+import { editActionSchema, type EditingAPI } from '../shared/editing'
 import { githubRequestSchema, githubReplySchema } from '../shared/integrations/github/contracts'
 import type { IntegrationsAPI } from '../shared/integrations/contracts'
 import { clickUpReplySchema, clickUpRequestSchema } from '../shared/integrations/clickup/contracts'
@@ -33,6 +34,7 @@ import {
 } from '../shared/terminal'
 
 interface AppApi {
+  editing: EditingAPI
   ideas: IdeaAPI
   integrations: IntegrationsAPI
   settings: SettingsAPI
@@ -47,6 +49,9 @@ interface AppApi {
 
 // Custom APIs for renderer
 const api: AppApi = {
+  editing: {
+    execute: async (action) => ipcRenderer.invoke('editing:execute', editActionSchema.parse(action))
+  },
   ideas: {
     request: async (input) =>
       ideaReplySchema.parse(

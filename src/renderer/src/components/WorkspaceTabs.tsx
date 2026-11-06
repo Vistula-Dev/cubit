@@ -610,6 +610,7 @@ function useTabControls(
   tab: WorkspaceTab,
   tabs: WorkspaceTabs,
   active: boolean,
+  focused: boolean,
   inner = false
 ): TabControls {
   const {
@@ -652,13 +653,24 @@ function useTabControls(
   return useMemo(
     () => ({
       active,
+      focused,
       getDraft,
       setDraft,
       values: inner ? (tab.innerView?.values ?? {}) : tab.values,
       setValue,
       registerGuard
     }),
-    [active, getDraft, setDraft, tab.values, tab.innerView?.values, setValue, registerGuard, inner]
+    [
+      active,
+      focused,
+      getDraft,
+      setDraft,
+      tab.values,
+      tab.innerView?.values,
+      setValue,
+      registerGuard,
+      inner
+    ]
   )
 }
 
@@ -683,7 +695,7 @@ export function WorkspaceTabPane({
     activeTabId(tabs.session) === tab.id &&
     (inner ? tabs.session.innerFocusedId === tab.id : tabs.session.innerFocusedId !== tab.id)
   const supportingPanel = useTabSupportingPanel(focused)
-  const controls = useTabControls(tab, tabs, active, inner)
+  const controls = useTabControls(tab, tabs, active, focused, inner)
   const pane = useRef<HTMLDivElement>(null)
   const restored = useRef(false)
   useEffect(() => {

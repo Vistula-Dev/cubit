@@ -1,5 +1,7 @@
 import { flushSync } from 'react-dom'
 import type { SupportingPanelSection } from './components/supportingPanelContext'
+import { useWorkbenchCommands } from './components/useWorkbenchCommands'
+import { useWorkspaceMenuCommands } from './components/useWorkspaceMenuCommands'
 import { useIdeas, type IdeaState } from './utils/useIdeas'
 import IdeaView from './views/IdeaView'
 import IdeasView from './views/IdeasView'
@@ -775,6 +777,7 @@ function Workspace(): React.JSX.Element {
     []
   )
   const tabs = useWorkspaceTabs()
+  useWorkspaceMenuCommands(tabs)
   const { setSession } = tabs
   const conversations = useWorkspaceConversations(state)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
@@ -822,6 +825,52 @@ function Workspace(): React.JSX.Element {
         ? content.projectId
         : terminalWorkItem?.projectId
   const terminalProject = state.projects.find(({ id }) => id === terminalProjectId)
+  useWorkbenchCommands([
+    { id: 'file.newProject', enabled: ready, run: () => setNewProjectOpen(true) },
+    {
+      id: 'file.newIdea',
+      enabled: ready,
+      run: () => tabs.open({ kind: 'ideas', entityId: 'all' }, true)
+    },
+    {
+      id: 'file.newConversation',
+      enabled: ready && !!terminalProject,
+      run: () =>
+        tabs.open(
+          { kind: 'conversation', entityId: null, projectId: terminalProject?.id ?? null },
+          true
+        )
+    },
+    {
+      id: 'file.newWorkItem',
+      enabled: ready && !!terminalProject,
+      run: () => {
+        if (!terminalProject) return
+        tabs.open({ kind: 'project', entityId: terminalProject.id }, true)
+        setSession((current) => ({
+          ...current,
+          tabs: current.tabs.map((tab) =>
+            tab.id === activeTabId(current)
+              ? { ...tab, values: { ...tab.values, 'creating-work-item': true } }
+              : tab
+          )
+        }))
+      }
+    },
+    {
+      id: 'go.ideas',
+      enabled: ready,
+      run: () => tabs.open({ kind: 'ideas', entityId: 'all' }, true)
+    },
+    { id: 'go.inbox', enabled: ready, run: () => tabs.open({ kind: 'inbox' }, true) },
+    {
+      id: 'go.project',
+      enabled: !!terminalProject,
+      run: () => {
+        if (terminalProject) tabs.open({ kind: 'project', entityId: terminalProject.id }, true)
+      }
+    }
+  ])
   const terminalScope = terminalProject?.repositoryLocation
     ? { projectId: terminalProject.id, workItemId: terminalWorkItem?.id ?? null }
     : undefined

@@ -21,6 +21,7 @@ import {
   useSyncExternalStore
 } from 'react'
 import { TabContext, useTabGuard, useTabValue } from './tabContext'
+import { useWorkbenchCommands } from './useWorkbenchCommands'
 import { AttachmentQueue } from './AttachmentQueue'
 import { getAttachmentPolicy, validateAttachments } from '../../../shared/attachmentPolicy'
 import { ConversationAttachments } from './ConversationAttachments'
@@ -261,6 +262,15 @@ export function ConversationComposer({
     }
   }
 
+  useWorkbenchCommands([
+    {
+      id: 'run.stop',
+      enabled: active,
+      run: () => {
+        void onStop()
+      }
+    }
+  ])
   return (
     <Stack
       gap={0}
