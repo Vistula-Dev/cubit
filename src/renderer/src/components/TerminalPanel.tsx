@@ -16,6 +16,10 @@ import type { TerminalScope } from '../../../shared/terminal'
 import type { TerminalInstance } from '../models/TerminalInstance'
 import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
 import { useTerminalMenuCommands } from './useTerminalMenuCommands'
+import {
+  getCommandDefinition,
+  type WorkbenchCommandId
+} from '../models/workbenchCommandDefinitions'
 
 interface TerminalPanelProps {
   scope?: TerminalScope
@@ -24,6 +28,11 @@ interface TerminalPanelProps {
   onClose: () => void
   onOpen: () => void
   onMaximize: () => void
+}
+
+function terminalControlLabel(label: string, id: WorkbenchCommandId): string {
+  const shortcut = getCommandDefinition(id).shortcut
+  return shortcut ? `${label} (${shortcut})` : label
 }
 
 function TerminalAction({
@@ -132,13 +141,19 @@ function TerminalTargetActions({
   return (
     <>
       <TerminalAction
-        label={navigation ? 'Split terminal' : 'Split terminal (Ctrl+Shift+5)'}
+        label={
+          navigation ? 'Split terminal' : terminalControlLabel('Split terminal', 'terminal.split')
+        }
         icon={<ColumnsIcon />}
         disabled={terminals.busy || !pane}
         onClick={() => void terminals.create(true, pane?.shell.id, pane)}
       />
       <TerminalAction
-        label={navigation ? 'Close terminal' : 'Close active terminal (Ctrl+Shift+W)'}
+        label={
+          navigation
+            ? 'Close terminal'
+            : terminalControlLabel('Close active terminal', 'terminal.close')
+        }
         icon={<TrashIcon />}
         disabled={!pane}
         onClick={() => {
@@ -227,31 +242,24 @@ interface TerminalCommand {
   run: () => void
 }
 
+function sharedTerminalCommand(id: WorkbenchCommandId, run: () => void): TerminalCommand {
+  const { label, shortcut } = getCommandDefinition(id)
+  return { label: label.charAt(0) + label.slice(1).toLowerCase(), shortcut: shortcut ?? '', run }
+}
+
 function terminalCommands(terminals: Terminals): TerminalCommand[] {
   const active = terminals.active
   return [
-    {
-      label: 'Copy selection',
-      shortcut: 'Ctrl+Shift+C',
-      run: () => {
-        void active?.copy()
-      }
-    },
-    {
-      label: 'Paste',
-      shortcut: 'Ctrl+Shift+V',
-      run: () => {
-        void active?.paste()
-      }
-    },
-    { label: 'Select all', shortcut: 'Ctrl+Shift+A', run: () => active?.terminal.selectAll() },
-    {
-      label: 'Clear terminal',
-      shortcut: 'Ctrl+Shift+K',
-      run: () => {
-        void active?.clear()
-      }
-    },
+    sharedTerminalCommand('terminal.copy', () => {
+      void active?.copy()
+    }),
+    sharedTerminalCommand('terminal.paste', () => {
+      void active?.paste()
+    }),
+    sharedTerminalCommand('terminal.selectAll', () => active?.terminal.selectAll()),
+    sharedTerminalCommand('terminal.clear', () => {
+      void active?.clear()
+    }),
     {
       label: 'Scroll up a page',
       shortcut: 'Shift+PageUp',
@@ -282,14 +290,10 @@ function terminalCommands(terminals: Terminals): TerminalCommand[] {
       shortcut: 'Ctrl+Shift+Down',
       run: () => active?.jump(1)
     },
-    { label: 'Previous terminal', shortcut: 'Ctrl+PageUp', run: () => terminals.cycle(-1) },
-    { label: 'Next terminal', shortcut: 'Ctrl+PageDown', run: () => terminals.cycle(1) },
-    {
-      label: 'Previous split pane',
-      shortcut: 'Ctrl+Shift+[',
-      run: () => terminals.cycle(-1, true)
-    },
-    { label: 'Next split pane', shortcut: 'Ctrl+Shift+]', run: () => terminals.cycle(1, true) }
+    sharedTerminalCommand('terminal.previous', () => terminals.cycle(-1)),
+    sharedTerminalCommand('terminal.next', () => terminals.cycle(1)),
+    sharedTerminalCommand('terminal.previousPane', () => terminals.cycle(-1, true)),
+    sharedTerminalCommand('terminal.nextPane', () => terminals.cycle(1, true))
   ]
 }
 
@@ -387,7 +391,7 @@ function TerminalSessionActions({
         className="rounded-sm hover:bg-background-secondary focus-within:bg-background-secondary [&_button]:!bg-transparent"
       >
         <TerminalAction
-          label="New terminal (Ctrl+Shift+`)"
+          label={terminalControlLabel('New terminal', 'terminal.new')}
           icon={<PlusIcon />}
           disabled={terminals.busy || !terminals.shellId}
           onClick={() => void terminals.create()}
@@ -409,11 +413,18 @@ function TerminalPanelActions({
   return (
     <>
       <TerminalAction
-        label={`${maximized ? 'Restore' : 'Maximize'} panel (Ctrl+Shift+J)`}
+        label={terminalControlLabel(
+          `${maximized ? 'Restore' : 'Maximize'} panel`,
+          'terminal.maximize'
+        )}
         icon={maximized ? <ArrowsInSimpleIcon /> : <ArrowsOutSimpleIcon />}
         onClick={onMaximize}
       />
-      <TerminalAction label="Hide terminal panel (Ctrl+`)" icon={<XIcon />} onClick={onClose} />
+      <TerminalAction
+        label={terminalControlLabel('Hide terminal panel', 'view.terminal')}
+        icon={<XIcon />}
+        onClick={onClose}
+      />
     </>
   )
 }

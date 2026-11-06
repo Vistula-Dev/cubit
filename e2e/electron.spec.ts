@@ -348,6 +348,35 @@ async function compactMenuAction(menu: string, action: string): Promise<void> {
   await page.getByRole('menuitem', { name: action, exact: true }).click()
 }
 
+test('Edit Select All selects terminal output rather than the helper textarea', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await createAndOpenProject()
+  await topMenuAction('Terminal', 'New Terminal')
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  const input = panel.locator('.xterm:visible .xterm-helper-textarea')
+  await expect(input).toBeAttached()
+  await expect(
+    panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
+  ).toBeEnabled()
+  await input.pressSequentially('echo MENU_BUFFER')
+  await input.press('Enter')
+  await expect(panel.locator('.xterm-rows')).toContainText('MENU_BUFFER')
+  await topMenuAction('Edit', 'Select All')
+  await expect(panel.locator('.xterm-selection > div').first()).toBeAttached()
+})
+
+test('terminal menu editing restores shell input focus after closing', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await createAndOpenProject()
+  await topMenuAction('Terminal', 'New Terminal')
+  const input = page
+    .getByRole('region', { name: 'Terminal panel' })
+    .locator('.xterm:visible .xterm-helper-textarea')
+  await input.focus()
+  await topMenuAction('Terminal', 'Select All')
+  await expect(input).toBeFocused()
+})
+
 async function topMenuAction(menu: string, action: string): Promise<void> {
   await page.getByRole('button', { name: menu, exact: true }).click()
   await page.getByRole('menuitem', { name: action, exact: true }).click()
@@ -3685,8 +3714,9 @@ test('terminal close shortcut sees a new pane during its initial focus effect', 
   await page.keyboard.press('Control+Backquote')
   const panel = page.getByRole('region', { name: 'Terminal panel' })
   const ready = panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
-  await expect(ready).toBeEnabled()
   const retainedId = await panel.locator('[data-terminal-id]').getAttribute('data-terminal-id')
+  // The first pane can mount while its shell is still starting.
+  await expect(ready).toBeEnabled()
   await page.evaluate((retainedId) => {
     const nativeFocus = HTMLElement.prototype.focus
     HTMLElement.prototype.focus = function (options?: FocusOptions): void {

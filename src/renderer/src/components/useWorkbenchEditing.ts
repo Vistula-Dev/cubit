@@ -2,8 +2,17 @@ import { useEffect } from 'react'
 import type { Editor } from '@tiptap/core'
 import type { EditAction } from '../../../shared/editing'
 import { workbenchCommands } from '../models/WorkbenchCommands'
+import {
+  getCommandDefinition,
+  type WorkbenchCommandId
+} from '../models/workbenchCommandDefinitions'
 
 const richEditors = new WeakMap<HTMLElement, Editor>()
+const terminalEditingCommands: Partial<Record<EditAction, WorkbenchCommandId>> = {
+  copy: 'terminal.copy',
+  paste: 'terminal.paste',
+  selectAll: 'terminal.selectAll'
+}
 
 export function registerRichEditor(editor: Editor): () => void {
   const element = editor.view.dom
@@ -33,15 +42,16 @@ export function useWorkbenchEditing(): void {
         if (!target?.isConnected) return
         const savedRange = range
         target.focus({ preventScroll: true })
+        const terminalCommand = terminal ? terminalEditingCommands[action] : undefined
+        if (terminalCommand) {
+          workbenchCommands.execute(terminalCommand)
+          return
+        }
         if (
           action === 'selectAll' &&
           (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
         ) {
           target.select()
-          return
-        }
-        if (terminal && (action === 'copy' || action === 'paste' || action === 'selectAll')) {
-          workbenchCommands.execute(`terminal.${action}`)
           return
         }
         if (savedRange) {
@@ -61,23 +71,19 @@ export function useWorkbenchEditing(): void {
       }
       dispose = workbenchCommands.register(
         owner,
-        (['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll'] as const).map((action) => ({
-          id: `edit.${action}`,
-          shortcut:
-            terminal && action === 'copy'
-              ? 'Ctrl+Shift+C'
-              : terminal && action === 'paste'
-                ? 'Ctrl+Shift+V'
-                : terminal && action === 'selectAll'
-                  ? 'Ctrl+Shift+A'
-                  : undefined,
-          enabled:
-            !!target?.isConnected &&
-            (!terminal || action === 'copy' || action === 'paste' || action === 'selectAll') &&
-            (action === 'copy' || action === 'selectAll' || editable) &&
-            (!editor || (action !== 'undo' && action !== 'redo') || editor.can()[action]()),
-          run: () => execute(action)
-        }))
+        (['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll'] as const).map((action) => {
+          const terminalCommand = terminal ? terminalEditingCommands[action] : undefined
+          return {
+            id: `edit.${action}`,
+            shortcut: terminalCommand ? getCommandDefinition(terminalCommand).shortcut : undefined,
+            enabled:
+              !!target?.isConnected &&
+              (!terminal || !!terminalCommand) &&
+              (action === 'copy' || action === 'selectAll' || editable) &&
+              (!editor || (action !== 'undo' && action !== 'redo') || editor.can()[action]()),
+            run: () => execute(action)
+          }
+        })
       )
     }
     document.addEventListener('focusin', update)

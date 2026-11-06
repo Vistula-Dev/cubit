@@ -169,3 +169,12 @@ export interface WorkbenchCommand {
   label?: string
   shortcut?: string
 }
+
+export type WorkbenchCommandState = Omit<WorkbenchCommand, 'run' | 'enabled'> & { enabled: boolean }
+
+export function getCommandDefinition(id: WorkbenchCommandId): WorkbenchCommandDefinition {
+  const definitions: readonly WorkbenchCommandDefinition[] = commandDefinitions
+  const definition = definitions.find((entry) => entry.id === id)
+  if (!definition) throw new Error(`Unknown workbench command: ${id}`)
+  return definition
+}

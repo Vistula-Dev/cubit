@@ -17,14 +17,14 @@ test('unavailable commands never execute and replacements use the latest state',
   assert.equal(called, 2)
 })
 
-test('subscriptions publish stable snapshots and clean up commands', () => {
+test('command subscriptions publish stable presentation snapshots and clean up commands', () => {
   const commands = new WorkbenchCommands()
   let changed = 0
-  const unsubscribe = commands.subscribe(() => changed++)
-  const initial = commands.getSnapshot()
-  assert.equal(commands.getSnapshot(), initial)
+  const unsubscribe = commands.subscribe('go.search', () => changed++)
+  const initial = commands.getSnapshot('go.search')
+  assert.equal(initial, undefined)
   const dispose = commands.register(Symbol(), [{ id: 'go.search', run: () => {} }])
-  assert.notEqual(commands.getSnapshot(), initial)
+  assert.notEqual(commands.getSnapshot('go.search'), initial)
   assert.equal(changed, 1)
   dispose()
   assert.equal(commands.execute('go.search'), false)
@@ -32,4 +32,22 @@ test('subscriptions publish stable snapshots and clean up commands', () => {
   unsubscribe()
   commands.register(Symbol(), [])
   assert.equal(changed, 2)
+})
+
+test('unrelated command updates and replacement handlers do not redraw a command item', () => {
+  const commands = new WorkbenchCommands()
+  const owner = Symbol()
+  let called = 0
+  commands.register(owner, [{ id: 'go.search', run: () => called++ }])
+  const initial = commands.getSnapshot('go.search')
+  let changed = 0
+  commands.subscribe('go.search', () => changed++)
+  commands.register(Symbol(), [{ id: 'edit.undo', enabled: false, run: () => {} }])
+  commands.register(owner, [{ id: 'go.search', run: () => (called += 2) }])
+  assert.equal(commands.getSnapshot('go.search'), initial)
+  assert.equal(changed, 0)
+  commands.execute('go.search')
+  assert.equal(called, 2)
+  commands.register(owner, [{ id: 'go.search', enabled: false, run: () => {} }])
+  assert.equal(changed, 1)
 })

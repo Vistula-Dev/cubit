@@ -13,25 +13,31 @@ interface TerminalMenuOptions {
 export function useTerminalMenuCommands(terminals: Terminals, options: TerminalMenuOptions): void {
   const { active } = terminals
   const ready = options.available && !terminals.busy
+  const focusAfter =
+    (run: () => void): (() => void) =>
+    () => {
+      run()
+      active?.terminal.focus()
+    }
   useWorkbenchCommands([
     {
       id: 'terminal.copy',
       enabled: ready && !!active,
-      run: () => {
+      run: focusAfter(() => {
         void active?.copy()
-      }
+      })
     },
     {
       id: 'terminal.paste',
       enabled: ready && !!active,
-      run: () => {
+      run: focusAfter(() => {
         void active?.paste()
-      }
+      })
     },
     {
       id: 'terminal.selectAll',
       enabled: ready && !!active,
-      run: () => active?.terminal.selectAll()
+      run: focusAfter(() => active?.terminal.selectAll())
     },
     {
       id: 'terminal.new',
@@ -58,10 +64,9 @@ export function useTerminalMenuCommands(terminals: Terminals, options: TerminalM
     {
       id: 'terminal.clear',
       enabled: ready && !!active,
-      run: () => {
+      run: focusAfter(() => {
         void active?.clear()
-        active?.terminal.focus()
-      }
+      })
     },
     {
       id: 'terminal.previous',

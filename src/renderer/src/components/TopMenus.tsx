@@ -1,7 +1,7 @@
 import { ActionIcon, Menu, Popover, UnstyledButton } from '@mantine/core'
 import { CheckIcon, ListIcon } from '@phosphor-icons/react'
 import { useMediaQuery } from '@mantine/hooks'
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useRef, useState } from 'react'
 import { workbenchCommands } from '../models/WorkbenchCommands'
 import {
   commandDefinitions,
@@ -10,6 +10,7 @@ import {
   type WorkbenchMenuName
 } from '../models/workbenchCommandDefinitions'
 import { useWorkbenchEditing } from './useWorkbenchEditing'
+import { useWorkbenchCommand } from './useWorkbenchCommands'
 
 const dropdownClass = '!border-foreground-secondary/20 !bg-background-secondary !text-foreground'
 const itemClass =
@@ -21,8 +22,7 @@ function CommandItem({
 }: {
   definition: WorkbenchCommandDefinition
 }): React.JSX.Element {
-  const commands = useSyncExternalStore(workbenchCommands.subscribe, workbenchCommands.getSnapshot)
-  const command = commands.get(definition.id)
+  const command = useWorkbenchCommand(definition.id)
   const keys = command?.shortcut ?? definition.shortcut
   const shortcut = isMac ? keys?.replace('Ctrl', '⌘').replace('Alt', '⌥') : keys
   return (
