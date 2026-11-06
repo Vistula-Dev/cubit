@@ -56,6 +56,8 @@ export interface WorkspaceTabs {
   open: (content: TabContent, permanent?: boolean, sourceId?: string) => void
   close: (id: string, scope?: TabCloseScope) => void
   focus: (id: string, mode?: 'single' | 'toggle' | 'range') => void
+  adjacent: (step: number) => void
+  focusGroup: (side: SplitSide) => void
   focusView: (id: string, inner: boolean) => void
   pin: (id: string) => void
   reopen: () => void
@@ -208,6 +210,13 @@ export function useWorkspaceTabs(): WorkspaceTabs {
   }, [closing, getSession])
   const focus = (id: string, mode: 'single' | 'toggle' | 'range' = 'single'): void =>
     setSession((current) => selectTab(current, id, mode))
+  const adjacent = (step: number): void => setSession((current) => selectAdjacentTab(current, step))
+  const focusGroup = (side: SplitSide): void => {
+    const target = adjacentGroup(session, side)
+    const group = workspaceGroups(session.layout).find(({ id }) => id === target)
+    if (group?.activeId) focus(group.activeId)
+    else if (target) setSession((current) => ({ ...current, activeGroupId: target }))
+  }
   const focusView = (id: string, inner: boolean): void =>
     setSession((current) => ({
       ...selectTab(current, id, 'single'),
@@ -449,9 +458,7 @@ export function useWorkspaceTabs(): WorkspaceTabs {
             setSession((current) => moveTab(current, id, current.activeGroupId, beforeId))
           return
         }
-        setSession((current) =>
-          selectAdjacentTab(current, event.shiftKey || event.key === 'PageUp' ? -1 : 1)
-        )
+        adjacent(event.shiftKey || event.key === 'PageUp' ? -1 : 1)
         return
       }
       if (command && event.key.toLowerCase() === 'w' && id) {
@@ -468,9 +475,7 @@ export function useWorkspaceTabs(): WorkspaceTabs {
         const target = adjacentGroup(session, side)
         if (target) {
           consume()
-          const group = workspaceGroups(session.layout).find(({ id }) => id === target)!
-          if (group.activeId) focus(group.activeId)
-          else setSession((current) => ({ ...current, activeGroupId: target }))
+          focusGroup(side)
         }
         return
       }
@@ -491,7 +496,7 @@ export function useWorkspaceTabs(): WorkspaceTabs {
         ['ArrowLeft', 'ArrowRight'].includes(event.key)
       ) {
         consume()
-        setSession((current) => selectAdjacentTab(current, event.key === 'ArrowRight' ? 1 : -1))
+        adjacent(event.key === 'ArrowRight' ? 1 : -1)
       }
     }
     window.addEventListener('keydown', handleKey, true)
@@ -504,6 +509,8 @@ export function useWorkspaceTabs(): WorkspaceTabs {
     open,
     close,
     focus,
+    adjacent,
+    focusGroup,
     focusView,
     pin,
     reopen,

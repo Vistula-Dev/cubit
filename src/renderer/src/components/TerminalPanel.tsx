@@ -10,11 +10,16 @@ import {
   TerminalWindowIcon,
   XIcon
 } from '@phosphor-icons/react'
-import { useEffect, useEffectEvent, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
 import '@xterm/xterm/css/xterm.css'
 import type { TerminalScope } from '../../../shared/terminal'
 import type { TerminalInstance } from '../models/TerminalInstance'
 import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
+import { useTerminalMenuCommands } from './useTerminalMenuCommands'
+import {
+  getCommandDefinition,
+  type WorkbenchCommandId
+} from '../models/workbenchCommandDefinitions'
 
 interface TerminalPanelProps {
   scope?: TerminalScope
@@ -23,6 +28,11 @@ interface TerminalPanelProps {
   onClose: () => void
   onOpen: () => void
   onMaximize: () => void
+}
+
+function terminalControlLabel(label: string, id: WorkbenchCommandId): string {
+  const shortcut = getCommandDefinition(id).shortcut
+  return shortcut ? `${label} (${shortcut})` : label
 }
 
 function TerminalAction({
@@ -131,13 +141,19 @@ function TerminalTargetActions({
   return (
     <>
       <TerminalAction
-        label={navigation ? 'Split terminal' : 'Split terminal (Ctrl+Shift+5)'}
+        label={
+          navigation ? 'Split terminal' : terminalControlLabel('Split terminal', 'terminal.split')
+        }
         icon={<ColumnsIcon />}
         disabled={terminals.busy || !pane}
         onClick={() => void terminals.create(true, pane?.shell.id, pane)}
       />
       <TerminalAction
-        label={navigation ? 'Close terminal' : 'Close active terminal (Ctrl+Shift+W)'}
+        label={
+          navigation
+            ? 'Close terminal'
+            : terminalControlLabel('Close active terminal', 'terminal.close')
+        }
         icon={<TrashIcon />}
         disabled={!pane}
         onClick={() => {
@@ -226,31 +242,24 @@ interface TerminalCommand {
   run: () => void
 }
 
+function sharedTerminalCommand(id: WorkbenchCommandId, run: () => void): TerminalCommand {
+  const { label, shortcut } = getCommandDefinition(id)
+  return { label: label.charAt(0) + label.slice(1).toLowerCase(), shortcut: shortcut ?? '', run }
+}
+
 function terminalCommands(terminals: Terminals): TerminalCommand[] {
   const active = terminals.active
   return [
-    {
-      label: 'Copy selection',
-      shortcut: 'Ctrl+Shift+C',
-      run: () => {
-        void active?.copy()
-      }
-    },
-    {
-      label: 'Paste',
-      shortcut: 'Ctrl+Shift+V',
-      run: () => {
-        void active?.paste()
-      }
-    },
-    { label: 'Select all', shortcut: 'Ctrl+Shift+A', run: () => active?.terminal.selectAll() },
-    {
-      label: 'Clear terminal',
-      shortcut: 'Ctrl+Shift+K',
-      run: () => {
-        void active?.clear()
-      }
-    },
+    sharedTerminalCommand('terminal.copy', () => {
+      void active?.copy()
+    }),
+    sharedTerminalCommand('terminal.paste', () => {
+      void active?.paste()
+    }),
+    sharedTerminalCommand('terminal.selectAll', () => active?.terminal.selectAll()),
+    sharedTerminalCommand('terminal.clear', () => {
+      void active?.clear()
+    }),
     {
       label: 'Scroll up a page',
       shortcut: 'Shift+PageUp',
@@ -281,14 +290,10 @@ function terminalCommands(terminals: Terminals): TerminalCommand[] {
       shortcut: 'Ctrl+Shift+Down',
       run: () => active?.jump(1)
     },
-    { label: 'Previous terminal', shortcut: 'Ctrl+PageUp', run: () => terminals.cycle(-1) },
-    { label: 'Next terminal', shortcut: 'Ctrl+PageDown', run: () => terminals.cycle(1) },
-    {
-      label: 'Previous split pane',
-      shortcut: 'Ctrl+Shift+[',
-      run: () => terminals.cycle(-1, true)
-    },
-    { label: 'Next split pane', shortcut: 'Ctrl+Shift+]', run: () => terminals.cycle(1, true) }
+    sharedTerminalCommand('terminal.previous', () => terminals.cycle(-1)),
+    sharedTerminalCommand('terminal.next', () => terminals.cycle(1)),
+    sharedTerminalCommand('terminal.previousPane', () => terminals.cycle(-1, true)),
+    sharedTerminalCommand('terminal.nextPane', () => terminals.cycle(1, true))
   ]
 }
 
@@ -331,9 +336,18 @@ function TerminalCommands({ terminals }: { terminals: Terminals }): React.JSX.El
   )
 }
 
-function TerminalShellPicker({ terminals }: { terminals: Terminals }): React.JSX.Element {
+interface ShellMenuControls {
+  shellMenuOpen: boolean
+  onShellMenuChange: (open: boolean) => void
+}
+
+function TerminalShellPicker({
+  terminals,
+  shellMenuOpen,
+  onShellMenuChange
+}: { terminals: Terminals } & ShellMenuControls): React.JSX.Element {
   return (
-    <Menu position="bottom-end">
+    <Menu position="bottom-end" opened={shellMenuOpen} onChange={onShellMenuChange}>
       <Menu.Target>
         <ActionIcon
           size="sm"
@@ -363,7 +377,10 @@ function TerminalShellPicker({ terminals }: { terminals: Terminals }): React.JSX
   )
 }
 
-function TerminalSessionActions({ terminals }: { terminals: Terminals }): React.JSX.Element {
+function TerminalSessionActions({
+  terminals,
+  ...shellMenu
+}: { terminals: Terminals } & ShellMenuControls): React.JSX.Element {
   return (
     <>
       <Group
@@ -374,12 +391,12 @@ function TerminalSessionActions({ terminals }: { terminals: Terminals }): React.
         className="rounded-sm hover:bg-background-secondary focus-within:bg-background-secondary [&_button]:!bg-transparent"
       >
         <TerminalAction
-          label="New terminal (Ctrl+Shift+`)"
+          label={terminalControlLabel('New terminal', 'terminal.new')}
           icon={<PlusIcon />}
           disabled={terminals.busy || !terminals.shellId}
           onClick={() => void terminals.create()}
         />
-        <TerminalShellPicker terminals={terminals} />
+        <TerminalShellPicker terminals={terminals} {...shellMenu} />
       </Group>
       {terminals.projectGroups.reduce((count, group) => count + group.panes.length, 0) < 2 && (
         <TerminalTargetActions terminals={terminals} pane={terminals.active} />
@@ -396,11 +413,18 @@ function TerminalPanelActions({
   return (
     <>
       <TerminalAction
-        label={`${maximized ? 'Restore' : 'Maximize'} panel (Ctrl+Shift+J)`}
+        label={terminalControlLabel(
+          `${maximized ? 'Restore' : 'Maximize'} panel`,
+          'terminal.maximize'
+        )}
         icon={maximized ? <ArrowsInSimpleIcon /> : <ArrowsOutSimpleIcon />}
         onClick={onMaximize}
       />
-      <TerminalAction label="Hide terminal panel (Ctrl+`)" icon={<XIcon />} onClick={onClose} />
+      <TerminalAction
+        label={terminalControlLabel('Hide terminal panel', 'view.terminal')}
+        icon={<XIcon />}
+        onClick={onClose}
+      />
     </>
   )
 }
@@ -409,10 +433,12 @@ function TerminalToolbar({
   terminals,
   maximized,
   onClose,
-  onMaximize
-}: Pick<TerminalPanelProps, 'maximized' | 'onClose' | 'onMaximize'> & {
-  terminals: Terminals
-}): React.JSX.Element {
+  onMaximize,
+  ...shellMenu
+}: ShellMenuControls &
+  Pick<TerminalPanelProps, 'maximized' | 'onClose' | 'onMaximize'> & {
+    terminals: Terminals
+  }): React.JSX.Element {
   return (
     <Group
       gap={4}
@@ -426,7 +452,7 @@ function TerminalToolbar({
           <TerminalWindowIcon aria-hidden size={15} className="text-foreground-secondary" />
         )}
       </div>
-      <TerminalSessionActions terminals={terminals} />
+      <TerminalSessionActions terminals={terminals} {...shellMenu} />
       <TerminalCommands terminals={terminals} />
       <TerminalPanelActions maximized={maximized} onClose={onClose} onMaximize={onMaximize} />
     </Group>
@@ -548,6 +574,12 @@ function TerminalGroups({
 export default function TerminalPanel(props: TerminalPanelProps): React.JSX.Element {
   const terminals = useTerminals(props.scope, props.open, props.onClose)
   const root = useRef<HTMLElement>(null)
+  const [shellMenuOpen, setShellMenuOpen] = useState(false)
+  useTerminalMenuCommands(terminals, {
+    ...props,
+    available: !!props.scope,
+    onSelectShell: () => setShellMenuOpen(true)
+  })
   useTerminalKeyboard(terminals, props, root)
   return (
     <section
@@ -557,6 +589,8 @@ export default function TerminalPanel(props: TerminalPanelProps): React.JSX.Elem
       ref={root}
     >
       <TerminalToolbar
+        shellMenuOpen={shellMenuOpen}
+        onShellMenuChange={setShellMenuOpen}
         terminals={terminals}
         maximized={props.maximized}
         onClose={props.onClose}

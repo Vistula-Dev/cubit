@@ -6,6 +6,8 @@ import type { TerminalScope } from '../../../shared/terminal'
 import { SupportingPanelContext, type SupportingPanelSection } from './supportingPanelContext'
 import { useSupportingTabs } from './useSupportingTabs'
 import { useSavedState } from '../utils/useSavedState'
+import TopMenus from './TopMenus'
+import { useWorkbenchCommands } from './useWorkbenchCommands'
 const isMac = navigator.platform.startsWith('Mac')
 const minimumNavigationWidth = 224
 const minimumSupportWidth = 160
@@ -241,11 +243,7 @@ function TitleBar({
     >
       <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden text-foreground-secondary">
         <SquaresFourIcon aria-hidden className="shrink-0 text-foreground" size={18} />
-        <nav aria-hidden className="hidden items-center gap-3 text-xs xl:flex">
-          {['File', 'Edit', 'Selection', 'View', 'Go', 'Run', 'Terminal', 'Help'].map((label) => (
-            <span key={label}>{label}</span>
-          ))}
-        </nav>
+        <TopMenus />
       </div>
       <div
         aria-label={`Workspace: ${context}`}
@@ -290,6 +288,14 @@ export default function WorkbenchLayout({
   )
   const closeTerminal = useCallback(() => setTerminalOpen(false), [setTerminalOpen])
   const panelVisible = terminalOpen && !!terminalScope
+  const toggleNavigation = (): void => setNavigationOpen((current) => !current)
+  const toggleSupport = (): void => setSupportOpen((current) => !current)
+  const toggleTerminal = (): void => setTerminalOpen((current) => !current)
+  useWorkbenchCommands([
+    { id: 'view.navigation', checked: navigationOpen, run: toggleNavigation },
+    { id: 'view.support', checked: supportOpen, run: toggleSupport },
+    { id: 'view.terminal', checked: panelVisible, enabled: !!terminalScope, run: toggleTerminal }
+  ])
   const [terminalHeight, setTerminalHeight] = useSavedState('workspace-terminalHeight', 192)
   const { controls, tabs } = useSupportingTabs(supportingContextKey, supportingSections, () =>
     setSupportOpen(true)
@@ -303,8 +309,8 @@ export default function WorkbenchLayout({
         (isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
       ) {
         event.preventDefault()
-        if (event.altKey) setSupportOpen((current) => !current)
-        else setNavigationOpen((current) => !current)
+        if (event.altKey) toggleSupport()
+        else toggleNavigation()
       } else if (
         !event.altKey &&
         ((event.code === 'Backquote' && event.ctrlKey && !event.metaKey) ||
@@ -312,12 +318,12 @@ export default function WorkbenchLayout({
             (isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)))
       ) {
         event.preventDefault()
-        setTerminalOpen((current) => !current)
+        if (terminalScope) toggleTerminal()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [setNavigationOpen, setSupportOpen, setTerminalOpen])
+  })
 
   return (
     <SupportingPanelContext.Provider value={controls}>
@@ -325,9 +331,9 @@ export default function WorkbenchLayout({
         <TitleBar
           context={context}
           navigationOpen={navigationOpen}
-          onToggleNavigation={() => setNavigationOpen((current) => !current)}
-          onToggleSupport={() => setSupportOpen((current) => !current)}
-          onToggleTerminal={() => setTerminalOpen((current) => !current)}
+          onToggleNavigation={toggleNavigation}
+          onToggleSupport={toggleSupport}
+          onToggleTerminal={toggleTerminal}
           supportOpen={supportOpen}
           terminalOpen={panelVisible}
           terminalAvailable={!!terminalScope}
@@ -344,7 +350,12 @@ export default function WorkbenchLayout({
               : 'minmax(0, 1fr)'
           }}
         >
-          {navigationOpen && navigation}
+          <div
+            className="row-span-2 flex min-h-0 [&>aside]:w-full"
+            style={{ display: navigationOpen ? undefined : 'none' }}
+          >
+            {navigation}
+          </div>
           <section
             className={`row-start-1 flex min-h-0 flex-col overflow-hidden rounded-sm border ${hasContent ? 'border-foreground-secondary/20 bg-background' : 'border-transparent'}`}
             style={{ gridColumn: navigationOpen ? 2 : 1 }}

@@ -47,6 +47,7 @@ import {
   type Ref
 } from 'react'
 import { ConversationSkillMention } from './ConversationSkillMention'
+import { registerRichEditor } from './useWorkbenchEditing'
 import { ConversationSkillMenu } from './ConversationSkillMenu'
 import type { ConversationSkillContext } from './useConversationSkills'
 
@@ -457,6 +458,8 @@ export function WorkItemDescriptionEditor({
     },
     shouldRerenderOnTransaction: !hideToolbar
   })
+
+  useEffect(() => (editor ? registerRichEditor(editor) : undefined), [editor])
 
   useImperativeHandle(
     editorRef,

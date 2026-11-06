@@ -18,6 +18,7 @@ import { registerSettings } from './settings/registerSettings'
 import { providerIds } from '../shared/providers'
 import { resetPersistentState } from './persistence/resetPersistentState'
 import { registerIntegrations } from './integrations/registerIntegrations'
+import { editActionSchema } from '../shared/editing'
 
 app.setName('Cubit')
 app.setPath(
@@ -161,6 +162,16 @@ app.whenReady().then(async () => {
   const persistence = new PersistenceService(app.getPath('userData'))
   const projects = new ProjectService(persistence)
   const trusted = (window: BrowserWindow, url: string): boolean => url === windowUrls.get(window.id)
+  ipcMain.handle('editing:execute', (event, input: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !window ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !trusted(window, event.senderFrame.url)
+    )
+      throw new Error('Untrusted editing request.')
+    event.sender[editActionSchema.parse(input)]()
+  })
   const settings = new SettingsStore(app.getPath('userData'))
   await settings.load()
   registerSettings(settings, trusted, async () => {

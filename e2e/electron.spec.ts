@@ -96,6 +96,7 @@ lines.on('line', (line) => {
   }
   if (request.method === 'turn/start') {
     const id = 'fake-turn-' + ++turn
+    const menuWait = request.params.input.some(item => item.type === 'text' && item.text.includes('MENU_WAIT'))
     const reviewStatus = request.params.input.some(item => item.type === 'text' && item.text.includes('No implementation changes remain')) ? 'none' : 'required'
     const planResponse = request.params.input.find((item) => item.type === 'text' && item.text.startsWith('PLAN_RESPONSE:'))?.text.slice('PLAN_RESPONSE:'.length)
     const specificationPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Draft an Idea specification'))?.text
@@ -161,7 +162,7 @@ lines.on('line', (line) => {
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
-    }, implementation ? 2000 : specificationDelay ? specificationDelay + 200 : 700))
+    }, menuWait ? 60_000 : implementation ? 2000 : specificationDelay ? specificationDelay + 200 : 700))
     pendingTurns.set(id, timers)
   }
 })
@@ -252,6 +253,195 @@ test('Cubit branding is visible and the explicit data directory is preserved', a
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toContainText('Cubit')
   expect(await app!.evaluate(({ app }) => app.getName())).toBe('Cubit')
   expect(await app!.evaluate(({ app }) => app.getPath('userData'))).toBe(userData)
+})
+
+test('top menus expose existing actions, keyboard navigation and hidden-sidebar controls', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await expect(page.getByRole('navigation', { name: 'Application menus' })).toBeVisible()
+  const labels = await page
+    .getByRole('navigation', { name: 'Application menus' })
+    .getByRole('button')
+    .evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const range = document.createRange()
+        range.selectNodeContents(button)
+        const bounds = range.getBoundingClientRect()
+        return { left: bounds.left, right: bounds.right }
+      })
+    )
+  for (let index = 1; index < labels.length; index++) {
+    expect(labels[index].left - labels[index - 1].right).toBeGreaterThanOrEqual(15.5)
+  }
+  await page
+    .getByRole('navigation', { name: 'Application menus' })
+    .screenshot({ path: test.info().outputPath('top-menus.png') })
+  const menu = (name: string): ReturnType<Page['getByRole']> =>
+    page.getByRole('button', { name, exact: true })
+  const item = (name: string): ReturnType<Page['getByRole']> =>
+    page.getByRole('menuitem', { name, exact: true })
+  await menu('File').click()
+  await expect(item('New Work Item…')).toBeDisabled()
+  await item('New Project…').click()
+  await expect(page.getByRole('dialog', { name: 'New Project' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await menu('View').click()
+  await item('Left Sidebar').click()
+  await expect(page.getByRole('complementary', { name: 'Main navigation' })).toBeHidden()
+  await menu('File').click()
+  await item('Settings…').click()
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+,')
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await menu('Go').click()
+  await item('Search…').click()
+  await expect(
+    page.getByRole('textbox', { name: 'Search projects, work items, and conversations' })
+  ).toBeVisible()
+  await page.keyboard.press('Escape')
+  await menu('File').focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(menu('Edit')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(item('Undo')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await menu('Go').click()
+  await item('Ideas').click()
+  await expect(page.getByRole('heading', { name: 'Ideas', exact: true })).toBeVisible()
+  await menu('File').click()
+  await item('Close Tab').click()
+  await expect(page.getByRole('heading', { name: 'Ideas', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Control+Shift+T')
+  await expect(page.getByRole('heading', { name: 'Ideas', exact: true })).toBeVisible()
+  await menu('Run').click()
+  await expect(item('Stop')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await menu('Terminal').click()
+  await expect(item('New Terminal')).toBeDisabled()
+})
+
+test('top menus remain accessible in narrow windows', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(600, 670))
+  await page.getByRole('button', { name: 'Application menu', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Go', exact: true }).hover()
+  await page.getByRole('menuitem', { name: 'Ideas', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Ideas', exact: true })).toBeAttached()
+  await compactMenuAction('View', 'Left Sidebar')
+  await compactMenuAction('View', 'Right Sidebar')
+  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
+  await title.fill('Narrow title')
+  await compactMenuAction('Edit', 'Select All')
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+  await expect(title).toBeFocused()
+  await page.keyboard.type('Replacement')
+  await expect(title).toHaveValue('Replacement')
+  await page.getByRole('button', { name: 'Application menu', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'File', exact: true }).hover()
+  await page.getByRole('menuitem', { name: 'New Project…', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'New Project' })).toBeVisible()
+})
+
+async function compactMenuAction(menu: string, action: string): Promise<void> {
+  await page.getByRole('button', { name: 'Application menu', exact: true }).click()
+  await page.getByRole('menuitem', { name: menu, exact: true }).hover()
+  await page.getByRole('menuitem', { name: action, exact: true }).click()
+}
+
+test('Edit Select All selects terminal output rather than the helper textarea', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await createAndOpenProject()
+  await topMenuAction('Terminal', 'New Terminal')
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  const input = panel.locator('.xterm:visible .xterm-helper-textarea')
+  await expect(input).toBeAttached()
+  await expect(
+    panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
+  ).toBeEnabled()
+  await input.pressSequentially('echo MENU_BUFFER')
+  await input.press('Enter')
+  await expect(panel.locator('.xterm-rows')).toContainText('MENU_BUFFER')
+  await topMenuAction('Edit', 'Select All')
+  await expect(panel.locator('.xterm-selection > div').first()).toBeAttached()
+})
+
+test('terminal menu editing restores shell input focus after closing', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await createAndOpenProject()
+  await topMenuAction('Terminal', 'New Terminal')
+  const input = page
+    .getByRole('region', { name: 'Terminal panel' })
+    .locator('.xterm:visible .xterm-helper-textarea')
+  await input.focus()
+  await topMenuAction('Terminal', 'Select All')
+  await expect(input).toBeFocused()
+})
+
+async function topMenuAction(menu: string, action: string): Promise<void> {
+  await page.getByRole('button', { name: menu, exact: true }).click()
+  await page.getByRole('menuitem', { name: action, exact: true }).click()
+}
+
+test('top menus preserve focused text selection and rich editor history', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await topMenuAction('File', 'New Idea…')
+  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
+  await title.fill('Original title')
+  await topMenuAction('Edit', 'Select All')
+  await page.keyboard.type('Replacement title')
+  await expect(title).toHaveValue('Replacement title')
+  await createAndOpenProject()
+  await topMenuAction('File', 'New Work Item…')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Menu work item')
+  await dialog.getByRole('button', { name: 'Create Work Item', exact: true }).click()
+  await expect(page.getByRole('main').getByText('Menu work item', { exact: true })).toBeVisible()
+  await topMenuAction('File', 'New Conversation')
+  const editor = page.getByRole('textbox', { name: 'Message Codex', exact: true })
+  await editor.fill('Original message')
+  await editor.press('End')
+  await editor.pressSequentially(' addition')
+  await topMenuAction('Edit', 'Undo')
+  await expect(editor).not.toContainText('addition')
+  await editor.press('Control+Shift+z')
+  await expect(editor).toContainText('addition')
+  await topMenuAction('View', 'Split Editor Right')
+  await expect(page.getByRole('textbox', { name: 'Message Codex', exact: true })).toHaveCount(2)
+  await topMenuAction('View', 'Editor Layout')
+  await page.getByRole('menuitem', { name: 'Single Group', exact: true }).click()
+})
+
+test('top menus run controls follow the focused pane and terminal actions use existing sessions', async () => {
+  test.setTimeout(60_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 900))
+  await createAndOpenProject()
+  await topMenuAction('Terminal', 'New Terminal')
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await topMenuAction('Terminal', 'Clear Terminal')
+  await expect(panel.locator('.xterm:visible .xterm-helper-textarea')).toBeFocused()
+  await topMenuAction('Terminal', 'Split Terminal')
+  await expect(panel.locator('.xterm:visible')).toHaveCount(2)
+  await topMenuAction('Terminal', 'Close Active Terminal')
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await topMenuAction('Terminal', 'Select Shell…')
+  await expect(page.getByRole('menu')).toContainText(/PowerShell|Command Prompt|bash|zsh/)
+  await page.keyboard.press('Escape')
+  await topMenuAction('View', 'Terminal Panel')
+  await topMenuAction('File', 'New Conversation')
+  await page.getByRole('combobox', { name: 'Model Target' }).click()
+  await page.getByRole('option', { name: /Fake Model/ }).click()
+  await page.getByRole('textbox', { name: 'Message Codex', exact: true }).fill('MENU_WAIT')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await topMenuAction('View', 'Split Editor Right')
+  await topMenuAction('Go', 'Current Project')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Stop', exact: true })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await page.getByRole('textbox', { name: 'Message Codex', exact: true }).click()
+  await topMenuAction('Run', 'Stop')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
 })
 
 async function editIdeaSpecification(): Promise<void> {
@@ -3581,8 +3771,9 @@ test('terminal close shortcut sees a new pane during its initial focus effect', 
   await page.keyboard.press('Control+Backquote')
   const panel = page.getByRole('region', { name: 'Terminal panel' })
   const ready = panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
-  await expect(ready).toBeEnabled()
   const retainedId = await panel.locator('[data-terminal-id]').getAttribute('data-terminal-id')
+  // The first pane can mount while its shell is still starting.
+  await expect(ready).toBeEnabled()
   await page.evaluate((retainedId) => {
     const nativeFocus = HTMLElement.prototype.focus
     HTMLElement.prototype.focus = function (options?: FocusOptions): void {
@@ -6535,8 +6726,12 @@ test('workspace restores tab order, selection, work item drafts, scroll and pane
   await resize.press('ArrowRight')
   const width = await resize.getAttribute('aria-valuenow')
   await page.keyboard.press('Control+Alt+b')
-  await page.keyboard.press('Control+j')
+  await expect(
+    page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)', exact: true })
+  ).toBeDisabled()
   await strip.getByRole('tab', { name: /Restore item|Retained draft/ }).click()
+  await page.keyboard.press('Control+j')
+  await expect(page.getByRole('region', { name: 'Terminal panel' })).toBeVisible()
   await app!.close()
   await launchApp()
   const restoredStrip = page.getByRole('tablist', { name: 'Workspace tabs' })
