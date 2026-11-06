@@ -22,7 +22,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ConversationView, { type ConversationSelection } from './views/ConversationView'
 import type { CreateWorkItemRequest, ProjectReply, ProjectRequest } from '../../shared/projects'
 import type { ProjectCheck } from '../../shared/checks'
-import { NewProjectModal } from './views/ProjectsView'
+import { NewProjectModal, type CreateProject } from './views/ProjectsView'
 import { Stack, Text, Title } from '@mantine/core'
 import { useWorkspaceTabs, type WorkspaceTabs } from './components/useWorkspaceTabs'
 import { UnsavedTabModal } from './components/WorkspaceTabs'
@@ -33,7 +33,7 @@ import { activeTabId, pruneWorkspace, type WorkspaceTab } from './models/workspa
 interface AppState {
   agentRuns: AgentRunSnapshot[]
   cancelAgentRun: (runId: string) => void
-  createProject: (request: ProjectRequest) => Promise<string | null>
+  createProject: CreateProject
   createWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>
   deleteProject: (project: Project) => Promise<void>
   deleteWorkItem: (workItem: WorkItem) => Promise<void>
@@ -215,8 +215,9 @@ function useAppState(): AppState {
     return unsubscribe
   }, [isLoaded, receiveAgentRun])
 
-  const createProject = async (request: ProjectRequest): Promise<string | null> => {
+  const createProject: CreateProject = async (request, onCreated) => {
     const reply = await sendRequest(request)
+    if (reply?.ok && reply.project) onCreated?.(reply.project.id)
     return reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
   }
 
@@ -588,6 +589,7 @@ function WorkspaceTabContent({
       const idea = ideas.ideas.find((idea) => idea.id === content.entityId)
       return idea ? (
         <IdeaView
+          onCreateProject={state.createProject}
           workItems={state.workItems}
           onOpenWorkItem={(id) => tabs.open({ kind: 'workItem', entityId: id }, true, tab.id)}
           onSections={onIdeaSections}

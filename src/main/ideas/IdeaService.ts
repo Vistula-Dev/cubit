@@ -40,11 +40,12 @@ export class IdeaService {
     if (
       parsed.success &&
       (parsed.data.action === 'generate' ||
+        parsed.data.action === 'projectDefaults' ||
         parsed.data.action === 'extract' ||
         parsed.data.action === 'generateBreakdown')
     ) {
       const command = parsed.data
-      const key = `${command.ideaId}:${command.action === 'extract' ? 'discovery' : 'artifact'}`
+      const key = `${command.ideaId}:${command.action === 'extract' || command.action === 'projectDefaults' ? 'discovery' : 'artifact'}`
       if (this.generations.has(key))
         return Promise.resolve({ ok: false, error: 'Idea generation is already active.' })
       const generation = { cancelled: false }
@@ -65,7 +66,7 @@ export class IdeaService {
   }
 
   private async generate(
-    command: Extract<IdeaRequest, { action: 'generate' | 'extract' }>,
+    command: Extract<IdeaRequest, { action: 'generate' | 'extract' | 'projectDefaults' }>,
     assertActive: () => void
   ): Promise<IdeaReply> {
     try {
@@ -78,6 +79,8 @@ export class IdeaService {
       if (!loaded.ok) throw new Error(loaded.error.message)
       const idea = loaded.value.ideas.find(({ id }) => id === command.ideaId)
       if (!idea || idea.archived) throw new Error('Open an active Idea before drafting.')
+      if (command.action === 'projectDefaults' && idea.projectId)
+        throw new Error('This Idea already has a Project.')
       if (
         command.action === 'generate' &&
         (idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId
@@ -96,13 +99,21 @@ export class IdeaService {
           ? {
               generatedContent: generated!.content
             }
-          : {
-              discussionSuggestions: await this.conversations.extractIdeaDiscussion(
-                idea,
-                records,
-                command.conversationId
-              )
-            }
+          : command.action === 'projectDefaults'
+            ? {
+                projectDefaults: await this.conversations.suggestIdeaProject(
+                  idea,
+                  records,
+                  command.conversationId
+                )
+              }
+            : {
+                discussionSuggestions: await this.conversations.extractIdeaDiscussion(
+                  idea,
+                  records,
+                  command.conversationId
+                )
+              }
       await this.conversations.flushIdeaConversations(idea.conversationIds)
       assertActive()
       const current = await this.persistence.load()
@@ -192,6 +203,7 @@ export class IdeaService {
       } else if (
         command.action !== 'state' &&
         command.action !== 'generate' &&
+        command.action !== 'projectDefaults' &&
         command.action !== 'extract'
       ) {
         if (command.action === 'attach') await this.projects.executionDirectory(command.projectId)
@@ -272,7 +284,7 @@ export class IdeaService {
   private apply(
     command: Exclude<
       IdeaRequest,
-      | { action: 'state' | 'create' | 'generate' | 'extract' }
+      | { action: 'state' | 'create' | 'generate' | 'extract' | 'projectDefaults' }
       | import('./IdeaDeliveryService.ts').DeliveryRequest
     >,
     idea: Idea,

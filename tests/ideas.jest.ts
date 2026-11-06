@@ -92,6 +92,11 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     send({id:m.id,result:{turn:{id,status:'inProgress'}}});
     let answer = context;
     const prompt = p.input.find(item => item.type === 'text')?.text ?? '';
+    if (prompt.startsWith('Suggest Project creation defaults')) {
+      const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
+      if (!prompt.includes('noun phrase') || !prompt.includes('human chose a Project name')) throw Error('Missing naming instructions');
+      answer = evidence.title === 'Bad project defaults' ? JSON.stringify({name:'',description:123}) : JSON.stringify({name:'Action Tracker',description:'A TypeScript desktop application for tracking actions.'});
+    }
     if (prompt.startsWith('Draft an Idea specification')) {
       const methodPath = require('node:path').join(process.cwd(),'method','SKILL.md');
       if (require('node:fs').existsSync(methodPath) && !p.input.some(item => item.type === 'skill' && item.path === methodPath)) throw Error('Missing selected specification method');
@@ -556,6 +561,54 @@ async function prepareDraft(
   await waitForTurn(idea.conversationIds[0])
   return idea
 }
+
+test('Project defaults require discussion and only suggest values without creating or attaching a Project', async () => {
+  const idea = await prepareDraft()
+  await conversations.flushIdeaConversations(idea.conversationIds)
+  const before = await persistence.load()
+  const result = await ideas.request({
+    action: 'projectDefaults',
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0]
+  })
+  expect(result).toMatchObject({
+    ok: true,
+    projectDefaults: {
+      name: 'Action Tracker',
+      description: 'A TypeScript desktop application for tracking actions.'
+    }
+  })
+  expect(await persistence.load()).toEqual(before)
+  const fresh = await ideas.request({ action: 'create', objective: 'No discussion yet' })
+  if (!fresh.ok) throw new Error(fresh.error)
+  const untouched = fresh.ideas.at(-1)!
+  expect(
+    await ideas.request({
+      action: 'projectDefaults',
+      ideaId: untouched.id,
+      conversationId: untouched.conversationIds[0]
+    })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('Discuss') })
+})
+
+test('invalid Project defaults are rejected and can be retried without side effects', async () => {
+  const idea = await prepareDraft('Bad project defaults')
+  const request = {
+    action: 'projectDefaults',
+    ideaId: idea.id,
+    conversationId: idea.conversationIds[0]
+  } as const
+  for (let attempt = 0; attempt < 2; attempt++) {
+    expect(await ideas.request(request)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('invalid content')
+    })
+  }
+  expect(await persistence.load()).toMatchObject({
+    ok: true,
+    value: { projects: [], ideas: [expect.objectContaining({ projectId: null })] }
+  })
+})
 
 test('attaching an Idea refreshes its catalog in the new main-owned Project directory', async () => {
   const skillEvents: ConversationSkillsEvent[] = []

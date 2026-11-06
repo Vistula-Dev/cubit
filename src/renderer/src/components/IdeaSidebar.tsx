@@ -21,6 +21,7 @@ import {
 } from './IdeaDiscussionSuggestions'
 import { SourceLinks } from './IdeaSources'
 import { IdeaIconButton } from './IdeaIconButton'
+import { IdeaProjectCreator } from './IdeaProjectCreator'
 
 function HumanAnswerInput({ answer }: { answer: string | null }): React.JSX.Element {
   const input = useRef<HTMLTextAreaElement>(null)
@@ -239,6 +240,7 @@ function IdeaIdentity(props: IdeaSidebarContext): React.JSX.Element {
           />
         </Group>
         <Text size="sm">{project?.name ?? 'No project attached'}</Text>
+        {!props.idea.projectId && <IdeaProjectCreator {...props} />}
       </Stack>
     </>
   )

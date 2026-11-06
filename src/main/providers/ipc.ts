@@ -89,6 +89,7 @@ export async function registerProviders(
       'action' in input &&
       input.action !== 'state' &&
       input.action !== 'generate' &&
+      input.action !== 'projectDefaults' &&
       input.action !== 'extract'
     )
       for (const other of BrowserWindow.getAllWindows())

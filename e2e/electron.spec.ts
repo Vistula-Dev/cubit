@@ -129,6 +129,14 @@ lines.on('line', (line) => {
       }],deferrals:[]})
     }
     let extractionResponse
+    const projectPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Suggest Project creation defaults'))?.text
+    let projectResponse
+    if (projectPrompt) {
+      const context = JSON.parse(projectPrompt.split('\nContext:\n')[1])
+      projectResponse = context.messages.filter(message => message.role === 'user').at(-1)?.text === 'FAIL_PROJECT'
+        ? 'invalid JSON'
+        : JSON.stringify({name:'Action Tracker',description:'A TypeScript desktop application for tracking actions.'})
+    }
     if (extractionPrompt) {
       const context = JSON.parse(extractionPrompt.split('\nContext:\n')[1])
       const latest = context.messages.filter(message => message.role === 'user').at(-1)
@@ -158,7 +166,7 @@ lines.on('line', (line) => {
     const citationTurn = request.params.input.some(item => item.type === 'text' && item.text === 'WEB_CITATIONS')
     if (citationTurn) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'webSearch', id: 'web-search', results: searchResults() } } }), 100))
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: (citationTurn && citationResponse) || breakdownResponse || extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : reviewConversation ? 'Retained response\n\n<!-- cubit-review-changes: ' + reviewStatus + ' -->' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: (citationTurn && citationResponse) || projectResponse || breakdownResponse || extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : reviewConversation ? 'Retained response\n\n<!-- cubit-review-changes: ' + reviewStatus + ' -->' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
@@ -1297,6 +1305,84 @@ test('Ideas live at the bottom of navigation with Personal and project groups or
   })
   await ideas.getByRole('button', { name: 'New Idea', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Create Idea', exact: true })).toBeVisible()
+})
+
+test('Project scaffolding from an Idea retains dismissed edits and creates only on submission', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Track actions locally')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const scaffold = right.getByRole('button', { name: 'Create project from Idea', exact: true })
+  await expect(scaffold).toBeDisabled()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('FAIL_PROJECT')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
+  await expect(scaffold).toBeEnabled()
+  // Discovery and Project defaults share the existing generation slot.
+  await expect(
+    right.getByRole('button', { name: 'Refresh from discussion', exact: true })
+  ).toBeEnabled()
+  await scaffold.click()
+  await expect(right.getByRole('alert')).toContainText('invalid content')
+  await page
+    .getByRole('textbox', { name: 'Message Codex' })
+    .fill('Use TypeScript for Action Tracker')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(scaffold).toBeEnabled()
+  await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
+  await scaffold.click()
+  const dialog = page.getByRole('dialog', { name: 'New Project', exact: true })
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Action Tracker'
+  )
+  await expect(dialog.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(
+    'A TypeScript desktop application for tracking actions.'
+  )
+  await expect(dialog.getByRole('checkbox', { name: 'Create a new Git repository' })).toBeChecked()
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('My Action Tracker')
+  await dialog
+    .getByRole('textbox', { name: 'Description', exact: true })
+    .fill('My edited description')
+  await dialog.getByRole('textbox', { name: 'Repository location', exact: true }).fill(userData)
+  await dialog
+    .getByRole('textbox', { name: 'Repository name', exact: true })
+    .fill('action-repository')
+  await page.keyboard.press('Escape')
+  expect(await page.evaluate(() => window.api.projects.request({ action: 'state' }))).toMatchObject(
+    { ok: true, projects: [] }
+  )
+  await page.getByRole('button', { name: 'Close Track actions locally', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Ideas', exact: true })
+    .getByRole('button', { name: 'Track actions locally', exact: true })
+    .click()
+  await scaffold.click()
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'My Action Tracker'
+  )
+  await expect(dialog.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(
+    'My edited description'
+  )
+  await expect(
+    dialog.getByRole('textbox', { name: 'Repository location', exact: true })
+  ).toHaveValue(userData)
+  await expect(dialog.getByRole('textbox', { name: 'Repository name', exact: true })).toHaveValue(
+    'action-repository'
+  )
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(scaffold).toHaveCount(0)
+  await expect(right.getByText('My Action Tracker', { exact: true })).toBeVisible()
+  const projects = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  const ideas = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!projects.ok || !ideas.ok) throw new Error('Could not read scaffolded Project')
+  expect(projects.projects).toHaveLength(1)
+  expect(ideas.ideas[0].projectId).toBe(projects.projects[0].id)
+  expect(projects.projects[0].repositoryLocation).toBe(
+    await realpath(join(userData, 'action-repository'))
+  )
+  expect(await readdir(join(userData, 'action-repository'))).toContain('.git')
 })
 
 test('Idea discussion supplies findings, questions, answers, summaries and research without retyping', async () => {
