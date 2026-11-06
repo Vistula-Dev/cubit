@@ -3335,7 +3335,7 @@ test('preferences share a save button and confirm unsaved changes on close', asy
 })
 
 async function openProjectCreation(): Promise<void> {
-  await page.getByRole('button', { name: 'Create project' }).click()
+  await page.getByRole('button', { name: 'Create project', exact: true }).click()
   await page
     .getByRole('dialog')
     .getByRole('textbox', { name: 'Name', exact: true })
