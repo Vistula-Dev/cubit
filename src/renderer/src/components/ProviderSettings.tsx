@@ -518,7 +518,13 @@ function ProviderCards({
   )
 }
 
-function ProviderSettingsContent({ onClose }: { onClose: () => void }): React.JSX.Element {
+function ProviderSettingsContent({
+  onClose,
+  initialTab
+}: {
+  onClose: () => void
+  initialTab: 'ui' | 'diagnostics'
+}): React.JSX.Element {
   const [search, setSearch] = useState('')
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -541,6 +547,7 @@ function ProviderSettingsContent({ onClose }: { onClose: () => void }): React.JS
   }, [send])
   return (
     <SettingsContent
+      initialTab={initialTab}
       onClose={onClose}
       search={search}
       onSearch={setSearch}
@@ -549,12 +556,16 @@ function ProviderSettingsContent({ onClose }: { onClose: () => void }): React.JS
   )
 }
 
-export default function ProviderSettings({
-  compact = false
-}: {
-  compact?: boolean
-}): React.JSX.Element {
+interface SettingsDialog {
+  opened: boolean
+  section: 'ui' | 'diagnostics'
+  open: () => void
+  close: () => void
+}
+
+function useSettingsDialog(compact: boolean): SettingsDialog {
   const [opened, setOpened] = useState(false)
+  const [section, setSection] = useState<'ui' | 'diagnostics'>('ui')
   const open = (): void => setOpened(true)
   useWorkbenchCommands(
     [
@@ -566,7 +577,15 @@ export default function ProviderSettings({
   useEffect(() => {
     const open = (): void => setOpened(true)
     window.addEventListener('open-provider-settings', open)
-    return () => window.removeEventListener('open-provider-settings', open)
+    const diagnostics = (): void => {
+      setSection('diagnostics')
+      setOpened(true)
+    }
+    window.addEventListener('open-diagnostics-settings', diagnostics)
+    return () => {
+      window.removeEventListener('open-provider-settings', open)
+      window.removeEventListener('open-diagnostics-settings', diagnostics)
+    }
   }, [])
   useEffect(() => {
     const key = (event: KeyboardEvent): void => {
@@ -583,33 +602,65 @@ export default function ProviderSettings({
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [])
+  return {
+    opened,
+    section,
+    open,
+    close: () => {
+      setOpened(false)
+      setSection('ui')
+    }
+  }
+}
+
+function SettingsTrigger({
+  compact,
+  opened,
+  onOpen
+}: {
+  compact: boolean
+  opened: boolean
+  onOpen: () => void
+}): React.JSX.Element {
+  return compact ? (
+    <Tooltip label="Settings">
+      <ActionIcon
+        aria-label="Settings"
+        aria-pressed={opened}
+        className="sidebar-button"
+        onClick={onOpen}
+        size="lg"
+        variant="subtle"
+      >
+        <GearIcon aria-hidden size={20} />
+      </ActionIcon>
+    </Tooltip>
+  ) : (
+    <Group justify="flex-end" mb="md">
+      <Button
+        variant="default"
+        className="!bg-background-secondary !text-foreground !border-foreground-secondary/30"
+        leftSection={<GearIcon aria-hidden size={18} />}
+        onClick={onOpen}
+      >
+        Settings
+      </Button>
+    </Group>
+  )
+}
+
+export default function ProviderSettings({
+  compact = false
+}: {
+  compact?: boolean
+}): React.JSX.Element {
+  const dialog = useSettingsDialog(compact)
   return (
     <>
-      {compact ? (
-        <Tooltip label="Settings">
-          <ActionIcon
-            aria-label="Settings"
-            aria-pressed={opened}
-            className="sidebar-button"
-            onClick={() => setOpened(true)}
-            size="lg"
-            variant="subtle"
-          >
-            <GearIcon aria-hidden size={20} />
-          </ActionIcon>
-        </Tooltip>
-      ) : (
-        <Group justify="flex-end" mb="md">
-          <Button
-            variant="default"
-            leftSection={<GearIcon aria-hidden size={18} />}
-            onClick={() => setOpened(true)}
-          >
-            Settings
-          </Button>
-        </Group>
+      <SettingsTrigger compact={compact} opened={dialog.opened} onOpen={dialog.open} />
+      {dialog.opened && (
+        <ProviderSettingsContent initialTab={dialog.section} onClose={dialog.close} />
       )}
-      {opened && <ProviderSettingsContent onClose={() => setOpened(false)} />}
     </>
   )
 }

@@ -1,6 +1,7 @@
 import { app, dialog, shell, BrowserWindow, ipcMain, nativeTheme, session } from 'electron'
 import { join } from 'path'
 import { pathToFileURL } from 'node:url'
+import { release } from 'node:os'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/favicon.png?asset'
 import { registerProviders } from './providers/ipc'
@@ -19,6 +20,8 @@ import { providerIds } from '../shared/providers'
 import { resetPersistentState } from './persistence/resetPersistentState'
 import { registerIntegrations } from './integrations/registerIntegrations'
 import { editActionSchema } from '../shared/editing'
+import { DiagnosticService } from './diagnostics/DiagnosticService'
+import { registerDiagnostics } from './diagnostics/registerDiagnostics'
 
 app.setName('Cubit')
 app.setPath(
@@ -38,6 +41,7 @@ let closeConfirmed = false
 let terminals: TerminalService | undefined
 let workspaceWindows: WorkspaceWindows | undefined
 let closeIntegrations: (() => Promise<void>) | undefined
+let diagnostics: DiagnosticService | undefined
 const windowUrls = new Map<number, string>()
 
 interface TitleBarColors {
@@ -106,7 +110,12 @@ function createWindow(workspace?: WorkspaceWindowRequest): BrowserWindow {
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (url !== windowUrls.get(mainWindow.id)) event.preventDefault()
   })
-  mainWindow.webContents.on('render-process-gone', () => {
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    if (!quitting && !shutdownStarted && details.reason !== 'clean-exit')
+      void diagnostics?.capture(
+        'renderer-crash',
+        `Renderer process exited: ${details.reason}; exit code ${details.exitCode}.`
+      )
     if (!workspace) {
       void providers?.stopAll()
       terminals?.closeAll()
@@ -162,6 +171,27 @@ app.whenReady().then(async () => {
   const persistence = new PersistenceService(app.getPath('userData'))
   const projects = new ProjectService(persistence)
   const trusted = (window: BrowserWindow, url: string): boolean => url === windowUrls.get(window.id)
+  diagnostics = new DiagnosticService(
+    app.getPath('userData'),
+    persistence,
+    async (projectId, workItemId) =>
+      (await projects.supportingDirectory(projectId, workItemId)).path,
+    {
+      version: app.getVersion(),
+      electron: process.versions.electron,
+      platform: `${process.platform} ${release()} ${process.arch}`
+    }
+  )
+  await diagnostics.initialize()
+  registerDiagnostics(diagnostics, trusted)
+  process.on('uncaughtExceptionMonitor', (error) => diagnostics?.captureFatal(error))
+  process.on('unhandledRejection', (error: unknown) => {
+    void diagnostics?.capture(
+      'app-error',
+      error instanceof Error ? (error.stack ?? error.message) : String(error)
+    )
+    console.error('Unhandled application error:', error)
+  })
   ipcMain.handle('editing:execute', (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (
@@ -184,6 +214,7 @@ app.whenReady().then(async () => {
       await closeIntegrations?.()
       await providers?.shutdown()
       settings.close()
+      await diagnostics?.closeClean()
       await session.defaultSession.clearStorageData()
       await resetPersistentState(app.getPath('userData'))
       app.relaunch()
@@ -214,6 +245,7 @@ app.whenReady().then(async () => {
     persistence,
     settings
   )
+  await diagnostics.watch()
   settings.beforeChange = (previous, next) => providers!.prepareSettings(previous, next)
   closeIntegrations = registerIntegrations(
     app.getPath('userData'),
@@ -316,7 +348,8 @@ app.on('before-quit', (event) => {
     closeIntegrations?.(),
     providers.shutdown(),
     workspaceWindows?.preserveForQuit().catch(() => undefined)
-  ]).then(() => {
+  ]).then(async () => {
+    await diagnostics?.closeClean()
     quitting = true
     app.quit()
   })

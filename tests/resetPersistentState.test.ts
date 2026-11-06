@@ -10,6 +10,8 @@ test('explicit reset recovers incompatible state and preserves worktrees', async
   const directory = await mkdtemp(join(tmpdir(), 'cubit-reset-'))
   try {
     await mkdir(join(directory, 'persistence'))
+    await mkdir(join(directory, 'diagnostics'))
+    await writeFile(join(directory, 'diagnostics', 'reports.json'), 'private diagnostic history')
     await mkdir(join(directory, 'workspaces'))
     await mkdir(join(directory, 'integrations', 'github'), { recursive: true })
     await writeFile(join(directory, 'integrations', 'github', 'links.json'), 'repository links')
@@ -24,6 +26,9 @@ test('explicit reset recovers incompatible state and preserves worktrees', async
     if (!before.ok)
       assert.equal(before.error.message, 'Persisted data uses an unsupported schema version.')
     await resetPersistentState(directory)
+    await assert.rejects(readFile(join(directory, 'diagnostics', 'reports.json')), {
+      code: 'ENOENT'
+    })
     assert.deepEqual(await persistence.load(), {
       ok: true,
       value: { ideas: [], projects: [], workItems: [], conversations: [] }

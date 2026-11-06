@@ -5,6 +5,10 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { SettingsProvider } from './components/SettingsProvider'
+import DiagnosticNotice from './components/DiagnosticNotice'
+import { installDiagnosticErrors } from './utils/diagnosticErrors'
+
+installDiagnosticErrors()
 
 const theme = createTheme({
   black: 'var(--color-background)',
@@ -20,6 +24,7 @@ createRoot(document.getElementById('root')!).render(
     <MantineProvider forceColorScheme="dark" theme={theme}>
       <SettingsProvider>
         <App />
+        <DiagnosticNotice />
       </SettingsProvider>
     </MantineProvider>
   </StrictMode>

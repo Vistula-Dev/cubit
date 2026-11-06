@@ -245,6 +245,113 @@ test.afterEach(async () => {
   await rm(userData, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 })
 })
 
+test('diagnostic reports capture renderer errors, export redacted JSON, and offer next-launch review', async () => {
+  await createWorkItem('Diagnostic evidence')
+  await expect(
+    page.getByRole('button', { name: 'Export Work Item debug report', exact: true })
+  ).toBeVisible()
+  const destination = join(userData, 'manual-report.json')
+  await app!.evaluate(({ dialog }, filePath) => {
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+  }, destination)
+  await page.getByRole('button', { name: 'Export Work Item debug report', exact: true }).click()
+  await expect
+    .poll(async () => {
+      try {
+        return JSON.parse(await readFile(destination, 'utf8')).trigger
+      } catch {
+        return null
+      }
+    })
+    .toBe('manual')
+  expect(await readFile(destination, 'utf8')).toContain('Diagnostic evidence')
+  await page.evaluate(() => {
+    const error = new Error(
+      'Unexpected bug password="secret-for-test" alice@example.com C:\\Users\\Alice\\repo'
+    )
+    window.dispatchEvent(new ErrorEvent('error', { error }))
+    window.dispatchEvent(new ErrorEvent('error', { error }))
+  })
+  await expect
+    .poll(
+      async () =>
+        (await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))).reports[0]
+          ?.occurrences
+    )
+    .toBe(2)
+  await app!.close()
+  app = undefined
+  await launchApp()
+  await page.getByRole('button', { name: 'Open Diagnostics', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await expect(settings.getByRole('tab', { name: 'Diagnostics', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await expect(settings.getByRole('region', { name: 'Diagnostics', exact: true })).toContainText(
+    '2 occurrences'
+  )
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'diagnostics.png') })
+  const automatic = join(userData, 'automatic-report.json')
+  await app!.evaluate(({ dialog }, filePath) => {
+    dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false })
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+  }, automatic)
+  await settings.getByRole('button', { name: 'Save diagnostic report', exact: true }).click()
+  await expect
+    .poll(async () => {
+      try {
+        return JSON.parse(await readFile(automatic, 'utf8')).trigger
+      } catch {
+        return null
+      }
+    })
+    .toBe('app-error')
+  const exported = await readFile(automatic, 'utf8')
+  expect(exported).toContain('Diagnostic evidence')
+  for (const secret of ['secret-for-test', 'alice@example.com', 'Alice'])
+    expect(exported).not.toContain(secret)
+  await settings.getByRole('button', { name: 'Delete diagnostic report', exact: true }).click()
+  await expect(settings.getByText('No diagnostic reports saved.', { exact: true })).toBeVisible()
+})
+
+test('diagnostic reports survive renderer crashes and unexpected application exit', async () => {
+  await createWorkItem('Crash evidence')
+  await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()
+  )
+  const reportsPath = join(userData, 'diagnostics', 'reports.json')
+  await expect
+    .poll(async () => {
+      try {
+        return JSON.parse(await readFile(reportsPath, 'utf8')).reports.some(
+          (report: { trigger: string }) => report.trigger === 'renderer-crash'
+        )
+      } catch {
+        return false
+      }
+    })
+    .toBe(true)
+  await app!.close()
+  app = undefined
+  await launchApp()
+  const afterCrash = await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))
+  expect(afterCrash.reports).toHaveLength(1)
+  expect(afterCrash.reports[0].trigger).toBe('renderer-crash')
+  expect(await readFile(reportsPath, 'utf8')).toContain('Crash evidence')
+  const exited = once(app!.process(), 'exit')
+  await app!.evaluate(({ app }) => app.exit(1)).catch(() => undefined)
+  await exited
+  app = undefined
+  await launchApp()
+  const afterExit = await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))
+  expect(afterExit.reports).toHaveLength(2)
+  expect(afterExit.reports[0].trigger).toBe('unexpected-shutdown')
+  expect(await readFile(reportsPath, 'utf8')).toContain('Crash evidence')
+})
+
 test('Cubit branding is visible and the explicit data directory is preserved', async () => {
   await expect(page).toHaveTitle('Cubit')
   const logo = page.getByRole('img', { name: 'Cubit', exact: true })
