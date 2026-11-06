@@ -6669,8 +6669,12 @@ test('workspace restores tab order, selection, work item drafts, scroll and pane
   await resize.press('ArrowRight')
   const width = await resize.getAttribute('aria-valuenow')
   await page.keyboard.press('Control+Alt+b')
-  await page.keyboard.press('Control+j')
+  await expect(
+    page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)', exact: true })
+  ).toBeDisabled()
   await strip.getByRole('tab', { name: /Restore item|Retained draft/ }).click()
+  await page.keyboard.press('Control+j')
+  await expect(page.getByRole('region', { name: 'Terminal panel' })).toBeVisible()
   await app!.close()
   await launchApp()
   const restoredStrip = page.getByRole('tablist', { name: 'Workspace tabs' })
