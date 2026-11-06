@@ -15,21 +15,22 @@ directory. Settings are local to this installation, with no account synchronizat
 
 ## Initial preferences
 
-| Key                            | Purpose                                       |
-| ------------------------------ | --------------------------------------------- |
-| `appearance.fontFamily`        | Interface font family and fallback fonts      |
-| `appearance.chatFontFamily`    | Chat message and composer font                |
-| `appearance.codeFontFamily`    | Markdown inline code and code block font      |
-| `appearance.fontSize`          | Base UI font size in pixels                   |
-| `appearance.zoom`              | Interface scale; `1` means 100%               |
-| `sidebar.groupByProject`       | Group conversations by project                |
-| `sidebar.split`                | Percentage of sidebar space for conversations |
-| `terminal.fontFamily`          | Terminal font family                          |
-| `terminal.fontSize`            | Terminal font size in pixels                  |
-| `terminal.cursorBlink`         | Terminal cursor blinking                      |
-| `terminal.scrollback`          | Retained terminal history in lines            |
-| `conversation.defaultProvider` | Provider for new conversations                |
-| `providers`                    | Codex, Ollama, and LM Studio configuration    |
+| Key                                  | Purpose                                                            |
+| ------------------------------------ | ------------------------------------------------------------------ |
+| `appearance.fontFamily`              | Interface font family and fallback fonts                           |
+| `appearance.chatFontFamily`          | Chat message and composer font                                     |
+| `appearance.codeFontFamily`          | Markdown inline code and code block font                           |
+| `appearance.fontSize`                | Base UI font size in pixels                                        |
+| `appearance.zoom`                    | Interface scale; `1` means 100%                                    |
+| `sidebar.groupByProject`             | Group conversations by project                                     |
+| `sidebar.split`                      | Percentage of sidebar space for conversations                      |
+| `terminal.fontFamily`                | Terminal font family                                               |
+| `terminal.fontSize`                  | Terminal font size in pixels                                       |
+| `terminal.cursorBlink`               | Terminal cursor blinking                                           |
+| `terminal.scrollback`                | Retained terminal history in lines                                 |
+| `conversation.defaultProvider`       | Provider for new conversations                                     |
+| `projects.defaultRepositoryLocation` | Parent folder for new Git repositories (default `~/CubitProjects`) |
+| `providers`                          | Codex, Ollama, and LM Studio configuration                         |
 
 Provider configuration contains `enabled`, `executable`, `home`, `port`, `model`,
 and `effort`. The home directory applies to Codex; local server ports apply to
@@ -46,6 +47,16 @@ default to JetBrains Mono, chat defaults to Inter, and the terminal independentl
 defaults to monospace.
 
 ## Editing and recovery
+
+Project creation uses an existing local Git repository by default. Enable **Create
+a new Git repository** to choose a parent location and folder name at the end of
+the form. The name follows the project name in kebab case until edited manually.
+The parent location defaults to the **Default repository location** preference;
+`~` resolves to the current user's home directory on Windows, macOS, and Linux.
+Missing parent directories are created. Existing destination paths are rejected.
+Creation runs only `git init`, with no initial commit or remote. Git must be
+available on PATH. If initialization fails, the folder is retained and the error
+explains how to retry.
 
 Use ordinary JSON without comments or trailing commas. Omitted preferences use
 application defaults. Unknown keys and invalid values produce an error; the app

@@ -209,3 +209,26 @@ test('rejected runtime changes preserve accepted settings and malformed startup 
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('repository location preference defaults, persists, validates, and resets', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const store = new SettingsStore(directory)
+    await store.load()
+    const key = 'projects.defaultRepositoryLocation'
+    assert.equal(store.snapshot().settings[key], '~/CubitProjects')
+    await store.patch({ [key]: join(directory, 'custom repositories') })
+    const restored = new SettingsStore(directory)
+    await restored.load()
+    assert.equal(restored.snapshot().settings[key], join(directory, 'custom repositories'))
+    for (const value of ['', ' ', 'x'.repeat(4097)]) {
+      await assert.rejects(restored.patch({ [key]: value }))
+    }
+    await restored.patch({ [key]: defaultSettings[key] })
+    await store.refresh()
+    assert.equal(store.snapshot().settings[key], '~/CubitProjects')
+    assert.equal(settingsSchema.parse({})[key], '~/CubitProjects')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

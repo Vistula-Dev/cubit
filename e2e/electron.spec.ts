@@ -1,6 +1,6 @@
 import { implementationPlanSections } from '../src/shared/implementationPlan'
 import { execFileSync } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -3105,6 +3105,63 @@ test('provider settings show remaining quota, keep drafts between providers, and
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'provider-settings.png')
   })
+})
+
+test('project creator initializes an opt-in repository using the saved parent location and editable kebab name', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings
+    .getByRole('textbox', { name: 'Search settings' })
+    .fill('Default repository location')
+  const preference = settings.getByRole('textbox', {
+    name: 'Default repository location',
+    exact: true
+  })
+  await expect(preference).toHaveValue('~/CubitProjects')
+  const parent = join(userData, 'new repositories')
+  await preference.fill(parent)
+  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(settings).not.toBeVisible()
+
+  await openProjectCreation()
+  const dialog = page.getByRole('dialog', { name: 'New Project', exact: true })
+  const optIn = dialog.getByRole('checkbox', { name: 'Create a new Git repository' })
+  await expect(optIn).not.toBeChecked()
+  await expect(
+    dialog.getByRole('textbox', { name: 'Local repository folder', exact: true })
+  ).toHaveValue('')
+  await expect(dialog.getByRole('textbox', { name: 'Repository name', exact: true })).toHaveCount(0)
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Python calculator')
+  await optIn.check()
+  await expect(
+    dialog.getByRole('textbox', { name: 'Repository location', exact: true })
+  ).toHaveValue(parent)
+  const name = dialog.getByRole('textbox', { name: 'Repository name', exact: true })
+  await expect(name).toHaveValue('python-calculator')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Python tools')
+  await expect(name).toHaveValue('python-tools')
+  await name.fill('../escape')
+  expect(await name.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(false)
+  await name.fill('custom-tools')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('My Python tools')
+  await expect(name).toHaveValue('custom-tools')
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'repository-creation.png')
+  })
+  await mkdir(join(parent, 'custom-tools'), { recursive: true })
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('already exists')
+  await name.fill('python-tools')
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  const destination = join(parent, 'python-tools')
+  expect(await readdir(destination)).toEqual(['.git'])
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(state.ok && state.projects[0].name).toBe('My Python tools')
+  expect(state.ok && state.projects[0].repositoryLocation).toBe(await realpath(destination))
 })
 
 async function createWorkItem(prompt: string, repository = process.cwd()): Promise<void> {
