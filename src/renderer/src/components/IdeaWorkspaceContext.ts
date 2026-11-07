@@ -3,6 +3,7 @@ import type { Idea, IdeaSource } from '../../../shared/ideas'
 import type { Project } from '../models/Project'
 import type { IdeaState } from '../utils/useIdeas'
 import type { IdeaDiscussionState } from '../utils/useIdeaDiscussion'
+import type { CreateProject } from '../views/ProjectsView'
 
 export interface IdeaWorkspaceContext {
   idea: Idea
@@ -14,6 +15,8 @@ export interface IdeaWorkspaceContext {
 export type IdeaDialogKind = 'edit' | 'project' | 'question' | 'finding'
 
 export interface IdeaSidebarContext extends IdeaWorkspaceContext {
+  conversationId: string
+  onCreateProject: CreateProject
   discovery: IdeaDiscussionState
   onResearchQuestion: (question: Idea['questions'][number]) => void
   onSource: (source: IdeaSource) => void

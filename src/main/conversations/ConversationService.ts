@@ -7,6 +7,8 @@ import { discoverProjectStandards, resolveStandardFile } from '../projects/proje
 import { GitHubWorkspace } from '../integrations/github/GitHubWorkspace.ts'
 import { generateCommitMessage } from './generateCommitMessage.ts'
 import { generateBreakdown } from '../ideas/generateBreakdown.ts'
+import { generateProjectDefaults } from '../ideas/generateProjectDefaults.ts'
+import type { IdeaProjectDefaults } from '../../shared/ideas.ts'
 import { executionInputContext, type ExecutionInput } from '../../shared/executionInput.ts'
 import type { BreakdownContent, ExecutionMethods } from '../../shared/ideaDelivery.ts'
 import { generateSpecification } from '../ideas/generateSpecification.ts'
@@ -1515,6 +1517,22 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   ): Promise<IdeaDiscussionSuggestions> {
     return (
       await this.generateIdeaArtifact(idea, records, conversationId, 'discovery', extractDiscussion)
+    ).content
+  }
+
+  async suggestIdeaProject(
+    idea: Idea,
+    records: ConversationRecord[],
+    conversationId: string
+  ): Promise<IdeaProjectDefaults> {
+    return (
+      await this.generateIdeaArtifact(
+        idea,
+        records,
+        conversationId,
+        'discovery',
+        generateProjectDefaults
+      )
     ).content
   }
 

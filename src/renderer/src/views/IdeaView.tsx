@@ -29,9 +29,11 @@ import { useTabValue } from '../components/tabContext'
 import IdeaSpecification from '../components/IdeaSpecification'
 import { IdeaSpecificationActions } from '../components/IdeaSpecificationActions'
 import ConversationView from './ConversationView'
+import type { CreateProject } from './ProjectsView'
 
 type IdeaViewMode = 'discussion' | 'specification'
 interface IdeaViewProps extends IdeaWorkspaceContext {
+  onCreateProject: CreateProject
   workItems: WorkItem[]
   onOpenWorkItem: (id: string) => void
   onSections: (sections: SupportingPanelSection[] | null) => void
@@ -391,6 +393,7 @@ function useIdeaWorkspace(props: IdeaViewProps): {
   }
   const sidebar: IdeaSidebarContext = {
     ...props,
+    conversationId: selectedId,
     discovery,
     onResearchQuestion: (question) => void startResearch(question),
     conversations,
