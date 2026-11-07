@@ -353,23 +353,29 @@ test('diagnostic reports survive renderer crashes and unexpected application exi
   await rm(join(diagnosticArtifacts, 'crash-result.txt'), { force: true })
   await recordDiagnosticTrace('renderer-crash', async () => {
     await createWorkItem('Crash evidence')
-    await app!.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()
-    )
-    const reportsPath = join(userData, 'diagnostics', 'reports.json')
-    await expect
-      .poll(async () => {
-        try {
-          return JSON.parse(await readFile(reportsPath, 'utf8')).reports.some(
-            (report: { trigger: string }) => report.trigger === 'renderer-crash'
-          )
-        } catch {
-          return false
-        }
-      })
-      .toBe(true)
   })
+  const rendererPid = await app!.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.getOSProcessId()
+  )
+  expect(rendererPid).toBeGreaterThan(0)
+  expect(rendererPid).not.toBe(app!.process().pid)
+  // Abruptly terminate the renderer without waiting for a native crash dump.
+  process.kill(rendererPid, 'SIGKILL')
   const reportsPath = join(userData, 'diagnostics', 'reports.json')
+  await expect
+    .poll(
+      async () => {
+        const text = await readFile(reportsPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error
+          return null
+        })
+        return text
+          ? JSON.parse(text).reports.map((report: { trigger: string }) => report.trigger)
+          : []
+      },
+      { message: 'Cubit persists a report after the renderer process is killed' }
+    )
+    .toContain('renderer-crash')
   const crashReport = diagnosticReportSchema.parse(
     JSON.parse(await readFile(reportsPath, 'utf8')).reports[0]
   )
@@ -419,7 +425,7 @@ test('diagnostic reports survive renderer crashes and unexpected application exi
   })
   await writeFile(
     join(diagnosticArtifacts, 'crash-result.txt'),
-    'PASS: a real Electron renderer crash produced a report with Work Item evidence.\nPASS: forced app exit produced an unexpected-shutdown report on restart.\nTraces: renderer-crash.zip and unexpected-shutdown-recovery.zip.\n'
+    'PASS: abrupt renderer termination produced a report with Work Item evidence.\nPASS: forced app exit produced an unexpected-shutdown report on restart.\nTraces: renderer-crash.zip and unexpected-shutdown-recovery.zip.\n'
   )
   console.log(`Crash recovery demo output: ${diagnosticArtifacts}`)
 })
