@@ -26,6 +26,7 @@ function CheckFields({
         onChange={(event) => update({ ...draft, name: event.currentTarget.value })}
       />
       <Textarea
+        spellCheck={false}
         label="Command / script"
         required
         autosize

@@ -287,6 +287,7 @@ function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): 
   return (
     <TextInput
       {...props}
+      spellCheck={false}
       value={typeof value === 'string' ? value : ''}
       onChange={(event) => onChange(event.currentTarget.value)}
     />
@@ -405,6 +406,7 @@ function JsonEditor({
         Edit the same settings file used by the UI. Omitted settings use application defaults.
       </Text>
       <Textarea
+        spellCheck={false}
         label="Settings JSON"
         disabled={saving}
         autosize

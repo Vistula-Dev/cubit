@@ -152,6 +152,7 @@ function DueDateField({ editor, disabled }: MetadataFieldProps): React.JSX.Eleme
   return (
     <MetadataField label="Due date" icon={CalendarBlankIcon}>
       <TextInput
+        spellCheck={false}
         type="date"
         className="min-w-0 flex-1"
         aria-label="ClickUp due date"

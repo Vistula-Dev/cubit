@@ -18,7 +18,8 @@ import { registerSettings } from './settings/registerSettings'
 import { providerIds } from '../shared/providers'
 import { resetPersistentState } from './persistence/resetPersistentState'
 import { registerIntegrations } from './integrations/registerIntegrations'
-import { editActionSchema } from '../shared/editing'
+import { editingRequestSchema } from '../shared/editing'
+import { executeContextMenu, registerSpellchecking } from './registerSpellchecking'
 
 app.setName('Cubit')
 app.setPath(
@@ -86,6 +87,7 @@ function createWindow(workspace?: WorkspaceWindowRequest): BrowserWindow {
   windowUrls.set(mainWindow.id, url)
   mainWindow.on('closed', () => windowUrls.delete(mainWindow.id))
 
+  registerSpellchecking(mainWindow.webContents)
   registerWorkspaceBrowser(mainWindow)
 
   mainWindow.on('ready-to-show', () => {
@@ -170,7 +172,9 @@ app.whenReady().then(async () => {
       !trusted(window, event.senderFrame.url)
     )
       throw new Error('Untrusted editing request.')
-    event.sender[editActionSchema.parse(input)]()
+    const action = editingRequestSchema.parse(input)
+    if (typeof action === 'string') event.sender[action]()
+    else return executeContextMenu(event.sender, action)
   })
   const settings = new SettingsStore(app.getPath('userData'))
   await settings.load()

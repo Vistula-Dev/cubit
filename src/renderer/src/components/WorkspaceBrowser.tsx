@@ -91,6 +91,7 @@ function BrowserAddress({
     <form onSubmit={onNavigate}>
       <Group gap="xs" wrap="nowrap">
         <TextInput
+          spellCheck={false}
           aria-label="Browser address"
           placeholder="http://localhost:3000"
           className="min-w-0 flex-1"

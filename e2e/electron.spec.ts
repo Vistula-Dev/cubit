@@ -263,6 +263,188 @@ test('Cubit branding is visible and the explicit data directory is preserved', a
   expect(await app!.evaluate(({ app }) => app.getPath('userData'))).toBe(userData)
 })
 
+test('spellchecking covers natural text, excludes constrained inputs and applies themed corrections', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await app!.evaluate(({ session }) => {
+    if (process.platform !== 'darwin') session.defaultSession.setSpellCheckerLanguages(['en-US'])
+  })
+  const menu = page.getByRole('menu', { name: 'Text editing', exact: true })
+  const correction = menu.getByRole('menuitem', { name: 'spelling', exact: true })
+  await openProjectCreation()
+  const dialog = page.getByRole('dialog', { name: 'New Project', exact: true })
+  const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
+  const description = dialog.getByRole('textbox', { name: 'Description', exact: true })
+  await expect(name).toHaveAttribute('spellcheck', 'true')
+  await expect(description).toHaveAttribute('spellcheck', 'true')
+  await expect(name).toHaveAttribute('autocorrect', 'off')
+  await expect(dialog.getByRole('textbox', { name: 'Local repository folder' })).toHaveAttribute(
+    'spellcheck',
+    'false'
+  )
+  await name.fill('')
+  await name.pressSequentially('speling ')
+  await expect
+    .poll(
+      async () => {
+        await name.click({ button: 'right', position: { x: 20, y: 15 } })
+        return correction.isVisible()
+      },
+      { timeout: 20_000 }
+    )
+    .toBe(true)
+  await expect(menu.getByRole('menuitem', { name: 'Add to dictionary', exact: true })).toBeEnabled()
+  const menuColors = await menu.evaluate((element) => {
+    const root = getComputedStyle(document.documentElement)
+    const style = getComputedStyle(element)
+    const resolve = (color: string): string => {
+      const probe = document.createElement('span')
+      probe.style.color = color
+      document.body.append(probe)
+      const resolved = getComputedStyle(probe).color
+      probe.remove()
+      return resolved
+    }
+    return {
+      background: style.backgroundColor,
+      foreground: style.color,
+      expectedBackground: resolve(root.getPropertyValue('--color-background-secondary')),
+      expectedForeground: resolve(root.getPropertyValue('--color-foreground'))
+    }
+  })
+  expect(menuColors.background).toBe(menuColors.expectedBackground)
+  expect(menuColors.foreground).toBe(menuColors.expectedForeground)
+  await menu.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'spelling-context-menu.png')
+  })
+  await menu.press('ArrowDown')
+  await expect(correction).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(name).toHaveValue('spelling ')
+  await name.fill('')
+  await name.pressSequentially('speling ')
+  await name.click({ button: 'right', position: { x: 20, y: 15 } })
+  await expect(correction).toBeVisible()
+  await name.fill('Changed while the menu was open')
+  await correction.click()
+  await expect(name).toHaveValue('Changed while the menu was open')
+  const repository = dialog.getByRole('textbox', { name: 'Local repository folder' })
+  await repository.fill('')
+  await repository.pressSequentially('speling ')
+  await repository.click({ button: 'right', position: { x: 20, y: 15 } })
+  await expect(menu).toBeVisible()
+  await expect(correction).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await createAndOpenProject()
+  await topMenuAction('File', 'New Conversation')
+  const editor = page.getByRole('textbox', { name: 'Message Codex', exact: true })
+  await expect(editor).toHaveAttribute('spellcheck', 'true')
+  await editor.fill('`code`')
+  await editor.press('Space')
+  await expect(editor.locator('code')).toHaveAttribute('spellcheck', 'false')
+  await editor.press('Control+Alt+c')
+  await expect(editor.locator('pre')).toHaveAttribute('spellcheck', 'false')
+  const seeded = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    return window.api.conversations.request({
+      action: 'send',
+      projectId: state.projects[0].id,
+      prompt: 'Spellchecking conversation'
+    })
+  })
+  expect(seeded.ok).toBe(true)
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Conversations', exact: true })
+    .getByRole('button', { name: /^Manage / })
+    .first()
+    .click()
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+  const rename = page.getByRole('dialog', { name: 'Rename Conversation', exact: true })
+  const title = rename.getByRole('textbox', { name: 'Conversation title', exact: true })
+  await expect(title).toHaveAttribute('spellcheck', 'true')
+  await title.fill('Spelling review')
+  await rename.getByRole('button', { name: 'Rename', exact: true }).click()
+  await expect(rename).toHaveCount(0)
+  await expect(
+    page
+      .getByRole('region', { name: 'Conversations', exact: true })
+      .getByRole('button', { name: 'Manage Spelling review', exact: true })
+  ).toBeAttached()
+
+  const server = createServer((_request, response) => {
+    response.setHeader('Content-Type', 'text/html')
+    response.end('<input spellcheck="true" autofocus>')
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  try {
+    const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+    await right.getByRole('button', { name: 'Add supporting tab' }).click()
+    await page.getByRole('menuitem', { name: 'Browser', exact: true }).click()
+    const address = right.getByRole('textbox', { name: 'Browser address' })
+    await expect(address).toHaveAttribute('spellcheck', 'false')
+    await address.fill(origin)
+    await right.getByRole('button', { name: 'Go', exact: true }).click()
+    await expect
+      .poll(() =>
+        app!.evaluate(
+          ({ webContents }, url) =>
+            webContents
+              .getAllWebContents()
+              .some(
+                (contents) => contents.getType() === 'webview' && contents.getURL().startsWith(url)
+              ),
+          origin
+        )
+      )
+      .toBe(true)
+    const guest = await app!.evaluateHandle(
+      ({ webContents }, url) =>
+        webContents
+          .getAllWebContents()
+          .find(
+            (contents) => contents.getType() === 'webview' && contents.getURL().startsWith(url)
+          )!,
+      origin
+    )
+    await guest.evaluate(async (contents) => {
+      if (process.platform !== 'darwin') contents.session.setSpellCheckerLanguages(['en-US'])
+      await contents.executeJavaScript('document.querySelector("input").focus()')
+      await contents.insertText('speling ')
+    })
+    await expect
+      .poll(async () => {
+        await guest.evaluate((contents) => {
+          contents.focus()
+          contents.sendInputEvent({
+            type: 'mouseDown',
+            button: 'right',
+            x: 20,
+            y: 15,
+            clickCount: 1
+          })
+          contents.sendInputEvent({ type: 'mouseUp', button: 'right', x: 20, y: 15, clickCount: 1 })
+        })
+        return correction.isVisible()
+      })
+      .toBe(true)
+    await expect(
+      menu.getByRole('menuitem', { name: 'Add to dictionary', exact: true })
+    ).toBeDisabled()
+    await correction.click()
+    expect(
+      await guest.evaluate((contents) =>
+        contents.executeJavaScript('document.querySelector("input").value')
+      )
+    ).toBe('spelling ')
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
 test('top menus expose existing actions, keyboard navigation and hidden-sidebar controls', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
   await expect(page.getByRole('navigation', { name: 'Application menus' })).toBeVisible()
