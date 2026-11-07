@@ -416,22 +416,20 @@ test('spellchecking covers natural text, excludes constrained inputs and applies
       await contents.executeJavaScript('document.querySelector("input").focus()')
       await contents.insertText('speling ')
     })
-    await expect
-      .poll(async () => {
-        await guest.evaluate((contents) => {
-          contents.focus()
-          contents.sendInputEvent({
-            type: 'mouseDown',
-            button: 'right',
-            x: 20,
-            y: 15,
-            clickCount: 1
-          })
-          contents.sendInputEvent({ type: 'mouseUp', button: 'right', x: 20, y: 15, clickCount: 1 })
+    await expect(async () => {
+      await guest.evaluate((contents) => {
+        contents.focus()
+        contents.sendInputEvent({
+          type: 'mouseDown',
+          button: 'right',
+          x: 20,
+          y: 15,
+          clickCount: 1
         })
-        return correction.isVisible()
+        contents.sendInputEvent({ type: 'mouseUp', button: 'right', x: 20, y: 15, clickCount: 1 })
       })
-      .toBe(true)
+      await expect(correction).toBeVisible()
+    }).toPass({ timeout: 20_000 })
     await expect(
       menu.getByRole('menuitem', { name: 'Add to dictionary', exact: true })
     ).toBeDisabled()
