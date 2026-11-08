@@ -128,6 +128,7 @@ function PublicationDestination({
         data={lists.map((list) => ({ value: list.id, label: `${list.name} (${list.id})` }))}
       />
       <TextInput
+        spellCheck={false}
         label="Parent task ID (optional, same List)"
         classNames={inputClasses}
         defaultValue=""
@@ -268,6 +269,7 @@ function LinkForm({
   return (
     <Stack gap="xs">
       <TextInput
+        spellCheck={false}
         label="Existing ClickUp task ID"
         classNames={inputClasses}
         value={taskId}
@@ -306,6 +308,7 @@ function PublicationReconciliation({
         its ID. Cubit will not retry an uncertain create.
       </Text>
       <TextInput
+        spellCheck={false}
         label="Verified remote task ID for manual reconciliation"
         classNames={inputClasses}
         value={taskId}

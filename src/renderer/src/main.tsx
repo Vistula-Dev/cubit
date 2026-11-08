@@ -1,12 +1,23 @@
 import './assets/main.css'
 
-import { colorsTuple, createTheme, MantineProvider } from '@mantine/core'
+import {
+  Autocomplete,
+  colorsTuple,
+  createTheme,
+  MantineProvider,
+  MultiSelect,
+  PasswordInput,
+  Select,
+  Textarea,
+  TextInput
+} from '@mantine/core'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { SettingsProvider } from './components/SettingsProvider'
 import DiagnosticNotice from './components/DiagnosticNotice'
 import { installDiagnosticErrors } from './utils/diagnosticErrors'
+import { TextContextMenu } from './components/TextContextMenu'
 
 installDiagnosticErrors()
 
@@ -16,7 +27,17 @@ const theme = createTheme({
   colors: { dark: colorsTuple('var(--color-background-secondary)') },
   fontFamily: 'var(--font-sans)',
   fontFamilyMonospace: 'var(--font-mono)',
-  primaryColor: 'dark'
+  primaryColor: 'dark',
+  components: {
+    TextInput: TextInput.extend({ defaultProps: { spellCheck: true, autoCorrect: 'off' } }),
+    Textarea: Textarea.extend({ defaultProps: { spellCheck: true, autoCorrect: 'off' } }),
+    PasswordInput: PasswordInput.extend({
+      defaultProps: { spellCheck: false, autoCorrect: 'off' }
+    }),
+    Select: Select.extend({ defaultProps: { spellCheck: false, autoCorrect: 'off' } }),
+    MultiSelect: MultiSelect.extend({ defaultProps: { spellCheck: false, autoCorrect: 'off' } }),
+    Autocomplete: Autocomplete.extend({ defaultProps: { spellCheck: false, autoCorrect: 'off' } })
+  }
 })
 
 createRoot(document.getElementById('root')!).render(
@@ -25,6 +46,7 @@ createRoot(document.getElementById('root')!).render(
       <SettingsProvider>
         <App />
         <DiagnosticNotice />
+        <TextContextMenu />
       </SettingsProvider>
     </MantineProvider>
   </StrictMode>

@@ -142,6 +142,14 @@ lines.on('line', (line) => {
       }],deferrals:[]})
     }
     let extractionResponse
+    const projectPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Suggest Project creation defaults'))?.text
+    let projectResponse
+    if (projectPrompt) {
+      const context = JSON.parse(projectPrompt.split('\nContext:\n')[1])
+      projectResponse = context.messages.filter(message => message.role === 'user').at(-1)?.text === 'FAIL_PROJECT'
+        ? 'invalid JSON'
+        : JSON.stringify({name:'Action Tracker',description:'A TypeScript desktop application for tracking actions.'})
+    }
     if (extractionPrompt) {
       const context = JSON.parse(extractionPrompt.split('\nContext:\n')[1])
       const latest = context.messages.filter(message => message.role === 'user').at(-1)
@@ -171,7 +179,7 @@ lines.on('line', (line) => {
     const citationTurn = request.params.input.some(item => item.type === 'text' && item.text === 'WEB_CITATIONS')
     if (citationTurn) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'webSearch', id: 'web-search', results: searchResults() } } }), 100))
     if (implementation) timers.push(setTimeout(() => send({ method: 'item/completed', params: { threadId: request.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'check-' + turn, command: 'pnpm test', cwd: '.', status: 'completed', commandActions: [], aggregatedOutput: 'pass', exitCode: 0, durationMs: 1 } } }), 300))
-    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: (citationTurn && citationResponse) || breakdownResponse || extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : reviewConversation ? 'Retained response\n\n<!-- cubit-review-changes: ' + reviewStatus + ' -->' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
+    timers.push(setTimeout(() => send({ method: 'item/agentMessage/delta', params: { threadId: request.params.threadId, turnId: id, itemId: 'fake-item-' + turn, delta: (citationTurn && citationResponse) || projectResponse || breakdownResponse || extractionResponse || specificationResponse || planResponse || (request.params.input.some(item => item.type === 'text' && item.text.startsWith('Generate a Git commit message')) ? 'Implement the scoped change' : reviewConversation ? 'Retained response\n\n<!-- cubit-review-changes: ' + reviewStatus + ' -->' : 'Retained response') } }), implementation ? 1000 : specificationDelay || 500))
     timers.push(setTimeout(() => {
       pendingTurns.delete(id)
       send({ method: 'turn/completed', params: { threadId: request.params.threadId, turn: { id, status: 'completed' } } })
@@ -438,6 +446,188 @@ test('Cubit branding is visible and the explicit data directory is preserved', a
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toContainText('Cubit')
   expect(await app!.evaluate(({ app }) => app.getName())).toBe('Cubit')
   expect(await app!.evaluate(({ app }) => app.getPath('userData'))).toBe(userData)
+})
+
+test('spellchecking covers natural text, excludes constrained inputs and applies themed corrections', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await app!.evaluate(({ session }) => {
+    if (process.platform !== 'darwin') session.defaultSession.setSpellCheckerLanguages(['en-US'])
+  })
+  const menu = page.getByRole('menu', { name: 'Text editing', exact: true })
+  const correction = menu.getByRole('menuitem', { name: 'spelling', exact: true })
+  await openProjectCreation()
+  const dialog = page.getByRole('dialog', { name: 'New Project', exact: true })
+  const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
+  const description = dialog.getByRole('textbox', { name: 'Description', exact: true })
+  await expect(name).toHaveAttribute('spellcheck', 'true')
+  await expect(description).toHaveAttribute('spellcheck', 'true')
+  await expect(name).toHaveAttribute('autocorrect', 'off')
+  await expect(dialog.getByRole('textbox', { name: 'Local repository folder' })).toHaveAttribute(
+    'spellcheck',
+    'false'
+  )
+  await name.fill('')
+  await name.pressSequentially('speling ')
+  await expect
+    .poll(
+      async () => {
+        await name.click({ button: 'right', position: { x: 20, y: 15 } })
+        return correction.isVisible()
+      },
+      { timeout: 20_000 }
+    )
+    .toBe(true)
+  await expect(menu.getByRole('menuitem', { name: 'Add to dictionary', exact: true })).toBeEnabled()
+  const menuColors = await menu.evaluate((element) => {
+    const root = getComputedStyle(document.documentElement)
+    const style = getComputedStyle(element)
+    const resolve = (color: string): string => {
+      const probe = document.createElement('span')
+      probe.style.color = color
+      document.body.append(probe)
+      const resolved = getComputedStyle(probe).color
+      probe.remove()
+      return resolved
+    }
+    return {
+      background: style.backgroundColor,
+      foreground: style.color,
+      expectedBackground: resolve(root.getPropertyValue('--color-background-secondary')),
+      expectedForeground: resolve(root.getPropertyValue('--color-foreground'))
+    }
+  })
+  expect(menuColors.background).toBe(menuColors.expectedBackground)
+  expect(menuColors.foreground).toBe(menuColors.expectedForeground)
+  await menu.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'spelling-context-menu.png')
+  })
+  await menu.press('ArrowDown')
+  // Native dictionaries rank suggestions differently across platforms.
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await correction.focus()
+  await page.keyboard.press('Enter')
+  await expect(name).toHaveValue('spelling ')
+  await name.fill('')
+  await name.pressSequentially('speling ')
+  await name.click({ button: 'right', position: { x: 20, y: 15 } })
+  await expect(correction).toBeVisible()
+  await name.fill('Changed while the menu was open')
+  await correction.click()
+  await expect(name).toHaveValue('Changed while the menu was open')
+  const repository = dialog.getByRole('textbox', { name: 'Local repository folder' })
+  await repository.fill('')
+  await repository.pressSequentially('speling ')
+  await repository.click({ button: 'right', position: { x: 20, y: 15 } })
+  await expect(menu).toBeVisible()
+  await expect(correction).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await createAndOpenProject()
+  await topMenuAction('File', 'New Conversation')
+  const editor = page.getByRole('textbox', { name: 'Message Codex', exact: true })
+  await expect(editor).toHaveAttribute('spellcheck', 'true')
+  await editor.fill('`code`')
+  await editor.press('Space')
+  await expect(editor.locator('code')).toHaveAttribute('spellcheck', 'false')
+  await editor.press('Control+Alt+c')
+  await expect(editor.locator('pre')).toHaveAttribute('spellcheck', 'false')
+  const seeded = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    return window.api.conversations.request({
+      action: 'send',
+      projectId: state.projects[0].id,
+      prompt: 'Spellchecking conversation'
+    })
+  })
+  expect(seeded.ok).toBe(true)
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Conversations', exact: true })
+    .getByRole('button', { name: /^Manage / })
+    .first()
+    .click()
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+  const rename = page.getByRole('dialog', { name: 'Rename Conversation', exact: true })
+  const title = rename.getByRole('textbox', { name: 'Conversation title', exact: true })
+  await expect(title).toHaveAttribute('spellcheck', 'true')
+  await title.fill('Spelling review')
+  await rename.getByRole('button', { name: 'Rename', exact: true }).click()
+  await expect(rename).toHaveCount(0)
+  await expect(
+    page
+      .getByRole('region', { name: 'Conversations', exact: true })
+      .getByRole('button', { name: 'Manage Spelling review', exact: true })
+  ).toBeAttached()
+
+  const server = createServer((_request, response) => {
+    response.setHeader('Content-Type', 'text/html')
+    response.end('<input spellcheck="true" autofocus>')
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  try {
+    const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+    await right.getByRole('button', { name: 'Add supporting tab' }).click()
+    await page.getByRole('menuitem', { name: 'Browser', exact: true }).click()
+    const address = right.getByRole('textbox', { name: 'Browser address' })
+    await expect(address).toHaveAttribute('spellcheck', 'false')
+    await address.fill(origin)
+    await right.getByRole('button', { name: 'Go', exact: true }).click()
+    await expect
+      .poll(() =>
+        app!.evaluate(
+          ({ webContents }, url) =>
+            webContents
+              .getAllWebContents()
+              .some(
+                (contents) => contents.getType() === 'webview' && contents.getURL().startsWith(url)
+              ),
+          origin
+        )
+      )
+      .toBe(true)
+    const guest = await app!.evaluateHandle(
+      ({ webContents }, url) =>
+        webContents
+          .getAllWebContents()
+          .find(
+            (contents) => contents.getType() === 'webview' && contents.getURL().startsWith(url)
+          )!,
+      origin
+    )
+    await guest.evaluate(async (contents) => {
+      if (process.platform !== 'darwin') contents.session.setSpellCheckerLanguages(['en-US'])
+      await contents.executeJavaScript('document.querySelector("input").focus()')
+      await contents.insertText('speling ')
+    })
+    await expect(async () => {
+      await guest.evaluate((contents) => {
+        contents.focus()
+        contents.sendInputEvent({
+          type: 'mouseDown',
+          button: 'right',
+          x: 20,
+          y: 15,
+          clickCount: 1
+        })
+        contents.sendInputEvent({ type: 'mouseUp', button: 'right', x: 20, y: 15, clickCount: 1 })
+      })
+      await expect(correction).toBeVisible()
+    }).toPass({ timeout: 20_000 })
+    await expect(
+      menu.getByRole('menuitem', { name: 'Add to dictionary', exact: true })
+    ).toBeDisabled()
+    await correction.click()
+    expect(
+      await guest.evaluate((contents) =>
+        contents.executeJavaScript('document.querySelector("input").value')
+      )
+    ).toBe('spelling ')
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
 })
 
 test('top menus expose existing actions, keyboard navigation and hidden-sidebar controls', async () => {
@@ -1482,6 +1672,84 @@ test('Ideas live at the bottom of navigation with Personal and project groups or
   })
   await ideas.getByRole('button', { name: 'New Idea', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Create Idea', exact: true })).toBeVisible()
+})
+
+test('Project scaffolding from an Idea retains dismissed edits and creates only on submission', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Track actions locally')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  const scaffold = right.getByRole('button', { name: 'Create project from Idea', exact: true })
+  await expect(scaffold).toBeDisabled()
+  await page.getByRole('textbox', { name: 'Message Codex' }).fill('FAIL_PROJECT')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
+  await expect(scaffold).toBeEnabled()
+  // Discovery and Project defaults share the existing generation slot.
+  await expect(
+    right.getByRole('button', { name: 'Refresh from discussion', exact: true })
+  ).toBeEnabled()
+  await scaffold.click()
+  await expect(right.getByRole('alert')).toContainText('invalid content')
+  await page
+    .getByRole('textbox', { name: 'Message Codex' })
+    .fill('Use TypeScript for Action Tracker')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(scaffold).toBeEnabled()
+  await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
+  await scaffold.click()
+  const dialog = page.getByRole('dialog', { name: 'New Project', exact: true })
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Action Tracker'
+  )
+  await expect(dialog.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(
+    'A TypeScript desktop application for tracking actions.'
+  )
+  await expect(dialog.getByRole('checkbox', { name: 'Create a new Git repository' })).toBeChecked()
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('My Action Tracker')
+  await dialog
+    .getByRole('textbox', { name: 'Description', exact: true })
+    .fill('My edited description')
+  await dialog.getByRole('textbox', { name: 'Repository location', exact: true }).fill(userData)
+  await dialog
+    .getByRole('textbox', { name: 'Repository name', exact: true })
+    .fill('action-repository')
+  await page.keyboard.press('Escape')
+  expect(await page.evaluate(() => window.api.projects.request({ action: 'state' }))).toMatchObject(
+    { ok: true, projects: [] }
+  )
+  await page.getByRole('button', { name: 'Close Track actions locally', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Ideas', exact: true })
+    .getByRole('button', { name: 'Track actions locally', exact: true })
+    .click()
+  await scaffold.click()
+  await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'My Action Tracker'
+  )
+  await expect(dialog.getByRole('textbox', { name: 'Description', exact: true })).toHaveValue(
+    'My edited description'
+  )
+  await expect(
+    dialog.getByRole('textbox', { name: 'Repository location', exact: true })
+  ).toHaveValue(userData)
+  await expect(dialog.getByRole('textbox', { name: 'Repository name', exact: true })).toHaveValue(
+    'action-repository'
+  )
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(scaffold).toHaveCount(0)
+  await expect(right.getByText('My Action Tracker', { exact: true })).toBeVisible()
+  const projects = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  const ideas = await page.evaluate(() => window.api.ideas.request({ action: 'state' }))
+  if (!projects.ok || !ideas.ok) throw new Error('Could not read scaffolded Project')
+  expect(projects.projects).toHaveLength(1)
+  expect(ideas.ideas[0].projectId).toBe(projects.projects[0].id)
+  expect(projects.projects[0].repositoryLocation).toBe(
+    await realpath(join(userData, 'action-repository'))
+  )
+  expect(await readdir(join(userData, 'action-repository'))).toContain('.git')
 })
 
 test('Idea discussion supplies findings, questions, answers, summaries and research without retyping', async () => {
@@ -3434,7 +3702,7 @@ test('preferences share a save button and confirm unsaved changes on close', asy
 })
 
 async function openProjectCreation(): Promise<void> {
-  await page.getByRole('button', { name: 'Create project' }).click()
+  await page.getByRole('button', { name: 'Create project', exact: true }).click()
   await page
     .getByRole('dialog')
     .getByRole('textbox', { name: 'Name', exact: true })
@@ -4377,7 +4645,9 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   await page.getByRole('tab', { name: 'Saved item', exact: true }).click()
   await description.focus()
   await expect(details.getByRole('button', { name: 'Bold', exact: true })).toHaveCount(0)
-  await description.fill('')
+  await description.press('ControlOrMeta+a')
+  await description.press('Backspace')
+  await expect(description).toHaveText('')
   await description.pressSequentially('**Markdown** ')
   await expect(description.locator('strong')).toHaveText('Markdown')
   await name.focus()

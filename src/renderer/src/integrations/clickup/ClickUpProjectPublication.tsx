@@ -35,6 +35,7 @@ function ImportTaskInput({
   return (
     <Stack gap="sm">
       <TextInput
+        spellCheck={false}
         label="ClickUp task URL or ID"
         classNames={inputClasses}
         value={value}

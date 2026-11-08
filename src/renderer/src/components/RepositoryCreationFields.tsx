@@ -4,6 +4,12 @@ import { memo, useState } from 'react'
 import { defaultRepositoryName, repositoryNameSchema } from '../../../shared/repositoryCreation'
 import { useSettings } from '../utils/useSettings'
 
+export interface RepositoryCreationDraft {
+  createNew: boolean
+  location: string
+  customName: string | null
+}
+
 function DirectoryBrowseButton({ onBrowse }: { onBrowse: () => void }): React.JSX.Element {
   return (
     <Tooltip label="Browse folders">
@@ -21,17 +27,22 @@ function DirectoryBrowseButton({ onBrowse }: { onBrowse: () => void }): React.JS
 
 function RepositoryDirectoryInput({
   initialLocation,
-  createNew
+  createNew,
+  onLocationChange
 }: {
   initialLocation: string
   createNew: boolean
+  onLocationChange?: (location: string) => void
 }): React.JSX.Element {
   const [location, setLocation] = useState(initialLocation)
   const [error, setError] = useState<string | null>(null)
   const browse = async (): Promise<void> => {
     try {
       const selected = await window.api.projects.selectRepository()
-      if (selected) setLocation(selected)
+      if (selected) {
+        setLocation(selected)
+        onLocationChange?.(selected)
+      }
       setError(null)
     } catch {
       setError('The folder picker could not be opened. Enter the location manually.')
@@ -39,6 +50,7 @@ function RepositoryDirectoryInput({
   }
   return (
     <TextInput
+      spellCheck={false}
       name="repositoryLocation"
       label={createNew ? 'Repository location' : 'Local repository folder'}
       description={
@@ -49,18 +61,30 @@ function RepositoryDirectoryInput({
       required
       value={location}
       error={error}
-      onChange={(event) => setLocation(event.currentTarget.value)}
+      onChange={(event) => {
+        setLocation(event.currentTarget.value)
+        onLocationChange?.(event.currentTarget.value)
+      }}
       rightSection={<DirectoryBrowseButton onBrowse={() => void browse()} />}
     />
   )
 }
 
-function RepositoryNameInput({ projectName }: { projectName: string }): React.JSX.Element {
-  const [customName, setCustomName] = useState<string | null>(null)
+function RepositoryNameInput({
+  projectName,
+  initialName,
+  onNameChange
+}: {
+  projectName: string
+  initialName?: string | null
+  onNameChange?: (name: string) => void
+}): React.JSX.Element {
+  const [customName, setCustomName] = useState<string | null>(initialName ?? null)
   const name = customName ?? defaultRepositoryName(projectName)
   const valid = repositoryNameSchema.safeParse(name).success
   return (
     <TextInput
+      spellCheck={false}
       name="newRepositoryName"
       label="Repository name"
       description="Name of the new folder. Git will be initialized without a commit."
@@ -68,7 +92,10 @@ function RepositoryNameInput({ projectName }: { projectName: string }): React.JS
       required
       maxLength={255}
       error={name && !valid ? 'Enter a valid folder name for Windows and Unix systems.' : undefined}
-      onChange={(event) => setCustomName(event.currentTarget.value)}
+      onChange={(event) => {
+        setCustomName(event.currentTarget.value)
+        onNameChange?.(event.currentTarget.value)
+      }}
       ref={(input) => {
         input?.setCustomValidity(valid ? '' : 'Enter a valid repository folder name.')
       }}
@@ -77,18 +104,29 @@ function RepositoryNameInput({ projectName }: { projectName: string }): React.JS
 }
 
 export const RepositoryCreationFields = memo(function RepositoryCreationFields({
-  projectName
+  projectName,
+  draft,
+  onDraftChange
 }: {
   projectName: string
+  draft?: RepositoryCreationDraft
+  onDraftChange?: (fields: Partial<RepositoryCreationDraft>) => void
 }): React.JSX.Element {
   const { reply } = useSettings()
-  const [createNew, setCreateNew] = useState(false)
+  const [createNew, setCreateNew] = useState(draft?.createNew ?? false)
+  const [initialLocation, setInitialLocation] = useState(draft?.location ?? '')
   return (
     <>
       <Checkbox
         label="Create a new Git repository"
         checked={createNew}
-        onChange={(event) => setCreateNew(event.currentTarget.checked)}
+        onChange={(event) => {
+          const checked = event.currentTarget.checked
+          setCreateNew(checked)
+          const location = checked ? reply.settings['projects.defaultRepositoryLocation'] : ''
+          setInitialLocation(location)
+          onDraftChange?.({ createNew: checked, location, customName: null })
+        }}
         classNames={{
           input: '!bg-background-secondary !border-foreground-secondary',
           icon: '!text-foreground',
@@ -98,9 +136,16 @@ export const RepositoryCreationFields = memo(function RepositoryCreationFields({
       <RepositoryDirectoryInput
         key={String(createNew)}
         createNew={createNew}
-        initialLocation={createNew ? reply.settings['projects.defaultRepositoryLocation'] : ''}
+        onLocationChange={(location) => onDraftChange?.({ location })}
+        initialLocation={initialLocation}
       />
-      {createNew && <RepositoryNameInput projectName={projectName} />}
+      {createNew && (
+        <RepositoryNameInput
+          projectName={projectName}
+          initialName={draft?.customName}
+          onNameChange={(customName) => onDraftChange?.({ customName })}
+        />
+      )}
     </>
   )
 })

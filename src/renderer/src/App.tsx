@@ -17,13 +17,14 @@ import ProjectEditorView from './views/ProjectEditorView'
 import WorkItemView from './views/WorkItemView'
 import WorkbenchLayout from './components/WorkbenchLayout'
 import Sidebar from './components/Sidebar'
+import { RenameConversationModal } from './components/RenameConversationModal'
 import type { AgentRunSnapshot } from '../../shared/agentRuns'
 import type { Conversation, ConversationModelTarget } from '../../shared/conversations'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ConversationView, { type ConversationSelection } from './views/ConversationView'
 import type { CreateWorkItemRequest, ProjectReply, ProjectRequest } from '../../shared/projects'
 import type { ProjectCheck } from '../../shared/checks'
-import { NewProjectModal } from './views/ProjectsView'
+import { NewProjectModal, type CreateProject } from './views/ProjectsView'
 import { Stack, Text, Title } from '@mantine/core'
 import { useWorkspaceTabs, type WorkspaceTabs } from './components/useWorkspaceTabs'
 import { UnsavedTabModal } from './components/WorkspaceTabs'
@@ -34,7 +35,7 @@ import { activeTabId, pruneWorkspace, type WorkspaceTab } from './models/workspa
 interface AppState {
   agentRuns: AgentRunSnapshot[]
   cancelAgentRun: (runId: string) => void
-  createProject: (request: ProjectRequest) => Promise<string | null>
+  createProject: CreateProject
   createWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>
   deleteProject: (project: Project) => Promise<void>
   deleteWorkItem: (workItem: WorkItem) => Promise<void>
@@ -216,8 +217,9 @@ function useAppState(): AppState {
     return unsubscribe
   }, [isLoaded, receiveAgentRun])
 
-  const createProject = async (request: ProjectRequest): Promise<string | null> => {
+  const createProject: CreateProject = async (request, onCreated) => {
     const reply = await sendRequest(request)
+    if (reply?.ok && reply.project) onCreated?.(reply.project.id)
     return reply?.ok ? null : reply && !reply.ok ? reply.error : 'Project controls are unavailable.'
   }
 
@@ -435,7 +437,7 @@ function useWorkspaceConversations(state: AppState): {
   conversations: Conversation[]
   loaded: boolean
   remember: (conversation: Conversation) => void
-  rename: (conversation: Conversation) => Promise<void>
+  rename: (conversation: Conversation, title: string) => Promise<void>
   remove: (conversation: Conversation) => Promise<void>
 } {
   const [conversations, setConversations] = useState<Conversation[]>([])
@@ -481,8 +483,7 @@ function useWorkspaceConversations(state: AppState): {
     () => window.api.conversations.onEvent(({ conversation }) => remember(conversation)),
     [remember]
   )
-  const rename = async (conversation: Conversation): Promise<void> => {
-    const title = window.prompt('Rename Conversation', conversation.title)?.trim()
+  const rename = async (conversation: Conversation, title: string): Promise<void> => {
     if (!title || title === conversation.title) return
     try {
       const reply = await window.api.conversations.request({
@@ -589,6 +590,7 @@ function WorkspaceTabContent({
       const idea = ideas.ideas.find((idea) => idea.id === content.entityId)
       return idea ? (
         <IdeaView
+          onCreateProject={state.createProject}
           workItems={state.workItems}
           onOpenWorkItem={(id) => tabs.open({ kind: 'workItem', entityId: id }, true, tab.id)}
           onSections={onIdeaSections}
@@ -713,6 +715,8 @@ function WorkspaceNavigation({
   newProjectOpen: boolean
   onNewProject: () => void
 }): React.JSX.Element {
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const renaming = conversations.conversations.find(({ id }) => id === renamingId)
   const content = tabs.session.tabs.find(({ id }) => id === activeTabId(tabs.session))?.content
   const projectId =
     content?.kind === 'project' || content?.kind === 'projectEditor'
@@ -723,42 +727,52 @@ function WorkspaceNavigation({
           ? state.workItems.find(({ id }) => id === content.entityId)?.projectId
           : null
   return (
-    <Sidebar
-      ideas={ideas.ideas}
-      ideaConversations={conversations.conversations.filter(
-        (conversation) => conversation.projectId === null
+    <>
+      <Sidebar
+        ideas={ideas.ideas}
+        ideaConversations={conversations.conversations.filter(
+          (conversation) => conversation.projectId === null
+        )}
+        currentIdeaId={content?.kind === 'idea' ? content.entityId : null}
+        ideasSelected={content?.kind === 'ideas'}
+        onOpenIdea={(idea, permanent) => tabs.open({ kind: 'idea', entityId: idea.id }, permanent)}
+        onOpenIdeas={() => tabs.open({ kind: 'ideas', entityId: 'all' }, true)}
+        conversations={conversations.conversations.filter(
+          (conversation) => conversation.projectId !== null
+        )}
+        currentConversationId={content?.kind === 'conversation' ? content.entityId : null}
+        currentProjectId={projectId ?? null}
+        currentWorkItemId={content?.kind === 'workItem' ? content.entityId : null}
+        inboxSelected={content?.kind === 'inbox'}
+        newProjectSelected={newProjectOpen}
+        onDeleteConversation={(conversation) => void conversations.remove(conversation)}
+        onNewProject={onNewProject}
+        onOpenConversation={(conversation, permanent) =>
+          tabs.open(
+            { kind: 'conversation', entityId: conversation.id, projectId: conversation.projectId },
+            permanent
+          )
+        }
+        onOpenInbox={(permanent) => tabs.open({ kind: 'inbox' }, permanent)}
+        onOpenProject={(project, permanent) =>
+          tabs.open({ kind: 'project', entityId: project.id }, permanent)
+        }
+        onOpenWorkItem={(item, permanent) =>
+          tabs.open({ kind: 'workItem', entityId: item.id }, permanent)
+        }
+        onRenameConversation={(conversation) => setRenamingId(conversation.id)}
+        projects={state.projects}
+        workItems={state.workItems}
+      />
+      {renaming && (
+        <RenameConversationModal
+          key={renaming.id}
+          conversation={renaming}
+          onClose={() => setRenamingId(null)}
+          onRename={conversations.rename}
+        />
       )}
-      currentIdeaId={content?.kind === 'idea' ? content.entityId : null}
-      ideasSelected={content?.kind === 'ideas'}
-      onOpenIdea={(idea, permanent) => tabs.open({ kind: 'idea', entityId: idea.id }, permanent)}
-      onOpenIdeas={() => tabs.open({ kind: 'ideas', entityId: 'all' }, true)}
-      conversations={conversations.conversations.filter(
-        (conversation) => conversation.projectId !== null
-      )}
-      currentConversationId={content?.kind === 'conversation' ? content.entityId : null}
-      currentProjectId={projectId ?? null}
-      currentWorkItemId={content?.kind === 'workItem' ? content.entityId : null}
-      inboxSelected={content?.kind === 'inbox'}
-      newProjectSelected={newProjectOpen}
-      onDeleteConversation={(conversation) => void conversations.remove(conversation)}
-      onNewProject={onNewProject}
-      onOpenConversation={(conversation, permanent) =>
-        tabs.open(
-          { kind: 'conversation', entityId: conversation.id, projectId: conversation.projectId },
-          permanent
-        )
-      }
-      onOpenInbox={(permanent) => tabs.open({ kind: 'inbox' }, permanent)}
-      onOpenProject={(project, permanent) =>
-        tabs.open({ kind: 'project', entityId: project.id }, permanent)
-      }
-      onOpenWorkItem={(item, permanent) =>
-        tabs.open({ kind: 'workItem', entityId: item.id }, permanent)
-      }
-      onRenameConversation={(conversation) => void conversations.rename(conversation)}
-      projects={state.projects}
-      workItems={state.workItems}
-    />
+    </>
   )
 }
 

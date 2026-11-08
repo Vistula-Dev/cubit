@@ -181,6 +181,7 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
   return (
     <Stack gap="xs">
       <TextInput
+        spellCheck={false}
         label="Codex home"
         placeholder="Use default Codex home"
         description="Leave empty to use your normal Codex login and configuration."
@@ -227,6 +228,7 @@ function RuntimeConfig({ status, draft, setDraft, send }: ConfigProps): React.JS
   return (
     <>
       <TextInput
+        spellCheck={false}
         label="Executable path"
         placeholder="Auto-detect executable"
         description="Leave empty for automatic discovery. No shell commands or arguments."

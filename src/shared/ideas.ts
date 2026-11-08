@@ -103,7 +103,16 @@ export const ideaSchema = z
   .strict()
 export type Idea = z.infer<typeof ideaSchema>
 
+export const ideaProjectDefaultsSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    description: z.string().trim().min(1).max(100_000)
+  })
+  .strict()
+export type IdeaProjectDefaults = z.infer<typeof ideaProjectDefaultsSchema>
+
 export const ideaRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('projectDefaults'), ideaId: id, conversationId: id }).strict(),
   z
     .object({
       action: z.literal('generateBreakdown'),
@@ -207,7 +216,8 @@ export const ideaReplySchema = z.discriminatedUnion('ok', [
       ok: z.literal(true),
       ideas: z.array(ideaSchema),
       generatedContent: specificationContentSchema.optional(),
-      discussionSuggestions: ideaDiscussionSuggestionsSchema.optional()
+      discussionSuggestions: ideaDiscussionSuggestionsSchema.optional(),
+      projectDefaults: ideaProjectDefaultsSchema.optional()
     })
     .strict(),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()

@@ -45,7 +45,7 @@ export function ProjectColorInput({ color, onChange }: ProjectColorInputProps): 
         <Stack gap="xs">
           <ColorPicker onChange={onChange} swatches={swatches} value={color} />
           <Group gap="xs" wrap="nowrap">
-            <TextInput className="flex-1" readOnly value={color} />
+            <TextInput className="flex-1" readOnly spellCheck={false} value={color} />
             <ActionIcon
               aria-label="Pick a color from the screen"
               disabled={!supported}
