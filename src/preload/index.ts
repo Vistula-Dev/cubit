@@ -1,5 +1,10 @@
 import { ideaRequestSchema, ideaReplySchema, type IdeaAPI } from '../shared/ideas'
 import { contextBridge, ipcRenderer } from 'electron'
+import {
+  diagnosticRequestSchema,
+  diagnosticReplySchema,
+  type DiagnosticAPI
+} from '../shared/diagnostics'
 import { editingRequestSchema, textContextMenuSchema, type EditingAPI } from '../shared/editing'
 import { githubRequestSchema, githubReplySchema } from '../shared/integrations/github/contracts'
 import type { IntegrationsAPI } from '../shared/integrations/contracts'
@@ -34,6 +39,7 @@ import {
 } from '../shared/terminal'
 
 interface AppApi {
+  diagnostics: DiagnosticAPI
   editing: EditingAPI
   ideas: IdeaAPI
   integrations: IntegrationsAPI
@@ -49,6 +55,12 @@ interface AppApi {
 
 // Custom APIs for renderer
 const api: AppApi = {
+  diagnostics: {
+    request: async (request) =>
+      diagnosticReplySchema.parse(
+        await ipcRenderer.invoke('diagnostics:request', diagnosticRequestSchema.parse(request))
+      )
+  },
   editing: {
     execute: async (action) =>
       ipcRenderer.invoke('editing:execute', editingRequestSchema.parse(action)),

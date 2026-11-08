@@ -1,4 +1,5 @@
 import WorkItemSource from '../components/WorkItemSource'
+import { DiagnosticExport } from '../components/DiagnosticExport'
 import { StartPlanningModal } from '../components/StartPlanningModal'
 import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
 import { ClickUpPublicationControls } from '../integrations/clickup/ClickUpPublicationControls'
@@ -135,6 +136,7 @@ function WorkItemActions({
         label="Delete Work Item"
         onDelete={onDelete}
       />
+      <DiagnosticExport workItemId={workItem.id} />
     </>
   )
 }

@@ -28,6 +28,11 @@ _Avoid_: Automatic implementation, implicit Run start
 A unit of project work that owns its Runs and moves through a human-guided lifecycle.
 _Avoid_: Detached prompt, card-only task
 
+**Diagnostic Report**:
+A portable, automatically redacted snapshot of application failure details and
+relevant Work Item evidence for bug reporting and remote debugging.
+_Avoid_: Raw log dump, full Project backup
+
 **Task Source**:
 The optional external task-management system selected for a Project, such as ClickUp or Jira.
 A Project has at most one Task Source, independently of its repository integration, and may also contain local Work Items.

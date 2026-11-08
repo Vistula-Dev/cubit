@@ -1,4 +1,5 @@
 import { flushSync } from 'react-dom'
+import { DiagnosticContext } from './components/DiagnosticNotice'
 import type { SupportingPanelSection } from './components/supportingPanelContext'
 import { useWorkbenchCommands } from './components/useWorkbenchCommands'
 import { useWorkspaceMenuCommands } from './components/useWorkspaceMenuCommands'
@@ -966,6 +967,7 @@ function Workspace(): React.JSX.Element {
       />
       <UnsavedTabModal tabs={tabs} />
       <ClickUpNotices />
+      <DiagnosticContext workItemId={terminalWorkItem?.id} />
     </>
   )
 }

@@ -9,6 +9,7 @@ export async function resetPersistentState(userDataPath: string): Promise<void> 
     'providers.json',
     'workspace-windows.json',
     'attachments',
+    'diagnostics',
     'integrations'
   ]) {
     await rm(join(userDataPath, name), { recursive: true, force: true })

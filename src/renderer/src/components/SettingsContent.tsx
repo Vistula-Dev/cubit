@@ -1,4 +1,5 @@
 import { FieldAction, FieldHeader } from './FieldHeader'
+import DiagnosticsContent from './DiagnosticsContent'
 import { FontPreference } from './FontPreference'
 import { ModelTargetSelect } from './ModelTargetSelect'
 import { IntegrationSettings } from '../integrations/IntegrationSettings'
@@ -19,7 +20,7 @@ import {
   TextInput
 } from '@mantine/core'
 import { ArrowSquareOutIcon, BracketsCurlyIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { z } from 'zod'
 import {
   defaultSettings,
@@ -442,6 +443,7 @@ function SettingsJson(): React.JSX.Element {
 }
 
 interface SettingsContentProps {
+  initialTab?: 'ui' | 'diagnostics'
   providers: ReactNode
   search: string
   onSearch: (value: string) => void
@@ -506,39 +508,66 @@ function PreferenceList({
   )
 }
 
+function PreferencePanel({
+  search,
+  draft
+}: {
+  search: string
+  draft: PreferenceDraft
+}): React.JSX.Element {
+  return (
+    <Stack>
+      <PreferenceList search={search} draft={draft} />
+      <Group justify="flex-end">
+        <Button
+          className={buttonClass}
+          disabled={!draft.dirty || !draft.valid || draft.saving}
+          loading={draft.saving}
+          onClick={() => void draft.save()}
+        >
+          Save
+        </Button>
+      </Group>
+    </Stack>
+  )
+}
+
+function SettingsTabList(): React.JSX.Element {
+  return (
+    <Tabs.List>
+      <Tabs.Tab value="ui">Settings</Tabs.Tab>
+      <Tabs.Tab value="providers">Providers</Tabs.Tab>
+      <Tabs.Tab value="integrations">Integrations</Tabs.Tab>
+      <Tabs.Tab value="json">JSON</Tabs.Tab>
+      <Tabs.Tab value="diagnostics">Diagnostics</Tabs.Tab>
+    </Tabs.List>
+  )
+}
+
 function SettingsPanels({
+  initialTab,
   providers,
   search,
   draft
 }: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
+  const [tab, setTab] = useState<string | null>(initialTab ?? 'ui')
+  useEffect(() => {
+    const open = (): void => setTab('diagnostics')
+    window.addEventListener('open-diagnostics-settings', open)
+    return () => window.removeEventListener('open-diagnostics-settings', open)
+  }, [])
   return (
     <Tabs
-      defaultValue="ui"
+      value={tab}
+      onChange={setTab}
       classNames={{
         tab: '!text-foreground data-[active]:!border-foreground-secondary',
         list: '!border-foreground-secondary/30'
       }}
     >
-      <Tabs.List>
-        <Tabs.Tab value="ui">Settings</Tabs.Tab>
-        <Tabs.Tab value="providers">Providers</Tabs.Tab>
-        <Tabs.Tab value="integrations">Integrations</Tabs.Tab>
-        <Tabs.Tab value="json">JSON</Tabs.Tab>
-      </Tabs.List>
+      <SettingsTabList />
       <Tabs.Panel value="ui" pt="md">
-        <Stack>
-          <PreferenceList search={search} draft={draft} />
-          <Group justify="flex-end">
-            <Button
-              className={buttonClass}
-              disabled={!draft.dirty || !draft.valid || draft.saving}
-              loading={draft.saving}
-              onClick={() => void draft.save()}
-            >
-              Save
-            </Button>
-          </Group>
-        </Stack>
+        <PreferencePanel search={search} draft={draft} />
       </Tabs.Panel>
       <Tabs.Panel value="providers" pt="md">
         {providers}
@@ -548,6 +577,9 @@ function SettingsPanels({
       </Tabs.Panel>
       <Tabs.Panel value="json" pt="md">
         <SettingsJson />
+      </Tabs.Panel>
+      <Tabs.Panel value="diagnostics" pt="md">
+        <DiagnosticsContent />
       </Tabs.Panel>
     </Tabs>
   )
