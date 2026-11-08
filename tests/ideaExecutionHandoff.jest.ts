@@ -271,7 +271,11 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
         action: 'read',
         conversationId: planning.conversation.id
       })
-      if (reply.ok && reply.conversation?.status === 'completed') {
+      if (
+        reply.ok &&
+        reply.conversation?.status === 'completed' &&
+        reply.conversation.turns.length === 1
+      ) {
         planningTurn = reply.conversation.turns.at(-1)
         break
       }
