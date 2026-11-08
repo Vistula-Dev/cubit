@@ -8,6 +8,7 @@ function StandardFileEntry({ add }: { add: (path: string) => void }): React.JSX.
   return (
     <Group align="end">
       <TextInput
+        spellCheck={false}
         className="flex-1"
         label="Repository-relative file"
         placeholder="docs/coding-standards.md"

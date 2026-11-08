@@ -1,4 +1,5 @@
 import { session, type BrowserWindow } from 'electron'
+import { registerSpellchecking } from '../registerSpellchecking'
 
 export function registerWorkspaceBrowser(window: BrowserWindow): void {
   const browserSession = session.fromPartition('supporting-browser')
@@ -23,6 +24,7 @@ export function registerWorkspaceBrowser(window: BrowserWindow): void {
     preferences.webviewTag = false
   })
   window.webContents.on('did-attach-webview', (_event, contents) => {
+    registerSpellchecking(contents, window.webContents)
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.on('will-navigate', (event, url) => {
       if (!/^https?:\/\//.test(url)) event.preventDefault()

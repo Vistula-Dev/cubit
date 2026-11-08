@@ -50,6 +50,7 @@ function RepositoryDirectoryInput({
   }
   return (
     <TextInput
+      spellCheck={false}
       name="repositoryLocation"
       label={createNew ? 'Repository location' : 'Local repository folder'}
       description={
@@ -83,6 +84,7 @@ function RepositoryNameInput({
   const valid = repositoryNameSchema.safeParse(name).success
   return (
     <TextInput
+      spellCheck={false}
       name="newRepositoryName"
       label="Repository name"
       description="Name of the new folder. Git will be initialized without a commit."

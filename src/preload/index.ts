@@ -1,6 +1,6 @@
 import { ideaRequestSchema, ideaReplySchema, type IdeaAPI } from '../shared/ideas'
 import { contextBridge, ipcRenderer } from 'electron'
-import { editActionSchema, type EditingAPI } from '../shared/editing'
+import { editingRequestSchema, textContextMenuSchema, type EditingAPI } from '../shared/editing'
 import { githubRequestSchema, githubReplySchema } from '../shared/integrations/github/contracts'
 import type { IntegrationsAPI } from '../shared/integrations/contracts'
 import { clickUpReplySchema, clickUpRequestSchema } from '../shared/integrations/clickup/contracts'
@@ -50,7 +50,16 @@ interface AppApi {
 // Custom APIs for renderer
 const api: AppApi = {
   editing: {
-    execute: async (action) => ipcRenderer.invoke('editing:execute', editActionSchema.parse(action))
+    execute: async (action) =>
+      ipcRenderer.invoke('editing:execute', editingRequestSchema.parse(action)),
+    onContextMenu: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, input: unknown): void => {
+        const result = textContextMenuSchema.nullable().safeParse(input)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('editing:context-menu', receive)
+      return () => ipcRenderer.removeListener('editing:context-menu', receive)
+    }
   },
   ideas: {
     request: async (input) =>

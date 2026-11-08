@@ -404,6 +404,8 @@ export function WorkItemDescriptionEditor({
       attributes: {
         class: 'min-h-24 cursor-text outline-none',
         role: 'textbox',
+        spellcheck: 'true',
+        autocorrect: 'off',
         'aria-label': label === 'Message' ? 'Message Codex' : label,
         ...(placeholder ? { 'aria-placeholder': placeholder } : {})
       },
@@ -450,7 +452,13 @@ export function WorkItemDescriptionEditor({
         return true
       }
     },
-    extensions: [StarterKit, ...(skillContext ? [ConversationSkillMention] : [])],
+    extensions: [
+      StarterKit.configure({
+        code: { HTMLAttributes: { spellcheck: 'false' } },
+        codeBlock: { HTMLAttributes: { spellcheck: 'false' } }
+      }),
+      ...(skillContext ? [ConversationSkillMention] : [])
+    ],
     immediatelyRender: false,
     onUpdate: ({ editor }) => {
       editorContent.current = editor.getHTML()

@@ -25,6 +25,7 @@ export function ClickUpListConnect({
       }}
     >
       <TextInput
+        spellCheck={false}
         label="ClickUp List link or ID"
         description="Open your List in ClickUp and paste its full browser address. For multiple Lists, separate links or IDs with commas."
         placeholder="Paste a ClickUp List link here"
