@@ -3765,6 +3765,9 @@ test('project creator initializes an opt-in repository using the saved parent lo
   await preference.fill(parent)
   await settings.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).not.toHaveAttribute(
+    'data-loading'
+  )
   await page.keyboard.press('Escape')
   await expect(settings).not.toBeVisible()
 
@@ -4501,6 +4504,9 @@ test('search fuzzy toggle resets to the saved preference on every opening', asyn
   await preference.uncheck()
   await settings.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).not.toHaveAttribute(
+    'data-loading'
+  )
   await page.keyboard.press('Escape')
 
   const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
