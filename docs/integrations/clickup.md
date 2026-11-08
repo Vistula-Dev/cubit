@@ -8,7 +8,7 @@
 4. Select Add list. Cubit validates identity, available statuses, and reported permissions. A successful List read does not guarantee that every write is permitted; provider write failures remain visible. The table shows each List's name, ID, and imported task count. Removing a List requires review and preserves linked Work Items and history.
 5. Status mappings on refresh contains one card per List. Save authorizes the selected status writes during explicit refreshes. Unmapped events do nothing. The optional PR-comment permission remains shared across the Project; leave it off when using native GitHub linking.
 
-Only one task source can be selected per Project. Local Work Items and the Project's GitHub connection remain available. A List feeds one Project; overlapping task membership across different Projects requires an explicit routing decision. Native task IDs prevent duplicates across refreshes, restarts, or account changes. Changing accounts preserves existing task ownership; reconnect the original account to continue its linked work.
+A Project may use ClickUp and [GitHub Issues](github-issues.md) together with local Work Items. Each Work Item has at most one authoritative External Task. The Project's GitHub PR connection remains independent. A List feeds one Project; overlapping task membership across different Projects requires an explicit routing decision. Native task IDs prevent duplicates across refreshes, restarts, or account changes. Changing accounts preserves existing task ownership; reconnect the original account to continue its linked work.
 
 ## Native GitHub PR linking
 

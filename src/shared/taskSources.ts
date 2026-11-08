@@ -14,7 +14,7 @@ export const taskSourceListSchema = z
   .strict()
 export const taskSourceBindingSchema = z
   .object({
-    vendor: z.literal('clickup'),
+    vendor: z.enum(['clickup', 'github']),
     accountId: z.number().int().positive(),
     lists: z.array(taskSourceListSchema).min(1).max(50),
     commentFallback: z.boolean()
@@ -34,13 +34,19 @@ export function mappedTaskStatus(
 
 export const externalTaskSchema = z
   .object({
-    vendor: z.literal('clickup'),
+    vendor: z.enum(['clickup', 'github']),
     id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
     accountId: z.number().int().positive(),
     listId: z.string(),
     listIds: z.array(z.string()),
     keptRoute: z.string().nullable(),
-    url: z.url().refine((url) => new URL(url).hostname === 'app.clickup.com'),
+    url: z
+      .url()
+      .refine(
+        (url) =>
+          URL.canParse(url) && ['app.clickup.com', 'github.com'].includes(new URL(url).hostname)
+      ),
+    labels: z.array(z.string()).optional(),
     status: z.string(),
     assignees: z.array(z.object({ id: z.number(), name: z.string() })),
     priority: z.string().nullable(),
@@ -67,10 +73,34 @@ export const externalTaskSchema = z
       .optional()
   })
   .strict()
+  .refine((task) => {
+    if (!URL.canParse(task.url)) return false
+    const url = new URL(task.url)
+    return (
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      (task.vendor === 'clickup'
+        ? url.hostname === 'app.clickup.com'
+        : url.hostname === 'github.com' &&
+          task.id.startsWith(`${task.listId}_`) &&
+          /^\d+_\d+$/.test(task.id) &&
+          /^\/[^/]+\/[^/]+\/issues\/\d+$/.test(url.pathname))
+    )
+  }, 'Invalid external task identity or URL.')
 export type ExternalTask = z.infer<typeof externalTaskSchema>
 
 export function clickUpPRReference(task: ExternalTask | undefined, body: string): string {
   if (!task) return body
+  if (task.vendor === 'github') {
+    const url = task.url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return new RegExp(
+      `\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s+${url}(?![0-9/?#])`,
+      'i'
+    ).test(body)
+      ? body
+      : `${body}\n\nCloses ${task.url}`
+  }
   const reference = `CU-${task.id}`
   return new RegExp(`\\b${reference}(?![a-zA-Z0-9_-])`).test(body)
     ? body

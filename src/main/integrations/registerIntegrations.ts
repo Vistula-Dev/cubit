@@ -1,3 +1,4 @@
+import { GitHubIssuesService } from './github/GitHubIssuesService'
 import { randomUUID } from 'node:crypto'
 import type { ProviderManager } from '../providers/ProviderManager'
 import { generatePullRequestSummaries } from './github/generatePullRequestSummaries'
@@ -70,6 +71,7 @@ export function registerIntegrations(
           if (!window.isDestroyed() && trusted(window, window.webContents.getURL())) {
             window.webContents.send('workspace:projects-changed', reply)
             window.webContents.send('integrations:clickup-changed')
+            window.webContents.send('integrations:github-issues-changed')
           }
       })
       .catch(() => undefined)
@@ -91,9 +93,24 @@ export function registerIntegrations(
         : null
     }
   )
-  projects.beforeWorkItemExecution = (id) => clickup.checkExecution(id)
+  const issues = new GitHubIssuesService(persistence, client, broadcast)
+  projects.beforeWorkItemExecution = async (id) => {
+    await clickup.checkExecution(id)
+    await issues.checkExecution(id)
+  }
+  ipcMain.handle('integrations:github-issues', async (event, input: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !window ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !trusted(window, event.senderFrame.url)
+    )
+      throw new Error('Untrusted integration request.')
+    return issues.request(input)
+  })
   app.on('will-quit', () => {
     void clickup.close()
+    void issues.close()
   })
   ipcMain.handle('integrations:clickup', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -120,5 +137,6 @@ export function registerIntegrations(
   })
   return async () => {
     await clickup.close()
+    await issues.close()
   }
 }

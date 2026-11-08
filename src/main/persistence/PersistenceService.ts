@@ -13,13 +13,15 @@ import {
 export type { PersistenceError, PersistenceResult } from './AtomicJsonFile'
 export type { PersistedAppState } from './schemas'
 
+type SavedStateListener = (state: PersistedAppState, previous: PersistedAppState) => void
+
 export class PersistenceService {
   private readonly stateFile: AtomicJsonFile<AppStateDocument>
   private readonly userDataPath: string
   private saveQueue: Promise<void> = Promise.resolve()
-  private readonly savedListeners = new Set<(state: PersistedAppState) => void>()
+  private readonly savedListeners = new Set<SavedStateListener>()
 
-  onSaved(listener: (state: PersistedAppState) => void): () => void {
+  onSaved(listener: SavedStateListener): () => void {
     this.savedListeners.add(listener)
     return () => this.savedListeners.delete(listener)
   }
@@ -92,7 +94,7 @@ export class PersistenceService {
       const current = await this.load()
       if (!current.ok) return current
       const next = change(current.value)
-      return next.ok ? this.saveNow(next.value) : next
+      return next.ok ? this.saveNow(next.value, current.value) : next
     })
   }
 
@@ -107,7 +109,10 @@ export class PersistenceService {
     return save
   }
 
-  private async saveNow(state: PersistedAppState): Promise<PersistenceResult<void>> {
+  private async saveNow(
+    state: PersistedAppState,
+    previous: PersistedAppState
+  ): Promise<PersistenceResult<void>> {
     if (!persistedAppStateSchema.safeParse(state).success) {
       return {
         ok: false,
@@ -118,7 +123,7 @@ export class PersistenceService {
       ...state,
       schemaVersion: PERSISTENCE_SCHEMA_VERSION
     })
-    if (result.ok) for (const listener of this.savedListeners) listener(state)
+    if (result.ok) for (const listener of this.savedListeners) listener(state, previous)
     return result
   }
 

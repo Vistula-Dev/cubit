@@ -42,7 +42,8 @@ export const linkPreviewSchema = z
     description: z.string().max(100_000),
     status: z.string(),
     priority: z.string().nullable(),
-    assignees: z.array(z.object({ id: z.number(), name: z.string() }))
+    assignees: z.array(z.object({ id: z.number(), name: z.string() })),
+    labels: z.array(z.string()).optional()
   })
   .strict()
 export type LinkPreview = z.infer<typeof linkPreviewSchema>

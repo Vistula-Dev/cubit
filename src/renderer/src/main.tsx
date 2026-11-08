@@ -7,6 +7,7 @@ import {
   MantineProvider,
   MultiSelect,
   PasswordInput,
+  Pill,
   Select,
   Textarea,
   TextInput
@@ -29,6 +30,9 @@ const theme = createTheme({
   fontFamilyMonospace: 'var(--font-mono)',
   primaryColor: 'dark',
   components: {
+    Pill: Pill.extend({
+      classNames: { root: '!bg-background-secondary !text-foreground' }
+    }),
     TextInput: TextInput.extend({ defaultProps: { spellCheck: true, autoCorrect: 'off' } }),
     Textarea: Textarea.extend({ defaultProps: { spellCheck: true, autoCorrect: 'off' } }),
     PasswordInput: PasswordInput.extend({

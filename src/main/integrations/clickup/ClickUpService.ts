@@ -1,3 +1,8 @@
+import type {
+  TaskSourceClient,
+  TaskSourceCredentials,
+  TaskSourceVendor
+} from './TaskSourceAdapter.ts'
 import {
   clickUpRequestSchema,
   type ClickUpReply,
@@ -14,8 +19,7 @@ import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../../shared/planning.ts'
 import type { PersistenceService, PersistedAppState } from '../../persistence/PersistenceService.ts'
-import { ClickUpClient, taskContent, type RemoteTask } from './ClickUpClient.ts'
-import { ClickUpCredentials } from './ClickUpCredentials.ts'
+import { taskContent, type RemoteTask } from './ClickUpClient.ts'
 import { ClickUpError } from './ClickUpError.ts'
 import { ClickUpPublication } from './ClickUpPublication.ts'
 import { clickUpPriorities } from '../../../shared/integrations/clickup/metadata.ts'
@@ -40,9 +44,7 @@ function assignment(task: RemoteTask): string {
     .sort((a, b) => a - b)
     .join(',')
 }
-function linked(item: WorkItemData): item is LinkedItem {
-  return Boolean(item.externalTask)
-}
+
 function reconcileTask(item: LinkedItem, task: RemoteTask): WorkItemData | null {
   const assigned = task.assignees.some(({ id }) => id === item.externalTask.accountId)
   const acknowledged = item.externalTask.keptAssignment === assignment(task)
@@ -60,6 +62,7 @@ function reconcileTask(item: LinkedItem, task: RemoteTask): WorkItemData | null 
     externalTask: {
       ...item.externalTask,
       ...remoteFields(task),
+      ...(task.url ? { url: task.url } : {}),
       confirmedDescription: description,
       pendingScope: changedScope
         ? {
@@ -99,13 +102,23 @@ export class ClickUpService {
   private closed = false
   constructor(
     private readonly persistence: PersistenceService,
-    private readonly credentials: ClickUpCredentials,
-    private readonly client: ClickUpClient,
+    private readonly credentials: TaskSourceCredentials,
+    private readonly client: TaskSourceClient,
     private readonly changed: () => void = () => {},
-    private readonly pullRequest: (item: WorkItemData) => Promise<string | null> = async () => null
+    private readonly pullRequest: (item: WorkItemData) => Promise<string | null> = async () => null,
+    private readonly vendor: TaskSourceVendor = 'clickup'
   ) {
-    this.publication = new ClickUpPublication(persistence, credentials, client)
+    this.publication = new ClickUpPublication(persistence, credentials, client, vendor)
   }
+
+  private get bindingKey(): 'taskSource' | 'githubIssuesSource' {
+    return this.vendor === 'clickup' ? 'taskSource' : 'githubIssuesSource'
+  }
+  private get publicationKey(): 'clickUpPublication' | 'githubIssuePublication' {
+    return this.vendor === 'clickup' ? 'clickUpPublication' : 'githubIssuePublication'
+  }
+  private linked = (item: WorkItemData): item is LinkedItem =>
+    item.externalTask?.vendor === this.vendor
 
   private exclusive<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.queue.then(async () => {
@@ -138,7 +151,7 @@ export class ClickUpService {
     await this.change((state) => ({
       ...state,
       workItems: state.workItems.flatMap((item) => {
-        if (item.id !== id || !linked(item)) return [item]
+        if (item.id !== id || !this.linked(item)) return [item]
         const next = update(item, state)
         return next ? [next] : []
       })
@@ -160,9 +173,9 @@ export class ClickUpService {
       projects: state.projects.map((project) => ({
         id: project.id,
         name: project.name,
-        binding: project.taskSource ?? null
+        binding: project[this.bindingKey] ?? null
       })),
-      items: state.workItems.filter(linked).map((item) => ({
+      items: state.workItems.filter(this.linked).map((item) => ({
         id: item.id,
         projectId: item.projectId,
         name: item.name,
@@ -171,13 +184,17 @@ export class ClickUpService {
       })),
       lists,
       publications: state.workItems.flatMap((item) =>
-        item.clickUpPublication ? [{ workItemId: item.id, outcome: item.clickUpPublication }] : []
+        item[this.publicationKey]
+          ? [{ workItemId: item.id, outcome: item[this.publicationKey]! }]
+          : []
       ),
       localItems: state.workItems
         .filter((item) => !item.externalTask)
         .map(({ id, projectId, name }) => ({ id, projectId, name })),
       history: state.workItems.flatMap((item) =>
-        (item.taskSourceHistory ?? []).map((task) => ({ workItemId: item.id, task }))
+        (item.taskSourceHistory ?? [])
+          .filter((task) => task.vendor === this.vendor)
+          .map((task) => ({ workItemId: item.id, task }))
       ),
       error: this.error,
       nextRefreshAt: this.nextRefreshAt,
@@ -186,7 +203,7 @@ export class ClickUpService {
   }
   async request(input: unknown): Promise<ClickUpReply> {
     const parsed = clickUpRequestSchema.safeParse(input)
-    if (!parsed.success) return { ok: false, error: 'Invalid ClickUp request.' }
+    if (!parsed.success) return { ok: false, error: 'Invalid task source request.' }
     try {
       if (parsed.data.action === 'state') return await this.snapshot()
       if (parsed.data.action === 'refresh') {
@@ -298,13 +315,20 @@ export class ClickUpService {
     } catch (error) {
       return {
         ok: false,
-        error: error instanceof Error ? error.message.slice(0, 500) : 'ClickUp operation failed.'
+        error:
+          error instanceof Error
+            ? error.message
+                .slice(0, 500)
+                .replaceAll('ClickUp', this.vendor === 'github' ? 'GitHub Issues' : 'ClickUp')
+            : 'Task source operation failed.'
       }
     }
   }
   private async bind(command: Extract<ClickUpRequest, { action: 'bind' }>): Promise<void> {
     const account = (await this.credentials.read()).account
     const binding = command.binding
+    if (binding && binding.vendor !== this.vendor)
+      throw new ClickUpError('Task source vendor mismatch.')
     if (binding && (!account || (await this.client.account()).id !== account.id))
       throw new ClickUpError(
         'Reconnect the original ClickUp identity before saving the destination.'
@@ -332,7 +356,7 @@ export class ClickUpService {
         state.workItems.some(
           (item) =>
             item.projectId === command.projectId &&
-            item.externalTask &&
+            this.linked(item) &&
             (binding?.accountId !== item.externalTask.accountId ||
               !binding.lists.some((list) => list.id === item.externalTask!.listId))
         )
@@ -345,8 +369,10 @@ export class ClickUpService {
         state.projects.some(
           (project) =>
             project.id !== command.projectId &&
-            project.taskSource?.accountId === binding.accountId &&
-            project.taskSource.lists.some((list) => binding.lists.some(({ id }) => id === list.id))
+            project[this.bindingKey]?.accountId === binding.accountId &&
+            project[this.bindingKey]!.lists.some((list) =>
+              binding.lists.some(({ id }) => id === list.id)
+            )
         )
       )
         throw new ClickUpError('A selected List already feeds another Project.')
@@ -354,7 +380,10 @@ export class ClickUpService {
         ...state,
         projects: state.projects.map((project) =>
           project.id === command.projectId
-            ? { ...project, taskSource: binding ? taskSourceBindingSchema.parse(binding) : null }
+            ? {
+                ...project,
+                [this.bindingKey]: binding ? taskSourceBindingSchema.parse(binding) : null
+              }
             : project
         )
       }
@@ -362,15 +391,15 @@ export class ClickUpService {
   }
   private async resolve(command: Extract<ClickUpRequest, { action: 'resolve' }>): Promise<void> {
     const item = (await this.state()).workItems.find(({ id }) => id === command.workItemId)
-    if (!item || !linked(item)) throw new ClickUpError('Linked Work Item was not found.')
+    if (!item || !this.linked(item)) throw new ClickUpError('Linked Work Item was not found.')
     if (command.resolution === 'keep') {
       if (item.externalTask.availability === 'conflict')
         throw new ClickUpError(
           'Choose a Project through the routing controls before keeping this task.'
         )
-      const binding = (await this.state()).projects.find(
-        ({ id }) => id === item.projectId
-      )?.taskSource
+      const binding = (await this.state()).projects.find(({ id }) => id === item.projectId)?.[
+        this.bindingKey
+      ]
       const account = (await this.credentials.read()).account
       if (
         binding?.accountId !== item.externalTask.accountId ||
@@ -416,7 +445,7 @@ export class ClickUpService {
   }
   private async route(command: Extract<ClickUpRequest, { action: 'route' }>): Promise<void> {
     await this.updateItem(command.workItemId, (item, state) => {
-      const target = state.projects.find(({ id }) => id === command.projectId)?.taskSource
+      const target = state.projects.find(({ id }) => id === command.projectId)?.[this.bindingKey]
       const list = target?.lists.find(({ id }) => item.externalTask.listIds.includes(id))
       if (
         item.externalTask.availability !== 'conflict' ||
@@ -431,9 +460,9 @@ export class ClickUpService {
         )
       const candidates = state.projects
         .filter(
-          ({ taskSource }) =>
-            taskSource?.accountId === item.externalTask.accountId &&
-            taskSource.lists.some(({ id }) => item.externalTask.listIds.includes(id))
+          (project) =>
+            project[this.bindingKey]?.accountId === item.externalTask.accountId &&
+            project[this.bindingKey]!.lists.some(({ id }) => item.externalTask.listIds.includes(id))
         )
         .map(({ id }) => id)
         .sort()
@@ -507,6 +536,8 @@ export class ClickUpService {
     mappingEvent?: string
   ): Promise<void> {
     const { item, remote, statuses } = await this.prepareEdit(command.workItemId)
+    if (command.labels !== undefined && this.vendor !== 'github')
+      throw new ClickUpError('Label editing is unavailable for this tracker.')
     const content = taskContent(remote)
     const titleChanged = command.name !== command.baseline.name
     const scopeChanged = command.description !== command.baseline.description
@@ -521,25 +552,35 @@ export class ClickUpService {
     const assigneesChanged =
       command.assigneeIds !== undefined &&
       !sameIds(command.assigneeIds, command.baseline.assigneeIds)
+    const labelsChanged =
+      command.labels !== undefined &&
+      JSON.stringify([...command.labels].sort()) !==
+        JSON.stringify([...(command.baseline.labels ?? [])].sort())
+    const sameLabels = (left: string[] | undefined, right: string[] | undefined): boolean =>
+      JSON.stringify([...(left ?? [])].sort()) === JSON.stringify([...(right ?? [])].sort())
     const dueDate = clickUpDate(command.dueDate)
     const dueDateChanged =
       command.dueDate !== undefined && dueDate !== clickUpDate(command.baseline.dueDate)
-    if (statusChanged) {
+    if (statusChanged || (mappingEvent && labelsChanged)) {
       const state = await this.state()
       const latest = state.workItems.find(({ id }) => id === item.id)
       if (!latest) throw new ClickUpError('Linked Work Item was not found.')
-      const binding = state.projects.find(({ id }) => id === item.projectId)?.taskSource
+      const binding = state.projects.find(({ id }) => id === item.projectId)?.[this.bindingKey]
       const stage = getWorkItemLifecycle(latest.timeline, latest.implementationRuns)
       const mapped = mappedTaskStatus(binding, item.externalTask.listId, stage)
       if (
         mappingEvent &&
-        (mappingEvent !== `${stage}:${mapped ?? ''}` || command.status !== mapped)
+        (mappingEvent !== `${stage}:${mapped ?? ''}` ||
+          (this.vendor === 'github'
+            ? !command.labels?.includes(mapped ?? '')
+            : command.status !== mapped))
       )
         throw new ClickUpError(
           'Status mapping changed. Discard this pending command and review the mapping.',
           'conflict'
         )
       if (
+        this.vendor === 'clickup' &&
         !mappingEvent &&
         mappedTaskStatus(
           binding,
@@ -550,10 +591,16 @@ export class ClickUpService {
         throw new ClickUpError(
           'ClickUp status is controlled by the mapping for the current Cubit stage.'
         )
-      if (!statuses.includes(command.status!))
+      if (
+        statusChanged &&
+        !(this.vendor === 'github' ? ['open', 'closed'] : statuses).includes(command.status!)
+      )
         throw new ClickUpError('Refresh Project List settings and choose an available status.')
     }
     if (
+      (labelsChanged &&
+        !sameLabels(remote.labels, command.baseline.labels) &&
+        !sameLabels(remote.labels, command.labels)) ||
       (titleChanged && content.name !== command.baseline.name && content.name !== command.name) ||
       (scopeChanged &&
         content.description !== command.baseline.description &&
@@ -577,6 +624,9 @@ export class ClickUpService {
       )
     }
     const body = {
+      ...(labelsChanged && !sameLabels(remote.labels, command.labels)
+        ? { labels: command.labels }
+        : {}),
       ...(dueDateChanged && clickUpDate(remote.due_date) !== dueDate
         ? { due_date: command.dueDate, due_date_time: false }
         : {}),
@@ -605,6 +655,7 @@ export class ClickUpService {
     await this.reconcile(item.id, updated)
     const saved = taskContent(updated)
     if (
+      (labelsChanged && !sameLabels(updated.labels, command.labels)) ||
       (titleChanged && saved.name !== command.name) ||
       (scopeChanged && saved.description !== command.description) ||
       (statusChanged && updated.status.status !== command.status) ||
@@ -642,8 +693,8 @@ export class ClickUpService {
     const state = await this.state()
     const item = state.workItems.find((item) => item.id === id)
     const account = (await this.credentials.read()).account
-    if (!item || !linked(item)) throw new ClickUpError('Linked Work Item was not found.')
-    const binding = state.projects.find(({ id }) => id === item.projectId)?.taskSource
+    if (!item || !this.linked(item)) throw new ClickUpError('Linked Work Item was not found.')
+    const binding = state.projects.find(({ id }) => id === item.projectId)?.[this.bindingKey]
     if (
       !binding ||
       binding.accountId !== item.externalTask.accountId ||
@@ -662,9 +713,11 @@ export class ClickUpService {
   async checkExecution(id: string): Promise<void> {
     await this.exclusive(async () => {
       const item = (await this.state()).workItems.find((item) => item.id === id)
-      if (!item?.externalTask) return
+      if (!item || !this.linked(item)) return
       await this.editable(id)
       try {
+        if ((await this.client.account()).id !== item.externalTask.accountId)
+          throw new ClickUpError('Reconnect the original tracker account before execution.')
         await this.reconcile(id, await this.client.task(item.externalTask.id))
       } catch (error) {
         await this.unavailable(id)
@@ -688,7 +741,7 @@ export class ClickUpService {
         availability: 'unavailable',
         notice: item.externalTask.archived
           ? null
-          : 'ClickUp task unavailable. It may be deleted or inaccessible. Local work is preserved.'
+          : `${this.vendor === 'github' ? 'GitHub Issue' : 'ClickUp task'} unavailable. It may be deleted or inaccessible. Local work is preserved.`
       }
     }))
   }
@@ -706,7 +759,7 @@ export class ClickUpService {
           )
         if (scope.workItemId) {
           const item = state.workItems.find(({ id }) => id === scope.workItemId)
-          if (!item || !linked(item) || item.externalTask.accountId !== account.id)
+          if (!item || !this.linked(item) || item.externalTask.accountId !== account.id)
             throw new ClickUpError('Task is not connected to this ClickUp account.')
           try {
             await this.reconcile(item.id, await this.client.task(item.externalTask.id))
@@ -742,17 +795,19 @@ export class ClickUpService {
     accountId: number,
     projectId?: string
   ): Promise<void> {
-    const projects = state.projects.filter((project) => project.taskSource?.accountId === accountId)
+    const projects = state.projects.filter(
+      (project) => project[this.bindingKey]?.accountId === accountId
+    )
     const lists = [
-      ...new Set(projects.flatMap((project) => project.taskSource!.lists.map(({ id }) => id)))
+      ...new Set(projects.flatMap((project) => project[this.bindingKey]!.lists.map(({ id }) => id)))
     ]
     if (!lists.length) return
     const tasks = await this.client.assigned(lists, accountId)
     const remote = new Map<string, RemoteTask>()
     const unavailable = new Set<string>()
     let failure: unknown
-    for (const item of state.workItems.filter(linked)) {
-      const binding = projects.find(({ id }) => id === item.projectId)?.taskSource
+    for (const item of state.workItems.filter(this.linked)) {
+      const binding = projects.find(({ id }) => id === item.projectId)?.[this.bindingKey]
       if (
         item.externalTask.accountId !== accountId ||
         item.externalTask.archived ||
@@ -774,12 +829,12 @@ export class ClickUpService {
     }
     const routes = (listIds: string[]): string[] =>
       projects
-        .filter((project) => project.taskSource!.lists.some(({ id }) => listIds.includes(id)))
+        .filter((project) => project[this.bindingKey]!.lists.some(({ id }) => listIds.includes(id)))
         .map(({ id }) => id)
     await this.change((current) => {
       const workItems: WorkItemData[] = []
       for (const original of current.workItems) {
-        if (!linked(original)) {
+        if (!this.linked(original)) {
           workItems.push(original)
           continue
         }
@@ -834,7 +889,11 @@ export class ClickUpService {
         }
         const reconciled = reconcileTask(item, task)
         if (reconciled) {
-          if (!discovered && task.assignees.some(({ id }) => id === accountId))
+          if (
+            this.vendor === 'clickup' &&
+            !discovered &&
+            task.assignees.some(({ id }) => id === accountId)
+          )
             reconciled.externalTask = {
               ...reconciled.externalTask!,
               availability: 'unavailable',
@@ -856,14 +915,14 @@ export class ClickUpService {
     if (!account) return
     const state = await this.state()
     const quietEvents = new Map<string, string>()
-    for (const item of state.workItems.filter(linked)) {
+    for (const item of state.workItems.filter(this.linked)) {
       if (
         (scope.projectId && item.projectId !== scope.projectId) ||
         (scope.workItemId && item.id !== scope.workItemId)
       )
         continue
       const task = item.externalTask
-      const binding = state.projects.find(({ id }) => id === item.projectId)?.taskSource
+      const binding = state.projects.find(({ id }) => id === item.projectId)?.[this.bindingKey]
       if (
         !binding ||
         binding.accountId !== account.id ||
@@ -917,11 +976,21 @@ export class ClickUpService {
               baseline: {
                 name: remote.name,
                 description: taskContent(remote).description,
-                status: confirmed.status
+                status: confirmed.status,
+                ...(this.vendor === 'github' ? { labels: confirmed.labels ?? [] } : {})
               },
               name: remote.name,
               description: taskContent(remote).description,
-              status: target
+              ...(this.vendor === 'github'
+                ? {
+                    labels: [
+                      ...(confirmed.labels ?? []).filter(
+                        (label) => !Object.values(list.mappings).includes(label)
+                      ),
+                      target
+                    ]
+                  }
+                : { status: target })
             },
             false,
             event

@@ -1,3 +1,4 @@
+import { installGitHubIssuesJourney } from './githubIssuesJourney'
 import { implementationPlanSections } from '../src/shared/implementationPlan'
 import { execFileSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
@@ -4799,10 +4800,24 @@ test('ClickUp real-service journey connects, previews publication and import, an
     .getByRole('main')
     .getByRole('button', { name: 'New Work Item', exact: true })
   await expect(refreshClickUp).toBeVisible()
-  const refreshBounds = (await refreshClickUp.boundingBox())!
+  const optionsBounds = (await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Work Item options', exact: true })
+    .boundingBox())!
   const createBounds = (await newWorkItem.boundingBox())!
-  expect(refreshBounds.x).toBeGreaterThanOrEqual(createBounds.x + createBounds.width)
-  expect(refreshBounds.y).toBe(createBounds.y)
+  expect(Math.abs(optionsBounds.x - (createBounds.x + createBounds.width))).toBeLessThanOrEqual(1)
+  expect(optionsBounds.y).toBe(createBounds.y)
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Work Item options', exact: true })
+    .click()
+  await expect(page.getByRole('menuitem', { name: 'New Work Item', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'From GitHub', exact: true })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'From ClickUp', exact: true }).click()
+  const boardImport = page.getByRole('dialog', { name: 'Import ClickUp task', exact: true })
+  await expect(boardImport.getByLabel('ClickUp task URL or ID')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(boardImport).toHaveCount(0)
   await refreshClickUp.click()
   await expect(refreshClickUp).toBeEnabled()
   await page.getByRole('main').getByText('Publish my local work', { exact: true }).click()
@@ -5137,7 +5152,7 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   await expect(details.getByText(/Last successful refresh:/)).toHaveCount(0)
   await name.fill('Rejected title')
   await page.getByRole('button', { name: 'Close Uploaded title', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Unuploaded ClickUp changes', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Unuploaded tracker changes', exact: true })
   await dialog.getByRole('button', { name: 'Upload', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('Upload failed')
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -8194,4 +8209,112 @@ test('planning proposals, estimate details and saved versions share the conversa
       return reply.ok && reply.conversation?.turns.at(-1)?.status
     })
     .toBe('completed')
+})
+
+test('GitHub Issues real-service journey connects upstream, browses and imports reviewed work, and edits native metadata', async () => {
+  test.setTimeout(90_000)
+  await createWorkItem('Local work beside GitHub Issues')
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: 'Work Item options', exact: true })
+    .click()
+  await expect(page.getByRole('menuitem', { name: 'New Work Item', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'From ClickUp', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'From GitHub', exact: true })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'New Work Item', exact: true }).click()
+  const newItem = page.getByRole('dialog', { name: 'New Work Item', exact: true })
+  await expect(newItem).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(newItem).toHaveCount(0)
+  await installGitHubIssuesJourney(app!, process.cwd())
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const settings = page.getByRole('region', { name: 'GitHub Issues settings', exact: true })
+  for (const name of [
+    'Repositories',
+    'Progress labels',
+    'Import Issue',
+    'Export Work Items as Issues'
+  ]) {
+    await expect(settings.getByRole('region', { name, exact: true })).toBeVisible()
+  }
+  await settings.getByRole('button', { name: 'Load repository remotes', exact: true }).click()
+  await settings.locator('.mantine-MultiSelect-input').click()
+  await page.getByRole('option', { name: 'team/upstream (upstream)', exact: true }).click()
+  await page.keyboard.press('Escape')
+  const repositoryPill = settings.locator('.mantine-MultiSelect-pill')
+  await expect(repositoryPill.locator('.mantine-Pill-label')).toHaveText('team/upstream (upstream)')
+  const pillColors = await repositoryPill.evaluate((pill) => ({
+    foreground: getComputedStyle(pill.querySelector('.mantine-Pill-label')!).color,
+    background: getComputedStyle(pill).backgroundColor
+  }))
+  expect(pillColors.foreground, JSON.stringify(pillColors)).not.toBe(pillColors.background)
+  await settings.getByRole('button', { name: 'Save Issue repositories', exact: true }).click()
+  await expect(settings.getByText('team/upstream', { exact: true })).toBeVisible()
+  const progress = settings.getByRole('region', { name: 'Progress labels', exact: true })
+  await expect(progress.getByLabel('Planning', { exact: true })).toBeHidden()
+  await progress.locator('summary').click()
+  await expect(progress.getByLabel('Planning', { exact: true })).toBeVisible()
+  await progress.locator('summary').click()
+  const exporting = settings.getByRole('region', {
+    name: 'Export Work Items as Issues',
+    exact: true
+  })
+  await expect(
+    exporting.getByRole('table', { name: 'Published work items', exact: true })
+  ).toBeVisible()
+  await expect(exporting.getByLabel('Local Work Items to publish')).toHaveCount(0)
+  await exporting.getByRole('button', { name: 'Publish work items', exact: true }).click()
+  const publication = page.getByRole('dialog', { name: 'Publish work items', exact: true })
+  await expect(publication.getByLabel('Local Work Items to publish')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(publication).toHaveCount(0)
+  await settings.screenshot({
+    path: join(process.cwd(), 'output/playwright/github-issues-settings.png')
+  })
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  const board = page.getByRole('main')
+  await expect(
+    board.getByRole('button', { name: 'Browse and import Issues', exact: true })
+  ).toHaveCount(0)
+  await board.getByRole('button', { name: 'Work Item options', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'From ClickUp', exact: true })).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'From GitHub', exact: true }).click()
+  const browser = page.getByRole('dialog', { name: 'Import GitHub Issue', exact: true })
+  await expect(
+    browser.getByText('#12 \u00b7 Incoming GitHub work \u00b7 open', { exact: true })
+  ).toBeVisible()
+  await browser.getByLabel('Search Issues', { exact: true }).fill('button')
+  await browser.getByRole('button', { name: 'Search', exact: true }).click()
+  await browser.getByRole('button', { name: 'Preview Issue #12', exact: true }).click()
+  const preview = browser.getByLabel('GitHub Issues linking preview', { exact: true })
+  await expect(preview).toContainText('Reviewed Issue scope')
+  const importButton = preview.getByRole('button', { name: 'Import reviewed task', exact: true })
+  await expect(importButton).toBeDisabled()
+  await preview.getByRole('checkbox').check()
+  await importButton.click()
+  await expect(browser).toHaveCount(0)
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('main').getByText('Incoming GitHub work', { exact: true }).click()
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  await expect(details.getByText('\u00b7 GitHub Issues', { exact: true })).toBeVisible()
+  await expect(details.getByLabel('ClickUp priority', { exact: true })).toHaveCount(0)
+  await expect(details.getByLabel('ClickUp due date', { exact: true })).toHaveCount(0)
+  await details.getByRole('textbox', { name: 'Name', exact: true }).fill('Reviewed GitHub title')
+  await details.getByRole('button', { name: 'Upload GitHub Issue changes', exact: true }).click()
+  await expect(details.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Reviewed GitHub title'
+  )
+  await expect
+    .poll(async () => {
+      const state = await page.evaluate(() =>
+        window.api.integrations.githubIssues.request({ action: 'state' })
+      )
+      return state.ok && state.items[0].name
+    })
+    .toBe('Reviewed GitHub title')
+  await page.screenshot({
+    path: join(process.cwd(), 'output/playwright/github-issues-journey.png')
+  })
 })

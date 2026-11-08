@@ -3,9 +3,10 @@ import { taskContent, type RemoteTask } from './ClickUpClient.ts'
 
 export function remoteFields(
   task: RemoteTask
-): Pick<ExternalTask, 'status' | 'assignees' | 'priority' | 'dueDate' | 'syncedAt'> {
+): Pick<ExternalTask, 'status' | 'assignees' | 'priority' | 'dueDate' | 'syncedAt' | 'labels'> {
   return {
     status: task.status.status,
+    ...(task.labels ? { labels: task.labels } : {}),
     assignees: task.assignees.map(({ id, username }) => ({ id, name: username ?? String(id) })),
     priority: task.priority?.priority ?? null,
     dueDate: task.due_date ?? null,
@@ -13,14 +14,18 @@ export function remoteFields(
   }
 }
 
-export function externalTask(task: RemoteTask, accountId: number): ExternalTask {
+export function externalTask(
+  task: RemoteTask,
+  accountId: number,
+  vendor: ExternalTask['vendor'] = 'clickup'
+): ExternalTask {
   return {
-    vendor: 'clickup',
+    vendor,
     id: task.id,
     accountId,
     listId: task.list.id,
     listIds: [task.list.id],
-    url: `https://app.clickup.com/t/${task.id}`,
+    url: task.url ?? `https://app.clickup.com/t/${task.id}`,
     ...remoteFields(task),
     availability: 'assigned',
     notice: null,

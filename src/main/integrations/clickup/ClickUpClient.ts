@@ -12,7 +12,9 @@ export const remoteTaskSchema = z.object({
   priority: z.object({ priority: z.string() }).nullable().optional(),
   due_date: z.string().nullable().optional(),
   list: z.object({ id: z.string() }),
-  team_id: z.string().optional()
+  team_id: z.string().optional(),
+  url: z.url().optional(),
+  labels: z.array(z.string()).optional()
 })
 export type RemoteTask = z.infer<typeof remoteTaskSchema>
 export const remoteListSchema = z.object({
@@ -263,6 +265,7 @@ export class ClickUpClient {
       due_date?: number | null
       due_date_time?: boolean
       assignees?: { add: number[]; rem: number[] }
+      labels?: string[]
     }
   ): Promise<RemoteTask> {
     await this.api(`task/${encodeURIComponent(id)}`, z.unknown(), body, 'PUT')

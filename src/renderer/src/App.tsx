@@ -1,3 +1,4 @@
+import { TaskSourceContext } from './integrations/TaskSourceContext'
 import { flushSync } from 'react-dom'
 import { DiagnosticContext } from './components/DiagnosticNotice'
 import type { SupportingPanelSection } from './components/supportingPanelContext'
@@ -967,6 +968,9 @@ function Workspace(): React.JSX.Element {
       />
       <UnsavedTabModal tabs={tabs} />
       <ClickUpNotices />
+      <TaskSourceContext.Provider value="github">
+        <ClickUpNotices />
+      </TaskSourceContext.Provider>
       <DiagnosticContext workItemId={terminalWorkItem?.id} />
     </>
   )

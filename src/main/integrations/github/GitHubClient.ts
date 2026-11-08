@@ -125,15 +125,13 @@ export class GitHubClient {
     return this.parse(output, z.array(z.array(schema))).flat()
   }
 
-  async api<T>(path: string, schema: z.ZodType<T>, body?: unknown): Promise<T> {
-    const args = [
-      'api',
-      '--hostname',
-      'github.com',
-      '--method',
-      body === undefined ? 'GET' : 'POST',
-      path
-    ]
+  async api<T>(
+    path: string,
+    schema: z.ZodType<T>,
+    body?: unknown,
+    method = body === undefined ? 'GET' : 'POST'
+  ): Promise<T> {
+    const args = ['api', '--hostname', 'github.com', '--method', method, path]
     if (body !== undefined) args.push('--input', '-')
     const output = await this.execute(args, body === undefined ? undefined : JSON.stringify(body))
     return this.parse(output, schema)

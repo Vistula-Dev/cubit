@@ -1,7 +1,10 @@
+import { TaskSourceContext } from '../integrations/TaskSourceContext'
+import { IssueBoardRefresh } from '../integrations/github/IssueBrowser'
 import type { CreateWorkItemRequest } from '../../../shared/projects'
 import { ClickUpBoardRefresh } from '../integrations/clickup/ClickUpBoardRefresh'
 import { ActionIcon, Box, Button, Group, Stack, Text, Title } from '@mantine/core'
-import { PencilSimpleIcon, PlusIcon } from '@phosphor-icons/react'
+import { PencilSimpleIcon } from '@phosphor-icons/react'
+import { WorkItemCreationMenu } from '../components/WorkItemCreationMenu'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import KanbanBoard from '@renderer/components/KanbanBoard'
 import type { KanbanColumnId, KanbanItemOrder } from '@renderer/models/kanban'
@@ -84,14 +87,11 @@ function KanbanActions({
 }): React.JSX.Element {
   return (
     <Group gap="sm" mb="sm">
-      <Button
-        className="!bg-foreground !text-background"
-        leftSection={<PlusIcon aria-hidden />}
-        onClick={onCreate}
-      >
-        New Work Item
-      </Button>
+      <WorkItemCreationMenu projectId={projectId} onCreate={onCreate} />
       <ClickUpBoardRefresh projectId={projectId} />
+      <TaskSourceContext.Provider value="github">
+        <IssueBoardRefresh projectId={projectId} />
+      </TaskSourceContext.Provider>
     </Group>
   )
 }

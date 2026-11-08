@@ -1,3 +1,4 @@
+import { GitHubIssuesProjectSettings } from '../integrations/github/GitHubIssuesProjectSettings'
 import { ProjectStandardsInput } from '../components/ProjectStandardsInput'
 import { WorkItemNameInput } from '../components/WorkItemNameInput'
 import { ProjectSkillPreset } from '../components/ProjectSkillPreset'
@@ -158,6 +159,7 @@ export default function ProjectEditorView({
         <ProjectSkillPreset key={`preset-${project.id}`} projectId={project.id} />
         <GitHubProjectSettings key={project.id} projectId={project.id} showAccount={false} />
         <ClickUpProjectSettings projectId={project.id} />
+        <GitHubIssuesProjectSettings projectId={project.id} />
         {editor.error && <Text role="alert">{editor.error}</Text>}
         <Divider className="!border-foreground-secondary/20" />
         <DeleteConfirmationControl

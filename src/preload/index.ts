@@ -1,3 +1,7 @@
+import {
+  githubIssuesRequestSchema,
+  githubIssuesReplySchema
+} from '../shared/integrations/github/issues'
 import { ideaRequestSchema, ideaReplySchema, type IdeaAPI } from '../shared/ideas'
 import { contextBridge, ipcRenderer } from 'electron'
 import {
@@ -88,6 +92,19 @@ const api: AppApi = {
     }
   },
   integrations: {
+    githubIssues: {
+      request: async (request) =>
+        githubIssuesReplySchema.parse(
+          await ipcRenderer.invoke(
+            'integrations:github-issues',
+            githubIssuesRequestSchema.parse(request)
+          )
+        ),
+      onChanged: (listener) => {
+        ipcRenderer.on('integrations:github-issues-changed', listener)
+        return () => ipcRenderer.removeListener('integrations:github-issues-changed', listener)
+      }
+    },
     clickup: {
       request: async (request) =>
         clickUpReplySchema.parse(

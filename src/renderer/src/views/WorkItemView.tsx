@@ -1,3 +1,5 @@
+import { TaskSourceContext } from '../integrations/TaskSourceContext'
+import { IssueBrowser } from '../integrations/github/IssueBrowser'
 import WorkItemSource from '../components/WorkItemSource'
 import { DiagnosticExport } from '../components/DiagnosticExport'
 import { StartPlanningModal } from '../components/StartPlanningModal'
@@ -92,7 +94,9 @@ function WorkItemDetailsFields({
     />
   )
   return workItem.externalTask ? (
-    <ClickUpWorkItem workItem={workItem}>{assistance}</ClickUpWorkItem>
+    <TaskSourceContext.Provider value={workItem.externalTask.vendor}>
+      <ClickUpWorkItem workItem={workItem}>{assistance}</ClickUpWorkItem>
+    </TaskSourceContext.Provider>
   ) : (
     <WorkItemContentFields
       workItem={workItem}
@@ -103,6 +107,10 @@ function WorkItemDetailsFields({
     >
       {assistance}
       <ClickUpPublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
+      <TaskSourceContext.Provider value="github">
+        <ClickUpPublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
+        <IssueBrowser projectId={workItem.projectId} workItemId={workItem.id} />
+      </TaskSourceContext.Provider>
     </WorkItemContentFields>
   )
 }

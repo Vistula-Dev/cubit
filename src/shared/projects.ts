@@ -20,7 +20,14 @@ export const projectSchema = z
     checks: z.array(projectCheckSchema).max(100).default([]),
     standardsFiles: z.array(z.string().trim().min(1).max(4096)).max(1000).optional(),
     skillPreset: skillPresetSchema.optional(),
-    taskSource: taskSourceBindingSchema.nullable().optional()
+    taskSource: taskSourceBindingSchema
+      .refine(({ vendor }) => vendor === 'clickup')
+      .nullable()
+      .optional(),
+    githubIssuesSource: taskSourceBindingSchema
+      .refine(({ vendor }) => vendor === 'github')
+      .nullable()
+      .optional()
   })
   .strict()
 export type ProjectData = z.infer<typeof projectSchema>
@@ -69,7 +76,8 @@ export const workItemSchema = z
     reviewRuns: z.array(implementationRunSchema).default([]),
     externalTask: externalTaskSchema.optional(),
     taskSourceHistory: z.array(externalTaskSchema).optional(),
-    clickUpPublication: publicationOutcomeSchema.optional()
+    clickUpPublication: publicationOutcomeSchema.optional(),
+    githubIssuePublication: publicationOutcomeSchema.optional()
   })
   .strict()
 export type WorkItemData = z.infer<typeof workItemSchema>
@@ -78,7 +86,8 @@ const projectFields = projectSchema.omit({
   id: true,
   repositoryLocation: true,
   skillPreset: true,
-  taskSource: true
+  taskSource: true,
+  githubIssuesSource: true
 })
 const workItemFields = workItemSchema.omit({
   sourceSpecification: true,
@@ -94,7 +103,8 @@ const workItemFields = workItemSchema.omit({
   reviewRuns: true,
   externalTask: true,
   taskSourceHistory: true,
-  clickUpPublication: true
+  clickUpPublication: true,
+  githubIssuePublication: true
 })
 const stateReply = {
   projects: z.array(projectSchema),
@@ -117,7 +127,8 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       standardsFiles: true,
       skillPreset: true,
       commitInstructions: true,
-      taskSource: true
+      taskSource: true,
+      githubIssuesSource: true
     })
     .extend({ action: z.literal('create'), newRepositoryName: repositoryNameSchema.optional() })
     .strict(),

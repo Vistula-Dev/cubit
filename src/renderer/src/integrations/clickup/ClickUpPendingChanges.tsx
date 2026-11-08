@@ -1,3 +1,4 @@
+import { useTaskSource } from '../TaskSourceContext'
 import { Button, Divider, Group, Stack, Text } from '@mantine/core'
 import { InfoIcon } from '@phosphor-icons/react'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
@@ -35,6 +36,9 @@ function PendingEditPreview({
     ...(command.assigneeIds !== undefined
       ? [{ label: 'Assignees', value: command.assigneeIds.join(', ') || 'nobody' }]
       : []),
+    ...(command.labels !== undefined
+      ? [{ label: 'Labels', value: command.labels.join(', ') || 'none' }]
+      : []),
     ...(command.dueDate !== undefined
       ? [{ label: 'Due date', value: clickUpDate(command.dueDate) || 'none' }]
       : [])
@@ -57,10 +61,11 @@ function PendingEdit({
   item: TaskItem
   controls: Controls
 }): React.JSX.Element | null {
+  const { label } = useTaskSource()
   const pending = item.task.pendingEdit
   if (!pending) return null
   return (
-    <Stack gap="xs" aria-label="Pending ClickUp edit">
+    <Stack gap="xs" aria-label={`Pending ${label} edit`}>
       <Text role="status">
         Approved edit: {pending.state}. Queued {new Date(pending.createdAt).toLocaleString()}.{' '}
         {pending.error}
@@ -83,8 +88,8 @@ function PendingEdit({
         </Button>
       </Group>
       <Text size="xs">
-        For conflicts, discard the command, refresh, and review a new edit. ClickUp does not provide
-        an atomic edit precondition; a race can still occur between reads and writes.
+        For conflicts, discard the command, refresh, and review a new edit. The tracker does not
+        provide an atomic edit precondition; a race can still occur between reads and writes.
       </Text>
     </Stack>
   )
@@ -114,6 +119,7 @@ function ScopeChangeNotice({
 }: {
   proposal: NonNullable<TaskItem['task']['pendingScope']>
 }): React.JSX.Element {
+  const { label } = useTaskSource()
   return (
     <Group
       role="status"
@@ -125,7 +131,7 @@ function ScopeChangeNotice({
       <InfoIcon size={18} aria-hidden className="shrink-0 mt-0.5" />
       <Stack gap={4}>
         <Text size="sm" fw={600}>
-          ClickUp description changed
+          {label} description changed
         </Text>
         <Text size="xs">
           Detected {new Date(proposal.detectedAt).toLocaleString()} · Revision{' '}
@@ -144,6 +150,7 @@ function ScopeProposal({
   item: TaskItem
   acceptedDescription: string
 }): React.JSX.Element {
+  const { label } = useTaskSource()
   const proposal = item.task.pendingScope
   return (
     <CollapsibleCard title="Cubit description">
@@ -153,7 +160,7 @@ function ScopeProposal({
           <Divider className="!border-foreground-secondary/20" />
           <ScopeChangeNotice proposal={proposal} />
           <DescriptionVersion
-            label="Changed ClickUp description · not adopted"
+            label={`Changed ${label} description · not adopted`}
             description={proposal.content}
           />
         </>
@@ -169,6 +176,7 @@ export function ClickUpTaskFreshness({
   item: TaskItem
   controls: Controls
 }): React.JSX.Element {
+  const { label } = useTaskSource()
   const connected =
     controls.snapshot?.account?.id === item.task.accountId &&
     controls.snapshot.projects.some(
@@ -185,7 +193,7 @@ export function ClickUpTaskFreshness({
   const stale = now - Date.parse(item.task.syncedAt) > 5 * 60_000
   return (
     <Text role="status" size="xs" className="!text-foreground-secondary">
-      ClickUp:{' '}
+      {label}:{' '}
       {!connected
         ? 'disconnected'
         : (item.task.pendingEdit?.state ??

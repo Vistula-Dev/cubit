@@ -1,3 +1,4 @@
+import { useTaskSource } from '../TaskSourceContext'
 import { Button, Checkbox, Group, MultiSelect, Select, Stack, Text, TextInput } from '@mantine/core'
 import { useRef, useState, type RefObject } from 'react'
 import type {
@@ -48,8 +49,9 @@ function PublishReview({
   controls: Controls
   onClose: () => void
 }): React.JSX.Element {
+  const { label } = useTaskSource()
   return (
-    <Stack gap="sm" aria-label="ClickUp publication preview">
+    <Stack gap="sm" aria-label={`${label} publication preview`}>
       {previews.map((preview) => (
         <Stack key={preview.workItemId} gap="xs">
           <Text size="sm">
@@ -60,8 +62,8 @@ function PublishReview({
         </Stack>
       ))}
       <Text size="sm">
-        ClickUp will own the linked title, priority, assignees and business status. Cubit keeps
-        accepted scope and execution. Assignees and watchers may be notified.
+        {label} will own the linked title, assignees and external metadata. Cubit keeps accepted
+        scope and execution. Assignees and watchers may be notified.
       </Text>
       <Group>
         <Button
@@ -118,6 +120,7 @@ function PublicationDestination({
   setListId: (value: string | null) => void
   parentRef: RefObject<HTMLInputElement | null>
 }): React.JSX.Element {
+  const { vendor } = useTaskSource()
   return (
     <>
       <Select
@@ -127,13 +130,15 @@ function PublicationDestination({
         onChange={setListId}
         data={lists.map((list) => ({ value: list.id, label: `${list.name} (${list.id})` }))}
       />
-      <TextInput
-        spellCheck={false}
-        label="Parent task ID (optional, same List)"
-        classNames={inputClasses}
-        defaultValue=""
-        ref={parentRef}
-      />
+      {vendor === 'clickup' && (
+        <TextInput
+          spellCheck={false}
+          label="Parent task ID (optional, same List)"
+          classNames={inputClasses}
+          defaultValue=""
+          ref={parentRef}
+        />
+      )}
     </>
   )
 }
@@ -186,6 +191,7 @@ export function PublishForm({
 }
 
 function LinkSummary({ preview }: { preview: LinkPreview }): React.JSX.Element {
+  const { vendor } = useTaskSource()
   return (
     <>
       <Text size="sm">
@@ -193,8 +199,10 @@ function LinkSummary({ preview }: { preview: LinkPreview }): React.JSX.Element {
       </Text>
       <PreviewText name={preview.name} description={preview.description} />
       <Text size="sm">
-        Business status: {preview.status}; priority: {preview.priority ?? 'none'}; assignees:{' '}
+        External status: {preview.status};{' '}
+        {vendor === 'clickup' && `priority: ${preview.priority ?? 'none'}; `}assignees:{' '}
         {preview.assignees.map((user) => user.name).join(', ') || 'nobody'}.
+        {vendor === 'github' && ` Labels: ${preview.labels?.join(', ') || 'none'}.`}
       </Text>
     </>
   )
@@ -209,9 +217,10 @@ export function LinkReview({
   controls: Controls
   onClose: () => void
 }): React.JSX.Element {
+  const { label } = useTaskSource()
   const [approved, setApproved] = useState(false)
   return (
-    <Stack gap="xs" aria-label="ClickUp linking preview">
+    <Stack gap="xs" aria-label={`${label} linking preview`}>
       <LinkSummary preview={preview} />
       <Checkbox
         classNames={{
@@ -219,7 +228,7 @@ export function LinkReview({
           icon: '!text-background',
           label: '!text-foreground'
         }}
-        label="ClickUp owns title, priority, assignees and business status. Cubit keeps accepted scope and execution."
+        label={`${label} owns title, assignees and external metadata. Cubit keeps accepted scope and execution.`}
         checked={approved}
         onChange={(event) => setApproved(event.currentTarget.checked)}
       />
@@ -378,6 +387,7 @@ function PublicationOutcomes({
 
 export function ClickUpPublicationControls(props: PublicationProps): React.JSX.Element | null {
   const controls = useClickUp()
+  const { vendor, label } = useTaskSource()
   const snapshot = controls.snapshot
   if (!snapshot) return null
   const connected =
@@ -389,7 +399,7 @@ export function ClickUpPublicationControls(props: PublicationProps): React.JSX.E
     (item) => item.workItemId === props.workItemId && item.outcome.state === 'uncertain'
   )
   return (
-    <Stack component="section" aria-label="ClickUp publication and linking" gap="sm">
+    <Stack component="section" aria-label={`${label} publication and linking`} gap="sm">
       <PublicationOutcomes {...props} snapshot={snapshot} controls={controls} />
       {(snapshot.history ?? [])
         .filter((item) => item.workItemId === props.workItemId)
@@ -402,12 +412,12 @@ export function ClickUpPublicationControls(props: PublicationProps): React.JSX.E
       {connected && !uncertain && (
         <>
           {!outcomes && <PublishForm {...props} controls={controls} />}
-          <LinkForm {...props} controls={controls} />
+          {vendor === 'clickup' && <LinkForm {...props} controls={controls} />}
         </>
       )}
       {!connected && (
         <Text size="sm">
-          Connect the original ClickUp account and select a Project List to publish, link, or
+          Connect the original {label} account and select a Project destination to publish, link, or
           reconcile.
         </Text>
       )}

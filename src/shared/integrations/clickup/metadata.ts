@@ -18,7 +18,8 @@ export const clickUpEditSchema = z
         status: z.string(),
         priority: z.string().nullable().optional(),
         dueDate: z.string().nullable().optional(),
-        assigneeIds: z.array(z.number().int().positive()).optional()
+        assigneeIds: z.array(z.number().int().positive()).optional(),
+        labels: z.array(z.string()).optional()
       })
       .strict(),
     name: z.string().trim().min(1).max(200),
@@ -26,7 +27,8 @@ export const clickUpEditSchema = z
     status: z.string().min(1).max(200).optional(),
     priority: z.number().int().min(1).max(4).nullable().optional(),
     dueDate: z.number().int().nonnegative().max(8_640_000_000_000_000).nullable().optional(),
-    assigneeIds: z.array(z.number().int().positive()).max(100).optional()
+    assigneeIds: z.array(z.number().int().positive()).max(100).optional(),
+    labels: z.array(z.string().min(1).max(100)).max(100).optional()
   })
   .strict()
 export type ClickUpEdit = z.infer<typeof clickUpEditSchema>
