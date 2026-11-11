@@ -3715,10 +3715,10 @@ test('provider settings show remaining quota, keep drafts between providers, and
   const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
   await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
   await expect(
-    modal.getByRole('progressbar', { name: 'codex primary · 5 hours remaining allowance' })
+    modal.getByRole('progressbar', { name: '5h limit remaining allowance' })
   ).toHaveAttribute('aria-valuenow', '86')
   await expect(
-    modal.getByRole('progressbar', { name: 'codex secondary · 7 days remaining allowance' })
+    modal.getByRole('progressbar', { name: 'Weekly limit remaining allowance' })
   ).toHaveAttribute('aria-valuenow', '98')
   await expect(modal.getByRole('button', { name: 'Save settings', exact: true })).toBeDisabled()
   await modal
