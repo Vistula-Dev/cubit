@@ -139,7 +139,8 @@ export async function registerProviders(
     let error: string | null = loadFailure
     const request = providerRequestSchema.safeParse(input)
     if (!request.success) error = 'Invalid provider request.'
-    else if (!loadFailure && request.data.action !== 'status') {
+    else if (!loadFailure && request.data.action === 'usage') await manager.refreshAllowances()
+    else if (!loadFailure && request.data.action !== 'status' && request.data.action !== 'usage') {
       const command = request.data
       const id = command.id
       if (active.has(id) && command.action !== 'stop')

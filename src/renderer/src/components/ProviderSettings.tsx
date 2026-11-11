@@ -17,6 +17,7 @@ import {
 } from '@mantine/core'
 import { ArrowClockwiseIcon, GearIcon, PlayIcon, StopIcon } from '@phosphor-icons/react'
 import UsageLimit from './UsageLimit'
+import { usageWindows } from '../utils/usageWindows'
 import { useWorkbenchCommands } from './useWorkbenchCommands'
 import SettingsContent from './SettingsContent'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
@@ -83,33 +84,15 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
 }
 
 function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
-  if (status.id !== 'codex' && !status.allowance) return <></>
-  const buckets =
-    status.allowance?.rateLimitsByLimitId ??
-    (status.allowance?.rateLimits ? { codex: status.allowance.rateLimits } : {})
-  const windows = Object.entries(buckets).flatMap(([bucket, limits]) =>
-    (['primary', 'secondary'] as const).flatMap((name) =>
-      limits[name] ? [{ id: `${bucket} ${name}`, ...limits[name] }] : []
-    )
-  )
+  if (status.id !== 'codex' && status.id !== 'claude' && !status.allowance) return <></>
+  const windows = usageWindows(status)
   return (
     <Stack gap="xs">
       <Text size="sm" fw={600}>
         Usage limits
       </Text>
       {windows.length ? (
-        windows.map((window) => (
-          <UsageLimit
-            key={window.id}
-            name={
-              window.windowDurationMins != null
-                ? `${window.id} · ${window.windowDurationMins % 1440 === 0 ? `${window.windowDurationMins / 1440} days` : window.windowDurationMins % 60 === 0 ? `${window.windowDurationMins / 60} hours` : `${window.windowDurationMins} minutes`}`
-                : window.id
-            }
-            usedPercent={window.usedPercent}
-            resetsAt={window.resetsAt}
-          />
-        ))
+        windows.map((window) => <UsageLimit key={window.name} {...window} />)
       ) : (
         <Text size="sm" c="dimmed">
           {status.allowanceFailure ?? 'Not available — no usage information reported.'}

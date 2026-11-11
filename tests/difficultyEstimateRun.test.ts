@@ -51,6 +51,7 @@ function providerStatus(
     models: [],
     allowance: null,
     allowanceFailure: null,
+    allowanceCheckedAt: null,
     lastFailure: null,
     checkedAt: null,
     hasCredential: false,

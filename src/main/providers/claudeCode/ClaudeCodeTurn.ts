@@ -18,6 +18,7 @@ import {
   toolItem,
   toolKind
 } from './claudeCodeItems.ts'
+import { claudeCodeRateLimitUpdate } from './claudeCodeUsage.ts'
 
 export type ClaudeSandbox = 'read-only' | 'workspace-write' | 'danger-full-access'
 type TurnStatus = 'completed' | 'interrupted' | 'failed'
@@ -165,6 +166,12 @@ export class ClaudeCodeTurn {
       return
     }
     if (line.type === 'control_request') return this.controlRequest(line)
+    if (line.type === 'rate_limit_event') {
+      const rateLimits = claudeCodeRateLimitUpdate(line.rate_limit_info)
+      if (rateLimits)
+        this.options.emit({ method: 'account/rateLimits/updated', params: { rateLimits } })
+      return
+    }
     if (line.type === 'result') {
       const failure = line.is_error
         ? (line.errors?.join(' ') || line.result || 'Claude Code Turn failed.').slice(0, failureMax)

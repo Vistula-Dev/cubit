@@ -1,42 +1,13 @@
-import { ScrollArea, Stack, Text } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { ActionIcon, Group, ScrollArea, Stack, Text, Tooltip } from '@mantine/core'
+import { ArrowClockwiseIcon } from '@phosphor-icons/react'
+import { useCallback, useEffect, useState } from 'react'
 import { providerNames, type ProviderStatus } from '../../../shared/providers'
+import { formatMessageTimestamp } from '../utils/formatMessageTimestamp'
+import { usageWindows } from '../utils/usageWindows'
 import UsageLimit from './UsageLimit'
 
-interface UsageWindow {
-  name: string
-  usedPercent: number
-  resetsAt?: number | null
-}
-
-const windowNames: Record<number, string> = { 300: '5h limit', 10080: 'Weekly limit' }
-// Providers report windows by position; paid plans use 5-hour primary and weekly secondary windows.
-const positionNames = { primary: '5h limit', secondary: 'Weekly limit' } as const
-
-function windowName(position: keyof typeof positionNames, durationMins?: number | null): string {
-  if (durationMins == null) return positionNames[position]
-  if (windowNames[durationMins]) return windowNames[durationMins]
-  if (durationMins % 1440 === 0) return `${durationMins / 1440}d limit`
-  return durationMins % 60 === 0 ? `${durationMins / 60}h limit` : `${durationMins}m limit`
-}
-
-function usageWindows(status: ProviderStatus): UsageWindow[] {
-  const groups = status.allowance?.rateLimitsByLimitId
-  const buckets =
-    groups && Object.keys(groups).length
-      ? groups
-      : status.allowance?.rateLimits
-        ? { usage: status.allowance.rateLimits }
-        : {}
-  return Object.entries(buckets).flatMap(([bucket, limits]) =>
-    (['primary', 'secondary'] as const).flatMap((position) => {
-      const window = limits[position]
-      if (!window) return []
-      const prefix = bucket === 'usage' || bucket === status.id ? '' : `${bucket} · `
-      return [{ ...window, name: prefix + windowName(position, window.windowDurationMins) }]
-    })
-  )
-}
+// Live limit updates land in the main process; an open panel picks them up at this interval.
+const statusPollMs = 15000
 
 function unavailableReason(status: ProviderStatus): string {
   if (status.health === 'disabled' || !status.config.enabled) return 'Disabled.'
@@ -50,9 +21,16 @@ function ProviderUsage({ status }: { status: ProviderStatus }): React.JSX.Elemen
   const windows = usageWindows(status)
   return (
     <Stack gap="xs">
-      <Text fw={600} size="sm">
-        {providerNames[status.id]}
-      </Text>
+      <Group justify="space-between" gap="xs" wrap="nowrap">
+        <Text fw={600} size="sm">
+          {providerNames[status.id]}
+        </Text>
+        {windows.length > 0 && status.allowanceCheckedAt && (
+          <Text size="xs" className="text-foreground-secondary">
+            Updated {formatMessageTimestamp(status.allowanceCheckedAt)}
+          </Text>
+        )}
+      </Group>
       {windows.length ? (
         windows.map((window) => <UsageLimit key={window.name} {...window} />)
       ) : (
@@ -64,18 +42,54 @@ function ProviderUsage({ status }: { status: ProviderStatus }): React.JSX.Elemen
   )
 }
 
-export default function UsagePanel({ opened }: { opened: boolean }): React.JSX.Element {
+function useProviderUsage(opened: boolean): {
+  statuses: ProviderStatus[]
+  refreshing: boolean
+  refresh: () => void
+} {
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
+  const [refreshing, setRefreshing] = useState(false)
+  const request = useCallback(
+    (action: 'status' | 'usage') =>
+      window.api.providers
+        .request({ action })
+        .then((reply) => setStatuses(reply.statuses))
+        .catch(() => setStatuses([])),
+    []
+  )
   useEffect(() => {
     if (!opened) return
-    void window.api.providers
-      .request({ action: 'status' })
-      .then((reply) => setStatuses(reply.statuses))
-      .catch(() => setStatuses([]))
-  }, [opened])
+    void request('usage')
+    const timer = setInterval(() => void request('status'), statusPollMs)
+    return () => clearInterval(timer)
+  }, [opened, request])
+  const refresh = (): void => {
+    setRefreshing(true)
+    void request('usage').finally(() => setRefreshing(false))
+  }
+  return { statuses, refreshing, refresh }
+}
+
+export default function UsagePanel({ opened }: { opened: boolean }): React.JSX.Element {
+  const { statuses, refreshing, refresh } = useProviderUsage(opened)
   return (
-    <Stack gap="md" w={260}>
-      <Text fw={600}>Usage</Text>
+    <Stack gap="md" w={280}>
+      <Group justify="space-between">
+        <Text fw={600}>Usage</Text>
+        <Tooltip label="Refresh usage">
+          <ActionIcon
+            aria-label="Refresh usage"
+            className="sidebar-button"
+            loaderProps={{ color: 'var(--color-foreground-secondary)', size: 14 }}
+            loading={refreshing}
+            onClick={refresh}
+            size="md"
+            variant="subtle"
+          >
+            <ArrowClockwiseIcon aria-hidden size={16} />
+          </ActionIcon>
+        </Tooltip>
+      </Group>
       {statuses.length ? (
         <ScrollArea.Autosize mah="70vh" offsetScrollbars>
           <Stack gap="md">

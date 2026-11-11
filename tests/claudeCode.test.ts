@@ -9,7 +9,11 @@ import {
 } from '../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
 import { commandActions, toolItem } from '../src/main/providers/claudeCode/claudeCodeItems.ts'
 import { listClaudeSkills } from '../src/main/providers/claudeCode/claudeCodeSkills.ts'
-import { claudeCodeUsageReply } from '../src/main/providers/claudeCode/claudeCodeUsage.ts'
+import {
+  claudeCodeRateLimitUpdate,
+  claudeCodeUsageReply
+} from '../src/main/providers/claudeCode/claudeCodeUsage.ts'
+import { mergeAllowance } from '../src/main/providers/allowance.ts'
 
 // A stand-in for `claude --print` that replays a scripted stream-json session.
 const fakeCli = `
@@ -22,6 +26,7 @@ lines.on('line', (line) => {
   const message = JSON.parse(line)
   if (step++ === 0) {
     write({ type: 'system', subtype: 'init', session_id: 'session' })
+    write({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', resetsAt: 1794425400, unifiedWindows: { five_hour: { utilization: 0.42, resetsAt: 1794425400 }, seven_day: { utilization: 0.05, resetsAt: 1794787200 } } } })
     write({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm1' } } })
     write({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } })
     write({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hel' } } })
@@ -115,6 +120,13 @@ test('Claude Code Turns stream text, request approval, and complete', async () =
   assert.equal(items.find(({ id }) => id === 't1')?.status, 'completed')
   assert.equal(items.at(-1)?.text, JSON.stringify({ ok: true }))
   assert.deepEqual(messages.at(-1)?.params.turn, { id: 'turn', status: 'completed', error: null })
+  assert.deepEqual(messages.find(({ method }) => method === 'account/rateLimits/updated')?.params, {
+    rateLimits: {
+      limitId: 'claude',
+      primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 1794425400 },
+      secondary: { usedPercent: 5, windowDurationMins: 10080, resetsAt: 1794787200 }
+    }
+  })
 })
 
 test('Declined Claude Code permissions mark the tool declined', async () => {
@@ -234,4 +246,68 @@ test('Claude Code usage replies map onto 5-hour and weekly allowance windows', (
     }) instanceof Error
   )
   assert.equal(claudeCodeUsageReply({ type: 'system', subtype: 'init' }), undefined)
+})
+
+test('Claude Code usage replies group per-model weekly limits and extra usage', () => {
+  const allowance = claudeCodeUsageReply({
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: 'cubit-usage',
+      response: {
+        rate_limits_available: true,
+        rate_limits: {
+          five_hour: { utilization: 10, resets_at: null },
+          seven_day: { utilization: 20, resets_at: null },
+          model_scoped: [{ display_name: 'Fable', utilization: 30, resets_at: null }],
+          spend: { enabled: true, percent: 40 },
+          extra_usage: 'unexpected'
+        }
+      }
+    }
+  })
+  const week = { windowDurationMins: 10080, resetsAt: null }
+  const main = {
+    primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: null },
+    secondary: { usedPercent: 20, ...week }
+  }
+  assert.deepEqual(allowance, {
+    rateLimits: main,
+    rateLimitsByLimitId: {
+      claude: main,
+      Fable: { secondary: { usedPercent: 30, ...week } },
+      'Extra usage': { primary: { usedPercent: 40, windowDurationMins: 43200, resetsAt: null } }
+    }
+  })
+})
+
+test('Live rate-limit updates replace only the windows they carry', () => {
+  assert.equal(claudeCodeRateLimitUpdate({ rateLimitType: 'overage', utilization: 0.5 }), undefined)
+  const weekly = claudeCodeRateLimitUpdate({ rateLimitType: 'seven_day', utilization: 0.255 })
+  assert.deepEqual(weekly, {
+    limitId: 'claude',
+    secondary: { usedPercent: 26, windowDurationMins: 10080, resetsAt: null }
+  })
+  const primary = { usedPercent: 50, windowDurationMins: 300, resetsAt: 1 }
+  const fable = { secondary: { usedPercent: 5 } }
+  // Without groups only the main limits change.
+  assert.deepEqual(mergeAllowance({ rateLimits: { primary } }, weekly!, 'claude'), {
+    rateLimits: { primary, secondary: weekly!.secondary }
+  })
+  // With groups, the main group changes too and other groups are kept.
+  const grouped = mergeAllowance(
+    { rateLimits: { primary }, rateLimitsByLimitId: { claude: { primary }, Fable: fable } },
+    weekly!,
+    'claude'
+  )
+  assert.deepEqual(grouped.rateLimitsByLimitId, {
+    claude: { primary, secondary: weekly!.secondary },
+    Fable: fable
+  })
+  // A new non-main group keeps the main limit beside it.
+  assert.deepEqual(
+    mergeAllowance({ rateLimits: { primary } }, { limitId: 'other', primary }, 'codex')
+      .rateLimitsByLimitId,
+    { codex: { primary }, other: { primary, secondary: undefined } }
+  )
 })

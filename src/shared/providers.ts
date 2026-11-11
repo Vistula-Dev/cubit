@@ -74,6 +74,7 @@ export const providerStatusSchema = z
     models: z.array(providerModelSchema).max(10000),
     allowance: allowanceSchema.nullable(),
     allowanceFailure: z.string().max(300).nullable(),
+    allowanceCheckedAt: z.string().nullable(),
     lastFailure: z
       .object({ message: z.string().max(300), at: z.string() })
       .strict()
@@ -86,6 +87,7 @@ export const providerStatusSchema = z
 export type ProviderStatus = z.infer<typeof providerStatusSchema>
 export const providerRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('status') }).strict(),
+  z.object({ action: z.literal('usage') }).strict(),
   z
     .object({
       action: z.enum([

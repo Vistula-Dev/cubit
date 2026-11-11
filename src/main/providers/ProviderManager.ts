@@ -16,6 +16,7 @@ import type { ImplementationPlan } from '../../shared/implementationPlan.ts'
 import {
   providerIds,
   providerNames,
+  type Allowance,
   type ProviderConfig,
   type ProviderId,
   type ProviderStatus
@@ -36,6 +37,7 @@ import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { ClaudeCodeProcess, claudeCodeModels } from './claudeCode/ClaudeCodeProcess.ts'
 import { claudeAuthStatusSchema } from './claudeCode/claudeCodeProtocol.ts'
 import { readClaudeCodeUsage } from './claudeCode/claudeCodeUsage.ts'
+import { mergeAllowance, rateLimitsUpdatedSchema } from './allowance.ts'
 import {
   claudeCodeEnvironment,
   discoverExecutable,
@@ -57,6 +59,8 @@ import {
   ollamaVersionSchema,
   openAiModelsSchema
 } from './protocol.ts'
+
+const allowanceRefreshMs = 15000
 
 interface Runtime {
   status: Omit<
@@ -109,6 +113,7 @@ function runtime(id: ProviderId): Runtime {
       models: [],
       allowance: null,
       allowanceFailure: null,
+      allowanceCheckedAt: null,
       lastFailure: null,
       checkedAt: null
     }
@@ -443,6 +448,7 @@ export class ProviderManager {
         if (!signal.aborted) {
           runtime.status.health = 'unavailable'
           runtime.status.allowance = null
+          runtime.status.allowanceCheckedAt = null
           // All messages created here or in OwnedProcess are fixed, never provider output.
           this.failure(
             runtime,
@@ -547,19 +553,75 @@ export class ProviderManager {
     } while (cursor)
     runtime.status.models = [...new Map(models.map((model) => [model.id, model])).values()]
     runtime.status.allowance = null
-    runtime.status.allowanceFailure = null
+    runtime.status.allowanceCheckedAt = null
+    await this.readAllowance('codex', signal)
+  }
+
+  /** Re-reads account limits of healthy providers without a full check; recent reads are reused. */
+  async refreshAllowances(): Promise<void> {
+    const signal = AbortSignal.timeout(20000)
+    await Promise.all(
+      (['codex', 'claude'] as const).map((id) => {
+        const { status, operation } = this.runtimes[id]
+        const checkedAt = status.allowanceCheckedAt ? Date.parse(status.allowanceCheckedAt) : 0
+        if (
+          operation ||
+          status.health !== 'healthy' ||
+          !this.store.config(id).enabled ||
+          Date.now() - checkedAt < allowanceRefreshMs
+        )
+          return undefined
+        return this.readAllowance(id, signal).catch(() => undefined)
+      })
+    )
+  }
+
+  // A failed read keeps the last known limits; their read time shows how old they are.
+  private async readAllowance(id: 'codex' | 'claude', signal: AbortSignal): Promise<void> {
+    const runtime = this.runtimes[id]
     try {
-      runtime.status.allowance = await child.request(
-        'account/rateLimits/read',
-        {},
-        allowanceSchema,
-        5000,
-        signal
-      )
+      let allowance: Allowance | null
+      if (id === 'codex') {
+        const child = runtime.process
+        if (!child?.running) throw new Error()
+        allowance = await child.request(
+          'account/rateLimits/read',
+          {},
+          allowanceSchema,
+          5000,
+          signal
+        )
+      } else {
+        const executable = runtime.status.executable
+        if (!executable) throw new Error()
+        allowance = await readClaudeCodeUsage(
+          executable,
+          claudeCodeEnvironment(this.claudeConfigDirectory()),
+          signal
+        )
+      }
+      runtime.status.allowance = allowance
+      runtime.status.allowanceFailure = allowance
+        ? null
+        : 'This Claude Code account has no subscription limits.'
+      runtime.status.allowanceCheckedAt = new Date().toISOString()
     } catch {
+      signal.throwIfAborted()
       runtime.status.allowanceFailure =
         'Allowance information is unavailable for this account or provider version.'
     }
+  }
+
+  // Codex reports limit changes as it works; Claude Code Turns translate theirs into the same shape.
+  private trackAllowance(id: 'codex' | 'claude', process: AgentRuntimeProcess): void {
+    process.onMessage((message) => {
+      const update = rateLimitsUpdatedSchema.safeParse(message)
+      if (!update.success) return
+      const { status } = this.runtimes[id]
+      status.allowance = mergeAllowance(status.allowance, update.data.params.rateLimits, id)
+      status.allowanceFailure = null
+      status.allowanceCheckedAt = new Date().toISOString()
+    })
   }
 
   private async codexProcess(runtime: Runtime, signal: AbortSignal): Promise<OwnedProcess> {
@@ -578,6 +640,7 @@ export class ProviderManager {
       ...providerEnvironment(),
       ...(config.home ? { CODEX_HOME: expandPath(config.home) } : {})
     })
+    this.trackAllowance('codex', child)
     const initialized = await child.request(
       'initialize',
       codexInitializeParams,
@@ -614,6 +677,7 @@ export class ProviderManager {
       env: claudeCodeEnvironment(configDirectory),
       configDirectory: configDirectory ?? join(homedir(), '.claude')
     })
+    this.trackAllowance('claude', this.claudeCode)
     this.runtimes.claude.status.connection = 'owned'
     return this.claudeCode
   }
@@ -659,22 +723,8 @@ export class ProviderManager {
       throw new Error('Claude Code is not signed in. Run claude auth login, then refresh.')
     runtime.status.models = claudeCodeModels
     runtime.status.allowance = null
-    runtime.status.allowanceFailure = null
-    const executable = runtime.status.executable
-    try {
-      if (!executable) throw new Error()
-      runtime.status.allowance = await readClaudeCodeUsage(
-        executable,
-        claudeCodeEnvironment(this.claudeConfigDirectory()),
-        signal
-      )
-      if (!runtime.status.allowance)
-        runtime.status.allowanceFailure = 'This Claude Code account has no subscription limits.'
-    } catch {
-      signal.throwIfAborted()
-      runtime.status.allowanceFailure =
-        'Allowance information is unavailable for this account or provider version.'
-    }
+    runtime.status.allowanceCheckedAt = null
+    await this.readAllowance('claude', signal)
     this.claudeProcess()
   }
 
@@ -1125,6 +1175,7 @@ export class ProviderManager {
     runtime.status.connection = 'stopped'
     runtime.status.health = 'unchecked'
     runtime.status.allowance = null
+    runtime.status.allowanceCheckedAt = null
   }
 
   async shutdown(): Promise<void> {

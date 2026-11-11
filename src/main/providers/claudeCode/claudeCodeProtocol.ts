@@ -87,6 +87,24 @@ export const claudeStreamLineSchema = z.discriminatedUnion('type', [
     type: z.literal('control_request'),
     request_id: z.string().min(1).max(200),
     request: z.object({ subtype: z.string() }).passthrough()
+  }),
+  z.object({
+    type: z.literal('rate_limit_event'),
+    rate_limit_info: z.object({
+      rateLimitType: z.string().max(200).optional().catch(undefined),
+      utilization: z.number().optional().catch(undefined),
+      resetsAt: z.number().optional().catch(undefined),
+      unifiedWindows: z
+        .record(
+          z.string().max(200),
+          z.object({
+            utilization: z.number().optional().catch(undefined),
+            resetsAt: z.number().optional().catch(undefined)
+          })
+        )
+        .optional()
+        .catch(undefined)
+    })
   })
 ])
 export type ClaudeStreamLine = z.infer<typeof claudeStreamLineSchema>
