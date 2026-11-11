@@ -4872,6 +4872,19 @@ test('ClickUp real-service journey connects, previews publication and import, an
   await page.screenshot({
     path: join(process.cwd(), 'output/playwright/clickup-publication-journey.png')
   })
+  const delivery = details.getByRole('region', { name: 'ClickUp delivery', exact: true })
+  await delivery.locator('summary').click()
+  await delivery.getByRole('button', { name: 'Preview delivery evidence', exact: true }).click()
+  await expect(delivery.getByRole('alert')).toContainText('Accept an implementation')
+  await scopeCard.getByRole('button', { name: 'Create follow-up Work Item', exact: true }).click()
+  await expect(scopeCard.getByRole('status')).toHaveCount(0)
+  const resolved = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  if (!resolved.ok) throw new Error(resolved.error)
+  expect(resolved.workItems).toHaveLength(3)
+  expect(resolved.workItems.find(({ id }) => id === item.id)?.description).toBe(item.description)
+  expect(
+    resolved.workItems.find(({ name }) => name === 'Follow-up: Teammate title')?.description
+  ).toContain('Do not execute this new remote scope.')
   await details.getByRole('button', { name: 'Discard ClickUp changes', exact: true }).click()
   const unlink = details
     .getByLabel('ClickUp task controls')

@@ -22,6 +22,7 @@ import type { PersistenceService, PersistedAppState } from '../../persistence/Pe
 import { taskContent, type RemoteTask } from './ClickUpClient.ts'
 import { ClickUpError } from './ClickUpError.ts'
 import { ClickUpPublication } from './ClickUpPublication.ts'
+import { ClickUpDelivery } from './ClickUpDelivery.ts'
 import { clickUpPriorities } from '../../../shared/integrations/clickup/metadata.ts'
 import { remoteFields } from './externalTask.ts'
 import { clickUpDate } from '../../../shared/integrations/clickup/date.ts'
@@ -95,6 +96,7 @@ function reconcileTask(item: LinkedItem, task: RemoteTask): WorkItemData | null 
 
 export class ClickUpService {
   private readonly publication: ClickUpPublication
+  private readonly delivery: ClickUpDelivery | null
   private queue: Promise<unknown> = Promise.resolve()
   private refreshing: Promise<void> | null = null
   private error: string | null = null
@@ -109,6 +111,12 @@ export class ClickUpService {
     private readonly vendor: TaskSourceVendor = 'clickup'
   ) {
     this.publication = new ClickUpPublication(persistence, credentials, client, vendor)
+    this.delivery =
+      vendor === 'clickup'
+        ? new ClickUpDelivery(persistence, credentials, client, pullRequest, (command) =>
+            this.edit(command)
+          )
+        : null
   }
 
   private get bindingKey(): 'taskSource' | 'githubIssuesSource' {
@@ -116,6 +124,10 @@ export class ClickUpService {
   }
   private get publicationKey(): 'clickUpPublication' | 'githubIssuePublication' {
     return this.vendor === 'clickup' ? 'clickUpPublication' : 'githubIssuePublication'
+  }
+  private deliveryOnly(): ClickUpDelivery {
+    if (!this.delivery) throw new ClickUpError('This action is available only for ClickUp.')
+    return this.delivery
   }
   private linked = (item: WorkItemData): item is LinkedItem =>
     item.externalTask?.vendor === this.vendor
@@ -162,7 +174,7 @@ export class ClickUpService {
     extra: Partial<
       Pick<
         Extract<ClickUpReply, { ok: true }>,
-        'publicationPreviews' | 'linkPreview' | 'taskOptions'
+        'publicationPreviews' | 'linkPreview' | 'taskOptions' | 'deliveryPreview'
       >
     > = {}
   ): Promise<ClickUpReply> {
@@ -233,6 +245,29 @@ export class ClickUpService {
             })
           case 'publish':
             await this.publication.publish(command.previews)
+            for (const projectId of new Set(command.previews.map(({ projectId }) => projectId)))
+              // Edge outcomes are persisted per edge; missing edges stay retryable.
+              await this.delivery?.publishDependencies(projectId).catch(() => undefined)
+            break
+          case 'publishDependencies':
+            await this.deliveryOnly().publishDependencies(command.projectId)
+            break
+          case 'previewDelivery':
+            return this.snapshot(undefined, {
+              deliveryPreview: await this.deliveryOnly().previewDelivery(
+                command.workItemId,
+                command.status
+              )
+            })
+          case 'publishDelivery':
+            await this.deliveryOnly().publishDelivery(command.preview)
+            break
+          case 'resolveScope':
+            await this.deliveryOnly().resolveScope(
+              command.workItemId,
+              command.detectedAt,
+              command.resolution
+            )
             break
           case 'reconcilePublication':
             await this.publication.reconcile(command.workItemId, command.taskId)

@@ -115,10 +115,12 @@ export function PublicationModal({
   projectId,
   controls,
   modal,
-  onClose
+  onClose,
+  initialSelection
 }: ProjectPublicationProps & {
   modal: PublicationModalKind
   onClose: () => void
+  initialSelection?: string[]
 }): React.JSX.Element {
   const active = useTabActive()
   return (
@@ -135,7 +137,13 @@ export function PublicationModal({
       withCloseButton={!controls.busy}
     >
       <Stack gap="sm">
-        {modal === 'publish' && <PublishForm projectId={projectId} controls={controls} />}
+        {modal === 'publish' && (
+          <PublishForm
+            projectId={projectId}
+            controls={controls}
+            initialSelection={initialSelection}
+          />
+        )}
         {modal === 'import' && (
           <ImportForm projectId={projectId} controls={controls} onClose={onClose} />
         )}

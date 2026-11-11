@@ -14,7 +14,8 @@ export const remoteTaskSchema = z.object({
   list: z.object({ id: z.string() }),
   team_id: z.string().optional(),
   url: z.url().optional(),
-  labels: z.array(z.string()).optional()
+  labels: z.array(z.string()).optional(),
+  dependencies: z.array(z.object({ task_id: z.string(), depends_on: z.string() })).optional()
 })
 export type RemoteTask = z.infer<typeof remoteTaskSchema>
 export const remoteListSchema = z.object({
@@ -271,8 +272,17 @@ export class ClickUpClient {
     await this.api(`task/${encodeURIComponent(id)}`, z.unknown(), body, 'PUT')
     return this.task(id)
   }
+  async addDependency(id: string, dependsOn: string): Promise<void> {
+    await this.api(`task/${encodeURIComponent(id)}/dependency`, z.unknown(), {
+      depends_on: dependsOn
+    })
+  }
   async postPR(id: string, url: string): Promise<void> {
     const text = `Cubit pull request: ${url}`
+    await this.postOnce(id, text, text)
+  }
+  /** Posts `text` unless an existing comment already contains `marker`. */
+  async postOnce(id: string, text: string, marker: string): Promise<void> {
     let cursor: { start: string; start_id: string } | undefined
     for (;;) {
       const query = cursor ? `?${new URLSearchParams(cursor)}` : ''
@@ -284,7 +294,7 @@ export class ClickUpClient {
           )
         })
       )
-      if (comments.some((comment) => comment.comment_text?.includes(text))) return
+      if (comments.some((comment) => comment.comment_text?.includes(marker))) return
       if (comments.length < 25) break
       const last = comments.at(-1)!
       if (cursor?.start_id === last.id)

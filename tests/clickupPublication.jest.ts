@@ -8,6 +8,8 @@ import { ClickUpCredentials } from '../src/main/integrations/clickup/ClickUpCred
 import { ClickUpService } from '../src/main/integrations/clickup/ClickUpService.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
+import type { ExecutionInput } from '../src/shared/executionInput.ts'
+import { emptySkillMethod } from '../src/shared/skillMethods.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -37,6 +39,9 @@ interface PublicationFixture {
     failCreateName?: string
     multipleAssignees: boolean
     statuses: string[]
+    comments: { taskId: string; text: string }[]
+    failDependency?: boolean
+    commentTimeout?: boolean
   }
 }
 async function fixture(): Promise<PublicationFixture> {
@@ -102,7 +107,8 @@ async function fixture(): Promise<PublicationFixture> {
     updates: [] as Record<string, unknown>[],
     tasks: new Map<string, RemoteTask>(),
     multipleAssignees: true,
-    statuses: ['open', 'done']
+    statuses: ['open', 'done'],
+    comments: []
   }
   const fetcher: typeof fetch = async (url, options) => {
     if (remote.offline) throw new Error('offline pk_secret must never escape')
@@ -146,6 +152,28 @@ async function fixture(): Promise<PublicationFixture> {
         if (remote.timeout) throw new Error('timeout after create')
         body = remote.malformedCreate ? { id } : task
       } else body = { tasks: [...remote.tasks.values()], last_page: true }
+    } else if (/^task\/[^/]+\/(dependency|comment)$/.test(path)) {
+      const [, id, kind] = path.split('/')
+      const task = remote.tasks.get(id)
+      if (!task) return new Response('{}', { status: 404 })
+      const input = options?.body ? JSON.parse(String(options.body)) : {}
+      if (kind === 'dependency') {
+        if (remote.failDependency) return new Response('{}', { status: 400 })
+        task.dependencies = [
+          ...(task.dependencies ?? []),
+          { task_id: id, depends_on: input.depends_on }
+        ]
+        body = {}
+      } else if (options?.method === 'POST') {
+        remote.comments.push({ taskId: id, text: input.comment_text })
+        if (remote.commentTimeout) throw new Error('timeout after comment')
+        body = {}
+      } else
+        body = {
+          comments: remote.comments
+            .filter(({ taskId }) => taskId === id)
+            .map(({ text }, index) => ({ id: String(index), date: '0', comment_text: text }))
+        }
     } else if (path.startsWith('task/')) {
       const task = remote.tasks.get(path.slice(5))
       if (!task) return new Response('{}', { status: 404 })
@@ -801,4 +829,262 @@ test('scoped refresh does not write other tasks and mapped status conflicts rema
   )
   await f.service.request({ action: 'refresh', workItemId: second.id })
   assert.equal(f.remote.updates.length, 0)
+})
+
+function executionInput(ideaId: string, blockerWorkItemIds: string[]): ExecutionInput {
+  return {
+    id: randomUUID(),
+    ideaId,
+    specificationRevisionId: randomUUID(),
+    breakdownRevisionId: randomUUID(),
+    ticket: {
+      id: randomUUID(),
+      title: 'Slice',
+      objective: 'Deliver the slice',
+      exclusions: '',
+      acceptanceCriteria: ['It works'],
+      requirementIds: [randomUUID()],
+      decisionIds: [],
+      blockers: []
+    },
+    problem: '',
+    intendedBehavior: '',
+    constraints: '',
+    nonGoals: '',
+    requirements: [],
+    decisions: [],
+    methods: {
+      planning: emptySkillMethod('planning'),
+      implementation: emptySkillMethod('implementation')
+    },
+    blockerWorkItemIds,
+    createdAt: new Date().toISOString()
+  }
+}
+async function publishItems(f: PublicationFixture, workItemIds: string[]): Promise<void> {
+  const reply = await f.service.request({
+    action: 'previewPublish',
+    projectId: f.projectId,
+    listId: '100',
+    workItemIds
+  })
+  assert.ok(reply.ok && reply.publicationPreviews, JSON.stringify(reply))
+  assert.ok(
+    (await f.service.request({ action: 'publish', previews: reply.publicationPreviews })).ok
+  )
+}
+async function linkRemote(f: PublicationFixture): Promise<void> {
+  f.remote.tasks.set('remote1', {
+    id: 'remote1',
+    name: 'Team title',
+    markdown_description: 'Team scope',
+    status: { status: 'open' },
+    assignees: [{ id: 7 }],
+    list: { id: '100' }
+  })
+  const preview = await f.service.request({
+    action: 'previewLink',
+    projectId: f.projectId,
+    taskId: 'remote1',
+    workItemId: f.workItemId
+  })
+  assert.ok(preview.ok && preview.linkPreview)
+  assert.ok((await f.service.request({ action: 'link', preview: preview.linkPreview })).ok)
+}
+
+test('blocker links publish once remote IDs exist and failed edges retry without recreating tasks', async () => {
+  const f = await fixture()
+  const blockerId = f.workItemId
+  const blockedId = randomUUID()
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: [
+        ...state.workItems,
+        {
+          ...state.workItems[0],
+          id: blockedId,
+          name: 'Blocked slice',
+          ordering: 1,
+          executionInput: executionInput(randomUUID(), [blockerId])
+        }
+      ]
+    }
+  }))
+  const input = (await f.service.state()).workItems[1].executionInput
+  await publishItems(f, [blockedId])
+  assert.equal((await f.service.state()).workItems[1].externalTask?.dependencyLinks, undefined)
+  f.remote.failDependency = true
+  await publishItems(f, [blockerId])
+  assert.equal(
+    (await f.service.state()).workItems[1].externalTask?.dependencyLinks?.[0].state,
+    'failed'
+  )
+  assert.equal(f.remote.creates, 2)
+  f.remote.failDependency = false
+  for (let attempt = 0; attempt < 2; attempt++)
+    assert.ok(
+      (await f.service.request({ action: 'publishDependencies', projectId: f.projectId })).ok
+    )
+  const blocked = (await f.service.state()).workItems[1]
+  assert.deepEqual(blocked.externalTask?.dependencyLinks, [
+    { blockerWorkItemId: blockerId, blockerTaskId: 'created2', state: 'linked', error: null }
+  ])
+  assert.deepEqual(f.remote.tasks.get('created1')?.dependencies, [
+    { task_id: 'created1', depends_on: 'created2' }
+  ])
+  assert.equal(f.remote.creates, 2)
+  assert.deepEqual(blocked.executionInput, input)
+})
+
+test('delivery evidence is reviewed, posted once after an uncertain timeout, and maps status explicitly', async () => {
+  const f = await fixture()
+  await linkRemote(f)
+  const early = await f.service.request({
+    action: 'previewDelivery',
+    workItemId: f.workItemId,
+    status: 'done'
+  })
+  assert.equal(early.ok, false)
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: state.workItems.map((item) => ({
+        ...item,
+        timeline: [
+          ...item.timeline,
+          createWorkItemTimelineEntry({
+            type: 'implementation_accepted',
+            description: 'Accepted.',
+            payload: { output: '', commit: 'a'.repeat(40), message: 'Add the button\nbody' }
+          }),
+          createWorkItemTimelineEntry({
+            type: 'checks_complete',
+            description: 'Checks done.',
+            payload: { successful: 3, failed: 0, cancelled: 0 }
+          })
+        ]
+      }))
+    }
+  }))
+  const before = (await f.service.state()).workItems[0]
+  const reply = await f.service.request({
+    action: 'previewDelivery',
+    workItemId: f.workItemId,
+    status: 'done'
+  })
+  assert.ok(reply.ok && reply.deliveryPreview, JSON.stringify(reply))
+  assert.match(reply.deliveryPreview.text, /aaaaaaaaaaaa` — Add the button\n/)
+  assert.match(reply.deliveryPreview.text, /3 passed, 0 failed/)
+  assert.equal(f.remote.comments.length, 0)
+  f.remote.commentTimeout = true
+  const uncertain = await f.service.request({
+    action: 'publishDelivery',
+    preview: reply.deliveryPreview
+  })
+  assert.equal(uncertain.ok, false)
+  assert.equal(
+    (await f.service.state()).workItems[0].externalTask?.deliveries?.[0].state,
+    'uncertain'
+  )
+  assert.equal(f.remote.tasks.get('remote1')?.status.status, 'open')
+  f.remote.commentTimeout = false
+  const posted = await f.service.request({
+    action: 'publishDelivery',
+    preview: reply.deliveryPreview
+  })
+  assert.ok(posted.ok, JSON.stringify(posted))
+  assert.equal(f.remote.comments.length, 1)
+  const after = (await f.service.state()).workItems[0]
+  assert.equal(after.externalTask?.deliveries?.[0].state, 'posted')
+  assert.equal(f.remote.tasks.get('remote1')?.status.status, 'done')
+  assert.deepEqual(after.timeline, before.timeline)
+  assert.equal(after.description, before.description)
+})
+
+test('remote scope changes resolve only through explicit review and never alter accepted input', async () => {
+  const f = await fixture()
+  await linkRemote(f)
+  f.remote.tasks.get('remote1')!.markdown_description = 'Also rebuild the whole app.'
+  await f.service.request({ action: 'refresh', workItemId: f.workItemId })
+  const detected = (await f.service.state()).workItems[0].externalTask?.pendingScope
+  assert.ok(detected)
+  const resolve = (
+    detectedAt: string,
+    resolution: 'dismiss' | 'attachToIdea' | 'followUp'
+  ): ReturnType<ClickUpService['request']> =>
+    f.service.request({ action: 'resolveScope', workItemId: f.workItemId, detectedAt, resolution })
+  assert.equal((await resolve(new Date(0).toISOString(), 'dismiss')).ok, false)
+  assert.equal((await resolve(detected.detectedAt, 'attachToIdea')).ok, false)
+  assert.ok((await resolve(detected.detectedAt, 'followUp')).ok)
+  let state = await f.service.state()
+  assert.equal(state.workItems[0].description, 'Only the accepted scope.')
+  assert.equal(state.workItems[0].externalTask?.pendingScope, undefined)
+  assert.equal(state.workItems[1].description, 'Also rebuild the whole app.')
+  assert.equal(state.workItems[1].externalTask, undefined)
+  assert.equal(state.workItems[1].workspace, null)
+  await f.service.request({ action: 'refresh', workItemId: f.workItemId })
+  state = await f.service.state()
+  assert.equal(state.workItems[0].externalTask?.pendingScope, undefined)
+  assert.equal(state.workItems.length, 2)
+})
+
+test('an Idea-backed scope change attaches to its Idea without changing accepted input', async () => {
+  const f = await fixture()
+  const ideaId = randomUUID()
+  const now = new Date().toISOString()
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      ideas: [
+        {
+          id: ideaId,
+          title: 'Idea',
+          objective: 'Objective',
+          projectId: f.projectId,
+          archived: false,
+          conversationIds: [randomUUID()],
+          findings: [],
+          questions: [],
+          revisions: [],
+          createdAt: now,
+          updatedAt: now
+        }
+      ],
+      workItems: state.workItems.map((item) => ({
+        ...item,
+        executionInput: executionInput(ideaId, [])
+      }))
+    }
+  }))
+  await linkRemote(f)
+  const input = (await f.service.state()).workItems[0].executionInput
+  f.remote.tasks.get('remote1')!.markdown_description = 'Changed by a teammate.'
+  await f.service.request({ action: 'refresh', workItemId: f.workItemId })
+  const detected = (await f.service.state()).workItems[0].externalTask!.pendingScope!
+  const followUp = await f.service.request({
+    action: 'resolveScope',
+    workItemId: f.workItemId,
+    detectedAt: detected.detectedAt,
+    resolution: 'followUp'
+  })
+  assert.equal(followUp.ok, false)
+  assert.ok(
+    (
+      await f.service.request({
+        action: 'resolveScope',
+        workItemId: f.workItemId,
+        detectedAt: detected.detectedAt,
+        resolution: 'attachToIdea'
+      })
+    ).ok
+  )
+  const state = await f.service.state()
+  assert.equal(state.ideas[0].scopeProposals?.[0].content, 'Changed by a teammate.')
+  assert.equal(state.ideas[0].scopeProposals?.[0].workItemId, f.workItemId)
+  assert.deepEqual(state.workItems[0].executionInput, input)
+  assert.equal(state.workItems.length, 1)
 })

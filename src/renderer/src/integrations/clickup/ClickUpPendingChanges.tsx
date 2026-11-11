@@ -6,6 +6,7 @@ import { CollapsibleCard } from '../../components/CollapsibleCard'
 import { useEffect, useState } from 'react'
 import { clickUpPriorities } from '../../../../shared/integrations/clickup/metadata'
 import { clickUpDate } from '../../../../shared/integrations/clickup/date'
+import { ClickUpScopeActions } from './ClickUpScopeActions'
 import { buttonClass, secondaryClass, type ClickUpSnapshot, useClickUp } from './useClickUp'
 
 type TaskItem = ClickUpSnapshot['items'][number]
@@ -145,12 +146,16 @@ function ScopeChangeNotice({
 
 function ScopeProposal({
   item,
-  acceptedDescription
+  controls,
+  acceptedDescription,
+  fromIdea
 }: {
   item: TaskItem
+  controls: Controls
   acceptedDescription: string
+  fromIdea: boolean
 }): React.JSX.Element {
-  const { label } = useTaskSource()
+  const { label, vendor } = useTaskSource()
   const proposal = item.task.pendingScope
   return (
     <CollapsibleCard title="Cubit description">
@@ -163,6 +168,14 @@ function ScopeProposal({
             label={`Changed ${label} description · not adopted`}
             description={proposal.content}
           />
+          {vendor === 'clickup' && (
+            <ClickUpScopeActions
+              item={item}
+              proposal={proposal}
+              fromIdea={fromIdea}
+              controls={controls}
+            />
+          )}
         </>
       )}
     </CollapsibleCard>
@@ -207,16 +220,23 @@ export function ClickUpTaskFreshness({
 export function ClickUpPendingChanges({
   item,
   controls,
-  acceptedDescription
+  acceptedDescription,
+  fromIdea
 }: {
   item: TaskItem
   controls: Controls
   acceptedDescription: string
+  fromIdea: boolean
 }): React.JSX.Element {
   return (
     <Stack gap="sm">
       <PendingEdit item={item} controls={controls} />
-      <ScopeProposal item={item} acceptedDescription={acceptedDescription} />
+      <ScopeProposal
+        item={item}
+        controls={controls}
+        acceptedDescription={acceptedDescription}
+        fromIdea={fromIdea}
+      />
     </Stack>
   )
 }

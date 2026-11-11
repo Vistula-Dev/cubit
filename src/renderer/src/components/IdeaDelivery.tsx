@@ -7,6 +7,7 @@ import type { WorkItem } from '../models/WorkItem'
 import type { IdeaWorkspaceContext } from './IdeaWorkspaceContext'
 import { ideaButtonClass } from '../utils/ideaForms'
 import IdeaBreakdown from './IdeaBreakdown'
+import { IdeaClickUp } from '../integrations/clickup/IdeaClickUp'
 
 interface DeliveryProps extends IdeaWorkspaceContext {
   workItems: WorkItem[]
@@ -154,6 +155,7 @@ export default function IdeaDelivery(props: DeliveryProps): React.JSX.Element {
   return (
     <Stack mt="xl">
       <IdeaBreakdown {...props} />
+      <IdeaClickUp idea={props.idea} state={props.state} />
       <SpecificationImpact {...props} />
     </Stack>
   )

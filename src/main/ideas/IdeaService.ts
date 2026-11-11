@@ -347,6 +347,9 @@ export class IdeaService {
       case 'dismissQuestion':
         idea.dismissedQuestions = [...new Set([...(idea.dismissedQuestions ?? []), command.text])]
         break
+      case 'dismissScopeProposal':
+        idea.scopeProposals = idea.scopeProposals?.filter(({ id }) => id !== command.proposalId)
+        break
       case 'confirmAnswer':
       case 'answer': {
         const question = idea.questions.find(({ id }) => id === command.questionId)
