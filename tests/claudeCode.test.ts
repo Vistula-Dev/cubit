@@ -9,6 +9,7 @@ import {
 } from '../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
 import { commandActions, toolItem } from '../src/main/providers/claudeCode/claudeCodeItems.ts'
 import { listClaudeSkills } from '../src/main/providers/claudeCode/claudeCodeSkills.ts'
+import { claudeCodeUsageReply } from '../src/main/providers/claudeCode/claudeCodeUsage.ts'
 
 // A stand-in for `claude --print` that replays a scripted stream-json session.
 const fakeCli = `
@@ -200,4 +201,37 @@ test('Claude Code skills come from personal and project skill directories', asyn
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('Claude Code usage replies map onto 5-hour and weekly allowance windows', () => {
+  const reply = (response: object): object => ({
+    type: 'control_response',
+    response: { subtype: 'success', request_id: 'cubit-usage', response }
+  })
+  assert.deepEqual(
+    claudeCodeUsageReply(
+      reply({
+        rate_limits_available: true,
+        rate_limits: {
+          five_hour: { utilization: 56, resets_at: '2026-11-11T19:30:00.046822+00:00' },
+          seven_day: { utilization: 4, resets_at: null },
+          seven_day_opus: null
+        }
+      })
+    ),
+    {
+      rateLimits: {
+        primary: { usedPercent: 56, windowDurationMins: 300, resetsAt: 1794425400 },
+        secondary: { usedPercent: 4, windowDurationMins: 10080, resetsAt: null }
+      }
+    }
+  )
+  assert.equal(claudeCodeUsageReply(reply({ rate_limits_available: false })), null)
+  assert.ok(
+    claudeCodeUsageReply({
+      type: 'control_response',
+      response: { subtype: 'error', request_id: 'cubit-usage', error: 'nope' }
+    }) instanceof Error
+  )
+  assert.equal(claudeCodeUsageReply({ type: 'system', subtype: 'init' }), undefined)
 })

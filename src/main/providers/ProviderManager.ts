@@ -35,6 +35,7 @@ import type { CodexConnection } from '../conversations/CodexConversation.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { ClaudeCodeProcess, claudeCodeModels } from './claudeCode/ClaudeCodeProcess.ts'
 import { claudeAuthStatusSchema } from './claudeCode/claudeCodeProtocol.ts'
+import { readClaudeCodeUsage } from './claudeCode/claudeCodeUsage.ts'
 import {
   claudeCodeEnvironment,
   discoverExecutable,
@@ -658,7 +659,22 @@ export class ProviderManager {
       throw new Error('Claude Code is not signed in. Run claude auth login, then refresh.')
     runtime.status.models = claudeCodeModels
     runtime.status.allowance = null
-    runtime.status.allowanceFailure = 'Claude Code does not report usage limits to other apps.'
+    runtime.status.allowanceFailure = null
+    const executable = runtime.status.executable
+    try {
+      if (!executable) throw new Error()
+      runtime.status.allowance = await readClaudeCodeUsage(
+        executable,
+        claudeCodeEnvironment(this.claudeConfigDirectory()),
+        signal
+      )
+      if (!runtime.status.allowance)
+        runtime.status.allowanceFailure = 'This Claude Code account has no subscription limits.'
+    } catch {
+      signal.throwIfAborted()
+      runtime.status.allowanceFailure =
+        'Allowance information is unavailable for this account or provider version.'
+    }
     this.claudeProcess()
   }
 
