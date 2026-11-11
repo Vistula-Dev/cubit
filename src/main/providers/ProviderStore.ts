@@ -27,6 +27,7 @@ type SavedProviders = z.infer<typeof savedSchema>
 export class ProviderStore {
   private data: SavedProviders = {
     codex: defaultProviderConfig('codex'),
+    claude: defaultProviderConfig('claude'),
     ollama: defaultProviderConfig('ollama'),
     lmstudio: defaultProviderConfig('lmstudio'),
     credential: null

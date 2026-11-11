@@ -5,6 +5,7 @@ import {
   conversationSelectAppearance,
   conversationSelectWidth
 } from './conversationSelectAppearance'
+import { modelTargetName } from '../utils/modelTargetName'
 
 interface ModelTargetSelectProps {
   active: boolean
@@ -19,7 +20,7 @@ interface ModelTargetSelectProps {
 const defaultEffortValue = '__default__'
 
 function effortLabel(effort: string, providerId: ConversationModelTarget['providerId']): string {
-  if (providerId !== 'codex') return effort
+  if (providerId !== 'codex' && providerId !== 'claude') return effort
   return effort === 'xhigh' ? 'Extra High' : effort[0].toUpperCase() + effort.slice(1)
 }
 
@@ -36,11 +37,8 @@ export function ModelTargetSelect({
     (target) => target.providerId === selected?.providerId && target.modelId === selected?.modelId
   )
   const modelLabel =
-    (model
-      ? model.providerId === 'codex'
-        ? model.name.replace(/ · Codex$/, '')
-        : model.name
-      : null) ?? (selected ? `${selected.modelId} · unavailable` : 'Select a model target')
+    (model ? modelTargetName(model) : null) ??
+    (selected ? `${selected.modelId} · unavailable` : 'Select a model target')
   return (
     <Group align="center" gap="xs" grow={showLabels} wrap="nowrap">
       <ModelPicker

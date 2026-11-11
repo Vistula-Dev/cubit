@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import {
+  ClaudeCodeTurn,
+  type ClaudeSandbox
+} from '../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
+import { commandActions, toolItem } from '../src/main/providers/claudeCode/claudeCodeItems.ts'
+import { listClaudeSkills } from '../src/main/providers/claudeCode/claudeCodeSkills.ts'
+
+// A stand-in for `claude --print` that replays a scripted stream-json session.
+const fakeCli = `
+const readline = require('node:readline')
+const write = (value) => process.stdout.write(JSON.stringify(value) + '\\n')
+const mode = process.argv[2]
+const lines = readline.createInterface({ input: process.stdin })
+let step = 0
+lines.on('line', (line) => {
+  const message = JSON.parse(line)
+  if (step++ === 0) {
+    write({ type: 'system', subtype: 'init', session_id: 'session' })
+    write({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_start', message: { id: 'm1' } } })
+    write({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } })
+    write({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hel' } } })
+    write({ type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'lo' } } })
+    write({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'text', text: 'Hello' }] } })
+    write({ type: 'assistant', parent_tool_use_id: 'task', message: { id: 'sub', content: [{ type: 'text', text: 'subagent' }] } })
+    if (mode === 'hang') return
+    const file = mode === 'outside' ? '../outside.txt' : 'inside.txt'
+    write({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: file, content: 'x' } }] } })
+    write({ type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: file, content: 'x' }, tool_use_id: 't1' } })
+    return
+  }
+  if (message.type === 'control_response') {
+    const allowed = message.response.response.behavior === 'allow'
+    write({ type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: allowed ? 'written' : 'denied', is_error: !allowed }] } })
+    write({ type: 'assistant', parent_tool_use_id: null, message: { id: 'm2', content: [{ type: 'text', text: allowed ? 'Done' : 'Declined' }] } })
+    write({ type: 'result', subtype: 'success', is_error: false, result: 'Done', structured_output: { ok: allowed } })
+  }
+  if (message.type === 'control_request' && message.request.subtype === 'interrupt')
+    write({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['aborted'] })
+})
+lines.on('close', () => process.exit(0))
+`
+
+interface Recorded {
+  method: string
+  id?: string
+  params: Record<string, unknown>
+}
+
+async function runTurn(
+  mode: 'allow' | 'deny' | 'outside' | 'hang',
+  sandbox: ClaudeSandbox = 'workspace-write'
+): Promise<Recorded[]> {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-claude-test-'))
+  try {
+    const script = join(directory, 'claude.cjs')
+    await writeFile(script, fakeCli)
+    const messages: Recorded[] = []
+    let turn!: ClaudeCodeTurn
+    await new Promise<void>((resolve) => {
+      turn = new ClaudeCodeTurn({
+        executable: process.execPath,
+        args: [script, mode === 'deny' ? 'allow' : mode],
+        env: process.env,
+        cwd: directory,
+        threadId: 'thread',
+        turnId: 'turn',
+        sandbox,
+        content: [{ type: 'text', text: 'Go' }],
+        structuredOutput: true,
+        emit: (message) => {
+          const recorded = message as Recorded
+          messages.push(recorded)
+          if (recorded.id) setImmediate(() => turn.respond(recorded.id!, mode !== 'deny'))
+          if (recorded.method === 'item/agentMessage/delta' && mode === 'hang') turn.interrupt()
+          if (recorded.method === 'turn/completed') resolve()
+          return true
+        },
+        onSessionStarted: () => {}
+      })
+    })
+    await turn.stop()
+    return messages
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+}
+
+const completed = (messages: Recorded[]): Record<string, unknown>[] =>
+  messages
+    .filter(({ method }) => method === 'item/completed')
+    .map(({ params }) => params.item as Record<string, unknown>)
+
+test('Claude Code Turns stream text, request approval, and complete', async () => {
+  const messages = await runTurn('allow')
+  assert.deepEqual(
+    messages
+      .filter(({ method }) => method === 'item/agentMessage/delta')
+      .map(({ params }) => [params.itemId, params.delta]),
+    [
+      ['m1:0', 'Hel'],
+      ['m1:0', 'lo']
+    ]
+  )
+  const items = completed(messages)
+  assert.deepEqual(items[0], { id: 'm1:0', type: 'agentMessage', text: 'Hello' })
+  assert.ok(!items.some((item) => item.text === 'subagent'))
+  const approval = messages.find(({ method }) => method === 'item/fileChange/requestApproval')
+  assert.equal(approval?.params.itemId, 't1')
+  assert.equal(items.find(({ id }) => id === 't1')?.status, 'completed')
+  assert.equal(items.at(-1)?.text, JSON.stringify({ ok: true }))
+  assert.deepEqual(messages.at(-1)?.params.turn, { id: 'turn', status: 'completed', error: null })
+})
+
+test('Declined Claude Code permissions mark the tool declined', async () => {
+  const items = completed(await runTurn('deny'))
+  assert.equal(items.find(({ id }) => id === 't1')?.status, 'declined')
+  assert.equal(items.at(-1)?.text, JSON.stringify({ ok: false }))
+})
+
+test('Workspace-write Turns deny edits outside the working directory without asking', async () => {
+  const messages = await runTurn('outside')
+  assert.ok(!messages.some(({ method }) => method.endsWith('/requestApproval')))
+  assert.equal(completed(messages).find(({ id }) => id === 't1')?.status, 'declined')
+})
+
+test('Interrupted Claude Code Turns finish as interrupted', async () => {
+  const messages = await runTurn('hang')
+  assert.deepEqual(messages.at(-1)?.params.turn, {
+    id: 'turn',
+    status: 'interrupted',
+    error: null
+  })
+  assert.ok(!messages.some(({ method }) => method === 'error'))
+})
+
+test('Claude Code tools map onto Codex Thread items', () => {
+  assert.deepEqual(commandActions({ name: 'Read', input: { file_path: 'src/a.ts' } }), [
+    { type: 'read', command: 'Read src/a.ts', name: 'a.ts', path: 'src/a.ts' }
+  ])
+  assert.deepEqual(commandActions({ name: 'Glob', input: { pattern: '**/*.ts' } }), [
+    { type: 'listFiles', command: 'Glob **/*.ts', path: null }
+  ])
+  assert.equal(
+    toolItem(
+      { type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'ls' } },
+      '/w',
+      'inProgress'
+    )?.command,
+    'ls'
+  )
+  assert.deepEqual(
+    toolItem(
+      { type: 'tool_use', id: 'm', name: 'mcp__docs__search', input: { q: 'x' } },
+      '/w',
+      'completed',
+      { type: 'tool_result', tool_use_id: 'm', content: [{ type: 'text', text: 'found' }] }
+    ),
+    {
+      id: 'm',
+      type: 'mcpToolCall',
+      server: 'docs',
+      tool: 'search',
+      status: 'completed',
+      arguments: { q: 'x' },
+      result: 'found'
+    }
+  )
+  assert.equal(
+    toolItem({ type: 'tool_use', id: 's', name: 'StructuredOutput', input: {} }, '/w', 'completed'),
+    null
+  )
+})
+
+test('Claude Code skills come from personal and project skill directories', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-claude-skills-'))
+  try {
+    const write = async (root: string, name: string, description: string): Promise<void> => {
+      await mkdir(join(root, name), { recursive: true })
+      await writeFile(
+        join(root, name, 'SKILL.md'),
+        `---\nname: ${name}\ndescription: "${description}"\n---\nBody`
+      )
+    }
+    await write(join(directory, 'config', 'skills'), 'shared', 'Personal')
+    await write(join(directory, 'repo', '.claude', 'skills'), 'shared', 'Project')
+    await write(join(directory, 'repo', '.claude', 'skills'), 'local', 'Only project')
+    const result = await listClaudeSkills(join(directory, 'repo'), join(directory, 'config'))
+    assert.deepEqual(
+      result.skills.map(({ name, description, scope }) => [name, description, scope]).sort(),
+      [
+        ['local', 'Only project', 'repo'],
+        ['shared', 'Personal', 'user']
+      ]
+    )
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

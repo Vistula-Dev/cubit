@@ -50,6 +50,8 @@ export async function discoverExecutable(
     if (process.env.LOCALAPPDATA)
       directories.push(join(process.env.LOCALAPPDATA, 'Programs', 'Ollama'))
     directories.push(join(homedir(), '.lmstudio', 'bin'))
+    // The native Claude Code installer.
+    directories.push(join(homedir(), '.local', 'bin'))
   } else
     directories.push(
       join(homedir(), '.local', 'bin'),
@@ -86,4 +88,17 @@ export function providerEnvironment(): NodeJS.ProcessEnv {
   const allowed =
     /^(path|pathext|systemroot|windir|comspec|home|userprofile|appdata|localappdata|programdata|temp|tmp|lang|lc_.*|xdg_.*|dbus_session_bus_address|display|wayland_display|ssl_cert_file|ssl_cert_dir|codex_ca_certificate)$/i
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => allowed.test(name)))
+}
+
+// Claude Code additionally reads its own Anthropic API and gateway configuration.
+export function claudeCodeEnvironment(configDirectory: string | null): NodeJS.ProcessEnv {
+  return {
+    ...providerEnvironment(),
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([name]) =>
+        /^(anthropic_.*|claude_code_git_bash_path)$/i.test(name)
+      )
+    ),
+    ...(configDirectory ? { CLAUDE_CONFIG_DIR: configDirectory } : {})
+  }
 }

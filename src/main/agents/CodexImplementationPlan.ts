@@ -3,7 +3,7 @@ import {
   type ImplementationPlan
 } from '../../shared/implementationPlan.ts'
 import type { ProviderId } from '../../shared/providers.ts'
-import type { OwnedProcess } from '../providers/OwnedProcess.ts'
+import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
 import type { CodexCommandExecution } from '../providers/protocol.ts'
 import { runCodexReadOnly } from './CodexReadOnlyRun.ts'
 import {
@@ -32,12 +32,12 @@ export interface CodexImplementationPlanResult {
 }
 
 export async function runCodexImplementationPlan(
-  process: OwnedProcess,
+  process: AgentRuntimeProcess,
   input: CodexImplementationPlanInput,
   signal: AbortSignal,
   onToolCall: (toolCall: CodexCommandExecution) => void = () => {}
 ): Promise<CodexImplementationPlanResult> {
-  const local = input.provider !== 'codex'
+  const local = input.provider === 'ollama' || input.provider === 'lmstudio'
   const result = await runCodexReadOnly(
     process,
     {

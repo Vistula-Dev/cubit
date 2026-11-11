@@ -1,11 +1,12 @@
 import { z } from 'zod'
 import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 
-export const providerIds = ['codex', 'ollama', 'lmstudio'] as const
+export const providerIds = ['codex', 'claude', 'ollama', 'lmstudio'] as const
 export const providerIdSchema = z.enum(providerIds)
 export type ProviderId = z.infer<typeof providerIdSchema>
 export const providerNames: Record<ProviderId, string> = {
   codex: 'Codex',
+  claude: 'Claude Code',
   ollama: 'Ollama',
   lmstudio: 'LM Studio'
 }

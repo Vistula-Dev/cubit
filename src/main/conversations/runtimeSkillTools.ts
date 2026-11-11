@@ -1,12 +1,12 @@
 import { z } from 'zod'
-import type { OwnedProcess } from '../providers/OwnedProcess.ts'
+import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
 
 const featuresSchema = z.object({
   data: z.array(z.object({ name: z.string(), enabled: z.boolean(), stage: z.string() })),
   nextCursor: z.string().nullable().optional()
 })
 
-export async function runtimeSkillTools(process: OwnedProcess): Promise<string[]> {
+export async function runtimeSkillTools(process: AgentRuntimeProcess): Promise<string[]> {
   try {
     let cursor: string | undefined
     for (let page = 0; page < 10; page++) {

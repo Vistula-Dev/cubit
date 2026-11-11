@@ -72,7 +72,7 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
         <Text size="xs" className="text-foreground-secondary">
           {status.version ? `v${status.version} · ` : ''}
           {status.models.length} models
-          {status.id === 'codex' &&
+          {(status.id === 'codex' || status.id === 'claude') &&
             status.authenticated !== null &&
             ` · ${status.authenticated ? 'Signed in' : 'Sign-in required'}`}
         </Text>
@@ -163,8 +163,21 @@ function ProviderDisclosure({
   )
 }
 
+const homeLabels = {
+  codex: {
+    label: 'Codex home',
+    placeholder: 'Use default Codex home',
+    description: 'Leave empty to use your normal Codex login and configuration.'
+  },
+  claude: {
+    label: 'Claude Code configuration directory',
+    placeholder: 'Use default Claude Code configuration',
+    description: 'Leave empty to use your normal Claude Code login, settings, and skills.'
+  }
+}
+
 function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React.JSX.Element {
-  if (status.id !== 'codex') {
+  if (status.id === 'ollama' || status.id === 'lmstudio') {
     const name = status.id === 'ollama' ? 'Ollama' : 'LM Studio'
     return (
       <NumberInput
@@ -178,13 +191,14 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
       />
     )
   }
+  const home = homeLabels[status.id]
   return (
     <Stack gap="xs">
       <TextInput
         spellCheck={false}
-        label="Codex home"
-        placeholder="Use default Codex home"
-        description="Leave empty to use your normal Codex login and configuration."
+        label={home.label}
+        placeholder={home.placeholder}
+        description={home.description}
         value={draft.home}
         onChange={(event) => setDraft({ ...draft, home: event.currentTarget.value })}
       />
@@ -195,7 +209,7 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
         disabled={status.busy}
         onClick={() => void send({ action: 'selectHome', id: status.id })}
       >
-        Choose Codex home
+        Choose {home.label}
       </Button>
     </Stack>
   )

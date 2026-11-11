@@ -35,12 +35,12 @@ import {
   type CodexActivityItem,
   type ElicitationRequestedSchema
 } from '../providers/protocol.ts'
-import { OwnedProcess } from '../providers/OwnedProcess.ts'
+import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
 import type { ExecutionProfile } from '../../shared/implementationRuns.ts'
 import { cubitMethodInstructions, type SkillMethod } from '../../shared/skillMethods.ts'
 
 export interface CodexConnection {
-  process: OwnedProcess
+  process: AgentRuntimeProcess
   model?: string
   effort?: string
   modelProvider?: string
@@ -59,7 +59,7 @@ export class CodexConversation {
   readonly projectId: string | null
   private readonly record: ConversationRecord
   private readonly emit: ChangeListener
-  private process?: OwnedProcess
+  private process?: AgentRuntimeProcess
   private unsubscribe?: () => void
   private terminal?: Promise<void>
   private resolveTerminal?: () => void
@@ -476,7 +476,8 @@ export class CodexConversation {
   }
 
   processStopped(): Promise<void> {
-    if (!this.active) return Promise.resolve()
+    // Another runtime's process stopping leaves Turns on a still-running runtime untouched.
+    if (!this.active || this.process?.running) return Promise.resolve()
     this.pendingProcessStop ??= this.finish('interrupted').catch(() => {})
     return this.pendingProcessStop
   }
@@ -493,7 +494,7 @@ export class CodexConversation {
     this.process = undefined
   }
 
-  private attachProcess(process: OwnedProcess): void {
+  private attachProcess(process: AgentRuntimeProcess): void {
     if (this.process === process) return
     this.unsubscribe?.()
     this.process = process

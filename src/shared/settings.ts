@@ -47,12 +47,14 @@ export const settingsSchema = preferenceSchema.extend({
   providers: z
     .object({
       codex: providerConfigSchema.default(defaultProviderConfig('codex')),
+      claude: providerConfigSchema.default(defaultProviderConfig('claude')),
       ollama: providerConfigSchema.default(defaultProviderConfig('ollama')),
       lmstudio: providerConfigSchema.default(defaultProviderConfig('lmstudio'))
     })
     .strict()
     .default({
       codex: defaultProviderConfig('codex'),
+      claude: defaultProviderConfig('claude'),
       ollama: defaultProviderConfig('ollama'),
       lmstudio: defaultProviderConfig('lmstudio')
     })

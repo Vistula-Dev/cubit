@@ -1,6 +1,7 @@
+import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import type { AppSettings } from '../../shared/settings.ts'
@@ -31,7 +32,15 @@ import {
 } from '../agents/CodexReadOnlyProcess.ts'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/conversations.ts'
 import type { CodexConnection } from '../conversations/CodexConversation.ts'
-import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
+import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
+import { ClaudeCodeProcess, claudeCodeModels } from './claudeCode/ClaudeCodeProcess.ts'
+import { claudeAuthStatusSchema } from './claudeCode/claudeCodeProtocol.ts'
+import {
+  claudeCodeEnvironment,
+  discoverExecutable,
+  expandPath,
+  providerEnvironment
+} from './discovery.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
 import { ProviderStore } from './ProviderStore.ts'
 import {
@@ -79,8 +88,13 @@ type ImplementationPlanSelection = ImplementationPlanRunRequest & {
   rejectionComment?: string
 }
 
+type LocalProviderId = Exclude<ProviderId, 'codex' | 'claude'>
 type AgentRunResult = DifficultyEstimate | ImplementationPlan
 type AgentRunKind = 'difficulty_estimate' | 'implementation_plan'
+
+function isLocalProvider(id: ProviderId): id is LocalProviderId {
+  return id === 'ollama' || id === 'lmstudio'
+}
 
 function runtime(id: ProviderId): Runtime {
   return {
@@ -115,6 +129,7 @@ export class ProviderManager {
   private implementationRunId: string | undefined
   private difficultyEstimateTools = new Map<string, CodexDifficultyEstimateResult['toolCalls']>()
   private codexExitListeners = new Set<() => void>()
+  private claudeCode: ClaudeCodeProcess | undefined
 
   constructor(store: ProviderStore) {
     this.store = store
@@ -138,7 +153,7 @@ export class ProviderManager {
           config,
           health: config.enabled ? runtime.status.health : 'disabled',
           running: (runtime.process?.running ?? false) || runtime.status.connection !== 'stopped',
-          busy: !!runtime.operation,
+          busy: !!runtime.operation || (id === 'claude' && (this.claudeCode?.busy ?? false)),
           available: config.enabled && runtime.status.health === 'healthy',
           hasCredential: id === 'codex' && this.store.hasCredential,
           secureStorage: this.store.secure
@@ -204,11 +219,15 @@ export class ProviderManager {
     if (this.shuttingDown || runtime.operation || this.governedRunActive)
       throw new Error('Provider is busy. Stop it before changing settings.')
     if (
-      id === 'codex' &&
+      (id === 'codex' || id === 'claude') &&
       config.home &&
       (!isAbsolute(expandPath(config.home)) || !(await stat(expandPath(config.home))).isDirectory())
     )
-      throw new Error('Choose an existing absolute Codex home directory.')
+      throw new Error(
+        id === 'codex'
+          ? 'Choose an existing absolute Codex home directory.'
+          : 'Choose an existing absolute Claude Code configuration directory.'
+      )
     if (config.executable && !(await discoverExecutable(id, config.executable)))
       throw new Error(
         'Executable was not found. Choose a native executable or the Codex npm launcher.'
@@ -239,7 +258,8 @@ export class ProviderManager {
     if (reconnect && this.hasActiveConversation())
       throw new Error('Provider is busy while a Conversation Turn is active.')
     if (reconnect) await this.stop(id)
-    if (reconnect && id !== 'codex') await this.stop('codex')
+    // Local models run through Codex, so Codex reconnects to their new location.
+    if (reconnect && isLocalProvider(id)) await this.stop('codex')
     if (reconnect) runtime.status.models = []
   }
 
@@ -357,6 +377,12 @@ export class ProviderManager {
     if (!status?.available || !model) throw new Error('The selected Model Target is unavailable.')
     if (target.effort && !model.efforts?.includes(target.effort))
       throw new Error('The selected reasoning effort is unavailable.')
+    if (target.providerId === 'claude')
+      return {
+        process: this.claudeProcess(),
+        model: target.modelId,
+        ...(target.effort ? { effort: target.effort } : {})
+      }
     const process = await this.codexProcess(this.runtimes.codex, signal)
     return {
       process,
@@ -407,6 +433,7 @@ export class ProviderManager {
         await this.discover(id)
         signal.throwIfAborted()
         if (id === 'codex') await this.codex(runtime, signal)
+        else if (id === 'claude') await this.claude(runtime, signal)
         else if (id === 'ollama') await this.ollama(runtime, signal, start)
         else await this.lmStudio(runtime, signal, start)
         signal.throwIfAborted()
@@ -570,6 +597,71 @@ export class ProviderManager {
     return child
   }
 
+  private claudeConfigDirectory(): string | null {
+    const { home } = this.store.config('claude')
+    return home ? expandPath(home) : null
+  }
+
+  private claudeProcess(): ClaudeCodeProcess {
+    if (this.claudeCode?.running) return this.claudeCode
+    const executable = this.runtimes.claude.status.executable
+    if (!executable)
+      throw new Error('Executable not found. Install the provider or select its executable.')
+    const configDirectory = this.claudeConfigDirectory()
+    this.claudeCode = new ClaudeCodeProcess({
+      executable,
+      env: claudeCodeEnvironment(configDirectory),
+      configDirectory: configDirectory ?? join(homedir(), '.claude')
+    })
+    this.runtimes.claude.status.connection = 'owned'
+    return this.claudeCode
+  }
+
+  private claudeCommand(args: string[], signal: AbortSignal): Promise<string> {
+    const executable = this.runtimes.claude.status.executable
+    if (!executable)
+      return Promise.reject(
+        new Error('Executable not found. Install the provider or select its executable.')
+      )
+    return new Promise((resolve, reject) => {
+      execFile(
+        executable,
+        args,
+        {
+          env: claudeCodeEnvironment(this.claudeConfigDirectory()),
+          cwd: homedir(),
+          signal,
+          timeout: 15000,
+          windowsHide: true,
+          maxBuffer: 1024 * 1024
+        },
+        (error, stdout) => (error ? reject(error) : resolve(stdout))
+      )
+    })
+  }
+
+  private async claude(runtime: Runtime, signal: AbortSignal): Promise<void> {
+    let version: string
+    let authenticated: boolean
+    try {
+      version = await this.claudeCommand(['--version'], signal)
+      authenticated = claudeAuthStatusSchema.parse(
+        JSON.parse(await this.claudeCommand(['auth', 'status', '--json'], signal))
+      ).loggedIn
+    } catch {
+      signal.throwIfAborted()
+      throw new Error('Claude Code did not respond. Check the selected claude executable.')
+    }
+    runtime.status.version = version.trim().split(/\s/)[0]?.slice(0, 200) || null
+    runtime.status.authenticated = authenticated
+    if (!authenticated)
+      throw new Error('Claude Code is not signed in. Run claude auth login, then refresh.')
+    runtime.status.models = claudeCodeModels
+    runtime.status.allowance = null
+    runtime.status.allowanceFailure = 'Claude Code does not report usage limits to other apps.'
+    this.claudeProcess()
+  }
+
   private async fetch<T>(
     port: number,
     endpoint: string,
@@ -614,7 +706,7 @@ export class ProviderManager {
 
   private async localModel(selection: {
     cwd: string
-    provider: Exclude<ProviderId, 'codex'>
+    provider: LocalProviderId
     model: string
   }): Promise<LocalModelMetadata> {
     if (
@@ -677,10 +769,11 @@ export class ProviderManager {
   private async implementationPlanModel(
     selection: Pick<ImplementationPlanSelection, 'cwd' | 'target'>
   ): Promise<LocalModelMetadata | null> {
-    if (selection.target.providerId !== 'codex') {
+    const provider = selection.target.providerId
+    if (isLocalProvider(provider)) {
       const metadata = await this.localModel({
         cwd: selection.cwd,
-        provider: selection.target.providerId,
+        provider,
         model: selection.target.modelId
       })
       const model = this.statuses()
@@ -690,8 +783,8 @@ export class ProviderManager {
         throw new Error('The selected reasoning effort is unavailable.')
       return metadata
     }
-    await this.check('codex', true)
-    const status = this.statuses().find(({ id }) => id === 'codex')
+    await this.check(provider, true)
+    const status = this.statuses().find(({ id }) => id === provider)
     const model = status?.models.find(({ id }) => id === selection.target.modelId)
     if (!status?.available || !model) throw new Error('The selected online model is unavailable.')
     if (selection.target.effort && !model.efforts?.includes(selection.target.effort))
@@ -713,7 +806,7 @@ export class ProviderManager {
     const metadata = await this.implementationPlanModel(input)
     signal.throwIfAborted()
     const provider = input.target.providerId
-    const run = async (process: OwnedProcess): Promise<DifficultyEstimate> =>
+    const run = async (process: AgentRuntimeProcess): Promise<DifficultyEstimate> =>
       (
         await runCodexDifficultyEstimate(
           process,
@@ -722,12 +815,13 @@ export class ProviderManager {
             model: input.target.modelId,
             effort: input.target.effort ?? undefined,
             provider,
-            port: provider === 'codex' ? undefined : this.store.config(provider).port
+            port: isLocalProvider(provider) ? this.store.config(provider).port : undefined
           },
           signal
         )
       ).estimate
     if (provider === 'codex') return run(await this.codexProcess(this.runtimes.codex, signal))
+    if (provider === 'claude') return run(this.claudeProcess())
     if (!metadata || !this.store.config('codex').enabled)
       throw new Error('Enable Codex before planning.')
     await this.discover('codex')
@@ -778,8 +872,11 @@ export class ProviderManager {
   ): Promise<ImplementationPlan> {
     const provider = selection.target.providerId
     const toolCalls = this.difficultyEstimateTools.get(selection.runId)
-    if (provider === 'codex') {
-      const process = await this.codexProcess(this.runtimes.codex, signal)
+    if (provider === 'codex' || provider === 'claude') {
+      const process =
+        provider === 'claude'
+          ? this.claudeProcess()
+          : await this.codexProcess(this.runtimes.codex, signal)
       const result = await runCodexImplementationPlan(
         process,
         {
@@ -993,12 +1090,21 @@ export class ProviderManager {
 
   async stop(id: ProviderId): Promise<void> {
     const runtime = this.runtimes[id]
-    if (this.agentRunProvider === id || (id === 'codex' && this.agentRunProvider))
+    // Local-model Agent Runs execute through Codex; Claude Code runs never touch it.
+    if (
+      this.agentRunProvider === id ||
+      (id === 'codex' && this.agentRunProvider && isLocalProvider(this.agentRunProvider))
+    )
       this.agentRuns.cancelActive()
     runtime.controller?.abort()
     const child = runtime.process
     runtime.process = undefined
     await child?.stop()
+    if (id === 'claude') {
+      const claude = this.claudeCode
+      this.claudeCode = undefined
+      await claude?.stop()
+    }
     await runtime.operation
     runtime.status.connection = 'stopped'
     runtime.status.health = 'unchecked'

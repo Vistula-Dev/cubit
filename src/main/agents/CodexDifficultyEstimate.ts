@@ -4,7 +4,7 @@ import {
   type DifficultyEstimate
 } from '../../shared/difficultyEstimate.ts'
 import type { ProviderId } from '../../shared/providers.ts'
-import type { OwnedProcess } from '../providers/OwnedProcess.ts'
+import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
 import type { CodexCommandExecution } from '../providers/protocol.ts'
 import { runCodexReadOnly } from './CodexReadOnlyRun.ts'
 import {
@@ -31,7 +31,7 @@ export interface CodexDifficultyEstimateResult {
 }
 
 export async function runCodexDifficultyEstimate(
-  process: OwnedProcess,
+  process: AgentRuntimeProcess,
   input: CodexDifficultyEstimateInput,
   signal: AbortSignal,
   onToolCall: (toolCall: CodexCommandExecution) => void = () => {}
