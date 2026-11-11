@@ -1,7 +1,7 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { providerNames, type ProviderId } from '../../shared/providers.ts'
-import type { OwnedProcess } from '../providers/OwnedProcess.ts'
+import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
 import {
   codexAgentRunMessageSchema,
   emptyResultSchema,
@@ -52,14 +52,18 @@ const readOnlyThreadStartSchema = threadStartSchema.extend({
 })
 
 export async function runCodexReadOnly(
-  process: OwnedProcess,
+  process: AgentRuntimeProcess,
   input: CodexReadOnlyRunInput,
   signal: AbortSignal,
   onToolCall: (toolCall: CodexCommandExecution) => void = () => {}
 ): Promise<CodexReadOnlyRunResult> {
-  const local = input.provider !== 'codex'
+  const local = input.provider === 'ollama' || input.provider === 'lmstudio'
   if (local && input.port === undefined) throw new Error('Local model port is required.')
-  const modelProvider = local ? `cubit_${input.provider}` : 'openai'
+  const modelProvider = local
+    ? `cubit_${input.provider}`
+    : input.provider === 'claude'
+      ? 'anthropic'
+      : 'openai'
   const { thread } = await process.request(
     'thread/start',
     {

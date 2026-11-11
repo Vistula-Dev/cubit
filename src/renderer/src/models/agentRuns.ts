@@ -23,7 +23,7 @@ export function getDefaultLocalModelSelection(
 ): LocalModelSelection | null {
   const localStatuses = statuses.filter(
     (status): status is ProviderStatus & { id: 'ollama' | 'lmstudio' } =>
-      status.id !== 'codex' && status.config.enabled
+      (status.id === 'ollama' || status.id === 'lmstudio') && status.config.enabled
   )
   const status =
     localStatuses.find(({ config }) => config.model) ??

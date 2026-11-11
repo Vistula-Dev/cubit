@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { join } from 'node:path'
 import { z } from 'zod'
+import type { AgentRuntimeProcess, RuntimeMessageListener } from './AgentRuntimeProcess.ts'
 import { rpcMessageSchema } from './protocol.ts'
 
 interface PendingRequest {
@@ -11,10 +12,12 @@ interface PendingRequest {
   cleanup: () => void
 }
 
-type MessageListener = (message: unknown) => boolean | void
+type MessageListener = RuntimeMessageListener
+// Receives every parsed JSON line instead of the built-in JSON-RPC handling.
+export type JsonLineReader = (value: unknown) => void
 
 // Raw provider output never leaves this class and is never logged or persisted.
-export class OwnedProcess {
+export class OwnedProcess implements AgentRuntimeProcess {
   private child: ChildProcessWithoutNullStreams
   private pending = new Map<number, PendingRequest>()
   private sequence = 0
@@ -31,7 +34,7 @@ export class OwnedProcess {
     args: string[],
     env: NodeJS.ProcessEnv,
     cwd: string,
-    jsonLines: boolean,
+    jsonLines: boolean | JsonLineReader,
     onExit: () => void
   ) {
     this.child = spawn(executable, args, {
@@ -77,7 +80,10 @@ export class OwnedProcess {
         while ((index = this.buffer.indexOf('\n')) !== -1) {
           const line = this.buffer.slice(0, index).trim()
           this.buffer = this.buffer.slice(index + 1)
-          if (line) this.receive(JSON.parse(line))
+          if (!line) continue
+          const value: unknown = JSON.parse(line)
+          if (typeof jsonLines === 'function') jsonLines(value)
+          else this.receive(value)
         }
       } catch {
         this.fail('Provider sent invalid or oversized JSON-lines data.')
@@ -126,6 +132,14 @@ export class OwnedProcess {
   private write(value: unknown): void {
     if (!this.running || this.stopping) throw new Error('Provider is stopped.')
     this.child.stdin.write(JSON.stringify(value) + '\n')
+  }
+
+  send(value: unknown): void {
+    this.write(value)
+  }
+
+  endInput(): void {
+    if (this.running && !this.stopping) this.child.stdin.end()
   }
 
   initialized(): void {

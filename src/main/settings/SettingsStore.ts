@@ -14,6 +14,8 @@ import { providerConfigSchema } from '../../shared/providers.ts'
 const legacyProvidersSchema = z
   .object({
     codex: providerConfigSchema,
+    // Standalone ProviderStore files include every provider known when they were written.
+    claude: providerConfigSchema.optional(),
     ollama: providerConfigSchema,
     lmstudio: providerConfigSchema,
     credential: z.string().nullable()
@@ -63,7 +65,12 @@ export class SettingsStore {
         const legacy = legacyProvidersSchema.parse(
           JSON.parse(await readFile(join(this.directory, 'providers.json'), 'utf8'))
         )
-        providers = { codex: legacy.codex, ollama: legacy.ollama, lmstudio: legacy.lmstudio }
+        providers = {
+          codex: legacy.codex,
+          claude: legacy.claude ?? defaultSettings.providers.claude,
+          ollama: legacy.ollama,
+          lmstudio: legacy.lmstudio
+        }
       } catch (legacyError) {
         if ((legacyError as NodeJS.ErrnoException).code !== 'ENOENT') {
           this.error =

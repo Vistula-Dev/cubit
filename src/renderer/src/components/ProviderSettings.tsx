@@ -17,6 +17,7 @@ import {
 } from '@mantine/core'
 import { ArrowClockwiseIcon, GearIcon, PlayIcon, StopIcon } from '@phosphor-icons/react'
 import UsageLimit from './UsageLimit'
+import { usageWindows } from '../utils/usageWindows'
 import { useWorkbenchCommands } from './useWorkbenchCommands'
 import SettingsContent from './SettingsContent'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
@@ -72,7 +73,7 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
         <Text size="xs" className="text-foreground-secondary">
           {status.version ? `v${status.version} · ` : ''}
           {status.models.length} models
-          {status.id === 'codex' &&
+          {(status.id === 'codex' || status.id === 'claude') &&
             status.authenticated !== null &&
             ` · ${status.authenticated ? 'Signed in' : 'Sign-in required'}`}
         </Text>
@@ -83,33 +84,15 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
 }
 
 function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
-  if (status.id !== 'codex' && !status.allowance) return <></>
-  const buckets =
-    status.allowance?.rateLimitsByLimitId ??
-    (status.allowance?.rateLimits ? { codex: status.allowance.rateLimits } : {})
-  const windows = Object.entries(buckets).flatMap(([bucket, limits]) =>
-    (['primary', 'secondary'] as const).flatMap((name) =>
-      limits[name] ? [{ id: `${bucket} ${name}`, ...limits[name] }] : []
-    )
-  )
+  if (status.id !== 'codex' && status.id !== 'claude' && !status.allowance) return <></>
+  const windows = usageWindows(status)
   return (
     <Stack gap="xs">
       <Text size="sm" fw={600}>
         Usage limits
       </Text>
       {windows.length ? (
-        windows.map((window) => (
-          <UsageLimit
-            key={window.id}
-            name={
-              window.windowDurationMins != null
-                ? `${window.id} · ${window.windowDurationMins % 1440 === 0 ? `${window.windowDurationMins / 1440} days` : window.windowDurationMins % 60 === 0 ? `${window.windowDurationMins / 60} hours` : `${window.windowDurationMins} minutes`}`
-                : window.id
-            }
-            usedPercent={window.usedPercent}
-            resetsAt={window.resetsAt}
-          />
-        ))
+        windows.map((window) => <UsageLimit key={window.name} {...window} />)
       ) : (
         <Text size="sm" c="dimmed">
           {status.allowanceFailure ?? 'Not available — no usage information reported.'}
@@ -163,8 +146,21 @@ function ProviderDisclosure({
   )
 }
 
+const homeLabels = {
+  codex: {
+    label: 'Codex home',
+    placeholder: 'Use default Codex home',
+    description: 'Leave empty to use your normal Codex login and configuration.'
+  },
+  claude: {
+    label: 'Claude Code configuration directory',
+    placeholder: 'Use default Claude Code configuration',
+    description: 'Leave empty to use your normal Claude Code login, settings, and skills.'
+  }
+}
+
 function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React.JSX.Element {
-  if (status.id !== 'codex') {
+  if (status.id === 'ollama' || status.id === 'lmstudio') {
     const name = status.id === 'ollama' ? 'Ollama' : 'LM Studio'
     return (
       <NumberInput
@@ -178,13 +174,14 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
       />
     )
   }
+  const home = homeLabels[status.id]
   return (
     <Stack gap="xs">
       <TextInput
         spellCheck={false}
-        label="Codex home"
-        placeholder="Use default Codex home"
-        description="Leave empty to use your normal Codex login and configuration."
+        label={home.label}
+        placeholder={home.placeholder}
+        description={home.description}
         value={draft.home}
         onChange={(event) => setDraft({ ...draft, home: event.currentTarget.value })}
       />
@@ -195,7 +192,7 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
         disabled={status.busy}
         onClick={() => void send({ action: 'selectHome', id: status.id })}
       >
-        Choose Codex home
+        Choose {home.label}
       </Button>
     </Stack>
   )

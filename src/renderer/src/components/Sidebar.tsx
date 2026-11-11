@@ -1,4 +1,4 @@
-import { ActionIcon, Group, Menu, Popover, Stack, Text, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Group, Menu, Popover, Text, TextInput, Tooltip } from '@mantine/core'
 import {
   BellIcon,
   CaretDownIcon,
@@ -17,7 +17,6 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import banner from '../../../../resources/banner.png'
 import type { Conversation } from '../../../shared/conversations'
-import { providerNames, type ProviderStatus } from '../../../shared/providers'
 import { Project } from '../models/Project'
 import { WorkItem } from '../models/WorkItem'
 import { getKanbanColumn } from '../models/kanban'
@@ -29,7 +28,7 @@ import SidebarModeButton from './SidebarModeButton'
 import SidebarSplit from './SidebarSplit'
 import SidebarIdeas, { type SidebarIdeasProps } from './SidebarIdeas'
 import ProviderSettings from './ProviderSettings'
-import UsageLimit from './UsageLimit'
+import UsagePanel from './UsagePanel'
 import SearchModal from './SearchModal'
 import { useWorkbenchCommands } from './useWorkbenchCommands'
 import {
@@ -198,62 +197,6 @@ function ConversationRow({
       )}
       {!grouped && !project && <ChatCircleTextIcon aria-hidden className="shrink-0" size={14} />}
     </NavigationRow>
-  )
-}
-
-function UsagePanel({ opened }: { opened: boolean }): React.JSX.Element {
-  const [statuses, setStatuses] = useState<ProviderStatus[]>([])
-  useEffect(() => {
-    if (!opened) return
-    void window.api.providers
-      .request({ action: 'status' })
-      .then((reply) => setStatuses(reply.statuses))
-      .catch(() => setStatuses([]))
-  }, [opened])
-  const available = statuses
-    .map((status) => {
-      const groups = status.allowance?.rateLimitsByLimitId
-      const buckets =
-        groups && Object.keys(groups).length
-          ? groups
-          : status.allowance?.rateLimits
-            ? { usage: status.allowance.rateLimits }
-            : {}
-      return {
-        status,
-        windows: Object.entries(buckets).flatMap(([bucket, limits]) =>
-          (['primary', 'secondary'] as const).flatMap((window) =>
-            limits[window]
-              ? [
-                  {
-                    name: `${bucket === 'usage' || bucket === status.id ? '' : `${bucket} · `}${status.id === 'codex' ? (window === 'primary' ? '5h limit' : 'Weekly limit') : window === 'primary' ? 'Primary limit' : 'Secondary limit'}`,
-                    ...limits[window]
-                  }
-                ]
-              : []
-          )
-        )
-      }
-    })
-    .filter(({ windows }) => windows.length)
-  return (
-    <Stack gap="md" w={260}>
-      <Text fw={600}>Usage</Text>
-      {available.length ? (
-        available.map(({ status, windows }) => (
-          <Stack gap="xs" key={status.id}>
-            <Text fw={600} size="sm">
-              {providerNames[status.id]}
-            </Text>
-            {windows.map((window) => (
-              <UsageLimit key={window.name} {...window} />
-            ))}
-          </Stack>
-        ))
-      ) : (
-        <Text size="sm">No usage information is available.</Text>
-      )}
-    </Stack>
   )
 }
 

@@ -10,7 +10,8 @@ import { z } from 'zod'
 import {
   defaultProviderConfig,
   providerRequestSchema,
-  providerReplySchema
+  providerReplySchema,
+  type ProviderStatus
 } from '../src/shared/providers.ts'
 import {
   allowanceSchema,
@@ -286,6 +287,9 @@ test('stopping a runtime also terminates its child processes', async () => {
   }
 })
 
+const ollamaStatus = (manager: ProviderManager): ProviderStatus =>
+  manager.statuses().find(({ id }) => id === 'ollama')!
+
 test('Ollama discovery validates HTTP models, does not invent efforts, and leaves an external server running', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-ollama-'))
   let invalid = false
@@ -334,7 +338,7 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
   const manager = new ProviderManager(store)
   try {
     await manager.check('ollama', false)
-    let status = manager.statuses()[1]
+    let status = ollamaStatus(manager)
     assert.equal(status.available, true)
     assert.equal(status.connection, 'external')
     assert.deepEqual(status.models[0], {
@@ -370,7 +374,7 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
     assert.equal((await fetch(`http://127.0.0.1:${address.port}/api/version`)).ok, true)
     invalid = true
     await manager.check('ollama', false)
-    status = manager.statuses()[1]
+    status = ollamaStatus(manager)
     assert.equal(status.available, false)
     assert.equal(JSON.stringify(status).includes('secret-api-key'), false)
     invalid = false
@@ -379,8 +383,8 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
     await delay(20)
     await manager.stop('ollama')
     await check
-    assert.equal(manager.statuses()[1].busy, false)
-    assert.equal(manager.statuses()[1].running, false)
+    assert.equal(ollamaStatus(manager).busy, false)
+    assert.equal(ollamaStatus(manager).running, false)
     await manager.shutdown()
     await assert.rejects(manager.check('ollama', true), /shutting down/)
   } finally {

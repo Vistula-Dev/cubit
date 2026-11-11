@@ -12,13 +12,16 @@ import {
   CaretDownIcon,
   CaretRightIcon,
   CheckIcon,
+  AsteriskIcon,
   CpuIcon,
   MagnifyingGlassIcon,
-  OpenAiLogoIcon
+  OpenAiLogoIcon,
+  type Icon
 } from '@phosphor-icons/react'
 import { memo, useCallback, useState } from 'react'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../../shared/conversations'
 import { providerIds, providerNames, type ProviderId } from '../../../shared/providers'
+import { modelTargetName } from '../utils/modelTargetName'
 import { useSavedState } from '../utils/useSavedState'
 import { conversationSelectOpenClassName } from './conversationSelectAppearance'
 
@@ -32,8 +35,22 @@ interface ModelPickerProps {
   onSelect: (target: ConversationModelTarget) => void
 }
 
+const providerIcons: Record<ProviderId, Icon> = {
+  codex: OpenAiLogoIcon,
+  claude: AsteriskIcon,
+  ollama: CpuIcon,
+  lmstudio: CpuIcon
+}
+
 function targetValue(target: Pick<ConversationModelTarget, 'providerId' | 'modelId'>): string {
   return `${target.providerId}:${target.modelId}`
+}
+
+// Only hosted runtimes carry a brand mark on the closed picker.
+function selectedIcon(target: ConversationModelTarget | null | undefined): React.ReactNode {
+  if (target?.providerId !== 'codex' && target?.providerId !== 'claude') return undefined
+  const Icon = providerIcons[target.providerId]
+  return <Icon size={18} />
 }
 
 function ModelOption({
@@ -43,7 +60,7 @@ function ModelOption({
   target: AvailableModelTarget
   selected: boolean
 }): React.JSX.Element {
-  const Icon = target.providerId === 'codex' ? OpenAiLogoIcon : CpuIcon
+  const Icon = providerIcons[target.providerId]
   return (
     <Combobox.Option
       value={targetValue(target)}
@@ -54,7 +71,7 @@ function ModelOption({
       <Group justify="space-between" wrap="nowrap">
         <Stack gap={4} className="min-w-0">
           <Text fw={600} size="sm" truncate>
-            {target.providerId === 'codex' ? target.name.replace(/ · Codex$/, '') : target.name}
+            {modelTargetName(target)}
           </Text>
           <Group gap={6} className="!text-foreground-secondary">
             <Icon size={16} />
@@ -101,7 +118,7 @@ function ModelProviderHeader({
   collapsed: boolean
   onToggle: () => void
 }): React.JSX.Element {
-  const Icon = providerId === 'codex' ? OpenAiLogoIcon : CpuIcon
+  const Icon = providerIcons[providerId]
   return (
     <Button
       fullWidth
@@ -265,7 +282,7 @@ function ModelTrigger({
         aria-label="Model Target"
         disabled={disabled}
         onClick={onClick}
-        leftSection={selected?.providerId === 'codex' ? <OpenAiLogoIcon size={18} /> : undefined}
+        leftSection={selectedIcon(selected)}
         rightSection={<CaretDownIcon size={14} />}
         className={`!rounded-lg !border-0 !bg-transparent !px-3 !font-normal !text-foreground ${conversationSelectOpenClassName} focus-visible:!ring-2 focus-visible:!ring-foreground-secondary/50 disabled:!cursor-not-allowed disabled:!opacity-50`}
         style={{
