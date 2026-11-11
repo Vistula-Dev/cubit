@@ -11,6 +11,7 @@ export interface ClickUpMetadata {
   priority: number | null
   assigneeIds: number[]
   dueDate: string
+  labels: string[]
 }
 export interface ClickUpMetadataDraft {
   baseline: ClickUpEdit['baseline']
@@ -24,12 +25,14 @@ export function taskMetadata(item: ClickUpTaskItem): ClickUpMetadata {
     status: item.task.status,
     priority: index < 0 ? null : index + 1,
     assigneeIds: item.task.assignees.map(({ id }) => id),
-    dueDate: clickUpDate(item.task.dueDate)
+    dueDate: clickUpDate(item.task.dueDate),
+    labels: item.task.labels ?? []
   }
 }
 
 export function sameMetadata(left: ClickUpMetadata, right: ClickUpMetadata): boolean {
   return (
+    JSON.stringify([...left.labels].sort()) === JSON.stringify([...right.labels].sort()) &&
     left.status === right.status &&
     left.priority === right.priority &&
     left.dueDate === right.dueDate &&
@@ -47,7 +50,8 @@ export function metadataDraft(item: ClickUpTaskItem): ClickUpMetadataDraft {
       status: item.task.status,
       priority: item.task.priority,
       assigneeIds: value.assigneeIds,
-      dueDate: item.task.dueDate
+      dueDate: item.task.dueDate,
+      labels: item.task.labels
     },
     initial: value,
     value

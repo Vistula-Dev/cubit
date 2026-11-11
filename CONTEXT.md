@@ -34,13 +34,14 @@ relevant Work Item evidence for bug reporting and remote debugging.
 _Avoid_: Raw log dump, full Project backup
 
 **Task Source**:
-The optional external task-management system selected for a Project, such as ClickUp or Jira.
-A Project has at most one Task Source, independently of its repository integration, and may also contain local Work Items.
+An external task-management system connected to a Project, such as ClickUp or GitHub Issues.
+A Project may use multiple Task Sources independently of its repository integration and may also contain local Work Items.
 _Avoid_: Repository integration, Agent Runtime
 
 **External Task**:
 A task owned by a Project's Task Source whose shared title and description remain authoritative there.
 A task links to at most one Work Item within a Project; that Work Item owns the corresponding development activity in Cubit.
+A Work Item has at most one authoritative External Task.
 _Avoid_: Run, Stage, independently owned copy
 
 **External Task Status**:

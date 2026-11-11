@@ -109,13 +109,13 @@ export class GitHubWorkspace {
     }
   }
 
-  async remotes(cwd: string): Promise<GitHubRemote[]> {
+  async remotes(cwd: string, push = true): Promise<GitHubRemote[]> {
     const names = (await this.git(cwd, ['remote'])).split(/\r?\n/).filter(Boolean)
     const remotes: GitHubRemote[] = []
     for (const name of names) {
-      const urls = (await this.git(cwd, ['remote', 'get-url', '--push', '--all', name])).split(
-        /\r?\n/
-      )
+      const urls = (
+        await this.git(cwd, ['remote', 'get-url', ...(push ? ['--push'] : []), '--all', name])
+      ).split(/\r?\n/)
       if (urls.length !== 1) continue
       const repository = parseGitHubRemote(urls[0])
       if (repository) remotes.push({ name, ...repository })

@@ -50,6 +50,7 @@ function pendingDraft(item: ClickUpTaskItem, current: ClickUpEditorDraft): Click
   )
   const initialMetadata = {
     status: command.baseline.status,
+    labels: command.baseline.labels ?? current.metadata.labels,
     priority:
       command.baseline.priority === undefined
         ? current.metadata.priority
@@ -68,6 +69,7 @@ function pendingDraft(item: ClickUpTaskItem, current: ClickUpEditorDraft): Click
     initialMetadata,
     metadata: {
       status: command.status ?? initialMetadata.status,
+      labels: command.labels ?? initialMetadata.labels,
       priority: command.priority === undefined ? initialMetadata.priority : command.priority,
       assigneeIds: command.assigneeIds ?? initialMetadata.assigneeIds,
       dueDate:
@@ -84,7 +86,7 @@ export function useClickUpWorkItemEditor(
   const current = useMemo(() => remoteDraft(item), [item])
   const fallback = useMemo(() => pendingDraft(item, current), [item, current])
   const [stored, setStored] = useTabValue<ClickUpEditorDraft>(
-    `clickup-content:${item.task.accountId}:${item.task.listId}:${item.task.id}`,
+    `tracker-content:${item.task.vendor}:${item.task.accountId}:${item.task.listId}:${item.task.id}`,
     fallback
   )
   const normalized = statusLocked
@@ -144,6 +146,10 @@ export function useClickUpWorkItemEditor(
           },
           baseline,
           ...content,
+          ...(JSON.stringify([...metadata.labels].sort()) !==
+          JSON.stringify([...initialMetadata.labels].sort())
+            ? { labels: metadata.labels }
+            : {}),
           ...(!statusLocked && metadata.status !== initialMetadata.status
             ? { status: metadata.status }
             : {}),

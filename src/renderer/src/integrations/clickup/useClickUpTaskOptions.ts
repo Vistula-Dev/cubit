@@ -12,7 +12,11 @@ export function useClickUpTaskOptions(item: ClickUpTaskItem): {
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     let active = true
-    void window.api.integrations.clickup
+    void (
+      item.task.vendor === 'github'
+        ? window.api.integrations.githubIssues
+        : window.api.integrations.clickup
+    )
       .request({ action: 'taskOptions', workItemId: item.id })
       .then((reply) => {
         if (!active) return
@@ -34,6 +38,6 @@ export function useClickUpTaskOptions(item: ClickUpTaskItem): {
     return () => {
       active = false
     }
-  }, [item.id, item.task.id, item.task.accountId, item.task.listId, revision])
+  }, [item.id, item.task.vendor, item.task.id, item.task.accountId, item.task.listId, revision])
   return { options, error, refresh: () => setRevision((value) => value + 1) }
 }

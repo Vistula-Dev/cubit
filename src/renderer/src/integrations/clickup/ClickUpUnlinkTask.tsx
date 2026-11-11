@@ -1,3 +1,4 @@
+import { useTaskSource } from '../TaskSourceContext'
 import { ActionIcon, Button, Group, Modal, Stack, Text, Tooltip } from '@mantine/core'
 import { LinkBreakIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
@@ -18,7 +19,7 @@ function UnlinkConfirmation({
   return (
     <Stack gap="sm">
       <Text>
-        Preserve local work and disconnect this task? The ClickUp task will remain in ClickUp.
+        Preserve local work and disconnect this task? The remote task will remain in its tracker.
       </Text>
       <Group>
         <Button
@@ -46,16 +47,18 @@ export function ClickUpUnlinkTask({
   controls,
   disabled
 }: UnlinkProps): React.JSX.Element {
+  const { vendor } = useTaskSource()
+  const unlinkLabel = vendor === 'github' ? 'Unlink GitHub Issue' : 'Unlink ClickUp task'
   const [opened, setOpened] = useState(false)
   const active = useTabActive()
   return (
     <>
       <Tooltip
-        label="Unlink ClickUp task"
+        label={unlinkLabel}
         classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
       >
         <ActionIcon
-          aria-label="Unlink ClickUp task"
+          aria-label={unlinkLabel}
           className={secondaryClass}
           disabled={disabled}
           onClick={() => setOpened(true)}
@@ -65,7 +68,7 @@ export function ClickUpUnlinkTask({
       </Tooltip>
       <Modal
         opened={opened && active}
-        title="Unlink ClickUp task"
+        title={unlinkLabel}
         centered
         onClose={() => {
           if (!controls.busy) setOpened(false)

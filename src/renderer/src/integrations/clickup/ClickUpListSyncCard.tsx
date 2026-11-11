@@ -1,3 +1,5 @@
+import { CollapsibleCard } from '../../components/CollapsibleCard'
+import { useTaskSource } from '../TaskSourceContext'
 import { Button, Checkbox, Group, Select, Stack, Text } from '@mantine/core'
 import { useId, useState } from 'react'
 import {
@@ -104,18 +106,13 @@ async function saveList(draft: ListBinding, props: ListSyncCardProps): Promise<v
   })
 }
 
-export function ClickUpListSyncCard(props: ListSyncCardProps): React.JSX.Element {
+function ListSyncFields(props: ListSyncCardProps): React.JSX.Element {
+  const { vendor } = useTaskSource()
   const { list } = props
   const saved = props.snapshot.projects.find(({ id }) => id === props.projectId)?.binding
   const [draft, setDraft] = useState(list)
   return (
-    <Stack
-      role="group"
-      aria-label={`${list.name} automatic status updates`}
-      gap="sm"
-      className="rounded-md border border-foreground-secondary/20 p-3"
-    >
-      <Text fw={600}>{list.name}</Text>
+    <>
       {taskSyncEvents.map((event) => (
         <StatusMappingRow
           key={event}
@@ -125,11 +122,13 @@ export function ClickUpListSyncCard(props: ListSyncCardProps): React.JSX.Element
           disabled={props.busy}
         />
       ))}
-      <CommentPermission
-        checked={props.commentFallback}
-        disabled={props.busy}
-        onChange={props.onCommentFallbackChange}
-      />
+      {vendor === 'clickup' && (
+        <CommentPermission
+          checked={props.commentFallback}
+          disabled={props.busy}
+          onChange={props.onCommentFallbackChange}
+        />
+      )}
       <Button
         className={`${buttonClass} self-start`}
         disabled={
@@ -142,6 +141,27 @@ export function ClickUpListSyncCard(props: ListSyncCardProps): React.JSX.Element
       >
         Save
       </Button>
+    </>
+  )
+}
+
+export function ClickUpListSyncCard(props: ListSyncCardProps): React.JSX.Element {
+  const { vendor } = useTaskSource()
+  if (vendor === 'github')
+    return (
+      <CollapsibleCard title={props.list.name}>
+        <ListSyncFields {...props} />
+      </CollapsibleCard>
+    )
+  return (
+    <Stack
+      role="group"
+      aria-label={`${props.list.name} automatic status updates`}
+      gap="sm"
+      className="rounded-md border border-foreground-secondary/20 p-3"
+    >
+      <Text fw={600}>{props.list.name}</Text>
+      <ListSyncFields {...props} />
     </Stack>
   )
 }

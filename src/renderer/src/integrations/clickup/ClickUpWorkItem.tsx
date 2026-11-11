@@ -1,3 +1,4 @@
+import { useTaskSource } from '../TaskSourceContext'
 import { ActionIcon, Group, Text, Tooltip } from '@mantine/core'
 import {
   ArrowClockwiseIcon,
@@ -72,19 +73,19 @@ function clickUpControlActions(
   const disabled = busy || editor.uploading
   return [
     {
-      label: 'Refresh ClickUp task',
+      label: `Refresh ${item.task.vendor === 'github' ? 'GitHub Issue' : 'ClickUp task'}`,
       icon: ArrowClockwiseIcon,
       disabled,
       onClick: () => void run({ action: 'refresh', workItemId: item.id })
     },
     {
-      label: 'Upload ClickUp changes',
+      label: `Upload ${item.task.vendor === 'github' ? 'GitHub Issue' : 'ClickUp'} changes`,
       icon: UploadSimpleIcon,
       disabled: disabled || !editor.dirty,
       onClick: () => void editor.upload()
     },
     {
-      label: 'Discard ClickUp changes',
+      label: `Discard ${item.task.vendor === 'github' ? 'GitHub Issue' : 'ClickUp'} changes`,
       icon: ArrowCounterClockwiseIcon,
       disabled: disabled || !editor.dirty,
       onClick: editor.discard
@@ -93,16 +94,17 @@ function clickUpControlActions(
 }
 
 function ClickUpContentWarning(): React.JSX.Element {
+  const { label } = useTaskSource()
   return (
     <Tooltip
       multiline
       w={320}
-      label="ClickUp content changed. Discard your draft to load current content before uploading."
+      label={`${label} content changed. Discard your draft to load current content before uploading.`}
       classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
     >
       <span
         role="img"
-        aria-label="ClickUp content changed"
+        aria-label={`${label} content changed`}
         tabIndex={0}
         className="inline-flex text-kanban-planning"
       >
@@ -123,8 +125,14 @@ function ClickUpContentControls({
 }): React.JSX.Element {
   const actions = clickUpControlActions(item, editor, controls.busy, controls.run)
   return (
-    <Group gap="xs" aria-label="ClickUp task controls">
-      <ClickUpIconButton label="Open in ClickUp" href={item.task.url}>
+    <Group
+      gap="xs"
+      aria-label={item.task.vendor === 'github' ? 'GitHub Issue controls' : 'ClickUp task controls'}
+    >
+      <ClickUpIconButton
+        label={item.task.vendor === 'github' ? 'Open in GitHub' : 'Open in ClickUp'}
+        href={item.task.url}
+      >
         <ArrowSquareOutIcon size={18} />
       </ClickUpIconButton>
       {actions.map(({ icon: Icon, ...action }) => (
@@ -156,7 +164,9 @@ function ClickUpEditor({
 }): React.JSX.Element {
   const { snapshot, busy, error, run } = controls
   const binding = snapshot?.projects.find(({ id }) => id === item.projectId)?.binding
-  const statusLocked = Boolean(mappedTaskStatus(binding, item.task.listId, workItem.lifecycleState))
+  const statusLocked =
+    item.task.vendor === 'clickup' &&
+    Boolean(mappedTaskStatus(binding, item.task.listId, workItem.lifecycleState))
   const editor = useClickUpWorkItemEditor(item, run, statusLocked)
   return (
     <>
@@ -196,7 +206,7 @@ export function ClickUpWorkItem({
 }): React.JSX.Element {
   const controls = useClickUp()
   const item = controls.snapshot?.items.find(({ id }) => id === workItem.id)
-  if (!item) return <Text role="status">{controls.error || 'Loading ClickUp task…'}</Text>
+  if (!item) return <Text role="status">{controls.error || 'Loading external task…'}</Text>
   return (
     <ClickUpEditor workItem={workItem} item={item} controls={controls}>
       {children}

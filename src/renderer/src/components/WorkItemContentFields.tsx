@@ -31,7 +31,12 @@ function WorkItemStatus({
         {workItem.lifecycleState.replaceAll('_', ' ')}
       </Badge>
       <Text size="sm" className="!text-foreground-secondary">
-        · {workItem.externalTask ? 'ClickUp' : 'Local'}
+        ·{' '}
+        {workItem.externalTask
+          ? workItem.externalTask.vendor === 'github'
+            ? 'GitHub Issues'
+            : 'ClickUp'
+          : 'Local'}
       </Text>
       {workItem.sourceSpecification && ideaName && onOpenIdea && (
         <Text size="sm" className="!text-foreground-secondary min-w-0 truncate">

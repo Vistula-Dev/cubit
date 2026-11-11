@@ -1,52 +1,30 @@
-# Project scaffolding from Ideas
+# Importing GitHub Issues
 
-We will be adding the option to scaffold a project from a developed Idea.
+We will be adding GitHub Issues as an alternative tracking tool.
 
 ## Behavior
 
-- It should be possible to create a new project from an Idea.
-- There is no strict requirement on the maturity of the Idea, but it should at least have some user interaction beyond creation.
-- This mechanic should use the pre-existing project creation workflow, with the form pre-filled with reasonable defaults.
-- The project creator should not auto-submit, but rather wait for ordinary user submission; dismissing the modal creates nothing but keeps the values in case of a new attempt
-
-### Default values
-
-Project name:
-
-- It need not be identical to that of the Idea
-- It should be short and descriptive
-- It should be a noun phrase rather than an imperative
-  - For example, "C++ Stock Tracker" is better than "Build a stock tracker with C++"
-- If the user has made a decision about the name of the project, that should be used instead
-
-Color: chosen at random from the theme palette
-
-Project description:
-
-- It should be terse and optimized for human reading, ideally a single paragraph
-- It should focus on the core characteristics of the project, including but not limited to:
-  - Product type (e.g. web application, embedded script)
-  - Main programming language
-  - Key frameworks (e.g. Next.js, Unity)
-    - Secondary frameworks (like Tailwind in Next.js apps) may be skipped
-  - Other characteristics (e.g. target platform) where relevant to the concept
-- It need not, and should not, exactly replicate the description of the Idea
-
-Create Git repository: on by default (contrary to the normal flow)
-
-Repository location: keep default
+- For GitHub integration, this feature should use GitHub CLI, mirroring the behavior of the branch/PR features.
+- For tracking, this feature should behave identically to ClickUp, re-using code as much as possible.
+- It should be possible to manually import a GitHub Issue from the project's remote repository.
+  - Automatic import for the active user is desriable but not mandatory.
+  - This should support multiple remotes (e.g. `upstream` for projects where the user is working on a fork and contributing to the main repo).
+- Since GitHub Issues have no default status flow, status bindings are not required; integration with GitHub Projects is deferred.
+  - However, if possible, Cubit should add custom progress labels to the relevant Issue.
+- For Work Items with a linked Issue, Cubit should automatically add closing text to the PR.
+- A project may mix ClickUp tasks with GitHub Issues, but a single Work Item may only use 1 authoritative tracker.
+- There should be GitHub Issues preferences, mirroring ClickUp to the extent it makes sense.
 
 ## Interface
 
-- Add a "Create project from Idea" button on the bottom of the "Project" section of the "Idea" right sidebar; it should only be visible if no project is attached
-- Use the existing project creation modal for the rest of the process
+Re-use the interface of the ClickUp integration. Explicitly flag anything not covered there for human consideration.
 
 ## Final remarks
 
 Before implementing:
 
 - Confirm you have read everything.
-- Ask any questions required to resolve ambiguities. Use the `grill-with-docs` skill if available.
+- Ask any questions required to resolve ambiguities.
 - Once satisfied, divide the task into verifiable steps and explain them.
 - Wait for confirmation that you can start implementing.
 

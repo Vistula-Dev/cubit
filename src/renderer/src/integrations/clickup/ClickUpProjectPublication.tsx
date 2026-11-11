@@ -1,3 +1,4 @@
+import { useTaskSource } from '../TaskSourceContext'
 import { Button, Group, Modal, Stack, Table, Text, TextInput } from '@mantine/core'
 import { DownloadSimpleIcon, UploadSimpleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
@@ -110,7 +111,7 @@ function PublishedWorkItems({
 
 type PublicationModalKind = 'publish' | 'import' | null
 
-function PublicationModal({
+export function PublicationModal({
   projectId,
   controls,
   modal,
@@ -145,6 +146,7 @@ function PublicationModal({
 }
 
 function PublicationActions({ projectId, controls }: ProjectPublicationProps): React.JSX.Element {
+  const { vendor } = useTaskSource()
   const [modal, setModal] = useState<PublicationModalKind>(null)
   return (
     <>
@@ -157,14 +159,16 @@ function PublicationActions({ projectId, controls }: ProjectPublicationProps): R
         >
           Publish work items
         </Button>
-        <Button
-          className={secondaryClass}
-          leftSection={<DownloadSimpleIcon size={16} />}
-          disabled={controls.busy}
-          onClick={() => setModal('import')}
-        >
-          Import ClickUp task
-        </Button>
+        {vendor === 'clickup' && (
+          <Button
+            className={secondaryClass}
+            leftSection={<DownloadSimpleIcon size={16} />}
+            disabled={controls.busy}
+            onClick={() => setModal('import')}
+          >
+            Import ClickUp task
+          </Button>
+        )}
       </Group>
       <PublicationModal
         projectId={projectId}
@@ -182,19 +186,20 @@ export function ClickUpProjectPublication({
   projectId: string
 }): React.JSX.Element | null {
   const controls = useClickUp()
+  const { label } = useTaskSource()
   const snapshot = controls.snapshot
   if (!snapshot) return null
   const connected =
     snapshot.account &&
     snapshot.projects.find(({ id }) => id === projectId)?.binding?.accountId === snapshot.account.id
   return (
-    <Stack component="section" aria-label="ClickUp publication and linking" gap="sm">
+    <Stack component="section" aria-label={`${label} publication and linking`} gap="sm">
       <PublishedWorkItems projectId={projectId} snapshot={snapshot} controls={controls} />
       {connected ? (
         <PublicationActions projectId={projectId} controls={controls} />
       ) : (
         <Text size="sm">
-          Connect the original ClickUp account and select a Project List to publish, link, or
+          Connect the original {label} account and select a Project destination to publish, link, or
           reconcile.
         </Text>
       )}

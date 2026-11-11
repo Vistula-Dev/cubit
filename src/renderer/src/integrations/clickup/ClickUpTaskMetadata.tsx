@@ -1,4 +1,5 @@
-import { Group, Select, Stack, Text, TextInput, Tooltip } from '@mantine/core'
+import { useTaskSource } from '../TaskSourceContext'
+import { Group, MultiSelect, Select, Stack, Text, TextInput, Tooltip } from '@mantine/core'
 import { CalendarBlankIcon, FlagIcon, ListChecksIcon, UserIcon } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
 import { clickUpPriorities } from '../../../../shared/integrations/clickup/metadata'
@@ -63,18 +64,19 @@ function StatusField({
   statusLocked: boolean
   source: TaskOptions
 }): React.JSX.Element {
+  const { label, vendor } = useTaskSource()
   return (
     <MetadataField
-      label="ClickUp status"
+      label={`${label} status`}
       icon={ListChecksIcon}
       tooltip={
         statusLocked
           ? 'ClickUp status is controlled by the mapping for the current Cubit stage.'
-          : 'ClickUp status (separate from development stage)'
+          : `${label} status (separate from development stage)`
       }
     >
       <Select
-        aria-label="ClickUp status"
+        aria-label={vendor === 'github' ? 'Issue state' : 'ClickUp status'}
         className="min-w-0 flex-1"
         classNames={inputClasses}
         allowDeselect={false}
@@ -165,7 +167,30 @@ function DueDateField({ editor, disabled }: MetadataFieldProps): React.JSX.Eleme
   )
 }
 
+function IssueLabels({
+  item,
+  controls,
+  editor,
+  disabled
+}: MetadataProps & { disabled: boolean }): React.JSX.Element {
+  const list = controls.snapshot?.projects
+    .find(({ id }) => id === item.projectId)
+    ?.binding?.lists.find(({ id }) => id === item.task.listId)
+  return (
+    <MultiSelect
+      label="Issue labels"
+      classNames={inputClasses}
+      searchable
+      data={[...new Set([...(list?.statuses ?? []), ...editor.metadata.labels])]}
+      value={editor.metadata.labels}
+      onChange={(labels) => editor.updateMetadata({ labels })}
+      disabled={disabled}
+    />
+  )
+}
+
 export function ClickUpTaskMetadata(props: MetadataProps): React.JSX.Element {
+  const { label } = useTaskSource()
   const editor = props.editor
   const source = useClickUpTaskOptions(props.item)
   const disabled = props.controls.busy || editor.uploading || Boolean(props.item.task.pendingEdit)
@@ -173,7 +198,7 @@ export function ClickUpTaskMetadata(props: MetadataProps): React.JSX.Element {
     <Stack gap="xs">
       <Stack
         gap="sm"
-        aria-label="ClickUp task metadata"
+        aria-label={`${label} task metadata`}
         onFocus={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) source.refresh()
         }}
@@ -187,10 +212,14 @@ export function ClickUpTaskMetadata(props: MetadataProps): React.JSX.Element {
           />
           <AssigneeField {...props} editor={editor} source={source} disabled={disabled} />
         </Group>
-        <Group gap="sm" wrap="nowrap">
-          <PriorityField editor={editor} disabled={disabled} />
-          <DueDateField editor={editor} disabled={disabled} />
-        </Group>
+        {props.item.task.vendor === 'github' ? (
+          <IssueLabels {...props} disabled={disabled} />
+        ) : (
+          <Group gap="sm" wrap="nowrap">
+            <PriorityField editor={editor} disabled={disabled} />
+            <DueDateField editor={editor} disabled={disabled} />
+          </Group>
+        )}
       </Stack>
       {source.error && <Text role="alert">{source.error}</Text>}
     </Stack>

@@ -559,13 +559,13 @@ export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.El
           if (!busy) tabs.resolve()
         }}
         opened={!!tabs.pending}
-        title={upload ? 'Unuploaded ClickUp changes' : 'Unsaved changes'}
+        title={upload ? 'Unuploaded tracker changes' : 'Unsaved changes'}
         withCloseButton={!busy}
       >
         <Stack>
           <Text>
             {upload
-              ? 'Upload ClickUp changes before closing or replacing this tab?'
+              ? 'Upload tracker changes before closing or replacing this tab?'
               : canSave
                 ? 'Save changes before closing or replacing this tab?'
                 : 'Discard the unsaved draft before closing or replacing this tab?'}

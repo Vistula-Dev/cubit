@@ -1,3 +1,4 @@
+import { useTaskSource } from '../TaskSourceContext'
 import { Button, Group, Popover, ScrollArea, Select, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import {
@@ -97,17 +98,22 @@ export function ClickUpTaskNotice({
 }
 
 export function ClickUpNotices(): React.JSX.Element | null {
+  const { vendor, label } = useTaskSource()
   const { snapshot, busy, error, run } = useClickUp()
   const items =
     snapshot?.items.filter(({ task }) => task.notice || task.writeError || task.archived) ?? []
   const message = error || snapshot?.error
   if (!snapshot || (!items.length && !message)) return null
   return (
-    <div className="fixed bottom-4 right-4 z-50">
+    <div
+      className={
+        vendor === 'github' ? 'fixed bottom-16 right-4 z-50' : 'fixed bottom-4 right-4 z-50'
+      }
+    >
       <Popover position="top-end" width="min(420px, calc(100vw - 32px))">
         <Popover.Target>
           <Button className={buttonClass}>
-            ClickUp notices ({items.length + (message ? 1 : 0)})
+            {label} notices ({items.length + (message ? 1 : 0)})
           </Button>
         </Popover.Target>
         <Popover.Dropdown className="!bg-background !text-foreground !border-foreground-secondary/30">
@@ -116,7 +122,7 @@ export function ClickUpNotices(): React.JSX.Element | null {
               {message && <Text role="alert">{message}</Text>}
               {snapshot.nextRefreshAt && (
                 <Text size="xs">
-                  Next automatic refresh: {new Date(snapshot.nextRefreshAt).toLocaleTimeString()}
+                  Request budget resets: {new Date(snapshot.nextRefreshAt).toLocaleTimeString()}
                 </Text>
               )}
               {items.map((item) => (
