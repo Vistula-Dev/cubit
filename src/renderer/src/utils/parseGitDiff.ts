@@ -6,6 +6,39 @@ export interface GitDiffLine {
   newLine: number | null
   oldLine: number | null
   hiddenLines?: GitDiffLine[]
+  /** Range of `content` that differs from the paired deletion/addition line. */
+  changed?: { start: number; end: number }
+}
+
+function markChangedRange(deleted: GitDiffLine, added: GitDiffLine): void {
+  const before = deleted.content
+  const after = added.content
+  const limit = Math.min(before.length, after.length)
+  let prefix = 0
+  while (prefix < limit && before[prefix] === after[prefix]) prefix++
+  let suffix = 0
+  while (
+    suffix < limit - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  )
+    suffix++
+  // Lines with nothing in common read better as fully changed, so they stay unmarked.
+  if (prefix + suffix === 0 || before === after) return
+  deleted.changed = { start: prefix, end: before.length - suffix }
+  added.changed = { start: prefix, end: after.length - suffix }
+}
+
+function markChangedRanges(lines: GitDiffLine[]): void {
+  for (let index = 0; index < lines.length;) {
+    let deletionEnd = index
+    while (lines[deletionEnd]?.kind === 'deletion') deletionEnd++
+    let additionEnd = deletionEnd
+    while (lines[additionEnd]?.kind === 'addition') additionEnd++
+    const pairs = Math.min(deletionEnd - index, additionEnd - deletionEnd)
+    for (let pair = 0; pair < pairs; pair++)
+      markChangedRange(lines[index + pair], lines[deletionEnd + pair])
+    index = Math.max(additionEnd, index + 1)
+  }
 }
 
 export function parseGitDiff(diff: string, collapseContext = false): GitDiffLine[] {
@@ -41,19 +74,19 @@ export function parseGitDiff(diff: string, collapseContext = false): GitDiffLine
     }
     if (/^(index |--- |\+\+\+ )/.test(content)) continue
     if (content.startsWith('+') && !content.startsWith('+++ ')) {
-      const line = { content, kind: 'addition' as const, oldLine: null, newLine }
+      const line = { content: content.slice(1), kind: 'addition' as const, oldLine: null, newLine }
       if (newLine !== null) newLine++
       result.push(line)
       continue
     }
     if (content.startsWith('-') && !content.startsWith('--- ')) {
-      const line = { content, kind: 'deletion' as const, oldLine, newLine: null }
+      const line = { content: content.slice(1), kind: 'deletion' as const, oldLine, newLine: null }
       if (oldLine !== null) nextOldLine = ++oldLine
       result.push(line)
       continue
     }
     if (content.startsWith(' ') && oldLine !== null && newLine !== null) {
-      const line = { content, kind: 'context' as const, oldLine, newLine }
+      const line = { content: content.slice(1), kind: 'context' as const, oldLine, newLine }
       nextOldLine = ++oldLine
       newLine++
       result.push(line)
@@ -61,6 +94,7 @@ export function parseGitDiff(diff: string, collapseContext = false): GitDiffLine
     }
     result.push({ content, kind: 'metadata', oldLine: null, newLine: null })
   }
+  markChangedRanges(result)
   if (!collapseContext) return result
 
   const collapsed: GitDiffLine[] = []
