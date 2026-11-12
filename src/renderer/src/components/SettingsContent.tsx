@@ -1,449 +1,55 @@
-import { FieldAction, FieldHeader } from './FieldHeader'
 import DiagnosticsContent from './DiagnosticsContent'
-import { FontPreference } from './FontPreference'
-import { ModelTargetSelect } from './ModelTargetSelect'
 import { IntegrationSettings } from '../integrations/IntegrationSettings'
-import { useModelTargets } from '../utils/useModelTargets'
-import type { ConversationModelTarget } from '../../../shared/conversations'
-import {
-  Box,
-  Button,
-  Group,
-  Modal,
-  NumberInput,
-  Select,
-  Stack,
-  Switch,
-  Tabs,
-  Text,
-  Textarea,
-  TextInput
-} from '@mantine/core'
-import { ArrowSquareOutIcon, BracketsCurlyIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
-import { useEffect, useId, useState, type ReactNode } from 'react'
-import { z } from 'zod'
-import {
-  defaultSettings,
-  preferenceSchema,
-  type PreferenceKey,
-  type Preferences
-} from '../../../shared/settings'
-import { providerNames } from '../../../shared/providers'
+import { Box, Button, Divider, Group, Modal, Stack, Tabs, Text, TextInput } from '@mantine/core'
+import { ArrowSquareOutIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useSettings } from '../utils/useSettings'
 import { FileTypeIcon } from './FileViewerRow'
 import { DeleteConfirmationControl } from './DeleteConfirmationControl'
 import { usePreferenceDraft, type PreferenceDraft } from '../utils/usePreferenceDraft'
+import { PreferenceControl } from './PreferenceControl'
+import { preferenceFields, type PreferenceField } from '../models/preferenceFields'
+import { SettingsJson, settingsButtonClass as buttonClass } from './SettingsJson'
 
-interface PreferenceField {
-  key: PreferenceKey
+type PreferenceCategory = 'general' | 'appearance' | 'agents' | 'terminal'
+type SettingsTab = PreferenceCategory | 'providers' | 'integrations' | 'json' | 'diagnostics'
+
+/** Sidebar categories, each listing its preference sections keyed by field prefix. */
+const preferenceCategories: {
+  value: PreferenceCategory
   label: string
-  description: string
-  step?: number
-  options?: { value: string; label: string }[]
-  section?: string
-}
-const fields: PreferenceField[] = [
+  sections: Record<string, string>
+}[] = [
   {
-    key: 'projects.defaultRepositoryLocation',
-    label: 'Default repository location',
-    description: 'Parent folder for new repositories. ~ refers to your home directory.'
+    value: 'general',
+    label: 'General',
+    sections: { projects: 'Projects', github: 'GitHub', workItem: 'Work Items', search: 'Search' }
   },
   {
-    key: 'github.pullRequestTarget',
-    label: 'Default pull request target',
-    description:
-      'Choose which branch to preselect when creating a pull request. If the source branch is unavailable, use the Project default.',
-    options: [
-      { value: 'project-default', label: 'Project default branch' },
-      { value: 'work-item-source', label: 'Work Item source branch' }
-    ]
+    value: 'appearance',
+    label: 'Appearance',
+    sections: { appearance: 'Interface', fonts: 'Fonts', sidebar: 'Sidebar' }
   },
   {
-    key: 'github.autoPublishBranches',
-    label: 'Automatically publish new task branches',
-    description:
-      'Publish the starting commit when a task branch is created. Later changes and pull requests are published manually.'
+    value: 'agents',
+    label: 'Agents',
+    sections: {
+      conversation: 'Conversations',
+      planning: 'Planning',
+      implementation: 'Implementation'
+    }
   },
-  {
-    key: 'implementation.target',
-    label: 'Implementation model',
-    description: 'Default model target and reasoning effort for implementation conversations.'
-  },
-  {
-    key: 'planning.estimateTarget',
-    label: 'Difficulty estimate model',
-    description: 'Default model target and reasoning effort for difficulty estimates.'
-  },
-  {
-    key: 'planning.planningTarget',
-    label: 'Planning model',
-    description: 'Default model target and reasoning effort for planning conversations.'
-  },
-  {
-    key: 'search.fuzzy',
-    label: 'Fuzzy search by default',
-    description:
-      'Enable fuzzy matching whenever search opens. The search toggle can override this for the current search.'
-  },
-  {
-    key: 'workItem.richTextControls',
-    label: 'Work item rich text controls',
-    description:
-      'Show formatting buttons in work item descriptions. Formatting and Markdown remain supported.'
-  },
-  {
-    key: 'appearance.fontFamily',
-    label: 'Interface font',
-    description:
-      'Used wherever no other font applies. Select a font or enter a font family and fallbacks.',
-    section: 'fonts'
-  },
-  {
-    key: 'appearance.chatFontFamily',
-    label: 'Chat font',
-    description:
-      'Used in chat messages and composer content. Select a font or enter a font family and fallbacks.',
-    section: 'fonts'
-  },
-  {
-    key: 'appearance.codeFontFamily',
-    label: 'Code font',
-    description:
-      'Used in Markdown inline code and code blocks. Select a font or enter a font family and fallbacks.',
-    section: 'fonts'
-  },
-  {
-    key: 'appearance.fontSize',
-    label: 'UI font size',
-    description: 'Base text size in pixels.'
-  },
-  {
-    key: 'appearance.zoom',
-    label: 'UI zoom',
-    description: 'Scale the entire interface. 1 means 100%.',
-    step: 0.05
-  },
-  {
-    key: 'sidebar.groupByProject',
-    label: 'Group conversations by project',
-    description: 'Use project groups instead of a flat list.'
-  },
-  {
-    key: 'sidebar.split',
-    label: 'Sidebar conversation space',
-    description: 'Percentage of sidebar space reserved for conversations.'
-  },
-  {
-    key: 'terminal.fontFamily',
-    label: 'Terminal font family',
-    description:
-      'Select a font or enter a font family and fallbacks. A monospace font is recommended.',
-    section: 'fonts'
-  },
-  {
-    key: 'terminal.fontSize',
-    label: 'Terminal font size',
-    description: 'Terminal text size in pixels.'
-  },
-  {
-    key: 'terminal.cursorBlink',
-    label: 'Terminal cursor blinking',
-    description: 'Blink the cursor in open terminals.'
-  },
-  {
-    key: 'terminal.scrollback',
-    label: 'Terminal scrollback',
-    description: 'Maximum retained lines above the visible terminal.'
-  },
-  {
-    key: 'conversation.defaultProvider',
-    label: 'Default conversation provider',
-    description:
-      'New conversations use this provider’s default model and reasoning effort. Existing selections are retained.'
-  }
+  { value: 'terminal', label: 'Terminal', sections: { terminal: 'Terminal' } }
 ]
-const buttonClass = '!bg-background-secondary !text-foreground !border-foreground-secondary/30'
-const preferenceSections = {
-  projects: 'Projects',
-  github: 'GitHub',
-  planning: 'Planning',
-  implementation: 'Implementation',
-  appearance: 'Appearance',
-  fonts: 'Fonts',
-  sidebar: 'Sidebar',
-  search: 'Search',
-  workItem: 'Work Items',
-  terminal: 'Terminal',
-  conversation: 'Conversations'
-}
-
-interface PreferenceInputProps {
-  id: string
-  field: PreferenceField
-  value: Preferences[PreferenceKey]
-  onChange: (value: Preferences[PreferenceKey]) => void
-}
-
-function BooleanPreference({
-  id,
-  field,
-  value,
-  onChange
-}: PreferenceInputProps): React.JSX.Element {
-  return (
-    <Switch
-      id={id}
-      aria-label={field.label}
-      checked={value === true}
-      onChange={(event) => onChange(event.currentTarget.checked)}
-      styles={{
-        track: {
-          backgroundColor: value
-            ? 'var(--color-foreground-secondary)'
-            : 'var(--color-background-secondary)',
-          borderColor: 'var(--color-foreground-secondary)'
-        },
-        thumb: { backgroundColor: 'var(--color-foreground)' }
-      }}
-    />
-  )
-}
-
-function StageModelPreference({
-  id,
-  value,
-  onChange
-}: {
-  id: string
-  value: ConversationModelTarget | null
-  onChange: (value: ConversationModelTarget) => void
-}): React.JSX.Element {
-  const targets = useModelTargets()
-  return (
-    <ModelTargetSelect
-      id={id}
-      active={false}
-      disabled={false}
-      selected={value}
-      targets={targets}
-      onSelect={onChange}
-    />
-  )
-}
-
-function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): React.JSX.Element {
-  if (field.section === 'fonts')
-    return (
-      <FontPreference
-        id={id}
-        label={field.label}
-        value={typeof value === 'string' ? value : ''}
-        onChange={onChange}
-      />
-    )
-  if (
-    field.key === 'planning.estimateTarget' ||
-    field.key === 'planning.planningTarget' ||
-    field.key === 'implementation.target'
-  )
-    return (
-      <StageModelPreference
-        id={id}
-        value={typeof value === 'object' ? value : null}
-        onChange={onChange}
-      />
-    )
-  const props = { id, 'aria-label': field.label }
-  const constraints = z.toJSONSchema(preferenceSchema.shape[field.key])
-  if (constraints.type === 'boolean' || typeof value === 'boolean')
-    return <BooleanPreference id={id} field={field} value={value} onChange={onChange} />
-  if (typeof value === 'number')
-    return (
-      <NumberInput
-        {...props}
-        min={constraints.minimum}
-        max={constraints.maximum}
-        step={field.step ?? 1}
-        allowDecimal={field.step !== undefined}
-        value={value}
-        onChange={(next) => {
-          if (typeof next === 'number') onChange(next)
-        }}
-      />
-    )
-  if (field.options || field.key === 'conversation.defaultProvider')
-    return (
-      <Select
-        {...props}
-        data={
-          field.options ?? Object.entries(providerNames).map(([value, label]) => ({ value, label }))
-        }
-        allowDeselect={false}
-        value={typeof value === 'string' ? value : null}
-        onChange={(next) => {
-          if (next) onChange(next)
-        }}
-      />
-    )
-  return (
-    <TextInput
-      {...props}
-      spellCheck={false}
-      value={typeof value === 'string' ? value : ''}
-      onChange={(event) => onChange(event.currentTarget.value)}
-    />
-  )
-}
-
-function PreferenceHeader({
-  id,
-  field,
-  resetDisabled,
-  onReset
-}: {
-  id: string
-  field: PreferenceField
-  resetDisabled: boolean
-  onReset: () => void
-}): React.JSX.Element {
-  return (
-    <FieldHeader
-      id={id}
-      label={field.label}
-      description={field.description}
-      onReset={onReset}
-      resetDisabled={resetDisabled}
-      resetLabel="Reset to default"
-    >
-      <FieldAction label={field.key}>
-        <BracketsCurlyIcon size={16} aria-hidden />
-      </FieldAction>
-    </FieldHeader>
-  )
-}
-
-function PreferenceControl({
-  field,
-  value,
-  onChange,
-  saving
-}: Omit<PreferenceInputProps, 'id'> & { saving: boolean }): React.JSX.Element {
-  const id = useId()
-  const valid = preferenceSchema.shape[field.key].safeParse(value).success
-  return (
-    <Box
-      component="fieldset"
-      disabled={saving}
-      className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0"
-    >
-      <PreferenceHeader
-        id={id}
-        field={field}
-        resetDisabled={saving || value === defaultSettings[field.key]}
-        onReset={() => onChange(defaultSettings[field.key])}
-      />
-      <PreferenceInput id={id} field={field} value={value} onChange={onChange} />
-      {!valid && <Text role="alert">Enter a valid value before saving.</Text>}
-    </Box>
-  )
-}
-
-interface JsonDraft {
-  text: string
-  expectedText: string
-}
-
-function JsonActions({
-  draft,
-  setDraft,
-  saving,
-  onSave
-}: {
-  draft: JsonDraft
-  setDraft: (draft: JsonDraft) => void
-  saving: boolean
-  onSave: () => void
-}): React.JSX.Element {
-  const { reply, request } = useSettings()
-  return (
-    <Group>
-      <Button
-        className={buttonClass}
-        disabled={saving || draft.text === reply.text || draft.expectedText !== reply.text}
-        onClick={onSave}
-      >
-        Save JSON
-      </Button>
-      <Button
-        className={buttonClass}
-        disabled={saving}
-        onClick={() =>
-          void request({ action: 'read' }).then((next) =>
-            setDraft({ text: next.text, expectedText: next.text })
-          )
-        }
-      >
-        Reload JSON
-      </Button>
-    </Group>
-  )
-}
-
-function JsonEditor({
-  draft,
-  setDraft,
-  saving,
-  onSave
-}: {
-  draft: JsonDraft
-  setDraft: (draft: JsonDraft) => void
-  saving: boolean
-  onSave: () => void
-}): React.JSX.Element {
-  const { reply } = useSettings()
-  return (
-    <Stack>
-      <Text size="sm">
-        Edit the same settings file used by the UI. Omitted settings use application defaults.
-      </Text>
-      <Textarea
-        spellCheck={false}
-        label="Settings JSON"
-        disabled={saving}
-        autosize
-        minRows={16}
-        maxRows={28}
-        styles={{ input: { fontFamily: 'monospace' } }}
-        value={draft.text}
-        onChange={(event) => setDraft({ ...draft, text: event.currentTarget.value })}
-      />
-      {draft.expectedText !== reply.text && (
-        <Text role="alert">
-          The settings file changed. Reload before saving, or copy your edits first.
-        </Text>
-      )}
-      <JsonActions draft={draft} setDraft={setDraft} saving={saving} onSave={onSave} />
-    </Stack>
-  )
-}
-
-function SettingsJson(): React.JSX.Element {
-  const { reply, request } = useSettings()
-  const [edit, setEdit] = useState<JsonDraft | null>(null)
-  const draft =
-    edit && edit.text !== edit.expectedText ? edit : { text: reply.text, expectedText: reply.text }
-  const [saving, setSaving] = useState(false)
-  const save = async (): Promise<void> => {
-    setSaving(true)
-    const next = await request({ action: 'write', ...draft })
-    if (!next.error) setEdit(null)
-    setSaving(false)
-  }
-  return <JsonEditor draft={draft} setDraft={setEdit} saving={saving} onSave={() => void save()} />
-}
+const otherTabs: { value: SettingsTab; label: string }[] = [
+  { value: 'providers', label: 'Providers' },
+  { value: 'integrations', label: 'Integrations' },
+  { value: 'json', label: 'JSON' },
+  { value: 'diagnostics', label: 'Diagnostics' }
+]
 
 interface SettingsContentProps {
-  initialTab?: 'ui' | 'diagnostics'
+  initialTab?: 'general' | 'diagnostics'
   providers: ReactNode
   search: string
   onSearch: (value: string) => void
@@ -481,16 +87,21 @@ function PreferenceSection({ label, fields, draft }: PreferenceSectionProps): Re
 }
 
 function PreferenceList({
+  category,
   search,
   draft
 }: {
+  category: PreferenceCategory
   search: string
   draft: PreferenceDraft
 }): React.JSX.Element {
-  const sections = Object.entries(preferenceSections)
+  // A search looks through every category so matches are never hidden behind another tab.
+  const sections = preferenceCategories
+    .filter((entry) => search || entry.value === category)
+    .flatMap((entry) => Object.entries(entry.sections))
     .map(([prefix, label]) => ({
       label,
-      fields: fields.filter(
+      fields: preferenceFields.filter(
         (field) =>
           (field.section ?? field.key.split('.')[0]) === prefix &&
           `${field.key} ${field.label} ${field.description}`
@@ -499,6 +110,7 @@ function PreferenceList({
       )
     }))
     .filter((section) => section.fields.length > 0)
+  if (!sections.length) return <Text size="sm">No matching preferences.</Text>
   return (
     <Stack gap="lg">
       {sections.map((section) => (
@@ -509,15 +121,17 @@ function PreferenceList({
 }
 
 function PreferencePanel({
+  category,
   search,
   draft
 }: {
+  category: PreferenceCategory
   search: string
   draft: PreferenceDraft
 }): React.JSX.Element {
   return (
     <Stack>
-      <PreferenceList search={search} draft={draft} />
+      <PreferenceList category={category} search={search} draft={draft} />
       <Group justify="flex-end">
         <Button
           className={buttonClass}
@@ -535,11 +149,17 @@ function PreferencePanel({
 function SettingsTabList(): React.JSX.Element {
   return (
     <Tabs.List>
-      <Tabs.Tab value="ui">Settings</Tabs.Tab>
-      <Tabs.Tab value="providers">Providers</Tabs.Tab>
-      <Tabs.Tab value="integrations">Integrations</Tabs.Tab>
-      <Tabs.Tab value="json">JSON</Tabs.Tab>
-      <Tabs.Tab value="diagnostics">Diagnostics</Tabs.Tab>
+      {preferenceCategories.map(({ value, label }) => (
+        <Tabs.Tab key={value} value={value}>
+          {label}
+        </Tabs.Tab>
+      ))}
+      <Divider my="xs" className="!border-foreground-secondary/30" />
+      {otherTabs.map(({ value, label }) => (
+        <Tabs.Tab key={value} value={value}>
+          {label}
+        </Tabs.Tab>
+      ))}
     </Tabs.List>
   )
 }
@@ -550,7 +170,7 @@ function SettingsPanels({
   search,
   draft
 }: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
-  const [tab, setTab] = useState<string | null>(initialTab ?? 'ui')
+  const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'general')
   useEffect(() => {
     const open = (): void => setTab('diagnostics')
     window.addEventListener('open-diagnostics-settings', open)
@@ -558,27 +178,29 @@ function SettingsPanels({
   }, [])
   return (
     <Tabs
+      orientation="vertical"
       value={tab}
-      onChange={setTab}
+      onChange={(next) => next && setTab(next as SettingsTab)}
       classNames={{
-        tab: '!text-foreground data-[active]:!border-foreground-secondary',
-        list: '!border-foreground-secondary/30'
+        tab: '!justify-start !text-foreground data-[active]:!border-foreground-secondary',
+        list: '!border-foreground-secondary/30',
+        panel: 'min-w-0 pl-4'
       }}
     >
       <SettingsTabList />
-      <Tabs.Panel value="ui" pt="md">
-        <PreferencePanel search={search} draft={draft} />
-      </Tabs.Panel>
-      <Tabs.Panel value="providers" pt="md">
-        {providers}
-      </Tabs.Panel>
-      <Tabs.Panel value="integrations" pt="md">
+      {preferenceCategories.map(({ value }) => (
+        <Tabs.Panel key={value} value={value}>
+          <PreferencePanel category={value} search={search} draft={draft} />
+        </Tabs.Panel>
+      ))}
+      <Tabs.Panel value="providers">{providers}</Tabs.Panel>
+      <Tabs.Panel value="integrations">
         <IntegrationSettings />
       </Tabs.Panel>
-      <Tabs.Panel value="json" pt="md">
+      <Tabs.Panel value="json">
         <SettingsJson />
       </Tabs.Panel>
-      <Tabs.Panel value="diagnostics" pt="md">
+      <Tabs.Panel value="diagnostics">
         <DiagnosticsContent />
       </Tabs.Panel>
     </Tabs>

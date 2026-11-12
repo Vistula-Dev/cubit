@@ -1,0 +1,130 @@
+import type { PreferenceKey } from '../../../shared/settings'
+
+export interface PreferenceField {
+  key: PreferenceKey
+  label: string
+  description: string
+  step?: number
+  options?: { value: string; label: string }[]
+  section?: string
+}
+export const preferenceFields: PreferenceField[] = [
+  {
+    key: 'projects.defaultRepositoryLocation',
+    label: 'Default repository location',
+    description: 'Parent folder for new repositories. ~ refers to your home directory.'
+  },
+  {
+    key: 'github.pullRequestTarget',
+    label: 'Default pull request target',
+    description:
+      'Choose which branch to preselect when creating a pull request. If the source branch is unavailable, use the Project default.',
+    options: [
+      { value: 'project-default', label: 'Project default branch' },
+      { value: 'work-item-source', label: 'Work Item source branch' }
+    ]
+  },
+  {
+    key: 'github.autoPublishBranches',
+    label: 'Automatically publish new task branches',
+    description:
+      'Publish the starting commit when a task branch is created. Later changes and pull requests are published manually.'
+  },
+  {
+    key: 'implementation.target',
+    label: 'Implementation model',
+    description: 'Default model target and reasoning effort for implementation conversations.'
+  },
+  {
+    key: 'planning.estimateTarget',
+    label: 'Difficulty estimate model',
+    description: 'Default model target and reasoning effort for difficulty estimates.'
+  },
+  {
+    key: 'planning.planningTarget',
+    label: 'Planning model',
+    description: 'Default model target and reasoning effort for planning conversations.'
+  },
+  {
+    key: 'search.fuzzy',
+    label: 'Fuzzy search by default',
+    description:
+      'Enable fuzzy matching whenever search opens. The search toggle can override this for the current search.'
+  },
+  {
+    key: 'workItem.richTextControls',
+    label: 'Work item rich text controls',
+    description:
+      'Show formatting buttons in work item descriptions. Formatting and Markdown remain supported.'
+  },
+  {
+    key: 'appearance.fontFamily',
+    label: 'Interface font',
+    description:
+      'Used wherever no other font applies. Select a font or enter a font family and fallbacks.',
+    section: 'fonts'
+  },
+  {
+    key: 'appearance.chatFontFamily',
+    label: 'Chat font',
+    description:
+      'Used in chat messages and composer content. Select a font or enter a font family and fallbacks.',
+    section: 'fonts'
+  },
+  {
+    key: 'appearance.codeFontFamily',
+    label: 'Code font',
+    description:
+      'Used in Markdown inline code and code blocks. Select a font or enter a font family and fallbacks.',
+    section: 'fonts'
+  },
+  {
+    key: 'appearance.fontSize',
+    label: 'UI font size',
+    description: 'Base text size in pixels.'
+  },
+  {
+    key: 'appearance.zoom',
+    label: 'UI zoom',
+    description: 'Scale the entire interface. 1 means 100%.',
+    step: 0.05
+  },
+  {
+    key: 'sidebar.groupByProject',
+    label: 'Group conversations by project',
+    description: 'Use project groups instead of a flat list.'
+  },
+  {
+    key: 'sidebar.split',
+    label: 'Sidebar conversation space',
+    description: 'Percentage of sidebar space reserved for conversations.'
+  },
+  {
+    key: 'terminal.fontFamily',
+    label: 'Terminal font family',
+    description:
+      'Select a font or enter a font family and fallbacks. A monospace font is recommended.',
+    section: 'fonts'
+  },
+  {
+    key: 'terminal.fontSize',
+    label: 'Terminal font size',
+    description: 'Terminal text size in pixels.'
+  },
+  {
+    key: 'terminal.cursorBlink',
+    label: 'Terminal cursor blinking',
+    description: 'Blink the cursor in open terminals.'
+  },
+  {
+    key: 'terminal.scrollback',
+    label: 'Terminal scrollback',
+    description: 'Maximum retained lines above the visible terminal.'
+  },
+  {
+    key: 'conversation.defaultProvider',
+    label: 'Default conversation provider',
+    description:
+      'New conversations use this provider’s default model and reasoning effort. Existing selections are retained.'
+  }
+]
