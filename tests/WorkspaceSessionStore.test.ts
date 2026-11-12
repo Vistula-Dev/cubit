@@ -51,3 +51,22 @@ test('draft edits persist current text without notifying React; structural edits
   unsubscribe()
   stopWriting()
 })
+
+test('restoring the saved workspace keeps tabs opened before it loaded', () => {
+  const store = new WorkspaceSessionStore()
+  store.setSession((session) => openTab(session, { kind: 'ideas', entityId: 'all' }, true, 'early'))
+  const saved = openTab(
+    emptyWorkspace,
+    { kind: 'conversation', entityId: 'c', projectId: 'p' },
+    true,
+    'saved'
+  )
+  store.restore(saved)
+  assert.deepEqual(
+    store.getSnapshot().tabs.map(({ id }) => id),
+    ['saved', 'early']
+  )
+  store.setSession(saved)
+  store.restore(emptyWorkspace)
+  assert.equal(store.getSession().tabs.length, 0)
+})

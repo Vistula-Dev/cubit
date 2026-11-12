@@ -19,8 +19,22 @@ export class WorkspaceSessionStore {
     this.writers.add(listener)
     return () => this.writers.delete(listener)
   }
+  // Changes made before the saved session loads, replayed on top of it so early clicks survive.
+  private beforeRestore: SessionChange[] | null = []
   setSession = (change: SessionChange): void => {
+    this.beforeRestore?.push(change)
     this.update(typeof change === 'function' ? change(this.current) : change, true)
+  }
+  restore = (saved: WorkspaceSession): void => {
+    const changes = this.beforeRestore ?? []
+    this.beforeRestore = null
+    this.update(
+      changes.reduce<WorkspaceSession>(
+        (session, change) => (typeof change === 'function' ? change(session) : change),
+        saved
+      ),
+      true
+    )
   }
   getDraft = (id: string, inner: boolean): string => {
     const tab = this.current.tabs.find((tab) => tab.id === id)
