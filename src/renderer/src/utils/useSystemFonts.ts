@@ -7,7 +7,7 @@ export function useSystemFonts(): string[] {
   const [fonts, setFonts] = useState<string[]>([])
   useEffect(() => {
     let active = true
-    systemFonts ??= discoverSystemFonts(window as LocalFontWindow)
+    if (!systemFonts) systemFonts = discoverSystemFonts(window as LocalFontWindow)
     void systemFonts.then((fonts) => {
       if (active) setFonts(fonts)
     })
