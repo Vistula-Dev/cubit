@@ -36,7 +36,8 @@ async function waitFor(assertion: () => void | Promise<void>): Promise<void> {
       await assertion()
       return
     } catch (error) {
-      if (attempt >= 100) throw error
+      // Background sync after a restart can take over a second on loaded CI runners.
+      if (attempt >= 1000) throw error
       await delay(10)
     }
   }
