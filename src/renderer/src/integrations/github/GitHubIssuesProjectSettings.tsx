@@ -248,7 +248,6 @@ function IssueSettings({ projectId }: { projectId: string }): React.JSX.Element 
   const binding = snapshot?.projects.find(({ id }) => id === projectId)?.binding
   return (
     <Stack component="section" aria-label="GitHub Issues settings" gap="lg">
-      <Text fw={600}>GitHub Issues</Text>
       <Text size="sm" className="!text-foreground-secondary">
         Uses the shared GitHub CLI account. Issue repositories are independent of the PR repository.
       </Text>

@@ -753,6 +753,10 @@ test('terminal menu editing restores shell input focus after closing', async () 
   await expect(input).toBeFocused()
 })
 
+async function openProjectSection(title: string): Promise<void> {
+  await page.getByRole('region', { name: title, exact: true }).locator('summary').click()
+}
+
 async function topMenuAction(menu: string, action: string): Promise<void> {
   await page.getByRole('button', { name: menu, exact: true }).click()
   await page.getByRole('menuitem', { name: action, exact: true }).click()
@@ -4742,6 +4746,7 @@ test('ClickUp real-service journey connects, previews publication and import, an
     page.getByRole('main').getByRole('button', { name: 'ClickUp', exact: true })
   ).toHaveCount(0)
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('ClickUp')
   const section = page.getByRole('region', { name: 'Project task source', exact: true })
   await section.getByRole('button', { name: 'Add list', exact: true }).click()
   const add = page.getByRole('dialog', { name: 'Add ClickUp list', exact: true })
@@ -5361,6 +5366,7 @@ test('Conversation sends with the keyboard', async () => {
 test('Project preset inspection and replacement persist and dispatch the selected installed method', async () => {
   await createAndOpenProject()
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('Skills')
   const flow = page.getByRole('region', { name: 'Prescribed skill flow' })
   await expect(flow).toContainText('Planning → Implementation → Review remains fixed')
   await flow.getByRole('button', { name: /^Cubit adaptations/ }).click()
@@ -5378,6 +5384,7 @@ test('Project preset inspection and replacement persist and dispatch the selecte
   await page.getByRole('option', { name: /^review · repo/ }).click()
   await expect(flow).toContainText('Revision 2')
   await page.reload()
+  await openProjectSection('Skills')
   await expect(flow.getByRole('combobox', { name: 'planning skill', exact: true })).toHaveValue(
     /^review · repo/
   )
@@ -5411,6 +5418,7 @@ test('Project preset inspection and replacement persist and dispatch the selecte
 test('Matt and Superpowers presets can be selected and survive reload', async () => {
   await createAndOpenProject()
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('Skills')
   const flow = page.getByRole('region', { name: 'Prescribed skill flow' })
   const presets = flow.getByRole('combobox', { name: 'Workflow preset' })
   await expect(presets).toHaveValue('Matt')
@@ -5425,6 +5433,7 @@ test('Matt and Superpowers presets can be selected and survive reload', async ()
   await planning.getByRole('button', { name: 'Inputs & approval', exact: true }).click()
   await expect(planning.getByText('superpowers:writing-plans', { exact: true })).toBeVisible()
   await page.reload()
+  await openProjectSection('Skills')
   await expect(presets).toHaveValue('Superpowers')
   await presets.click()
   await page.getByRole('option', { name: 'Matt', exact: true }).click()
@@ -5436,6 +5445,7 @@ test('preset diagnostics stay collapsed, filter by status, and reveal individual
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 1000))
   await createAndOpenProject()
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('Skills')
   const flow = page.getByRole('region', { name: 'Prescribed skill flow' })
   await expect(flow.getByRole('article')).toHaveCount(6)
   await expect(flow.getByRole('textbox', { name: 'Search installed skills' })).not.toBeVisible()
@@ -7564,6 +7574,7 @@ test('ClickUp project settings add and remove lists in a table and save independ
     })
   }, state.projects[0].id)
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('ClickUp')
   const section = page.getByRole('region', { name: 'Project task source', exact: true })
   const table = section.getByRole('table', { name: 'Connected ClickUp lists' })
   await expect(table.getByRole('columnheader')).toHaveText([
@@ -7696,6 +7707,8 @@ test('project editor saves GitHub settings on blur, resets the target and discon
     })
   })
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('GitHub')
+  await openProjectSection('Agent instructions')
   const details = page.getByRole('region', { name: 'Project details', exact: true })
   const github = details.getByRole('region', { name: 'Project GitHub connection', exact: true })
   const repository = github.getByRole('combobox', { name: 'Repository', exact: true })
@@ -7784,6 +7797,7 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
   await description.fill('Project description')
   await name.focus()
   await expect.poll(async () => (await persisted()).description).toContain('Project description')
+  await openProjectSection('Agent instructions')
   await details.getByRole('button', { name: 'New check', exact: true }).click()
   const checkModal = page.getByRole('dialog', { name: 'New check', exact: true })
   await checkModal.getByRole('textbox', { name: 'Name', exact: true }).fill('  Typecheck  ')
@@ -8230,6 +8244,7 @@ test('GitHub Issues real-service journey connects upstream, browses and imports 
   await installGitHubIssuesJourney(app!, process.cwd())
   await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('GitHub Issues')
   const settings = page.getByRole('region', { name: 'GitHub Issues settings', exact: true })
   for (const name of [
     'Repositories',

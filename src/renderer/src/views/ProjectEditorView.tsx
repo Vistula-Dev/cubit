@@ -3,6 +3,7 @@ import { ProjectStandardsInput } from '../components/ProjectStandardsInput'
 import { WorkItemNameInput } from '../components/WorkItemNameInput'
 import { ProjectSkillPreset } from '../components/ProjectSkillPreset'
 import { FieldHeader } from '../components/FieldHeader'
+import { CollapsibleCard } from '../components/CollapsibleCard'
 import { useId, type ReactNode } from 'react'
 import { GitHubProjectSettings } from '../integrations/github/GitHubProjectSettings'
 import { ClickUpProjectSettings } from '../integrations/clickup/ClickUpProjectSettings'
@@ -96,10 +97,10 @@ function ProjectCommitInstructions({ editor }: { editor: ProjectEditor }): React
   )
 }
 
-function ProjectEditorFields({ editor }: { editor: ProjectEditor }): React.JSX.Element {
+function ProjectGeneralFields({ editor }: { editor: ProjectEditor }): React.JSX.Element {
   const { reply } = useSettings()
   return (
-    <>
+    <CollapsibleCard title="General" defaultOpen>
       <ProjectIdentityFields editor={editor} />
       <ProjectEditorSection editor={editor}>
         <WorkItemDescriptionEditor
@@ -110,7 +111,13 @@ function ProjectEditorFields({ editor }: { editor: ProjectEditor }): React.JSX.E
           hideToolbar={!reply.settings['workItem.richTextControls']}
         />
       </ProjectEditorSection>
-      <Divider className="!border-foreground-secondary/20" />
+    </CollapsibleCard>
+  )
+}
+
+function ProjectAgentInstructions({ editor }: { editor: ProjectEditor }): React.JSX.Element {
+  return (
+    <CollapsibleCard title="Agent instructions">
       <ProjectCommitInstructions editor={editor} />
       <ProjectStandardsInput
         files={editor.draft.standardsFiles}
@@ -128,7 +135,7 @@ function ProjectEditorFields({ editor }: { editor: ProjectEditor }): React.JSX.E
           }}
         />
       </ProjectEditorSection>
-    </>
+    </CollapsibleCard>
   )
 }
 
@@ -155,11 +162,20 @@ export default function ProjectEditorView({
         >
           {project.name}
         </UnstyledButton>
-        <ProjectEditorFields editor={editor} />
-        <ProjectSkillPreset key={`preset-${project.id}`} projectId={project.id} />
-        <GitHubProjectSettings key={project.id} projectId={project.id} showAccount={false} />
-        <ClickUpProjectSettings projectId={project.id} />
-        <GitHubIssuesProjectSettings projectId={project.id} />
+        <ProjectGeneralFields editor={editor} />
+        <ProjectAgentInstructions editor={editor} />
+        <CollapsibleCard title="Skills">
+          <ProjectSkillPreset key={`preset-${project.id}`} projectId={project.id} />
+        </CollapsibleCard>
+        <CollapsibleCard title="GitHub">
+          <GitHubProjectSettings key={project.id} projectId={project.id} showAccount={false} />
+        </CollapsibleCard>
+        <CollapsibleCard title="ClickUp">
+          <ClickUpProjectSettings projectId={project.id} />
+        </CollapsibleCard>
+        <CollapsibleCard title="GitHub Issues">
+          <GitHubIssuesProjectSettings projectId={project.id} />
+        </CollapsibleCard>
         {editor.error && <Text role="alert">{editor.error}</Text>}
         <Divider className="!border-foreground-secondary/20" />
         <DeleteConfirmationControl
