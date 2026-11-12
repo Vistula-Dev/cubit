@@ -8,7 +8,7 @@ export function IntegrationSettings(): React.JSX.Element {
       <GitHubAccountSettings />
       <Text size="sm" className="!text-foreground-secondary">
         GitHub Issues uses this GitHub CLI account. Configure Issue repositories and progress labels
-        in each Project?s settings.
+        in each {"Project's"} settings.
       </Text>
       <ClickUpAccountSettings />
     </Stack>
