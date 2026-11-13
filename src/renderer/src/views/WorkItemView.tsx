@@ -46,18 +46,18 @@ function usePlanningConversation(
   const [conversationError, setConversationError] = useState<string>()
   const [modalOpened, setModalOpened] = useState(false)
   const [opening, setOpening] = useState(false)
-  const openConversation = async (conversationId?: string): Promise<void> => {
+  const openConversation = (conversationId?: string): Promise<void> => {
     setOpening(true)
     setConversationError(undefined)
-    try {
-      if (await editor.save()) return
-      if (conversationId) onOpenConversation(conversationId)
-      else setModalOpened(true)
-    } catch {
-      setConversationError('Conversation controls are unavailable.')
-    } finally {
-      setOpening(false)
-    }
+    return editor
+      .save()
+      .then((saveError) => {
+        if (saveError) return
+        if (conversationId) onOpenConversation(conversationId)
+        else setModalOpened(true)
+      })
+      .catch(() => setConversationError('Conversation controls are unavailable.'))
+      .finally(() => setOpening(false))
   }
   return {
     conversationError,

@@ -505,27 +505,29 @@ function useConversation(
   )
   const creatingRef = useRef(false)
 
-  const request = useCallback(async (input: ConversationRequest): Promise<void> => {
+  const request = useCallback((input: ConversationRequest): Promise<void> => {
     setError(null)
-    try {
-      const reply = await window.api.conversations.request(input)
-      if (!reply.ok) throw new Error(reply.error)
-      if (reply.conversation) {
-        setConversation(reply.conversation)
-        if (input.action === 'send')
-          selectionChanged.current({
-            conversationId: reply.conversation.id,
-            projectId: reply.conversation.projectId
-          })
-      }
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Conversation controls are unavailable. Open this application in Electron.'
-      )
-      if (input.action === 'send') throw cause
-    }
+    return window.api.conversations
+      .request(input)
+      .then((reply) => {
+        if (!reply.ok) throw new Error(reply.error)
+        if (reply.conversation) {
+          setConversation(reply.conversation)
+          if (input.action === 'send')
+            selectionChanged.current({
+              conversationId: reply.conversation.id,
+              projectId: reply.conversation.projectId
+            })
+        }
+      })
+      .catch((cause: unknown) => {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : 'Conversation controls are unavailable. Open this application in Electron.'
+        )
+        if (input.action === 'send') throw cause
+      })
   }, [])
 
   useEffect(() => {
@@ -572,25 +574,23 @@ function useConversation(
       setDraftTarget(target)
       return Promise.resolve()
     },
-    send: async (prompt, options) => {
-      if (!projectId && !conversationId) return
+    send: (prompt, options) => {
+      if (!projectId && !conversationId) return Promise.resolve()
       const selectedId = conversationId ?? conversation?.id
       creatingRef.current = !selectedId
-      try {
-        await request(
-          selectedId
-            ? { action: 'send', conversationId: selectedId, prompt, ...options }
-            : {
-                action: 'send',
-                projectId: projectId!,
-                prompt,
-                target: draftTarget ?? undefined,
-                ...options
-              }
-        )
-      } finally {
+      return request(
+        selectedId
+          ? { action: 'send', conversationId: selectedId, prompt, ...options }
+          : {
+              action: 'send',
+              projectId: projectId!,
+              prompt,
+              target: draftTarget ?? undefined,
+              ...options
+            }
+      ).finally(() => {
         creatingRef.current = false
-      }
+      })
     },
     restartMethod: () =>
       conversation

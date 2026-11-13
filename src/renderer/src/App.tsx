@@ -434,6 +434,23 @@ function WorkItemWorkspace({
   )
 }
 
+type ConversationControlRequest = Parameters<typeof window.api.conversations.request>[0]
+type ConversationControlReply = Awaited<ReturnType<typeof window.api.conversations.request>>
+
+/** Sends a conversation control request, alerting the user on failure. */
+async function requestConversationControl(
+  request: ConversationControlRequest
+): Promise<ConversationControlReply | null> {
+  try {
+    const reply = await window.api.conversations.request(request)
+    if (!reply.ok) window.alert(reply.error)
+    return reply
+  } catch {
+    window.alert('Conversation controls are unavailable.')
+    return null
+  }
+}
+
 function useWorkspaceConversations(state: AppState): {
   conversations: Conversation[]
   loaded: boolean
@@ -486,37 +503,25 @@ function useWorkspaceConversations(state: AppState): {
   )
   const rename = async (conversation: Conversation, title: string): Promise<void> => {
     if (!title || title === conversation.title) return
-    try {
-      const reply = await window.api.conversations.request({
-        action: 'rename',
-        conversationId: conversation.id,
-        title
-      })
-      if (reply.ok && reply.conversation)
-        setConversations((current) => [
-          reply.conversation!,
-          ...current.filter(({ id }) => id !== conversation.id)
-        ])
-      else if (!reply.ok) window.alert(reply.error)
-    } catch {
-      window.alert('Conversation controls are unavailable.')
-    }
+    const reply = await requestConversationControl({
+      action: 'rename',
+      conversationId: conversation.id,
+      title
+    })
+    const renamed = reply?.ok ? reply.conversation : undefined
+    if (renamed)
+      setConversations((current) => [
+        renamed,
+        ...current.filter(({ id }) => id !== conversation.id)
+      ])
   }
   const remove = async (conversation: Conversation): Promise<void> => {
     if (!window.confirm(`Delete ${conversation.title}?`)) return
-    try {
-      const reply = await window.api.conversations.request({
-        action: 'delete',
-        conversationId: conversation.id
-      })
-      if (!reply.ok) {
-        window.alert(reply.error)
-        return
-      }
-      setConversations((current) => current.filter(({ id }) => id !== conversation.id))
-    } catch {
-      window.alert('Conversation controls are unavailable.')
-    }
+    const reply = await requestConversationControl({
+      action: 'delete',
+      conversationId: conversation.id
+    })
+    if (reply?.ok) setConversations((current) => current.filter(({ id }) => id !== conversation.id))
   }
   return { conversations, loaded, remember, rename, remove }
 }

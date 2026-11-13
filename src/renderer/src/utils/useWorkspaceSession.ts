@@ -94,7 +94,7 @@ export function useWorkspaceSession(): {
     const unsubscribe = store.onChange((structural) => {
       // Navigation must be durable before another view reads the workspace.
       if (structural) save()
-      else timer ??= setTimeout(save, 150)
+      else if (timer === undefined) timer = setTimeout(save, 150)
     })
     const flush = (): void => {
       if (timer !== undefined) save()
