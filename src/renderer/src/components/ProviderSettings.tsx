@@ -522,7 +522,7 @@ function ProviderSettingsContent({
   initialTab
 }: {
   onClose: () => void
-  initialTab: 'ui' | 'diagnostics'
+  initialTab: 'general' | 'diagnostics'
 }): React.JSX.Element {
   const [search, setSearch] = useState('')
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
@@ -557,14 +557,14 @@ function ProviderSettingsContent({
 
 interface SettingsDialog {
   opened: boolean
-  section: 'ui' | 'diagnostics'
+  section: 'general' | 'diagnostics'
   open: () => void
   close: () => void
 }
 
 function useSettingsDialog(compact: boolean): SettingsDialog {
   const [opened, setOpened] = useState(false)
-  const [section, setSection] = useState<'ui' | 'diagnostics'>('ui')
+  const [section, setSection] = useState<'general' | 'diagnostics'>('general')
   const open = (): void => setOpened(true)
   useWorkbenchCommands(
     [
@@ -607,7 +607,7 @@ function useSettingsDialog(compact: boolean): SettingsDialog {
     open,
     close: () => {
       setOpened(false)
-      setSection('ui')
+      setSection('general')
     }
   }
 }
