@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { publicationPreviewSchema, linkPreviewSchema, taskIdSchema } from './publication.ts'
-import { publicationOutcomeSchema } from './publication.ts'
+import { deliveryPreviewSchema, publicationOutcomeSchema } from './publication.ts'
 import { clickUpEditSchema, clickUpTaskOptionsSchema } from './metadata.ts'
 import {
   externalTaskSchema,
@@ -66,7 +66,24 @@ export const clickUpRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('route'), ...item, projectId: z.uuid() }).strict(),
   clickUpEditSchema,
   z.object({ action: z.literal('retryEdit'), ...item }).strict(),
-  z.object({ action: z.literal('discardEdit'), ...item }).strict()
+  z.object({ action: z.literal('discardEdit'), ...item }).strict(),
+  z.object({ action: z.literal('publishDependencies'), projectId: z.uuid() }).strict(),
+  z
+    .object({
+      action: z.literal('previewDelivery'),
+      ...item,
+      status: z.string().min(1).max(200).nullable()
+    })
+    .strict(),
+  z.object({ action: z.literal('publishDelivery'), preview: deliveryPreviewSchema }).strict(),
+  z
+    .object({
+      action: z.literal('resolveScope'),
+      ...item,
+      detectedAt: z.iso.datetime(),
+      resolution: z.enum(['dismiss', 'attachToIdea', 'followUp'])
+    })
+    .strict()
 ])
 export type ClickUpRequest = z.infer<typeof clickUpRequestSchema>
 export const clickUpReplySchema = z.discriminatedUnion('ok', [
@@ -90,6 +107,7 @@ export const clickUpReplySchema = z.discriminatedUnion('ok', [
       taskOptions: clickUpTaskOptionsSchema.optional(),
       publicationPreviews: z.array(publicationPreviewSchema).optional(),
       linkPreview: linkPreviewSchema.optional(),
+      deliveryPreview: deliveryPreviewSchema.optional(),
       publications: z
         .array(z.object({ workItemId: z.uuid(), outcome: publicationOutcomeSchema }))
         .optional(),

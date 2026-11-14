@@ -16,6 +16,7 @@ import { useClickUpWorkItemEditor, type ClickUpWorkItemEditor } from './useClick
 import { ClickUpPendingChanges, ClickUpTaskFreshness } from './ClickUpPendingChanges'
 import { secondaryClass, useClickUp, type ClickUpSnapshot } from './useClickUp'
 import { ClickUpTaskMetadata } from './ClickUpTaskMetadata'
+import { ClickUpDeliveryEvidence } from './ClickUpDeliveryEvidence'
 import { ClickUpUnlinkTask } from './ClickUpUnlinkTask'
 
 type TaskItem = ClickUpSnapshot['items'][number]
@@ -191,7 +192,11 @@ function ClickUpEditor({
         item={item}
         controls={controls}
         acceptedDescription={workItem.description}
+        fromIdea={Boolean(workItem.executionInput)}
       />
+      {item.task.vendor === 'clickup' && (
+        <ClickUpDeliveryEvidence workItem={workItem} item={item} controls={controls} />
+      )}
       {(editor.error || error) && <Text role="alert">{editor.error || error}</Text>}
     </>
   )

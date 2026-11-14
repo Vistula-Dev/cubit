@@ -146,13 +146,14 @@ function PublicationDestination({
 export function PublishForm({
   projectId,
   workItemId,
-  controls
-}: PublicationProps & { controls: Controls }): React.JSX.Element {
+  controls,
+  initialSelection = []
+}: PublicationProps & { controls: Controls; initialSelection?: string[] }): React.JSX.Element {
   const lists =
     controls.snapshot?.projects.find((project) => project.id === projectId)?.binding?.lists ?? []
   const [listId, setListId] = useState<string | null>(lists[0]?.id ?? null)
   const parentRef = useRef<HTMLInputElement>(null)
-  const [selected, setSelected] = useState<string[]>([])
+  const [selected, setSelected] = useState<string[]>(initialSelection)
   const [previews, setPreviews] = useState<PublicationPreview[]>([])
   const ids = workItemId ? [workItemId] : selected
   const preview = async (): Promise<void> => {

@@ -13,7 +13,8 @@ export type TaskSourceClient = Pick<
   | 'update'
   | 'postPR'
   | 'retryAt'
->
+> &
+  Partial<Pick<ClickUpClient, 'addDependency' | 'postOnce'>>
 export interface TaskSourceCredentials {
   read(): Promise<{ account: { id: number; name: string } | null }>
   token(): Promise<string>

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { pendingEditSchema } from './integrations/clickup/metadata.ts'
+import { deliveryOutcomeSchema, dependencyLinkSchema } from './integrations/clickup/publication.ts'
 import type { WorkItemLifecycle } from './workItemLifecycle.ts'
 
 export const taskSyncEvents = ['planning', 'implementing', 'review', 'completed'] as const
@@ -70,7 +71,9 @@ export const externalTaskSchema = z
         detectedAt: z.iso.datetime()
       })
       .strict()
-      .optional()
+      .optional(),
+    dependencyLinks: z.array(dependencyLinkSchema).max(100).optional(),
+    deliveries: z.array(deliveryOutcomeSchema).max(100).optional()
   })
   .strict()
   .refine((task) => {

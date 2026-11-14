@@ -79,6 +79,21 @@ export const ideaSchema = z
       )
       .max(1000),
     dismissedQuestions: z.array(text).max(1000).optional(),
+    scopeProposals: z
+      .array(
+        z
+          .object({
+            id,
+            workItemId: id,
+            taskUrl: z.url(),
+            content: z.string().max(100_000),
+            acceptedRevisionId: id.nullable(),
+            detectedAt: z.iso.datetime()
+          })
+          .strict()
+      )
+      .max(1000)
+      .optional(),
     questions: z
       .array(
         z
@@ -180,6 +195,7 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('question'), ideaId: id, text, blocking: z.boolean() }).strict(),
   z.object({ action: z.literal('dismissQuestion'), ideaId: id, text }).strict(),
+  z.object({ action: z.literal('dismissScopeProposal'), ideaId: id, proposalId: id }).strict(),
   z.object({ action: z.literal('answer'), ideaId: id, questionId: id, answer: text }).strict(),
   z
     .object({
