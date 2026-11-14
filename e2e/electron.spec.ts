@@ -441,7 +441,7 @@ test('diagnostic reports survive renderer crashes and unexpected application exi
 
 test('Cubit branding is visible and the explicit data directory is preserved', async () => {
   await expect(page).toHaveTitle('Cubit')
-  const logo = page.getByRole('img', { name: 'Cubit', exact: true })
+  const logo = page.locator('img[alt="Cubit"]')
   await expect(logo).toBeVisible()
   expect(await logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
   await expect(page.getByRole('banner', { name: 'Window title bar' })).toContainText('Cubit')
