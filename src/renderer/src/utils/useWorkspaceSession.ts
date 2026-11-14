@@ -63,7 +63,7 @@ export function useWorkspaceSession(): {
             db.close()
             return
           }
-          setSession(restoreWorkspace(request.result))
+          store.restore(restoreWorkspace(request.result))
           setDatabase(db)
           setLoaded(true)
         }
@@ -76,7 +76,7 @@ export function useWorkspaceSession(): {
     return () => {
       cancelled = true
     }
-  }, [setSession])
+  }, [store])
   useEffect(() => {
     if (!database || !loaded) return
     let timer: ReturnType<typeof setTimeout> | undefined
