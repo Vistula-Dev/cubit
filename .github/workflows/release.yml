@@ -123,6 +123,7 @@ jobs:
             args+=(--config.forceCodeSigning=true --config.mac.notarize=true)
           else
             echo '::warning::No Apple signing credentials configured; producing packages without Developer ID signing or notarization.'
+            unset CSC_LINK CSC_KEY_PASSWORD
           fi
           pnpm exec electron-builder "${args[@]}"
       - name: Package Linux
