@@ -1,0 +1,121 @@
+import { z } from 'zod'
+import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
+
+export const providerIds = ['codex', 'claude', 'ollama', 'lmstudio'] as const
+export const providerIdSchema = z.enum(providerIds)
+export type ProviderId = z.infer<typeof providerIdSchema>
+export const providerNames: Record<ProviderId, string> = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  ollama: 'Ollama',
+  lmstudio: 'LM Studio'
+}
+const label = z.string().min(1).max(200)
+const path = z
+  .string()
+  .max(4096)
+  .refine((value) => [...value].every((character) => character.charCodeAt(0) >= 32))
+export const providerConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    executable: path,
+    home: path,
+    port: z.number().int().min(1024).max(65535),
+    model: z.string().max(200),
+    effort: z.string().max(100)
+  })
+  .strict()
+export type ProviderConfig = z.infer<typeof providerConfigSchema>
+export const defaultProviderConfig = (id: ProviderId): ProviderConfig => ({
+  enabled: true,
+  executable: '',
+  home: '',
+  port: id === 'lmstudio' ? 1234 : 11434,
+  model: '',
+  effort: ''
+})
+export const providerModelSchema = z
+  .object({
+    id: label,
+    name: label,
+    efforts: z.array(label).max(100).nullable(),
+    defaultEffort: label.nullable(),
+    thinking: z.boolean().nullable(),
+    capabilities: modelCapabilitiesSchema.optional()
+  })
+  .strict()
+export type ProviderModel = z.infer<typeof providerModelSchema>
+export const allowanceWindowSchema = z.object({
+  usedPercent: z.number().min(0),
+  windowDurationMins: z.number().nonnegative().nullable().optional(),
+  resetsAt: z.number().nonnegative().max(8640000000000).nullable().optional()
+})
+export const rateLimitSchema = z.object({
+  primary: allowanceWindowSchema.nullable().optional(),
+  secondary: allowanceWindowSchema.nullable().optional()
+})
+export const allowanceSchema = z.object({
+  rateLimits: rateLimitSchema.nullable().optional(),
+  rateLimitsByLimitId: z.record(label, rateLimitSchema).nullable().optional()
+})
+export type Allowance = z.infer<typeof allowanceSchema>
+export const providerStatusSchema = z
+  .object({
+    id: providerIdSchema,
+    config: providerConfigSchema,
+    executable: path.nullable(),
+    health: z.enum(['unchecked', 'healthy', 'unavailable', 'disabled']),
+    running: z.boolean(),
+    busy: z.boolean(),
+    available: z.boolean(),
+    connection: z.enum(['stopped', 'owned', 'external']),
+    version: z.string().max(200).nullable(),
+    authenticated: z.boolean().nullable(),
+    models: z.array(providerModelSchema).max(10000),
+    allowance: allowanceSchema.nullable(),
+    allowanceFailure: z.string().max(300).nullable(),
+    allowanceCheckedAt: z.string().nullable(),
+    lastFailure: z
+      .object({ message: z.string().max(300), at: z.string() })
+      .strict()
+      .nullable(),
+    checkedAt: z.string().nullable(),
+    hasCredential: z.boolean(),
+    secureStorage: z.boolean()
+  })
+  .strict()
+export type ProviderStatus = z.infer<typeof providerStatusSchema>
+export const providerRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('status') }).strict(),
+  z.object({ action: z.literal('usage') }).strict(),
+  z
+    .object({
+      action: z.enum([
+        'discover',
+        'login',
+        'start',
+        'refresh',
+        'stop',
+        'selectExecutable',
+        'selectHome',
+        'importCredential',
+        'clearCredential'
+      ]),
+      id: providerIdSchema
+    })
+    .strict(),
+  z
+    .object({ action: z.literal('configure'), id: providerIdSchema, config: providerConfigSchema })
+    .strict()
+])
+export type ProviderRequest = z.infer<typeof providerRequestSchema>
+export const providerReplySchema = z
+  .object({
+    statuses: z.array(providerStatusSchema).length(providerIds.length),
+    error: z.string().max(300).nullable()
+  })
+  .strict()
+export type ProviderReply = z.infer<typeof providerReplySchema>
+export interface ProviderAPI {
+  request: (request: ProviderRequest) => Promise<ProviderReply>
+}

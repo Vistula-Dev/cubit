@@ -1,0 +1,108 @@
+import { z } from 'zod'
+import { conversationModelTargetSchema } from './conversations.ts'
+import { defaultProviderConfig, providerConfigSchema, providerIds } from './providers.ts'
+
+export const preferenceSchema = z
+  .object({
+    'projects.defaultRepositoryLocation': z
+      .string()
+      .trim()
+      .min(1)
+      .max(4096)
+      .default('~/CubitProjects'),
+    'appearance.fontFamily': z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .default("'JetBrains Mono', monospace"),
+    'appearance.chatFontFamily': z.string().trim().min(1).max(200).default('Inter, sans-serif'),
+    'appearance.codeFontFamily': z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .default("'JetBrains Mono', monospace"),
+    'appearance.fontSize': z.number().int().min(10).max(24).default(16),
+    'appearance.zoom': z.number().min(0.75).max(2).default(1),
+    'sidebar.groupByProject': z.boolean().default(true),
+    'search.fuzzy': z.boolean().default(true),
+    'sidebar.split': z.number().min(15).max(85).default(50),
+    'terminal.fontFamily': z.string().trim().min(1).max(200).default('monospace'),
+    'terminal.fontSize': z.number().int().min(8).max(32).default(15),
+    'terminal.cursorBlink': z.boolean().default(true),
+    'terminal.scrollback': z.number().int().min(0).max(100000).default(1000),
+    'workItem.richTextControls': z.boolean().default(true),
+    'github.autoPublishBranches': z.boolean().default(true),
+    'github.pullRequestTarget': z
+      .enum(['project-default', 'work-item-source'])
+      .default('project-default'),
+    'planning.estimateTarget': conversationModelTargetSchema.nullable().default(null),
+    'planning.planningTarget': conversationModelTargetSchema.nullable().default(null),
+    'implementation.target': conversationModelTargetSchema.nullable().default(null),
+    'conversation.defaultProvider': z.enum(providerIds).default('codex')
+  })
+  .strict()
+export const settingsSchema = preferenceSchema.extend({
+  providers: z
+    .object({
+      codex: providerConfigSchema.default(defaultProviderConfig('codex')),
+      claude: providerConfigSchema.default(defaultProviderConfig('claude')),
+      ollama: providerConfigSchema.default(defaultProviderConfig('ollama')),
+      lmstudio: providerConfigSchema.default(defaultProviderConfig('lmstudio'))
+    })
+    .strict()
+    .default({
+      codex: defaultProviderConfig('codex'),
+      claude: defaultProviderConfig('claude'),
+      ollama: defaultProviderConfig('ollama'),
+      lmstudio: defaultProviderConfig('lmstudio')
+    })
+})
+export type Preferences = z.infer<typeof preferenceSchema>
+export type PreferenceKey = keyof Preferences
+export type AppSettings = z.infer<typeof settingsSchema>
+export const defaultSettings = settingsSchema.parse({})
+const preferencePatchShape = Object.fromEntries(
+  Object.entries(preferenceSchema.shape).map(([key, schema]) => [
+    key,
+    schema.removeDefault().optional()
+  ])
+) as unknown as { [Key in PreferenceKey]: z.ZodOptional<z.ZodType<Preferences[Key]>> }
+export const settingsPatchSchema = z.object(preferencePatchShape).strict().extend({
+  providers: settingsSchema.shape.providers.unwrap().partial().optional()
+})
+export const settingsRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('read') }).strict(),
+  z.object({ action: z.literal('resetAll') }).strict(),
+  z.object({ action: z.literal('openFile') }).strict(),
+  z.object({ action: z.literal('patch'), patch: settingsPatchSchema }).strict(),
+  z
+    .object({
+      action: z.literal('write'),
+      text: z.string().max(65536),
+      expectedText: z.string().max(65536)
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('migrateSidebar'),
+      grouped: z.boolean().optional(),
+      split: z.number().min(15).max(85).optional()
+    })
+    .strict()
+])
+export const settingsReplySchema = z
+  .object({
+    settings: settingsSchema,
+    text: z.string(),
+    path: z.string(),
+    error: z.string().nullable()
+  })
+  .strict()
+export type SettingsRequest = z.infer<typeof settingsRequestSchema>
+export type SettingsReply = z.infer<typeof settingsReplySchema>
+export interface SettingsAPI {
+  request: (request: SettingsRequest) => Promise<SettingsReply>
+  onChanged: (listener: (reply: SettingsReply) => void) => () => void
+}

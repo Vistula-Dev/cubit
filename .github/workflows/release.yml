@@ -1,0 +1,175 @@
+name: Release packages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example v0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: win
+            runner: windows-latest
+          - platform: linux
+            runner: ubuntu-22.04
+          - platform: mac
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Check release version
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { readFileSync } from 'node:fs'
+          const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+          assert.ok([version, `v${version}`].includes(process.env.RELEASE_TAG), 'Release tag must match package.json version')
+          NODE
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libopenjp2-tools
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Check application branding and startup
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run --auto-servernum pnpm exec playwright test --grep 'Cubit branding is visible'
+          else
+            pnpm exec playwright test --grep 'Cubit branding is visible'
+          fi
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: |
+          args=(--win --x64 --publish never)
+          if [[ -n "$AZURE_SIGNING_ENDPOINT$AZURE_SIGNING_ACCOUNT$AZURE_CERTIFICATE_PROFILE$AZURE_TENANT_ID$AZURE_CLIENT_ID$AZURE_CLIENT_SECRET" ]]; then
+            : "${AZURE_SIGNING_ENDPOINT:?Set AZURE_SIGNING_ENDPOINT}"
+            : "${AZURE_SIGNING_ACCOUNT:?Set AZURE_SIGNING_ACCOUNT}"
+            : "${AZURE_CERTIFICATE_PROFILE:?Set AZURE_CERTIFICATE_PROFILE}"
+            : "${AZURE_TENANT_ID:?Set AZURE_TENANT_ID}"
+            : "${AZURE_CLIENT_ID:?Set AZURE_CLIENT_ID}"
+            : "${AZURE_CLIENT_SECRET:?Set AZURE_CLIENT_SECRET}"
+            publisher=$(node -p "require('./package.json').author.name")
+            args+=("--config.win.azureSignOptions.publisherName=$publisher"
+              "--config.win.azureSignOptions.endpoint=$AZURE_SIGNING_ENDPOINT"
+              "--config.win.azureSignOptions.codeSigningAccountName=$AZURE_SIGNING_ACCOUNT"
+              "--config.win.azureSignOptions.certificateProfileName=$AZURE_CERTIFICATE_PROFILE")
+          elif [[ -z "$WIN_CSC_LINK" ]]; then
+            if [[ -n "$WIN_CSC_KEY_PASSWORD" ]]; then
+              echo '::error::Set WIN_CSC_LINK with WIN_CSC_KEY_PASSWORD.'
+              exit 1
+            fi
+            echo '::warning::No Windows signing credentials configured; producing unsigned packages.'
+          fi
+          if [[ -n "$AZURE_SIGNING_ENDPOINT" || -n "$WIN_CSC_LINK" ]]; then
+            args+=(--config.forceCodeSigning=true)
+          fi
+          pnpm exec electron-builder "${args[@]}"
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          args=(--mac --x64 --arm64 --publish never)
+          if [[ -n "$CSC_LINK$CSC_KEY_PASSWORD$APPLE_ID$APPLE_APP_SPECIFIC_PASSWORD$APPLE_TEAM_ID" ]]; then
+            : "${CSC_LINK:?Set MAC_CSC_LINK for signing}"
+            : "${APPLE_ID:?Set APPLE_ID for notarization}"
+            : "${APPLE_APP_SPECIFIC_PASSWORD:?Set APPLE_APP_SPECIFIC_PASSWORD}"
+            : "${APPLE_TEAM_ID:?Set APPLE_TEAM_ID}"
+            args+=(--config.forceCodeSigning=true --config.mac.notarize=true)
+          else
+            echo '::warning::No Apple signing credentials configured; producing packages without Developer ID signing or notarization.'
+          fi
+          pnpm exec electron-builder "${args[@]}"
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        run: pnpm exec electron-builder --linux --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.blockmap
+            dist/*.yml
+            !dist/builder-*.yml
+
+  attach:
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+      - name: Verify complete release assets
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { readFileSync, statSync } from 'node:fs'
+          const { name, version } = JSON.parse(readFileSync('package.json', 'utf8'))
+          const suffixes = ['win-x64-setup.exe', 'linux-amd64.deb', 'linux-x86_64.AppImage', 'mac-x64.dmg', 'mac-arm64.dmg', 'mac-x64.zip', 'mac-arm64.zip']
+          for (const suffix of suffixes) {
+            const path = `release-assets/${name}-${version}-${suffix}`
+            assert.ok(statSync(path).size > 0, `Missing or empty release asset: ${path}`)
+          }
+          NODE
+      - name: Attach all packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" release-assets/* --clobber

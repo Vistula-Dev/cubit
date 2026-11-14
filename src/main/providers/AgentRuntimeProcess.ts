@@ -1,0 +1,24 @@
+import type { z } from 'zod'
+
+export type RuntimeMessageListener = (message: unknown) => boolean | void
+
+/**
+ * The app-server surface every Agent Runtime exposes to conversations and Agent Runs.
+ * Codex implements it natively; other runtimes adapt their own protocol onto it.
+ */
+export interface AgentRuntimeProcess {
+  readonly running: boolean
+  onMessage: (listener: RuntimeMessageListener) => () => void
+  request: <T>(
+    method: string,
+    params: object,
+    schema: z.ZodType<T>,
+    timeout?: number,
+    signal?: AbortSignal
+  ) => Promise<T>
+  approve: (id: number | string) => void
+  decline: (id: number | string) => void
+  acceptElicitation: (id: number | string, content: Record<string, unknown>) => void
+  declineElicitation: (id: number | string) => void
+  stop: () => Promise<void>
+}

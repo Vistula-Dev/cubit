@@ -1,0 +1,71 @@
+# Cubit
+
+In this project we are developing an application to unify task management with agentic coding workflows.
+
+## Project stack
+
+This list may be updated as the project develops, but the foundations will stay fixed.
+
+- This project uses Electron with React and TypeScript.
+- Packages are managed with pnpm and compilation is done with Vite.
+- The project uses Mantine components and Tailwind styles.
+
+## Dependencies
+
+- You **MAY ONLY** add new packages with the user's permission, or if directly prompted. If you believe a new package is necessary, ask for permission first.
+
+## General coding standards
+
+- You **MUST** use best practices for TypeScript and every framework and package used.
+- Every logical entity that needs data **MUST** be defined as a class, interface, or type, as appropriate.
+  - Each major class **MUST** be in its own file.
+  - Simple types, especially props, **SHOULD** be defined alongside other entities they relate to.
+  - In other cases, exercise judgment.
+- Every piece of information **MUST ONLY** be stored authoritatively in one place. All derivative information **MUST** be computed by reading from that place.
+- After editing files, you **MUST** run Prettier explicitly on every file you changed. Do not rely on editor format-on-save.
+- The application is still at a very early stage. If any breaking change is made, you **MUST NOT** create compatibility code unless very clearly asked for it.
+
+## Frontend rules
+
+- Use React function components to organize the interface.
+  - Any repeated pattern **MUST** be abstracted into a component.
+  - If a non-repeated component grows past 50 lines, separate out a logical inside section.
+  - Always define components in a logical order, from innermost to outermost. Define the default component in a file, if any, last.
+- Remember to keep React state tightly bound: state updates should only re-draw the elements that might be affected.
+  - In particular, text inputs should not re-draw anything except themselves unless there is a clear reason for outside re-draws.
+- Prefer Mantine components over custom ones where possible.
+- You **MUST** use Tailwind theme colors.
+  - You **MUST NOT** hardcode colors.
+  - You **MUST NOT** directly apply default Tailwind colors unless specifically prompted.
+  - Discuss adding a theme color if the existing theme is insufficient.
+- Use Phosphor for icons. Never hardcode SVG tags.
+- Use Mantine styling, but always override Mantine colors with theme colors.
+- When a button cannot be used at a given moment, prefer disabling it to making it empty.
+- Always ensure that the content and background of a button, no matter the Mantine class, are visually distinct. Double-check Mantine styling priority as required.
+- Prefer icons to text for control/action buttons (e.g. add, delete, refresh).
+  - If the meaning of the button may be unclear for some users, use a tooltip.
+  - For highly non-standard buttons, you may use text.
+  - Form submit buttons must always use text.
+- When adding new elements to an existing view, try to harmonize with the existing elements.
+  - For example, when adding a new control, find the controls and add it with a matching style.
+  - Respect any prior section structure and add new sections where most suitable.
+
+## Workplace rules
+
+- Ask questions liberally. Make sure to ask whenever the prompt is ambiguous, or when creative decisions need to be made.
+- When asked to fix an issue, with or without prior diagnosis, only apply the changes needed to address that issue, without touching unrelated or superfluous functionality.
+- Only run tests whose outcome may plausibly have changed.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked in this repository's GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The default five-role triage vocabulary is used. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+This repository uses a single-context domain layout. See `docs/agents/domain.md`.
