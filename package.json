@@ -1,10 +1,17 @@
 {
   "name": "cubit",
   "version": "0.1.0",
-  "description": "An Electron application with React and TypeScript",
+  "description": "Task management with agentic coding workflows",
   "main": "./out/main/index.js",
-  "author": "example.com",
-  "homepage": "https://electron-vite.org",
+  "author": {
+    "name": "Vistula Development",
+    "email": "itrujnara@wp.pl"
+  },
+  "homepage": "https://github.com/Vistula-Dev/cubit",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Vistula-Dev/cubit.git"
+  },
   "scripts": {
     "state:nuke": "node scripts/nuke-persistent-state.mjs",
     "format": "prettier --write .",
@@ -25,11 +32,11 @@
     "test:e2e": "pnpm build && playwright test",
     "dev": "electron-vite dev --watch",
     "dev:fresh": "pnpm state:nuke && pnpm dev",
-    "build": "npm run typecheck && electron-vite build",
-    "build:unpack": "npm run build && electron-builder --dir",
-    "build:win": "npm run build && electron-builder --win",
-    "build:mac": "electron-vite build && electron-builder --mac",
-    "build:linux": "electron-vite build && electron-builder --linux",
+    "build": "pnpm typecheck && electron-vite build",
+    "build:unpack": "pnpm build && electron-builder --dir",
+    "build:win": "pnpm build && electron-builder --win",
+    "build:mac": "pnpm build && electron-builder --mac",
+    "build:linux": "pnpm build && electron-builder --linux",
     "prepare": "husky"
   },
   "dependencies": {

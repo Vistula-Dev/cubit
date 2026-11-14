@@ -2,7 +2,10 @@
 
 Upgrading a pre-alpha installation? Follow the [manual transition guide](docs/brand-transition.md).
 
-An Electron application with React and TypeScript
+Task management with agentic coding workflows, by Vistula Development.
+
+See [Releasing Cubit](docs/releasing.md) for platform packages, signing credentials, and the
+GitHub Actions release workflow.
 
 ## Architecture and domain context
 
