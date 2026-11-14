@@ -93,7 +93,6 @@ export function ClickUpProjectSettings({ projectId }: { projectId: string }): Re
   const { snapshot, busy, error, run } = useClickUp()
   return (
     <Stack component="section" aria-label="Project task source" gap="sm">
-      <Text fw={600}>ClickUp task sync</Text>
       {snapshot?.account ? (
         <BindingForm
           key={`${projectId}:${snapshot.account.id}`}

@@ -5,15 +5,20 @@ import type { ReactNode } from 'react'
 interface CollapsibleCardProps {
   title: string
   children: ReactNode
+  defaultOpen?: boolean
 }
 
-export function CollapsibleCard({ title, children }: CollapsibleCardProps): React.JSX.Element {
+export function CollapsibleCard({
+  title,
+  children,
+  defaultOpen = false
+}: CollapsibleCardProps): React.JSX.Element {
   return (
     <section
       aria-label={title}
       className="min-w-0 rounded border border-foreground-secondary/40 p-3"
     >
-      <details className="group">
+      <details className="group" open={defaultOpen || undefined}>
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-semibold [&::-webkit-details-marker]:hidden">
           {title}
           <CaretDownIcon
