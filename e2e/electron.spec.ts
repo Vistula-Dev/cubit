@@ -6428,7 +6428,7 @@ test('right sidebar switches from task conversation changes to Kanban overview',
   await right.getByRole('tab', { name: 'Changes', exact: true }).click()
   await right.getByText('Changes by turn', { exact: true }).click()
   await right.getByRole('button', { name: 'Open changes from turn 1' }).click()
-  await expect(right.getByText('+after', { exact: true })).toBeVisible()
+  await expect(right.getByText('after', { exact: true })).toBeVisible()
   await right.getByRole('tab', { name: 'Changes', exact: true }).click()
   await right.getByRole('button', { name: 'Open changes from turn 1' }).click()
   await expect(right.getByRole('tab', { name: 'Turn 1 diff', exact: true })).toHaveAttribute(

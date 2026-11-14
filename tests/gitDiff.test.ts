@@ -62,3 +62,24 @@ test('folds full-context runs while retaining their lines', () => {
   )
   assert.equal(lines.at(-1)?.kind, 'addition')
 })
+
+test('strips diff prefixes and marks the changed part of paired lines', () => {
+  const lines = parseGitDiff(`diff --git a/file b/file
+@@ -1,4 +1,4 @@
+ keep
+-const total = 1
++const total = 42
+-abc
++xyz
+`)
+  assert.deepEqual(
+    lines.map(({ content, changed }) => ({ content, changed })),
+    [
+      { content: 'keep', changed: undefined },
+      { content: 'const total = 1', changed: { start: 14, end: 15 } },
+      { content: 'const total = 42', changed: { start: 14, end: 16 } },
+      { content: 'abc', changed: undefined },
+      { content: 'xyz', changed: undefined }
+    ]
+  )
+})

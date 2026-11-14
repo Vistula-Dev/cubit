@@ -4,24 +4,43 @@ import { parseGitDiff, type GitDiffLine } from '../utils/parseGitDiff'
 
 const lineStyles: Record<GitDiffLine['kind'], string> = {
   skip: 'bg-background-secondary/40 py-0.5 text-center text-foreground-secondary',
-  addition: 'bg-kanban-done/20',
-  deletion: 'bg-danger/20',
-  context: '',
-  metadata: 'text-foreground-secondary'
+  addition: 'border-l-2 border-kanban-done bg-kanban-done/20',
+  deletion: 'border-l-2 border-danger bg-danger/20',
+  context: 'border-l-2 border-transparent',
+  metadata: 'border-l-2 border-transparent text-foreground-secondary'
+}
+const changedStyles: Partial<Record<GitDiffLine['kind'], string>> = {
+  addition: 'bg-kanban-done/50',
+  deletion: 'bg-danger/50'
+}
+const lineSigns: Partial<Record<GitDiffLine['kind'], string>> = { addition: '+', deletion: '-' }
+
+function DiffCode({ line }: { line: GitDiffLine }): React.JSX.Element {
+  if (!line.changed) return <code className="pr-2">{line.content || ' '}</code>
+  const { start, end } = line.changed
+  return (
+    <code className="pr-2">
+      {line.content.slice(0, start)}
+      <mark className={`rounded-sm text-foreground ${changedStyles[line.kind]}`}>
+        {line.content.slice(start, end)}
+      </mark>
+      {line.content.slice(end)}
+    </code>
+  )
 }
 
 function DiffRow({ line }: { line: GitDiffLine }): React.JSX.Element {
   return (
     <div
-      className={`grid min-w-full w-max grid-cols-[minmax(2rem,max-content)_minmax(max-content,1fr)] ${lineStyles[line.kind]}`}
+      className={`grid min-w-full w-max grid-cols-[minmax(2rem,max-content)_1.25rem_minmax(max-content,1fr)] ${lineStyles[line.kind]}`}
     >
-      <span
-        aria-hidden
-        className="select-none border-r border-foreground-secondary/30 px-1 text-right text-foreground-secondary"
-      >
+      <span aria-hidden className="select-none px-1 text-right text-foreground-secondary">
         {line.newLine ?? line.oldLine}
       </span>
-      <code className="px-2">{line.content || ' '}</code>
+      <span aria-hidden className="select-none text-center text-foreground-secondary">
+        {lineSigns[line.kind]}
+      </span>
+      <DiffCode line={line} />
     </div>
   )
 }
