@@ -612,13 +612,15 @@ export class ConversationService {
               : (request.permission ?? (governed ? 'allowAll' : 'restricted'))
           let temporaryWorktree: string | undefined
           if (request.branch) {
-            await executeFile('git', ['show-ref', '--verify', `refs/heads/${request.branch}`], {
-              cwd,
-              windowsHide: true
-            })
             const currentBranch = (
               await executeFile('git', ['branch', '--show-current'], { cwd, windowsHide: true })
             ).stdout.trim()
+            // Only verify other branches: the current one may be unborn in a repository without commits.
+            if (request.branch !== currentBranch)
+              await executeFile('git', ['show-ref', '--verify', `refs/heads/${request.branch}`], {
+                cwd,
+                windowsHide: true
+              })
             if (request.branch !== currentBranch && permission === 'restricted') {
               temporaryWorktree = await mkdtemp(join(tmpdir(), 'cubit-branch-'))
               await rm(temporaryWorktree, { recursive: true })

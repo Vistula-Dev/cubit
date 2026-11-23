@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { promisify } from 'node:util'
 import { runCodexDifficultyEstimate } from '../src/main/agents/CodexDifficultyEstimate.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 
@@ -67,6 +69,17 @@ const fakeServer = String.raw`
       }});
     }
     if (message.id === 'approval-1') {
+      if (message.result?.decision === 'accept' && workItem === 'empty') {
+        send({ method: 'item/completed', params: {
+          threadId: 'thread-1', turnId: 'turn-1', item: {
+            id: 'list', type: 'commandExecution', command: 'git ls-files', cwd: process.cwd(),
+            status: 'completed', commandActions: [{ type: 'unknown', command: 'git ls-files' }]
+          }
+        }});
+        return send({ method: 'turn/completed', params: {
+          threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' }
+        }});
+      }
       if (message.result?.decision === 'accept') return requestRead();
       return send({ method: 'turn/completed', params: {
         threadId: 'thread-1', turn: { id: 'turn-1', status: 'failed' }
@@ -111,7 +124,8 @@ const fakeServer = String.raw`
       if (text.startsWith('Inspection turn.')) {
         workItem = text.includes('Skip repository tools') ? 'skip' :
           text.includes('Escape repository') ? 'escape' :
-          text.includes('Read environment') ? 'environment' : 'inspect';
+          text.includes('Read environment') ? 'environment' :
+          text.includes('Empty repository') ? 'empty' : 'inspect';
         if (message.params.outputSchema)
           return send({ id: message.id, error: { code: -3, message: 'inspection was constrained' } });
         send({ id: message.id, result: { turn: { id: 'turn-1', status: 'inProgress' } } });
@@ -140,7 +154,8 @@ const fakeServer = String.raw`
           commandActions: [{ type: 'unknown', command: 'git ls-files' }]
         }});
       }
-      const valid = workItem === 'inspect' && text.startsWith('Estimate turn.') &&
+      const valid = (workItem === 'inspect' || workItem === 'empty') &&
+        text.startsWith('Estimate turn.') &&
         message.params.outputSchema?.properties?.difficulty;
       if (!valid) return send({ id: message.id, error: { code: -4, message: 'invalid estimate' } });
       send({ id: message.id, result: { turn: { id: 'turn-2', status: 'inProgress' } } });
@@ -220,6 +235,30 @@ test('rejects a proposal when the model does not inspect the repository', async 
       ),
       /did not list repository files/
     )
+  } finally {
+    await child.stop()
+    await rm(repository, { recursive: true, force: true })
+  }
+})
+
+test('estimates after only listing files when the repository has no tracked files', async () => {
+  const repository = await mkdtemp(join(tmpdir(), 'cubit-codex-proposal-'))
+  await promisify(execFile)('git', ['init', '--quiet'], { cwd: repository })
+  const child = new OwnedProcess(
+    process.execPath,
+    ['-e', fakeServer],
+    process.env,
+    repository,
+    true,
+    () => {}
+  )
+  try {
+    const result = await runCodexDifficultyEstimate(
+      child,
+      { ...input, cwd: repository, workItemName: 'Empty repository' },
+      new AbortController().signal
+    )
+    assert.equal(result.estimate.difficulty, 'medium')
   } finally {
     await child.stop()
     await rm(repository, { recursive: true, force: true })
