@@ -155,7 +155,9 @@ export class ConversationService {
     private readonly beforeWorkItemExecution: (
       workItemId: string
     ) => Promise<void> = async () => {},
-    private readonly commitMessageTarget: () => Conversation['target'] = () => null
+    private readonly preferredTarget: (
+      key: 'git.commitMessageTarget' | 'ideas.discussionTarget'
+    ) => Conversation['target'] = () => null
   ) {}
 
   private recoverCitations(conversation: Conversation): void {
@@ -1585,7 +1587,18 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
   newAdvisoryRecord(title: string): ConversationRecord {
-    return { ...toRecord(this.create(null).projection()), title, titleIsCustom: true }
+    const preferred = this.preferredTarget('ideas.discussionTarget')
+    const available =
+      preferred &&
+      this.targets().some(
+        ({ providerId, modelId }) =>
+          providerId === preferred.providerId && modelId === preferred.modelId
+      )
+    return {
+      ...toRecord(this.create(null, undefined, available ? preferred : undefined).projection()),
+      title,
+      titleIsCustom: true
+    }
   }
 
   restoreAdvisory(record: ConversationRecord): void {
@@ -2616,7 +2629,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         const message = await generateCommitMessage(
           workItem.projectId,
           workingDirectory,
-          this.commitMessageTarget() ?? run.profile.target,
+          this.preferredTarget('git.commitMessageTarget') ?? run.profile.target,
           project.commitInstructions,
           pending.workingTreeDiff,
           this.connect
@@ -3101,7 +3114,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         const message = await generateCommitMessage(
           item.projectId,
           cwd,
-          this.commitMessageTarget() ?? run.profile.target,
+          this.preferredTarget('git.commitMessageTarget') ?? run.profile.target,
           project.commitInstructions,
           pending.workingTreeDiff,
           this.connect

@@ -43,6 +43,7 @@ export const preferenceSchema = z
     'review.target': conversationModelTargetSchema.nullable().default(null),
     'git.commitMessageTarget': conversationModelTargetSchema.nullable().default(null),
     'git.pullRequestSummaryTarget': conversationModelTargetSchema.nullable().default(null),
+    'ideas.discussionTarget': conversationModelTargetSchema.nullable().default(null),
     'ideas.discoveryTarget': conversationModelTargetSchema.nullable().default(null),
     'ideas.specificationTarget': conversationModelTargetSchema.nullable().default(null),
     'ideas.breakdownTarget': conversationModelTargetSchema.nullable().default(null),

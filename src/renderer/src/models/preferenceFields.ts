@@ -63,6 +63,12 @@ export const preferenceFields: PreferenceField[] = [
       'Model target and reasoning effort for generated pull request descriptions. When unset, the review or implementation model is used.'
   },
   {
+    key: 'ideas.discussionTarget',
+    label: 'Idea discussion model',
+    description:
+      'Default model target and reasoning effort for new Idea brainstorming chats. When unset, the default conversation model is used.'
+  },
+  {
     key: 'ideas.discoveryTarget',
     label: 'Idea discovery model',
     description:

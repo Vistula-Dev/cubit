@@ -77,6 +77,7 @@ const modelTargetPreferenceKeys = new Set<PreferenceKey>([
   'review.target',
   'git.commitMessageTarget',
   'git.pullRequestSummaryTarget',
+  'ideas.discussionTarget',
   'ideas.discoveryTarget',
   'ideas.specificationTarget',
   'ideas.breakdownTarget'
