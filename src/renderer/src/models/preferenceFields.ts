@@ -51,13 +51,13 @@ export const preferenceFields: PreferenceField[] = [
     description: 'Default model target and reasoning effort for review conversations.'
   },
   {
-    key: 'commit.messageTarget',
+    key: 'git.commitMessageTarget',
     label: 'Commit message model',
     description:
       'Model target and reasoning effort for generated commit messages. When unset, the model of the run being committed is used.'
   },
   {
-    key: 'github.pullRequestSummaryTarget',
+    key: 'git.pullRequestSummaryTarget',
     label: 'Pull request summary model',
     description:
       'Model target and reasoning effort for generated pull request descriptions. When unset, the review or implementation model is used.'

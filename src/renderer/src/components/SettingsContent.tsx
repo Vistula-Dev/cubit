@@ -36,7 +36,10 @@ const preferenceCategories: {
     sections: {
       conversation: 'Conversations',
       planning: 'Planning',
-      implementation: 'Implementation'
+      implementation: 'Implementation',
+      review: 'Review',
+      git: 'Git',
+      ideas: 'Ideas'
     }
   },
   { value: 'terminal', label: 'Terminal', sections: { terminal: 'Terminal' } }

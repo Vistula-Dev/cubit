@@ -55,7 +55,7 @@ export function registerIntegrations(
           {
             ...input,
             target:
-              settings.snapshot().settings['github.pullRequestSummaryTarget'] ??
+              settings.snapshot().settings['git.pullRequestSummaryTarget'] ??
               input.target ??
               providers.defaultConversationTarget()
           },

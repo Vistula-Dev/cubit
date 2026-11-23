@@ -59,7 +59,7 @@ export async function registerProviders(
     (workItemId) => projects.prepareWorkItemExecutionDirectory(workItemId),
     (input, signal) => manager.estimateDifficulty(input, signal),
     (workItemId) => projects.beforeWorkItemExecution(workItemId),
-    () => settings?.snapshot().settings['commit.messageTarget'] ?? null
+    () => settings?.snapshot().settings['git.commitMessageTarget'] ?? null
   )
   const ideas = new IdeaService(persistence, projects, conversations)
   ipcMain.handle('ideas:request', async (event, input: unknown) => {
