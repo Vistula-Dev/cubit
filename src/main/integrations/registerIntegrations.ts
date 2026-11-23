@@ -52,7 +52,13 @@ export function registerIntegrations(
       providers.claimImplementationRun(reservation)
       try {
         return await generatePullRequestSummaries(
-          { ...input, target: input.target ?? providers.defaultConversationTarget() },
+          {
+            ...input,
+            target:
+              settings.snapshot().settings['github.pullRequestSummaryTarget'] ??
+              input.target ??
+              providers.defaultConversationTarget()
+          },
           await projects.executionDirectory(input.projectId),
           (signal, target) => providers.connectConversation(signal, target)
         )

@@ -46,6 +46,39 @@ export const preferenceFields: PreferenceField[] = [
     description: 'Default model target and reasoning effort for planning conversations.'
   },
   {
+    key: 'review.target',
+    label: 'Review model',
+    description: 'Default model target and reasoning effort for review conversations.'
+  },
+  {
+    key: 'commit.messageTarget',
+    label: 'Commit message model',
+    description:
+      'Model target and reasoning effort for generated commit messages. When unset, the model of the run being committed is used.'
+  },
+  {
+    key: 'github.pullRequestSummaryTarget',
+    label: 'Pull request summary model',
+    description:
+      'Model target and reasoning effort for generated pull request descriptions. When unset, the review or implementation model is used.'
+  },
+  {
+    key: 'ideas.discoveryTarget',
+    label: 'Idea discovery model',
+    description:
+      'Default model target and reasoning effort for extracting Idea discussion suggestions and Project defaults.'
+  },
+  {
+    key: 'ideas.specificationTarget',
+    label: 'Idea specification model',
+    description: 'Default model target and reasoning effort for drafting Idea specifications.'
+  },
+  {
+    key: 'ideas.breakdownTarget',
+    label: 'Idea breakdown model',
+    description: 'Default model target and reasoning effort for generating Idea ticket breakdowns.'
+  },
+  {
     key: 'search.fuzzy',
     label: 'Fuzzy search by default',
     description:

@@ -23,11 +23,15 @@ import { useTabGuard } from './tabContext'
 import type { IdeaState } from '../utils/useIdeas'
 import { BreakdownCoverage, TicketFields } from './BreakdownFields'
 import { BreakdownIconButton } from './BreakdownIconButton'
+import type { Conversation } from '../../../shared/conversations'
+import { useStageTarget } from '../utils/useStageTarget'
+import { StageModelSelect } from './StageModelSelect'
 
 interface BreakdownProps {
   idea: Idea
   state: IdeaState
   conversationId: string
+  conversations: Conversation[]
   onOpenWorkItem: (id: string) => void
 }
 function useBreakdownRequest(props: BreakdownProps): {
@@ -124,6 +128,10 @@ function BreakdownActions({
   const { workspace, revision, current, dirty, pending, request, save } = options
   const breakdown = current?.at(-1)
   const blocked = pending || workspace.idea.archived || Boolean(breakdown?.batch)
+  const stage = useStageTarget(
+    'ideas.breakdownTarget',
+    workspace.conversations.find(({ id }) => id === workspace.conversationId)?.target
+  )
   const errors = breakdown
     ? validateBreakdown(
         breakdown.content,
@@ -141,6 +149,7 @@ function BreakdownActions({
         role="group"
         aria-label="Task breakdown controls"
       >
+        <StageModelSelect stage={stage} disabled={blocked || dirty || !revision.reviewedAt} />
         <BreakdownCommand
           label="Generate task breakdown"
           icon={<MagicWandIcon aria-hidden size={18} />}
@@ -150,7 +159,8 @@ function BreakdownActions({
             ideaId: workspace.idea.id,
             conversationId: workspace.conversationId,
             revisionId: revision.id,
-            baseBreakdownId: current?.at(-1)?.id ?? null
+            baseBreakdownId: current?.at(-1)?.id ?? null,
+            target: stage.target ?? undefined
           }}
           request={request}
         />

@@ -40,6 +40,12 @@ export const preferenceSchema = z
     'planning.estimateTarget': conversationModelTargetSchema.nullable().default(null),
     'planning.planningTarget': conversationModelTargetSchema.nullable().default(null),
     'implementation.target': conversationModelTargetSchema.nullable().default(null),
+    'review.target': conversationModelTargetSchema.nullable().default(null),
+    'commit.messageTarget': conversationModelTargetSchema.nullable().default(null),
+    'github.pullRequestSummaryTarget': conversationModelTargetSchema.nullable().default(null),
+    'ideas.discoveryTarget': conversationModelTargetSchema.nullable().default(null),
+    'ideas.specificationTarget': conversationModelTargetSchema.nullable().default(null),
+    'ideas.breakdownTarget': conversationModelTargetSchema.nullable().default(null),
     'conversation.defaultProvider': z.enum(providerIds).default('codex')
   })
   .strict()

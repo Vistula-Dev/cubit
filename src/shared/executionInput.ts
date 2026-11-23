@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ideaRequirementSchema, ideaSourceSchema } from './ideas.ts'
+import { ideaRequirementSchema, ideaSourceSchema } from './ideaEvidence.ts'
 import { executionMethodsSchema, ticketProposalSchema } from './ideaDelivery.ts'
 
 export const executionInputSchema = z

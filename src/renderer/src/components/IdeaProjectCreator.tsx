@@ -54,7 +54,8 @@ function useIdeaProjectCreator(props: IdeaSidebarContext): ProjectCreatorState {
       const result = await window.api.ideas.request({
         action: 'projectDefaults',
         ideaId: idea.id,
-        conversationId: props.conversationId
+        conversationId: props.conversationId,
+        target: props.discovery.stage.target ?? undefined
       })
       if (!result.ok) throw new Error(result.error)
       if (!result.projectDefaults) throw new Error('No Project defaults were returned. Try again.')

@@ -1,10 +1,10 @@
 import { z } from 'zod'
+import { conversationModelTargetSchema } from './conversations.ts'
 import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
 import { skillMethodSchema } from './skillMethods.ts'
+import { ideaRequirementSchema, ideaSourceSchema, ideaText as text } from './ideaEvidence.ts'
 
 const id = z.uuid()
-const text = z.string().trim().min(1).max(100_000)
-export const ideaSourceSchema = z.object({ conversationId: id, turnId: id, messageId: id }).strict()
 export type IdeaSource = z.infer<typeof ideaSourceSchema>
 const sources = z.array(ideaSourceSchema).max(1000)
 export const ideaDiscussionSuggestionsSchema = z
@@ -21,14 +21,6 @@ export const ideaDiscussionSuggestionsSchema = z
   })
   .strict()
 export type IdeaDiscussionSuggestions = z.infer<typeof ideaDiscussionSuggestionsSchema>
-export const ideaRequirementSchema = z
-  .object({
-    id,
-    text,
-    acceptanceCriteria: z.array(text).min(1).max(100),
-    sources
-  })
-  .strict()
 export const specificationContentSchema = z
   .object({
     problem: text,
@@ -126,15 +118,24 @@ export const ideaProjectDefaultsSchema = z
   .strict()
 export type IdeaProjectDefaults = z.infer<typeof ideaProjectDefaultsSchema>
 
+const generationTarget = conversationModelTargetSchema.optional()
 export const ideaRequestSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('projectDefaults'), ideaId: id, conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('projectDefaults'),
+      ideaId: id,
+      conversationId: id,
+      target: generationTarget
+    })
+    .strict(),
   z
     .object({
       action: z.literal('generateBreakdown'),
       ideaId: id,
       conversationId: id,
       revisionId: id,
-      baseBreakdownId: id.nullable()
+      baseBreakdownId: id.nullable(),
+      target: generationTarget
     })
     .strict(),
   z
@@ -206,13 +207,21 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       sources: sources.min(1)
     })
     .strict(),
-  z.object({ action: z.literal('extract'), ideaId: id, conversationId: id }).strict(),
+  z
+    .object({
+      action: z.literal('extract'),
+      ideaId: id,
+      conversationId: id,
+      target: generationTarget
+    })
+    .strict(),
   z
     .object({
       action: z.literal('generate'),
       ideaId: id,
       conversationId: id,
-      baseRevisionId: id.nullable()
+      baseRevisionId: id.nullable(),
+      target: generationTarget
     })
     .strict(),
   z
