@@ -2,11 +2,12 @@ name: Release packages
 
 on:
   push:
-    tags: ['v*']
+    # Release tags are versions, with or without a leading v: 0.1.1 or v0.1.1.
+    tags: ['[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to rebuild and republish (for example v0.1.0)
+        description: Existing tag to rebuild and republish (for example 0.1.1 or v0.1.1)
         required: true
         type: string
 

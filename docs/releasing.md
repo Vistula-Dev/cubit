@@ -5,7 +5,7 @@
 The release workflow builds Windows x64 (NSIS installer), Linux x64 (AppImage and deb), and macOS x64 and arm64 (DMG and ZIP). It uses Windows, Ubuntu 22.04, and macOS 15 GitHub runners. Both Mac architectures are built together so their update metadata is generated together. Architecture-specific filenames keep assets distinct.
 
 1. Update `package.json` to the intended version and commit the release changes.
-2. Push a tag such as `v0.2.0` pointing to that commit. The tag push starts the workflow.
+2. Push a version tag such as `0.2.0` or `v0.2.0` pointing to that commit. The tag push starts the workflow. Tags that are not a plain `X.Y.Z` version, with or without a leading `v`, never start a release.
 3. Every platform builds. The final job checks that every installer and every updater feed (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) exists. Then it creates a draft release in the public [Vistula-Dev/cubit-releases](https://github.com/Vistula-Dev/cubit-releases/releases) repository, uploads everything, and publishes the release last. A release that is missing assets is never visible to installed apps. Edit the release notes afterwards if needed.
 4. To retry, run the release workflow manually from the default branch with the tag. It re-uploads the assets with `--clobber` and publishes again. The tag must match the package version.
 
