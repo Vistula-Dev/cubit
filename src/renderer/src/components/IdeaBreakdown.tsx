@@ -142,6 +142,9 @@ function BreakdownActions({
     : []
   return (
     <Stack gap="xs">
+      <Group>
+        <StageModelSelect stage={stage} disabled={blocked || dirty || !revision.reviewedAt} />
+      </Group>
       <Group
         gap={2}
         wrap="nowrap"
@@ -149,7 +152,6 @@ function BreakdownActions({
         role="group"
         aria-label="Task breakdown controls"
       >
-        <StageModelSelect stage={stage} disabled={blocked || dirty || !revision.reviewedAt} />
         <BreakdownCommand
           label="Generate task breakdown"
           icon={<MagicWandIcon aria-hidden size={18} />}
