@@ -24,6 +24,18 @@ An absent allowance means unavailable information. It never means zero remaining
 usage. Ollama reports whether a model supports thinking, but its local API does not
 publish a catalog of effort levels, so the UI leaves reasoning efforts unavailable.
 
+## CLI updates
+
+Codex and Claude Code CLIs can be updated from their provider card or from **Settings → Updates** (**Update all**). This follows T3 Code's approach: after each health check, Cubit works out how the discovered executable was installed from its resolved path. It looks up the newest release, then offers the command that updates that same installation:
+
+| Installed with               | Latest version from                                  | Update command                                  |
+| ---------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
+| Claude Code native installer | `downloads.claude.ai/claude-code-releases/<channel>` | `claude update`                                 |
+| npm global                   | npm registry `latest`                                | `npm install -g --prefix <prefix> <pkg>@latest` |
+| pnpm / bun global            | npm registry `latest`                                | `pnpm add -g` / `bun add -g`                    |
+
+The Claude Code channel follows `autoUpdatesChannel` in its `settings.json`. Homebrew, project-local, and unrecognized installs get no offer. Update those by hand. An update waits until no Run or Conversation Turn is active, then stops the provider (Windows locks a running executable), runs the command, and refreshes the provider. If it fails, the provider records the failure and shows the command so it can be run in a terminal. The renderer can only request `update` for a provider. The command is always built in the main process.
+
 ## Security and process boundary
 
 The renderer receives one narrow API: `window.api.providers.request`. Every request
@@ -143,6 +155,7 @@ provider connection.
 | `src/main/providers/ProviderStore.ts`              | Independent settings and encrypted credential persistence          |
 | `src/main/providers/ProviderManager.ts`            | Discovery, health, model, allowance, and provider coordination     |
 | `src/main/providers/OwnedProcess.ts`               | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
+| `src/main/providers/HarnessUpdates.ts`             | CLI install-method detection, latest-version lookup, and updating  |
 | `src/main/conversations/CodexConversation.ts`      | Validated resumable Codex thread and Turn lifecycle                |
 | `src/main/conversations/ConversationService.ts`    | Main-owned public Conversation command and projection boundary     |
 | `src/main/providers/protocol.ts`                   | Codex, Ollama, and LM Studio message schemas                       |

@@ -1,4 +1,4 @@
 provider: github
 owner: Vistula-Dev
-repo: cubit
+repo: cubit-releases
 updaterCacheDirName: cubit-updater

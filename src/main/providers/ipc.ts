@@ -170,6 +170,9 @@ export async function registerProviders(
             case 'stop':
               await manager.stop(id)
               break
+            case 'update':
+              await manager.update(id)
+              break
             case 'selectExecutable':
             case 'selectHome': {
               if (command.action === 'selectHome' && id !== 'codex' && id !== 'claude')

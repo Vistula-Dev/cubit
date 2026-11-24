@@ -12,7 +12,8 @@ import { preferenceFields, type PreferenceField } from '../models/preferenceFiel
 import { SettingsJson, settingsButtonClass as buttonClass } from './SettingsJson'
 
 type PreferenceCategory = 'general' | 'appearance' | 'agents' | 'terminal'
-type SettingsTab = PreferenceCategory | 'providers' | 'integrations' | 'json' | 'diagnostics'
+type SettingsTab =
+  PreferenceCategory | 'providers' | 'updates' | 'integrations' | 'json' | 'diagnostics'
 
 /** Sidebar categories, each listing its preference sections keyed by field prefix. */
 const preferenceCategories: {
@@ -46,6 +47,7 @@ const preferenceCategories: {
 ]
 const otherTabs: { value: SettingsTab; label: string }[] = [
   { value: 'providers', label: 'Providers' },
+  { value: 'updates', label: 'Updates' },
   { value: 'integrations', label: 'Integrations' },
   { value: 'json', label: 'JSON' },
   { value: 'diagnostics', label: 'Diagnostics' }
@@ -54,6 +56,7 @@ const otherTabs: { value: SettingsTab; label: string }[] = [
 interface SettingsContentProps {
   initialTab?: 'general' | 'diagnostics'
   providers: ReactNode
+  updates: ReactNode
   search: string
   onSearch: (value: string) => void
   onClose: () => void
@@ -170,6 +173,7 @@ function SettingsTabList(): React.JSX.Element {
 function SettingsPanels({
   initialTab,
   providers,
+  updates,
   search,
   draft
 }: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
@@ -197,6 +201,7 @@ function SettingsPanels({
         </Tabs.Panel>
       ))}
       <Tabs.Panel value="providers">{providers}</Tabs.Panel>
+      <Tabs.Panel value="updates">{updates}</Tabs.Panel>
       <Tabs.Panel value="integrations">
         <IntegrationSettings />
       </Tabs.Panel>

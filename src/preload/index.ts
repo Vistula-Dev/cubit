@@ -5,6 +5,11 @@ import {
 import { ideaRequestSchema, ideaReplySchema, type IdeaAPI } from '../shared/ideas'
 import { contextBridge, ipcRenderer } from 'electron'
 import {
+  appUpdateRequestSchema,
+  appUpdateStateSchema,
+  type AppUpdatesAPI
+} from '../shared/appUpdates'
+import {
   diagnosticRequestSchema,
   diagnosticReplySchema,
   type DiagnosticAPI
@@ -43,6 +48,7 @@ import {
 } from '../shared/terminal'
 
 interface AppApi {
+  appUpdates: AppUpdatesAPI
   diagnostics: DiagnosticAPI
   editing: EditingAPI
   ideas: IdeaAPI
@@ -59,6 +65,20 @@ interface AppApi {
 
 // Custom APIs for renderer
 const api: AppApi = {
+  appUpdates: {
+    request: async (request) =>
+      appUpdateStateSchema.parse(
+        await ipcRenderer.invoke('app-updates:request', appUpdateRequestSchema.parse(request))
+      ),
+    onState: (listener) => {
+      const receive = (_event: Electron.IpcRendererEvent, input: unknown): void => {
+        const result = appUpdateStateSchema.safeParse(input)
+        if (result.success) listener(result.data)
+      }
+      ipcRenderer.on('app-updates:state', receive)
+      return () => ipcRenderer.removeListener('app-updates:state', receive)
+    }
+  },
   diagnostics: {
     request: async (request) =>
       diagnosticReplySchema.parse(
