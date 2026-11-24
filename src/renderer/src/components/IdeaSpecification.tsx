@@ -16,6 +16,8 @@ import type { IdeaState } from '../utils/useIdeas'
 import { useTabGuard } from './tabContext'
 import { ideaButtonClass, ideaInputClasses, readSources } from '../utils/ideaForms'
 import { SourceSelect } from './IdeaSources'
+import { useStageTarget, type StageTarget } from '../utils/useStageTarget'
+import { StageModelSelect } from './StageModelSelect'
 
 interface SpecificationProps {
   active: boolean
@@ -250,6 +252,7 @@ function useSpecificationDraft({
   conversationId,
   conversations
 }: SpecificationDraftProps): {
+  stage: StageTarget
   revision?: SpecificationRevision
   generated: SpecificationProposal | null
   resetKey: number
@@ -363,6 +366,11 @@ function useSpecificationDraft({
   const discussing = conversations.some(
     (conversation) => conversation.status === 'starting' || conversation.status === 'active'
   )
+  const stage = useStageTarget(
+    'ideas.specificationTarget',
+    conversations.find(({ id }) => id === conversationId)?.target
+  )
+  const target = stage.target ?? undefined
   const generate = useCallback(async (): Promise<void> => {
     if ((dirty && manuallyEdited) || pending || idea.archived) return
     attempted.current = discussionKey
@@ -374,7 +382,8 @@ function useSpecificationDraft({
         action: 'generate',
         ideaId: idea.id,
         conversationId,
-        baseRevisionId: revision?.id ?? null
+        baseRevisionId: revision?.id ?? null,
+        target
       })
       if (!reply.ok) throw new Error(reply.error)
       if (!reply.generatedContent) throw new Error('The agent returned no specification draft.')
@@ -395,7 +404,8 @@ function useSpecificationDraft({
     conversationId,
     revision,
     onDirty,
-    discussionKey
+    discussionKey,
+    target
   ])
   useEffect(() => {
     if (
@@ -425,6 +435,7 @@ function useSpecificationDraft({
     generate
   ])
   return {
+    stage,
     revision,
     generated,
     resetKey,
@@ -509,6 +520,7 @@ function DraftGenerationControls({
               : 'No specification yet'}
       </Badge>
       <Group>
+        <StageModelSelect stage={draft.stage} disabled={archived || draft.pending} />
         {draft.pending && (
           <Button
             className={ideaButtonClass}

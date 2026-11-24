@@ -591,6 +591,19 @@ test('Project defaults require discussion and only suggest values without creati
   ).toMatchObject({ ok: false, error: expect.stringContaining('Discuss') })
 })
 
+test('Idea generation validates an explicitly selected Model Target', async () => {
+  const idea = await prepareDraft()
+  await conversations.flushIdeaConversations(idea.conversationIds)
+  expect(
+    await ideas.request({
+      action: 'projectDefaults',
+      ideaId: idea.id,
+      conversationId: idea.conversationIds[0],
+      target: { providerId: 'codex', modelId: 'unavailable-model', effort: null }
+    })
+  ).toMatchObject({ ok: false, error: 'Choose an available Model Target.' })
+})
+
 test('invalid Project defaults are rejected and can be retried without side effects', async () => {
   const idea = await prepareDraft('Bad project defaults')
   const request = {
