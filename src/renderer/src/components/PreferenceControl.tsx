@@ -70,6 +70,19 @@ function StageModelPreference({
   )
 }
 
+const modelTargetPreferenceKeys = new Set<PreferenceKey>([
+  'implementation.target',
+  'planning.estimateTarget',
+  'planning.planningTarget',
+  'review.target',
+  'git.commitMessageTarget',
+  'git.pullRequestSummaryTarget',
+  'ideas.discussionTarget',
+  'ideas.discoveryTarget',
+  'ideas.specificationTarget',
+  'ideas.breakdownTarget'
+])
+
 function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): React.JSX.Element {
   if (field.section === 'fonts')
     return (
@@ -80,11 +93,7 @@ function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): 
         onChange={onChange}
       />
     )
-  if (
-    field.key === 'planning.estimateTarget' ||
-    field.key === 'planning.planningTarget' ||
-    field.key === 'implementation.target'
-  )
+  if (modelTargetPreferenceKeys.has(field.key))
     return (
       <StageModelPreference
         id={id}

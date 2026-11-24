@@ -80,6 +80,11 @@ export const providerStatusSchema = z
       .strict()
       .nullable(),
     checkedAt: z.string().nullable(),
+    /** A newer CLI release and the command that installs it the same way the current one was. */
+    update: z
+      .object({ latest: z.string().max(200), command: z.string().max(4400) })
+      .strict()
+      .nullable(),
     hasCredential: z.boolean(),
     secureStorage: z.boolean()
   })
@@ -99,7 +104,8 @@ export const providerRequestSchema = z.discriminatedUnion('action', [
         'selectExecutable',
         'selectHome',
         'importCredential',
-        'clearCredential'
+        'clearCredential',
+        'update'
       ]),
       id: providerIdSchema
     })

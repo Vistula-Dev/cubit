@@ -92,7 +92,12 @@ export class IdeaService {
       assertActive()
       const generated =
         command.action === 'generate'
-          ? await this.conversations.draftIdeaSpecification(idea, records, command.conversationId)
+          ? await this.conversations.draftIdeaSpecification(
+              idea,
+              records,
+              command.conversationId,
+              command.target
+            )
           : undefined
       const output =
         command.action === 'generate'
@@ -104,14 +109,16 @@ export class IdeaService {
                 projectDefaults: await this.conversations.suggestIdeaProject(
                   idea,
                   records,
-                  command.conversationId
+                  command.conversationId,
+                  command.target
                 )
               }
             : {
                 discussionSuggestions: await this.conversations.extractIdeaDiscussion(
                   idea,
                   records,
-                  command.conversationId
+                  command.conversationId,
+                  command.target
                 )
               }
       await this.conversations.flushIdeaConversations(idea.conversationIds)

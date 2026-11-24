@@ -28,6 +28,7 @@ import SidebarModeButton from './SidebarModeButton'
 import SidebarSplit from './SidebarSplit'
 import SidebarIdeas, { type SidebarIdeasProps } from './SidebarIdeas'
 import ProviderSettings from './ProviderSettings'
+import AppUpdateButton from './AppUpdateButton'
 import UsagePanel from './UsagePanel'
 import SearchModal from './SearchModal'
 import { useWorkbenchCommands } from './useWorkbenchCommands'
@@ -498,6 +499,7 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
               <UsagePanel opened={usageOpen} />
             </Popover.Dropdown>
           </Popover>
+          <AppUpdateButton />
         </Group>
         <Group gap={2} wrap="nowrap">
           <Tooltip label="Inbox">

@@ -45,6 +45,7 @@ import {
   providerEnvironment
 } from './discovery.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
+import { findHarnessUpdate, installHarnessUpdate, type HarnessUpdate } from './HarnessUpdates.ts'
 import { ProviderStore } from './ProviderStore.ts'
 import {
   accountSchema,
@@ -65,8 +66,9 @@ const allowanceRefreshMs = 15000
 interface Runtime {
   status: Omit<
     ProviderStatus,
-    'config' | 'running' | 'busy' | 'available' | 'hasCredential' | 'secureStorage'
+    'config' | 'running' | 'busy' | 'available' | 'update' | 'hasCredential' | 'secureStorage'
   >
+  update?: HarnessUpdate
   process?: OwnedProcess
   controller?: AbortController
   operation?: Promise<void>
@@ -161,6 +163,9 @@ export class ProviderManager {
           running: (runtime.process?.running ?? false) || runtime.status.connection !== 'stopped',
           busy: !!runtime.operation || (id === 'claude' && (this.claudeCode?.busy ?? false)),
           available: config.enabled && runtime.status.health === 'healthy',
+          update: runtime.update
+            ? { latest: runtime.update.latest, command: runtime.update.command }
+            : null,
           hasCredential: id === 'codex' && this.store.hasCredential,
           secureStorage: this.store.secure
         }
@@ -467,6 +472,8 @@ export class ProviderManager {
           runtime.status.connection = 'stopped'
         }
       } finally {
+        // A CLI that fails its check (e.g. signed out) can still be outdated.
+        if (!signal.aborted) await this.findUpdate(id, runtime, signal)
         runtime.status.checkedAt = new Date().toISOString()
       }
     })()
@@ -1152,6 +1159,49 @@ export class ProviderManager {
       }))
     runtime.status.allowance = null
     runtime.status.allowanceFailure = 'Local LM Studio does not expose an account allowance.'
+  }
+
+  private async findUpdate(id: ProviderId, runtime: Runtime, signal: AbortSignal): Promise<void> {
+    const { executable, version } = runtime.status
+    runtime.update =
+      (id === 'codex' || id === 'claude') && executable && version
+        ? ((await findHarnessUpdate(
+            id,
+            executable,
+            version,
+            this.claudeConfigDirectory(),
+            signal
+          )) ?? undefined)
+        : undefined
+  }
+
+  /** Stops the provider, installs its offered CLI update the way it was installed, then reconnects. */
+  async update(id: ProviderId): Promise<void> {
+    const runtime = this.runtimes[id]
+    const update = runtime.update
+    if (!update || this.shuttingDown || runtime.operation) return
+    if (this.governedRunActive || this.hasActiveConversation()) {
+      this.failure(runtime, 'Finish the active Run or Conversation Turn before updating.')
+      return
+    }
+    // Windows locks a running executable, so the CLI must not be in use while it is replaced.
+    await this.stop(id)
+    const env =
+      id === 'claude' ? claudeCodeEnvironment(this.claudeConfigDirectory()) : providerEnvironment()
+    const operation = installHarnessUpdate(update, env).then(
+      () => {
+        runtime.update = undefined
+      },
+      () =>
+        this.failure(runtime, 'Update failed. Run the update command in a terminal, then refresh.')
+    )
+    runtime.operation = operation
+    try {
+      await operation
+    } finally {
+      runtime.operation = undefined
+    }
+    await this.check(id, false)
   }
 
   async stop(id: ProviderId): Promise<void> {

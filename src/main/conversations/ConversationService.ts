@@ -152,7 +152,12 @@ export class ConversationService {
     ) => Promise<DifficultyEstimate> = async () => {
       throw new Error('Difficulty estimation is unavailable.')
     },
-    private readonly beforeWorkItemExecution: (workItemId: string) => Promise<void> = async () => {}
+    private readonly beforeWorkItemExecution: (
+      workItemId: string
+    ) => Promise<void> = async () => {},
+    private readonly preferredTarget: (
+      key: 'git.commitMessageTarget' | 'ideas.discussionTarget'
+    ) => Conversation['target'] = () => null
   ) {}
 
   private recoverCitations(conversation: Conversation): void {
@@ -612,13 +617,15 @@ export class ConversationService {
               : (request.permission ?? (governed ? 'allowAll' : 'restricted'))
           let temporaryWorktree: string | undefined
           if (request.branch) {
-            await executeFile('git', ['show-ref', '--verify', `refs/heads/${request.branch}`], {
-              cwd,
-              windowsHide: true
-            })
             const currentBranch = (
               await executeFile('git', ['branch', '--show-current'], { cwd, windowsHide: true })
             ).stdout.trim()
+            // Only verify other branches: the current one may be unborn in a repository without commits.
+            if (request.branch !== currentBranch)
+              await executeFile('git', ['show-ref', '--verify', `refs/heads/${request.branch}`], {
+                cwd,
+                windowsHide: true
+              })
             if (request.branch !== currentBranch && permission === 'restricted') {
               temporaryWorktree = await mkdtemp(join(tmpdir(), 'cubit-branch-'))
               await rm(temporaryWorktree, { recursive: true })
@@ -1394,23 +1401,33 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   async draftIdeaSpecification(
     idea: Idea,
     records: ConversationRecord[],
-    conversationId: string
+    conversationId: string,
+    target?: ConversationModelTarget
   ): Promise<{ content: SpecificationContent; method?: SkillMethod }> {
     return this.generateIdeaArtifact(
       idea,
       records,
       conversationId,
       'specification',
-      generateSpecification
+      generateSpecification,
+      target
     )
   }
 
   async draftIdeaBreakdown(
     idea: Idea,
     records: ConversationRecord[],
-    conversationId: string
+    conversationId: string,
+    target?: ConversationModelTarget
   ): Promise<{ content: BreakdownContent; method?: SkillMethod }> {
-    return this.generateIdeaArtifact(idea, records, conversationId, 'tickets', generateBreakdown)
+    return this.generateIdeaArtifact(
+      idea,
+      records,
+      conversationId,
+      'tickets',
+      generateBreakdown,
+      target
+    )
   }
 
   private async generateIdeaArtifact<T>(
@@ -1418,15 +1435,17 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     records: ConversationRecord[],
     conversationId: string,
     slot: 'discovery' | 'specification' | 'tickets',
-    generate: (input: IdeaGenerationInput) => Promise<T>
+    generate: (input: IdeaGenerationInput) => Promise<T>,
+    selectedTarget?: ConversationModelTarget
   ): Promise<{ content: T; method?: SkillMethod }> {
     const generationId = `${idea.id}:${slot === 'discovery' ? 'discovery' : 'artifact'}`
     if (this.ideaGenerators.has(generationId)) throw new Error('Idea generation is already active.')
     const active: { generator?: CodexConversation; cancelled: boolean } = { cancelled: false }
     this.ideaGenerators.set(generationId, active)
     try {
-      const input = await this.ideaGenerationInput(idea, records, conversationId)
-      const context = await this.advisoryMethodContext(idea, conversationId, slot)
+      if (selectedTarget) this.validatePlanningTarget(selectedTarget)
+      const input = await this.ideaGenerationInput(idea, records, conversationId, selectedTarget)
+      const context = await this.advisoryMethodContext(idea, conversationId, slot, input.target)
       active.generator = context.generator
       if (active.cancelled) throw new Error('Idea generation was cancelled.')
       const content = await generate({ ...input, ...context })
@@ -1478,7 +1497,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   async advisoryMethodContext(
     idea: Idea,
     conversationId: string,
-    slot: 'discovery' | 'specification' | 'tickets'
+    slot: 'discovery' | 'specification' | 'tickets',
+    target?: ConversationModelTarget
   ): Promise<Pick<IdeaGenerationInput, 'method' | 'generator' | 'validateMethod'>> {
     const source = this.conversations.get(conversationId)
     if (!source || !idea.conversationIds.includes(conversationId))
@@ -1488,7 +1508,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       ...this.newAdvisoryRecord(`${slot}: ${idea.title}`.slice(0, 200)),
       projectId: idea.projectId,
       sourceIdeaId: idea.id,
-      target: source.projection().target ?? this.defaultTarget()
+      target: target ?? source.projection().target ?? this.defaultTarget()
     }
     let generator = this.create(idea.projectId, record)
     const method = await this.prepareMethod(generator, cwd, [], slot)
@@ -1513,17 +1533,26 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   async extractIdeaDiscussion(
     idea: Idea,
     records: ConversationRecord[],
-    conversationId: string
+    conversationId: string,
+    target?: ConversationModelTarget
   ): Promise<IdeaDiscussionSuggestions> {
     return (
-      await this.generateIdeaArtifact(idea, records, conversationId, 'discovery', extractDiscussion)
+      await this.generateIdeaArtifact(
+        idea,
+        records,
+        conversationId,
+        'discovery',
+        extractDiscussion,
+        target
+      )
     ).content
   }
 
   async suggestIdeaProject(
     idea: Idea,
     records: ConversationRecord[],
-    conversationId: string
+    conversationId: string,
+    target?: ConversationModelTarget
   ): Promise<IdeaProjectDefaults> {
     return (
       await this.generateIdeaArtifact(
@@ -1531,7 +1560,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         records,
         conversationId,
         'discovery',
-        generateProjectDefaults
+        generateProjectDefaults,
+        target
       )
     ).content
   }
@@ -1539,15 +1569,16 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   private async ideaGenerationInput(
     idea: Idea,
     records: ConversationRecord[],
-    conversationId: string
+    conversationId: string,
+    selectedTarget?: ConversationModelTarget
   ): Promise<IdeaGenerationInput> {
     const conversation = this.conversations.get(conversationId)
     if (!idea.conversationIds.includes(conversationId) || !conversation)
       throw new Error('Choose a Conversation belonging to this Idea.')
     if (idea.conversationIds.some((id) => this.conversations.get(id)?.active))
       throw new Error('Wait for the Idea discussion to finish before drafting.')
-    const target = conversation.projection().target ?? this.defaultTarget()
-    if (!target) throw new Error('Select a Model Target in the chat before drafting.')
+    const target = selectedTarget ?? conversation.projection().target ?? this.defaultTarget()
+    if (!target) throw new Error('Select a Model Target before drafting.')
     return {
       idea,
       conversations: records,
@@ -1558,7 +1589,18 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
   newAdvisoryRecord(title: string): ConversationRecord {
-    return { ...toRecord(this.create(null).projection()), title, titleIsCustom: true }
+    const preferred = this.preferredTarget('ideas.discussionTarget')
+    const available =
+      preferred &&
+      this.targets().some(
+        ({ providerId, modelId }) =>
+          providerId === preferred.providerId && modelId === preferred.modelId
+      )
+    return {
+      ...toRecord(this.create(null, undefined, available ? preferred : undefined).projection()),
+      title,
+      titleIsCustom: true
+    }
   }
 
   restoreAdvisory(record: ConversationRecord): void {
@@ -2589,7 +2631,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         const message = await generateCommitMessage(
           workItem.projectId,
           workingDirectory,
-          run.profile.target,
+          this.preferredTarget('git.commitMessageTarget') ?? run.profile.target,
           project.commitInstructions,
           pending.workingTreeDiff,
           this.connect
@@ -3074,7 +3116,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         const message = await generateCommitMessage(
           item.projectId,
           cwd,
-          run.profile.target,
+          this.preferredTarget('git.commitMessageTarget') ?? run.profile.target,
           project.commitInstructions,
           pending.workingTreeDiff,
           this.connect

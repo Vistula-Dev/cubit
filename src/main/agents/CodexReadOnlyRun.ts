@@ -1,4 +1,6 @@
+import { execFile } from 'node:child_process'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
 import { z } from 'zod'
 import { providerNames, type ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
@@ -42,6 +44,7 @@ interface ActiveTurn {
 }
 
 const timeoutMs = 180_000
+const executeFile = promisify(execFile)
 const readOnlyThreadStartSchema = threadStartSchema.extend({
   thread: z.object({
     id: z.string().min(1).max(200),
@@ -290,7 +293,15 @@ export async function runCodexReadOnly(
         )
       })
     )
-    if (!inspectedRepository)
+    // A repository without tracked files has nothing to read, so listing it is enough evidence.
+    const hasTrackedFiles = await executeFile('git', ['ls-files'], {
+      cwd: input.cwd,
+      windowsHide: true
+    }).then(
+      ({ stdout }) => stdout.trim() !== '',
+      () => true
+    )
+    if (!inspectedRepository && hasTrackedFiles)
       throw new Error(
         `Codex did not inspect relevant repository files before ${input.artifactLabel}.`
       )

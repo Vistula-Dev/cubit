@@ -54,6 +54,7 @@ function providerStatus(
     allowanceCheckedAt: null,
     lastFailure: null,
     checkedAt: null,
+    update: null,
     hasCredential: false,
     secureStorage: true
   }

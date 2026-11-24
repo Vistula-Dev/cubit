@@ -5,11 +5,8 @@ import {
   validateDiscussionSources,
   type IdeaGenerationInput
 } from './generateIdeaContent.ts'
-import {
-  ideaRequirementSchema,
-  specificationContentSchema,
-  type SpecificationContent
-} from '../../shared/ideas.ts'
+import { specificationContentSchema, type SpecificationContent } from '../../shared/ideas.ts'
+import { ideaRequirementSchema } from '../../shared/ideaEvidence.ts'
 
 const generatedContentSchema = specificationContentSchema.omit({ decisionIds: true }).extend({
   requirements: z

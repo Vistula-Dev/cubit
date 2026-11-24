@@ -6,6 +6,7 @@ import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
 import { SourceLinks } from './IdeaSources'
 import { ideaButtonClass } from '../utils/ideaForms'
 import { IdeaIconButton } from './IdeaIconButton'
+import { StageModelSelect } from './StageModelSelect'
 
 export function DiscussionRefresh({ discovery, idea }: IdeaSidebarContext): React.JSX.Element {
   return (
@@ -14,6 +15,7 @@ export function DiscussionRefresh({ discovery, idea }: IdeaSidebarContext): Reac
         <Text size="sm" fw={600}>
           From discussion
         </Text>
+        <StageModelSelect stage={discovery.stage} disabled={idea.archived || discovery.pending} />
         <Tooltip label="Refresh suggestions">
           <ActionIcon
             aria-label="Refresh from discussion"

@@ -58,7 +58,8 @@ export async function registerProviders(
     (workItemId) => projects.workItemExecutionDirectory(workItemId),
     (workItemId) => projects.prepareWorkItemExecutionDirectory(workItemId),
     (input, signal) => manager.estimateDifficulty(input, signal),
-    (workItemId) => projects.beforeWorkItemExecution(workItemId)
+    (workItemId) => projects.beforeWorkItemExecution(workItemId),
+    (key) => settings?.snapshot().settings[key] ?? null
   )
   const ideas = new IdeaService(persistence, projects, conversations)
   ipcMain.handle('ideas:request', async (event, input: unknown) => {
@@ -168,6 +169,9 @@ export async function registerProviders(
               break
             case 'stop':
               await manager.stop(id)
+              break
+            case 'update':
+              await manager.update(id)
               break
             case 'selectExecutable':
             case 'selectHome': {

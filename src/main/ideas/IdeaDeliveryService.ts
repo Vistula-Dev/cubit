@@ -251,7 +251,8 @@ export class IdeaDeliveryService {
     const result = await this.conversations.draftIdeaBreakdown(
       idea,
       records,
-      command.conversationId
+      command.conversationId,
+      command.target
     )
     assertActive()
     const proposal: BreakdownRevision = {

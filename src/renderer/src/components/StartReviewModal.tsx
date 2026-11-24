@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import type { ConversationModelTarget } from '../../../shared/conversations'
 import { isPlanningTargetAvailable } from '../../../shared/planning'
 import { useModelTargets } from '../utils/useModelTargets'
+import { useSettings } from '../utils/useSettings'
 import { ModelTargetSelect } from './ModelTargetSelect'
 
 interface StartReviewModalProps {
@@ -54,7 +55,8 @@ function ReviewSelection({
 }: StartReviewModalProps): React.JSX.Element {
   const id = useId()
   const targets = useModelTargets()
-  const [selected, setSelected] = useState(initialTarget)
+  const { reply } = useSettings()
+  const [selected, setSelected] = useState(reply.settings['review.target'] ?? initialTarget)
   return (
     <Stack>
       <Text>
