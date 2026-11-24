@@ -5,11 +5,28 @@
 The release workflow builds Windows x64 (NSIS installer), Linux x64 (AppImage and deb), and macOS x64 and arm64 (DMG and ZIP). It uses Windows, Ubuntu 22.04, and macOS 15 GitHub runners. Both Mac architectures are built together so their update metadata is generated together. Architecture-specific filenames keep assets distinct.
 
 1. Update `package.json` to the intended version and commit the release changes.
-2. Create a tag such as `v0.1.0` pointing to that commit, then publish its GitHub Release in [Vistula-Dev/cubit](https://github.com/Vistula-Dev/cubit/releases).
-3. The `release: published` event starts the workflow. Assets appear after all platform builds succeed; the published release initially has no generated installers.
-4. To retry an existing release, run the release workflow manually from the default branch and supply its tag. The tag must match the package version and already have a GitHub Release. Pushing a tag alone does not publish assets.
+2. Push a tag such as `v0.2.0` pointing to that commit. The tag push starts the workflow.
+3. Every platform builds. The final job checks that every installer and every updater feed (`latest.yml`, `latest-linux.yml`, `latest-mac.yml`) exists. Then it creates a draft release in the public [Vistula-Dev/cubit-releases](https://github.com/Vistula-Dev/cubit-releases/releases) repository, uploads everything, and publishes the release last. A release that is missing assets is never visible to installed apps. Edit the release notes afterwards if needed.
+4. To retry, run the release workflow manually from the default branch with the tag. It re-uploads the assets with `--clobber` and publishes again. The tag must match the package version.
 
-The final upload waits for every build, then attaches their outputs to the existing release. Publishing remains private while the repository is private. Downloaders must authenticate with a GitHub account that has repository access. The public maintainer contact in package metadata is `itrujnara@wp.pl`. This packaging setup does not implement an in-app update flow.
+The public maintainer contact in package metadata is `itrujnara@wp.pl`.
+
+### Release repository
+
+The source repository is private. Installed apps cannot read private releases without a token built into the app, so the update feed lives in a separate public repository that holds only release assets. One-time setup:
+
+1. Create the public `Vistula-Dev/cubit-releases` repository with at least one commit, for example a README, so releases can create tags.
+2. Create a fine-grained token limited to that repository with **Contents: Read and write**. Store it as the `RELEASES_TOKEN` Actions secret in the source repository.
+
+`electron-builder.yml` `publish` and `RELEASES_REPO` in the workflow must name the same repository. electron-builder writes `publish` into the packaged `app-update.yml`, so changing the feed only reaches users who install a build made after the change.
+
+## In-app updates
+
+Cubit checks the latest published release at launch and every four hours using `electron-updater`. A newer version downloads in the background. A restart button then appears in the sidebar and under **Settings → Updates**. Restarting goes through Cubit's normal shutdown: it asks before stopping an active Implementation Run, stops providers, and saves conversations. Then it installs silently and relaunches. If the user ignores the update, it installs on the next quit. Development builds (`pnpm dev`) never check.
+
+There is a single stable channel, so every published release is an update for everyone. Do not publish test builds to the releases repository. To pull a bad release, delete it (or turn it back into a draft) so the previous release becomes latest again. Apps that already installed it stay on it until a newer version ships, so fix forward with a higher version.
+
+macOS can only apply updates to a signed app. Unsigned Mac builds download updates but fail to install them. Windows installs work unsigned, with the SmartScreen warnings described below.
 
 GitHub provides native Windows, Linux, and macOS runners for private repositories. `macos-15` is arm64; `macos-15-intel` is available if a separate native Intel build becomes necessary. Private repository jobs consume the account's included compute and then incur usage charges. [GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)
 

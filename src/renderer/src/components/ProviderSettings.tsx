@@ -15,11 +15,18 @@ import {
   Title,
   Tooltip
 } from '@mantine/core'
-import { ArrowClockwiseIcon, GearIcon, PlayIcon, StopIcon } from '@phosphor-icons/react'
+import {
+  ArrowCircleUpIcon,
+  ArrowClockwiseIcon,
+  GearIcon,
+  PlayIcon,
+  StopIcon
+} from '@phosphor-icons/react'
 import UsageLimit from './UsageLimit'
 import { usageWindows } from '../utils/usageWindows'
 import { useWorkbenchCommands } from './useWorkbenchCommands'
 import SettingsContent from './SettingsContent'
+import UpdatesContent from './UpdatesContent'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
   providerNames,
@@ -116,6 +123,11 @@ function ProviderDiagnostics({ status }: Pick<StatusProps, 'status'>): React.JSX
       <Text size="sm" className="break-all">
         Discovered executable: {status.executable ?? 'Not found'}
       </Text>
+      {status.update && (
+        <Text size="sm" className="break-all">
+          Update command: {status.update.command}
+        </Text>
+      )}
       {status.checkedAt && (
         <Text size="sm" c="dimmed">
           Last check: {new Date(status.checkedAt).toLocaleString()}
@@ -401,6 +413,17 @@ function ProviderActions({ status, send }: StatusProps): React.JSX.Element {
       >
         {status.busy ? 'Cancel' : status.connection === 'external' ? 'Disconnect' : 'Stop'}
       </Button>
+      {(status.id === 'codex' || status.id === 'claude') && (
+        <Button
+          className={`${secondaryButton} disabled:!opacity-50`}
+          size="xs"
+          leftSection={<ArrowCircleUpIcon size={15} aria-hidden />}
+          disabled={!status.update || status.busy}
+          onClick={() => void send({ action: 'update', id: status.id })}
+        >
+          {status.update ? `Update to v${status.update.latest}` : 'Up to date'}
+        </Button>
+      )}
     </Group>
   )
 }
@@ -551,6 +574,7 @@ function ProviderSettingsContent({
       search={search}
       onSearch={setSearch}
       providers={<ProviderCards statuses={statuses} error={error} search={search} send={send} />}
+      updates={<UpdatesContent statuses={statuses} send={send} />}
     />
   )
 }

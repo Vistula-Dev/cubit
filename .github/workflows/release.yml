@@ -1,12 +1,12 @@
 name: Release packages
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag (for example v0.1.0)
+        description: Existing tag to rebuild and republish (for example v0.1.0)
         required: true
         type: string
 
@@ -14,11 +14,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 env:
-  RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  # Public releases-only repository that installed apps poll; must match electron-builder.yml `publish`.
+  RELEASES_REPO: Vistula-Dev/cubit-releases
 
 jobs:
   build:
@@ -147,7 +149,7 @@ jobs:
     needs: build
     runs-on: ubuntu-22.04
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -165,12 +167,20 @@ jobs:
           import { readFileSync, statSync } from 'node:fs'
           const { name, version } = JSON.parse(readFileSync('package.json', 'utf8'))
           const suffixes = ['win-x64-setup.exe', 'linux-amd64.deb', 'linux-x86_64.AppImage', 'mac-x64.dmg', 'mac-arm64.dmg', 'mac-x64.zip', 'mac-arm64.zip']
-          for (const suffix of suffixes) {
-            const path = `release-assets/${name}-${version}-${suffix}`
+          // The in-app updater reads these feeds; a release without them breaks every installed app.
+          const feeds = ['latest.yml', 'latest-linux.yml', 'latest-mac.yml']
+          for (const path of [...suffixes.map((suffix) => `release-assets/${name}-${version}-${suffix}`), ...feeds.map((feed) => `release-assets/${feed}`)]) {
             assert.ok(statSync(path).size > 0, `Missing or empty release asset: ${path}`)
           }
           NODE
-      - name: Attach all packages to the release
+      # Publish last, only once every asset is attached, so update checks never see a partial release.
+      - name: Publish the release with all packages
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$RELEASE_TAG" release-assets/* --clobber
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          : "${GH_TOKEN:?Set the RELEASES_TOKEN secret to a token that can write $RELEASES_REPO releases}"
+          if ! gh release view "$RELEASE_TAG" -R "$RELEASES_REPO" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" -R "$RELEASES_REPO" --draft --title "Cubit $RELEASE_TAG" --notes "Cubit $RELEASE_TAG"
+          fi
+          gh release upload "$RELEASE_TAG" release-assets/* -R "$RELEASES_REPO" --clobber
+          gh release edit "$RELEASE_TAG" -R "$RELEASES_REPO" --draft=false --latest

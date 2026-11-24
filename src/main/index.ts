@@ -23,6 +23,8 @@ import { DiagnosticService } from './diagnostics/DiagnosticService'
 import { registerDiagnostics } from './diagnostics/registerDiagnostics'
 import { editingRequestSchema } from '../shared/editing'
 import { executeContextMenu, registerSpellchecking } from './registerSpellchecking'
+import { AppUpdater } from './updates/AppUpdater'
+import { appUpdateRequestSchema } from '../shared/appUpdates'
 
 app.setName('Cubit')
 app.setPath(
@@ -43,6 +45,8 @@ let terminals: TerminalService | undefined
 let workspaceWindows: WorkspaceWindows | undefined
 let closeIntegrations: (() => Promise<void>) | undefined
 let diagnostics: DiagnosticService | undefined
+let updater: AppUpdater | undefined
+let installUpdateOnQuit = false
 const windowUrls = new Map<number, string>()
 
 interface TitleBarColors {
@@ -316,6 +320,28 @@ app.whenReady().then(async () => {
     return terminals!.request(input)
   })
 
+  updater = new AppUpdater((state) => {
+    for (const window of BrowserWindow.getAllWindows())
+      if (!window.webContents.isDestroyed()) window.webContents.send('app-updates:state', state)
+  })
+  ipcMain.handle('app-updates:request', async (event, input: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (
+      !window ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !trusted(window, event.senderFrame.url)
+    )
+      throw new Error('Untrusted update request.')
+    const request = appUpdateRequestSchema.parse(input)
+    if (request === 'check') await updater!.check()
+    if (request === 'install' && updater!.downloaded) {
+      installUpdateOnQuit = true
+      app.quit()
+    }
+    return updater!.snapshot
+  })
+  updater.start()
+
   createWindow()
   workspaceWindows = new WorkspaceWindows(app.getPath('userData'), createWindow, trusted)
   await workspaceWindows.initialize().catch((error: unknown) => {
@@ -344,7 +370,10 @@ app.on('window-all-closed', () => {
 app.on('before-quit', (event) => {
   if (quitting || !providers) return
   event.preventDefault()
-  if (!confirmGovernedClose(BrowserWindow.getFocusedWindow() ?? undefined)) return
+  if (!confirmGovernedClose(BrowserWindow.getFocusedWindow() ?? undefined)) {
+    installUpdateOnQuit = false
+    return
+  }
   if (shutdownStarted) return
   shutdownStarted = true
   terminals?.closeAll()
@@ -355,7 +384,8 @@ app.on('before-quit', (event) => {
   ]).then(async () => {
     await diagnostics?.closeClean()
     quitting = true
-    app.quit()
+    if (installUpdateOnQuit && updater) updater.install()
+    else app.quit()
   })
 })
 

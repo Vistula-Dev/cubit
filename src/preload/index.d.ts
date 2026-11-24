@@ -1,3 +1,4 @@
+import type { AppUpdatesAPI } from '../shared/appUpdates'
 import type { IdeaAPI } from '../shared/ideas'
 import type { DiagnosticAPI } from '../shared/diagnostics'
 import type { EditingAPI } from '../shared/editing'
@@ -12,6 +13,7 @@ import type { WorkspaceToolsAPI } from '../shared/workspaceTools'
 import type { WorkspaceWindowAPI } from '../shared/workspaceWindows'
 
 interface AppApi {
+  appUpdates: AppUpdatesAPI
   diagnostics: DiagnosticAPI
   editing: EditingAPI
   ideas: IdeaAPI
