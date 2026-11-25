@@ -16,6 +16,7 @@ const legacyProvidersSchema = z
     codex: providerConfigSchema,
     // Standalone ProviderStore files include every provider known when they were written.
     claude: providerConfigSchema.optional(),
+    opencode: providerConfigSchema.optional(),
     ollama: providerConfigSchema,
     lmstudio: providerConfigSchema,
     credential: z.string().nullable()
@@ -68,6 +69,7 @@ export class SettingsStore {
         providers = {
           codex: legacy.codex,
           claude: legacy.claude ?? defaultSettings.providers.claude,
+          opencode: legacy.opencode ?? defaultSettings.providers.opencode,
           ollama: legacy.ollama,
           lmstudio: legacy.lmstudio
         }

@@ -82,6 +82,15 @@ Codex model and effort options therefore follow the installed Codex version and
 account instead of a hard-coded profile. Allowance remains unavailable when the
 server omits it or the account type does not expose it.
 
+## OpenCode flow
+
+The main process starts `opencode acp` and speaks the Agent Client Protocol over stdio. Each
+Thread is an OpenCode session and each Turn is one `session/prompt`. Models come from
+`opencode models`. They have no reasoning efforts and no allowance. Cubit sets
+`OPENCODE_CONFIG_CONTENT` so that edits, shell commands, web fetches and access outside the
+directory all ask first, and it answers those requests through the same sandbox and approval
+rules as Claude Code. See `docs/specs/opencode-provider.md` for the full mapping.
+
 ## Ollama flow
 
 The main process checks `http://127.0.0.1:<port>/api/tags`. If that fails and Start

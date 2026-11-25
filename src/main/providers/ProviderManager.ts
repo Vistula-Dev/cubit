@@ -37,6 +37,7 @@ import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { ClaudeCodeProcess, claudeCodeModels } from './claudeCode/ClaudeCodeProcess.ts'
 import { claudeAuthStatusSchema } from './claudeCode/claudeCodeProtocol.ts'
 import { readClaudeCodeUsage } from './claudeCode/claudeCodeUsage.ts'
+import { OpenCodeProcess, openCodeConfig, openCodeModelIds } from './openCode/OpenCodeProcess.ts'
 import { mergeAllowance, rateLimitsUpdatedSchema } from './allowance.ts'
 import {
   claudeCodeEnvironment,
@@ -95,7 +96,7 @@ type ImplementationPlanSelection = ImplementationPlanRunRequest & {
   rejectionComment?: string
 }
 
-type LocalProviderId = Exclude<ProviderId, 'codex' | 'claude'>
+type LocalProviderId = Exclude<ProviderId, 'codex' | 'claude' | 'opencode'>
 type AgentRunResult = DifficultyEstimate | ImplementationPlan
 type AgentRunKind = 'difficulty_estimate' | 'implementation_plan'
 
@@ -138,6 +139,7 @@ export class ProviderManager {
   private difficultyEstimateTools = new Map<string, CodexDifficultyEstimateResult['toolCalls']>()
   private codexExitListeners = new Set<() => void>()
   private claudeCode: ClaudeCodeProcess | undefined
+  private openCode: OpenCodeProcess | undefined
 
   constructor(store: ProviderStore) {
     this.store = store
@@ -161,7 +163,10 @@ export class ProviderManager {
           config,
           health: config.enabled ? runtime.status.health : 'disabled',
           running: (runtime.process?.running ?? false) || runtime.status.connection !== 'stopped',
-          busy: !!runtime.operation || (id === 'claude' && (this.claudeCode?.busy ?? false)),
+          busy:
+            !!runtime.operation ||
+            (id === 'claude' && (this.claudeCode?.busy ?? false)) ||
+            (id === 'opencode' && (this.openCode?.busy ?? false)),
           available: config.enabled && runtime.status.health === 'healthy',
           update: runtime.update
             ? { latest: runtime.update.latest, command: runtime.update.command }
@@ -388,9 +393,9 @@ export class ProviderManager {
     if (!status?.available || !model) throw new Error('The selected Model Target is unavailable.')
     if (target.effort && !model.efforts?.includes(target.effort))
       throw new Error('The selected reasoning effort is unavailable.')
-    if (target.providerId === 'claude')
+    if (target.providerId === 'claude' || target.providerId === 'opencode')
       return {
-        process: this.claudeProcess(),
+        process: target.providerId === 'claude' ? this.claudeProcess() : this.openCodeProcess(),
         model: target.modelId,
         ...(target.effort ? { effort: target.effort } : {})
       }
@@ -445,6 +450,7 @@ export class ProviderManager {
         signal.throwIfAborted()
         if (id === 'codex') await this.codex(runtime, signal)
         else if (id === 'claude') await this.claude(runtime, signal)
+        else if (id === 'opencode') await this.openCodeStatus(runtime, signal)
         else if (id === 'ollama') await this.ollama(runtime, signal, start)
         else await this.lmStudio(runtime, signal, start)
         signal.throwIfAborted()
@@ -735,6 +741,66 @@ export class ProviderManager {
     this.claudeProcess()
   }
 
+  private openCodeEnvironment(): NodeJS.ProcessEnv {
+    return { ...providerEnvironment(), OPENCODE_CONFIG_CONTENT: openCodeConfig }
+  }
+
+  private openCodeProcess(): OpenCodeProcess {
+    if (this.openCode?.running) return this.openCode
+    const executable = this.runtimes.opencode.status.executable
+    if (!executable)
+      throw new Error('Executable not found. Install the provider or select its executable.')
+    this.openCode = new OpenCodeProcess({ executable, env: this.openCodeEnvironment() })
+    this.runtimes.opencode.status.connection = 'owned'
+    return this.openCode
+  }
+
+  // OpenCode reads credentials from many sources, so its model list is the sign-in check.
+  private async openCodeStatus(runtime: Runtime, signal: AbortSignal): Promise<void> {
+    let models: string[]
+    try {
+      const process = this.openCodeProcess()
+      await process.connect(signal)
+      runtime.status.version = process.version
+      models = await this.openCodeModels(signal)
+    } catch {
+      signal.throwIfAborted()
+      throw new Error('OpenCode did not respond. Check the selected opencode executable.')
+    }
+    runtime.status.authenticated = null
+    runtime.status.models = models.map((id) => ({
+      id,
+      name: id,
+      efforts: null,
+      defaultEffort: null,
+      thinking: null
+    }))
+    runtime.status.allowance = null
+    runtime.status.allowanceFailure = 'OpenCode does not expose an account allowance.'
+    if (!models.length)
+      throw new Error('OpenCode has no models. Run opencode auth login, then refresh.')
+  }
+
+  private openCodeModels(signal: AbortSignal): Promise<string[]> {
+    const executable = this.runtimes.opencode.status.executable
+    if (!executable) return Promise.reject(new Error())
+    return new Promise((resolve, reject) => {
+      execFile(
+        executable,
+        ['models'],
+        {
+          env: this.openCodeEnvironment(),
+          cwd: homedir(),
+          signal,
+          timeout: 30000,
+          windowsHide: true,
+          maxBuffer: 4 * 1024 * 1024
+        },
+        (error, stdout) => (error ? reject(error) : resolve(openCodeModelIds(stdout)))
+      )
+    })
+  }
+
   private async fetch<T>(
     port: number,
     endpoint: string,
@@ -895,6 +961,7 @@ export class ProviderManager {
       ).estimate
     if (provider === 'codex') return run(await this.codexProcess(this.runtimes.codex, signal))
     if (provider === 'claude') return run(this.claudeProcess())
+    if (provider === 'opencode') return run(this.openCodeProcess())
     if (!metadata || !this.store.config('codex').enabled)
       throw new Error('Enable Codex before planning.')
     await this.discover('codex')
@@ -945,11 +1012,13 @@ export class ProviderManager {
   ): Promise<ImplementationPlan> {
     const provider = selection.target.providerId
     const toolCalls = this.difficultyEstimateTools.get(selection.runId)
-    if (provider === 'codex' || provider === 'claude') {
+    if (provider === 'codex' || provider === 'claude' || provider === 'opencode') {
       const process =
         provider === 'claude'
           ? this.claudeProcess()
-          : await this.codexProcess(this.runtimes.codex, signal)
+          : provider === 'opencode'
+            ? this.openCodeProcess()
+            : await this.codexProcess(this.runtimes.codex, signal)
       const result = await runCodexImplementationPlan(
         process,
         {
@@ -1220,6 +1289,11 @@ export class ProviderManager {
       const claude = this.claudeCode
       this.claudeCode = undefined
       await claude?.stop()
+    }
+    if (id === 'opencode') {
+      const openCode = this.openCode
+      this.openCode = undefined
+      await openCode?.stop()
     }
     await runtime.operation
     runtime.status.connection = 'stopped'
