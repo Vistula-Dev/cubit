@@ -25,12 +25,12 @@ export interface ModelRecommendation {
   targets: Record<RecommendedStep, ConversationModelTarget>
 }
 
-// Larger subscriptions get stronger models (Claude) or more reasoning (Codex).
+// Larger subscriptions get more reasoning. Claude uses Opus on every plan for now.
 const largeClaudePlan = /max|team|enterprise/i
 const largeCodexPlan = /pro|team|business|enterprise/i
 const claudeTiers: Record<'small' | 'large', Record<Weight, [string, string]>> = {
-  small: { heavy: ['sonnet', 'high'], medium: ['sonnet', 'medium'], light: ['haiku', 'low'] },
-  large: { heavy: ['opus', 'high'], medium: ['sonnet', 'high'], light: ['haiku', 'low'] }
+  small: { heavy: ['opus', 'high'], medium: ['opus', 'medium'], light: ['haiku', 'low'] },
+  large: { heavy: ['opus', 'high'], medium: ['opus', 'high'], light: ['haiku', 'low'] }
 }
 const codexEfforts: Record<'small' | 'large', Record<Weight, string>> = {
   small: { heavy: 'high', medium: 'medium', light: 'low' },

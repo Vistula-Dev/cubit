@@ -24,15 +24,15 @@ function status(id: 'claude' | 'codex', plan: string | null, available = true): 
   } as ProviderStatus
 }
 
-test('Claude Code alone scales models with its plan', () => {
+test('Claude Code alone uses Opus on every plan and scales effort with it', () => {
   const pro = recommendModels([status('claude', 'pro')])!
   assert.equal(pro.key, 'claude:pro')
   assert.deepEqual(pro.targets['implementation.target'], {
     providerId: 'claude',
-    modelId: 'sonnet',
+    modelId: 'opus',
     effort: 'high'
   })
-  assert.equal(pro.targets['review.target'].modelId, 'sonnet')
+  assert.equal(pro.targets['review.target'].modelId, 'opus')
   assert.equal(pro.targets['review.target'].effort, 'medium')
   assert.equal(pro.targets['git.commitMessageTarget'].modelId, 'haiku')
   const max = recommendModels([status('claude', 'max')])!
@@ -85,6 +85,6 @@ test('only steps without a model are filled', () => {
     'review.target': null
   })
   assert.equal(missing['implementation.target'], undefined)
-  assert.equal(missing['review.target']?.modelId, 'sonnet')
+  assert.equal(missing['review.target']?.modelId, 'opus')
   assert.equal(Object.keys(missing).length, 9)
 })

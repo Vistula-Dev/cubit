@@ -55,8 +55,8 @@ Ideas) from the connected Claude Code and Codex providers. It reads each plan fr
 
 | Step weight                                                      | Claude Pro, API key or unknown | Claude Max, Team, Enterprise | Codex Plus or unknown | Codex Pro, Business, Enterprise |
 | ---------------------------------------------------------------- | ------------------------------ | ---------------------------- | --------------------- | ------------------------------- |
-| Heavy: planning, implementation, Idea specification              | Sonnet, high                   | Opus, high                   | high                  | xhigh                           |
-| Medium: review, Idea discussion, discovery and breakdown         | Sonnet, medium                 | Sonnet, high                 | medium                | high                            |
+| Heavy: planning, implementation, Idea specification              | Opus, high                     | Opus, high                   | high                  | xhigh                           |
+| Medium: review, Idea discussion, discovery and breakdown         | Opus, medium                   | Opus, high                   | medium                | high                            |
 | Light: difficulty estimate, commit message, pull request summary | Haiku, low                     | Haiku, low                   | low                   | low                             |
 
 Codex always uses the model it marks as its default, because its model names do not
