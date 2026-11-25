@@ -17,7 +17,7 @@ import {
 } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import type { ProjectData, WorkItemData } from '../src/shared/projects'
-import type { ProviderConfig } from '../src/shared/providers'
+import { providerNames, type ProviderConfig } from '../src/shared/providers'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { expectTerminalRetained, rememberTerminal } from './terminalRetention'
 import { restoreProjectConversation } from './restoreProjectConversation'
@@ -3755,6 +3755,26 @@ test('provider settings show remaining quota, keep drafts between providers, and
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'provider-settings.png')
   })
+})
+
+test('every provider card opens its connection settings without logging an app error', async () => {
+  const appErrors = async (): Promise<number> =>
+    (await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))).reports
+      .filter(({ trigger }) => trigger === 'app-error')
+      .reduce((total, { occurrences }) => total + occurrences, 0)
+  const before = await appErrors()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
+  for (const name of Object.values(providerNames)) {
+    await modal.getByRole('tab', { name, exact: true }).click()
+    const panel = modal.getByRole('tabpanel', { name, exact: true })
+    await panel.getByText('Connection settings', { exact: true }).click()
+    await expect(panel.getByRole('textbox', { name: 'Executable path', exact: true })).toBeVisible()
+  }
+  // A render crash blanks the window and is recorded by Diagnostics as an app error.
+  expect(await appErrors()).toBe(before)
+  await page.keyboard.press('Escape')
 })
 
 test('project creator initializes an opt-in repository using the saved parent location and editable kebab name', async () => {
