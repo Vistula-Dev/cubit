@@ -87,7 +87,15 @@ export interface ClaudeCodeProcessOptions {
   executable: string
   env: NodeJS.ProcessEnv
   configDirectory: string
+  /** Read per Turn so a settings change applies to the next Turn. */
+  removeAgentCredits?: () => boolean
 }
+
+// `attribution` replaces the deprecated `includeCoAuthoredBy`; both cover older CLIs.
+const noAgentCredits = JSON.stringify({
+  attribution: { commit: '', pr: '' },
+  includeCoAuthoredBy: false
+})
 
 /**
  * Presents Claude Code as a Codex app-server runtime. Each Thread is a Claude Code session and
@@ -247,6 +255,7 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
       'default',
       ...(thread.started ? ['--resume', thread.id] : ['--session-id', thread.id]),
       ...(thread.ephemeral ? ['--no-session-persistence'] : []),
+      ...(this.options.removeAgentCredits?.() ? ['--settings', noAgentCredits] : []),
       '--disallowedTools',
       unsupportedTools.join(','),
       ...(sandbox === 'read-only' ? ['--tools', readOnlyTools.join(',')] : []),

@@ -5,14 +5,23 @@ import {
 } from './pullRequestDescription.ts'
 import { z } from 'zod'
 import {
+  githubMergeMethods,
   githubRequestSchema,
   type GitHubApproval,
   type GitHubBinding,
+  type GitHubMergeMethod,
+  type GitHubMergeOptions,
   type GitHubPullRequest,
   type GitHubReply,
   type GitHubRequest,
   type GitHubPreview
 } from '../../../shared/integrations/github/contracts.ts'
+import {
+  autoMergeBlocker,
+  githubMergeMethodLabels,
+  mergeBlocker
+} from '../../../shared/integrations/github/mergeReadiness.ts'
+import { removeAgentCredits } from '../../../shared/removeAgentCredits.ts'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import { defaultSettings, type Preferences } from '../../../shared/settings.ts'
@@ -39,6 +48,8 @@ import { GitHubError } from './GitHubError.ts'
 import type { CodeDependencyEvidence } from '../../projects/codeDependencyReadiness.ts'
 
 type ItemRequest = Extract<GitHubRequest, { workItemId: string }>
+type MergeRequest = Extract<GitHubRequest, { action: 'mergePullRequest' | 'setAutoMerge' }>
+type RemoteRepository = z.infer<typeof remoteRepositorySchema>
 type PullRequestTimelineEntry = Extract<
   WorkItemTimelineEntry,
   { payload: { repositoryId: number; number: number } }
@@ -50,6 +61,57 @@ interface WorkItemContext {
   linked: GitHubDocument['workItems'][string] | undefined
   state: PersistedAppState
 }
+
+interface MergeTarget extends WorkItemContext {
+  pr: RemotePullRequest
+  current: GitHubPullRequest
+  options: GitHubMergeOptions
+}
+
+const repositoryMergeFlags = {
+  squash: 'allow_squash_merge',
+  merge: 'allow_merge_commit',
+  rebase: 'allow_rebase_merge'
+} as const
+
+function repositoryMergeOptions(repository: RemoteRepository): GitHubMergeOptions {
+  return {
+    methods: githubMergeMethods.filter(
+      (method) => repository[repositoryMergeFlags[method]] !== false
+    ),
+    autoMergeAllowed: repository.allow_auto_merge === true
+  }
+}
+
+const mergeMessageQuery = `query($owner: String!, $name: String!, $number: Int!, $method: PullRequestMergeMethod!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      viewerMergeHeadlineText(mergeType: $method)
+      viewerMergeBodyText(mergeType: $method)
+    }
+  }
+}`
+const mergeMessageSchema = z.object({
+  data: z.object({
+    repository: z.object({
+      pullRequest: z.object({
+        viewerMergeHeadlineText: z.string(),
+        viewerMergeBodyText: z.string()
+      })
+    })
+  })
+})
+const enableAutoMergeMutation = `mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) {
+  enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head }) {
+    clientMutationId
+  }
+}`
+const disableAutoMergeMutation = `mutation($id: ID!) {
+  disablePullRequestAutoMerge(input: { pullRequestId: $id }) {
+    clientMutationId
+  }
+}`
+const graphqlResultSchema = z.object({ data: z.unknown() })
 
 export class GitHubService {
   private readonly publishing = new Set<string>()
@@ -72,7 +134,8 @@ export class GitHubService {
       input: PullRequestSummaryInput
     ) => Promise<PullRequestSummaries> = async () => {
       throw new GitHubError('PR summary generation is unavailable.')
-    }
+    },
+    private readonly removeCredits: () => boolean = () => defaultSettings['git.removeAgentCredits']
   ) {}
 
   async codeDependencyEvidence(
@@ -196,6 +259,10 @@ export class GitHubService {
         case 'publish':
         case 'createPullRequest':
           return await this.publish(request)
+        case 'mergePullRequest':
+          return await this.merge(request)
+        case 'setAutoMerge':
+          return await this.setAutoMerge(request)
       }
       return { ok: false, error: 'Unsupported GitHub operation.' }
     } catch (error) {
@@ -254,7 +321,12 @@ export class GitHubService {
       throw new GitHubError(
         'GitHub account changed while loading branches. Refresh and choose the repository again.'
       )
-    return { ok: true, defaultBranch: repository.default_branch, branches }
+    return {
+      ok: true,
+      defaultBranch: repository.default_branch,
+      branches,
+      mergeOptions: repositoryMergeOptions(repository)
+    }
   }
 
   private async bind(request: Extract<GitHubRequest, { action: 'bind' }>): Promise<GitHubReply> {
@@ -273,14 +345,24 @@ export class GitHubService {
       `/repos/${remote.owner}/${remote.repository}/branches/${encodeURIComponent(request.baseBranch)}`,
       z.object({ name: z.string() })
     )
+    const previous = (await this.store.read()).projects[request.projectId]
     const binding: GitHubBinding = {
       accountId: account.id,
       repositoryId: repository.id,
       owner: repository.owner.login,
       repository: repository.name,
       remote: request.remote,
-      baseBranch: request.baseBranch
+      baseBranch: request.baseBranch,
+      mergeMethod: request.mergeMethod ?? previous?.mergeMethod ?? 'squash',
+      autoMerge: request.autoMerge ?? previous?.autoMerge ?? false
     }
+    const options = repositoryMergeOptions(repository)
+    if (request.mergeMethod && !options.methods.includes(request.mergeMethod))
+      throw new GitHubError('This repository does not allow that merge method. Choose another.')
+    if (request.autoMerge && !options.autoMergeAllowed)
+      throw new GitHubError(
+        'Turn on “Allow auto-merge” in the GitHub repository settings before enabling auto-merge.'
+      )
     if ((await this.client.account()).id !== account.id)
       throw new GitHubError('GitHub CLI account changed. Connect the repository again.')
     await this.store.update((state) => ({
@@ -371,18 +453,7 @@ export class GitHubService {
     binding: GitHubBinding,
     pr: RemotePullRequest
   ): Promise<GitHubPullRequest> {
-    const cached: GitHubPullRequest = {
-      number: pr.number,
-      title: pr.title,
-      body: pr.body ?? '',
-      url: pr.html_url,
-      state: pr.merged_at ? 'merged' : pr.state,
-      draft: pr.draft,
-      headBranch: pr.head.ref,
-      baseBranch: pr.base.ref,
-      headCommit: pr.head.sha,
-      syncedAt: new Date().toISOString()
-    }
+    const cached = this.toCached(pr)
     await this.record(request, (item) => {
       const previous = item.timeline.findLast(
         (entry): entry is PullRequestTimelineEntry =>
@@ -411,20 +482,34 @@ export class GitHubService {
       if (!previous) add('pull_request_created')
       const last = previous?.payload
       if (
-        last &&
-        last.state === cached.state &&
-        (cached.state !== 'open' || last.draft === cached.draft)
+        !last ||
+        last.state !== cached.state ||
+        (cached.state === 'open' && last.draft !== cached.draft)
+      ) {
+        if (cached.state === 'merged') {
+          add('pull_request_merged')
+          entries.push({
+            type: 'task_completed',
+            description: 'Task completed after pull request merge.'
+          })
+        } else if (cached.state === 'closed') add('pull_request_closed')
+        else if (previous)
+          add(cached.draft ? 'pull_request_moved_to_draft' : 'pull_request_ready_for_review')
+      }
+      const autoMerge = item.timeline.findLast(
+        (entry): entry is PullRequestTimelineEntry =>
+          (entry.type === 'pull_request_auto_merge_enabled' ||
+            entry.type === 'pull_request_auto_merge_disabled') &&
+          entry.payload.repositoryId === binding.repositoryId &&
+          entry.payload.number === cached.number
       )
-        return []
-      if (cached.state === 'merged') {
-        add('pull_request_merged')
-        entries.push({
-          type: 'task_completed',
-          description: 'Task completed after pull request merge.'
-        })
-      } else if (cached.state === 'closed') add('pull_request_closed')
-      else if (previous)
-        add(cached.draft ? 'pull_request_moved_to_draft' : 'pull_request_ready_for_review')
+      if (
+        cached.state === 'open' &&
+        (autoMerge?.type === 'pull_request_auto_merge_enabled') !== cached.autoMerge
+      )
+        add(
+          cached.autoMerge ? 'pull_request_auto_merge_enabled' : 'pull_request_auto_merge_disabled'
+        )
       return entries
     })
     await this.store.update((state) => ({
@@ -440,6 +525,44 @@ export class GitHubService {
       }
     }))
     return cached
+  }
+
+  private toCached(pr: RemotePullRequest): GitHubPullRequest {
+    return {
+      number: pr.number,
+      title: pr.title,
+      body: pr.body ?? '',
+      url: pr.html_url,
+      state: pr.merged_at ? 'merged' : pr.state,
+      draft: pr.draft,
+      headBranch: pr.head.ref,
+      baseBranch: pr.base.ref,
+      headCommit: pr.head.sha,
+      mergeState: pr.mergeable_state ?? null,
+      autoMerge: Boolean(pr.auto_merge),
+      syncedAt: new Date().toISOString()
+    }
+  }
+
+  private pullRequest(binding: GitHubBinding, number: number): Promise<RemotePullRequest> {
+    return this.client.api(`${this.path(binding)}/pulls/${number}`, remotePullRequestSchema)
+  }
+
+  /** The commit covered by a completed, accepted Review, or null without one. */
+  private reviewedCommit(item: WorkItemData, state: PersistedAppState): string | null {
+    const review = item.timeline.findLast((entry) => entry.type === 'review_prepared')
+    const reviewRun = item.reviewRuns.at(-1)
+    const conversation = state.conversations.find(
+      ({ workItemId, purpose }) => workItemId === item.id && purpose === 'review'
+    )
+    return review?.type === 'review_prepared' &&
+      reviewRun &&
+      review.agentRunId === reviewRun.id &&
+      reviewRun.status === 'completed' &&
+      conversation?.turns.at(-1)?.id === reviewRun.turnId &&
+      reviewRun.stageResult?.acceptedAt === review.timestamp
+      ? review.payload.commit
+      : null
   }
 
   private async record(
@@ -497,23 +620,32 @@ export class GitHubService {
           'Set up pull requests below, or in Project settings, to choose this Project’s repository and target branch.'
       }
     }
-    const { item, binding, linked } = await this.context(request)
+    const { item, binding, linked, state } = await this.context(request)
     if (!item.workspace) return { ok: true, connected: true, branch: null, pullRequest: null }
     try {
-      const pr = linked
-        ? await this.client.api(
-            `${this.path(binding)}/pulls/${linked.number}`,
-            remotePullRequestSchema
-          )
-        : await this.find(binding, item.workspace.branch)
-      if (!pr)
+      const found = linked ? null : await this.find(binding, item.workspace.branch)
+      if (found) this.assertPullRequest(found, binding, item.workspace.branch)
+      const number = linked?.number ?? found?.number
+      if (!number)
         return { ok: true, connected: true, branch: item.workspace.branch, pullRequest: null }
+      // Listed pull requests omit mergeability, so always read the single pull request.
+      const pr = await this.pullRequest(binding, number)
       this.assertPullRequest(pr, binding, item.workspace.branch)
+      const pullRequest = await this.save(request, binding, pr)
       return {
         ok: true,
         connected: true,
         branch: item.workspace.branch,
-        pullRequest: await this.save(request, binding, pr)
+        pullRequest,
+        ...(pullRequest.state === 'open'
+          ? {
+              binding,
+              mergeOptions: repositoryMergeOptions(
+                await this.client.api(this.path(binding), remoteRepositorySchema)
+              ),
+              reviewedCommit: this.reviewedCommit(item, state)
+            }
+          : {})
       }
     } catch (error) {
       return {
@@ -580,13 +712,7 @@ export class GitHubService {
     const reviewConversation = state.conversations.find(
       ({ workItemId, purpose }) => workItemId === item.id && purpose === 'review'
     )
-    const reviewRequired =
-      item.assistanceMode &&
-      (review?.type !== 'review_prepared' ||
-        review.agentRunId !== reviewRun?.id ||
-        reviewRun?.status !== 'completed' ||
-        reviewConversation?.turns.at(-1)?.id !== reviewRun.turnId ||
-        reviewRun.stageResult?.acceptedAt !== review.timestamp)
+    const reviewRequired = item.assistanceMode && this.reviewedCommit(item, state) === null
     if (
       accepted?.type !== 'implementation_accepted' ||
       (!reviewRequired && review?.type === 'review_prepared'
@@ -707,7 +833,7 @@ export class GitHubService {
     this.publishing.add(request.workItemId)
     try {
       await this.validateApproval(request, request.approval)
-      const { binding } = await this.context(request)
+      const { binding, item, state } = await this.context(request)
       const repository = await this.client.api(this.path(binding), remoteRepositorySchema)
       if (repository.id !== binding.repositoryId)
         throw new GitHubError(
@@ -764,7 +890,7 @@ export class GitHubService {
       try {
         pr = await this.client.api(`${this.path(binding)}/pulls`, remotePullRequestSchema, {
           title: request.title,
-          body: request.body,
+          body: this.removeCredits() ? removeAgentCredits(request.body) : request.body,
           head: request.approval.branch,
           base: request.baseBranch,
           draft: request.draft
@@ -775,9 +901,163 @@ export class GitHubService {
         if (!recovered) throw error
         pr = recovered
       }
-      return { ok: true, pullRequest: await this.save(request, binding, pr) }
+      let message: string | undefined
+      if (
+        binding.autoMerge &&
+        !request.draft &&
+        !request.approval.skipReview &&
+        this.reviewedCommit(item, state) === request.approval.headCommit
+      ) {
+        try {
+          message = await this.enableAutoMerge(binding, pr)
+        } catch (error) {
+          message = `Pull request created, but ${error instanceof GitHubError ? error.message : 'auto-merge could not be enabled.'}`
+        }
+        pr = await this.pullRequest(binding, pr.number)
+      }
+      return {
+        ok: true,
+        pullRequest: await this.save(request, binding, pr),
+        ...(message ? { message } : {})
+      }
     } finally {
       this.publishing.delete(request.workItemId)
+    }
+  }
+
+  private async mergeTarget(request: MergeRequest): Promise<MergeTarget> {
+    const context = await this.context(request)
+    const { item, binding, linked } = context
+    if (!item.workspace || !linked)
+      throw new GitHubError('Link this Work Item’s pull request before merging.')
+    const repository = await this.client.api(this.path(binding), remoteRepositorySchema)
+    if (repository.id !== binding.repositoryId)
+      throw new GitHubError('Repository identity changed. Reconnect the Project before merging.')
+    const pr = await this.pullRequest(binding, linked.number)
+    this.assertPullRequest(pr, binding, item.workspace.branch)
+    if (pr.head.sha !== request.headCommit)
+      throw new GitHubError('The pull request changed. Refresh and check it before merging.')
+    return {
+      ...context,
+      pr,
+      current: this.toCached(pr),
+      options: repositoryMergeOptions(repository)
+    }
+  }
+
+  /** GitHub's default merge message with agent credits removed, or null when nothing changes. */
+  private async cleanMergeMessage(
+    binding: GitHubBinding,
+    number: number,
+    method: Exclude<GitHubMergeMethod, 'rebase'>
+  ): Promise<{ commit_title: string; commit_message: string } | null> {
+    const { data } = await this.client.api('graphql', mergeMessageSchema, {
+      query: mergeMessageQuery,
+      variables: {
+        owner: binding.owner,
+        name: binding.repository,
+        number,
+        method: method.toUpperCase()
+      }
+    })
+    const { viewerMergeHeadlineText: title, viewerMergeBodyText: body } =
+      data.repository.pullRequest
+    const cleaned = removeAgentCredits(body)
+    return cleaned === body ? null : { commit_title: title, commit_message: cleaned }
+  }
+
+  private async mergeNow(
+    binding: GitHubBinding,
+    pr: RemotePullRequest,
+    method: GitHubMergeMethod
+  ): Promise<void> {
+    const message =
+      method !== 'rebase' && this.removeCredits()
+        ? await this.cleanMergeMessage(binding, pr.number, method)
+        : null
+    try {
+      await this.client.api(
+        `${this.path(binding)}/pulls/${pr.number}/merge`,
+        z.object({ merged: z.boolean() }),
+        { merge_method: method, sha: pr.head.sha, ...message },
+        'PUT'
+      )
+    } catch {
+      throw new GitHubError(
+        'GitHub did not merge the pull request. Refresh to see its current state, then retry.'
+      )
+    }
+  }
+
+  /** Enables GitHub auto-merge, or merges now when GitHub reports nothing left to wait for. */
+  private async enableAutoMerge(binding: GitHubBinding, pr: RemotePullRequest): Promise<string> {
+    if (!pr.node_id) throw new GitHubError('auto-merge could not be enabled. Refresh and retry.')
+    try {
+      await this.client.api('graphql', graphqlResultSchema, {
+        query: enableAutoMergeMutation,
+        variables: { id: pr.node_id, method: binding.mergeMethod.toUpperCase(), head: pr.head.sha }
+      })
+      return 'Auto-merge enabled. GitHub merges the pull request once its requirements pass.'
+    } catch {
+      // GitHub refuses auto-merge when the pull request can already merge.
+      const fresh = await this.pullRequest(binding, pr.number)
+      if (fresh.head.sha !== pr.head.sha || mergeBlocker(this.toCached(fresh)) !== null)
+        throw new GitHubError(
+          'auto-merge could not be enabled. Check the pull request on GitHub, then retry.'
+        )
+      await this.mergeNow(binding, fresh, binding.mergeMethod)
+      return 'GitHub reported nothing left to wait for, so the pull request was merged.'
+    }
+  }
+
+  private async merge(
+    request: Extract<MergeRequest, { action: 'mergePullRequest' }>
+  ): Promise<GitHubReply> {
+    const { binding, pr, current, options } = await this.mergeTarget(request)
+    if (!options.methods.includes(request.method))
+      throw new GitHubError(
+        `This repository does not allow “${githubMergeMethodLabels[request.method]}”.`
+      )
+    const blocker = mergeBlocker(current)
+    if (blocker) throw new GitHubError(blocker)
+    await this.mergeNow(binding, pr, request.method)
+    return {
+      ok: true,
+      pullRequest: await this.save(request, binding, await this.pullRequest(binding, pr.number)),
+      message: 'Pull request merged.'
+    }
+  }
+
+  private async setAutoMerge(
+    request: Extract<MergeRequest, { action: 'setAutoMerge' }>
+  ): Promise<GitHubReply> {
+    const { item, binding, state, pr, current, options } = await this.mergeTarget(request)
+    let message: string
+    if (request.enabled) {
+      if (current.autoMerge) throw new GitHubError('Auto-merge is already enabled.')
+      const blocker = autoMergeBlocker(current, options, this.reviewedCommit(item, state))
+      if (blocker) throw new GitHubError(blocker)
+      if (!options.methods.includes(binding.mergeMethod))
+        throw new GitHubError(
+          'This repository does not allow the Project’s default merge method. Change it in Project settings.'
+        )
+      message = await this.enableAutoMerge(binding, pr)
+    } else {
+      if (!current.autoMerge) throw new GitHubError('Auto-merge is not enabled.')
+      try {
+        await this.client.api('graphql', graphqlResultSchema, {
+          query: disableAutoMergeMutation,
+          variables: { id: pr.node_id }
+        })
+      } catch {
+        throw new GitHubError('GitHub did not cancel auto-merge. Refresh and retry.')
+      }
+      message = 'Auto-merge cancelled.'
+    }
+    return {
+      ok: true,
+      pullRequest: await this.save(request, binding, await this.pullRequest(binding, pr.number)),
+      message
     }
   }
 }
