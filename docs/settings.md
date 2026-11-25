@@ -31,6 +31,7 @@ directory. Settings are local to this installation, with no account synchronizat
 | `conversation.defaultProvider`       | Provider for new conversations                                     |
 | `projects.defaultRepositoryLocation` | Parent folder for new Git repositories (default `~/CubitProjects`) |
 | `providers`                          | Codex, Ollama, and LM Studio configuration                         |
+| `models.recommendationKey`           | Providers and plans whose recommended models were last answered    |
 
 Provider configuration contains `enabled`, `executable`, `home`, `port`, `model`,
 and `effort`. The home directory applies to Codex; local server ports apply to
@@ -45,6 +46,30 @@ manual entry remain available. Google Fonts require network access; otherwise
 installed fonts and the configured fallbacks apply. Interface and code fonts
 default to JetBrains Mono, chat defaults to Inter, and the terminal independently
 defaults to monospace.
+
+## Recommended models
+
+Cubit can fill the per-step model settings (planning, implementation, review, Git and
+Ideas) from the connected Claude Code and Codex providers. It reads each plan from
+`claude auth status` (`planTier`) and from Codex `account/read` (`planType`).
+
+| Step weight                                                      | Claude Pro, API key or unknown | Claude Max, Team, Enterprise | Codex Plus or unknown | Codex Pro, Business, Enterprise |
+| ---------------------------------------------------------------- | ------------------------------ | ---------------------------- | --------------------- | ------------------------------- |
+| Heavy: planning, implementation, Idea specification              | Sonnet, high                   | Opus, high                   | high                  | xhigh                           |
+| Medium: review, Idea discussion, discovery and breakdown         | Sonnet, medium                 | Sonnet, high                 | medium                | high                            |
+| Light: difficulty estimate, commit message, pull request summary | Haiku, low                     | Haiku, low                   | low                   | low                             |
+
+Codex always uses the model it marks as its default, because its model names do not
+show a size. Only the reasoning effort scales. With both providers, Claude Code takes the
+heavy and Idea steps, while Codex takes review, so a different model checks Claude's work,
+and the light steps, which spares Claude limits. OpenCode and local models are never
+recommended.
+
+When the set of connected providers or plans changes, a **Recommended models** dialog
+previews the steps that have no model yet. **Apply** fills only those steps. Either button
+records `models.recommendationKey`, so the dialog returns only after another change.
+**Settings → Agents → Use recommended models** opens the same preview at any time and
+fills the unsaved draft.
 
 ## Editing and recovery
 

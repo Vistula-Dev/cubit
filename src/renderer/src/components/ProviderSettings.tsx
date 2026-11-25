@@ -578,6 +578,7 @@ function ProviderSettingsContent({
       onClose={onClose}
       search={search}
       onSearch={setSearch}
+      statuses={statuses}
       providers={<ProviderCards statuses={statuses} error={error} search={search} send={send} />}
       updates={<UpdatesContent statuses={statuses} send={send} />}
     />

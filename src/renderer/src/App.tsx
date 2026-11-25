@@ -1,6 +1,7 @@
 import { TaskSourceContext } from './integrations/TaskSourceContext'
 import { flushSync } from 'react-dom'
 import { DiagnosticContext } from './components/DiagnosticNotice'
+import { ModelRecommendationPrompt } from './components/ModelRecommendationPrompt'
 import type { SupportingPanelSection } from './components/supportingPanelContext'
 import { useWorkbenchCommands } from './components/useWorkbenchCommands'
 import { useWorkspaceMenuCommands } from './components/useWorkspaceMenuCommands'
@@ -977,6 +978,7 @@ function Workspace(): React.JSX.Element {
         <ClickUpNotices />
       </TaskSourceContext.Provider>
       <DiagnosticContext workItemId={terminalWorkItem?.id} />
+      <ModelRecommendationPrompt />
     </>
   )
 }

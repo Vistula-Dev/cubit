@@ -47,7 +47,9 @@ export const preferenceSchema = z
     'ideas.discoveryTarget': conversationModelTargetSchema.nullable().default(null),
     'ideas.specificationTarget': conversationModelTargetSchema.nullable().default(null),
     'ideas.breakdownTarget': conversationModelTargetSchema.nullable().default(null),
-    'conversation.defaultProvider': z.enum(providerIds).default('codex')
+    'conversation.defaultProvider': z.enum(providerIds).default('codex'),
+    // The providers and plans whose model recommendation was last applied or dismissed.
+    'models.recommendationKey': z.string().max(200).nullable().default(null)
   })
   .strict()
 export const settingsSchema = preferenceSchema.extend({

@@ -72,6 +72,8 @@ export const providerStatusSchema = z
     connection: z.enum(['stopped', 'owned', 'external']),
     version: z.string().max(200).nullable(),
     authenticated: z.boolean().nullable(),
+    /** The subscription plan the CLI reports, such as `pro` or `plus`. */
+    plan: z.string().max(100).nullable(),
     models: z.array(providerModelSchema).max(10000),
     allowance: allowanceSchema.nullable(),
     allowanceFailure: z.string().max(300).nullable(),

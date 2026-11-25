@@ -113,6 +113,7 @@ function runtime(id: ProviderId): Runtime {
       connection: 'stopped',
       version: null,
       authenticated: null,
+      plan: null,
       models: [],
       allowance: null,
       allowanceFailure: null,
@@ -526,6 +527,7 @@ export class ProviderManager {
     signal.throwIfAborted()
     const account = await child.request('account/read', {}, accountSchema, 15000, signal)
     runtime.status.authenticated = !!account.account || !account.requiresOpenaiAuth
+    runtime.status.plan = account.account?.planType ?? null
     if (!runtime.status.authenticated)
       throw new Error(
         'Codex is not signed in. Run codex login for this Codex home, then refresh, or import an API key.'
@@ -533,6 +535,7 @@ export class ProviderManager {
     const models: ProviderStatus['models'] = []
     const cursors = new Set<string>()
     let cursor: string | null | undefined
+    let defaultModel: string | undefined
     do {
       signal.throwIfAborted()
       const page = await child.request(
@@ -542,6 +545,7 @@ export class ProviderManager {
         15000,
         signal
       )
+      defaultModel ??= page.data.find(({ isDefault }) => isDefault)?.model
       models.push(
         ...page.data.map((model) => ({
           id: model.model,
@@ -564,7 +568,10 @@ export class ProviderManager {
         throw new Error('Provider model pagination exceeded its limit.')
       if (cursor) cursors.add(cursor)
     } while (cursor)
-    runtime.status.models = [...new Map(models.map((model) => [model.id, model])).values()]
+    // Codex's default model leads the list, so recommendations can pick it without a name.
+    runtime.status.models = [...new Map(models.map((model) => [model.id, model])).values()].sort(
+      (a, b) => Number(b.id === defaultModel) - Number(a.id === defaultModel)
+    )
     runtime.status.allowance = null
     runtime.status.allowanceCheckedAt = null
     await this.readAllowance('codex', signal)
@@ -720,19 +727,20 @@ export class ProviderManager {
 
   private async claude(runtime: Runtime, signal: AbortSignal): Promise<void> {
     let version: string
-    let authenticated: boolean
+    let auth: z.infer<typeof claudeAuthStatusSchema>
     try {
       version = await this.claudeCommand(['--version'], signal)
-      authenticated = claudeAuthStatusSchema.parse(
+      auth = claudeAuthStatusSchema.parse(
         JSON.parse(await this.claudeCommand(['auth', 'status', '--json'], signal))
-      ).loggedIn
+      )
     } catch {
       signal.throwIfAborted()
       throw new Error('Claude Code did not respond. Check the selected claude executable.')
     }
     runtime.status.version = version.trim().split(/\s/)[0]?.slice(0, 200) || null
-    runtime.status.authenticated = authenticated
-    if (!authenticated)
+    runtime.status.authenticated = auth.loggedIn
+    runtime.status.plan = auth.planTier ?? auth.subscriptionType ?? null
+    if (!auth.loggedIn)
       throw new Error('Claude Code is not signed in. Run claude auth login, then refresh.')
     runtime.status.models = claudeCodeModels
     runtime.status.allowance = null
