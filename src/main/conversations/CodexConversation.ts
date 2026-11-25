@@ -173,6 +173,8 @@ export class CodexConversation {
       developerInstructions?: string
       promptOrigin?: 'injected'
       permission?: ConversationPermission
+      // One-shot generations leave no session in the provider's own history.
+      ephemeral?: boolean
       attachments?: ConversationAttachment[]
       attachmentPolicy?: AttachmentPolicy
       saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>
@@ -294,7 +296,7 @@ export class CodexConversation {
               this.record.provider.threadId ? 'thread/resume' : 'thread/start',
               this.record.provider.threadId
                 ? { ...policy, threadId: this.record.provider.threadId }
-                : policy,
+                : { ...policy, ...(options.ephemeral ? { ephemeral: true } : {}) },
               threadStartSchema,
               15000,
               startupController.signal

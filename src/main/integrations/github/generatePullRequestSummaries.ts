@@ -28,7 +28,7 @@ export async function generatePullRequestSummaries(
       connect,
       undefined,
       undefined,
-      { permission: 'restricted' }
+      { permission: 'restricted', ephemeral: true }
     )
     await generator.whenFinished()
     if (generator.projection().turns.at(-1)?.status !== 'completed')

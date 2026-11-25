@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -25,7 +26,8 @@ const sandboxSchema = z.enum(['read-only', 'workspace-write', 'danger-full-acces
 const threadParamsSchema = z.object({
   cwd: z.string().min(1).max(4096),
   sandbox: sandboxSchema.optional(),
-  developerInstructions: z.string().max(200_000).optional()
+  developerInstructions: z.string().max(200_000).optional(),
+  ephemeral: z.boolean().nullish()
 })
 const resumeParamsSchema = threadParamsSchema.extend({ threadId: z.string().min(1).max(500) })
 const inputSchema = z.discriminatedUnion('type', [
@@ -54,6 +56,8 @@ interface OpenCodeThread {
   // Sent once, ahead of the first prompt of a new session; resumed sessions already hold them.
   instructions?: string
   model?: string
+  // Deleted from OpenCode's session history once its single Turn finishes.
+  ephemeral: boolean
   turn?: OpenCodeTurn
 }
 
@@ -128,6 +132,18 @@ export class OpenCodeProcess implements AgentRuntimeProcess {
     this.threads.clear()
     const child = await this.child?.catch(() => undefined)
     await child?.stop()
+  }
+
+  /** Removes a session from OpenCode's history; ACP has no request for it. */
+  private deleteSession(id: string): void {
+    this.threads.delete(id)
+    // Best effort: a failure only leaves the session listed in OpenCode.
+    execFile(
+      this.options.executable,
+      ['session', 'delete', id],
+      { env: this.options.env, cwd: homedir(), timeout: 30000, windowsHide: true },
+      () => undefined
+    )
   }
 
   /** Starts `opencode acp` once and completes the ACP handshake. */
@@ -265,7 +281,8 @@ export class OpenCodeProcess implements AgentRuntimeProcess {
       cwd: params.cwd,
       sandbox: params.sandbox ?? 'read-only',
       instructions: instructions || undefined,
-      model: existing?.model
+      model: existing?.model,
+      ephemeral: params.ephemeral ?? existing?.ephemeral ?? false
     })
     return { thread: { id, cwd: params.cwd } }
   }
@@ -306,7 +323,12 @@ export class OpenCodeProcess implements AgentRuntimeProcess {
       sandbox,
       prompt,
       structuredOutput: Boolean(params.outputSchema),
-      emit: (message) => this.emit(message)
+      emit: (message) => {
+        const handled = this.emit(message)
+        if (thread.ephemeral && 'method' in message && message.method === 'turn/completed')
+          this.deleteSession(thread.id)
+        return handled
+      }
     })
     thread.turn = turn
     return { turn: { id: turn.id, status: 'inProgress', error: null } }
