@@ -158,7 +158,10 @@ function ProviderDisclosure({
   )
 }
 
-const homeLabels = {
+const homeLabels: Record<
+  'codex' | 'claude',
+  Record<'label' | 'placeholder' | 'description', string>
+> = {
   codex: {
     label: 'Codex home',
     placeholder: 'Use default Codex home',
@@ -186,6 +189,8 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
       />
     )
   }
+  // OpenCode has no separate configuration directory setting.
+  if (status.id === 'opencode') return <></>
   const home = homeLabels[status.id]
   return (
     <Stack gap="xs">
