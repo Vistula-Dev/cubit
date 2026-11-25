@@ -22,7 +22,7 @@ export async function generateCommitMessage(
       connect,
       undefined,
       undefined,
-      { permission: 'restricted' }
+      { permission: 'restricted', ephemeral: true }
     )
     await generator.whenFinished()
     const turn = generator.projection().turns.at(-1)

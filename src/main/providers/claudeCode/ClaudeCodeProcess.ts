@@ -47,7 +47,8 @@ const sandboxSchema = z.enum(['read-only', 'workspace-write', 'danger-full-acces
 const threadParamsSchema = z.object({
   cwd: z.string().min(1).max(4096),
   sandbox: sandboxSchema.optional(),
-  developerInstructions: z.string().max(200_000).optional()
+  developerInstructions: z.string().max(200_000).optional(),
+  ephemeral: z.boolean().nullish()
 })
 const resumeParamsSchema = threadParamsSchema.extend({ threadId: z.uuid() })
 const inputSchema = z.discriminatedUnion('type', [
@@ -77,6 +78,8 @@ interface ClaudeThread {
   instructions?: string
   // Whether Claude Code already persisted this session, so later Turns resume it.
   started: boolean
+  // Kept out of Claude Code's session history; such Threads hold a single Turn.
+  ephemeral: boolean
   turn?: ClaudeCodeTurn
 }
 
@@ -209,7 +212,8 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
       cwd: params.cwd,
       sandbox: params.sandbox ?? 'read-only',
       instructions: params.developerInstructions || undefined,
-      started: existing?.started ?? resumed
+      started: existing?.started ?? resumed,
+      ephemeral: params.ephemeral ?? existing?.ephemeral ?? false
     })
     return { thread: { id, cwd: params.cwd } }
   }
@@ -242,6 +246,7 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
       '--permission-mode',
       'default',
       ...(thread.started ? ['--resume', thread.id] : ['--session-id', thread.id]),
+      ...(thread.ephemeral ? ['--no-session-persistence'] : []),
       '--disallowedTools',
       unsupportedTools.join(','),
       ...(sandbox === 'read-only' ? ['--tools', readOnlyTools.join(',')] : []),

@@ -57,7 +57,7 @@ export async function generateReviewChanges(
       connect,
       undefined,
       undefined,
-      { permission: 'restricted' }
+      { permission: 'restricted', ephemeral: true }
     )
     await generator.whenFinished()
     const turn = generator.projection().turns.at(-1)
