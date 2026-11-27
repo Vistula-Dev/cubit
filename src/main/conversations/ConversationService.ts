@@ -1448,7 +1448,22 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       const context = await this.advisoryMethodContext(idea, conversationId, slot, input.target)
       active.generator = context.generator
       if (active.cancelled) throw new Error('Idea generation was cancelled.')
-      const content = await generate({ ...input, ...context })
+      const target = this.targets().find(
+        ({ providerId, modelId }) =>
+          providerId === input.target.providerId && modelId === input.target.modelId
+      )
+      const content = await generate({
+        ...input,
+        ...context,
+        contextTokens:
+          target?.capabilities?.configuredContextTokens ?? target?.capabilities?.maxContextTokens,
+        assertActive: () => {
+          if (active.cancelled) throw new Error('Idea generation was cancelled.')
+        },
+        setActiveGenerator: (generator) => {
+          active.generator = generator
+        }
+      })
       if (active.cancelled) throw new Error('Idea generation was cancelled.')
       return {
         content,

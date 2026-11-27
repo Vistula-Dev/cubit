@@ -1,0 +1,196 @@
+import { randomUUID } from 'node:crypto'
+import { extractSpecificationEvidence } from '../src/main/ideas/specificationEvidence.ts'
+import { generateSpecification } from '../src/main/ideas/generateSpecification.ts'
+import * as generation from '../src/main/ideas/generateIdeaContent.ts'
+import type { IdeaGenerationInput } from '../src/main/ideas/generateIdeaContent.ts'
+import type { ConversationRecord } from '../src/shared/conversations.ts'
+import type { CodexConversation } from '../src/main/conversations/CodexConversation.ts'
+import { z } from 'zod'
+
+afterEach(() => jest.restoreAllMocks())
+
+test('retries when the provider returns the schema rather than evidence data', async () => {
+  const schema = z.object({ entries: z.array(z.string()), conflicts: z.array(z.string()) }).strict()
+  const responses = [
+    JSON.stringify(z.toJSONSchema(schema)),
+    JSON.stringify({ entries: ['decision'], conflicts: [] })
+  ]
+  let current = ''
+  const send = jest.fn(async (_prompt: string) => {
+    void _prompt
+    current = responses.shift()!
+  })
+  const generator = {
+    send,
+    whenFinished: async () => {},
+    projection: () => ({ turns: [{ status: 'completed' }] }),
+    get finalAssistantText() {
+      return current
+    },
+    dispose: () => {}
+  } as unknown as CodexConversation
+  const input = {
+    generator,
+    cwd: '',
+    connect: async () => {
+      throw new Error('Not called')
+    }
+  } as unknown as IdeaGenerationInput
+  const prompt = generation.ideaPrompt(schema, 'Extract evidence', '', {})
+  const result = await generation.runIdeaPrompt(input, schema, prompt, 'Evidence extraction', true)
+  expect(result.entries).toEqual(['decision'])
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(send.mock.calls[1][0]).toContain('You returned the JSON Schema itself')
+})
+
+test('processes an 80 KB discussion with one call per chunk and preserves sources', async () => {
+  const conversationId = randomUUID()
+  const turns = Array.from({ length: 20 }, (_, index) => ({
+    id: randomUUID(),
+    status: 'completed',
+    messages: [
+      {
+        id: randomUUID(),
+        role: 'user',
+        content: `Decision ${index}: ${'a'.repeat(3980)}`,
+        createdAt: new Date(2026, 0, 1, 0, index).toISOString()
+      }
+    ]
+  }))
+  const input = {
+    conversations: [{ id: conversationId, turns } as unknown as ConversationRecord]
+  } as IdeaGenerationInput
+  const request = jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockImplementation(async (_input, _schema, prompt) => {
+      const context = JSON.parse(prompt.split('\nContext:\n')[1]) as {
+        messages: Array<{ source: string }>
+        ledger: unknown[]
+      }
+      return {
+        entries: [
+          {
+            text: `Decision ${context.messages[0].source}`,
+            status: 'accepted',
+            sources: [context.messages[0].source]
+          }
+        ],
+        conflicts: []
+      } as never
+    })
+  const result = await extractSpecificationEvidence(input, 24_000)
+  expect(request).toHaveBeenCalled()
+  expect(request.mock.calls.length).toBeLessThan(30)
+  expect(request.mock.calls.every((call) => Buffer.byteLength(call[2]) <= 24_000)).toBe(true)
+  expect(result.entries).toHaveLength(request.mock.calls.length)
+  expect(result.sources).toHaveLength(20)
+  expect(result.sources[0]).toEqual({
+    conversationId,
+    turnId: turns[0].id,
+    messageId: turns[0].messages[0].id
+  })
+})
+
+test('retains an earlier decision and links both messages when a later chunk conflicts', async () => {
+  const conversationId = randomUUID()
+  const turns = Array.from({ length: 2 }, (_, index) => ({
+    id: randomUUID(),
+    status: 'completed',
+    messages: [
+      {
+        id: randomUUID(),
+        role: 'user',
+        content: `${index} ${'x'.repeat(3500)}`,
+        createdAt: new Date(2026, 0, 1, 0, index).toISOString()
+      }
+    ]
+  }))
+  const input = {
+    conversations: [{ id: conversationId, turns } as unknown as ConversationRecord]
+  } as IdeaGenerationInput
+  jest.spyOn(generation, 'runIdeaPrompt').mockImplementation(async (_input, _schema, prompt) => {
+    const context = JSON.parse(prompt.split('\nContext:\n')[1]) as {
+      messages: Array<{ source: string }>
+      ledger: unknown[]
+    }
+    return (
+      context.ledger.length === 0
+        ? {
+            entries: [{ text: 'Earlier decision', status: 'accepted', sources: ['S1'] }],
+            conflicts: []
+          }
+        : {
+            entries: [],
+            conflicts: [
+              { earlier: 1, text: 'A later request appears inconsistent', sources: ['S2'] }
+            ]
+          }
+    ) as never
+  })
+  const result = await extractSpecificationEvidence(input, 24_000)
+  expect(result.entries[0]).toMatchObject({
+    text: 'Earlier decision',
+    status: 'accepted',
+    sources: ['S1']
+  })
+  expect(result.entries.find((entry) => entry.status === 'unresolved')).toMatchObject({
+    sources: ['S1', 'S2']
+  })
+})
+
+test('drafts a long discussion and resolves cited labels to original messages', async () => {
+  const conversationId = randomUUID()
+  const turnId = randomUUID()
+  const messageId = randomUUID()
+  const input = {
+    idea: { title: 'Example', objective: 'Build it', findings: [], questions: [], revisions: [] },
+    conversations: [
+      {
+        id: conversationId,
+        turns: [
+          {
+            id: turnId,
+            status: 'completed',
+            messages: [
+              {
+                id: messageId,
+                role: 'user',
+                content: 'x'.repeat(30_000),
+                createdAt: '2026-01-01T00:00:00.000Z'
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  } as unknown as IdeaGenerationInput
+  jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockImplementation(async (_input, _schema, prompt, _stage, final) => {
+      if (final)
+        return {
+          problem: 'Problem',
+          intendedBehavior: 'Behavior',
+          constraints: '',
+          nonGoals: '',
+          sources: ['S1'],
+          requirements: [
+            {
+              existingId: null,
+              text: 'Requirement',
+              acceptanceCriteria: ['Criterion'],
+              sources: ['S1']
+            }
+          ]
+        } as never
+      const context = JSON.parse(prompt.split('\nContext:\n')[1]) as { ledger: unknown[] }
+      return {
+        entries: context.ledger.length
+          ? []
+          : [{ text: 'Requirement', status: 'accepted', sources: ['S1'] }],
+        conflicts: []
+      } as never
+    })
+  const result = await generateSpecification(input)
+  expect(result.requirements[0].sources).toEqual([{ conversationId, turnId, messageId }])
+})

@@ -22,6 +22,11 @@ import {
 import { SourceLinks } from './IdeaSources'
 import { IdeaIconButton } from './IdeaIconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
+import {
+  ideaDiscussionBytes,
+  ideaDiscussionMaxBytes,
+  ideaDiscussionWarningBytes
+} from '../../../shared/ideaDiscussionSize'
 
 function HumanAnswerInput({ answer }: { answer: string | null }): React.JSX.Element {
   const input = useRef<HTMLTextAreaElement>(null)
@@ -178,6 +183,7 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
   const discussed = props.conversations.some((conversation) =>
     conversation.turns.some((turn) => turn.status === 'completed')
   )
+  const discussionBytes = ideaDiscussionBytes(props.conversations)
   return (
     <Stack gap="xs">
       <Title order={3} size="h5">
@@ -190,6 +196,13 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
             ? 'No saved specification yet.'
             : 'Start with a conversation about your idea.'}
       </Text>
+      {discussionBytes >= ideaDiscussionWarningBytes && (
+        <Text size="sm" role="status" className="!text-foreground-secondary">
+          {discussionBytes > ideaDiscussionMaxBytes
+            ? 'This discussion exceeds the 100 KB limit for drafting a specification.'
+            : `This discussion is approaching the 100 KB limit for drafting a specification (${Math.floor(discussionBytes / 1000)} KB).`}
+        </Text>
+      )}
       {blocking > 0 && (
         <Text size="xs">
           {blocking} open question{blocking === 1 ? '' : 's'} block review.
