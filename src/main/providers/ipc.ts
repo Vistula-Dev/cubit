@@ -59,7 +59,8 @@ export async function registerProviders(
     (workItemId) => projects.prepareWorkItemExecutionDirectory(workItemId),
     (input, signal) => manager.estimateDifficulty(input, signal),
     (workItemId) => projects.beforeWorkItemExecution(workItemId),
-    (key) => settings?.snapshot().settings[key] ?? null
+    (key) => settings?.snapshot().settings[key] ?? null,
+    () => settings?.snapshot().settings['git.removeAgentCredits'] ?? true
   )
   const ideas = new IdeaService(persistence, projects, conversations)
   ipcMain.handle('ideas:request', async (event, input: unknown) => {

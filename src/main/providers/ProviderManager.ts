@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
-import type { AppSettings } from '../../shared/settings.ts'
+import { defaultSettings, type AppSettings } from '../../shared/settings.ts'
 import {
   agentRunSnapshotSchema,
   type AgentRunSnapshot,
@@ -695,7 +695,10 @@ export class ProviderManager {
     this.claudeCode = new ClaudeCodeProcess({
       executable,
       env: claudeCodeEnvironment(configDirectory),
-      configDirectory: configDirectory ?? join(homedir(), '.claude')
+      configDirectory: configDirectory ?? join(homedir(), '.claude'),
+      removeAgentCredits: () =>
+        this.store.settings?.snapshot().settings['git.removeAgentCredits'] ??
+        defaultSettings['git.removeAgentCredits']
     })
     this.trackAllowance('claude', this.claudeCode)
     this.runtimes.claude.status.connection = 'owned'

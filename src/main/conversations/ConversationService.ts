@@ -6,6 +6,7 @@ import {
 import { discoverProjectStandards, resolveStandardFile } from '../projects/projectStandards.ts'
 import { GitHubWorkspace } from '../integrations/github/GitHubWorkspace.ts'
 import { generateCommitMessage } from './generateCommitMessage.ts'
+import { removeAgentCredits } from '../../shared/removeAgentCredits.ts'
 import { generateBreakdown } from '../ideas/generateBreakdown.ts'
 import { generateProjectDefaults } from '../ideas/generateProjectDefaults.ts'
 import type { IdeaProjectDefaults } from '../../shared/ideas.ts'
@@ -157,8 +158,14 @@ export class ConversationService {
     ) => Promise<void> = async () => {},
     private readonly preferredTarget: (
       key: 'git.commitMessageTarget' | 'ideas.discussionTarget'
-    ) => Conversation['target'] = () => null
+    ) => Conversation['target'] = () => null,
+    private readonly removeCredits: () => boolean = () => true
   ) {}
+
+  private async commitMessage(...input: Parameters<typeof generateCommitMessage>): Promise<string> {
+    const message = await generateCommitMessage(...input)
+    return this.removeCredits() ? removeAgentCredits(message) : message
+  }
 
   private recoverCitations(conversation: Conversation): void {
     const threadId = conversation.provider.threadId
@@ -2628,7 +2635,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         const tree = await this.snapshotTree(workingDirectory)
         const pending = await repositoryChanges(workingDirectory, 'HEAD')
         const project = workItemState.value.projects.find(({ id }) => id === workItem.projectId)!
-        const message = await generateCommitMessage(
+        const message = await this.commitMessage(
           workItem.projectId,
           workingDirectory,
           this.preferredTarget('git.commitMessageTarget') ?? run.profile.target,
@@ -3113,7 +3120,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       const pending = await repositoryChanges(cwd, 'HEAD')
       if (pending.changedFiles.length) {
         const tree = await this.snapshotTree(cwd)
-        const message = await generateCommitMessage(
+        const message = await this.commitMessage(
           item.projectId,
           cwd,
           this.preferredTarget('git.commitMessageTarget') ?? run.profile.target,

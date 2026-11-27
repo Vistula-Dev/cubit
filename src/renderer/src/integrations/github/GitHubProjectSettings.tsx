@@ -1,4 +1,9 @@
-import { Button, Group, Select, Stack, Text } from '@mantine/core'
+import { Button, Group, Select, Stack, Switch, Text, Tooltip } from '@mantine/core'
+import {
+  githubMergeMethods,
+  type GitHubMergeMethod
+} from '../../../../shared/integrations/github/contracts'
+import { githubMergeMethodLabels } from '../../../../shared/integrations/github/mergeReadiness'
 import { ArrowClockwiseIcon, XIcon } from '@phosphor-icons/react'
 import { useId, useRef, useState } from 'react'
 import { FieldAction, FieldHeader } from '../../components/FieldHeader'
@@ -103,6 +108,73 @@ function TargetBranchFields({ form }: { form: RepositoryForm }): React.JSX.Eleme
   )
 }
 
+function MergeMethodField({ form }: { form: RepositoryForm }): React.JSX.Element {
+  const id = useId()
+  const allowed = form.discovery.mergeOptions?.methods ?? githubMergeMethods
+  return (
+    <Stack gap="xs">
+      <FieldHeader
+        id={id}
+        label="Default merge method"
+        description="Preselected by the Merge button and used by auto-merge. Only methods the repository allows can be chosen."
+        onReset={() => form.selectMergeMethod('squash')}
+        resetDisabled={form.busy || form.mergeMethod === 'squash' || !allowed.includes('squash')}
+      />
+      <Select
+        id={id}
+        aria-label="Default merge method"
+        allowDeselect={false}
+        classNames={selectClasses}
+        data={githubMergeMethods.map((method) => ({
+          value: method,
+          label: githubMergeMethodLabels[method],
+          disabled: !allowed.includes(method)
+        }))}
+        value={form.mergeMethod}
+        onChange={(value) => value && form.selectMergeMethod(value as GitHubMergeMethod)}
+        disabled={form.busy || form.discovery.loading || Boolean(form.discovery.error)}
+      />
+    </Stack>
+  )
+}
+
+function AutoMergeField({ form }: { form: RepositoryForm }): React.JSX.Element {
+  const id = useId()
+  const allowed = form.discovery.mergeOptions?.autoMergeAllowed === true
+  return (
+    <Stack gap="xs">
+      <FieldHeader
+        id={id}
+        label="Auto-merge after successful Review"
+        description="Enable GitHub auto-merge on pull requests opened after a successful Review. GitHub merges once required checks and reviewers pass."
+      />
+      <Tooltip
+        label="Turn on “Allow auto-merge” in the GitHub repository settings first."
+        disabled={allowed || form.autoMerge}
+      >
+        <span className="self-start">
+          <Switch
+            id={id}
+            aria-label="Auto-merge after successful Review"
+            checked={form.autoMerge}
+            disabled={form.busy || (!allowed && !form.autoMerge)}
+            onChange={(event) => form.setAutoMerge(event.currentTarget.checked)}
+            styles={{
+              track: {
+                backgroundColor: form.autoMerge
+                  ? 'var(--color-foreground-secondary)'
+                  : 'var(--color-background-secondary)',
+                borderColor: 'var(--color-foreground-secondary)'
+              },
+              thumb: { backgroundColor: 'var(--color-foreground)' }
+            }}
+          />
+        </span>
+      </Tooltip>
+    </Stack>
+  )
+}
+
 function RepositoryDropdown({
   id,
   reply,
@@ -188,7 +260,11 @@ function RepositoryFormControls({
         </Text>
       )}
       {form.remote ? (
-        <TargetBranchFields form={form} />
+        <>
+          <TargetBranchFields form={form} />
+          <MergeMethodField form={form} />
+          <AutoMergeField form={form} />
+        </>
       ) : (
         <Text size="sm">Choose a repository to load its branches.</Text>
       )}
