@@ -77,12 +77,10 @@ test.each([
 ])(
   'uses bounded discussion evidence when no current reviewed specification exists',
   async (reviewed, recent) => {
-    const extract = jest
-      .spyOn(evidence, 'extractSpecificationEvidence')
-      .mockResolvedValue({
-        entries: [{ text: 'Electron', status: 'accepted', sources: ['S1'] }],
-        sources: []
-      })
+    const extract = jest.spyOn(evidence, 'extractSpecificationEvidence').mockResolvedValue({
+      entries: [{ text: 'Electron', status: 'accepted', sources: ['S1'] }],
+      sources: []
+    })
     const request = jest
       .spyOn(generation, 'runIdeaPrompt')
       .mockResolvedValue({ name: 'Roster', description: 'Desktop application' })
