@@ -86,7 +86,8 @@ export async function runIdeaPrompt<T extends z.ZodType>(
   let feedback = ''
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      return await runIdeaPromptOnce(input, schema, prompt + feedback, stage, final)
+      const request = feedback ? prompt.replace('\nContext:\n', `${feedback}\nContext:\n`) : prompt
+      return await runIdeaPromptOnce(input, schema, request, stage, final)
     } catch (error) {
       if (!(error instanceof InvalidIdeaResponse)) throw error
       if (attempt === 2)

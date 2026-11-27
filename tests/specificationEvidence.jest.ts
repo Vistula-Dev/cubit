@@ -41,6 +41,7 @@ test('retries when the provider returns the schema rather than evidence data', a
   expect(result.entries).toEqual(['decision'])
   expect(send).toHaveBeenCalledTimes(2)
   expect(send.mock.calls[1][0]).toContain('You returned the JSON Schema itself')
+  expect(JSON.parse(send.mock.calls[1][0].split('\nContext:\n')[1])).toEqual({})
 })
 
 test('processes an 80 KB discussion with one call per chunk and preserves sources', async () => {
