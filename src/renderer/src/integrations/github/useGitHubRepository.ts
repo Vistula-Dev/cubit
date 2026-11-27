@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { GitHubMergeOptions } from '../../../../shared/integrations/github/contracts'
 
 interface RepositoryBranches {
   branches: string[]
   defaultBranch: string | null
+  mergeOptions: GitHubMergeOptions | null
   loading: boolean
   error: string
 }
@@ -18,6 +20,7 @@ export function useGitHubRepository(
     key: '',
     branches: [],
     defaultBranch: null,
+    mergeOptions: null,
     loading: true,
     error: ''
   })
@@ -46,6 +49,7 @@ export function useGitHubRepository(
         key: `${projectId}:${remote}`,
         branches: reply.branches,
         defaultBranch: reply.defaultBranch,
+        mergeOptions: reply.mergeOptions ?? null,
         loading: false,
         error: ''
       })
@@ -74,5 +78,5 @@ export function useGitHubRepository(
   }, [refresh, refreshVersion, invalidate, remote])
   return result.key === `${projectId}:${remote}`
     ? { ...result, refresh }
-    : { branches: [], defaultBranch: null, loading: true, error: '', refresh }
+    : { branches: [], defaultBranch: null, mergeOptions: null, loading: true, error: '', refresh }
 }

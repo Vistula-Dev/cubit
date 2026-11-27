@@ -24,6 +24,7 @@ import { providerIds, providerNames, type ProviderId } from '../../../shared/pro
 import { modelTargetName } from '../utils/modelTargetName'
 import { useSavedState } from '../utils/useSavedState'
 import { conversationSelectOpenClassName } from './conversationSelectAppearance'
+import { OpenCodeIcon } from './OpenCodeIcon'
 
 interface ModelPickerProps {
   disabled: boolean
@@ -35,9 +36,11 @@ interface ModelPickerProps {
   onSelect: (target: ConversationModelTarget) => void
 }
 
-const providerIcons: Record<ProviderId, Icon> = {
+// Phosphor icons and the OpenCode mark share these props.
+const providerIcons: Record<ProviderId, Icon | typeof OpenCodeIcon> = {
   codex: OpenAiLogoIcon,
   claude: AsteriskIcon,
+  opencode: OpenCodeIcon,
   ollama: CpuIcon,
   lmstudio: CpuIcon
 }
@@ -48,7 +51,12 @@ function targetValue(target: Pick<ConversationModelTarget, 'providerId' | 'model
 
 // Only hosted runtimes carry a brand mark on the closed picker.
 function selectedIcon(target: ConversationModelTarget | null | undefined): React.ReactNode {
-  if (target?.providerId !== 'codex' && target?.providerId !== 'claude') return undefined
+  if (
+    target?.providerId !== 'codex' &&
+    target?.providerId !== 'claude' &&
+    target?.providerId !== 'opencode'
+  )
+    return undefined
   const Icon = providerIcons[target.providerId]
   return <Icon size={18} />
 }

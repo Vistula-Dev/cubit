@@ -10,6 +10,8 @@ import { usePreferenceDraft, type PreferenceDraft } from '../utils/usePreference
 import { PreferenceControl } from './PreferenceControl'
 import { preferenceFields, type PreferenceField } from '../models/preferenceFields'
 import { SettingsJson, settingsButtonClass as buttonClass } from './SettingsJson'
+import { RecommendedModelsAction } from './RecommendedModelsAction'
+import type { ProviderStatus } from '../../../shared/providers'
 
 type PreferenceCategory = 'general' | 'appearance' | 'agents' | 'terminal'
 type SettingsTab =
@@ -57,6 +59,7 @@ interface SettingsContentProps {
   initialTab?: 'general' | 'diagnostics'
   providers: ReactNode
   updates: ReactNode
+  statuses: ProviderStatus[]
   search: string
   onSearch: (value: string) => void
   onClose: () => void
@@ -129,14 +132,19 @@ function PreferenceList({
 function PreferencePanel({
   category,
   search,
-  draft
+  draft,
+  statuses
 }: {
   category: PreferenceCategory
   search: string
   draft: PreferenceDraft
+  statuses: ProviderStatus[]
 }): React.JSX.Element {
   return (
     <Stack>
+      {category === 'agents' && !search && (
+        <RecommendedModelsAction statuses={statuses} draft={draft} />
+      )}
       <PreferenceList category={category} search={search} draft={draft} />
       <Group justify="flex-end">
         <Button
@@ -175,7 +183,8 @@ function SettingsPanels({
   providers,
   updates,
   search,
-  draft
+  draft,
+  statuses
 }: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
   const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'general')
   useEffect(() => {
@@ -197,7 +206,7 @@ function SettingsPanels({
       <SettingsTabList />
       {preferenceCategories.map(({ value }) => (
         <Tabs.Panel key={value} value={value}>
-          <PreferencePanel category={value} search={search} draft={draft} />
+          <PreferencePanel category={value} search={search} draft={draft} statuses={statuses} />
         </Tabs.Panel>
       ))}
       <Tabs.Panel value="providers">{providers}</Tabs.Panel>

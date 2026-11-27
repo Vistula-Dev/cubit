@@ -17,7 +17,7 @@ import {
 } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import type { ProjectData, WorkItemData } from '../src/shared/projects'
-import type { ProviderConfig } from '../src/shared/providers'
+import { providerNames, type ProviderConfig } from '../src/shared/providers'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { expectTerminalRetained, rememberTerminal } from './terminalRetention'
 import { restoreProjectConversation } from './restoreProjectConversation'
@@ -216,12 +216,15 @@ async function configureFakeCodex(): Promise<void> {
     effort: ''
   })
   await writeFile(
-    join(userData, 'providers.json'),
+    join(userData, 'settings.json'),
     JSON.stringify({
-      codex: config(true, executable),
-      ollama: config(false),
-      lmstudio: { ...config(false), port: 1234 },
-      credential: null
+      providers: {
+        codex: config(true, executable),
+        ollama: config(false),
+        lmstudio: { ...config(false), port: 1234 }
+      },
+      // Tests that do not cover model recommendations start with the prompt already answered.
+      'models.recommendationKey': 'codex:unknown'
     })
   )
 }
@@ -3755,6 +3758,64 @@ test('provider settings show remaining quota, keep drafts between providers, and
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'provider-settings.png')
   })
+})
+
+test('recommended models are offered once for connected providers and fill only empty steps', async () => {
+  const manual = { providerId: 'codex', modelId: 'text-model', effort: null } as const
+  await page.evaluate(
+    (review) =>
+      window.api.settings.request({
+        action: 'patch',
+        patch: { 'models.recommendationKey': null, 'review.target': review }
+      }),
+    manual
+  )
+  const dialog = page.getByRole('dialog', { name: 'Recommended models', exact: true })
+  await expect(dialog).toBeVisible({ timeout: 20_000 })
+  const rows = dialog.getByRole('list', { name: 'Recommended models' }).getByRole('listitem')
+  await expect(rows).toHaveCount(9)
+  await expect(rows.filter({ hasText: 'Implementation model' })).toContainText(
+    'Fake Model · Codex · high effort'
+  )
+  await expect(rows.filter({ hasText: 'Review model' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  const { settings } = await page.evaluate(() => window.api.settings.request({ action: 'read' }))
+  expect(settings['implementation.target']).toEqual({
+    providerId: 'codex',
+    modelId: 'fake-model',
+    effort: 'high'
+  })
+  expect(settings['git.commitMessageTarget']?.effort).toBe('low')
+  expect(settings['review.target']).toEqual(manual)
+  expect(settings['models.recommendationKey']).toBe('codex:unknown')
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('tab', { name: 'Agents', exact: true }).click()
+  await modal.getByRole('button', { name: 'Use recommended models', exact: true }).click()
+  await expect(dialog.getByText(/Every step already has a model/)).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled()
+})
+
+test('every provider card opens its connection settings without logging an app error', async () => {
+  const appErrors = async (): Promise<number> =>
+    (await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))).reports
+      .filter(({ trigger }) => trigger === 'app-error')
+      .reduce((total, { occurrences }) => total + occurrences, 0)
+  const before = await appErrors()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
+  for (const name of Object.values(providerNames)) {
+    await modal.getByRole('tab', { name, exact: true }).click()
+    const panel = modal.getByRole('tabpanel', { name, exact: true })
+    await panel.getByText('Connection settings', { exact: true }).click()
+    await expect(panel.getByRole('textbox', { name: 'Executable path', exact: true })).toBeVisible()
+  }
+  // A render crash blanks the window and is recorded by Diagnostics as an app error.
+  expect(await appErrors()).toBe(before)
+  await page.keyboard.press('Escape')
 })
 
 test('project creator initializes an opt-in repository using the saved parent location and editable kebab name', async () => {

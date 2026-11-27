@@ -109,4 +109,8 @@ export const claudeStreamLineSchema = z.discriminatedUnion('type', [
 ])
 export type ClaudeStreamLine = z.infer<typeof claudeStreamLineSchema>
 
-export const claudeAuthStatusSchema = z.object({ loggedIn: z.boolean() })
+export const claudeAuthStatusSchema = z.object({
+  loggedIn: z.boolean(),
+  planTier: z.string().max(100).nullish(),
+  subscriptionType: z.string().max(100).nullish()
+})

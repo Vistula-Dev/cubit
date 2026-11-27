@@ -55,16 +55,24 @@ export const remoteRepositorySchema = z.object({
   name: z.string(),
   owner: z.object({ login: z.string() }),
   default_branch: z.string(),
-  permissions: z.object({ push: z.boolean() }).optional()
+  permissions: z.object({ push: z.boolean() }).optional(),
+  allow_squash_merge: z.boolean().optional(),
+  allow_merge_commit: z.boolean().optional(),
+  allow_rebase_merge: z.boolean().optional(),
+  allow_auto_merge: z.boolean().optional()
 })
 export const remotePullRequestSchema = z.object({
   number: z.number().int().positive(),
+  node_id: z.string().optional(),
   title: z.string(),
   body: z.string().nullable(),
   html_url: z.url(),
   state: z.enum(['open', 'closed']),
   draft: z.boolean(),
   merged_at: z.string().nullable(),
+  // Only single pull request responses include mergeability.
+  mergeable_state: z.string().optional(),
+  auto_merge: z.object({}).loose().nullable().optional(),
   head: z.object({
     ref: z.string(),
     sha: z.string(),

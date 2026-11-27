@@ -43,11 +43,14 @@ export const preferenceSchema = z
     'review.target': conversationModelTargetSchema.nullable().default(null),
     'git.commitMessageTarget': conversationModelTargetSchema.nullable().default(null),
     'git.pullRequestSummaryTarget': conversationModelTargetSchema.nullable().default(null),
+    'git.removeAgentCredits': z.boolean().default(true),
     'ideas.discussionTarget': conversationModelTargetSchema.nullable().default(null),
     'ideas.discoveryTarget': conversationModelTargetSchema.nullable().default(null),
     'ideas.specificationTarget': conversationModelTargetSchema.nullable().default(null),
     'ideas.breakdownTarget': conversationModelTargetSchema.nullable().default(null),
-    'conversation.defaultProvider': z.enum(providerIds).default('codex')
+    'conversation.defaultProvider': z.enum(providerIds).default('codex'),
+    // The providers and plans whose model recommendation was last applied or dismissed.
+    'models.recommendationKey': z.string().max(200).nullable().default(null)
   })
   .strict()
 export const settingsSchema = preferenceSchema.extend({
@@ -55,6 +58,7 @@ export const settingsSchema = preferenceSchema.extend({
     .object({
       codex: providerConfigSchema.default(defaultProviderConfig('codex')),
       claude: providerConfigSchema.default(defaultProviderConfig('claude')),
+      opencode: providerConfigSchema.default(defaultProviderConfig('opencode')),
       ollama: providerConfigSchema.default(defaultProviderConfig('ollama')),
       lmstudio: providerConfigSchema.default(defaultProviderConfig('lmstudio'))
     })
@@ -62,6 +66,7 @@ export const settingsSchema = preferenceSchema.extend({
     .default({
       codex: defaultProviderConfig('codex'),
       claude: defaultProviderConfig('claude'),
+      opencode: defaultProviderConfig('opencode'),
       ollama: defaultProviderConfig('ollama'),
       lmstudio: defaultProviderConfig('lmstudio')
     })

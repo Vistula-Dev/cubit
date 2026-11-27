@@ -457,6 +457,8 @@ test('accepting plans starts a separate iterative implementation, commits only o
     ).toBe(true)
     await waitFor(() => latest()?.status === 'failed')
     const failedCount = latest()!.turns.length
+    // A pending save of the failed turn would otherwise overwrite the simulated closure below.
+    await service.flush()
     // Simulate an application closing mid-turn; restore retains partial output and cursor.
     await persistence.update((state) => ({
       ok: true,

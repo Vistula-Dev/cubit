@@ -65,7 +65,8 @@ export function registerIntegrations(
       } finally {
         providers.releaseImplementationRun(reservation)
       }
-    }
+    },
+    () => settings.snapshot().settings['git.removeAgentCredits']
   )
   projects.codeDependencyEvidence = (projectId, blockers) =>
     github.codeDependencyEvidence(projectId, blockers)

@@ -9,6 +9,14 @@ const branch = z
   .min(1)
   .max(255)
   .refine((value) => !value.startsWith('-') && !/[\s~^:?*[\\]/.test(value))
+export const githubMergeMethods = ['squash', 'merge', 'rebase'] as const
+export const githubMergeMethodSchema = z.enum(githubMergeMethods)
+export const githubMergeOptionsSchema = z
+  .object({
+    methods: z.array(githubMergeMethodSchema),
+    autoMergeAllowed: z.boolean()
+  })
+  .strict()
 export const githubAccountSchema = z
   .object({ id: z.number().int().positive(), login: z.string(), avatarUrl: z.url() })
   .strict()
@@ -19,7 +27,9 @@ export const githubBindingSchema = z
     owner: name,
     repository: name,
     remote: name,
-    baseBranch: branch
+    baseBranch: branch,
+    mergeMethod: githubMergeMethodSchema.default('squash'),
+    autoMerge: z.boolean().default(false)
   })
   .strict()
 export const githubPullRequestSchema = z
@@ -33,6 +43,9 @@ export const githubPullRequestSchema = z
     headBranch: z.string(),
     baseBranch: z.string(),
     headCommit: z.string(),
+    // GitHub's mergeable_state; null until GitHub reports it for a single pull request.
+    mergeState: z.string().nullable().default(null),
+    autoMerge: z.boolean().default(false),
     syncedAt: z.iso.datetime()
   })
   .strict()
@@ -93,7 +106,14 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('project'), projectId: z.uuid() }).strict(),
   z.object({ action: z.literal('repository'), projectId: z.uuid(), remote: name }).strict(),
   z
-    .object({ action: z.literal('bind'), projectId: z.uuid(), remote: name, baseBranch: branch })
+    .object({
+      action: z.literal('bind'),
+      projectId: z.uuid(),
+      remote: name,
+      baseBranch: branch,
+      mergeMethod: githubMergeMethodSchema.optional(),
+      autoMerge: z.boolean().optional()
+    })
     .strict(),
   z.object({ action: z.literal('unbind'), projectId: z.uuid() }).strict(),
   z.object({ action: z.literal('workItem'), projectId: z.uuid(), workItemId: z.uuid() }).strict(),
@@ -137,6 +157,24 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
+      action: z.literal('mergePullRequest'),
+      projectId: z.uuid(),
+      workItemId: z.uuid(),
+      method: githubMergeMethodSchema,
+      headCommit: z.string().regex(/^[0-9a-f]{40,64}$/)
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('setAutoMerge'),
+      projectId: z.uuid(),
+      workItemId: z.uuid(),
+      enabled: z.boolean(),
+      headCommit: z.string().regex(/^[0-9a-f]{40,64}$/)
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('linkPullRequest'),
       projectId: z.uuid(),
       workItemId: z.uuid(),
@@ -155,6 +193,8 @@ export const githubReplySchema = z.discriminatedUnion('ok', [
       publication: githubBranchPublicationStatusSchema.optional(),
       defaultBranch: branch.optional(),
       branches: z.array(branch).optional(),
+      mergeOptions: githubMergeOptionsSchema.optional(),
+      reviewedCommit: z.string().nullable().optional(),
       remotes: z
         .array(z.object({ name: z.string(), owner: z.string(), repository: z.string() }).strict())
         .optional(),
@@ -175,6 +215,8 @@ export const githubReplySchema = z.discriminatedUnion('ok', [
     })
     .strict()
 ])
+export type GitHubMergeMethod = z.infer<typeof githubMergeMethodSchema>
+export type GitHubMergeOptions = z.infer<typeof githubMergeOptionsSchema>
 export type GitHubAccount = z.infer<typeof githubAccountSchema>
 export type GitHubBinding = z.infer<typeof githubBindingSchema>
 export type GitHubPullRequest = z.infer<typeof githubPullRequestSchema>

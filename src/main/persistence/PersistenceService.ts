@@ -74,7 +74,12 @@ export class PersistenceService {
     await rm(this.attachmentDirectory(conversationId), { recursive: true, force: true })
   }
 
-  async load(): Promise<PersistenceResult<PersistedAppState>> {
+  // Reads share the save queue: on Windows, replacing the file fails while it is open for reading.
+  load(): Promise<PersistenceResult<PersistedAppState>> {
+    return this.enqueue(() => this.read())
+  }
+
+  private async read(): Promise<PersistenceResult<PersistedAppState>> {
     const result = await this.stateFile.read(this.emptyDocument())
     if (!result.ok) return result
 
@@ -91,16 +96,14 @@ export class PersistenceService {
     change: (state: PersistedAppState) => PersistenceResult<PersistedAppState>
   ): Promise<PersistenceResult<void>> {
     return this.enqueue(async () => {
-      const current = await this.load()
+      const current = await this.read()
       if (!current.ok) return current
       const next = change(current.value)
       return next.ok ? this.saveNow(next.value, current.value) : next
     })
   }
 
-  private async enqueue(
-    operation: () => Promise<PersistenceResult<void>>
-  ): Promise<PersistenceResult<void>> {
+  private async enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const save = this.saveQueue.then(operation)
     this.saveQueue = save.then(
       () => undefined,

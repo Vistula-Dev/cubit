@@ -1,12 +1,13 @@
 import { z } from 'zod'
 import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 
-export const providerIds = ['codex', 'claude', 'ollama', 'lmstudio'] as const
+export const providerIds = ['codex', 'claude', 'opencode', 'ollama', 'lmstudio'] as const
 export const providerIdSchema = z.enum(providerIds)
 export type ProviderId = z.infer<typeof providerIdSchema>
 export const providerNames: Record<ProviderId, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
+  opencode: 'OpenCode',
   ollama: 'Ollama',
   lmstudio: 'LM Studio'
 }
@@ -71,6 +72,8 @@ export const providerStatusSchema = z
     connection: z.enum(['stopped', 'owned', 'external']),
     version: z.string().max(200).nullable(),
     authenticated: z.boolean().nullable(),
+    /** The subscription plan the CLI reports, such as `pro` or `plus`. */
+    plan: z.string().max(100).nullable(),
     models: z.array(providerModelSchema).max(10000),
     allowance: allowanceSchema.nullable(),
     allowanceFailure: z.string().max(300).nullable(),

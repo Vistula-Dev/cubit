@@ -1,6 +1,6 @@
-import { access, realpath, stat } from 'node:fs/promises'
+import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import type { ProviderId } from '../../shared/providers.ts'
 
@@ -37,6 +37,16 @@ function codexNpmBinaries(directory: string): string[] {
   ]
 }
 
+// npm and pnpm install OpenCode on Windows as a `.cmd` shim that names the real executable.
+export async function openCodeShimBinaries(shim: string): Promise<string[]> {
+  const source = await readFile(shim, 'utf8').catch(() => '')
+  const target = source.match(/"%(?:~dp0|dp0%)\\?([^"%]+\.exe)"/i)?.[1]
+  return [
+    ...(target ? [resolve(dirname(shim), target.replaceAll('\\', '/'))] : []),
+    join(dirname(shim), 'node_modules', 'opencode-ai', 'bin', 'opencode.exe')
+  ]
+}
+
 export async function discoverExecutable(
   id: ProviderId,
   configured: string
@@ -56,6 +66,8 @@ export async function discoverExecutable(
     directories.push(
       join(homedir(), '.local', 'bin'),
       join(homedir(), '.lmstudio', 'bin'),
+      // The OpenCode install script.
+      join(homedir(), '.opencode', 'bin'),
       '/usr/local/bin',
       '/opt/homebrew/bin'
     )
@@ -64,12 +76,22 @@ export async function discoverExecutable(
         candidate,
         ...(windows && id === 'codex' && /codex\.(cmd|ps1)$/i.test(candidate)
           ? codexNpmBinaries(dirname(candidate))
+          : []),
+        ...(windows && id === 'opencode' && /\.cmd$/i.test(candidate)
+          ? await openCodeShimBinaries(candidate)
           : [])
       ]
-    : directories.flatMap((directory) => [
-        join(directory, windows ? `${executable}.exe` : executable),
-        ...(windows && id === 'codex' ? codexNpmBinaries(directory) : [])
-      ])
+    : (
+        await Promise.all(
+          directories.map(async (directory) => [
+            join(directory, windows ? `${executable}.exe` : executable),
+            ...(windows && id === 'codex' ? codexNpmBinaries(directory) : []),
+            ...(windows && id === 'opencode'
+              ? await openCodeShimBinaries(join(directory, 'opencode.cmd'))
+              : [])
+          ])
+        )
+      ).flat()
   for (const file of candidates) {
     if (!isAbsolute(file) || (windows && !file.toLowerCase().endsWith('.exe'))) continue
     try {

@@ -299,7 +299,7 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
   })
 ])
 export const accountSchema = z.object({
-  account: z.object({ type: z.string() }).nullable(),
+  account: z.object({ type: z.string(), planType: z.string().max(100).nullish() }).nullable(),
   requiresOpenaiAuth: z.boolean()
 })
 export const modelsPageSchema = z.object({
@@ -312,6 +312,7 @@ export const modelsPageSchema = z.object({
           z.object({ reasoningEffort: z.string().min(1).max(100) })
         ),
         defaultReasoningEffort: z.string().min(1).max(100).nullable().optional(),
+        isDefault: z.boolean().optional(),
         inputModalities: z.array(z.string().max(100)).max(100).optional()
       })
     )

@@ -11,6 +11,7 @@ import { GitHubCreatePullRequestModal } from './GitHubCreatePullRequestModal'
 import { GitHubPublishModal } from './GitHubPublishModal'
 import { GitHubReviewOverrideModal } from './GitHubReviewOverrideModal'
 import { GitHubPullRequestPicker } from './GitHubPullRequestPicker'
+import { GitHubMergeControls } from './GitHubMergeControls'
 import { usePublicationReadiness } from './usePublicationReadiness'
 import type { useGitHubBranchPublication } from './useGitHubBranchPublication'
 import { GitHubBranchStatusBadge } from './GitHubStatusBadge'
@@ -281,6 +282,7 @@ function PublicationActions({
         blocker={blocker}
         onPublish={onPublish}
       />
+      <GitHubMergeControls {...scope} reply={reply} refresh={refresh} />
       {reviewRequired && !pr && <ReviewOverrideAction published={published} onClick={onOverride} />}
       {detailed && (
         <PublishedActions

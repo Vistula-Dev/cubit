@@ -80,6 +80,8 @@ export async function generateIdeaContent<T extends z.ZodType>(
         validateMethod: input.validateMethod,
         promptOrigin: 'injected',
         permission: 'restricted',
+        // A supplied generator is a kept advisory Conversation that may be continued.
+        ephemeral: !input.generator,
         developerInstructions:
           'Synthesize supplied discussion only. Do not use tools, write files, implement changes, publish, or cause external side effects. Produce suggestions for human review; never adopt decisions, answer questions, or mark specifications reviewed.'
       }
