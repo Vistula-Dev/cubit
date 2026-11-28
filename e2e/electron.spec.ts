@@ -127,7 +127,7 @@ lines.on('line', (line) => {
         constraints: context.questions.filter(question => !question.answer).map(question => question.text).join('\n'),
         nonGoals: '', sources: [latest.source]
       })
-      if (latest.text === 'FAIL_SPECIFICATION') specificationResponse = 'invalid JSON'
+      if (latest.text === 'FAIL_SPECIFICATION') specificationResponse = JSON.stringify({ problem: 42 })
     }
     const extractionPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Extract Idea discoveries'))?.text
     const breakdownPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Draft an end-to-end Idea task breakdown'))?.text
@@ -148,7 +148,7 @@ lines.on('line', (line) => {
     if (projectPrompt) {
       const context = JSON.parse(projectPrompt.split('\nContext:\n')[1])
       projectResponse = context.messages.filter(message => message.role === 'user').at(-1)?.text === 'FAIL_PROJECT'
-        ? 'invalid JSON'
+        ? JSON.stringify({ name: 42 })
         : JSON.stringify({name:'Action Tracker',description:'A TypeScript desktop application for tracking actions.'})
     }
     if (extractionPrompt) {
