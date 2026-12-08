@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { extractSpecificationEvidence } from '../src/main/ideas/specificationEvidence.ts'
+import {
+  extractSpecificationEvidence,
+  specificationBudget
+} from '../src/main/ideas/specificationEvidence.ts'
 import { generateSpecification } from '../src/main/ideas/generateSpecification.ts'
 import * as generation from '../src/main/ideas/generateIdeaContent.ts'
 import type { IdeaGenerationInput } from '../src/main/ideas/generateIdeaContent.ts'
@@ -128,7 +131,7 @@ test('retains an earlier decision and links both messages when a later chunk con
           }
     ) as never
   })
-  const result = await extractSpecificationEvidence(input, 24_000)
+  const result = await extractSpecificationEvidence(input, 8_000)
   expect(result.entries[0]).toMatchObject({
     text: 'Earlier decision',
     status: 'accepted',
@@ -194,4 +197,72 @@ test('drafts a long discussion and resolves cited labels to original messages', 
     })
   const result = await generateSpecification(input)
   expect(result.requirements[0].sources).toEqual([{ conversationId, turnId, messageId }])
+})
+
+function longDiscussion(count: number, size: number): IdeaGenerationInput {
+  const conversationId = randomUUID()
+  const turns = Array.from({ length: count }, (_, index) => ({
+    id: randomUUID(),
+    status: 'completed',
+    messages: [
+      {
+        id: randomUUID(),
+        role: 'user',
+        content: `Decision ${index}: ${'a'.repeat(size)}`,
+        createdAt: new Date(2026, 0, 1, 0, index).toISOString()
+      }
+    ]
+  }))
+  return {
+    conversations: [{ id: conversationId, turns } as unknown as ConversationRecord]
+  } as IdeaGenerationInput
+}
+
+test('fits chunks within the budget of a model with a small context', async () => {
+  const input = { ...longDiscussion(2, 2500), contextTokens: 8192 }
+  const budget = specificationBudget(input)
+  const request = jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockResolvedValue({ entries: [], conflicts: [] } as never)
+  await extractSpecificationEvidence(input, budget)
+  expect(request).toHaveBeenCalled()
+  expect(request.mock.calls.every((call) => Buffer.byteLength(call[2]) <= budget)).toBe(true)
+})
+
+test('keeps chunk prompts within budget as the ledger grows', async () => {
+  const request = jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockImplementation(async (_input, _schema, prompt) => {
+      const context = JSON.parse(prompt.split('\nContext:\n')[1]) as {
+        messages: Array<{ source: string }>
+      }
+      return {
+        entries: Array.from({ length: 5 }, () => ({
+          text: 'd'.repeat(300),
+          status: 'accepted',
+          sources: [context.messages[0].source]
+        })),
+        conflicts: []
+      } as never
+    })
+  const result = await extractSpecificationEvidence(longDiscussion(24, 3900), 24_000)
+  expect(request.mock.calls.every((call) => Buffer.byteLength(call[2]) <= 24_000)).toBe(true)
+  expect(result.entries.length).toBe(request.mock.calls.length * 5)
+})
+
+test('rejects citations outside the chunk inside the retry loop', async () => {
+  let validate: ((result: unknown) => void) | undefined
+  jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockImplementation(async (_input, _schema, _prompt, _stage, _final, check) => {
+      validate = check as typeof validate
+      return { entries: [], conflicts: [] } as never
+    })
+  await extractSpecificationEvidence(longDiscussion(1, 10), 24_000)
+  expect(() =>
+    validate!({ entries: [{ text: 'x', status: 'accepted', sources: ['S999'] }], conflicts: [] })
+  ).toThrow(generation.InvalidIdeaResponse)
+  expect(() =>
+    validate!({ entries: [], conflicts: [{ earlier: 40, text: 'x', sources: ['S1'] }] })
+  ).toThrow(generation.InvalidIdeaResponse)
 })

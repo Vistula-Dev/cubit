@@ -3,16 +3,21 @@ import { z } from 'zod'
 import {
   ideaContext,
   ideaPrompt,
+  InvalidIdeaResponse,
   runIdeaPrompt,
   validateDiscussionSources,
   type IdeaGenerationInput
 } from './generateIdeaContent.ts'
 import { specificationContentSchema, type SpecificationContent } from '../../shared/ideas.ts'
 import { ideaRequirementSchema } from '../../shared/ideaEvidence.ts'
-import { ideaDiscussionBytes, ideaDiscussionMaxBytes } from '../../shared/ideaDiscussionSize.ts'
+import {
+  exceedsIdeaDiscussionLimit,
+  ideaDiscussionLimitLabel
+} from '../../shared/ideaDiscussionSize.ts'
 import {
   extractSpecificationEvidence,
   requireBudget,
+  runDirectPrompt,
   specificationBudget
 } from './specificationEvidence.ts'
 
@@ -40,6 +45,63 @@ const stagedContentSchema = generatedContentSchema.extend({
     .max(1000)
 })
 
+/** Keeps only the state the staged draft needs, so the ledger has room within the budget. */
+function stagedState(input: IdeaGenerationInput): object {
+  const { idea } = input
+  const current = idea.revisions.at(-1)?.content
+  return {
+    title: idea.title,
+    objective: idea.objective,
+    findings: idea.findings.filter(({ status }) => status === 'adopted').map(({ text }) => text),
+    questions: idea.questions.map(({ text, answer, blocking }) => ({ text, answer, blocking })),
+    currentRequirements: current?.requirements.map(({ id, text }) => ({ id, text })) ?? []
+  }
+}
+
+async function draftFromEvidence(
+  input: IdeaGenerationInput,
+  task: string,
+  instructions: string,
+  budget: number
+): Promise<z.output<typeof generatedContentSchema>> {
+  const evidence = await extractSpecificationEvidence(input, budget)
+  const ledger = evidence.entries.filter(
+    ({ status }) => status !== 'rejected' && status !== 'proposed'
+  )
+  const prompt = ideaPrompt(
+    stagedContentSchema,
+    task,
+    `${instructions} Use accepted ledger entries as evidence and describe unresolved entries and conflicts as open constraints. Preserve an existing requirement ID from currentRequirements as existingId when updating it. Cite the source labels from the ledger exactly.`,
+    { ...stagedState(input), ledger }
+  )
+  requireBudget(prompt, budget, 'Specification drafting')
+  const allowed = new Set(ledger.flatMap((entry) => entry.sources))
+  const staged = await runIdeaPrompt(
+    input,
+    stagedContentSchema,
+    prompt,
+    'Specification drafting',
+    true,
+    (response) => {
+      const labels = [...response.sources, ...response.requirements.flatMap((r) => r.sources)]
+      if (labels.some((label) => !allowed.has(label)))
+        throw new InvalidIdeaResponse(
+          'You cited a message label absent from the evidence ledger. Cite only ledger labels.'
+        )
+    }
+  )
+  const source = (label: string): (typeof evidence.sources)[number] =>
+    evidence.sources[Number(label.slice(1)) - 1]
+  return {
+    ...staged,
+    sources: staged.sources.map(source),
+    requirements: staged.requirements.map((requirement) => ({
+      ...requirement,
+      sources: requirement.sources.map(source)
+    }))
+  }
+}
+
 export async function generateSpecification(
   input: IdeaGenerationInput
 ): Promise<SpecificationContent> {
@@ -50,64 +112,19 @@ export async function generateSpecification(
   const context = ideaContext(input)
   if (!context.messages.length)
     throw new Error('Discuss your Idea before drafting a specification.')
-  if (ideaDiscussionBytes(conversations) > ideaDiscussionMaxBytes)
-    throw new Error('The discussion exceeds the 100 KB specification generation limit.')
+  if (exceedsIdeaDiscussionLimit(conversations))
+    throw new Error(
+      `The discussion exceeds the ${ideaDiscussionLimitLabel} specification generation limit.`
+    )
   const budget = specificationBudget(input)
-  const directPrompt = ideaPrompt(generatedContentSchema, task, instructions, context)
-  let generated: z.output<typeof generatedContentSchema> | undefined
-  if (Buffer.byteLength(directPrompt) <= budget) {
-    try {
-      generated = await runIdeaPrompt(
-        input,
-        generatedContentSchema,
-        directPrompt,
-        'Specification drafting',
-        true
-      )
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !/context.{0,30}(?:length|limit|window|exceed)|(?:too many|maximum).{0,20}tokens|prompt.{0,20}too long/i.test(
-          error.message
-        )
-      )
-        throw error
-    }
-  }
-  if (!generated) {
-    const ledger = await extractSpecificationEvidence(input, budget)
-    const state = { ...context, messages: undefined }
-    const prompt = ideaPrompt(
-      stagedContentSchema,
-      task,
-      `${instructions} Use accepted ledger entries as evidence, exclude rejected and unaccepted proposals, and describe unresolved conflicts as open constraints. Cite the source labels from the ledger exactly.`,
-      { ...state, ledger: ledger.entries }
-    )
-    requireBudget(prompt, budget, 'Specification drafting')
-    const staged = await runIdeaPrompt(
+  const generated =
+    (await runDirectPrompt(
       input,
-      stagedContentSchema,
-      prompt,
-      'Specification drafting',
-      true
-    )
-    const allowed = new Set(ledger.entries.flatMap((entry) => entry.sources))
-    const source = (label: string): (typeof ledger.sources)[number] => {
-      if (!allowed.has(label) || !ledger.sources[Number(label.slice(1)) - 1])
-        throw new Error(
-          'Specification drafting: The provider cited a message absent from the evidence ledger.'
-        )
-      return ledger.sources[Number(label.slice(1)) - 1]
-    }
-    generated = {
-      ...staged,
-      sources: staged.sources.map(source),
-      requirements: staged.requirements.map((requirement) => ({
-        ...requirement,
-        sources: requirement.sources.map(source)
-      }))
-    }
-  }
+      generatedContentSchema,
+      ideaPrompt(generatedContentSchema, task, instructions, context),
+      budget,
+      'Specification drafting'
+    )) ?? (await draftFromEvidence(input, task, instructions, budget))
   validateDiscussionSources(
     [...generated.sources, ...generated.requirements.flatMap(({ sources }) => sources)],
     conversations

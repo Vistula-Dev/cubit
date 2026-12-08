@@ -8,8 +8,13 @@ import {
 import {
   extractSpecificationEvidence,
   requireBudget,
+  runDirectPrompt,
   specificationBudget
 } from './specificationEvidence.ts'
+import {
+  exceedsIdeaDiscussionLimit,
+  ideaDiscussionLimitLabel
+} from '../../shared/ideaDiscussionSize.ts'
 
 const task = 'Suggest Project creation defaults'
 const instructions =
@@ -43,30 +48,30 @@ export async function generateProjectDefaults(
           .map((message) => message.text)
       }
     : context
-  const prompt = ideaPrompt(ideaProjectDefaultsSchema, task, instructions, directContext)
-  if (Buffer.byteLength(prompt) <= budget) {
-    try {
-      return await runIdeaPrompt(input, ideaProjectDefaultsSchema, prompt, 'Project defaults', true)
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !/context.{0,30}(?:length|limit|window|exceed)|(?:too many|maximum).{0,20}tokens|prompt.{0,20}too long/i.test(
-          error.message
-        )
-      )
-        throw error
-    }
-  }
+  const direct = await runDirectPrompt(
+    input,
+    ideaProjectDefaultsSchema,
+    ideaPrompt(ideaProjectDefaultsSchema, task, instructions, directContext),
+    budget,
+    'Project defaults'
+  )
+  if (direct) return direct
+  if (exceedsIdeaDiscussionLimit(input.conversations))
+    throw new Error(
+      `The discussion exceeds the ${ideaDiscussionLimitLabel} limit for suggesting Project defaults.`
+    )
   const evidence = await extractSpecificationEvidence(input, budget)
   const stagedPrompt = ideaPrompt(
     ideaProjectDefaultsSchema,
     task,
-    `${instructions} Use accepted evidence and adopted findings; do not treat proposed, rejected or unresolved entries as decisions.`,
+    `${instructions} Use the accepted evidence and adopted findings as the decisions made.`,
     {
       title: context.title,
       objective: context.objective,
-      findings: context.findings.filter((finding) => finding.status === 'adopted'),
-      ledger: evidence.entries
+      findings: context.findings
+        .filter((finding) => finding.status === 'adopted')
+        .map(({ text }) => text),
+      ledger: evidence.entries.filter((entry) => entry.status === 'accepted')
     }
   )
   requireBudget(stagedPrompt, budget, 'Project defaults')

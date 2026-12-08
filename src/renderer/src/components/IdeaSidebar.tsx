@@ -24,6 +24,7 @@ import { IdeaIconButton } from './IdeaIconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
 import {
   ideaDiscussionBytes,
+  ideaDiscussionLimitLabel,
   ideaDiscussionMaxBytes,
   ideaDiscussionWarningBytes
 } from '../../../shared/ideaDiscussionSize'
@@ -199,8 +200,8 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
       {discussionBytes >= ideaDiscussionWarningBytes && (
         <Text size="sm" role="status" className="!text-foreground-secondary">
           {discussionBytes > ideaDiscussionMaxBytes
-            ? 'This discussion exceeds the 100 KB limit for drafting a specification.'
-            : `This discussion is approaching the 100 KB limit for drafting a specification (${Math.floor(discussionBytes / 1000)} KB).`}
+            ? `This discussion exceeds the ${ideaDiscussionLimitLabel} limit for drafting a specification.`
+            : `This discussion is approaching the ${ideaDiscussionLimitLabel} limit for drafting a specification (${Math.floor(discussionBytes / 1000)} KB).`}
         </Text>
       )}
       {blocking > 0 && (
@@ -212,7 +213,7 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
         <Button
           radius="xl"
           className="!bg-background !text-foreground hover:!bg-foreground/10"
-          disabled={!revision && !discussed}
+          disabled={!revision && (!discussed || discussionBytes > ideaDiscussionMaxBytes)}
           onClick={props.onSpecification}
         >
           {revision ? 'Open specification' : 'Draft specification'}

@@ -2,9 +2,12 @@ import { z } from 'zod'
 import {
   discussionMessages,
   ideaPrompt,
+  InvalidIdeaResponse,
   runIdeaPrompt,
+  type DiscussionMessage,
   type IdeaGenerationInput
 } from './generateIdeaContent.ts'
+import type { IdeaSource } from '../../shared/ideas.ts'
 
 const entrySchema = z
   .object({
@@ -32,18 +35,27 @@ const ledgerSchema = z
       .max(1000)
   })
   .strict()
-type Entry = z.infer<typeof entrySchema>
+export type SpecificationEvidenceEntry = z.infer<typeof entrySchema>
 type Conflict = z.infer<typeof ledgerSchema>['conflicts'][number]
+type LedgerViewEntry = SpecificationEvidenceEntry & { id: number }
 export interface SpecificationEvidence {
-  entries: Entry[]
-  sources: import('../../shared/ideas.ts').IdeaSource[]
+  entries: SpecificationEvidenceEntry[]
+  sources: IdeaSource[]
 }
 
+const bytesPerToken = 3
+const maxRequestBytes = 24_000
+const fragmentChars = 1000
+const extractionInstructions =
+  'Return only new concise entries from this chunk; do not repeat the existing ledger. Compare new statements with the earlier decisions shown in the ledger and report conflicts using the earlier decision id and sources from this chunk. Never change or replace an earlier decision. Preserve partial agreement and unresolved matters. Assistant proposals are not human decisions. Cite message labels exactly. Message fragments may continue across chunks. Return empty arrays when appropriate.'
+
 export function specificationBudget(input: IdeaGenerationInput): number {
-  // Reserve space for provider instructions, response and reasoning; bytes are a conservative estimate.
-  const contextBudget = input.contextTokens ? Math.floor(input.contextTokens / 2) : 24_000
+  // Half of the context is reserved for provider instructions, the response and reasoning.
+  const contextBudget = input.contextTokens
+    ? Math.floor((input.contextTokens * bytesPerToken) / 2)
+    : maxRequestBytes
   const skillBytes = Buffer.byteLength(JSON.stringify(input.method?.selected ?? []))
-  return Math.max(0, Math.min(24_000, contextBudget) - skillBytes)
+  return Math.max(0, Math.min(maxRequestBytes, contextBudget) - skillBytes)
 }
 
 export function requireBudget(prompt: string, budget: number, stage: string): void {
@@ -53,41 +65,75 @@ export function requireBudget(prompt: string, budget: number, stage: string): vo
     )
 }
 
-function chunks(input: IdeaGenerationInput): Array<ReturnType<typeof discussionMessages>> {
-  const parts: ReturnType<typeof discussionMessages> = []
-  for (const message of discussionMessages(input.conversations)) {
+function isContextOverflow(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /context.{0,30}(?:length|limit|window|exceed)|(?:too many|maximum).{0,20}tokens|prompt.{0,20}too long/i.test(
+      error.message
+    )
+  )
+}
+
+/** Runs the prompt directly when it fits; returns undefined when the staged path is required. */
+export async function runDirectPrompt<T extends z.ZodType>(
+  input: IdeaGenerationInput,
+  schema: T,
+  prompt: string,
+  budget: number,
+  stage: string
+): Promise<z.output<T> | undefined> {
+  if (Buffer.byteLength(prompt) > budget) return undefined
+  try {
+    return await runIdeaPrompt(input, schema, prompt, stage, true)
+  } catch (error) {
+    if (!isContextOverflow(error)) throw error
+    return undefined
+  }
+}
+
+function fragments(messages: DiscussionMessage[]): DiscussionMessage[] {
+  return messages.flatMap((message) => {
     const chars = Array.from(message.text)
-    if (!chars.length) parts.push(message)
-    for (let i = 0; i < chars.length; i += 1000)
-      parts.push({
-        ...message,
-        text: chars.slice(i, i + 1000).join(''),
-        part: Math.floor(i / 1000) + 1,
-        parts: Math.ceil(chars.length / 1000)
-      })
-  }
-  const result: Array<typeof parts> = []
-  let current: typeof parts = []
-  for (const part of parts) {
-    if (current.length && Buffer.byteLength(JSON.stringify([...current, part])) > 6000) {
-      result.push(current)
-      const previous = current.at(-1)!
-      current = part.role === 'user' && previous.role === 'assistant' ? [previous] : []
-    }
-    current.push(part)
-  }
-  if (current.length) result.push(current)
-  return result
+    if (!chars.length) return [message]
+    const parts = Math.ceil(chars.length / fragmentChars)
+    return Array.from({ length: parts }, (_, index) => ({
+      ...message,
+      text: chars.slice(index * fragmentChars, (index + 1) * fragmentChars).join(''),
+      part: index + 1,
+      parts
+    }))
+  })
 }
 
-function validateEntries(entries: Array<{ sources: string[] }>, allowed: Set<string>): void {
-  const sources = entries.flatMap((entry) => entry.sources)
-  if (sources.some((source) => !allowed.has(source)))
-    throw new Error('The provider cited a message outside the evidence supplied to this stage.')
+/** Selects the ledger entries shown to a chunk: decisions before rejections, newest first. */
+function ledgerView(ledger: SpecificationEvidenceEntry[], limit: number): LedgerViewEntry[] {
+  const indexed = ledger.map((entry, index) => ({ id: index + 1, ...entry })).reverse()
+  const ranked = [
+    ...indexed.filter((entry) => entry.status !== 'rejected'),
+    ...indexed.filter((entry) => entry.status === 'rejected')
+  ]
+  const chosen: LedgerViewEntry[] = []
+  let bytes = 2
+  for (const entry of ranked) {
+    const size = Buffer.byteLength(JSON.stringify(entry)) + 1
+    if (bytes + size > limit) continue
+    chosen.push(entry)
+    bytes += size
+  }
+  return chosen.sort((a, b) => a.id - b.id)
 }
 
-function qualifyEntries(entries: Entry[], input: IdeaGenerationInput): Entry[] {
-  const messages = discussionMessages(input.conversations)
+function requireSources(entries: Array<{ sources: string[] }>, allowed: Set<string>): void {
+  if (entries.some((entry) => entry.sources.some((source) => !allowed.has(source))))
+    throw new InvalidIdeaResponse(
+      'You cited a message label outside the evidence supplied to this request. Cite only supplied labels.'
+    )
+}
+
+function qualifyEntries(
+  entries: SpecificationEvidenceEntry[],
+  messages: DiscussionMessage[]
+): SpecificationEvidenceEntry[] {
   return entries.map((entry) =>
     entry.status === 'accepted' &&
     !entry.sources.some((source) => messages[Number(source.slice(1)) - 1]?.role === 'user')
@@ -100,50 +146,51 @@ export async function extractSpecificationEvidence(
   input: IdeaGenerationInput,
   budget: number
 ): Promise<SpecificationEvidence> {
-  const batches = chunks(input)
   const originals = discussionMessages(input.conversations)
+  if (!originals.length) throw new Error('Discuss your Idea before drafting a specification.')
   const labels = new Map(
     originals.map((message, index) => [JSON.stringify(message.source), `S${index + 1}`])
   )
-  if (!batches.length) throw new Error('Discuss your Idea before drafting a specification.')
-  let ledger: Entry[] = []
+  const label = (message: DiscussionMessage): string => labels.get(JSON.stringify(message.source))!
+  const parts = fragments(originals)
+  let ledger: SpecificationEvidenceEntry[] = []
   const conflicts: Conflict[] = []
-  for (const [index, messages] of batches.entries()) {
-    const stage = `Evidence extraction, chunk ${index + 1} of ${batches.length}`
-    const prompt = ideaPrompt(
+  let next = 0
+  for (let chunk = 1; next < parts.length; chunk++) {
+    const stage = `Evidence extraction, chunk ${chunk}`
+    const build = (view: LedgerViewEntry[], messages: DiscussionMessage[]): string =>
+      ideaPrompt(ledgerSchema, 'Update decision evidence', extractionInstructions, {
+        ledger: view,
+        messages: messages.map((message) => ({ ...message, source: label(message) }))
+      })
+    const view = ledgerView(ledger, Math.floor((budget - Buffer.byteLength(build([], []))) / 2))
+    const fits = (messages: DiscussionMessage[]): boolean =>
+      Buffer.byteLength(build(view, messages)) <= budget
+    const previous = parts[next - 1]
+    let messages = previous?.role === 'assistant' && parts[next].role === 'user' ? [previous] : []
+    if (!fits([...messages, parts[next]])) messages = []
+    requireBudget(build(view, [parts[next]]), budget, stage)
+    while (next < parts.length && fits([...messages, parts[next]])) messages.push(parts[next++])
+    const shown = new Set(view.map((entry) => entry.id))
+    const chunkSources = new Set(messages.map(label))
+    const allowed = new Set([...view.flatMap((entry) => entry.sources), ...chunkSources])
+    const result = await runIdeaPrompt(
+      input,
       ledgerSchema,
-      'Update decision evidence',
-      'Return only new concise entries from this chunk; do not repeat the existing ledger. Compare new statements with all earlier decisions and report conflicts using the earlier decision number and sources from this chunk. Never change or replace an earlier decision. Preserve partial agreement and unresolved matters. Assistant proposals are not human decisions. Cite message labels exactly. Message fragments may continue across chunks. Return empty arrays when appropriate.',
-      {
-        ledger: ledger.map((entry, index) => ({ id: index + 1, ...entry })),
-        messages: messages.map((message) => ({
-          ...message,
-          source: labels.get(JSON.stringify(message.source))
-        }))
+      build(view, messages),
+      stage,
+      false,
+      (response) => {
+        requireSources(response.entries, allowed)
+        if (response.conflicts.some((conflict) => !shown.has(conflict.earlier)))
+          throw new InvalidIdeaResponse(
+            'A conflict references an earlier decision id absent from the supplied ledger.'
+          )
+        requireSources(response.conflicts, chunkSources)
       }
     )
-    requireBudget(prompt, budget, stage)
-    const result = await runIdeaPrompt(input, ledgerSchema, prompt, stage)
-    try {
-      validateEntries(
-        result.entries,
-        new Set([
-          ...ledger.flatMap((entry) => entry.sources),
-          ...messages.map(({ source }) => labels.get(JSON.stringify(source))!)
-        ])
-      )
-    } catch (error) {
-      throw new Error(`${stage}: ${error instanceof Error ? error.message : 'Invalid evidence.'}`)
-    }
-    result.entries = qualifyEntries(result.entries, input)
-    if (result.conflicts.some((conflict) => conflict.earlier > ledger.length))
-      throw new Error(`${stage}: A conflict references an unknown earlier decision.`)
-    validateEntries(
-      result.conflicts,
-      new Set(messages.map(({ source }) => labels.get(JSON.stringify(source))!))
-    )
     conflicts.push(...result.conflicts)
-    ledger = [...ledger, ...result.entries]
+    ledger = [...ledger, ...qualifyEntries(result.entries, originals)]
   }
   const all = [
     ...ledger,
