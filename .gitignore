@@ -10,3 +10,4 @@ out/
 
 # Generated test artifacts
 /output/playwright/
+.idea/
