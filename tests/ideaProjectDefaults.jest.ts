@@ -56,7 +56,7 @@ function input(reviewed: boolean, recent = false): IdeaGenerationInput {
   } as unknown as IdeaGenerationInput
 }
 
-test('uses reviewed current specification and human messages for a compact request', async () => {
+test('uses the reviewed specification without resending historical messages', async () => {
   const request = jest
     .spyOn(generation, 'runIdeaPrompt')
     .mockResolvedValue({ name: 'Roster', description: 'Desktop application' })
@@ -66,27 +66,67 @@ test('uses reviewed current specification and human messages for a compact reque
     description: 'Desktop application'
   })
   expect(request).toHaveBeenCalledTimes(1)
-  expect(request.mock.calls[0][2]).toContain('Use Electron')
+  expect(request.mock.calls[0][2]).toContain('Electron')
+  expect(request.mock.calls[0][2]).not.toContain('Use Electron')
   expect(request.mock.calls[0][2]).not.toContain('x'.repeat(1000))
   expect(extract).not.toHaveBeenCalled()
 })
 
-test.each([
-  [false, false],
-  [true, true]
-])(
-  'uses bounded discussion evidence when no current reviewed specification exists',
-  async (reviewed, recent) => {
-    const extract = jest.spyOn(evidence, 'extractSpecificationEvidence').mockResolvedValue({
-      entries: [{ text: 'Electron', status: 'accepted', sources: ['S1'] }],
-      sources: []
-    })
-    const request = jest
-      .spyOn(generation, 'runIdeaPrompt')
-      .mockResolvedValue({ name: 'Roster', description: 'Desktop application' })
-    await generateProjectDefaults(input(reviewed, recent))
-    expect(extract).toHaveBeenCalledTimes(1)
-    expect(request.mock.calls[0][2]).toContain('Electron')
-    expect(request.mock.calls[0][2]).not.toContain('x'.repeat(1000))
-  }
-)
+test('uses bounded discussion evidence when no reviewed specification exists', async () => {
+  const extract = jest.spyOn(evidence, 'extractSpecificationEvidence').mockResolvedValue({
+    entries: [{ text: 'Electron', status: 'accepted', sources: ['S1'] }],
+    sources: []
+  })
+  const request = jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockResolvedValue({ name: 'Roster', description: 'Desktop application' })
+  await generateProjectDefaults(input(false))
+  expect(extract).toHaveBeenCalledTimes(1)
+  expect(request.mock.calls[0][2]).toContain('Electron')
+  expect(request.mock.calls[0][2]).not.toContain('x'.repeat(1000))
+})
+
+test('keeps the reviewed specification and uses only later messages as corrections', async () => {
+  const request = jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockResolvedValue({ name: 'Roster', description: 'Desktop application' })
+  const extract = jest.spyOn(evidence, 'extractSpecificationEvidence')
+  await generateProjectDefaults(input(true, true))
+  const prompt = request.mock.calls[0][2]
+  expect(prompt).toContain('"specification"')
+  expect(prompt).toContain('Use Electron')
+  expect(prompt).not.toContain('x'.repeat(1000))
+  expect(extract).not.toHaveBeenCalled()
+})
+
+test('fits final Project defaults synthesis to the request budget', async () => {
+  const data = input(false)
+  const budget = evidence.specificationBudget(data)
+  jest.spyOn(evidence, 'extractSpecificationEvidence').mockResolvedValue({
+    entries: Array.from({ length: 80 }, (_, index) => ({
+      text: `Decision ${index}: ${'d'.repeat(400)}`,
+      status: 'accepted',
+      sources: ['S1']
+    })),
+    sources: []
+  })
+  const request = jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockResolvedValue({ name: 'Roster', description: 'Desktop application' })
+  await generateProjectDefaults(data)
+  expect(request.mock.calls[0][2]).toContain('Decision ')
+  expect(Buffer.byteLength(request.mock.calls[0][2])).toBeLessThanOrEqual(budget)
+})
+
+test('keeps the reviewed specification when the provider rejects the initial request size', async () => {
+  const request = jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockRejectedValueOnce(new Error('Context window exceeded'))
+    .mockResolvedValueOnce({ name: 'Roster', description: 'Desktop application' })
+  const extract = jest.spyOn(evidence, 'extractSpecificationEvidence')
+  await generateProjectDefaults(input(true, true))
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(request.mock.calls[1][2]).toContain('"specification"')
+  expect(request.mock.calls[1][2]).toContain('Use Electron')
+  expect(extract).not.toHaveBeenCalled()
+})

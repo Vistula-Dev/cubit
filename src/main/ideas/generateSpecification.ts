@@ -8,14 +8,23 @@ import {
   validateDiscussionSources,
   type IdeaGenerationInput
 } from './generateIdeaContent.ts'
-import { specificationContentSchema, type SpecificationContent } from '../../shared/ideas.ts'
+import {
+  specificationContentSchema,
+  type SpecificationContent,
+  type Idea
+} from '../../shared/ideas.ts'
 import { ideaRequirementSchema } from '../../shared/ideaEvidence.ts'
 import {
   exceedsIdeaDiscussionLimit,
   ideaDiscussionLimitLabel
 } from '../../shared/ideaDiscussionSize.ts'
 import {
+  evidenceLabelIndex,
+  evidenceLabelSchema,
   extractSpecificationEvidence,
+  fitPromptItems,
+  fitPromptText,
+  type SpecificationEvidenceEntry,
   requireBudget,
   runDirectPrompt,
   specificationBudget
@@ -32,7 +41,7 @@ const generatedContentSchema = specificationContentSchema.omit({ decisionIds: tr
     .min(1)
     .max(1000)
 })
-const labelSources = z.array(z.string().regex(/^S[1-9]\d*$/)).max(1000)
+const labelSources = z.array(evidenceLabelSchema).max(1000)
 const stagedContentSchema = generatedContentSchema.extend({
   sources: labelSources,
   requirements: z
@@ -45,16 +54,36 @@ const stagedContentSchema = generatedContentSchema.extend({
     .max(1000)
 })
 
-/** Keeps only the state the staged draft needs, so the ledger has room within the budget. */
-function stagedState(input: IdeaGenerationInput): object {
-  const { idea } = input
-  const current = idea.revisions.at(-1)?.content
+interface StagedSpecificationState {
+  title: string
+  objective: string
+  findings: string[]
+  questions: Pick<Idea['questions'][number], 'text' | 'answer' | 'blocking'>[]
+  currentRequirements: Pick<SpecificationContent['requirements'][number], 'id' | 'text'>[]
+}
+
+function stagedState(idea: Idea, availableBytes: number): StagedSpecificationState {
+  const objective = idea.objective
+  const findings = idea.findings
+    .filter(({ status }) => status === 'adopted')
+    .map(({ text }) => text)
+  const questions = idea.questions.map(({ text, answer, blocking }) => ({ text, answer, blocking }))
+  const currentRequirements =
+    idea.revisions.at(-1)?.content.requirements.map(({ id, text }) => ({ id, text })) ?? []
+  const fields = { objective, findings, questions, currentRequirements }
+  const emptyFields = { objective: '', findings: [], questions: [], currentRequirements: [] }
+  if (
+    Buffer.byteLength(JSON.stringify(fields)) - JSON.stringify(emptyFields).length <=
+    availableBytes
+  )
+    return { title: idea.title, ...fields }
+  const fieldBudget = Math.floor(availableBytes / 4)
   return {
     title: idea.title,
-    objective: idea.objective,
-    findings: idea.findings.filter(({ status }) => status === 'adopted').map(({ text }) => text),
-    questions: idea.questions.map(({ text, answer, blocking }) => ({ text, answer, blocking })),
-    currentRequirements: current?.requirements.map(({ id, text }) => ({ id, text })) ?? []
+    objective: fitPromptText(objective, fieldBudget),
+    findings: fitPromptItems(findings, fieldBudget),
+    questions: fitPromptItems(questions, fieldBudget),
+    currentRequirements: fitPromptItems(currentRequirements, fieldBudget)
   }
 }
 
@@ -64,23 +93,47 @@ async function draftFromEvidence(
   instructions: string,
   budget: number
 ): Promise<z.output<typeof generatedContentSchema>> {
+  const stage = 'Specification drafting'
+  const buildPrompt = (
+    state: StagedSpecificationState,
+    ledger: SpecificationEvidenceEntry[]
+  ): string =>
+    ideaPrompt(
+      stagedContentSchema,
+      task,
+      `${instructions} Use accepted ledger entries as evidence and describe unresolved entries and conflicts as open constraints. Preserve an existing requirement ID from currentRequirements as existingId when updating it. Cite the source labels from the ledger exactly.`,
+      { ...state, ledger }
+    )
+  const emptyPrompt = buildPrompt(
+    {
+      title: input.idea.title,
+      objective: '',
+      findings: [],
+      questions: [],
+      currentRequirements: []
+    },
+    []
+  )
+  requireBudget(emptyPrompt, budget, stage)
+  const state = stagedState(input.idea, Math.floor((budget - Buffer.byteLength(emptyPrompt)) / 2))
   const evidence = await extractSpecificationEvidence(input, budget)
-  const ledger = evidence.entries.filter(
-    ({ status }) => status !== 'rejected' && status !== 'proposed'
+  const ledgerBudget = budget - Buffer.byteLength(buildPrompt(state, []))
+  const unresolved = fitPromptItems(
+    evidence.entries.filter(({ status }) => status === 'unresolved'),
+    Math.floor(ledgerBudget / 3)
   )
-  const prompt = ideaPrompt(
-    stagedContentSchema,
-    task,
-    `${instructions} Use accepted ledger entries as evidence and describe unresolved entries and conflicts as open constraints. Preserve an existing requirement ID from currentRequirements as existingId when updating it. Cite the source labels from the ledger exactly.`,
-    { ...stagedState(input), ledger }
+  const accepted = fitPromptItems(
+    evidence.entries.filter(({ status }) => status === 'accepted'),
+    budget - Buffer.byteLength(buildPrompt(state, unresolved)) - Number(unresolved.length > 0)
   )
-  requireBudget(prompt, budget, 'Specification drafting')
+  const ledger = [...accepted, ...unresolved]
+  const prompt = buildPrompt(state, ledger)
   const allowed = new Set(ledger.flatMap((entry) => entry.sources))
   const staged = await runIdeaPrompt(
     input,
     stagedContentSchema,
     prompt,
-    'Specification drafting',
+    stage,
     true,
     (response) => {
       const labels = [...response.sources, ...response.requirements.flatMap((r) => r.sources)]
@@ -91,7 +144,7 @@ async function draftFromEvidence(
     }
   )
   const source = (label: string): (typeof evidence.sources)[number] =>
-    evidence.sources[Number(label.slice(1)) - 1]
+    evidence.sources[evidenceLabelIndex(label)]
   return {
     ...staged,
     sources: staged.sources.map(source),

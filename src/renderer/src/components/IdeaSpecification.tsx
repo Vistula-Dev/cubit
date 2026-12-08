@@ -1,5 +1,9 @@
 import { DotsThreeIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { ConversationActionGroup } from './ConversationActionGroup'
+import {
+  exceedsIdeaDiscussionLimit,
+  ideaDiscussionLimitLabel
+} from '../../../shared/ideaDiscussionSize'
 import { specificationHasChanges } from '../../../shared/specificationChanges'
 import SpecificationDocument from './SpecificationDocument'
 import SpecificationComparison from './SpecificationComparison'
@@ -268,6 +272,7 @@ function useSpecificationDraft({
   toggleEdit: () => void
   reload: () => void
   discussionChanged: boolean
+  discussionTooLong: boolean
 } {
   const [revision, setRevision] = useState(() => idea.revisions.at(-1))
   useEffect(() => onRevision(revision?.id ?? null), [revision?.id, onRevision])
@@ -371,8 +376,9 @@ function useSpecificationDraft({
     conversations.find(({ id }) => id === conversationId)?.target
   )
   const target = stage.target ?? undefined
+  const discussionTooLong = exceedsIdeaDiscussionLimit(conversations)
   const generate = useCallback(async (): Promise<void> => {
-    if ((dirty && manuallyEdited) || pending || idea.archived) return
+    if ((dirty && manuallyEdited) || pending || idea.archived || discussionTooLong) return
     attempted.current = discussionKey
     setPending(true)
     setError(null)
@@ -405,6 +411,7 @@ function useSpecificationDraft({
     revision,
     onDirty,
     discussionKey,
+    discussionTooLong,
     target
   ])
   useEffect(() => {
@@ -412,6 +419,7 @@ function useSpecificationDraft({
       !active ||
       (revision && !generated) ||
       !discussionKey ||
+      discussionTooLong ||
       discussing ||
       manuallyEdited ||
       pending ||
@@ -428,6 +436,7 @@ function useSpecificationDraft({
     revision,
     generated,
     discussionKey,
+    discussionTooLong,
     discussing,
     manuallyEdited,
     pending,
@@ -450,6 +459,7 @@ function useSpecificationDraft({
     content,
     toggleEdit,
     reload,
+    discussionTooLong,
     discussionChanged: Boolean(generated && generated.discussionKey !== discussionKey)
   }
 }
@@ -477,7 +487,7 @@ function SpecificationDraftMenu({
       <Menu.Dropdown className="!bg-background-secondary !text-foreground">
         <Menu.Item
           className="!text-foreground"
-          disabled={archived || draft.dirty || draft.pending}
+          disabled={archived || draft.dirty || draft.pending || draft.discussionTooLong}
           onClick={() => void draft.generate()}
         >
           Draft from discussion
@@ -660,6 +670,11 @@ function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
       }}
     >
       <DraftGenerationControls draft={draft} idea={props.idea} />
+      {draft.discussionTooLong && (
+        <Text size="sm" role="status">
+          This discussion exceeds the {ideaDiscussionLimitLabel} limit for drafting a specification.
+        </Text>
+      )}
       <SpecificationDraftBody {...props} draft={draft} />
       <SpecificationStaleNotice idea={props.idea} draft={draft} />
       {draft.error && (

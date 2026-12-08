@@ -1,6 +1,7 @@
 import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
 import type { IdeaWorkspaceContext } from './IdeaWorkspaceContext'
+import { exceedsIdeaDiscussionLimit } from '../../../shared/ideaDiscussionSize'
 import { ConversationActionGroup } from './ConversationActionGroup'
 
 export function IdeaSpecificationActions({
@@ -29,6 +30,7 @@ export function IdeaSpecificationActions({
               : '!bg-foreground !text-background'
           }
           leftSection={<FileTextIcon aria-hidden size={16} />}
+          disabled={!revision && exceedsIdeaDiscussionLimit(conversations)}
           onClick={onOpen}
         >
           {revision ? 'Open specification' : 'Draft specification'}

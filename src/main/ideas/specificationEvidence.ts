@@ -2,6 +2,7 @@ import { z } from 'zod'
 import {
   discussionMessages,
   ideaPrompt,
+  ideaPromptRetryReserveBytes,
   InvalidIdeaResponse,
   runIdeaPrompt,
   type DiscussionMessage,
@@ -9,14 +10,17 @@ import {
 } from './generateIdeaContent.ts'
 import type { IdeaSource } from '../../shared/ideas.ts'
 
+export const evidenceLabelSchema = z.string().regex(/^S[1-9]\d*$/)
+
+export function evidenceLabelIndex(label: string): number {
+  return Number(label.slice(1)) - 1
+}
+
 const entrySchema = z
   .object({
     text: z.string().min(1).max(2000),
     status: z.enum(['accepted', 'proposed', 'rejected', 'unresolved']),
-    sources: z
-      .array(z.string().regex(/^S[1-9]\d*$/))
-      .min(1)
-      .max(100)
+    sources: z.array(evidenceLabelSchema).min(1).max(100)
   })
   .strict()
 const ledgerSchema = z
@@ -55,7 +59,10 @@ export function specificationBudget(input: IdeaGenerationInput): number {
     ? Math.floor((input.contextTokens * bytesPerToken) / 2)
     : maxRequestBytes
   const skillBytes = Buffer.byteLength(JSON.stringify(input.method?.selected ?? []))
-  return Math.max(0, Math.min(maxRequestBytes, contextBudget) - skillBytes)
+  return Math.max(
+    0,
+    Math.min(maxRequestBytes, contextBudget) - skillBytes - ideaPromptRetryReserveBytes
+  )
 }
 
 export function requireBudget(prompt: string, budget: number, stage: string): void {
@@ -105,22 +112,41 @@ function fragments(messages: DiscussionMessage[]): DiscussionMessage[] {
   })
 }
 
+/** Fits items in the additional bytes available beyond an empty JSON array. */
+export function fitPromptItems<T>(items: readonly T[], availableBytes: number): T[] {
+  const chosen: T[] = []
+  for (const item of items) {
+    const bytes = Buffer.byteLength(JSON.stringify(item)) + (chosen.length ? 1 : 0)
+    if (bytes > availableBytes) continue
+    chosen.push(item)
+    availableBytes -= bytes
+  }
+  return chosen
+}
+
+/** Fits a text prefix without splitting a Unicode code point or undercounting JSON escapes. */
+export function fitPromptText(text: string, availableBytes: number): string {
+  if (Buffer.byteLength(JSON.stringify(text)) - 2 <= availableBytes) return text
+  const prefix: string[] = []
+  for (const character of text) {
+    const bytes = Buffer.byteLength(JSON.stringify(character)) - 2
+    if (bytes > availableBytes) break
+    prefix.push(character)
+    availableBytes -= bytes
+  }
+  return prefix.join('')
+}
+
 /** Selects the ledger entries shown to a chunk: decisions before rejections, newest first. */
 function ledgerView(ledger: SpecificationEvidenceEntry[], limit: number): LedgerViewEntry[] {
   const indexed = ledger.map((entry, index) => ({ id: index + 1, ...entry })).reverse()
-  const ranked = [
-    ...indexed.filter((entry) => entry.status !== 'rejected'),
-    ...indexed.filter((entry) => entry.status === 'rejected')
-  ]
-  const chosen: LedgerViewEntry[] = []
-  let bytes = 2
-  for (const entry of ranked) {
-    const size = Buffer.byteLength(JSON.stringify(entry)) + 1
-    if (bytes + size > limit) continue
-    chosen.push(entry)
-    bytes += size
-  }
-  return chosen.sort((a, b) => a.id - b.id)
+  return fitPromptItems(
+    [
+      ...indexed.filter((entry) => entry.status !== 'rejected'),
+      ...indexed.filter((entry) => entry.status === 'rejected')
+    ],
+    limit
+  ).sort((a, b) => a.id - b.id)
 }
 
 function requireSources(entries: Array<{ sources: string[] }>, allowed: Set<string>): void {
@@ -136,7 +162,7 @@ function qualifyEntries(
 ): SpecificationEvidenceEntry[] {
   return entries.map((entry) =>
     entry.status === 'accepted' &&
-    !entry.sources.some((source) => messages[Number(source.slice(1)) - 1]?.role === 'user')
+    !entry.sources.some((source) => messages[evidenceLabelIndex(source)]?.role === 'user')
       ? { ...entry, status: 'proposed' }
       : entry
   )

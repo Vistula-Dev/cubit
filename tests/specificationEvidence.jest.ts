@@ -47,6 +47,30 @@ test('retries when the provider returns the schema rather than evidence data', a
   expect(JSON.parse(send.mock.calls[1][0].split('\nContext:\n')[1])).toEqual({})
 })
 
+test('reserves room for citation feedback in a full prompt', async () => {
+  const schema = z.object({ source: z.string() })
+  const send = jest.fn<Promise<void>, [string]>().mockResolvedValue(undefined)
+  const generator = {
+    send,
+    whenFinished: async () => {},
+    projection: () => ({ turns: [{ status: 'completed' }] }),
+    finalAssistantText: '{"source":"S1"}',
+    dispose: () => {}
+  } as unknown as CodexConversation
+  const input = { generator, cwd: '', contextTokens: 8192 } as IdeaGenerationInput
+  const build = (text: string): string => generation.ideaPrompt(schema, 'Extract', '', { text })
+  const prompt = build('x'.repeat(specificationBudget(input) - Buffer.byteLength(build(''))))
+  const validate = jest.fn().mockImplementationOnce(() => {
+    throw new generation.InvalidIdeaResponse(`Invalid citation. ${'あ'.repeat(1000)}`)
+  })
+
+  await generation.runIdeaPrompt(input, schema, prompt, 'Extraction', true, validate)
+
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(send.mock.calls[1][0]).toContain('Invalid citation.')
+  expect(Buffer.byteLength(send.mock.calls[1][0])).toBeLessThanOrEqual(12_288)
+})
+
 test('processes an 80 KB discussion with one call per chunk and preserves sources', async () => {
   const conversationId = randomUUID()
   const turns = Array.from({ length: 20 }, (_, index) => ({
@@ -191,7 +215,11 @@ test('drafts a long discussion and resolves cited labels to original messages', 
       return {
         entries: context.ledger.length
           ? []
-          : [{ text: 'Requirement', status: 'accepted', sources: ['S1'] }],
+          : Array.from({ length: 75 }, () => ({
+              text: 'Requirement '.repeat(30),
+              status: 'accepted',
+              sources: ['S1']
+            })),
         conflicts: []
       } as never
     })
