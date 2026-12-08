@@ -52,7 +52,9 @@ function input(reviewed: boolean, recent = false): IdeaGenerationInput {
           }
         ]
       }
-    ]
+    ],
+    // A reported 16k-token context gives a budget below the 30 KB discussion.
+    contextTokens: 16_000
   } as unknown as IdeaGenerationInput
 }
 
@@ -121,7 +123,7 @@ test('fits final Project defaults synthesis to the request budget', async () => 
 test('keeps the reviewed specification when the provider rejects the initial request size', async () => {
   const request = jest
     .spyOn(generation, 'runIdeaPrompt')
-    .mockRejectedValueOnce(new Error('Context window exceeded'))
+    .mockRejectedValueOnce(new Error('context_length_exceeded'))
     .mockResolvedValueOnce({ name: 'Roster', description: 'Desktop application' })
   const extract = jest.spyOn(evidence, 'extractSpecificationEvidence')
   await generateProjectDefaults(input(true, true))

@@ -88,11 +88,11 @@ export async function generateProjectDefaults(
       budget,
       stage
     )
-    if (direct) return direct
+    if ('result' in direct) return direct.result
     return runIdeaPrompt(
       input,
       ideaProjectDefaultsSchema,
-      reviewedSpecificationPrompt(reviewed, context, Math.floor(budget / 2)),
+      reviewedSpecificationPrompt(reviewed, context, direct.stagedBudget),
       stage,
       true
     )
@@ -106,7 +106,8 @@ export async function generateProjectDefaults(
     budget,
     stage
   )
-  if (direct) return direct
+  if ('result' in direct) return direct.result
+  const stagedBudget = direct.stagedBudget
   if (exceedsIdeaDiscussionLimit(input.conversations))
     throw new Error(
       `The discussion exceeds the ${ideaDiscussionLimitLabel} limit for suggesting Project defaults.`
@@ -119,17 +120,17 @@ export async function generateProjectDefaults(
       { title: context.title, objective, findings, ledger }
     )
   const empty = build('', [], [])
-  requireBudget(empty, budget, stage)
-  const stateBudget = Math.floor((budget - Buffer.byteLength(empty)) / 4)
+  requireBudget(empty, stagedBudget, stage)
+  const stateBudget = Math.floor((stagedBudget - Buffer.byteLength(empty)) / 4)
   const objective = fitPromptText(context.objective, stateBudget)
   const findings = fitPromptItems(
     context.findings.filter(({ status }) => status === 'adopted').map(({ text }) => text),
     stateBudget
   )
-  const evidence = await extractSpecificationEvidence(input, budget)
+  const evidence = await extractSpecificationEvidence(input, stagedBudget)
   const ledger = fitPromptItems(
     evidence.entries.filter(({ status }) => status === 'accepted').map(({ text }) => text),
-    budget - Buffer.byteLength(build(objective, findings, []))
+    stagedBudget - Buffer.byteLength(build(objective, findings, []))
   )
   return runIdeaPrompt(
     input,

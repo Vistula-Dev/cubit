@@ -202,7 +202,7 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
       {(!props.idea.archived || revision) && (
         <Button
           radius="xl"
-          className="!bg-background !text-foreground hover:!bg-foreground/10"
+          className="!bg-background !text-foreground hover:!bg-foreground/10 disabled:!opacity-50"
           disabled={!revision && (!discussed || discussionBytes > ideaDiscussionMaxBytes)}
           onClick={props.onSpecification}
         >

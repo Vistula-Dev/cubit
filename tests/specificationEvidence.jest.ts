@@ -190,7 +190,8 @@ test('drafts a long discussion and resolves cited labels to original messages', 
           }
         ]
       }
-    ]
+    ],
+    contextTokens: 16_000
   } as unknown as IdeaGenerationInput
   jest
     .spyOn(generation, 'runIdeaPrompt')
@@ -364,6 +365,7 @@ test('rejects entries citing only the context-only overlap message', async () =>
 test('fails clearly when the staged ledger holds no human decisions', async () => {
   const input = {
     ...longDiscussion(1, 30_000),
+    contextTokens: 16_000,
     idea: { title: 'Example', objective: 'Build it', findings: [], questions: [], revisions: [] }
   } as IdeaGenerationInput
   const request = jest.spyOn(generation, 'runIdeaPrompt').mockResolvedValue({
@@ -372,4 +374,109 @@ test('fails clearly when the staged ledger holds no human decisions', async () =
   } as never)
   await expect(generateSpecification(input)).rejects.toThrow('no human decisions')
   expect(request.mock.calls.every((call) => !call[4])).toBe(true)
+})
+
+function draftInput(revision = false): IdeaGenerationInput {
+  return {
+    ...longDiscussion(1, 10_000),
+    idea: {
+      title: 'Example',
+      objective: 'Build it',
+      findings: [],
+      questions: [],
+      revisions: revision
+        ? [
+            {
+              content: {
+                problem: 'Existing problem',
+                intendedBehavior: 'Existing behavior',
+                constraints: 'Existing constraint',
+                nonGoals: 'Existing non-goal',
+                requirements: Array.from({ length: 30 }, (_, index) => ({
+                  id: randomUUID(),
+                  text: `Requirement ${index}`
+                }))
+              }
+            }
+          ]
+        : []
+    }
+  } as unknown as IdeaGenerationInput
+}
+
+const stagedDraft = {
+  problem: 'Problem',
+  intendedBehavior: 'Behavior',
+  constraints: '',
+  nonGoals: '',
+  sources: ['S1'],
+  requirements: [
+    { existingId: null, text: 'Requirement', acceptanceCriteria: ['Criterion'], sources: ['S1'] }
+  ]
+}
+
+test('halves the staged budget after the provider rejects the direct prompt size', async () => {
+  const input = draftInput()
+  const budget = specificationBudget(input)
+  let direct = true
+  const request = jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockImplementation(async (_input, _schema, prompt, _stage, final) => {
+      if (direct) {
+        direct = false
+        throw new Error('Specification drafting: context_length_exceeded')
+      }
+      if (final) return stagedDraft as never
+      const context = JSON.parse(prompt.split('\nContext:\n')[1]) as {
+        messages: Array<{ source: string }>
+      }
+      return {
+        entries: [{ text: 'Decision', status: 'accepted', sources: [context.messages[0].source] }],
+        conflicts: []
+      } as never
+    })
+  await generateSpecification(input)
+  const staged = request.mock.calls.slice(1)
+  expect(staged.length).toBeGreaterThan(1)
+  expect(staged.every((call) => Buffer.byteLength(call[2]) <= Math.floor(budget / 2))).toBe(true)
+})
+
+test('does not treat an output-token limit as an input overflow', async () => {
+  const request = jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockRejectedValue(new Error('Response exceeded maximum output tokens'))
+  await expect(generateSpecification(draftInput())).rejects.toThrow('maximum output tokens')
+  expect(request).toHaveBeenCalledTimes(1)
+})
+
+test('keeps the current specification and every requirement ID when redrafting in stages', async () => {
+  const input = { ...draftInput(true), contextTokens: 16_000 } as IdeaGenerationInput
+  jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockImplementation(async (_input, _schema, prompt, _stage, final) => {
+      if (final && prompt.includes('"currentRequirements"')) return stagedDraft as never
+      if (final) throw new Error('context_length_exceeded')
+      return {
+        entries: [{ text: 'Decision', status: 'accepted', sources: ['S1'] }],
+        conflicts: []
+      } as never
+    })
+  const request = jest.mocked(generation.runIdeaPrompt)
+  await generateSpecification(input)
+  const prompt = request.mock.calls.at(-1)![2]
+  expect(prompt).toContain('Existing constraint')
+  for (const requirement of input.idea.revisions[0].content.requirements)
+    expect(prompt).toContain(requirement.id)
+})
+
+test('retries invalid citations on the direct drafting path', async () => {
+  const request = jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockResolvedValue({ ...stagedDraft, sources: [], requirements: [] } as never)
+  await generateSpecification({ ...draftInput(), contextTokens: 200_000 }).catch(() => {})
+  const validate = request.mock.calls[0][5] as (result: unknown) => void
+  const missing = { conversationId: randomUUID(), turnId: randomUUID(), messageId: randomUUID() }
+  expect(() => validate({ sources: [missing], requirements: [] })).toThrow(
+    generation.InvalidIdeaResponse
+  )
 })

@@ -48,8 +48,8 @@ export interface SpecificationEvidence {
 }
 
 const bytesPerToken = 3
-// Used when the provider does not report a context size.
-const unknownContextRequestBytes = 24_000
+// Used when the provider does not report a context size; Codex and Claude Code targets have large contexts.
+const unknownContextRequestBytes = 90_000
 // Upper bound for one request, in line with the earlier 90,000-character direct limit.
 const maxRequestBytes = 96_000
 const fragmentChars = 1000
@@ -75,29 +75,36 @@ export function requireBudget(prompt: string, budget: number, stage: string): vo
     )
 }
 
+/** Matches provider errors for an oversized input, not output-token or rate limits. */
 function isContextOverflow(error: unknown): boolean {
   return (
     error instanceof Error &&
-    /context.{0,30}(?:length|limit|window|exceed)|(?:too many|maximum).{0,20}tokens|prompt.{0,20}too long/i.test(
+    /context_length_exceeded|maximum context length|exceeds? the (?:available )?context (?:window|size|length)|greater than the context length|prompt is too long/i.test(
       error.message
     )
   )
 }
 
-/** Runs the prompt directly when it fits; returns undefined when the staged path is required. */
+export type DirectPromptOutcome<T> = { result: T } | { stagedBudget: number }
+
+/**
+ * Runs the prompt directly when it fits. Otherwise returns the budget for the staged path,
+ * halved when the provider rejected a prompt that fitted the estimate.
+ */
 export async function runDirectPrompt<T extends z.ZodType>(
   input: IdeaGenerationInput,
   schema: T,
   prompt: string,
   budget: number,
-  stage: string
-): Promise<z.output<T> | undefined> {
-  if (Buffer.byteLength(prompt) > budget) return undefined
+  stage: string,
+  validate?: (result: z.output<T>) => void
+): Promise<DirectPromptOutcome<z.output<T>>> {
+  if (Buffer.byteLength(prompt) > budget) return { stagedBudget: budget }
   try {
-    return await runIdeaPrompt(input, schema, prompt, stage, true)
+    return { result: await runIdeaPrompt(input, schema, prompt, stage, true, validate) }
   } catch (error) {
     if (!isContextOverflow(error)) throw error
-    return undefined
+    return { stagedBudget: Math.floor(budget / 2) }
   }
 }
 

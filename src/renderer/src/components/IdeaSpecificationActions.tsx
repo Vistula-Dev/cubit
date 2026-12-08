@@ -27,7 +27,7 @@ export function IdeaSpecificationActions({
           className={
             revision
               ? '!bg-background-secondary !text-foreground hover:!bg-foreground/10'
-              : '!bg-foreground !text-background'
+              : '!bg-foreground !text-background disabled:!opacity-50'
           }
           leftSection={<FileTextIcon aria-hidden size={16} />}
           disabled={!revision && exceedsIdeaDiscussionLimit(conversations)}
