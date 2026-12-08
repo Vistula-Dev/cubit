@@ -1,9 +1,7 @@
 import { DotsThreeIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { ConversationActionGroup } from './ConversationActionGroup'
-import {
-  exceedsIdeaDiscussionLimit,
-  ideaDiscussionLimitLabel
-} from '../../../shared/ideaDiscussionSize'
+import { exceedsIdeaDiscussionLimit, ideaDiscussionBytes } from '../../../shared/ideaDiscussionSize'
+import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
 import { specificationHasChanges } from '../../../shared/specificationChanges'
 import SpecificationDocument from './SpecificationDocument'
 import SpecificationComparison from './SpecificationComparison'
@@ -670,11 +668,7 @@ function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
       }}
     >
       <DraftGenerationControls draft={draft} idea={props.idea} />
-      {draft.discussionTooLong && (
-        <Text size="sm" role="status">
-          This discussion exceeds the {ideaDiscussionLimitLabel} limit for drafting a specification.
-        </Text>
-      )}
+      <IdeaDiscussionLimitNotice bytes={ideaDiscussionBytes(props.conversations)} />
       <SpecificationDraftBody {...props} draft={draft} />
       <SpecificationStaleNotice idea={props.idea} draft={draft} />
       {draft.error && (

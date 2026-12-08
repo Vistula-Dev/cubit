@@ -48,16 +48,19 @@ export interface SpecificationEvidence {
 }
 
 const bytesPerToken = 3
-const maxRequestBytes = 24_000
+// Used when the provider does not report a context size.
+const unknownContextRequestBytes = 24_000
+// Upper bound for one request, in line with the earlier 90,000-character direct limit.
+const maxRequestBytes = 96_000
 const fragmentChars = 1000
 const extractionInstructions =
-  'Return only new concise entries from this chunk; do not repeat the existing ledger. Compare new statements with the earlier decisions shown in the ledger and report conflicts using the earlier decision id and sources from this chunk. Never change or replace an earlier decision. Preserve partial agreement and unresolved matters. Assistant proposals are not human decisions. Cite message labels exactly. Message fragments may continue across chunks. Return empty arrays when appropriate.'
+  'Return only new concise entries from this chunk; do not repeat the existing ledger. Compare new statements with the earlier decisions shown in the ledger and report conflicts using the earlier decision id and sources from this chunk. Never change or replace an earlier decision. Preserve partial agreement and unresolved matters. Assistant proposals are not human decisions. Cite message labels exactly. Message fragments may continue across chunks. A message marked contextOnly was already processed: use it only to interpret the following messages and never extract entries from it alone. Return empty arrays when appropriate.'
 
 export function specificationBudget(input: IdeaGenerationInput): number {
   // Half of the context is reserved for provider instructions, the response and reasoning.
   const contextBudget = input.contextTokens
     ? Math.floor((input.contextTokens * bytesPerToken) / 2)
-    : maxRequestBytes
+    : unknownContextRequestBytes
   const skillBytes = Buffer.byteLength(JSON.stringify(input.method?.selected ?? []))
   return Math.max(
     0,
@@ -193,13 +196,16 @@ export async function extractSpecificationEvidence(
     const fits = (messages: DiscussionMessage[]): boolean =>
       Buffer.byteLength(build(view, messages)) <= budget
     const previous = parts[next - 1]
-    let messages = previous?.role === 'assistant' && parts[next].role === 'user' ? [previous] : []
+    let messages: DiscussionMessage[] =
+      previous?.role === 'assistant' && parts[next].role === 'user'
+        ? [{ ...previous, contextOnly: true }]
+        : []
     if (!fits([...messages, parts[next]])) messages = []
     requireBudget(build(view, [parts[next]]), budget, stage)
     while (next < parts.length && fits([...messages, parts[next]])) messages.push(parts[next++])
     const shown = new Set(view.map((entry) => entry.id))
-    const chunkSources = new Set(messages.map(label))
-    const allowed = new Set([...view.flatMap((entry) => entry.sources), ...chunkSources])
+    const chunkSources = new Set(messages.filter((m) => !m.contextOnly).map(label))
+    const allowed = new Set([...view.flatMap((entry) => entry.sources), ...messages.map(label)])
     const result = await runIdeaPrompt(
       input,
       ledgerSchema,
@@ -208,6 +214,10 @@ export async function extractSpecificationEvidence(
       false,
       (response) => {
         requireSources(response.entries, allowed)
+        if (response.entries.some((entry) => !entry.sources.some((s) => chunkSources.has(s))))
+          throw new InvalidIdeaResponse(
+            'Every new entry must cite a message from this chunk that is not marked contextOnly.'
+          )
         if (response.conflicts.some((conflict) => !shown.has(conflict.earlier)))
           throw new InvalidIdeaResponse(
             'A conflict references an earlier decision id absent from the supplied ledger.'

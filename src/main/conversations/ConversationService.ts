@@ -1442,10 +1442,13 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     if (this.ideaGenerators.has(generationId)) throw new Error('Idea generation is already active.')
     const active: { generator?: CodexConversation; cancelled: boolean } = { cancelled: false }
     this.ideaGenerators.set(generationId, active)
+    // Staged generation replaces active.generator per request, so the method generator is kept separately.
+    let methodGenerator: CodexConversation | undefined
     try {
       if (selectedTarget) this.validatePlanningTarget(selectedTarget)
       const input = await this.ideaGenerationInput(idea, records, conversationId, selectedTarget)
       const context = await this.advisoryMethodContext(idea, conversationId, slot, input.target)
+      methodGenerator = context.generator
       active.generator = context.generator
       if (active.cancelled) throw new Error('Idea generation was cancelled.')
       const target = this.targets().find(
@@ -1471,6 +1474,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       }
     } finally {
       active.generator?.dispose()
+      methodGenerator?.dispose()
       this.ideaGenerators.delete(generationId)
     }
   }

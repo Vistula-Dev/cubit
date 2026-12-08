@@ -24,6 +24,8 @@ export interface DiscussionMessage {
   createdAt: string
   text: string
   part?: number
+  /** Already processed in an earlier chunk; supplied only to interpret what follows. */
+  contextOnly?: boolean
   parts?: number
 }
 
@@ -91,7 +93,9 @@ export async function runIdeaPrompt<T extends z.ZodType>(
   let feedback = ''
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const request = feedback ? prompt.replace('\nContext:\n', `${feedback}\nContext:\n`) : prompt
+      const request = feedback
+        ? prompt.replace('\nContext:\n', () => `${feedback}\nContext:\n`)
+        : prompt
       const result = await runIdeaPromptOnce(input, schema, request, stage, final)
       validate?.(result)
       return result
@@ -118,10 +122,7 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
       : new CodexConversation(null, () => {}, undefined, input.target)
   input.assertActive?.()
   input.setActiveGenerator?.(generator)
-  const timer = setTimeout(
-    () => void generator.stop(`${stage} timed out after 90 seconds.`),
-    90_000
-  )
+  const timer = setTimeout(() => void generator.stop('Timed out after 90 seconds.'), 90_000)
   timer.unref()
   try {
     await generator.send(

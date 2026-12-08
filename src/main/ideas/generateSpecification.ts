@@ -127,6 +127,10 @@ async function draftFromEvidence(
     budget - Buffer.byteLength(buildPrompt(state, unresolved)) - Number(unresolved.length > 0)
   )
   const ledger = [...accepted, ...unresolved]
+  if (!ledger.length)
+    throw new Error(
+      `${stage}: The discussion contains no human decisions to specify yet. Confirm what should be built, then draft again.`
+    )
   const prompt = buildPrompt(state, ledger)
   const allowed = new Set(ledger.flatMap((entry) => entry.sources))
   const staged = await runIdeaPrompt(

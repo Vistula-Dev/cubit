@@ -22,12 +22,8 @@ import {
 import { SourceLinks } from './IdeaSources'
 import { IdeaIconButton } from './IdeaIconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
-import {
-  ideaDiscussionBytes,
-  ideaDiscussionLimitLabel,
-  ideaDiscussionMaxBytes,
-  ideaDiscussionWarningBytes
-} from '../../../shared/ideaDiscussionSize'
+import { ideaDiscussionBytes, ideaDiscussionMaxBytes } from '../../../shared/ideaDiscussionSize'
+import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
 
 function HumanAnswerInput({ answer }: { answer: string | null }): React.JSX.Element {
   const input = useRef<HTMLTextAreaElement>(null)
@@ -197,13 +193,7 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
             ? 'No saved specification yet.'
             : 'Start with a conversation about your idea.'}
       </Text>
-      {discussionBytes >= ideaDiscussionWarningBytes && (
-        <Text size="sm" role="status" className="!text-foreground-secondary">
-          {discussionBytes > ideaDiscussionMaxBytes
-            ? `This discussion exceeds the ${ideaDiscussionLimitLabel} limit for drafting a specification.`
-            : `This discussion is approaching the ${ideaDiscussionLimitLabel} limit for drafting a specification (${Math.floor(discussionBytes / 1000)} KB).`}
-        </Text>
-      )}
+      <IdeaDiscussionLimitNotice bytes={discussionBytes} />
       {blocking > 0 && (
         <Text size="xs">
           {blocking} open question{blocking === 1 ? '' : 's'} block review.

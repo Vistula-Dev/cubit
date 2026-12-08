@@ -148,7 +148,7 @@ lines.on('line', (line) => {
     if (projectPrompt) {
       const context = JSON.parse(projectPrompt.split('\nContext:\n')[1])
       projectResponse = context.messages.filter(message => message.role === 'user').at(-1)?.text === 'FAIL_PROJECT'
-        ? JSON.stringify({ name: 42 })
+        ? 'invalid JSON'
         : JSON.stringify({name:'Action Tracker',description:'A TypeScript desktop application for tracking actions.'})
     }
     if (extractionPrompt) {
@@ -1696,7 +1696,7 @@ test('Project scaffolding from an Idea retains dismissed edits and creates only 
     right.getByRole('button', { name: 'Refresh from discussion', exact: true })
   ).toBeEnabled()
   await scaffold.click()
-  await expect(right.getByRole('alert')).toContainText('invalid content')
+  await expect(right.getByRole('alert')).toContainText('invalid JSON')
   await page
     .getByRole('textbox', { name: 'Message Codex' })
     .fill('Use TypeScript for Action Tracker')

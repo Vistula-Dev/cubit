@@ -294,3 +294,82 @@ test('rejects citations outside the chunk inside the retry loop', async () => {
     validate!({ entries: [], conflicts: [{ earlier: 40, text: 'x', sources: ['S1'] }] })
   ).toThrow(generation.InvalidIdeaResponse)
 })
+
+test('inserts retry feedback literally even when it contains replacement patterns', async () => {
+  const schema = z.object({ value: z.string() }).strict()
+  const responses = [JSON.stringify({ value: 'v', "$'": 1 }), JSON.stringify({ value: 'v' })]
+  let current = ''
+  const send = jest.fn<Promise<void>, [string]>().mockImplementation(async () => {
+    current = responses.shift()!
+  })
+  const generator = {
+    send,
+    whenFinished: async () => {},
+    projection: () => ({ turns: [{ status: 'completed' }] }),
+    get finalAssistantText() {
+      return current
+    },
+    dispose: () => {}
+  } as unknown as CodexConversation
+  const input = { generator, cwd: '' } as unknown as IdeaGenerationInput
+  const prompt = generation.ideaPrompt(schema, 'Extract', '', { text: 'context marker' })
+  await generation.runIdeaPrompt(input, schema, prompt, 'Extraction', true)
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(send.mock.calls[1][0].split('context marker')).toHaveLength(2)
+})
+
+test('rejects entries citing only the context-only overlap message', async () => {
+  const conversationId = randomUUID()
+  const turns = ['assistant', 'user'].map((role, index) => ({
+    id: randomUUID(),
+    status: 'completed',
+    messages: [
+      {
+        id: randomUUID(),
+        role,
+        content: `${role} ${'y'.repeat(3000)}`,
+        createdAt: new Date(2026, 0, 1, 0, index).toISOString()
+      }
+    ]
+  }))
+  const input = {
+    conversations: [{ id: conversationId, turns } as unknown as ConversationRecord]
+  } as IdeaGenerationInput
+  const checks: Array<(result: unknown) => void> = []
+  const prompts: string[] = []
+  jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockImplementation(async (_input, _schema, prompt, _stage, _final, check) => {
+      prompts.push(prompt)
+      checks.push(check as (result: unknown) => void)
+      return { entries: [], conflicts: [] } as never
+    })
+  await extractSpecificationEvidence(input, 6_000)
+  const overlapIndex = prompts.findIndex((prompt) => prompt.includes('"contextOnly":true'))
+  expect(overlapIndex).toBeGreaterThan(0)
+  expect(() =>
+    checks[overlapIndex]({
+      entries: [{ text: 'x', status: 'proposed', sources: ['S1'] }],
+      conflicts: []
+    })
+  ).toThrow(generation.InvalidIdeaResponse)
+  expect(() =>
+    checks[overlapIndex]({
+      entries: [{ text: 'x', status: 'accepted', sources: ['S1', 'S2'] }],
+      conflicts: []
+    })
+  ).not.toThrow()
+})
+
+test('fails clearly when the staged ledger holds no human decisions', async () => {
+  const input = {
+    ...longDiscussion(1, 30_000),
+    idea: { title: 'Example', objective: 'Build it', findings: [], questions: [], revisions: [] }
+  } as IdeaGenerationInput
+  const request = jest.spyOn(generation, 'runIdeaPrompt').mockResolvedValue({
+    entries: [{ text: 'Maybe', status: 'proposed', sources: ['S1'] }],
+    conflicts: []
+  } as never)
+  await expect(generateSpecification(input)).rejects.toThrow('no human decisions')
+  expect(request.mock.calls.every((call) => !call[4])).toBe(true)
+})
