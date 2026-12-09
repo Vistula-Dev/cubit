@@ -472,14 +472,11 @@ function useWorkspaceConversations(state: AppState): {
     if (!state.isLoaded) return
     let active = true
     const requestedRevision = revision.current
-    void Promise.all(
-      state.projects.map(({ id: projectId }) =>
-        window.api.conversations.request({ action: 'list', projectId })
-      )
-    )
-      .then((replies) => {
-        if (!active || replies.some((reply) => !reply.ok)) return
-        const listed = replies.flatMap((reply) => (reply.ok ? (reply.conversations ?? []) : []))
+    void window.api.conversations
+      .request({ action: 'list' })
+      .then((reply) => {
+        if (!active || !reply.ok) return
+        const listed = reply.conversations ?? []
         setConversations((current) =>
           requestedRevision === revision.current
             ? listed

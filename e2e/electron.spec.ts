@@ -127,7 +127,7 @@ lines.on('line', (line) => {
         constraints: context.questions.filter(question => !question.answer).map(question => question.text).join('\n'),
         nonGoals: '', sources: [latest.source]
       })
-      if (latest.text === 'FAIL_SPECIFICATION') specificationResponse = 'invalid JSON'
+      if (latest.text === 'FAIL_SPECIFICATION') specificationResponse = JSON.stringify({ problem: 42 })
     }
     const extractionPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Extract Idea discoveries'))?.text
     const breakdownPrompt = request.params.input.find(item => item.type === 'text' && item.text.startsWith('Draft an end-to-end Idea task breakdown'))?.text
@@ -1696,7 +1696,7 @@ test('Project scaffolding from an Idea retains dismissed edits and creates only 
     right.getByRole('button', { name: 'Refresh from discussion', exact: true })
   ).toBeEnabled()
   await scaffold.click()
-  await expect(right.getByRole('alert')).toContainText('invalid content')
+  await expect(right.getByRole('alert')).toContainText('invalid JSON')
   await page
     .getByRole('textbox', { name: 'Message Codex' })
     .fill('Use TypeScript for Action Tracker')
