@@ -34,20 +34,18 @@ export function extractImplementationPlan(text: string, absurd = false): string 
     heading: match[1],
     body: content.slice(match.index! + match[0].length, matches[index + 1]?.index).trim()
   }))
-  const positions = parsed.map(({ heading }) => sections.indexOf(heading))
-  if (
-    positions.some(
-      (position, index) => position < 0 || (index > 0 && position <= positions[index - 1])
-    ) ||
-    !parsed[0]?.body
-  )
-    return null
+  const headings = parsed.map(({ heading }) => heading)
+  const complete = headings.join('\n') === sections.join('\n')
+  const missingTrailingAssumptions =
+    !absurd && headings.join('\n') === implementationPlanSections.slice(0, -1).join('\n')
+  if ((!complete && !missingTrailingAssumptions) || !parsed[0]?.body) return null
   const normalized = sections
     .map(
       (heading) =>
         `## ${heading}\n\n${parsed.find((section) => section.heading === heading)?.body ?? ''}`
     )
     .join('\n\n')
+    .trimEnd()
   return normalized.length <= implementationPlanMaxLength ? normalized : null
 }
 
