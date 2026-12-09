@@ -16,6 +16,7 @@ import { extractDiscussion } from '../ideas/extractDiscussion.ts'
 import type { IdeaGenerationInput } from '../ideas/generateIdeaContent.ts'
 import {
   canContinuePlanning,
+  extractImplementationPlan,
   getPlanningProposal,
   getSavedPlans,
   isPlanningEstimatePending
@@ -241,6 +242,7 @@ export class ConversationService {
         const conversation = this.create(recovered.projectId, recovered)
         this.conversations.set(recovered.id, conversation)
         if (recovered !== record) await this.persist(conversation.projection())
+        await this.recordImplementationPlan(conversation.projection())
       }
       const recoveredReviews = await this.persistence.update((state) => ({
         ok: true,
@@ -1806,6 +1808,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       turn.runId
     )
       return
+    await this.recordImplementationPlan(conversation)
     const entries: Array<{ key: string; entry: WorkItemTimelineEntryInput }> = []
     if (turn.status === 'failed' || turn.status === 'interrupted')
       entries.push({
@@ -1837,6 +1840,29 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       }
   }
 
+  private async recordImplementationPlan(conversation: Conversation): Promise<void> {
+    const turn = conversation.turns.at(-1)
+    if (
+      !conversation.workItemId ||
+      conversation.purpose === 'implementation' ||
+      conversation.purpose === 'review' ||
+      turn?.status !== 'completed' ||
+      turn.runId
+    )
+      return
+    const content = turn.implementationPlan ?? extractImplementationPlan(turn.assistantText)
+    if (!content) return
+    const key = `${turn.id}:implementation_plan_ready`
+    if (this.recordedPlanningEvents.has(key)) return
+    await this.appendPlanningEvent(conversation.workItemId, {
+      type: 'implementation_plan_ready',
+      description: 'Implementation Plan is ready.',
+      conversationTurnId: turn.id,
+      payload: content
+    })
+    this.recordedPlanningEvents.add(key)
+  }
+
   private async appendPlanningEvent(
     workItemId: string,
     entry: WorkItemTimelineEntryInput
@@ -1846,14 +1872,23 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       ok: true,
       value: {
         ...state,
-        workItems: state.workItems.map((item) =>
-          item.id === workItemId
-            ? {
+        workItems: state.workItems.map((item) => {
+          if (item.id !== workItemId) return item
+          const exists = item.timeline.some(
+            (existing) =>
+              entry.type === existing.type &&
+              ((entry.agentRunId && entry.agentRunId === existing.agentRunId) ||
+                (entry.type === 'implementation_plan_ready' &&
+                  existing.type === 'implementation_plan_ready' &&
+                  entry.conversationTurnId === existing.conversationTurnId))
+          )
+          return exists
+            ? item
+            : {
                 ...item,
                 timeline: [...item.timeline, createWorkItemTimelineEntry(entry)]
               }
-            : item
-        )
+        })
       }
     }))
     if (!saved.ok) throw new Error(saved.error.message)

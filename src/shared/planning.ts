@@ -28,10 +28,27 @@ export function extractImplementationPlan(text: string, absurd = false): string 
   if (/^\s*(?:```|~~~)/m.test(text.slice(0, start))) return null
   const content = text.slice(start).trim()
   if (content.length > implementationPlanMaxLength) return null
-  const headings = [...content.matchAll(/^## (.+?)\s*$/gm)].map((match) => match[1])
-  return headings.join('\n') === (absurd ? ['Scope'] : implementationPlanSections).join('\n')
-    ? content
-    : null
+  const sections: readonly string[] = absurd ? ['Scope'] : implementationPlanSections
+  const matches = [...content.matchAll(/^## (.+?)\s*$/gm)]
+  const parsed = matches.map((match, index) => ({
+    heading: match[1],
+    body: content.slice(match.index! + match[0].length, matches[index + 1]?.index).trim()
+  }))
+  const positions = parsed.map(({ heading }) => sections.indexOf(heading))
+  if (
+    positions.some(
+      (position, index) => position < 0 || (index > 0 && position <= positions[index - 1])
+    ) ||
+    !parsed[0]?.body
+  )
+    return null
+  const normalized = sections
+    .map(
+      (heading) =>
+        `## ${heading}\n\n${parsed.find((section) => section.heading === heading)?.body ?? ''}`
+    )
+    .join('\n\n')
+  return normalized.length <= implementationPlanMaxLength ? normalized : null
 }
 
 export function getSavedPlans(workItem: {
@@ -57,7 +74,11 @@ export function getPlanningProposal(
     if (workItem.executionInput && turn.executionInput?.id !== workItem.executionInput.id) continue
     if (turn.status !== 'completed' || (requestedAt && turn.createdAt < requestedAt)) continue
     const estimate = current.findLast((entry) => entry.type === 'planning_started')
+    const savedPlan = current.findLast(
+      (entry) => entry.type === 'implementation_plan_ready' && entry.conversationTurnId === turn.id
+    )
     const content =
+      (savedPlan?.type === 'implementation_plan_ready' ? savedPlan.payload : undefined) ??
       turn.implementationPlan ??
       extractImplementationPlan(
         turn.assistantText,
