@@ -76,6 +76,11 @@ test('recognizes complete plan proposals, excluding questions, incomplete plans 
   assert.equal(extractImplementationPlan('Which approach do you prefer?'), null)
   assert.equal(extractImplementationPlan('## Scope\n\nIncomplete'), null)
   assert.equal(extractImplementationPlan(`Here is the plan:\n\n${plan}`), plan)
+  const missingTrailingAssumptions = plan.slice(0, plan.lastIndexOf('\n\n## Assumptions'))
+  assert.equal(
+    extractImplementationPlan(missingTrailingAssumptions),
+    `${missingTrailingAssumptions}\n\n## Assumptions`
+  )
   assert.equal(extractImplementationPlan(`\`\`\`md\n${plan}\n\`\`\``), null)
   assert.equal(
     extractImplementationPlan('## Scope\n\nAbsurd task.', true),

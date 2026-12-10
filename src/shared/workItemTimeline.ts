@@ -251,6 +251,7 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
     .object({
       ...baseEntry,
       type: z.literal('implementation_plan_ready'),
+      conversationTurnId: z.uuid().optional(),
       payload: implementationPlanSchema
     })
     .strict(),

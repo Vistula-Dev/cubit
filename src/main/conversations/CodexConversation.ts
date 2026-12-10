@@ -1,6 +1,9 @@
 import { executionInputContext, type ExecutionInput } from '../../shared/executionInput.ts'
 import { randomUUID } from 'node:crypto'
-import { implementationPlanSchema } from '../../shared/implementationPlan.ts'
+import {
+  implementationPlanSchema,
+  implementationPlanSections
+} from '../../shared/implementationPlan.ts'
 import { extractImplementationPlan } from '../../shared/planning.ts'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -755,8 +758,18 @@ export class CodexConversation {
           assistant && extractImplementationPlan(assistant.content, this.planningIsAbsurd)
         if (assistant && plan) {
           turn.implementationPlan ??= plan
-          const confirmation = assistant.content.slice(0, assistant.content.indexOf(plan)).trim()
+          const confirmation = assistant.content
+            .slice(0, assistant.content.search(/^## Scope\s*$/m))
+            .trim()
           assistant.content = confirmation || 'Implementation plan created.'
+        } else if (
+          assistant &&
+          implementationPlanSections.some((section) =>
+            new RegExp(`^## ${section}\\s*$`, 'm').test(assistant.content)
+          )
+        ) {
+          this.planError =
+            'The Implementation Plan has invalid or out-of-order sections. Ask the agent to regenerate it.'
         }
       }
       if (status === 'completed' && this.planError && !turn.implementationPlan) {
