@@ -8,6 +8,10 @@ export class TerminalInstance {
   readonly shell: TerminalShell
   directory = ''
   private sessionId?: string
+  private readyForResize = false
+  private readyForInput = false
+  private firstMeasurement?: () => void
+  private measured = false
   private unsubscribe: () => void
   private disposed = false
   private markers: IMarker[] = []
@@ -33,12 +37,12 @@ export class TerminalInstance {
       if (event.finished) this.onExit?.()
     })
     this.terminal.onData((data) => {
-      if (!this.sessionId) return
+      if (!this.sessionId || !this.readyForInput) return
       for (let offset = 0; offset < data.length; offset += 100_000)
         void this.send(data.slice(offset, offset + 100_000))
     })
     this.terminal.onResize(({ cols, rows }) => {
-      if (this.sessionId)
+      if (this.sessionId && this.readyForResize)
         void window.api.terminal.request({
           action: 'resize',
           sessionId: this.sessionId,
@@ -70,10 +74,19 @@ export class TerminalInstance {
   onExit?: () => void
 
   async start(): Promise<void> {
+    if (!this.measured && !this.disposed)
+      await new Promise<void>((resolve) => {
+        this.firstMeasurement = resolve
+      })
+    if (this.disposed) return
+    const columns = this.terminal.cols
+    const rows = this.terminal.rows
     const reply = await window.api.terminal.request({
       action: 'open',
       scope: this.scope,
-      shellId: this.shell.id
+      shellId: this.shell.id,
+      columns,
+      rows
     })
     if (!reply.ok || !reply.sessionId)
       throw new Error(reply.ok ? 'Terminal could not open.' : reply.error)
@@ -83,6 +96,22 @@ export class TerminalInstance {
     }
     this.directory = reply.workingDirectory ?? ''
     this.sessionId = reply.sessionId
+    let syncedColumns = columns
+    let syncedRows = rows
+    while (syncedColumns !== this.terminal.cols || syncedRows !== this.terminal.rows) {
+      syncedColumns = this.terminal.cols
+      syncedRows = this.terminal.rows
+      const resized = await window.api.terminal.request({
+        action: 'resize',
+        sessionId: this.sessionId,
+        columns: syncedColumns,
+        rows: syncedRows
+      })
+      if (!resized.ok) throw new Error(resized.error)
+      if (this.disposed) return
+    }
+    this.readyForResize = true
+    this.readyForInput = true
     const attached = await window.api.terminal.request({
       action: 'attach',
       sessionId: this.sessionId
@@ -123,6 +152,11 @@ export class TerminalInstance {
     const cols = Math.min(1_000, Math.max(2, Math.floor((width - 16) / cellWidth)))
     const rows = Math.min(1_000, Math.max(1, Math.floor(height / cellHeight)))
     if (cols !== this.terminal.cols || rows !== this.terminal.rows) this.terminal.resize(cols, rows)
+    if (!this.measured) {
+      this.measured = true
+      this.firstMeasurement?.()
+      this.firstMeasurement = undefined
+    }
   }
 
   jump(direction: number): void {
@@ -171,6 +205,8 @@ export class TerminalInstance {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.firstMeasurement?.()
+    this.firstMeasurement = undefined
     this.unmount()
     this.unsubscribe()
     this.integrationListeners.clear()

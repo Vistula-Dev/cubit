@@ -83,6 +83,8 @@ test('interactive terminals pass raw input and output, preserve startup output, 
     assert.equal(file, children.length === 1 ? 'first-shell' : 'second-shell')
     assert.deepEqual(args, children.length === 1 ? [] : ['-l'])
     assert.equal(options?.cwd, directory)
+    assert.equal(options?.cols, children.length === 1 ? 83 : 120)
+    assert.equal(options?.rows, children.length === 1 ? 19 : 35)
     assert.equal(options?.env?.TERM, 'xterm-256color')
     return {
       write: (data: string) => child.writes.push(data),
@@ -117,7 +119,7 @@ test('interactive terminals pass raw input and output, preserve startup output, 
   try {
     const shells = await service.request({ action: 'shells' })
     assert.deepEqual(shells, { ok: true, shells: profiles.map(({ id, name }) => ({ id, name })) })
-    const first = await service.request({ action: 'open', scope })
+    const first = await service.request({ action: 'open', scope, columns: 83, rows: 19 })
     assert.ok(first.ok && first.sessionId)
     if (!first.ok || !first.sessionId) return
     assert.equal(first.workingDirectory, await realpath(directory))
@@ -150,7 +152,13 @@ test('interactive terminals pass raw input and output, preserve startup output, 
     assert.equal(children[0].clears, 1)
     assert.deepEqual(children[0].writes, writesBeforeClear)
     const secondScope = { ...scope, workItemId: randomUUID() }
-    const second = await service.request({ action: 'open', scope: secondScope, shellId: 'second' })
+    const second = await service.request({
+      action: 'open',
+      scope: secondScope,
+      shellId: 'second',
+      columns: 120,
+      rows: 35
+    })
     assert.ok(second.ok && second.sessionId)
     if (!second.ok || !second.sessionId) return
     assert.deepEqual(openedScopes.at(-1), secondScope)
@@ -197,9 +205,13 @@ test('terminal boundaries reject malformed requests and unavailable shells, and 
     false
   )
   const scope = { projectId: randomUUID(), workItemId: null }
-  assert.equal((await service.request({ action: 'open', scope, shellId: 'missing' })).ok, false)
+  assert.equal(
+    (await service.request({ action: 'open', scope, shellId: 'missing', columns: 80, rows: 24 }))
+      .ok,
+    false
+  )
   assert.equal(resolved, false)
-  assert.deepEqual(await service.request({ action: 'open', scope }), {
+  assert.deepEqual(await service.request({ action: 'open', scope, columns: 80, rows: 24 }), {
     ok: false,
     error: 'Repository missing.'
   })
@@ -232,7 +244,9 @@ test('closing all terminals also cancels shells still starting', async () => {
   )
   const opening = service.request({
     action: 'open',
-    scope: { projectId: randomUUID(), workItemId: null }
+    scope: { projectId: randomUUID(), workItemId: null },
+    columns: 80,
+    rows: 24
   })
   service.closeAll()
   resolveShells([{ id: 'shell', name: 'Shell', executable: '/shell', args: [] }])
