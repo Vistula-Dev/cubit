@@ -4,7 +4,7 @@ import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 export const hostedProviderIds = ['codex', 'claude', 'antigravity'] as const
 export type HostedProviderId = (typeof hostedProviderIds)[number]
 export const hostedHomeDescriptions: Record<HostedProviderId, string> = {
-  codex: 'Codex home directory',
+  codex: 'Codex home',
   claude: 'Claude Code configuration directory',
   antigravity: 'Antigravity home directory'
 }
