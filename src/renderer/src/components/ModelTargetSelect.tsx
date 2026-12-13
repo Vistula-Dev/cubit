@@ -1,6 +1,7 @@
 import { Divider, Group, Select } from '@mantine/core'
 import { ModelPicker } from './ModelPicker'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../../shared/conversations'
+import { isHostedProvider } from '../../../shared/providers'
 import {
   conversationSelectAppearance,
   conversationSelectWidth
@@ -20,7 +21,7 @@ interface ModelTargetSelectProps {
 const defaultEffortValue = '__default__'
 
 function effortLabel(effort: string, providerId: ConversationModelTarget['providerId']): string {
-  if (providerId !== 'codex' && providerId !== 'claude') return effort
+  if (!isHostedProvider(providerId)) return effort
   return effort === 'xhigh' ? 'Extra High' : effort[0].toUpperCase() + effort.slice(1)
 }
 

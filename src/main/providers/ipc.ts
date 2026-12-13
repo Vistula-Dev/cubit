@@ -7,9 +7,11 @@ import {
   agentRunSnapshotSchema
 } from '../../shared/agentRuns.ts'
 import {
+  isHostedProvider,
   providerReplySchema,
   providerRequestSchema,
   providerIds,
+  hostedHomeDescriptions,
   type ProviderId
 } from '../../shared/providers.ts'
 import {
@@ -175,12 +177,11 @@ export async function registerProviders(
               break
             case 'selectExecutable':
             case 'selectHome': {
-              if (command.action === 'selectHome' && id !== 'codex' && id !== 'claude')
-                throw new Error()
+              if (command.action === 'selectHome' && !isHostedProvider(id)) throw new Error()
               const selected = await dialog.showOpenDialog(window, {
                 title:
-                  command.action === 'selectHome'
-                    ? `Choose ${id === 'codex' ? 'Codex home' : 'Claude Code configuration directory'}`
+                  command.action === 'selectHome' && isHostedProvider(id)
+                    ? `Choose ${hostedHomeDescriptions[id]}`
                     : `Choose ${id} executable`,
                 properties: [command.action === 'selectHome' ? 'openDirectory' : 'openFile']
               })

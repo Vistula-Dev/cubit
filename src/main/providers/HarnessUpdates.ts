@@ -3,8 +3,9 @@ import { access, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
+import type { HostedProviderId } from '../../shared/providers.ts'
 
-export type HarnessId = 'codex' | 'claude'
+export type HarnessId = HostedProviderId
 
 /** A newer CLI release and the exact command that installs it over the discovered executable. */
 export interface HarnessUpdate {
@@ -16,12 +17,18 @@ export interface HarnessUpdate {
 }
 
 export type InstallMethod =
-  { kind: 'claude-native' } | { kind: 'npm'; prefix: string } | { kind: 'pnpm' } | { kind: 'bun' }
+  | { kind: 'claude-native' }
+  | { kind: 'antigravity-native' }
+  | { kind: 'npm'; prefix: string }
+  | { kind: 'pnpm' }
+  | { kind: 'bun' }
 
-const packages: Record<HarnessId, string> = {
+const packages: Partial<Record<HarnessId, string>> = {
   codex: '@openai/codex',
   claude: '@anthropic-ai/claude-code'
 }
+const antigravityManifestBase =
+  'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests'
 const lookupTimeoutMs = 5000
 const installTimeoutMs = 5 * 60 * 1000
 // cmd.exe expands or splits on these even inside quotes.
@@ -52,7 +59,14 @@ export function installMethod(
     (compare.endsWith('/.local/bin/claude.exe') || compare.includes('/.local/share/claude/'))
   )
     return { kind: 'claude-native' }
-  const at = compare.indexOf(`/node_modules/${packages[id]}/`)
+  if (
+    id === 'antigravity' &&
+    (compare.endsWith('/.local/bin/agy') || compare.endsWith('/agy/bin/agy.exe'))
+  )
+    return { kind: 'antigravity-native' }
+  const pkg = packages[id]
+  if (!pkg) return null
+  const at = compare.indexOf(`/node_modules/${pkg}/`)
   if (at < 0) return null
   if (compare.includes('/.bun/install/global/')) return { kind: 'bun' }
   if (compare.includes('/pnpm/global/')) return { kind: 'pnpm' }
@@ -67,9 +81,11 @@ async function updateCommand(
   method: InstallMethod,
   executable: string
 ): Promise<Omit<HarnessUpdate, 'latest'>> {
-  const target = `${packages[id]}@latest`
   if (method.kind === 'claude-native')
     return { command: 'claude update', file: executable, args: ['update'] }
+  if (method.kind === 'antigravity-native')
+    return { command: 'agy update', file: executable, args: ['update'] }
+  const target = `${packages[id]}@latest`
   if (method.kind !== 'npm') return { command: `${method.kind} add -g ${target}` }
   if (process.platform === 'win32')
     return { command: `npm install -g --prefix "${method.prefix}" ${target}` }
@@ -113,6 +129,15 @@ async function claudeLatest(configDirectory: string | null, signal: AbortSignal)
   return z.string().max(200).parse(body.trim())
 }
 
+async function antigravityLatest(signal: AbortSignal): Promise<string> {
+  if (!['darwin', 'linux', 'win32'].includes(process.platform)) throw new Error('Unsupported OS.')
+  if (!['x64', 'arm64'].includes(process.arch)) throw new Error('Unsupported architecture.')
+  const os = process.platform === 'win32' ? 'windows' : process.platform
+  const arch = process.arch === 'x64' ? 'amd64' : process.arch
+  const body = await fetchText(`${antigravityManifestBase}/${os}_${arch}.json`, signal)
+  return z.object({ version: z.string().max(200) }).parse(JSON.parse(body)).version
+}
+
 /** Resolves an offered update, or null when the CLI is current, unknown, or installed some other way. */
 export async function findHarnessUpdate(
   id: HarnessId,
@@ -127,7 +152,9 @@ export async function findHarnessUpdate(
     const latest =
       method.kind === 'claude-native'
         ? await claudeLatest(claudeConfigDirectory, signal)
-        : await npmLatest(id, signal)
+        : method.kind === 'antigravity-native'
+          ? await antigravityLatest(signal)
+          : await npmLatest(id, signal)
     if (!isNewerRelease(version, latest)) return null
     return { latest, ...(await updateCommand(id, method, executable)) }
   } catch {

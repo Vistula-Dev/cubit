@@ -65,6 +65,19 @@ test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; mi
     }).success,
     false
   )
+  assert.equal(
+    providerRequestSchema.safeParse({
+      action: 'configure',
+      id: 'antigravity',
+      config: { ...defaultProviderConfig('antigravity'), executable: 'bad\0path' }
+    }).success,
+    false
+  )
+  assert.equal(
+    providerRequestSchema.safeParse({ action: 'start', id: 'antigravity', secret: 'secret' })
+      .success,
+    false
+  )
   assert.equal(allowanceSchema.parse({}).rateLimits, undefined)
   assert.equal(
     allowanceSchema.parse({ rateLimits: { primary: { usedPercent: 0 } } }).rateLimits?.primary
@@ -139,6 +152,7 @@ test('provider settings persist independently; credentials are encrypted and red
     await store.load()
     await Promise.all([
       store.configure('codex', { ...defaultProviderConfig('codex'), enabled: false }),
+      store.configure('antigravity', { ...defaultProviderConfig('antigravity'), enabled: false }),
       store.configure('ollama', { ...defaultProviderConfig('ollama'), port: 11435 }),
       store.configure('lmstudio', { ...defaultProviderConfig('lmstudio'), port: 1235 }),
       store.setCredential('secret-api-key')
@@ -150,6 +164,7 @@ test('provider settings persist independently; credentials are encrypted and red
     const restored = new ProviderStore(directory, storage)
     await restored.load()
     assert.equal(restored.config('codex').enabled, false)
+    assert.equal(restored.config('antigravity').enabled, false)
     assert.equal(restored.config('ollama').port, 11435)
     assert.equal(restored.config('lmstudio').port, 1235)
     assert.equal(restored.credential(), 'secret-api-key')
@@ -481,4 +496,25 @@ test('discovery accepts an absolute executable and excludes unrelated environmen
   assert.equal(await discoverExecutable('codex', 'codex; echo injected'), null)
   assert.equal('OPENAI_API_KEY' in providerEnvironment(), false)
   assert.equal('NODE_OPTIONS' in providerEnvironment(), false)
+})
+
+test('failed Antigravity check stops its runtime process cleanly', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-agy-check-'))
+  const store = new ProviderStore(directory, storage)
+  const manager = new ProviderManager(store)
+  try {
+    await store.configure('antigravity', {
+      ...defaultProviderConfig('antigravity'),
+      executable: process.execPath
+    })
+    await manager.check('antigravity', false)
+    const status = manager.statuses().find(({ id }) => id === 'antigravity')
+    assert.ok(status)
+    assert.equal(status.health, 'unavailable')
+    assert.equal(status.connection, 'stopped')
+    assert.equal(status.running, false)
+  } finally {
+    await manager.shutdown()
+    await rm(directory, { recursive: true, force: true })
+  }
 })

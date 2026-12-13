@@ -29,6 +29,8 @@ import SettingsContent from './SettingsContent'
 import UpdatesContent from './UpdatesContent'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
+  hostedHomeDescriptions,
+  isHostedProvider,
   providerNames,
   defaultProviderConfig,
   type ProviderConfig,
@@ -80,7 +82,7 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
         <Text size="xs" className="text-foreground-secondary">
           {status.version ? `v${status.version} · ` : ''}
           {status.models.length} models
-          {(status.id === 'codex' || status.id === 'claude') &&
+          {isHostedProvider(status.id) &&
             status.authenticated !== null &&
             ` · ${status.authenticated ? 'Signed in' : 'Sign-in required'}`}
         </Text>
@@ -91,7 +93,7 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
 }
 
 function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
-  if (status.id !== 'codex' && status.id !== 'claude' && !status.allowance) return <></>
+  if (!isHostedProvider(status.id) && !status.allowance) return <></>
   const windows = usageWindows(status)
   return (
     <Stack gap="xs">
@@ -160,14 +162,16 @@ function ProviderDisclosure({
 
 const homeLabels = {
   codex: {
-    label: 'Codex home',
     placeholder: 'Use default Codex home',
     description: 'Leave empty to use your normal Codex login and configuration.'
   },
   claude: {
-    label: 'Claude Code configuration directory',
     placeholder: 'Use default Claude Code configuration',
     description: 'Leave empty to use your normal Claude Code login, settings, and skills.'
+  },
+  antigravity: {
+    placeholder: 'Use default Antigravity home',
+    description: 'Leave empty to use your normal Antigravity Google sign-in, settings, and skills.'
   }
 }
 
@@ -191,7 +195,7 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
     <Stack gap="xs">
       <TextInput
         spellCheck={false}
-        label={home.label}
+        label={hostedHomeDescriptions[status.id]}
         placeholder={home.placeholder}
         description={home.description}
         value={draft.home}
@@ -204,7 +208,7 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
         disabled={status.busy}
         onClick={() => void send({ action: 'selectHome', id: status.id })}
       >
-        Choose {home.label}
+        Choose {hostedHomeDescriptions[status.id]}
       </Button>
     </Stack>
   )
@@ -413,7 +417,7 @@ function ProviderActions({ status, send }: StatusProps): React.JSX.Element {
       >
         {status.busy ? 'Cancel' : status.connection === 'external' ? 'Disconnect' : 'Stop'}
       </Button>
-      {(status.id === 'codex' || status.id === 'claude') && (
+      {isHostedProvider(status.id) && (
         <Button
           className={`${secondaryButton} disabled:!opacity-50`}
           size="xs"
