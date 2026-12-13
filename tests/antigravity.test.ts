@@ -180,8 +180,7 @@ lines.on('line', (line) => {
           toolCall: {
             toolCallId: 'read-1',
             title: 'Read file',
-            kind: 'read',
-            locations: [{ path: '../secret.txt' }]
+            kind: 'read'
           },
           options: [
             { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
@@ -355,6 +354,46 @@ async function withFakeAgy(
     await rm(dir, { recursive: true, force: true })
   }
 }
+
+test('AntigravityProcess rejects unsupported versions even without a probe', async () => {
+  await withFakeAgy('old', async (runtime, dir) => {
+    await assert.rejects(
+      runtime.request('thread/start', { cwd: dir }, z.unknown()),
+      /or newer is required/
+    )
+  })
+})
+
+test('interrupt during model setup prevents prompt dispatch', { timeout: 10000 }, async () => {
+  await withFakeAgy('model-echo', async (runtime, dir) => {
+    const { thread } = await runtime.request(
+      'thread/start',
+      { cwd: dir, model: 'gemini-3-flash' },
+      z.object({ thread: z.object({ id: z.string() }) })
+    )
+    const messages: RecordedMessage[] = []
+    const done = new Promise<void>((resolve) => {
+      runtime.onMessage((raw) => {
+        const message = raw as RecordedMessage
+        messages.push(message)
+        if (message.method === 'turn/completed') resolve()
+        return true
+      })
+    })
+    const { turn } = await runtime.request(
+      'turn/start',
+      { threadId: thread.id, input: [{ type: 'text', text: 'cancel me' }] },
+      z.object({ turn: z.object({ id: z.string() }) })
+    )
+    await runtime.request('turn/interrupt', { threadId: thread.id, turnId: turn.id }, z.object({}))
+    await done
+    assert.deepEqual(
+      messages.map(({ method }) => method),
+      ['turn/completed']
+    )
+    assert.equal((messages[0].params.turn as { status: string }).status, 'interrupted')
+  })
+})
 
 test('AntigravityProcess probes version, authentication, and models over ACP', async () => {
   await withFakeAgy('ok', async (runtime) => {

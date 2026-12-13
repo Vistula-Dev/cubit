@@ -281,10 +281,13 @@ export function isReadOnlyAcpKind(kind: string | undefined): boolean {
 
 export function permissionPathsOutsideWorkspace(
   request: AcpPermissionRequest,
-  cwd: string
+  cwd: string,
+  previous?: TrackedAcpToolCall
 ): boolean {
   const paths = extractPaths(request.toolCall.locations, asRecord(request.toolCall.rawInput))
-  return paths.some((targetPath) => !isInsideWorkspace(cwd, targetPath))
+  return [...(previous?.locations ?? []), ...paths].some(
+    (targetPath) => !isInsideWorkspace(cwd, targetPath)
+  )
 }
 
 export function acpPermissionOutcome(

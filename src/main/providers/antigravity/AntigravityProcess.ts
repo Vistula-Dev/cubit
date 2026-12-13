@@ -39,6 +39,7 @@ import {
   acpSetConfigOptionResponseSchema,
   acpToolCallUpdateSchema,
   antigravityAppendsSystemPrompt,
+  antigravityMinVersion,
   antigravitySessionMeta,
   antigravityThinkingConfig,
   extractAntigravityModels,
@@ -154,11 +155,6 @@ export class AntigravityProcess implements AgentRuntimeProcess {
   async probe(signal: AbortSignal): Promise<AntigravityProbeResult> {
     const client = await this.ensureConnected(signal)
     const version = parseAntigravityVersion(this.initializeResult?.agentInfo?.version)
-    if (!isAntigravitySupportedVersion(version)) {
-      throw new Error(
-        'Antigravity 1.5.1 or newer is required. Update the Antigravity CLI, then refresh.'
-      )
-    }
     if (!(await this.ensureAuthenticated(client, signal))) {
       return { version, authenticated: false, models: [] }
     }
@@ -205,13 +201,20 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       }
     })
     this.client = client
-    this.initializeResult = await client.request(
+    const initialized = await client.request(
       'initialize',
       acpInitializeParams,
       acpInitializeResponseSchema,
       90_000,
       signal
     )
+    const version = parseAntigravityVersion(initialized.agentInfo?.version)
+    if (!isAntigravitySupportedVersion(version)) {
+      throw new Error(
+        `Antigravity ${antigravityMinVersion.join('.')} or newer is required. Update the Antigravity CLI, then refresh.`
+      )
+    }
+    this.initializeResult = initialized
     return client
   }
 
@@ -433,6 +436,11 @@ export class AntigravityProcess implements AgentRuntimeProcess {
   ): Promise<void> {
     try {
       await this.applyTurnConfig(client, thread, params.model ?? thread.model, params.effort)
+      if (thread.turn !== turn) return
+      if (turn.interruptRequested) {
+        this.finalizeTurn(thread, turn, 'interrupted')
+        return
+      }
       const prompt = buildAcpPrompt(params.input, thread.pendingInstructions, params.outputSchema)
       thread.pendingInstructions = undefined
       const response = await client.request(
@@ -639,14 +647,19 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     const request = parsed.data
     const thread = this.threads.get(request.sessionId)
     const turn = thread?.turn
-    if (!thread || !turn) {
+    if (!thread || !turn || turn.interruptRequested) {
       this.client?.respondResult(rpcId, acpPermissionOutcome(request, false))
       return
     }
     const kind = request.toolCall.kind
     const isReadOnly = isReadOnlyAcpKind(kind)
     const outsideWorkspace =
-      turn.sandbox !== 'danger-full-access' && permissionPathsOutsideWorkspace(request, thread.cwd)
+      turn.sandbox !== 'danger-full-access' &&
+      permissionPathsOutsideWorkspace(
+        request,
+        thread.cwd,
+        turn.tools.get(request.toolCall.toolCallId)
+      )
     if (outsideWorkspace) {
       turn.declinedTools.add(request.toolCall.toolCallId)
       this.client?.respondResult(rpcId, acpPermissionOutcome(request, false))

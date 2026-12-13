@@ -15,6 +15,7 @@ import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { ImplementationPlan } from '../../shared/implementationPlan.ts'
 import {
   hostedProviderIds,
+  hostedHomeDescriptions,
   isHostedProvider,
   providerIds,
   providerNames,
@@ -69,12 +70,6 @@ import {
 } from './protocol.ts'
 
 const allowanceRefreshMs = 15000
-
-const hostedHomeDescriptions: Record<HostedProviderId, string> = {
-  codex: 'Codex home directory',
-  claude: 'Claude Code configuration directory',
-  antigravity: 'Antigravity home directory'
-}
 
 interface Runtime {
   status: Omit<

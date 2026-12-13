@@ -3,6 +3,11 @@ import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 
 export const hostedProviderIds = ['codex', 'claude', 'antigravity'] as const
 export type HostedProviderId = (typeof hostedProviderIds)[number]
+export const hostedHomeDescriptions: Record<HostedProviderId, string> = {
+  codex: 'Codex home directory',
+  claude: 'Claude Code configuration directory',
+  antigravity: 'Antigravity home directory'
+}
 export const localProviderIds = ['ollama', 'lmstudio'] as const
 export type LocalProviderId = (typeof localProviderIds)[number]
 export const providerIds = [...hostedProviderIds, ...localProviderIds] as const
@@ -42,6 +47,10 @@ export const defaultProviderConfig = (id: ProviderId): ProviderConfig => ({
   model: '',
   effort: ''
 })
+const providerDefaults = Object.fromEntries(
+  providerIds.map((id) => [id, providerConfigSchema.default(() => defaultProviderConfig(id))])
+) as Record<ProviderId, z.ZodDefault<typeof providerConfigSchema>>
+export const providerDefaultsSchema = z.strictObject(providerDefaults)
 export const providerModelSchema = z
   .object({
     id: label,

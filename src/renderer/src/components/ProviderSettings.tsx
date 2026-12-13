@@ -29,6 +29,7 @@ import SettingsContent from './SettingsContent'
 import UpdatesContent from './UpdatesContent'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
+  hostedHomeDescriptions,
   isHostedProvider,
   providerNames,
   defaultProviderConfig,
@@ -161,17 +162,14 @@ function ProviderDisclosure({
 
 const homeLabels = {
   codex: {
-    label: 'Codex home',
     placeholder: 'Use default Codex home',
     description: 'Leave empty to use your normal Codex login and configuration.'
   },
   claude: {
-    label: 'Claude Code configuration directory',
     placeholder: 'Use default Claude Code configuration',
     description: 'Leave empty to use your normal Claude Code login, settings, and skills.'
   },
   antigravity: {
-    label: 'Antigravity home directory',
     placeholder: 'Use default Antigravity home',
     description: 'Leave empty to use your normal Antigravity Google sign-in, settings, and skills.'
   }
@@ -197,7 +195,7 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
     <Stack gap="xs">
       <TextInput
         spellCheck={false}
-        label={home.label}
+        label={hostedHomeDescriptions[status.id]}
         placeholder={home.placeholder}
         description={home.description}
         value={draft.home}
@@ -210,7 +208,7 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
         disabled={status.busy}
         onClick={() => void send({ action: 'selectHome', id: status.id })}
       >
-        Choose {home.label}
+        Choose {hostedHomeDescriptions[status.id]}
       </Button>
     </Stack>
   )

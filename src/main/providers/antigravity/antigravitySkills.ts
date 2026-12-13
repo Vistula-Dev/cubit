@@ -49,17 +49,9 @@ export async function listAntigravitySkills(
   const extraDirs = await configuredSkillDirs(geminiHome, userHome)
   const read = (dir: string, scope: AntigravitySkill['scope']): Promise<AntigravitySkill[]> =>
     readSkillsDirectory(dir, scope, { followSymlinks: true })
-  const [
-    sharedAgentsGlobal,
-    extraGlobal,
-    cliGlobal,
-    configGlobal,
-    agentRepo,
-    agentsRepo,
-    geminiRepo
-  ] = await Promise.all([
+  const groups = await Promise.all([
     read(join(userHome, '.agents', 'skills'), 'user'),
-    Promise.all(extraDirs.map((dir) => read(dir, 'user'))).then((groups) => groups.flat()),
+    ...extraDirs.map((dir) => read(dir, 'user')),
     read(join(geminiHome, 'antigravity-cli', 'skills'), 'user'),
     read(join(geminiHome, 'config', 'skills'), 'user'),
     read(join(cwd, '.agent', 'skills'), 'repo'),
@@ -67,16 +59,6 @@ export async function listAntigravitySkills(
     read(join(cwd, '.gemini', 'skills'), 'repo')
   ])
   // Later entries win name conflicts, so highest-priority directories come last.
-  const byName = new Map(
-    [
-      ...sharedAgentsGlobal,
-      ...extraGlobal,
-      ...cliGlobal,
-      ...configGlobal,
-      ...agentRepo,
-      ...agentsRepo,
-      ...geminiRepo
-    ].map((skill) => [skill.name, skill])
-  )
+  const byName = new Map(groups.flat().map((skill) => [skill.name, skill]))
   return { cwd, skills: [...byName.values()], errors: [] }
 }
