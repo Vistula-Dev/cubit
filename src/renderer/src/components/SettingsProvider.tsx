@@ -15,7 +15,11 @@ export function SettingsProvider({ children }: { children: ReactNode }): React.J
   return (
     <SettingsContext.Provider value={value}>
       {value.reply.error && (
-        <Text role="alert" className="bg-background-secondary p-2 text-foreground">
+        <Text
+          role="alert"
+          size="sm"
+          className="fixed bottom-4 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded-md border border-danger/40 bg-background-secondary px-3 py-2 text-foreground shadow-lg"
+        >
           {value.reply.error}
         </Text>
       )}
