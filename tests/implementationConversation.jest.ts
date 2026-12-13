@@ -357,6 +357,15 @@ test('accepting plans starts a separate iterative implementation, commits only o
     )
     expect((await git(['rev-list', '--count', 'HEAD'], workspace)).stdout.trim()).toBe('1')
     expect((await git(['status', '--short'])).stdout).toBe('')
+    const oversized = join(workspace, 'oversized.txt')
+    await writeFile(oversized, 'large line of text\n'.repeat(600_000))
+    expect(
+      await service.request({ action: 'implementationChanges', conversationId: implementationId })
+    ).toEqual({
+      ok: false,
+      error: expect.stringContaining('Git returned too much data')
+    })
+    await rm(oversized)
     expect(
       (
         await service.request({

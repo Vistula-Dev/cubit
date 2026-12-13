@@ -34,6 +34,7 @@ function useImplementationActions(conversation: Conversation): {
   const [changes, setChanges] = useState<{ diff: string; hasChanges: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   useEffect(() => {
     const projectId = conversation.projectId
     if (!projectId) return
@@ -82,7 +83,7 @@ function useImplementationActions(conversation: Conversation): {
     target?: ConversationModelTarget
   ): Promise<boolean> => {
     setBusy(true)
-    setError(null)
+    setActionError(null)
     try {
       const reply = await window.api.conversations.request({
         action,
@@ -94,13 +95,13 @@ function useImplementationActions(conversation: Conversation): {
       if (reply.conversation?.purpose === 'review') openConversation(reply.conversation)
       return true
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Implementation action failed.')
+      setActionError(cause instanceof Error ? cause.message : 'Implementation action failed.')
       return false
     } finally {
       setBusy(false)
     }
   }
-  return { active, busy, error, changes, action, review, loaded }
+  return { active, busy, error: actionError ?? error, changes, action, review, loaded }
 }
 
 function ImplementationButtons({

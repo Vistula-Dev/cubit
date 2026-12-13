@@ -72,6 +72,7 @@ import { getReviewChecks, reviewNeedsImplementationChanges } from '../../shared/
 import { getWorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 import { SkillMethods, skillIdentity } from './SkillMethods.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
+import { WorkspaceGitError } from './WorkspaceGitError.ts'
 import { runtimeSkillTools } from './runtimeSkillTools.ts'
 import {
   presetSteps,
@@ -883,6 +884,7 @@ export class ConversationService {
         error:
           error instanceof Error &&
           (error instanceof SkillMethodError ||
+            error instanceof WorkspaceGitError ||
             [
               'acceptPlanning',
               'finishImplementation',
@@ -2581,6 +2583,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       await executeFile('git', ['read-tree', 'HEAD'], options)
       await executeFile('git', ['add', '-A', '--', '.'], options)
       return (await executeFile('git', ['write-tree'], options)).stdout.trim()
+    } catch (error) {
+      throw new WorkspaceGitError('prepare the Work Item Workspace', error)
     } finally {
       await rm(index, { force: true })
     }
@@ -2695,14 +2699,18 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           throw new Error(
             'Files changed while generating the commit message. Review the changes and accept again.'
           )
-        await executeFile('git', ['add', '-A', '--', '.'], {
-          cwd: workingDirectory,
-          windowsHide: true
-        })
-        await executeFile('git', ['commit', '-m', message], {
-          cwd: workingDirectory,
-          windowsHide: true
-        })
+        try {
+          await executeFile('git', ['add', '-A', '--', '.'], {
+            cwd: workingDirectory,
+            windowsHide: true
+          })
+          await executeFile('git', ['commit', '-m', message], {
+            cwd: workingDirectory,
+            windowsHide: true
+          })
+        } catch (error) {
+          throw new WorkspaceGitError('commit the implementation changes', error)
+        }
       } finally {
         this.releaseRun(run.id)
       }
@@ -2712,7 +2720,14 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           windowsHide: true
         })
       ).stdout.trim()
-      const changes = await repositoryChanges(workingDirectory, baseCommit)
+      let changes: Awaited<ReturnType<typeof repositoryChanges>>
+      try {
+        changes = await repositoryChanges(workingDirectory, baseCommit)
+      } catch (error) {
+        throw new Error(
+          `Implementation commit ${commit} was created, but Cubit could not finish acceptance. Do not retry acceptance until the commit and workspace have been inspected. ${error instanceof WorkspaceGitError ? error.message : 'Check the repository.'}`
+        )
+      }
       const acceptedAt = new Date().toISOString()
       const actionLedger = turns.flatMap(({ activities }) =>
         activities
@@ -3667,6 +3682,18 @@ async function repositoryChanges(
   committedDiff: string
   workingTreeDiff: string
 }> {
+  try {
+    return await collectRepositoryChanges(cwd, baseCommit, fullContext)
+  } catch (error) {
+    throw new WorkspaceGitError('collect workspace changes', error)
+  }
+}
+
+async function collectRepositoryChanges(
+  cwd: string,
+  baseCommit: string,
+  fullContext: boolean
+): Promise<{ changedFiles: string[]; committedDiff: string; workingTreeDiff: string }> {
   const context = fullContext ? ['--unified=999999'] : []
   const [diff, untracked, committedDiff, unstagedDiff, stagedDiff] = await Promise.all([
     executeFile('git', ['diff', '--name-only', '-z', baseCommit], { cwd, windowsHide: true }),
@@ -3709,6 +3736,8 @@ async function repositoryChanges(
         if (
           typeof error === 'object' &&
           error !== null &&
+          'code' in error &&
+          error.code === 1 &&
           'stdout' in error &&
           typeof error.stdout === 'string'
         )
