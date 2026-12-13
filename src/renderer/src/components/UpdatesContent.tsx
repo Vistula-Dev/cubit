@@ -2,7 +2,12 @@ import { Button, Code, Group, Stack, Text } from '@mantine/core'
 import { ArrowCircleUpIcon, ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useAppUpdate } from '../utils/useAppUpdate'
 import { settingsButtonClass } from './SettingsJson'
-import { providerNames, type ProviderRequest, type ProviderStatus } from '../../../shared/providers'
+import {
+  isHostedProvider,
+  providerNames,
+  type ProviderRequest,
+  type ProviderStatus
+} from '../../../shared/providers'
 import type { AppUpdateState } from '../../../shared/appUpdates'
 
 type SendRequest = (request: ProviderRequest) => Promise<void>
@@ -110,9 +115,7 @@ function HarnessUpdateSection({
   send: SendRequest
 }): React.JSX.Element {
   const harnesses = statuses.filter(
-    (status) =>
-      (status.id === 'codex' || status.id === 'claude' || status.id === 'antigravity') &&
-      status.config.enabled
+    (status) => isHostedProvider(status.id) && status.config.enabled
   )
   const outdated = harnesses.filter((status) => status.update && !status.busy)
   return (

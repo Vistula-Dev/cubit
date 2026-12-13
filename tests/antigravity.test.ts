@@ -6,6 +6,10 @@ import test from 'node:test'
 import { z } from 'zod'
 import { AntigravityProcess } from '../src/main/providers/antigravity/AntigravityProcess.ts'
 import {
+  extractCommandActions,
+  type TrackedAcpToolCall
+} from '../src/main/providers/antigravity/antigravityItems.ts'
+import {
   extractAntigravityModels,
   isAntigravitySupportedVersion,
   parseAntigravityVersion
@@ -24,6 +28,7 @@ let currentModel = 'gemini-3.1-pro'
 let currentEffort = 'medium'
 let pendingPromptId = null
 let pendingSessionId = null
+let authenticated = false
 
 function configOptions() {
   return [
@@ -73,16 +78,33 @@ lines.on('line', (line) => {
     if (mode === 'unauth') {
       write({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } })
     } else {
+      authenticated = true
       write({ jsonrpc: '2.0', id: msg.id, result: {} })
     }
     return
   }
   if (msg.method === 'session/new') {
+    if (mode === 'require-auth' && !authenticated) {
+      write({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } })
+      return
+    }
     write({
       jsonrpc: '2.0',
       id: msg.id,
       result: { sessionId: 'sess-1', configOptions: configOptions() }
     })
+    return
+  }
+  if (msg.method === 'session/resume') {
+    if (mode === 'load-fallback') {
+      write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } })
+      return
+    }
+    write({ jsonrpc: '2.0', id: msg.id, result: { configOptions: configOptions() } })
+    return
+  }
+  if (msg.method === 'session/load') {
+    write({ jsonrpc: '2.0', id: msg.id, result: { configOptions: configOptions() } })
     return
   }
   if (msg.method === 'session/close') {
@@ -106,6 +128,105 @@ lines.on('line', (line) => {
   if (msg.method === 'session/prompt') {
     pendingPromptId = msg.id
     pendingSessionId = msg.params.sessionId
+    if (mode === 'rpc-error') {
+      const id = pendingPromptId
+      pendingPromptId = null
+      write({
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32603, message: 'SECRET_PROVIDER_INTERNAL_DETAIL' }
+      })
+      return
+    }
+    if (mode === 'model-echo') {
+      write({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: pendingSessionId,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: currentModel }
+          }
+        }
+      })
+      const id = pendingPromptId
+      pendingPromptId = null
+      write({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+      return
+    }
+    if (mode === 'read-outside') {
+      write({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: pendingSessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'read-1',
+            title: 'Read file',
+            kind: 'read',
+            status: 'in_progress',
+            locations: [{ path: '../secret.txt' }]
+          }
+        }
+      })
+      write({
+        jsonrpc: '2.0',
+        id: 'perm-1',
+        method: 'session/request_permission',
+        params: {
+          sessionId: pendingSessionId,
+          toolCall: {
+            toolCallId: 'read-1',
+            title: 'Read file',
+            kind: 'read',
+            locations: [{ path: '../secret.txt' }]
+          },
+          options: [
+            { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+            { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+          ]
+        }
+      })
+      return
+    }
+    if (mode === 'read-only-exec') {
+      write({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: pendingSessionId,
+          update: {
+            sessionUpdate: 'tool_call',
+            toolCallId: 'exec-1',
+            title: 'Run command',
+            kind: 'execute',
+            status: 'in_progress',
+            rawInput: { CommandLine: 'git ls-files' }
+          }
+        }
+      })
+      write({
+        jsonrpc: '2.0',
+        id: 'perm-1',
+        method: 'session/request_permission',
+        params: {
+          sessionId: pendingSessionId,
+          toolCall: {
+            toolCallId: 'exec-1',
+            title: 'Run command',
+            kind: 'execute',
+            rawInput: { CommandLine: 'git ls-files' }
+          },
+          options: [
+            { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
+            { optionId: 'deny', name: 'Deny', kind: 'reject_once' }
+          ]
+        }
+      })
+      return
+    }
     write({
       jsonrpc: '2.0',
       method: 'session/update',
@@ -186,6 +307,8 @@ lines.on('line', (line) => {
   }
   if (msg.id === 'perm-1' && msg.result) {
     const allowed = msg.result.outcome && msg.result.outcome.optionId === 'allow'
+    const toolCallId =
+      mode === 'read-outside' ? 'read-1' : mode === 'read-only-exec' ? 'exec-1' : 'tool-1'
     write({
       jsonrpc: '2.0',
       method: 'session/update',
@@ -193,7 +316,7 @@ lines.on('line', (line) => {
         sessionId: pendingSessionId,
         update: {
           sessionUpdate: 'tool_call_update',
-          toolCallId: 'tool-1',
+          toolCallId,
           status: allowed ? 'completed' : 'failed',
           content: [{ type: 'diff', path: 'inside.txt', oldText: 'a', newText: 'b' }]
         }
@@ -223,8 +346,7 @@ async function withFakeAgy(
     executable: process.execPath,
     args: [script],
     env: { ...process.env, FAKE_AGY_MODE: mode },
-    homeDirectory: null,
-    geminiHome: dir
+    homeDirectory: dir
   })
   try {
     await run(runtime, dir)
@@ -524,11 +646,19 @@ test('listAntigravitySkills applies project and global priority order', async ()
     await writeSkill(join(cwd, '.gemini', 'skills'), 'shared', 'gemini')
     await writeSkill(join(cwd, '.agent', 'skills'), 'repo-only', 'from .agent')
 
+    await mkdir(join(geminiHome, 'config'), { recursive: true })
+    await writeFile(
+      join(geminiHome, 'config', 'skills.json'),
+      JSON.stringify({ entries: [{ path: '~/custom-skills' }] })
+    )
+    await writeSkill(join(userHome, 'custom-skills'), 'tilde-skill', 'from tilde skills.json')
+
     const result = await listAntigravitySkills(cwd, geminiHome, userHome)
     const byName = new Map(result.skills.map((skill) => [skill.name, skill]))
     assert.equal(byName.get('shared')?.description, 'gemini')
     assert.equal(byName.get('repo-only')?.description, 'from .agent')
     assert.equal(byName.get('global-agent-skill')?.description, 'from ~/.agents')
+    assert.equal(byName.get('tilde-skill')?.description, 'from tilde skills.json')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -545,16 +675,201 @@ test('HarnessUpdates detects native Antigravity CLI installations', () => {
   assert.equal(installMethod('antigravity', '/usr/local/bin/agy', 'darwin'), null)
 })
 
+test('AntigravityProcess authenticates before session/new when probe was not called', async () => {
+  await withFakeAgy('require-auth', async (runtime, dir) => {
+    const started = await runtime.request(
+      'thread/start',
+      { cwd: dir },
+      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
+    )
+    assert.equal(started.thread.id, 'sess-1')
+  })
+})
+
+test('AntigravityProcess resumes via session/resume and falls back to session/load without sessionId in response', async () => {
+  const resumeSchema = z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
+  await withFakeAgy('ok', async (runtime, dir) => {
+    const resumed = await runtime.request(
+      'thread/resume',
+      { threadId: 'sess-existing', cwd: dir },
+      resumeSchema
+    )
+    assert.equal(resumed.thread.id, 'sess-existing')
+  })
+
+  await withFakeAgy('load-fallback', async (runtime, dir) => {
+    const loaded = await runtime.request(
+      'thread/resume',
+      { threadId: 'sess-loaded', cwd: dir },
+      resumeSchema
+    )
+    assert.equal(loaded.thread.id, 'sess-loaded')
+  })
+})
+
 test('AntigravityProcess rejects requests when stopped', async () => {
   const runtime = new AntigravityProcess({
     executable: process.execPath,
     env: process.env,
-    homeDirectory: null,
-    geminiHome: tmpdir()
+    homeDirectory: tmpdir()
   })
   await runtime.stop()
   await assert.rejects(
     runtime.request('thread/start', { cwd: tmpdir() }, z.unknown()),
     /Provider is stopped\./
   )
+})
+
+test('AntigravityProcess applies model from thread/start, blocks outside reads, forwards read-only execute approvals, and masks RPC errors', async () => {
+  await withFakeAgy('model-echo', async (runtime, dir) => {
+    const { thread } = await runtime.request(
+      'thread/start',
+      { cwd: dir, sandbox: 'read-only', model: 'gemini-3-flash' },
+      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
+    )
+    const messages: RecordedMessage[] = []
+    await new Promise<void>((resolve, reject) => {
+      runtime.onMessage((raw) => {
+        const message = raw as RecordedMessage
+        messages.push(message)
+        if (message.method === 'turn/completed') resolve()
+        return true
+      })
+      void runtime
+        .request(
+          'turn/start',
+          { threadId: thread.id, input: [{ type: 'text', text: 'Which model?' }] },
+          z.object({ turn: z.object({ id: z.string() }) })
+        )
+        .catch(reject)
+    })
+    const completed = messages
+      .filter(({ method }) => method === 'item/completed')
+      .map(({ params }) => params.item as Record<string, unknown>)
+      .find(({ type }) => type === 'agentMessage')
+    assert.equal(completed?.text, 'gemini-3-flash')
+  })
+
+  await withFakeAgy('read-outside', async (runtime, dir) => {
+    const { thread } = await runtime.request(
+      'thread/start',
+      { cwd: dir, sandbox: 'read-only' },
+      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
+    )
+    const messages: RecordedMessage[] = []
+    await new Promise<void>((resolve, reject) => {
+      runtime.onMessage((raw) => {
+        const message = raw as RecordedMessage
+        messages.push(message)
+        if (message.method === 'turn/completed') resolve()
+        return true
+      })
+      void runtime
+        .request(
+          'turn/start',
+          { threadId: thread.id, input: [{ type: 'text', text: 'Read outside' }] },
+          z.object({ turn: z.object({ id: z.string() }) })
+        )
+        .catch(reject)
+    })
+    const toolDone = messages
+      .filter(({ method }) => method === 'item/completed')
+      .map(({ params }) => params.item as Record<string, unknown>)
+      .find(({ id }) => id === 'read-1')
+    assert.equal(toolDone?.status, 'declined')
+  })
+
+  await withFakeAgy('read-only-exec', async (runtime, dir) => {
+    const { thread } = await runtime.request(
+      'thread/start',
+      { cwd: dir, sandbox: 'read-only' },
+      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
+    )
+    const messages: RecordedMessage[] = []
+    await new Promise<void>((resolve, reject) => {
+      runtime.onMessage((raw) => {
+        const message = raw as RecordedMessage
+        messages.push(message)
+        if (message.method === 'item/commandExecution/requestApproval' && message.id) {
+          setImmediate(() => runtime.approve(message.id!))
+        }
+        if (message.method === 'turn/completed') resolve()
+        return true
+      })
+      void runtime
+        .request(
+          'turn/start',
+          { threadId: thread.id, input: [{ type: 'text', text: 'List repo files' }] },
+          z.object({ turn: z.object({ id: z.string() }) })
+        )
+        .catch(reject)
+    })
+    const approval = messages.find(
+      ({ method }) => method === 'item/commandExecution/requestApproval'
+    )
+    assert.ok(approval)
+    assert.deepEqual(approval.params.commandActions, [{ type: 'unknown', command: 'git ls-files' }])
+    const toolDone = messages
+      .filter(({ method }) => method === 'item/completed')
+      .map(({ params }) => params.item as Record<string, unknown>)
+      .find(({ id }) => id === 'exec-1')
+    assert.equal(toolDone?.status, 'completed')
+  })
+
+  await withFakeAgy('rpc-error', async (runtime, dir) => {
+    const { thread } = await runtime.request(
+      'thread/start',
+      { cwd: dir, sandbox: 'read-only' },
+      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
+    )
+    const messages: RecordedMessage[] = []
+    await new Promise<void>((resolve, reject) => {
+      runtime.onMessage((raw) => {
+        const message = raw as RecordedMessage
+        messages.push(message)
+        if (message.method === 'turn/completed') resolve()
+        return true
+      })
+      void runtime
+        .request(
+          'turn/start',
+          { threadId: thread.id, input: [{ type: 'text', text: 'Fail' }] },
+          z.object({ turn: z.object({ id: z.string() }) })
+        )
+        .catch(reject)
+    })
+    const turnDone = messages.find(({ method }) => method === 'turn/completed')
+    const errorMessage = (turnDone?.params.turn as { error: { message: string } | null }).error
+      ?.message
+    assert.ok(errorMessage)
+    assert.equal(errorMessage.includes('SECRET_PROVIDER_INTERNAL_DETAIL'), false)
+    assert.match(errorMessage, /RPC -32603/)
+  })
+})
+
+test('extractCommandActions classifies directory listing tools as listFiles', () => {
+  const listDirTool: TrackedAcpToolCall = {
+    toolCallId: 'list-1',
+    title: 'list_dir',
+    kind: 'search',
+    status: 'completed',
+    rawInput: { DirectoryPath: 'src' },
+    locations: ['src'],
+    isMcp: false
+  }
+  assert.deepEqual(extractCommandActions(listDirTool), [
+    { type: 'listFiles', command: 'list_dir src', path: 'src' }
+  ])
+  const searchTool: TrackedAcpToolCall = {
+    toolCallId: 'grep-1',
+    title: 'grep_search',
+    kind: 'search',
+    status: 'completed',
+    rawInput: { Query: 'Antigravity', SearchPath: 'src' },
+    locations: ['src'],
+    isMcp: false
+  }
+  assert.deepEqual(extractCommandActions(searchTool), [
+    { type: 'search', command: 'grep_search src', path: 'src', query: 'Antigravity' }
+  ])
 })

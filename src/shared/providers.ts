@@ -1,9 +1,16 @@
 import { z } from 'zod'
 import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 
-export const providerIds = ['codex', 'claude', 'antigravity', 'ollama', 'lmstudio'] as const
+export const hostedProviderIds = ['codex', 'claude', 'antigravity'] as const
+export type HostedProviderId = (typeof hostedProviderIds)[number]
+export const localProviderIds = ['ollama', 'lmstudio'] as const
+export type LocalProviderId = (typeof localProviderIds)[number]
+export const providerIds = [...hostedProviderIds, ...localProviderIds] as const
 export const providerIdSchema = z.enum(providerIds)
 export type ProviderId = z.infer<typeof providerIdSchema>
+export function isHostedProvider(id: ProviderId): id is HostedProviderId {
+  return (hostedProviderIds as readonly string[]).includes(id)
+}
 export const providerNames: Record<ProviderId, string> = {
   codex: 'Codex',
   claude: 'Claude Code',

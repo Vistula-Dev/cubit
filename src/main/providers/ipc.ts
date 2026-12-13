@@ -7,9 +7,11 @@ import {
   agentRunSnapshotSchema
 } from '../../shared/agentRuns.ts'
 import {
+  isHostedProvider,
   providerReplySchema,
   providerRequestSchema,
   providerIds,
+  type HostedProviderId,
   type ProviderId
 } from '../../shared/providers.ts'
 import {
@@ -25,6 +27,12 @@ import type { ProjectService } from '../projects/ProjectService.ts'
 import { ProviderManager } from './ProviderManager.ts'
 import { ProviderStore } from './ProviderStore.ts'
 import type { SettingsStore } from '../settings/SettingsStore.ts'
+
+const homeDirectoryTitles: Record<HostedProviderId, string> = {
+  codex: 'Choose Codex home',
+  claude: 'Choose Claude Code configuration directory',
+  antigravity: 'Choose Antigravity home directory'
+}
 
 export async function registerProviders(
   directory: string,
@@ -175,23 +183,11 @@ export async function registerProviders(
               break
             case 'selectExecutable':
             case 'selectHome': {
-              if (
-                command.action === 'selectHome' &&
-                id !== 'codex' &&
-                id !== 'claude' &&
-                id !== 'antigravity'
-              )
-                throw new Error()
+              if (command.action === 'selectHome' && !isHostedProvider(id)) throw new Error()
               const selected = await dialog.showOpenDialog(window, {
                 title:
-                  command.action === 'selectHome'
-                    ? `Choose ${
-                        id === 'codex'
-                          ? 'Codex home'
-                          : id === 'claude'
-                            ? 'Claude Code configuration directory'
-                            : 'Antigravity home directory'
-                      }`
+                  command.action === 'selectHome' && isHostedProvider(id)
+                    ? homeDirectoryTitles[id]
                     : `Choose ${id} executable`,
                 properties: [command.action === 'selectHome' ? 'openDirectory' : 'openFile']
               })

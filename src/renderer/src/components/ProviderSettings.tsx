@@ -29,6 +29,7 @@ import SettingsContent from './SettingsContent'
 import UpdatesContent from './UpdatesContent'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
+  isHostedProvider,
   providerNames,
   defaultProviderConfig,
   type ProviderConfig,
@@ -80,7 +81,7 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
         <Text size="xs" className="text-foreground-secondary">
           {status.version ? `v${status.version} · ` : ''}
           {status.models.length} models
-          {(status.id === 'codex' || status.id === 'claude' || status.id === 'antigravity') &&
+          {isHostedProvider(status.id) &&
             status.authenticated !== null &&
             ` · ${status.authenticated ? 'Signed in' : 'Sign-in required'}`}
         </Text>
@@ -91,13 +92,7 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
 }
 
 function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
-  if (
-    status.id !== 'codex' &&
-    status.id !== 'claude' &&
-    status.id !== 'antigravity' &&
-    !status.allowance
-  )
-    return <></>
+  if (!isHostedProvider(status.id) && !status.allowance) return <></>
   const windows = usageWindows(status)
   return (
     <Stack gap="xs">
@@ -424,7 +419,7 @@ function ProviderActions({ status, send }: StatusProps): React.JSX.Element {
       >
         {status.busy ? 'Cancel' : status.connection === 'external' ? 'Disconnect' : 'Stop'}
       </Button>
-      {(status.id === 'codex' || status.id === 'claude' || status.id === 'antigravity') && (
+      {isHostedProvider(status.id) && (
         <Button
           className={`${secondaryButton} disabled:!opacity-50`}
           size="xs"

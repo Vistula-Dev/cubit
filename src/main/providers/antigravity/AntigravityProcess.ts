@@ -1,25 +1,39 @@
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { z } from 'zod'
 import type { ProviderModel } from '../../../shared/providers.ts'
 import type { AgentRuntimeProcess, RuntimeMessageListener } from '../AgentRuntimeProcess.ts'
-import { AcpClient, AcpRequestError, type AcpIncomingMessage } from './AcpClient.ts'
+import {
+  resolveRuntimeSandbox,
+  runtimeInterruptSchema,
+  runtimeSkillsParamsSchema,
+  runtimeThreadIdSchema,
+  runtimeThreadParamsSchema,
+  runtimeTurnParamsSchema
+} from '../runtimeProtocol.ts'
+import { AcpClient, type AcpIncomingMessage } from './AcpClient.ts'
+import { AcpRequestError } from './AcpRequestError.ts'
 import {
   acpPermissionOutcome,
   acpToolItem,
   extractCommandActions,
+  extractToolCwd,
   isReadOnlyAcpKind,
   mergeAcpToolCall,
   permissionPathsOutsideWorkspace,
+  permissionToolCall,
   type AntigravitySandbox,
   type TrackedAcpToolCall
 } from './antigravityItems.ts'
+import { buildAcpPrompt, extractJsonText } from './antigravityPrompt.ts'
 import {
   acpContentBlockSchema,
   acpInitializeParams,
   acpInitializeResponseSchema,
   acpPermissionRequestSchema,
   acpPromptResponseSchema,
+  acpSessionResumeSchema,
   acpSessionSetupSchema,
   acpSessionUpdateNotificationSchema,
   acpSetConfigOptionResponseSchema,
@@ -36,36 +50,9 @@ import {
 } from './antigravityProtocol.ts'
 import { listAntigravitySkills } from './antigravitySkills.ts'
 
-const sandboxSchema = z.enum(['read-only', 'workspace-write', 'danger-full-access'])
-const threadParamsSchema = z.object({
-  cwd: z.string().min(1).max(4096),
-  sandbox: sandboxSchema.optional(),
-  developerInstructions: z.string().max(200_000).optional()
+const resumeParamsSchema = runtimeThreadParamsSchema.extend({
+  threadId: z.string().min(1).max(200)
 })
-const resumeParamsSchema = threadParamsSchema.extend({ threadId: z.string().min(1).max(200) })
-const inputSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('text'), text: z.string() }),
-  z.object({ type: z.literal('image'), url: z.string() }),
-  z.object({
-    type: z.literal('skill'),
-    name: z.string().min(1).max(200),
-    path: z.string().max(4096).optional()
-  }),
-  z.object({ type: z.literal('audio') }).passthrough()
-])
-const turnParamsSchema = z.object({
-  threadId: z.string().min(1).max(200),
-  input: z.array(inputSchema).max(1000),
-  model: z.string().min(1).max(200).optional(),
-  effort: z.string().min(1).max(100).optional(),
-  sandboxPolicy: z
-    .object({ type: z.enum(['readOnly', 'workspaceWrite', 'dangerFullAccess']) })
-    .optional(),
-  outputSchema: z.record(z.string(), z.unknown()).optional()
-})
-const threadIdSchema = z.object({ threadId: z.string().min(1).max(200) })
-const interruptSchema = threadIdSchema.extend({ turnId: z.string().min(1).max(200) })
-const skillsParamsSchema = z.object({ cwds: z.array(z.string().min(1).max(4096)).max(100) })
 
 const promptTimeoutMs = 30 * 60 * 1000
 const failureMax = 300
@@ -88,6 +75,7 @@ interface AntigravityThread {
   id: string
   cwd: string
   sandbox: AntigravitySandbox
+  model?: string
   configOptions: AcpConfigOption[]
   pendingInstructions?: string
   turn?: ActiveTurn
@@ -104,7 +92,6 @@ export interface AntigravityProcessOptions {
   args?: string[]
   env: NodeJS.ProcessEnv
   homeDirectory: string | null
-  geminiHome: string
   onExit?: () => void
 }
 
@@ -112,12 +99,6 @@ export interface AntigravityProbeResult {
   version: string | null
   authenticated: boolean
   models: ProviderModel[]
-}
-
-function extractJsonText(text: string): string {
-  const trimmed = text.trim()
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  return (fenced ? fenced[1] : trimmed).trim()
 }
 
 function authMethodForEnv(env: NodeJS.ProcessEnv): string {
@@ -148,6 +129,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
   private client?: AcpClient
   private initializeResult?: AcpInitializeResponse
   private permissionSequence = 0
+  private authenticated = false
   private authBannerSeen = false
   private stopped = false
 
@@ -170,33 +152,18 @@ export class AntigravityProcess implements AgentRuntimeProcess {
 
   /** Connects to `agy acp`, verifies version and authentication, and probes available models. */
   async probe(signal: AbortSignal): Promise<AntigravityProbeResult> {
-    await this.ensureConnected(signal)
+    const client = await this.ensureConnected(signal)
     const version = parseAntigravityVersion(this.initializeResult?.agentInfo?.version)
     if (!isAntigravitySupportedVersion(version)) {
       throw new Error(
         'Antigravity 1.5.1 or newer is required. Update the Antigravity CLI, then refresh.'
       )
     }
-    const authMethod = authMethodForEnv(this.options.env)
-    this.authBannerSeen = false
-    try {
-      await this.client!.request(
-        'authenticate',
-        { methodId: authMethod },
-        z.unknown(),
-        25_000,
-        signal
-      )
-    } catch (error) {
-      signal.throwIfAborted()
-      if (this.authBannerSeen || isSignInRequiredError(error)) {
-        return { version, authenticated: false, models: [] }
-      }
-      throw error
+    if (!(await this.ensureAuthenticated(client, signal))) {
+      return { version, authenticated: false, models: [] }
     }
-    if (this.authBannerSeen) return { version, authenticated: false, models: [] }
 
-    const setup = await this.client!.request(
+    const setup = await client.request(
       'session/new',
       { cwd: homedir(), mcpServers: [] },
       acpSessionSetupSchema,
@@ -205,17 +172,18 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     )
     const models = extractAntigravityModels(setup)
     // Best-effort close of the discovery session so no empty probe session lingers.
-    this.client
-      ?.request('session/close', { sessionId: setup.sessionId }, z.unknown(), 5_000)
+    client
+      .request('session/close', { sessionId: setup.sessionId }, z.unknown(), 5_000)
       .catch(() => undefined)
     return { version, authenticated: true, models }
   }
 
-  async ensureConnected(signal?: AbortSignal): Promise<void> {
+  async ensureConnected(signal?: AbortSignal): Promise<AcpClient> {
     if (this.stopped) throw new Error('Provider is stopped.')
-    if (this.client?.running && this.initializeResult) return
+    if (this.client?.running && this.initializeResult) return this.client
     await this.client?.stop()
     this.initializeResult = undefined
+    this.authenticated = false
     const args = this.options.args ?? [
       'acp',
       ...(this.options.homeDirectory ? ['--gemini-dir', this.options.homeDirectory] : [])
@@ -231,6 +199,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       },
       onExit: () => {
         if (this.client !== client) return
+        this.authenticated = false
         this.failActiveTurns('Antigravity exited before completing the Turn.')
         this.options.onExit?.()
       }
@@ -243,6 +212,23 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       90_000,
       signal
     )
+    return client
+  }
+
+  private async ensureAuthenticated(client: AcpClient, signal?: AbortSignal): Promise<boolean> {
+    if (this.authenticated && this.client === client) return true
+    const authMethod = authMethodForEnv(this.options.env)
+    this.authBannerSeen = false
+    try {
+      await client.request('authenticate', { methodId: authMethod }, z.unknown(), 25_000, signal)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (this.authBannerSeen || isSignInRequiredError(error)) return false
+      throw error
+    }
+    if (this.authBannerSeen) return false
+    if (this.client === client) this.authenticated = true
+    return true
   }
 
   async request<T>(
@@ -281,6 +267,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     const client = this.client
     this.client = undefined
     this.initializeResult = undefined
+    this.authenticated = false
     await client?.stop()
     this.threads.clear()
     this.permissions.clear()
@@ -303,20 +290,20 @@ export class AntigravityProcess implements AgentRuntimeProcess {
   ): Promise<unknown> {
     switch (method) {
       case 'thread/start':
-        return this.openThread(threadParamsSchema.parse(params), undefined, signal)
+        return this.openThread(runtimeThreadParamsSchema.parse(params), undefined, signal)
       case 'thread/resume': {
         const parsed = resumeParamsSchema.parse(params)
         return this.openThread(parsed, parsed.threadId, signal)
       }
       case 'turn/start':
-        return this.startTurn(turnParamsSchema.parse(params))
+        return this.startTurn(runtimeTurnParamsSchema.parse(params))
       case 'turn/interrupt': {
-        const { threadId, turnId } = interruptSchema.parse(params)
+        const { threadId, turnId } = runtimeInterruptSchema.parse(params)
         this.interruptTurn(threadId, turnId)
         return {}
       }
       case 'thread/unsubscribe': {
-        const { threadId } = threadIdSchema.parse(params)
+        const { threadId } = runtimeThreadIdSchema.parse(params)
         const thread = this.threads.get(threadId)
         if (thread && !thread.turn) {
           this.threads.delete(threadId)
@@ -327,11 +314,10 @@ export class AntigravityProcess implements AgentRuntimeProcess {
         return {}
       }
       case 'skills/list': {
-        const { cwds } = skillsParamsSchema.parse(params)
+        const { cwds } = runtimeSkillsParamsSchema.parse(params)
+        const geminiHome = this.options.homeDirectory ?? join(homedir(), '.gemini')
         return {
-          data: await Promise.all(
-            cwds.map((cwd) => listAntigravitySkills(cwd, this.options.geminiHome))
-          )
+          data: await Promise.all(cwds.map((cwd) => listAntigravitySkills(cwd, geminiHome)))
         }
       }
       case 'experimentalFeature/list':
@@ -342,11 +328,14 @@ export class AntigravityProcess implements AgentRuntimeProcess {
   }
 
   private async openThread(
-    params: z.infer<typeof threadParamsSchema>,
+    params: z.infer<typeof runtimeThreadParamsSchema>,
     resumeId: string | undefined,
     signal?: AbortSignal
   ): Promise<{ thread: { id: string; cwd: string } }> {
-    await this.ensureConnected(signal)
+    const client = await this.ensureConnected(signal)
+    if (!(await this.ensureAuthenticated(client, signal))) {
+      throw new Error('Sign in to Antigravity before starting a Turn.')
+    }
     if (resumeId && this.threads.get(resumeId)?.turn) {
       throw new Error('Antigravity Thread already has an active Turn.')
     }
@@ -356,65 +345,66 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       mcpServers: [],
       ...(meta ? { _meta: meta } : {})
     }
-    let setup: z.infer<typeof acpSessionSetupSchema>
+    let sessionId: string
+    let configOptions: AcpConfigOption[]
     if (resumeId) {
+      let resumed: z.infer<typeof acpSessionResumeSchema>
       try {
-        setup = await this.client!.request(
+        resumed = await client.request(
           'session/resume',
           { sessionId: resumeId, ...payload },
-          acpSessionSetupSchema,
+          acpSessionResumeSchema,
           45_000,
           signal
         )
       } catch {
-        setup = await this.client!.request(
+        resumed = await client.request(
           'session/load',
           { sessionId: resumeId, ...payload },
-          acpSessionSetupSchema,
+          acpSessionResumeSchema,
           45_000,
           signal
         )
       }
+      sessionId = resumed.sessionId ?? resumeId
+      configOptions = resumed.configOptions ?? []
     } else {
-      setup = await this.client!.request(
+      const setup = await client.request(
         'session/new',
         payload,
         acpSessionSetupSchema,
         45_000,
         signal
       )
+      sessionId = setup.sessionId
+      configOptions = setup.configOptions ?? []
     }
     const fallbackInstructions =
       params.developerInstructions &&
       (!this.initializeResult || !antigravityAppendsSystemPrompt(this.initializeResult))
         ? params.developerInstructions
         : undefined
-    this.threads.set(setup.sessionId, {
-      id: setup.sessionId,
+    this.threads.set(sessionId, {
+      id: sessionId,
       cwd: params.cwd,
       sandbox: params.sandbox ?? 'read-only',
-      configOptions: setup.configOptions ?? [],
+      model: params.model,
+      configOptions,
       pendingInstructions: fallbackInstructions
     })
-    return { thread: { id: setup.sessionId, cwd: params.cwd } }
+    return { thread: { id: sessionId, cwd: params.cwd } }
   }
 
-  private startTurn(params: z.infer<typeof turnParamsSchema>): {
+  private startTurn(params: z.infer<typeof runtimeTurnParamsSchema>): {
     turn: { id: string; status: 'inProgress'; error: null }
   } {
     const thread = this.threads.get(params.threadId)
     if (!thread) throw new Error('Antigravity Thread is not open.')
     if (thread.turn) throw new Error('Antigravity Thread already has an active Turn.')
-    if (!this.client?.running) throw new Error('Antigravity is stopped.')
+    const client = this.client
+    if (!client?.running) throw new Error('Antigravity is stopped.')
 
-    const sandbox: AntigravitySandbox =
-      params.sandboxPolicy?.type === 'readOnly'
-        ? 'read-only'
-        : params.sandboxPolicy?.type === 'workspaceWrite'
-          ? 'workspace-write'
-          : params.sandboxPolicy?.type === 'dangerFullAccess'
-            ? 'danger-full-access'
-            : thread.sandbox
+    const sandbox: AntigravitySandbox = resolveRuntimeSandbox(params.sandboxPolicy, thread.sandbox)
 
     const turnId = randomUUID()
     const turn: ActiveTurn = {
@@ -431,20 +421,21 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       declinedTools: new Set()
     }
     thread.turn = turn
-    void this.runTurn(thread, turn, params)
+    void this.runTurn(client, thread, turn, params)
     return { turn: { id: turnId, status: 'inProgress', error: null } }
   }
 
   private async runTurn(
+    client: AcpClient,
     thread: AntigravityThread,
     turn: ActiveTurn,
-    params: z.infer<typeof turnParamsSchema>
+    params: z.infer<typeof runtimeTurnParamsSchema>
   ): Promise<void> {
     try {
-      await this.applyTurnConfig(thread, params.model, params.effort)
+      await this.applyTurnConfig(client, thread, params.model ?? thread.model, params.effort)
       const prompt = buildAcpPrompt(params.input, thread.pendingInstructions, params.outputSchema)
       thread.pendingInstructions = undefined
-      const response = await this.client!.request(
+      const response = await client.request(
         'session/prompt',
         { sessionId: thread.id, prompt },
         acpPromptResponseSchema,
@@ -459,11 +450,9 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     } catch (error) {
       if (thread.turn !== turn) return
       const message =
-        error instanceof AcpRequestError
-          ? error.rpcMessage.slice(0, failureMax)
-          : error instanceof Error
-            ? error.message.slice(0, failureMax)
-            : 'Antigravity Turn failed.'
+        error instanceof AcpRequestError || error instanceof Error
+          ? error.message.slice(0, failureMax)
+          : 'Antigravity Turn failed.'
       this.finalizeTurn(
         thread,
         turn,
@@ -474,6 +463,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
   }
 
   private async applyTurnConfig(
+    client: AcpClient,
     thread: AntigravityThread,
     model: string | undefined,
     effort: string | undefined
@@ -483,27 +473,30 @@ export class AntigravityProcess implements AgentRuntimeProcess {
         (option) => option.id === 'model' || option.category === 'model'
       )
       if (current?.currentValue !== model) {
-        const updated = await this.client!.request(
-          'session/set_config_option',
-          { sessionId: thread.id, configId: current?.id ?? 'model', value: model },
-          acpSetConfigOptionResponseSchema,
-          15_000
-        )
-        if (updated.configOptions) thread.configOptions = updated.configOptions
+        await this.setConfigOption(client, thread, current?.id ?? 'model', model)
       }
     }
     if (effort) {
       const thinking = antigravityThinkingConfig(thread.configOptions)
       if (thinking && thinking.currentValue !== effort) {
-        const updated = await this.client!.request(
-          'session/set_config_option',
-          { sessionId: thread.id, configId: thinking.id, value: effort },
-          acpSetConfigOptionResponseSchema,
-          15_000
-        )
-        if (updated.configOptions) thread.configOptions = updated.configOptions
+        await this.setConfigOption(client, thread, thinking.id, effort)
       }
     }
+  }
+
+  private async setConfigOption(
+    client: AcpClient,
+    thread: AntigravityThread,
+    configId: string,
+    value: string
+  ): Promise<void> {
+    const updated = await client.request(
+      'session/set_config_option',
+      { sessionId: thread.id, configId, value },
+      acpSetConfigOptionResponseSchema,
+      15_000
+    )
+    if (updated.configOptions) thread.configOptions = updated.configOptions
   }
 
   private finalizeTurn(
@@ -652,16 +645,14 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     }
     const kind = request.toolCall.kind
     const isReadOnly = isReadOnlyAcpKind(kind)
-    if (turn.sandbox === 'read-only' && !isReadOnly) {
+    const outsideWorkspace =
+      turn.sandbox !== 'danger-full-access' && permissionPathsOutsideWorkspace(request, thread.cwd)
+    if (outsideWorkspace) {
       turn.declinedTools.add(request.toolCall.toolCallId)
       this.client?.respondResult(rpcId, acpPermissionOutcome(request, false))
       return
     }
-    if (
-      turn.sandbox === 'workspace-write' &&
-      !isReadOnly &&
-      permissionPathsOutsideWorkspace(request, thread.cwd)
-    ) {
+    if (turn.sandbox === 'read-only' && !isReadOnly && kind !== 'execute') {
       turn.declinedTools.add(request.toolCall.toolCallId)
       this.client?.respondResult(rpcId, acpPermissionOutcome(request, false))
       return
@@ -673,7 +664,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
 
     const permissionId = `antigravity-perm-${++this.permissionSequence}`
     this.permissions.set(permissionId, { rpcId, sessionId: thread.id, request })
-    const tool = turn.tools.get(request.toolCall.toolCallId)
+    const tool = permissionToolCall(turn.tools.get(request.toolCall.toolCallId), request)
     const method =
       kind === 'edit' || kind === 'delete' || kind === 'move'
         ? 'item/fileChange/requestApproval'
@@ -689,10 +680,8 @@ export class AntigravityProcess implements AgentRuntimeProcess {
         itemId: request.toolCall.toolCallId,
         ...(method === 'item/commandExecution/requestApproval'
           ? {
-              cwd: thread.cwd,
-              commandActions: tool
-                ? extractCommandActions(tool)
-                : [{ type: 'unknown', command: request.toolCall.title ?? 'Run command' }]
+              cwd: extractToolCwd(tool, thread.cwd),
+              commandActions: extractCommandActions(tool)
             }
           : {})
       }
@@ -719,35 +708,4 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       this.client?.respondResult(pending.rpcId, { outcome: { outcome: 'cancelled' } })
     }
   }
-}
-
-function buildAcpPrompt(
-  input: z.infer<typeof turnParamsSchema>['input'],
-  instructions: string | undefined,
-  outputSchema: Record<string, unknown> | undefined
-): object[] {
-  const blocks: object[] = []
-  if (instructions) blocks.push({ type: 'text', text: instructions })
-  const skills = input.flatMap((item) =>
-    item.type === 'skill' ? [item.path ? `${item.name} (${item.path})` : item.name] : []
-  )
-  if (skills.length) {
-    blocks.push({
-      type: 'text',
-      text: `Use these skills for this request: ${skills.join(', ')}`
-    })
-  }
-  for (const item of input) {
-    if (item.type === 'text' && item.text) blocks.push({ type: 'text', text: item.text })
-    if (item.type !== 'image') continue
-    const match = item.url.match(/^data:(image\/[\w.+-]+);base64,(.+)$/)
-    if (match) blocks.push({ type: 'image', mimeType: match[1], data: match[2] })
-  }
-  if (outputSchema) {
-    blocks.push({
-      type: 'text',
-      text: `Respond with ONLY valid JSON matching this JSON Schema (no markdown fences or extra text):\n${JSON.stringify(outputSchema)}`
-    })
-  }
-  return blocks
 }

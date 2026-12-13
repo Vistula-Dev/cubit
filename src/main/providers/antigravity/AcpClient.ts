@@ -1,7 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { join } from 'node:path'
+import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { z } from 'zod'
+import { spawnProviderProcess, terminateProcessTree } from '../processTree.ts'
+import { AcpRequestError } from './AcpRequestError.ts'
 
 const jsonRpcMessageSchema = z.union([
   z
@@ -24,20 +25,6 @@ const jsonRpcMessageSchema = z.union([
     id: z.union([z.number().int(), z.string()]).optional()
   })
 ])
-
-export class AcpRequestError extends Error {
-  readonly code: number
-  readonly method: string
-  readonly rpcMessage: string
-
-  constructor(method: string, code: number, rpcMessage: string) {
-    super(`ACP request ${method} failed (RPC ${code}).`)
-    this.name = 'AcpRequestError'
-    this.method = method
-    this.code = code
-    this.rpcMessage = rpcMessage
-  }
-}
 
 interface PendingRequest {
   method: string
@@ -86,14 +73,7 @@ export class AcpClient {
   constructor(options: AcpClientOptions) {
     this.onMessage = options.onMessage
     this.onAuthBanner = options.onAuthBanner
-    this.child = spawn(options.executable, options.args, {
-      env: options.env,
-      cwd: options.cwd,
-      shell: false,
-      windowsHide: true,
-      detached: process.platform !== 'win32',
-      stdio: 'pipe'
-    })
+    this.child = spawnProviderProcess(options.executable, options.args, options.env, options.cwd)
     this.closed = new Promise((resolve) => {
       this.child.once('close', () => {
         this.ended = true
@@ -101,15 +81,6 @@ export class AcpClient {
         options.onExit()
         resolve()
       })
-    })
-    this.child.once('exit', () => {
-      if (process.platform !== 'win32' && this.child.pid) {
-        try {
-          process.kill(-this.child.pid, 'SIGKILL')
-        } catch {
-          /* Process group already gone. */
-        }
-      }
     })
     this.child.on('error', () => this.fail('Could not launch the Antigravity executable.'))
     for (const stream of [this.child.stdin, this.child.stdout, this.child.stderr]) {
@@ -254,43 +225,6 @@ export class AcpClient {
 
   private async terminate(): Promise<void> {
     this.fail('Provider operation cancelled.')
-    const pid = this.child.pid
-    if (!pid || this.ended) return this.closed
-    if (process.platform === 'win32') {
-      await new Promise<void>((resolve) => {
-        const killer = spawn(
-          join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe'),
-          ['/PID', String(pid), '/T', '/F'],
-          { windowsHide: true, shell: false, stdio: 'ignore', timeout: 3000 }
-        )
-        killer.once('error', () => {
-          this.child.kill()
-          resolve()
-        })
-        killer.once('close', (code) => {
-          if (code !== 0) this.child.kill()
-          resolve()
-        })
-      })
-    } else {
-      try {
-        process.kill(-pid, 'SIGTERM')
-      } catch {
-        /* Already exited. */
-      }
-    }
-    const force = setTimeout(() => {
-      try {
-        if (process.platform === 'win32') this.child.kill('SIGKILL')
-        else process.kill(-pid, 'SIGKILL')
-      } catch {
-        /* Already exited. */
-      }
-    }, 1500)
-    try {
-      await this.closed
-    } finally {
-      clearTimeout(force)
-    }
+    await terminateProcessTree(this.child, () => this.ended, this.closed)
   }
 }

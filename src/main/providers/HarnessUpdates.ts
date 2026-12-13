@@ -3,8 +3,9 @@ import { access, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
+import type { HostedProviderId } from '../../shared/providers.ts'
 
-export type HarnessId = 'codex' | 'claude' | 'antigravity'
+export type HarnessId = HostedProviderId
 
 /** A newer CLI release and the exact command that installs it over the discovered executable. */
 export interface HarnessUpdate {

@@ -93,28 +93,40 @@ export const acpConfigOptionSchema = z
   .passthrough()
 export type AcpConfigOption = z.infer<typeof acpConfigOptionSchema>
 
+const acpSessionCommonFields = {
+  configOptions: z.array(acpConfigOptionSchema).optional(),
+  models: z
+    .object({
+      currentModelId: z.string().optional(),
+      availableModels: z
+        .array(
+          z
+            .object({
+              modelId: z.string(),
+              name: z.string().optional()
+            })
+            .passthrough()
+        )
+        .optional()
+    })
+    .optional()
+}
+
 export const acpSessionSetupSchema = z
   .object({
     sessionId: z.string().min(1),
-    configOptions: z.array(acpConfigOptionSchema).optional(),
-    models: z
-      .object({
-        currentModelId: z.string().optional(),
-        availableModels: z
-          .array(
-            z
-              .object({
-                modelId: z.string(),
-                name: z.string().optional()
-              })
-              .passthrough()
-          )
-          .optional()
-      })
-      .optional()
+    ...acpSessionCommonFields
   })
   .passthrough()
 export type AcpSessionSetup = z.infer<typeof acpSessionSetupSchema>
+
+export const acpSessionResumeSchema = z
+  .object({
+    sessionId: z.string().min(1).optional(),
+    ...acpSessionCommonFields
+  })
+  .passthrough()
+export type AcpSessionResume = z.infer<typeof acpSessionResumeSchema>
 
 export const acpSetConfigOptionResponseSchema = z
   .object({

@@ -4,8 +4,8 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { homedir } from 'node:os'
 import type { ProviderId } from '../../shared/providers.ts'
 
-export function expandPath(value: string): string {
-  return value === '~' ? homedir() : /^~[/\\]/.test(value) ? join(homedir(), value.slice(2)) : value
+export function expandPath(value: string, userHome: string = homedir()): string {
+  return value === '~' ? userHome : /^~[/\\]/.test(value) ? join(userHome, value.slice(2)) : value
 }
 
 function codexNpmBinaries(directory: string): string[] {

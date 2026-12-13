@@ -1,8 +1,10 @@
-import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { basename } from 'node:path'
+import { isInsideWorkspace, type RuntimeSandbox } from '../runtimeProtocol.ts'
 import type { AcpPermissionRequest, AcpToolCallUpdate } from './antigravityProtocol.ts'
 
 export type AntigravityItemStatus = 'inProgress' | 'completed' | 'failed' | 'declined'
-export type AntigravitySandbox = 'read-only' | 'workspace-write' | 'danger-full-access'
+export type AntigravitySandbox = RuntimeSandbox
+export { isInsideWorkspace }
 
 export interface TrackedAcpToolCall {
   toolCallId: string
@@ -50,11 +52,6 @@ function clip(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value
 }
 
-export function isInsideWorkspace(cwd: string, targetPath: string): boolean {
-  const fromRoot = relative(resolve(cwd), resolve(cwd, targetPath))
-  return !fromRoot.startsWith('..') && !isAbsolute(fromRoot)
-}
-
 export function mapAcpToolStatus(
   status: string | undefined,
   declined: boolean
@@ -65,6 +62,25 @@ export function mapAcpToolStatus(
   return 'inProgress'
 }
 
+const pathInputKeys = [
+  'TargetFile',
+  'file_path',
+  'AbsolutePath',
+  'Path',
+  'path',
+  'DirectoryPath',
+  'SearchDirectory',
+  'SearchPath',
+  'Cwd',
+  'cwd',
+  'WorkingDirectory',
+  'workingDir'
+] as const
+
+const fileInputKeys = ['TargetFile', 'file_path', 'AbsolutePath', 'Path', 'path'] as const
+const listFilesTitlePattern =
+  /\b(?:list_dir|list\s+dir(?:ectory)?|list\s+files|find_by_name|find\s+files|glob)\b/i
+
 function extractPaths(
   locations: AcpToolCallUpdate['locations'],
   rawInput: Record<string, unknown> | undefined
@@ -73,7 +89,7 @@ function extractPaths(
   for (const location of locations ?? []) {
     if (location.path) paths.push(location.path)
   }
-  for (const key of ['TargetFile', 'file_path', 'AbsolutePath', 'Path', 'path', 'DirectoryPath']) {
+  for (const key of pathInputKeys) {
     const value = rawInput?.[key]
     if (typeof value === 'string' && value.trim() && !paths.includes(value)) paths.push(value)
   }
@@ -123,12 +139,45 @@ export function extractCommandLine(tool: TrackedAcpToolCall): string {
 export function extractCommandActions(tool: TrackedAcpToolCall): object[] {
   const command = extractCommandLine(tool)
   const path = tool.locations[0] ?? ''
+  const query = firstString(tool.rawInput, ['Query', 'query', 'pattern', 'Pattern']) || null
+  const isDirectoryListing =
+    listFilesTitlePattern.test(tool.title) ||
+    (tool.kind === 'search' && !query) ||
+    (tool.kind === 'read' &&
+      Boolean(firstString(tool.rawInput, ['DirectoryPath', 'SearchDirectory'])) &&
+      !firstString(tool.rawInput, fileInputKeys))
+  if (isDirectoryListing && (tool.kind === 'search' || tool.kind === 'read')) {
+    return [{ type: 'listFiles', command, path: path || null }]
+  }
   if (tool.kind === 'read' && path) return [{ type: 'read', command, name: basename(path), path }]
   if (tool.kind === 'search') {
-    const query = firstString(tool.rawInput, ['Query', 'query', 'pattern', 'Pattern']) || null
     return [{ type: 'search', command, path: path || null, query }]
   }
   return [{ type: 'unknown', command }]
+}
+
+/** Builds a tracked tool snapshot for a permission request, merging any prior tool_call metadata. */
+export function permissionToolCall(
+  previous: TrackedAcpToolCall | undefined,
+  request: AcpPermissionRequest
+): TrackedAcpToolCall {
+  return mergeAcpToolCall(
+    previous,
+    {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: request.toolCall.toolCallId,
+      title: request.toolCall.title,
+      kind: request.toolCall.kind,
+      status: request.toolCall.status,
+      rawInput: request.toolCall.rawInput,
+      locations: request.toolCall.locations
+    },
+    false
+  )
+}
+
+export function extractToolCwd(tool: TrackedAcpToolCall, fallbackCwd: string): string {
+  return firstString(tool.rawInput, ['Cwd', 'cwd', 'WorkingDirectory', 'workingDir']) || fallbackCwd
 }
 
 function extractOutputText(tool: TrackedAcpToolCall): string | undefined {
@@ -179,12 +228,11 @@ export function acpToolItem(tool: TrackedAcpToolCall, cwd: string): Record<strin
   const output = extractOutputText(tool)
   const outputRecord = asRecord(tool.rawOutput)
   if (tool.kind === 'execute' || tool.kind === 'read' || tool.kind === 'search') {
-    const toolCwd = firstString(tool.rawInput, ['Cwd', 'cwd', 'WorkingDirectory', 'workingDir'])
     return {
       id: tool.toolCallId,
       type: 'commandExecution',
       command: extractCommandLine(tool),
-      cwd: toolCwd || cwd,
+      cwd: extractToolCwd(tool, cwd),
       status: tool.status,
       commandActions: extractCommandActions(tool),
       ...(output === undefined ? {} : { aggregatedOutput: output }),

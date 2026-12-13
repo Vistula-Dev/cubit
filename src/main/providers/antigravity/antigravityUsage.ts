@@ -52,17 +52,7 @@ export function parseAntigravityUsageOutput(stdout: string): Allowance | null {
   }
   if (parsed.status !== 'SUCCESS') return null
 
-  const groups: Record<
-    string,
-    {
-      primary?: { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null }
-      secondary?: {
-        usedPercent: number
-        windowDurationMins: number | null
-        resetsAt: number | null
-      }
-    }
-  > = {}
+  const groups: NonNullable<Allowance['rateLimitsByLimitId']> = {}
 
   for (const group of parsed.command.data.groups) {
     const groupName = (group.name?.trim() || 'Antigravity').slice(0, 200)

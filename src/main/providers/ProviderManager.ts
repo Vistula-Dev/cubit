@@ -14,9 +14,13 @@ import {
 import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { ImplementationPlan } from '../../shared/implementationPlan.ts'
 import {
+  hostedProviderIds,
+  isHostedProvider,
   providerIds,
   providerNames,
   type Allowance,
+  type HostedProviderId,
+  type LocalProviderId,
   type ProviderConfig,
   type ProviderId,
   type ProviderStatus
@@ -66,6 +70,12 @@ import {
 
 const allowanceRefreshMs = 15000
 
+const hostedHomeDescriptions: Record<HostedProviderId, string> = {
+  codex: 'Codex home directory',
+  claude: 'Claude Code configuration directory',
+  antigravity: 'Antigravity home directory'
+}
+
 interface Runtime {
   status: Omit<
     ProviderStatus,
@@ -98,12 +108,11 @@ type ImplementationPlanSelection = ImplementationPlanRunRequest & {
   rejectionComment?: string
 }
 
-type LocalProviderId = Exclude<ProviderId, 'codex' | 'claude' | 'antigravity'>
 type AgentRunResult = DifficultyEstimate | ImplementationPlan
 type AgentRunKind = 'difficulty_estimate' | 'implementation_plan'
 
 function isLocalProvider(id: ProviderId): id is LocalProviderId {
-  return id === 'ollama' || id === 'lmstudio'
+  return !isHostedProvider(id)
 }
 
 function runtime(id: ProviderId): Runtime {
@@ -240,17 +249,11 @@ export class ProviderManager {
     if (this.shuttingDown || runtime.operation || this.governedRunActive)
       throw new Error('Provider is busy. Stop it before changing settings.')
     if (
-      (id === 'codex' || id === 'claude' || id === 'antigravity') &&
+      isHostedProvider(id) &&
       config.home &&
       (!isAbsolute(expandPath(config.home)) || !(await stat(expandPath(config.home))).isDirectory())
     )
-      throw new Error(
-        id === 'codex'
-          ? 'Choose an existing absolute Codex home directory.'
-          : id === 'claude'
-            ? 'Choose an existing absolute Claude Code configuration directory.'
-            : 'Choose an existing absolute Antigravity home directory.'
-      )
+      throw new Error(`Choose an existing absolute ${hostedHomeDescriptions[id]}.`)
     if (config.executable && !(await discoverExecutable(id, config.executable)))
       throw new Error(
         'Executable was not found. Choose a native executable or the Codex npm launcher.'
@@ -400,15 +403,9 @@ export class ProviderManager {
     if (!status?.available || !model) throw new Error('The selected Model Target is unavailable.')
     if (target.effort && !model.efforts?.includes(target.effort))
       throw new Error('The selected reasoning effort is unavailable.')
-    if (target.providerId === 'claude')
+    if (target.providerId === 'claude' || target.providerId === 'antigravity')
       return {
-        process: this.claudeProcess(),
-        model: target.modelId,
-        ...(target.effort ? { effort: target.effort } : {})
-      }
-    if (target.providerId === 'antigravity')
-      return {
-        process: this.antigravityProcess(),
+        process: await this.hostedRuntimeProcess(target.providerId, signal),
         model: target.modelId,
         ...(target.effort ? { effort: target.effort } : {})
       }
@@ -480,14 +477,10 @@ export class ProviderManager {
               ? error.message
               : 'Provider check failed. Verify its executable and local configuration.'
           )
-          const child = runtime.process
-          runtime.process = undefined
-          await child?.stop()
+          await this.stopRuntimeProcess(id, runtime)
           runtime.status.connection = 'stopped'
         } else if (externalSignal?.aborted && !controller.signal.aborted) {
-          const child = runtime.process
-          runtime.process = undefined
-          await child?.stop()
+          await this.stopRuntimeProcess(id, runtime)
           runtime.status.connection = 'stopped'
         }
       } finally {
@@ -587,7 +580,7 @@ export class ProviderManager {
   async refreshAllowances(): Promise<void> {
     const signal = AbortSignal.timeout(20000)
     await Promise.all(
-      (['codex', 'claude', 'antigravity'] as const).map((id) => {
+      hostedProviderIds.map((id) => {
         const { status, operation } = this.runtimes[id]
         const checkedAt = status.allowanceCheckedAt ? Date.parse(status.allowanceCheckedAt) : 0
         if (
@@ -603,10 +596,7 @@ export class ProviderManager {
   }
 
   // A failed read keeps the last known limits; their read time shows how old they are.
-  private async readAllowance(
-    id: 'codex' | 'claude' | 'antigravity',
-    signal: AbortSignal
-  ): Promise<void> {
+  private async readAllowance(id: HostedProviderId, signal: AbortSignal): Promise<void> {
     const runtime = this.runtimes[id]
     try {
       let allowance: Allowance | null
@@ -623,17 +613,13 @@ export class ProviderManager {
       } else if (id === 'claude') {
         const executable = runtime.status.executable
         if (!executable) throw new Error()
-        allowance = await readClaudeCodeUsage(
-          executable,
-          claudeCodeEnvironment(this.claudeConfigDirectory()),
-          signal
-        )
+        allowance = await readClaudeCodeUsage(executable, this.hostedEnvironment('claude'), signal)
       } else {
         const executable = runtime.status.executable
         if (!executable) throw new Error()
         allowance = await readAntigravityUsage(
           executable,
-          antigravityEnvironment(this.antigravityHomeDirectory()),
+          this.hostedEnvironment('antigravity'),
           signal
         )
       }
@@ -698,9 +684,40 @@ export class ProviderManager {
     return child
   }
 
-  private claudeConfigDirectory(): string | null {
-    const { home } = this.store.config('claude')
+  private hostedHomeDirectory(id: HostedProviderId): string | null {
+    const { home } = this.store.config(id)
     return home ? expandPath(home) : null
+  }
+
+  private hostedEnvironment(id: HostedProviderId): NodeJS.ProcessEnv {
+    if (id === 'claude') return claudeCodeEnvironment(this.hostedHomeDirectory('claude'))
+    if (id === 'antigravity') return antigravityEnvironment(this.hostedHomeDirectory('antigravity'))
+    return providerEnvironment()
+  }
+
+  private async hostedRuntimeProcess(
+    id: HostedProviderId,
+    signal: AbortSignal
+  ): Promise<AgentRuntimeProcess> {
+    if (id === 'claude') return this.claudeProcess()
+    if (id === 'antigravity') return this.antigravityProcess()
+    return this.codexProcess(this.runtimes.codex, signal)
+  }
+
+  private async stopRuntimeProcess(id: ProviderId, runtime: Runtime): Promise<void> {
+    const child = runtime.process
+    runtime.process = undefined
+    await child?.stop()
+    if (id === 'claude') {
+      const claude = this.claudeCode
+      this.claudeCode = undefined
+      await claude?.stop()
+    }
+    if (id === 'antigravity') {
+      const antigravity = this.antigravityRuntime
+      this.antigravityRuntime = undefined
+      await antigravity?.stop()
+    }
   }
 
   private claudeProcess(): ClaudeCodeProcess {
@@ -708,7 +725,7 @@ export class ProviderManager {
     const executable = this.runtimes.claude.status.executable
     if (!executable)
       throw new Error('Executable not found. Install the provider or select its executable.')
-    const configDirectory = this.claudeConfigDirectory()
+    const configDirectory = this.hostedHomeDirectory('claude')
     this.claudeCode = new ClaudeCodeProcess({
       executable,
       env: claudeCodeEnvironment(configDirectory),
@@ -730,7 +747,7 @@ export class ProviderManager {
         executable,
         args,
         {
-          env: claudeCodeEnvironment(this.claudeConfigDirectory()),
+          env: claudeCodeEnvironment(this.hostedHomeDirectory('claude')),
           cwd: homedir(),
           signal,
           timeout: 15000,
@@ -765,23 +782,17 @@ export class ProviderManager {
     this.claudeProcess()
   }
 
-  private antigravityHomeDirectory(): string | null {
-    const { home } = this.store.config('antigravity')
-    return home ? expandPath(home) : null
-  }
-
   private antigravityProcess(): AntigravityProcess {
     if (this.antigravityRuntime?.running) return this.antigravityRuntime
     const executable = this.runtimes.antigravity.status.executable
     if (!executable)
       throw new Error('Executable not found. Install the provider or select its executable.')
-    const homeDirectory = this.antigravityHomeDirectory()
+    const homeDirectory = this.hostedHomeDirectory('antigravity')
     const runtime = this.runtimes.antigravity
     const process = new AntigravityProcess({
       executable,
       env: antigravityEnvironment(homeDirectory),
       homeDirectory,
-      geminiHome: homeDirectory ?? join(homedir(), '.gemini'),
       onExit: () => {
         if (this.antigravityRuntime !== process) return
         runtime.status.connection = 'stopped'
@@ -967,9 +978,7 @@ export class ProviderManager {
           signal
         )
       ).estimate
-    if (provider === 'codex') return run(await this.codexProcess(this.runtimes.codex, signal))
-    if (provider === 'claude') return run(this.claudeProcess())
-    if (provider === 'antigravity') return run(this.antigravityProcess())
+    if (isHostedProvider(provider)) return run(await this.hostedRuntimeProcess(provider, signal))
     if (!metadata || !this.store.config('codex').enabled)
       throw new Error('Enable Codex before planning.')
     await this.discover('codex')
@@ -1020,13 +1029,8 @@ export class ProviderManager {
   ): Promise<ImplementationPlan> {
     const provider = selection.target.providerId
     const toolCalls = this.difficultyEstimateTools.get(selection.runId)
-    if (provider === 'codex' || provider === 'claude' || provider === 'antigravity') {
-      const process =
-        provider === 'claude'
-          ? this.claudeProcess()
-          : provider === 'antigravity'
-            ? this.antigravityProcess()
-            : await this.codexProcess(this.runtimes.codex, signal)
+    if (isHostedProvider(provider)) {
+      const process = await this.hostedRuntimeProcess(provider, signal)
       const result = await runCodexImplementationPlan(
         process,
         {
@@ -1241,12 +1245,12 @@ export class ProviderManager {
   private async findUpdate(id: ProviderId, runtime: Runtime, signal: AbortSignal): Promise<void> {
     const { executable, version } = runtime.status
     runtime.update =
-      (id === 'codex' || id === 'claude' || id === 'antigravity') && executable && version
+      isHostedProvider(id) && executable && version
         ? ((await findHarnessUpdate(
             id,
             executable,
             version,
-            this.claudeConfigDirectory(),
+            this.hostedHomeDirectory('claude'),
             signal
           )) ?? undefined)
         : undefined
@@ -1263,12 +1267,7 @@ export class ProviderManager {
     }
     // Windows locks a running executable, so the CLI must not be in use while it is replaced.
     await this.stop(id)
-    const env =
-      id === 'claude'
-        ? claudeCodeEnvironment(this.claudeConfigDirectory())
-        : id === 'antigravity'
-          ? antigravityEnvironment(this.antigravityHomeDirectory())
-          : providerEnvironment()
+    const env = isHostedProvider(id) ? this.hostedEnvironment(id) : providerEnvironment()
     const operation = installHarnessUpdate(update, env).then(
       () => {
         runtime.update = undefined
@@ -1294,19 +1293,7 @@ export class ProviderManager {
     )
       this.agentRuns.cancelActive()
     runtime.controller?.abort()
-    const child = runtime.process
-    runtime.process = undefined
-    await child?.stop()
-    if (id === 'claude') {
-      const claude = this.claudeCode
-      this.claudeCode = undefined
-      await claude?.stop()
-    }
-    if (id === 'antigravity') {
-      const antigravity = this.antigravityRuntime
-      this.antigravityRuntime = undefined
-      await antigravity?.stop()
-    }
+    await this.stopRuntimeProcess(id, runtime)
     await runtime.operation
     runtime.status.connection = 'stopped'
     runtime.status.health = 'unchecked'

@@ -21,7 +21,12 @@ import {
 } from '@phosphor-icons/react'
 import { memo, useCallback, useState } from 'react'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../../shared/conversations'
-import { providerIds, providerNames, type ProviderId } from '../../../shared/providers'
+import {
+  isHostedProvider,
+  providerIds,
+  providerNames,
+  type ProviderId
+} from '../../../shared/providers'
 import { modelTargetName } from '../utils/modelTargetName'
 import { useSavedState } from '../utils/useSavedState'
 import { conversationSelectOpenClassName } from './conversationSelectAppearance'
@@ -50,12 +55,7 @@ function targetValue(target: Pick<ConversationModelTarget, 'providerId' | 'model
 
 // Only hosted runtimes carry a brand mark on the closed picker.
 function selectedIcon(target: ConversationModelTarget | null | undefined): React.ReactNode {
-  if (
-    target?.providerId !== 'codex' &&
-    target?.providerId !== 'claude' &&
-    target?.providerId !== 'antigravity'
-  )
-    return undefined
+  if (!target || !isHostedProvider(target.providerId)) return undefined
   const Icon = providerIcons[target.providerId]
   return <Icon size={18} />
 }
