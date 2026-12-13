@@ -175,12 +175,23 @@ export async function registerProviders(
               break
             case 'selectExecutable':
             case 'selectHome': {
-              if (command.action === 'selectHome' && id !== 'codex' && id !== 'claude')
+              if (
+                command.action === 'selectHome' &&
+                id !== 'codex' &&
+                id !== 'claude' &&
+                id !== 'antigravity'
+              )
                 throw new Error()
               const selected = await dialog.showOpenDialog(window, {
                 title:
                   command.action === 'selectHome'
-                    ? `Choose ${id === 'codex' ? 'Codex home' : 'Claude Code configuration directory'}`
+                    ? `Choose ${
+                        id === 'codex'
+                          ? 'Codex home'
+                          : id === 'claude'
+                            ? 'Claude Code configuration directory'
+                            : 'Antigravity home directory'
+                      }`
                     : `Choose ${id} executable`,
                 properties: [command.action === 'selectHome' ? 'openDirectory' : 'openFile']
               })

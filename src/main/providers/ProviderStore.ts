@@ -28,6 +28,7 @@ export class ProviderStore {
   private data: SavedProviders = {
     codex: defaultProviderConfig('codex'),
     claude: defaultProviderConfig('claude'),
+    antigravity: defaultProviderConfig('antigravity'),
     ollama: defaultProviderConfig('ollama'),
     lmstudio: defaultProviderConfig('lmstudio'),
     credential: null

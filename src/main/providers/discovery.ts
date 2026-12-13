@@ -43,12 +43,15 @@ export async function discoverExecutable(
 ): Promise<string | null> {
   const windows = process.platform === 'win32'
   const candidate = expandPath(configured)
-  const executable = id === 'lmstudio' ? 'lms' : id
+  const executable = id === 'lmstudio' ? 'lms' : id === 'antigravity' ? 'agy' : id
   const directories = (process.env.PATH ?? '').split(delimiter).filter((path) => isAbsolute(path))
   if (windows) {
     if (process.env.APPDATA) directories.push(join(process.env.APPDATA, 'npm'))
-    if (process.env.LOCALAPPDATA)
+    if (process.env.LOCALAPPDATA) {
       directories.push(join(process.env.LOCALAPPDATA, 'Programs', 'Ollama'))
+      // The native Antigravity CLI installer on Windows.
+      directories.push(join(process.env.LOCALAPPDATA, 'agy', 'bin'))
+    }
     directories.push(join(homedir(), '.lmstudio', 'bin'))
     // The native Claude Code installer.
     directories.push(join(homedir(), '.local', 'bin'))
@@ -100,5 +103,22 @@ export function claudeCodeEnvironment(configDirectory: string | null): NodeJS.Pr
       )
     ),
     ...(configDirectory ? { CLAUDE_CONFIG_DIR: configDirectory } : {})
+  }
+}
+
+// Antigravity reads Google/Gemini credentials and optional GEMINI_HOME; auto-update stays disabled during sessions.
+export function antigravityEnvironment(homeDirectory: string | null): NodeJS.ProcessEnv {
+  return {
+    ...providerEnvironment(),
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([name]) =>
+        /^(gemini_api_key|google_api_key|google_application_credentials|google_cloud_.*|google_genai_use_vertexai|gcloud_project|cloudsdk_core_project|ssh_connection)$/i.test(
+          name
+        )
+      )
+    ),
+    AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+    PYTHONUNBUFFERED: '1',
+    ...(homeDirectory ? { GEMINI_HOME: homeDirectory } : {})
   }
 }

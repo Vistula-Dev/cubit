@@ -14,6 +14,7 @@ import {
   CheckIcon,
   AsteriskIcon,
   CpuIcon,
+  GoogleLogoIcon,
   MagnifyingGlassIcon,
   OpenAiLogoIcon,
   type Icon
@@ -38,6 +39,7 @@ interface ModelPickerProps {
 const providerIcons: Record<ProviderId, Icon> = {
   codex: OpenAiLogoIcon,
   claude: AsteriskIcon,
+  antigravity: GoogleLogoIcon,
   ollama: CpuIcon,
   lmstudio: CpuIcon
 }
@@ -48,7 +50,12 @@ function targetValue(target: Pick<ConversationModelTarget, 'providerId' | 'model
 
 // Only hosted runtimes carry a brand mark on the closed picker.
 function selectedIcon(target: ConversationModelTarget | null | undefined): React.ReactNode {
-  if (target?.providerId !== 'codex' && target?.providerId !== 'claude') return undefined
+  if (
+    target?.providerId !== 'codex' &&
+    target?.providerId !== 'claude' &&
+    target?.providerId !== 'antigravity'
+  )
+    return undefined
   const Icon = providerIcons[target.providerId]
   return <Icon size={18} />
 }

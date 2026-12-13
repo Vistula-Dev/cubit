@@ -110,7 +110,9 @@ function HarnessUpdateSection({
   send: SendRequest
 }): React.JSX.Element {
   const harnesses = statuses.filter(
-    (status) => (status.id === 'codex' || status.id === 'claude') && status.config.enabled
+    (status) =>
+      (status.id === 'codex' || status.id === 'claude' || status.id === 'antigravity') &&
+      status.config.enabled
   )
   const outdated = harnesses.filter((status) => status.update && !status.busy)
   return (

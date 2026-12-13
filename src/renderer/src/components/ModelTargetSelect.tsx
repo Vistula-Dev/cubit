@@ -20,7 +20,8 @@ interface ModelTargetSelectProps {
 const defaultEffortValue = '__default__'
 
 function effortLabel(effort: string, providerId: ConversationModelTarget['providerId']): string {
-  if (providerId !== 'codex' && providerId !== 'claude') return effort
+  if (providerId !== 'codex' && providerId !== 'claude' && providerId !== 'antigravity')
+    return effort
   return effort === 'xhigh' ? 'Extra High' : effort[0].toUpperCase() + effort.slice(1)
 }
 

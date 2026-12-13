@@ -80,7 +80,7 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
         <Text size="xs" className="text-foreground-secondary">
           {status.version ? `v${status.version} · ` : ''}
           {status.models.length} models
-          {(status.id === 'codex' || status.id === 'claude') &&
+          {(status.id === 'codex' || status.id === 'claude' || status.id === 'antigravity') &&
             status.authenticated !== null &&
             ` · ${status.authenticated ? 'Signed in' : 'Sign-in required'}`}
         </Text>
@@ -91,7 +91,13 @@ function ProviderHeader({ status }: Pick<StatusProps, 'status'>): React.JSX.Elem
 }
 
 function AllowanceStatus({ status }: Pick<StatusProps, 'status'>): React.JSX.Element {
-  if (status.id !== 'codex' && status.id !== 'claude' && !status.allowance) return <></>
+  if (
+    status.id !== 'codex' &&
+    status.id !== 'claude' &&
+    status.id !== 'antigravity' &&
+    !status.allowance
+  )
+    return <></>
   const windows = usageWindows(status)
   return (
     <Stack gap="xs">
@@ -168,6 +174,11 @@ const homeLabels = {
     label: 'Claude Code configuration directory',
     placeholder: 'Use default Claude Code configuration',
     description: 'Leave empty to use your normal Claude Code login, settings, and skills.'
+  },
+  antigravity: {
+    label: 'Antigravity home directory',
+    placeholder: 'Use default Antigravity home',
+    description: 'Leave empty to use your normal Antigravity Google sign-in, settings, and skills.'
   }
 }
 
@@ -413,7 +424,7 @@ function ProviderActions({ status, send }: StatusProps): React.JSX.Element {
       >
         {status.busy ? 'Cancel' : status.connection === 'external' ? 'Disconnect' : 'Stop'}
       </Button>
-      {(status.id === 'codex' || status.id === 'claude') && (
+      {(status.id === 'codex' || status.id === 'claude' || status.id === 'antigravity') && (
         <Button
           className={`${secondaryButton} disabled:!opacity-50`}
           size="xs"
