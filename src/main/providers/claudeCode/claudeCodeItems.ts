@@ -1,4 +1,5 @@
-import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { basename } from 'node:path'
+import { isInsideWorkspace } from '../runtimeProtocol.ts'
 import type { ClaudeToolResultBlock, ClaudeToolUseBlock } from './claudeCodeProtocol.ts'
 
 export type ClaudeItemStatus = 'inProgress' | 'completed' | 'failed' | 'declined'
@@ -31,10 +32,7 @@ export function toolFilePath(block: Pick<ClaudeToolUseBlock, 'input'>): string {
   return text(block.input.file_path) || text(block.input.notebook_path)
 }
 
-export function isInside(cwd: string, path: string): boolean {
-  const fromRoot = relative(resolve(cwd), resolve(cwd, path))
-  return !fromRoot.startsWith('..') && !isAbsolute(fromRoot)
-}
+export { isInsideWorkspace as isInside }
 
 /** Codex `commandActions` for a command-like Claude Code tool, used for permission decisions. */
 export function commandActions(block: Pick<ClaudeToolUseBlock, 'name' | 'input'>): object[] {

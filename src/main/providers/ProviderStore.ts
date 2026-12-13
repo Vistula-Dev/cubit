@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { SettingsStore } from '../settings/SettingsStore.ts'
 import {
-  defaultProviderConfig,
+  providerDefaultsSchema,
   providerConfigSchema,
   providerIds,
   type ProviderConfig,
@@ -26,10 +26,7 @@ type SavedProviders = z.infer<typeof savedSchema>
 
 export class ProviderStore {
   private data: SavedProviders = {
-    codex: defaultProviderConfig('codex'),
-    claude: defaultProviderConfig('claude'),
-    ollama: defaultProviderConfig('ollama'),
-    lmstudio: defaultProviderConfig('lmstudio'),
+    ...providerDefaultsSchema.parse({}),
     credential: null
   }
   private writes: Promise<void> = Promise.resolve()

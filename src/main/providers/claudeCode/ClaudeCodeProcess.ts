@@ -2,6 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { ProviderModel } from '../../../shared/providers.ts'
 import type { AgentRuntimeProcess, RuntimeMessageListener } from '../AgentRuntimeProcess.ts'
+import {
+  resolveRuntimeSandbox,
+  runtimeInterruptSchema,
+  runtimeSkillsParamsSchema,
+  runtimeThreadIdSchema,
+  runtimeThreadParamsSchema,
+  runtimeTurnParamsSchema
+} from '../runtimeProtocol.ts'
 import { ClaudeCodeTurn, type ClaudeSandbox } from './ClaudeCodeTurn.ts'
 import { listClaudeSkills } from './claudeCodeSkills.ts'
 
@@ -43,32 +51,7 @@ const unsupportedTools = [
 ]
 const readOnlyTools = ['Read', 'Glob', 'Grep', 'Skill', 'Task']
 
-const sandboxSchema = z.enum(['read-only', 'workspace-write', 'danger-full-access'])
-const threadParamsSchema = z.object({
-  cwd: z.string().min(1).max(4096),
-  sandbox: sandboxSchema.optional(),
-  developerInstructions: z.string().max(200_000).optional()
-})
-const resumeParamsSchema = threadParamsSchema.extend({ threadId: z.uuid() })
-const inputSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('text'), text: z.string() }),
-  z.object({ type: z.literal('image'), url: z.string() }),
-  z.object({ type: z.literal('skill'), name: z.string().min(1).max(200) }),
-  z.object({ type: z.literal('audio') }).passthrough()
-])
-const turnParamsSchema = z.object({
-  threadId: z.string(),
-  input: z.array(inputSchema).max(1000),
-  model: z.string().min(1).max(200).optional(),
-  effort: z.string().min(1).max(100).optional(),
-  sandboxPolicy: z
-    .object({ type: z.enum(['readOnly', 'workspaceWrite', 'dangerFullAccess']) })
-    .optional(),
-  outputSchema: z.record(z.string(), z.unknown()).optional()
-})
-const threadIdSchema = z.object({ threadId: z.string() })
-const interruptSchema = threadIdSchema.extend({ turnId: z.string() })
-const skillsParamsSchema = z.object({ cwds: z.array(z.string().min(1).max(4096)).max(100) })
+const resumeParamsSchema = runtimeThreadParamsSchema.extend({ threadId: z.uuid() })
 
 interface ClaudeThread {
   id: string
@@ -163,26 +146,26 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
   private async handle(method: string, params: object): Promise<unknown> {
     switch (method) {
       case 'thread/start':
-        return this.openThread(threadParamsSchema.parse(params), randomUUID(), false)
+        return this.openThread(runtimeThreadParamsSchema.parse(params), randomUUID(), false)
       case 'thread/resume': {
         const resume = resumeParamsSchema.parse(params)
         return this.openThread(resume, resume.threadId, true)
       }
       case 'turn/start':
-        return this.startTurn(turnParamsSchema.parse(params))
+        return this.startTurn(runtimeTurnParamsSchema.parse(params))
       case 'turn/interrupt': {
-        const { threadId, turnId } = interruptSchema.parse(params)
+        const { threadId, turnId } = runtimeInterruptSchema.parse(params)
         const turn = this.threads.get(threadId)?.turn
         if (turn?.id === turnId) turn.interrupt()
         return {}
       }
       case 'thread/unsubscribe': {
-        const { threadId } = threadIdSchema.parse(params)
+        const { threadId } = runtimeThreadIdSchema.parse(params)
         if (!this.threads.get(threadId)?.turn?.active) this.threads.delete(threadId)
         return {}
       }
       case 'skills/list': {
-        const { cwds } = skillsParamsSchema.parse(params)
+        const { cwds } = runtimeSkillsParamsSchema.parse(params)
         return {
           data: await Promise.all(
             cwds.map((cwd) => listClaudeSkills(cwd, this.options.configDirectory))
@@ -198,7 +181,7 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
   }
 
   private openThread(
-    params: z.infer<typeof threadParamsSchema>,
+    params: z.infer<typeof runtimeThreadParamsSchema>,
     id: string,
     resumed: boolean
   ): { thread: { id: string; cwd: string } } {
@@ -214,20 +197,13 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
     return { thread: { id, cwd: params.cwd } }
   }
 
-  private startTurn(params: z.infer<typeof turnParamsSchema>): {
+  private startTurn(params: z.infer<typeof runtimeTurnParamsSchema>): {
     turn: { id: string; status: 'inProgress'; error: null }
   } {
     const thread = this.threads.get(params.threadId)
     if (!thread) throw new Error('Claude Code Thread is not open.')
     if (thread.turn?.active) throw new Error('Claude Code Thread already has an active Turn.')
-    const sandbox: ClaudeSandbox =
-      params.sandboxPolicy?.type === 'readOnly'
-        ? 'read-only'
-        : params.sandboxPolicy?.type === 'workspaceWrite'
-          ? 'workspace-write'
-          : params.sandboxPolicy?.type === 'dangerFullAccess'
-            ? 'danger-full-access'
-            : thread.sandbox
+    const sandbox: ClaudeSandbox = resolveRuntimeSandbox(params.sandboxPolicy, thread.sandbox)
     const args = [
       '--print',
       '--verbose',
@@ -270,7 +246,7 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
   }
 }
 
-function turnContent(input: z.infer<typeof turnParamsSchema>['input']): object[] {
+function turnContent(input: z.infer<typeof runtimeTurnParamsSchema>['input']): object[] {
   const skills = input.flatMap((item) => (item.type === 'skill' ? [item.name] : []))
   const content: object[] = skills.length
     ? [

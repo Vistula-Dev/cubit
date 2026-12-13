@@ -1,12 +1,25 @@
 import { z } from 'zod'
 import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 
-export const providerIds = ['codex', 'claude', 'ollama', 'lmstudio'] as const
+export const hostedProviderIds = ['codex', 'claude', 'antigravity'] as const
+export type HostedProviderId = (typeof hostedProviderIds)[number]
+export const hostedHomeDescriptions: Record<HostedProviderId, string> = {
+  codex: 'Codex home',
+  claude: 'Claude Code configuration directory',
+  antigravity: 'Antigravity home directory'
+}
+export const localProviderIds = ['ollama', 'lmstudio'] as const
+export type LocalProviderId = (typeof localProviderIds)[number]
+export const providerIds = [...hostedProviderIds, ...localProviderIds] as const
 export const providerIdSchema = z.enum(providerIds)
 export type ProviderId = z.infer<typeof providerIdSchema>
+export function isHostedProvider(id: ProviderId): id is HostedProviderId {
+  return (hostedProviderIds as readonly string[]).includes(id)
+}
 export const providerNames: Record<ProviderId, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
+  antigravity: 'Antigravity',
   ollama: 'Ollama',
   lmstudio: 'LM Studio'
 }
@@ -34,6 +47,10 @@ export const defaultProviderConfig = (id: ProviderId): ProviderConfig => ({
   model: '',
   effort: ''
 })
+const providerDefaults = Object.fromEntries(
+  providerIds.map((id) => [id, providerConfigSchema.default(() => defaultProviderConfig(id))])
+) as Record<ProviderId, z.ZodDefault<typeof providerConfigSchema>>
+export const providerDefaultsSchema = z.strictObject(providerDefaults)
 export const providerModelSchema = z
   .object({
     id: label,

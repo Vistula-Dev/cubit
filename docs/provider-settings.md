@@ -1,15 +1,14 @@
 # Provider Settings
 
-Provider Settings configures and inspects local Codex, Ollama, and LM Studio
-installations. It also owns the runtime processes it starts and connects Codex to
-read-only Project Conversations.
+Provider Settings configures and inspects local Codex, Claude Code, Antigravity, Ollama, and
+LM Studio installations. It also owns the runtime processes it starts and connects Agent Runtimes
+to Project Conversations and Agent Runs.
 
 ## What is implemented
 
-Codex, Ollama, and LM Studio have independent executable paths, enabled states, and
-provider options. Leaving an executable blank lets the main process search `PATH`
-and common installation locations; the executable picker returns only the selected
-path.
+Codex, Claude Code, Antigravity, Ollama, and LM Studio have independent executable paths, enabled
+states, and provider options. Leaving an executable blank lets the main process search `PATH`
+and common installation locations; the executable picker returns only the selected path.
 
 Each provider reports:
 
@@ -26,11 +25,12 @@ publish a catalog of effort levels, so the UI leaves reasoning efforts unavailab
 
 ## CLI updates
 
-Codex and Claude Code CLIs can be updated from their provider card or from **Settings → Updates** (**Update all**). This follows T3 Code's approach: after each health check, Cubit works out how the discovered executable was installed from its resolved path. It looks up the newest release, then offers the command that updates that same installation:
+Codex, Claude Code, and Antigravity CLIs can be updated from their provider card or from **Settings → Updates** (**Update all**). This follows T3 Code's approach: after each health check, Cubit works out how the discovered executable was installed from its resolved path. It looks up the newest release, then offers the command that updates that same installation:
 
 | Installed with               | Latest version from                                  | Update command                                  |
 | ---------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
 | Claude Code native installer | `downloads.claude.ai/claude-code-releases/<channel>` | `claude update`                                 |
+| Antigravity native installer | Antigravity Cloud Run updater release manifest       | `agy update`                                    |
 | npm global                   | npm registry `latest`                                | `npm install -g --prefix <prefix> <pkg>@latest` |
 | pnpm / bun global            | npm registry `latest`                                | `pnpm add -g` / `bun add -g`                    |
 
@@ -81,6 +81,21 @@ the application uses them.
 Codex model and effort options therefore follow the installed Codex version and
 account instead of a hard-coded profile. Allowance remains unavailable when the
 server omits it or the account type does not expose it.
+
+## Antigravity flow
+
+The main process discovers `agy` (`%LOCALAPPDATA%\agy\bin`, `~/.local/bin`, `PATH`), launches
+`agy acp` (passing `--gemini-dir` when a custom home directory is configured), and speaks
+JSON-RPC 2.0 ACP over stdio via `AcpClient`. It verifies version `1.5.1+` during `initialize`,
+authenticates with `authenticate`, discovers models and `thought_level` options from
+`session/new`, and reads account limits via `agy usage --json`.
+
+Conversations and read-only Agent Runs open sessions with `session/new`, resume via
+`session/resume` (falling back to `session/load`), apply selected `model` and `thought_level`
+config options via `session/set_config_option`, stream updates from `session/prompt`, and cancel
+via `session/cancel`. Permissions are enforced against the active sandbox and workspace root,
+native skills are discovered from project and global Antigravity directories, and raw RPC error
+messages are never forwarded to the renderer.
 
 ## Ollama flow
 
@@ -155,7 +170,11 @@ provider connection.
 | `src/main/providers/ProviderStore.ts`              | Independent settings and encrypted credential persistence          |
 | `src/main/providers/ProviderManager.ts`            | Discovery, health, model, allowance, and provider coordination     |
 | `src/main/providers/OwnedProcess.ts`               | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
+| `src/main/providers/processTree.ts`                | Shared detached process spawning and process-tree termination      |
+| `src/main/providers/runtimeProtocol.ts`            | Shared Agent Runtime request schemas and workspace-path checks     |
+| `src/main/providers/skillFiles.ts`                 | Shared `SKILL.md` frontmatter and directory discovery              |
 | `src/main/providers/HarnessUpdates.ts`             | CLI install-method detection, latest-version lookup, and updating  |
+| `src/main/providers/antigravity/*`                 | Antigravity ACP transport, adapter, items, skills, and usage       |
 | `src/main/conversations/CodexConversation.ts`      | Validated resumable Codex thread and Turn lifecycle                |
 | `src/main/conversations/ConversationService.ts`    | Main-owned public Conversation command and projection boundary     |
 | `src/main/providers/protocol.ts`                   | Codex, Ollama, and LM Studio message schemas                       |

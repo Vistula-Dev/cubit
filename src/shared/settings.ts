@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { conversationModelTargetSchema } from './conversations.ts'
-import { defaultProviderConfig, providerConfigSchema, providerIds } from './providers.ts'
+import { providerDefaultsSchema, providerIds } from './providers.ts'
 
 export const preferenceSchema = z
   .object({
@@ -51,20 +51,7 @@ export const preferenceSchema = z
   })
   .strict()
 export const settingsSchema = preferenceSchema.extend({
-  providers: z
-    .object({
-      codex: providerConfigSchema.default(defaultProviderConfig('codex')),
-      claude: providerConfigSchema.default(defaultProviderConfig('claude')),
-      ollama: providerConfigSchema.default(defaultProviderConfig('ollama')),
-      lmstudio: providerConfigSchema.default(defaultProviderConfig('lmstudio'))
-    })
-    .strict()
-    .default({
-      codex: defaultProviderConfig('codex'),
-      claude: defaultProviderConfig('claude'),
-      ollama: defaultProviderConfig('ollama'),
-      lmstudio: defaultProviderConfig('lmstudio')
-    })
+  providers: providerDefaultsSchema.prefault({})
 })
 export type Preferences = z.infer<typeof preferenceSchema>
 export type PreferenceKey = keyof Preferences
