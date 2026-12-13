@@ -16,6 +16,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { SettingsProvider } from './components/SettingsProvider'
+import { GlobalNoticeHost } from './components/GlobalNoticeStack'
 import DiagnosticNotice from './components/DiagnosticNotice'
 import { installDiagnosticErrors } from './utils/diagnosticErrors'
 import { TextContextMenu } from './components/TextContextMenu'
@@ -47,11 +48,13 @@ const theme = createTheme({
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <MantineProvider forceColorScheme="dark" theme={theme}>
-      <SettingsProvider>
-        <App />
-        <DiagnosticNotice />
-        <TextContextMenu />
-      </SettingsProvider>
+      <GlobalNoticeHost>
+        <SettingsProvider>
+          <App />
+          <DiagnosticNotice />
+          <TextContextMenu />
+        </SettingsProvider>
+      </GlobalNoticeHost>
     </MantineProvider>
   </StrictMode>
 )

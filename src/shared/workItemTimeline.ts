@@ -209,7 +209,12 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
     .object({
       ...baseEntry,
       type: z.enum(['planning_failed', 'planning_warning']),
-      payload: z.object({ message: z.string().min(1).max(300) }).strict()
+      payload: z
+        .object({
+          message: z.string().min(1).max(300),
+          methodError: z.boolean().optional()
+        })
+        .strict()
     })
     .strict(),
   z

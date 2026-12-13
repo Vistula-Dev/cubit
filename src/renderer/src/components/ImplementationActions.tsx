@@ -33,7 +33,7 @@ function useImplementationActions(conversation: Conversation): {
   const active = isConversationTurnActive(conversation.turns.at(-1))
   const [changes, setChanges] = useState<{ diff: string; hasChanges: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [changesError, setChangesError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   useEffect(() => {
     const projectId = conversation.projectId
@@ -60,16 +60,16 @@ function useImplementationActions(conversation: Conversation): {
       if (disposed) return
       if (reply.ok) {
         setChanges({ diff: reply.diff ?? '', hasChanges: reply.hasChanges ?? false })
-        setError(null)
+        setChangesError(null)
       } else {
         setChanges(null)
-        setError(reply.error)
+        setChangesError(reply.error)
       }
     }
     void refresh().catch((cause: unknown) => {
       if (!disposed) {
         setChanges(null)
-        setError(cause instanceof Error ? cause.message : 'Changes unavailable.')
+        setChangesError(cause instanceof Error ? cause.message : 'Changes unavailable.')
       }
     })
     const timer = setInterval(() => void refresh().catch(() => undefined), 3000)
@@ -101,7 +101,7 @@ function useImplementationActions(conversation: Conversation): {
       setBusy(false)
     }
   }
-  return { active, busy, error: actionError ?? error, changes, action, review, loaded }
+  return { active, busy, error: actionError ?? changesError, changes, action, review, loaded }
 }
 
 function ImplementationButtons({

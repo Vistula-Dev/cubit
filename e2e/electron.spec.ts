@@ -8388,7 +8388,8 @@ test('method restart appears when planning is blocked by a changed skill', async
       type: 'planning_failed',
       description: 'Planning could not complete.',
       payload: {
-        message: 'Selected skill planning changed. Review the method and start a new attempt.'
+        message: 'Selected skill planning changed. Review the method and start a new attempt.',
+        methodError: true
       }
     })
   )

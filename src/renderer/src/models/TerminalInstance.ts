@@ -8,8 +8,7 @@ export class TerminalInstance {
   readonly shell: TerminalShell
   directory = ''
   private sessionId?: string
-  private readyForResize = false
-  private readyForInput = false
+  private ready = false
   private firstMeasurement?: () => void
   private measured = false
   private unsubscribe: () => void
@@ -37,12 +36,12 @@ export class TerminalInstance {
       if (event.finished) this.onExit?.()
     })
     this.terminal.onData((data) => {
-      if (!this.sessionId || !this.readyForInput) return
+      if (!this.sessionId || !this.ready) return
       for (let offset = 0; offset < data.length; offset += 100_000)
         void this.send(data.slice(offset, offset + 100_000))
     })
     this.terminal.onResize(({ cols, rows }) => {
-      if (this.sessionId && this.readyForResize)
+      if (this.sessionId && this.ready)
         void window.api.terminal.request({
           action: 'resize',
           sessionId: this.sessionId,
@@ -98,25 +97,31 @@ export class TerminalInstance {
     this.sessionId = reply.sessionId
     let syncedColumns = columns
     let syncedRows = rows
-    while (syncedColumns !== this.terminal.cols || syncedRows !== this.terminal.rows) {
-      syncedColumns = this.terminal.cols
-      syncedRows = this.terminal.rows
-      const resized = await window.api.terminal.request({
-        action: 'resize',
-        sessionId: this.sessionId,
-        columns: syncedColumns,
-        rows: syncedRows
-      })
-      if (!resized.ok) throw new Error(resized.error)
-      if (this.disposed) return
+    const syncDimensions = async (): Promise<void> => {
+      while (syncedColumns !== this.terminal.cols || syncedRows !== this.terminal.rows) {
+        syncedColumns = this.terminal.cols
+        syncedRows = this.terminal.rows
+        const resized = await window.api.terminal.request({
+          action: 'resize',
+          sessionId: this.sessionId!,
+          columns: syncedColumns,
+          rows: syncedRows
+        })
+        if (!resized.ok) throw new Error(resized.error)
+        if (this.disposed) return
+      }
     }
-    this.readyForResize = true
-    this.readyForInput = true
+    await syncDimensions()
+    if (this.disposed) return
     const attached = await window.api.terminal.request({
       action: 'attach',
       sessionId: this.sessionId
     })
     if (!attached.ok) throw new Error(attached.error)
+    if (this.disposed) return
+    await syncDimensions()
+    if (this.disposed) return
+    this.ready = true
     this.fit()
   }
 

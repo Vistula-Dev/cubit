@@ -1,6 +1,7 @@
 import { TaskSourceContext } from './integrations/TaskSourceContext'
 import { flushSync } from 'react-dom'
 import { DiagnosticContext } from './components/DiagnosticNotice'
+import { DismissibleErrorNotice } from './components/GlobalNoticeStack'
 import type { SupportingPanelSection } from './components/supportingPanelContext'
 import { useWorkbenchCommands } from './components/useWorkbenchCommands'
 import { useWorkspaceMenuCommands } from './components/useWorkspaceMenuCommands'
@@ -955,14 +956,10 @@ function Workspace(): React.JSX.Element {
           )}
         </WorkbenchLayout>
       </ConversationNavigationContext.Provider>
-      {(state.persistenceError || tabs.error) && (
-        <div
-          className="pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 rounded-sm bg-background-secondary p-3 text-foreground"
-          role="alert"
-        >
-          {state.persistenceError ?? tabs.error}
-        </div>
-      )}
+      <DismissibleErrorNotice
+        message={state.persistenceError ?? tabs.error}
+        dismissLabel="Dismiss workspace error"
+      />
       <NewProjectModal
         onClose={() => setNewProjectOpen(false)}
         onCreateProject={state.createProject}

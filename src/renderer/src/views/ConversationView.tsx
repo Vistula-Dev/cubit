@@ -688,6 +688,30 @@ function ConversationHeader({
   )
 }
 
+function MethodRestartButton({
+  disabled,
+  onRestart
+}: {
+  disabled: boolean
+  onRestart: () => void
+}): React.JSX.Element {
+  return (
+    <Group justify="center" className="py-2">
+      <Button
+        disabled={disabled}
+        variant="subtle"
+        size="xs"
+        radius="xl"
+        className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary"
+        leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
+        onClick={onRestart}
+      >
+        Restart with current skills
+      </Button>
+    </Group>
+  )
+}
+
 export default function ConversationView({
   conversationId,
   onConversationChange,
@@ -742,21 +766,6 @@ export default function ConversationView({
   const modelBlocked = Boolean(
     (conversation || target) && (!target || !selectedProvider?.available || !selectedModel)
   )
-  const latestPlanningEvent = workItem?.timeline.findLast(
-    ({ type }) => type === 'planning_requested' || type === 'planning_failed'
-  )
-  const methodFailure = (message: string | null | undefined): boolean =>
-    Boolean(
-      message &&
-      (/^Selected skill .+ (?:is missing|is unavailable|changed)/.test(message) ||
-        message.startsWith('This attempt pins a different method.') ||
-        message.startsWith('Pinned method is unavailable:'))
-    )
-  const needsMethodRestart =
-    methodFailure(error) ||
-    methodFailure(conversation?.turns.at(-1)?.error) ||
-    (latestPlanningEvent?.type === 'planning_failed' &&
-      methodFailure(latestPlanningEvent.payload.message))
   const stage = review ? 'review' : implementation ? 'implementing' : 'planning'
   const reviewStarting = review && run?.status === 'starting'
   const targets = useMemo<AvailableModelTarget[]>(
@@ -881,26 +890,17 @@ export default function ConversationView({
           />
         )}
         {!active && resultActions}
-        {conversation?.workItemId && !review && needsMethodRestart && (
-          <Group justify="center" className="py-2">
-            <Button
-              disabled={
-                active ||
-                estimatePending ||
-                !workItem ||
-                getWorkItemLifecycle(workItem.timeline, workItem.implementationRuns) !==
-                  (implementation ? 'implementing' : 'planning')
-              }
-              variant="subtle"
-              size="xs"
-              radius="xl"
-              className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary"
-              leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
-              onClick={() => void restartMethod()}
-            >
-              Restart with current skills
-            </Button>
-          </Group>
+        {conversation?.methodRestartAvailable && (
+          <MethodRestartButton
+            disabled={
+              active ||
+              estimatePending ||
+              !workItem ||
+              getWorkItemLifecycle(workItem.timeline, workItem.implementationRuns) !==
+                (implementation ? 'implementing' : 'planning')
+            }
+            onRestart={() => void restartMethod()}
+          />
         )}
         {conversation?.sourceIdeaId && (
           <Text size="sm">

@@ -107,3 +107,40 @@ test('does not start a shell if disposed before a measurable pane exists', async
   await starting
   expect(request).not.toHaveBeenCalled()
 })
+
+test('guards input and synchronizes resizes that occur while attach is in flight', async () => {
+  let attachStarted!: () => void
+  const waitingForAttach = new Promise<void>((resolve) => {
+    attachStarted = resolve
+  })
+  let finishAttach!: (value: unknown) => void
+  request.mockImplementation((value: { action: string }) => {
+    if (value.action === 'open') return Promise.resolve({ ok: true, sessionId: 'session' })
+    if (value.action === 'attach') {
+      attachStarted()
+      return new Promise((resolve) => {
+        finishAttach = resolve
+      })
+    }
+    return Promise.resolve({ ok: true })
+  })
+  const instance = new TerminalInstance(scope, shell, {})
+  const starting = instance.start()
+  instance.mount(host as HTMLElement)
+  await waitingForAttach
+  expect(request.mock.calls.map(([value]) => value.action)).toEqual(['open', 'attach'])
+  host.clientWidth = 1016
+  instance.fit()
+  ;(instance.terminal as unknown as { dataListener: (data: string) => void }).dataListener('x')
+  expect(request.mock.calls.map(([value]) => value.action)).toEqual(['open', 'attach'])
+  finishAttach({ ok: true })
+  await starting
+  expect(request.mock.calls.map(([value]) => value.action)).toEqual(['open', 'attach', 'resize'])
+  expect(request).toHaveBeenCalledWith({
+    action: 'resize',
+    sessionId: 'session',
+    columns: 100,
+    rows: 20
+  })
+  instance.dispose()
+})

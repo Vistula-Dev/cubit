@@ -277,6 +277,18 @@ export class SkillMethods {
     }
   }
 
+  async hasChanged(method: SkillMethod): Promise<boolean> {
+    for (const pinned of method.selected) {
+      try {
+        const { captured } = await capture(pinned)
+        if (captured.digest !== pinned.digest) return true
+      } catch {
+        return true
+      }
+    }
+    return false
+  }
+
   async validate(
     method: SkillMethod,
     catalog: InstalledSkill[],
