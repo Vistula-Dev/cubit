@@ -63,8 +63,8 @@ export class TerminalService {
         const sessionId = randomUUID()
         const child = this.spawnTerminal(shell.executable, shell.args, {
           cwd: workingDirectory,
-          cols: 100,
-          rows: 24,
+          cols: request.action === 'open' ? request.columns : 100,
+          rows: request.action === 'open' ? request.rows : 24,
           name: 'xterm-256color',
           env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' }
         })

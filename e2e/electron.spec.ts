@@ -8348,3 +8348,57 @@ test('GitHub Issues real-service journey connects upstream, browses and imports 
     path: join(process.cwd(), 'output/playwright/github-issues-journey.png')
   })
 })
+
+test('method restart appears when planning is blocked by a changed skill', async () => {
+  const repository = join(userData, 'method-repository')
+  await mkdir(repository)
+  execFileSync('git', ['init', '--initial-branch=main', repository])
+  await createWorkItem('Method recovery', repository)
+  await page.getByRole('switch', { name: 'Assistance mode' }).check()
+  await expect
+    .poll(async () => {
+      const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+      return state.ok && state.workItems[0].assistanceMode
+    })
+    .toBe(true)
+  const bound = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return window.api.conversations.request({
+      action: 'bindWorkItem',
+      workItemId: state.workItems[0].id
+    })
+  })
+  if (!bound.ok) throw new Error(bound.error)
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Method recovery' }).click()
+  await expect(page.getByRole('button', { name: 'Restart with current skills' })).toHaveCount(0)
+  await app!.close()
+  app = undefined
+  const path = join(userData, 'persistence', 'app-state.json')
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  const target = { providerId: 'codex', modelId: 'fake-model', effort: 'low' }
+  document.workItems[0].timeline.push(
+    createWorkItemTimelineEntry({
+      type: 'planning_requested',
+      description: 'Planning requested.',
+      payload: { estimateTarget: target, planningTarget: target }
+    }),
+    createWorkItemTimelineEntry({
+      type: 'planning_failed',
+      description: 'Planning could not complete.',
+      payload: {
+        message: 'Selected skill planning changed. Review the method and start a new attempt.',
+        methodError: true
+      }
+    })
+  )
+  document.conversations[0].target = target
+  await writeFile(path, JSON.stringify(document))
+  await launchApp()
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Method recovery' }).click()
+  await expect(page.getByRole('button', { name: 'Restart with current skills' })).toBeVisible()
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'method-restart.png') })
+})

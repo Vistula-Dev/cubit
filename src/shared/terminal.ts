@@ -13,7 +13,9 @@ export const terminalRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('open'),
       scope: terminalScopeSchema,
-      shellId: z.string().optional()
+      shellId: z.string().optional(),
+      columns: z.number().int().min(2).max(1_000),
+      rows: z.number().int().min(1).max(1_000)
     })
     .strict(),
   z.object({ action: z.literal('attach'), sessionId: z.uuid() }).strict(),

@@ -1,8 +1,9 @@
-import { Group, Text } from '@mantine/core'
-import { ArrowSquareOutIcon, XIcon } from '@phosphor-icons/react'
+import { Text } from '@mantine/core'
+import { ArrowSquareOutIcon } from '@phosphor-icons/react'
 import { useEffect } from 'react'
 import { useDiagnostics } from '../utils/useDiagnostics'
 import { FieldAction } from './FieldHeader'
+import { GlobalNotice } from './GlobalNoticeStack'
 
 export function DiagnosticContext({ workItemId }: { workItemId?: string }): null {
   useEffect(() => {
@@ -47,30 +48,25 @@ export default function DiagnosticNotice(): React.JSX.Element | null {
   const { reply, busy, request } = useDiagnostics()
   if (!reply.noticeCount && !reply.error) return null
   return (
-    <Group
+    <GlobalNotice
+      variant={reply.error && !reply.noticeCount ? 'error' : 'info'}
       role="status"
-      className="fixed right-4 bottom-4 z-50 max-w-md rounded-sm border border-foreground-secondary/30 bg-background-secondary p-3 text-foreground"
-      wrap="nowrap"
+      actions={
+        <FieldAction
+          label="Open Diagnostics"
+          onClick={() => {
+            window.dispatchEvent(new Event('open-diagnostics-settings'))
+            void request({ action: 'acknowledge' })
+          }}
+        >
+          <ArrowSquareOutIcon size={18} aria-hidden />
+        </FieldAction>
+      }
+      onDismiss={reply.noticeCount > 0 ? () => void request({ action: 'acknowledge' }) : undefined}
+      dismissLabel="Dismiss diagnostic notice"
+      dismissDisabled={busy}
     >
       <DiagnosticNoticeText count={reply.noticeCount} error={reply.error} />
-      <FieldAction
-        label="Open Diagnostics"
-        onClick={() => {
-          window.dispatchEvent(new Event('open-diagnostics-settings'))
-          void request({ action: 'acknowledge' })
-        }}
-      >
-        <ArrowSquareOutIcon size={18} aria-hidden />
-      </FieldAction>
-      {reply.noticeCount > 0 && (
-        <FieldAction
-          label="Dismiss diagnostic notice"
-          disabled={busy}
-          onClick={() => void request({ action: 'acknowledge' })}
-        >
-          <XIcon size={18} aria-hidden />
-        </FieldAction>
-      )}
-    </Group>
+    </GlobalNotice>
   )
 }

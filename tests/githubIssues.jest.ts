@@ -703,10 +703,10 @@ test('automatic stage sync works after restart and retains failed label writes f
       )
     }
   }))
-  await waitFor(async () => {
-    const snapshot = success(await restarted.request({ action: 'state' }))
-    assert.equal(snapshot.items[0].task.pendingEdit?.state, 'failed')
-  })
+  // This queued command waits for the automatically scheduled refresh before reading state.
+  await restarted.request({ action: 'taskOptions', workItemId: f.localId })
+  const snapshot = success(await restarted.request({ action: 'state' }))
+  assert.equal(snapshot.items[0].task.pendingEdit?.state, 'failed')
   assert.equal(f.remote.writes.length, 1)
   assert.deepEqual(f.remote.issues.get(1)!.labels, [{ name: 'bug' }])
   f.remote.failWrites = false

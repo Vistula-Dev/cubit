@@ -65,13 +65,14 @@ import {
   recoverSearchCitations
 } from './recoverSearchCitations.ts'
 import type { ExecutionProfile, ImplementationRun } from '../../shared/implementationRuns.ts'
-import type { WorkItemData } from '../../shared/projects.ts'
+import type { ProjectData, WorkItemData } from '../../shared/projects.ts'
 import { CheckRunner } from '../checks/CheckRunner.ts'
 import type { CheckResult, ProjectCheck } from '../../shared/checks.ts'
 import { getReviewChecks, reviewNeedsImplementationChanges } from '../../shared/review.ts'
 import { getWorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 import { SkillMethods, skillIdentity } from './SkillMethods.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
+import { WorkspaceGitError } from './WorkspaceGitError.ts'
 import { runtimeSkillTools } from './runtimeSkillTools.ts'
 import {
   presetSteps,
@@ -96,6 +97,7 @@ export class ConversationService {
   >()
   private readonly skillTools = new WeakMap<ConversationSkill[], string[]>()
   private readonly skillMethods = new SkillMethods((catalog) => this.skillTools.get(catalog) ?? [])
+  private readonly methodBlockedConversations = new Set<string>()
   private readonly recordedPlanningEvents = new Set<string>()
   private readonly planningTasks = new Map<
     string,
@@ -740,14 +742,11 @@ export class ConversationService {
                 executionInput,
                 validateMethod: method?.selected.length
                   ? async () =>
-                      this.skillMethods.validate(
+                      this.validateTurnMethod(
+                        conversation.id,
                         method,
-                        await this.loadSkills(
-                          conversation.id,
-                          conversation.projection().target,
-                          true,
-                          cwd
-                        )
+                        conversation.projection().target,
+                        cwd
                       )
                   : undefined,
                 permission,
@@ -878,11 +877,24 @@ export class ConversationService {
         conversation: await this.withRun(conversation.projection())
       })
     } catch (error) {
+      if (
+        error instanceof SkillMethodError &&
+        'conversationId' in request &&
+        request.action !== 'restartMethod'
+      ) {
+        this.methodBlockedConversations.add(request.conversationId)
+        const blocked = this.conversations.get(request.conversationId)
+        if (blocked)
+          void this.withRun(blocked.projection())
+            .then((conversation) => this.emit(conversationEventSchema.parse({ conversation })))
+            .catch(() => undefined)
+      }
       return conversationReplySchema.parse({
         ok: false,
         error:
           error instanceof Error &&
           (error instanceof SkillMethodError ||
+            error instanceof WorkspaceGitError ||
             [
               'acceptPlanning',
               'finishImplementation',
@@ -1035,13 +1047,14 @@ export class ConversationService {
         ) {
           for (const cache of this.skillCache.values())
             void this.loadSkills(cache.projectId, cache.target, true, cache.directory)
-              .then((skills) =>
+              .then((skills) => {
                 this.emitSkills({
                   projectId: cache.projectId,
                   skills: publicSkills(skills),
                   target: cache.target
                 })
-              )
+                void this.emitProjectConversations(cache.projectId).catch(() => undefined)
+              })
               .catch(() => undefined)
           return true
         }
@@ -1181,6 +1194,7 @@ export class ConversationService {
         }
       })
       if (!saved.ok) throw new SkillMethodError(saved.error.message)
+      await this.emitProjectConversations(project.id)
     }
     return conversationReplySchema.parse({
       ok: true,
@@ -1892,6 +1906,14 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       }
     }))
     if (!saved.ok) throw new Error(saved.error.message)
+    if (entry.type === 'planning_failed' || entry.type === 'planning_requested')
+      for (const conversation of this.conversations.values())
+        if (conversation.projection().workItemId === workItemId)
+          this.emit(
+            conversationEventSchema.parse({
+              conversation: await this.withRun(conversation.projection())
+            })
+          )
   }
 
   private validatePlanningTarget(target: ConversationModelTarget): void {
@@ -1983,14 +2005,11 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
               method,
               validateMethod: method?.selected.length
                 ? async () =>
-                    this.skillMethods.validate(
+                    this.validateTurnMethod(
+                      conversation.id,
                       method,
-                      await this.loadSkills(
-                        conversation.id,
-                        conversation.projection().target,
-                        true,
-                        cwd
-                      )
+                      conversation.projection().target,
+                      cwd
                     )
                 : undefined,
               promptOrigin: 'injected',
@@ -2005,7 +2024,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
             type: 'planning_failed',
             description: 'Planning could not complete.',
             payload: {
-              message: controller.signal.aborted ? 'Planning was cancelled.' : errorMessage(error)
+              message: controller.signal.aborted ? 'Planning was cancelled.' : errorMessage(error),
+              ...(error instanceof SkillMethodError ? { methodError: true } : {})
             }
           })
         } finally {
@@ -2415,11 +2435,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         executionInput: run.executionInput,
         method,
         validateMethod: method?.selected.length
-          ? async () =>
-              this.skillMethods.validate(
-                method,
-                await this.loadSkills(conversation.id, run.profile.target, true, cwd)
-              )
+          ? async () => this.validateTurnMethod(conversation.id, method, run.profile.target, cwd)
           : undefined
       }
     )
@@ -2468,6 +2484,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           previous?.type !== 'planning_requested'
         )
           throw new SkillMethodError('Planning cannot restart at the current Stage.')
+        this.methodBlockedConversations.delete(conversationId)
         if (item.executionInput) {
           const cwd = await this.conversationDirectory(conversation.projection())
           const method = await this.prepareMethod(
@@ -2550,6 +2567,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       }))
       if (!saved.ok) throw new SkillMethodError(saved.error.message)
       this.clearDeadline(prior.id)
+      this.methodBlockedConversations.delete(conversationId)
       return await this.startImplementation(
         conversationId,
         prior.profile,
@@ -2581,6 +2599,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       await executeFile('git', ['read-tree', 'HEAD'], options)
       await executeFile('git', ['add', '-A', '--', '.'], options)
       return (await executeFile('git', ['write-tree'], options)).stdout.trim()
+    } catch (error) {
+      throw new WorkspaceGitError('prepare the Work Item Workspace', error)
     } finally {
       await rm(index, { force: true })
     }
@@ -2695,14 +2715,18 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           throw new Error(
             'Files changed while generating the commit message. Review the changes and accept again.'
           )
-        await executeFile('git', ['add', '-A', '--', '.'], {
-          cwd: workingDirectory,
-          windowsHide: true
-        })
-        await executeFile('git', ['commit', '-m', message], {
-          cwd: workingDirectory,
-          windowsHide: true
-        })
+        try {
+          await executeFile('git', ['add', '-A', '--', '.'], {
+            cwd: workingDirectory,
+            windowsHide: true
+          })
+          await executeFile('git', ['commit', '-m', message], {
+            cwd: workingDirectory,
+            windowsHide: true
+          })
+        } catch (error) {
+          throw new WorkspaceGitError('commit the implementation changes', error)
+        }
       } finally {
         this.releaseRun(run.id)
       }
@@ -2712,7 +2736,14 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           windowsHide: true
         })
       ).stdout.trim()
-      const changes = await repositoryChanges(workingDirectory, baseCommit)
+      let changes: Awaited<ReturnType<typeof repositoryChanges>>
+      try {
+        changes = await repositoryChanges(workingDirectory, baseCommit)
+      } catch (error) {
+        throw new Error(
+          `Implementation commit ${commit} was created, but Cubit could not finish acceptance. Do not retry acceptance until the commit and workspace have been inspected. ${error instanceof WorkspaceGitError ? error.message : 'Check the repository.'}`
+        )
+      }
       const acceptedAt = new Date().toISOString()
       const actionLedger = turns.flatMap(({ activities }) =>
         activities
@@ -3179,8 +3210,12 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           throw new Error(
             'Files changed while generating the commit message. Retry Review completion.'
           )
-        await executeFile('git', ['add', '-A', '--', '.'], { cwd, windowsHide: true })
-        await executeFile('git', ['commit', '-m', message], { cwd, windowsHide: true })
+        try {
+          await executeFile('git', ['add', '-A', '--', '.'], { cwd, windowsHide: true })
+          await executeFile('git', ['commit', '-m', message], { cwd, windowsHide: true })
+        } catch (error) {
+          throw new WorkspaceGitError('commit the Review changes', error)
+        }
       }
       const tree = await this.snapshotTree(cwd)
       await this.runChecks(item.id, run.id, project.checks, cwd, controller.signal)
@@ -3325,21 +3360,112 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         )
   }
 
+  private async validateTurnMethod(
+    conversationId: string,
+    method: SkillMethod,
+    target: Conversation['target'],
+    cwd: string
+  ): Promise<void> {
+    try {
+      await this.skillMethods.validate(
+        method,
+        await this.loadSkills(conversationId, target, true, cwd)
+      )
+    } catch (error) {
+      this.methodBlockedConversations.add(conversationId)
+      throw error
+    }
+  }
+
+  private async emitProjectConversations(projectId: string): Promise<void> {
+    for (const conversation of this.conversations.values()) {
+      const projection = conversation.projection()
+      if (
+        projection.projectId === projectId &&
+        projection.workItemId &&
+        (projection.purpose === 'planning' || projection.purpose === 'implementation')
+      )
+        this.emit(
+          conversationEventSchema.parse({
+            conversation: await this.withRun(projection)
+          })
+        )
+    }
+  }
+
+  private async methodRestartAvailable(
+    conversation: Conversation,
+    item: WorkItemData | undefined,
+    project: ProjectData | undefined
+  ): Promise<boolean> {
+    if (!item || (conversation.purpose !== 'planning' && conversation.purpose !== 'implementation'))
+      return false
+    const expectedStage = conversation.purpose === 'implementation' ? 'implementing' : 'planning'
+    if (getWorkItemLifecycle(item.timeline, item.implementationRuns) !== expectedStage) return false
+    if (conversation.purpose === 'planning') {
+      if (!item.timeline.some(({ type }) => type === 'planning_requested')) return false
+    } else {
+      const prior = conversation.implementationRun
+      if (!prior || prior.status === 'completed' || !approvedImplementationPlan(item)) return false
+    }
+    if (this.methodBlockedConversations.has(conversation.id)) return true
+    if (conversation.purpose === 'planning') {
+      const latestPlanningEvent = item.timeline.findLast(
+        ({ type }) => type === 'planning_requested' || type === 'planning_failed'
+      )
+      if (
+        latestPlanningEvent?.type === 'planning_failed' &&
+        latestPlanningEvent.payload.methodError
+      )
+        return true
+    }
+    const pinned =
+      conversation.turns.findLast((turn) => turn.method)?.method ??
+      (conversation.purpose === 'planning'
+        ? item.executionInput?.methods.planning
+        : item.executionInput?.methods.implementation)
+    if (!pinned) return false
+    if (
+      pinned.slot === conversation.purpose &&
+      (project?.skillPreset?.revision ?? null) !== pinned.presetRevision
+    )
+      return true
+    if (!pinned.selected.length) return false
+    try {
+      const cwd =
+        conversation.purpose === 'implementation'
+          ? await this.workItemDirectory(item.id)
+          : await this.conversationDirectory(conversation)
+      return await this.skillMethods.hasChanged(
+        relocateMethod(pinned, project?.repositoryLocation, cwd)
+      )
+    } catch {
+      return true
+    }
+  }
+
   private async withRun(conversation: Conversation): Promise<Conversation> {
     if (
       !this.persistence ||
       !conversation.workItemId ||
-      !['implementation', 'review'].includes(conversation.purpose)
+      !['planning', 'implementation', 'review'].includes(conversation.purpose)
     )
       return conversation
     const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
+    const item = state.value.workItems.find(({ id }) => id === conversation.workItemId)
+    const project = item ? state.value.projects.find(({ id }) => id === item.projectId) : undefined
+    const run =
+      conversation.purpose === 'review'
+        ? { reviewRun: item?.reviewRuns.at(-1) ?? null }
+        : conversation.purpose === 'implementation'
+          ? { implementationRun: item?.implementationRuns.at(-1) ?? null }
+          : {}
+    const enriched: Conversation = { ...conversation, ...run }
+    if (conversation.purpose === 'review') return enriched
     return {
-      ...conversation,
-      [conversation.purpose === 'review' ? 'reviewRun' : 'implementationRun']:
-        state.value.workItems
-          .find(({ id }) => id === conversation.workItemId)
-          ?.[conversation.purpose === 'review' ? 'reviewRuns' : 'implementationRuns'].at(-1) ?? null
+      ...enriched,
+      methodRestartAvailable: await this.methodRestartAvailable(enriched, item, project)
     }
   }
 
@@ -3651,11 +3777,43 @@ function toRecord(conversation: Conversation): ConversationRecord {
 const executeFile = promisify(execFile)
 
 async function repositoryStatus(cwd: string): Promise<string[]> {
-  const { stdout } = await executeFile('git', ['status', '--short'], { cwd, windowsHide: true })
-  return stdout
-    .split(/\r?\n/)
-    .map((line) => line.trimEnd())
-    .filter(Boolean)
+  try {
+    const { stdout } = await executeFile('git', ['status', '--short'], { cwd, windowsHide: true })
+    return stdout
+      .split(/\r?\n/)
+      .map((line) => line.trimEnd())
+      .filter(Boolean)
+  } catch (error) {
+    throw new WorkspaceGitError('inspect repository status', error)
+  }
+}
+
+function relocateMethod(
+  pinned: SkillMethod,
+  repository: string | undefined,
+  cwd: string
+): SkillMethod {
+  if (!repository) return pinned
+  const relocate = (path: string): string => {
+    const local = relative(repository, path)
+    return !isAbsolute(local) && local !== '..' && !local.startsWith(`..${sep}`)
+      ? resolve(cwd, local)
+      : path
+  }
+  return {
+    ...pinned,
+    selected: pinned.selected.map((skill) => {
+      const path = relocate(skill.path)
+      if (path === skill.path) return skill
+      const files = skill.files.map((file) => ({ ...file, path: relocate(file.path) }))
+      return {
+        ...skill,
+        path,
+        files,
+        digest: createHash('sha256').update(JSON.stringify(files)).digest('hex')
+      }
+    })
+  }
 }
 
 async function repositoryChanges(
@@ -3667,6 +3825,18 @@ async function repositoryChanges(
   committedDiff: string
   workingTreeDiff: string
 }> {
+  try {
+    return await collectRepositoryChanges(cwd, baseCommit, fullContext)
+  } catch (error) {
+    throw new WorkspaceGitError('collect workspace changes', error)
+  }
+}
+
+async function collectRepositoryChanges(
+  cwd: string,
+  baseCommit: string,
+  fullContext: boolean
+): Promise<{ changedFiles: string[]; committedDiff: string; workingTreeDiff: string }> {
   const context = fullContext ? ['--unified=999999'] : []
   const [diff, untracked, committedDiff, unstagedDiff, stagedDiff] = await Promise.all([
     executeFile('git', ['diff', '--name-only', '-z', baseCommit], { cwd, windowsHide: true }),
@@ -3709,6 +3879,8 @@ async function repositoryChanges(
         if (
           typeof error === 'object' &&
           error !== null &&
+          'code' in error &&
+          error.code === 1 &&
           'stdout' in error &&
           typeof error.stdout === 'string'
         )

@@ -24,7 +24,13 @@ import {
   Text,
   Tooltip
 } from '@mantine/core'
-import { ArrowDownIcon, BookmarkSimpleIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
+import {
+  ArrowClockwiseIcon,
+  ArrowDownIcon,
+  BookmarkSimpleIcon,
+  CopyIcon,
+  PaperclipIcon
+} from '@phosphor-icons/react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   isConversationTurnActive,
@@ -682,6 +688,30 @@ function ConversationHeader({
   )
 }
 
+function MethodRestartButton({
+  disabled,
+  onRestart
+}: {
+  disabled: boolean
+  onRestart: () => void
+}): React.JSX.Element {
+  return (
+    <Group justify="center" className="py-2">
+      <Button
+        disabled={disabled}
+        variant="subtle"
+        size="xs"
+        radius="xl"
+        className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary"
+        leftSection={<ArrowClockwiseIcon aria-hidden size={14} />}
+        onClick={onRestart}
+      >
+        Restart with current skills
+      </Button>
+    </Group>
+  )
+}
+
 export default function ConversationView({
   conversationId,
   onConversationChange,
@@ -860,8 +890,8 @@ export default function ConversationView({
           />
         )}
         {!active && resultActions}
-        {conversation?.workItemId && (
-          <Button
+        {conversation?.methodRestartAvailable && (
+          <MethodRestartButton
             disabled={
               active ||
               estimatePending ||
@@ -869,12 +899,8 @@ export default function ConversationView({
               getWorkItemLifecycle(workItem.timeline, workItem.implementationRuns) !==
                 (implementation ? 'implementing' : 'planning')
             }
-            variant="default"
-            className="!bg-background !text-foreground !border-foreground-secondary/40 hover:!bg-foreground/10"
-            onClick={() => void restartMethod()}
-          >
-            Restart with current Project method
-          </Button>
+            onRestart={() => void restartMethod()}
+          />
         )}
         {conversation?.sourceIdeaId && (
           <Text size="sm">

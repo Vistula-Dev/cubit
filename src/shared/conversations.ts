@@ -193,7 +193,8 @@ export const conversationSchema = conversationRecordSchema
   .extend({
     turns: z.array(conversationTurnSchema).max(10_000),
     implementationRun: implementationRunSchema.nullable().optional(),
-    reviewRun: implementationRunSchema.nullable().optional()
+    reviewRun: implementationRunSchema.nullable().optional(),
+    methodRestartAvailable: z.boolean().optional()
   })
   .strict()
 export type Conversation = z.infer<typeof conversationSchema>

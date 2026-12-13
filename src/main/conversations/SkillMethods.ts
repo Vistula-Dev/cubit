@@ -277,6 +277,18 @@ export class SkillMethods {
     }
   }
 
+  async hasChanged(method: SkillMethod): Promise<boolean> {
+    for (const pinned of method.selected) {
+      try {
+        const { captured } = await capture(pinned)
+        if (captured.digest !== pinned.digest) return true
+      } catch {
+        return true
+      }
+    }
+    return false
+  }
+
   async validate(
     method: SkillMethod,
     catalog: InstalledSkill[],
@@ -284,7 +296,15 @@ export class SkillMethods {
   ): Promise<void> {
     for (const id of method.inputs) {
       const current = catalog.find((skill) => skill.id === id)
-      if (current) await this.collect(current, catalog, tools)
+      if (current) {
+        try {
+          await this.collect(current, catalog, tools)
+        } catch (error) {
+          throw new Error(
+            `Pinned method is unavailable: ${isNativeError(error) ? error.message : 'could not validate skill'}`
+          )
+        }
+      }
     }
     for (const pinned of method.selected) {
       const current = catalog.find(({ id }) => id === pinned.id)
