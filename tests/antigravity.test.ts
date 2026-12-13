@@ -506,6 +506,7 @@ test('parseAntigravityUsageOutput maps multi-group agy usage --json output', () 
 test('listAntigravitySkills applies project and global priority order', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'cubit-agy-skills-'))
   try {
+    const userHome = join(dir, 'user')
     const geminiHome = join(dir, 'home')
     const cwd = join(dir, 'repo')
     const writeSkill = async (base: string, name: string, description: string): Promise<void> => {
@@ -516,15 +517,18 @@ test('listAntigravitySkills applies project and global priority order', async ()
         `---\nname: ${name}\ndescription: ${description}\n---\nBody\n`
       )
     }
+    await writeSkill(join(userHome, '.agents', 'skills'), 'shared', 'user-agents')
+    await writeSkill(join(userHome, '.agents', 'skills'), 'global-agent-skill', 'from ~/.agents')
     await writeSkill(join(geminiHome, 'config', 'skills'), 'shared', 'global')
     await writeSkill(join(cwd, '.agents', 'skills'), 'shared', 'agents')
     await writeSkill(join(cwd, '.gemini', 'skills'), 'shared', 'gemini')
     await writeSkill(join(cwd, '.agent', 'skills'), 'repo-only', 'from .agent')
 
-    const result = await listAntigravitySkills(cwd, geminiHome)
+    const result = await listAntigravitySkills(cwd, geminiHome, userHome)
     const byName = new Map(result.skills.map((skill) => [skill.name, skill]))
     assert.equal(byName.get('shared')?.description, 'gemini')
     assert.equal(byName.get('repo-only')?.description, 'from .agent')
+    assert.equal(byName.get('global-agent-skill')?.description, 'from ~/.agents')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

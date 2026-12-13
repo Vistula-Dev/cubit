@@ -1,5 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { homedir } from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
 
 export interface AntigravitySkill {
   name: string
@@ -29,7 +30,7 @@ async function skillsIn(
   const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
   const skills = await Promise.all(
     entries
-      .filter((entry) => entry.isDirectory())
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
       .map(async (entry): Promise<AntigravitySkill | null> => {
         const path = join(directory, entry.name, 'SKILL.md')
         const source = await readFile(path, 'utf8').catch(() => null)
@@ -49,16 +50,47 @@ async function skillsIn(
   return skills.filter((skill) => skill !== null)
 }
 
+async function configuredSkillDirs(geminiHome: string): Promise<string[]> {
+  const raw = await readFile(join(geminiHome, 'config', 'skills.json'), 'utf8').catch(() => null)
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as { entries?: Array<{ path?: unknown }> }
+    if (!Array.isArray(parsed.entries)) return []
+    return parsed.entries.flatMap((entry) => {
+      if (typeof entry?.path !== 'string' || !entry.path.trim()) return []
+      const value = entry.path.trim()
+      if (value === '~') return [homedir()]
+      if (/^~[/\\]/.test(value)) return [join(homedir(), value.slice(2))]
+      return [isAbsolute(value) ? value : resolve(geminiHome, 'config', value)]
+    })
+  } catch {
+    return []
+  }
+}
+
 /**
  * Skills Antigravity loads natively for a working directory.
  * Project skills take priority in order: `.gemini/skills`, `.agents/skills`, `.agent/skills`.
- * Global skills load from `<geminiHome>/config/skills` and `<geminiHome>/antigravity-cli/skills`.
+ * Global skills load from `<geminiHome>/config/skills`, `<geminiHome>/antigravity-cli/skills`,
+ * any paths listed in `<geminiHome>/config/skills.json`, and `~/.agents/skills`.
  */
 export async function listAntigravitySkills(
   cwd: string,
-  geminiHome: string
+  geminiHome: string,
+  userHome: string = homedir()
 ): Promise<{ cwd: string; skills: AntigravitySkill[]; errors: [] }> {
-  const [cliGlobal, configGlobal, agentRepo, agentsRepo, geminiRepo] = await Promise.all([
+  const extraDirs = await configuredSkillDirs(geminiHome)
+  const [
+    sharedAgentsGlobal,
+    extraGlobal,
+    cliGlobal,
+    configGlobal,
+    agentRepo,
+    agentsRepo,
+    geminiRepo
+  ] = await Promise.all([
+    skillsIn(join(userHome, '.agents', 'skills'), 'user'),
+    Promise.all(extraDirs.map((dir) => skillsIn(dir, 'user'))).then((groups) => groups.flat()),
     skillsIn(join(geminiHome, 'antigravity-cli', 'skills'), 'user'),
     skillsIn(join(geminiHome, 'config', 'skills'), 'user'),
     skillsIn(join(cwd, '.agent', 'skills'), 'repo'),
@@ -67,10 +99,15 @@ export async function listAntigravitySkills(
   ])
   // Later entries win name conflicts, so highest-priority directories come last.
   const byName = new Map(
-    [...cliGlobal, ...configGlobal, ...agentRepo, ...agentsRepo, ...geminiRepo].map((skill) => [
-      skill.name,
-      skill
-    ])
+    [
+      ...sharedAgentsGlobal,
+      ...extraGlobal,
+      ...cliGlobal,
+      ...configGlobal,
+      ...agentRepo,
+      ...agentsRepo,
+      ...geminiRepo
+    ].map((skill) => [skill.name, skill])
   )
   return { cwd, skills: [...byName.values()], errors: [] }
 }

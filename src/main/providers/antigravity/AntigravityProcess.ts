@@ -46,7 +46,11 @@ const resumeParamsSchema = threadParamsSchema.extend({ threadId: z.string().min(
 const inputSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text'), text: z.string() }),
   z.object({ type: z.literal('image'), url: z.string() }),
-  z.object({ type: z.literal('skill'), name: z.string().min(1).max(200) }),
+  z.object({
+    type: z.literal('skill'),
+    name: z.string().min(1).max(200),
+    path: z.string().max(4096).optional()
+  }),
   z.object({ type: z.literal('audio') }).passthrough()
 ])
 const turnParamsSchema = z.object({
@@ -724,7 +728,9 @@ function buildAcpPrompt(
 ): object[] {
   const blocks: object[] = []
   if (instructions) blocks.push({ type: 'text', text: instructions })
-  const skills = input.flatMap((item) => (item.type === 'skill' ? [item.name] : []))
+  const skills = input.flatMap((item) =>
+    item.type === 'skill' ? [item.path ? `${item.name} (${item.path})` : item.name] : []
+  )
   if (skills.length) {
     blocks.push({
       type: 'text',
