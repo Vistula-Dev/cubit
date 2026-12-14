@@ -89,7 +89,7 @@ function ReviewFinishButton({
         ? 'Loading remote status'
         : remote
           ? 'Open PR details'
-          : 'Accept implementation'}
+          : 'Accept and merge locally'}
     </Button>
   )
 }

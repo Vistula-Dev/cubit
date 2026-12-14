@@ -28,6 +28,7 @@ import {
 import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { ConversationModelTarget, ConversationRequest } from '../../shared/conversations.ts'
 import { execFile } from 'node:child_process'
+import { mergeLocalReview } from './mergeLocalReview.ts'
 import type { Idea, SpecificationContent, IdeaDiscussionSuggestions } from '../../shared/ideas.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
@@ -3231,6 +3232,12 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         await executeFile('git', ['rev-parse', 'HEAD'], { cwd, windowsHide: true })
       ).stdout.trim()
       const changes = await repositoryChanges(cwd, item.workspace!.baseCommit)
+      if (complete)
+        await mergeLocalReview(
+          await this.executionDirectory(item.projectId),
+          item.workspace!.sourceBranch,
+          commit
+        )
       const now = new Date().toISOString()
       const output = current.turns.at(-1)!.assistantText
       const saved = await this.persistence!.update((state) => ({

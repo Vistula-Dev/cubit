@@ -678,6 +678,7 @@ test('accepting plans starts a separate iterative implementation, commits only o
     expect((await service.request({ action: 'completeReview', conversationId: reviewId })).ok).toBe(
       true
     )
+    expect((await git(['show', 'HEAD:review-fix.txt'])).stdout.trim()).toBe('fixed during review')
     const completed = await persistence.load()
     expect(
       completed.ok &&

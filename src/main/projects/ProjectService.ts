@@ -205,6 +205,14 @@ export class ProjectService {
   ): Promise<void> {
     const blockers = workItem.executionInput?.blockerWorkItemIds ?? []
     if (!blockers.length) return
+    try {
+      await executeFile('git', ['merge-base', '--is-ancestor', baseCommit, 'HEAD'], {
+        cwd,
+        windowsHide: true
+      })
+    } catch {
+      throw new Error('The Work Item Workspace no longer contains its recorded base commit.')
+    }
     if (
       blockers.some(
         (id) =>
@@ -215,8 +223,45 @@ export class ProjectService {
       throw new Error(
         'A code prerequisite is missing or belongs to another Project. Review the breakdown.'
       )
-    const evidence = await this.codeDependencyEvidence(workItem.projectId, blockers)
-    await assertCodeDependencyBase(cwd, baseCommit, blockers, evidence, requireCurrentTarget)
+    const unresolved: string[] = []
+    for (const id of blockers) {
+      const blocker = state.workItems.find((item) => item.id === id)!
+      if (getWorkItemLifecycle(blocker.timeline, blocker.implementationRuns) !== 'completed')
+        throw new Error('A code prerequisite is not completed. Complete it before implementation.')
+      const completion = blocker.timeline.findLastIndex((entry) => entry.type === 'task_completed')
+      const recorded = blocker.timeline
+        .slice(0, completion < 0 ? 0 : completion)
+        .findLast(
+          (entry) => entry.type === 'review_prepared' || entry.type === 'implementation_accepted'
+        )
+      const commit =
+        recorded?.type === 'review_prepared' || recorded?.type === 'implementation_accepted'
+          ? recorded.payload?.commit
+          : undefined
+      if (!commit) {
+        unresolved.push(id)
+        continue
+      }
+      try {
+        await executeFile('git', ['merge-base', '--is-ancestor', commit, baseCommit], {
+          cwd,
+          windowsHide: true
+        })
+      } catch {
+        unresolved.push(id)
+      }
+    }
+    if (unresolved.length) {
+      let evidence
+      try {
+        evidence = await this.codeDependencyEvidence(workItem.projectId, unresolved)
+      } catch (error) {
+        throw new Error(
+          `The committed base does not contain a prerequisite's recorded commit. Update the Project repository or verify its merged pull request. ${error instanceof Error ? error.message : ''}`.trim()
+        )
+      }
+      await assertCodeDependencyBase(cwd, baseCommit, unresolved, evidence, requireCurrentTarget)
+    }
   }
 
   async prepareWorkItemExecutionDirectory(workItemId: string): Promise<string> {

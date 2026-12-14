@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { GitHubError } from './GitHubError.ts'
 import { execFile } from 'node:child_process'
+import { redactDiagnostic } from '../../diagnostics/redact.ts'
 import {
   githubAccountSchema,
   type GitHubAccount
@@ -37,12 +38,16 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
               'signed-out'
             )
           )
-        else
+        else {
+          const detail = redactDiagnostic([stderr.trim(), stdout.trim()].filter(Boolean).join('\n'))
           reject(
             new GitHubError(
-              'GitHub CLI request failed. Check network, repository access, and rate limits, then retry.'
+              typeof detail === 'string' && detail
+                ? `GitHub CLI request failed: ${detail.slice(0, 2000)}`
+                : 'GitHub CLI request failed. Check network, repository access, and rate limits, then retry.'
             )
           )
+        }
       }
     )
     child.stdin?.on('error', () => undefined)
