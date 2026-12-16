@@ -162,7 +162,8 @@ Human Implementation acceptance advances the Work Item to a model-confirmed Revi
 Automated checks finish before the review agent checks compliance with Project standards and
 fulfillment of the Work Item. Re-acceptance preserves the Review Conversation and Model Target,
 reruns checks, and reassesses prior findings against the new changes. Projects with a valid GitHub
-remote complete on PR merge; other Projects complete through human acceptance in Review.
+remote complete on PR merge; other Projects complete through human acceptance in Review, which
+merges the verified commit into the Work Item's clean source branch in the primary checkout.
 Unresolved actionable findings can generate an editable implementation change prompt. Sending that
 prompt resumes the existing Implementation Conversation; generating it alone does not start changes.
 An accepted implementation on a published branch may open a PR without a successful Review after
@@ -192,9 +193,11 @@ _Avoid_: Silent cancellation, MVP background service
 **Local Change Authority**:
 Implementation and Review Conversations may edit and test only in their Work Item Workspace.
 Agents never create commits; the application commits on human Implementation acceptance and when
-preparing Review changes for publication or local completion. Review preparation reruns checks.
-Externally visible mutations require Publication Approval.
-_Avoid_: Autonomous publication, modifying the primary checkout
+preparing Review changes for publication or local completion. For Projects without a valid GitHub
+remote, human Review completion merges the verified commit into the clean source branch in the
+primary checkout. Review preparation reruns checks. Externally visible mutations require Publication
+Approval.
+_Avoid_: Autonomous publication, unapproved modification of the primary checkout
 
 **Deterministic Coordination**:
 The MVP coordinates stages, budgets, checkpoints, execution slots, and stop conditions with
