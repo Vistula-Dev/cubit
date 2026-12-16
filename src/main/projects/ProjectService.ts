@@ -17,10 +17,12 @@ import {
 import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 import {
   createWorkItemTimelineEntry,
+  getCompletedWorkItemCommit,
   getCurrentDifficultyEstimate,
   getCurrentImplementationPlanCorrection,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
+import { GitHubWorkspace } from '../integrations/github/GitHubWorkspace.ts'
 import {
   type AgentRunSnapshot,
   difficultyEstimateRunEntries,
@@ -205,14 +207,6 @@ export class ProjectService {
   ): Promise<void> {
     const blockers = workItem.executionInput?.blockerWorkItemIds ?? []
     if (!blockers.length) return
-    try {
-      await executeFile('git', ['merge-base', '--is-ancestor', baseCommit, 'HEAD'], {
-        cwd,
-        windowsHide: true
-      })
-    } catch {
-      throw new Error('The Work Item Workspace no longer contains its recorded base commit.')
-    }
     if (
       blockers.some(
         (id) =>
@@ -223,44 +217,38 @@ export class ProjectService {
       throw new Error(
         'A code prerequisite is missing or belongs to another Project. Review the breakdown.'
       )
-    const unresolved: string[] = []
+    if ((await new GitHubWorkspace().remotes(cwd)).length) {
+      const evidence = await this.codeDependencyEvidence(workItem.projectId, blockers)
+      await assertCodeDependencyBase(cwd, baseCommit, blockers, evidence, requireCurrentTarget)
+      return
+    }
+    try {
+      await executeFile('git', ['merge-base', '--is-ancestor', baseCommit, 'HEAD'], {
+        cwd,
+        windowsHide: true
+      })
+    } catch {
+      throw new Error('The Work Item Workspace no longer contains its recorded base commit.')
+    }
     for (const id of blockers) {
       const blocker = state.workItems.find((item) => item.id === id)!
       if (getWorkItemLifecycle(blocker.timeline, blocker.implementationRuns) !== 'completed')
         throw new Error('A code prerequisite is not completed. Complete it before implementation.')
-      const completion = blocker.timeline.findLastIndex((entry) => entry.type === 'task_completed')
-      const recorded = blocker.timeline
-        .slice(0, completion < 0 ? 0 : completion)
-        .findLast(
-          (entry) => entry.type === 'review_prepared' || entry.type === 'implementation_accepted'
+      const commit = getCompletedWorkItemCommit(blocker.timeline)
+      if (!commit)
+        throw new Error(
+          'A code prerequisite has no recorded delivery commit. Complete its Review locally or connect GitHub in Project settings.'
         )
-      const commit =
-        recorded?.type === 'review_prepared' || recorded?.type === 'implementation_accepted'
-          ? recorded.payload?.commit
-          : undefined
-      if (!commit) {
-        unresolved.push(id)
-        continue
-      }
       try {
         await executeFile('git', ['merge-base', '--is-ancestor', commit, baseCommit], {
           cwd,
           windowsHide: true
         })
       } catch {
-        unresolved.push(id)
-      }
-    }
-    if (unresolved.length) {
-      let evidence
-      try {
-        evidence = await this.codeDependencyEvidence(workItem.projectId, unresolved)
-      } catch (error) {
         throw new Error(
-          `The committed base does not contain a prerequisite's recorded commit. Update the Project repository or verify its merged pull request. ${error instanceof Error ? error.message : ''}`.trim()
+          "The committed base does not contain a prerequisite's recorded commit. Merge or update the Project repository, then retry."
         )
       }
-      await assertCodeDependencyBase(cwd, baseCommit, unresolved, evidence, requireCurrentTarget)
     }
   }
 

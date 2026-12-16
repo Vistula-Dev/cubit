@@ -423,3 +423,23 @@ export function getCurrentImplementationPlanCorrection(
     ? { previousPlan: plan.payload, rejectionComment: rejection.payload.comment }
     : null
 }
+
+type DeliveredCommitEntry = Extract<
+  WorkItemTimelineEntry,
+  { type: 'review_prepared' | 'implementation_accepted' }
+>
+
+export function getCompletedWorkItemCommit(
+  timeline: readonly WorkItemTimelineEntry[]
+): string | undefined {
+  const current = getCurrentWorkItemTimeline(timeline)
+  const completion = current.findLastIndex((entry) => entry.type === 'task_completed')
+  if (completion < 0) return undefined
+  const recorded = current
+    .slice(0, completion)
+    .findLast(
+      (entry): entry is DeliveredCommitEntry =>
+        entry.type === 'review_prepared' || entry.type === 'implementation_accepted'
+    )
+  return recorded?.payload?.commit
+}

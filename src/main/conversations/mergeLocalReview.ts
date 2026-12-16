@@ -4,6 +4,40 @@ import { GitHubWorkspace } from '../integrations/github/GitHubWorkspace.ts'
 
 const execute = promisify(execFile)
 
+type GitRunner = (args: string[]) => Promise<{ stdout: string; stderr: string }>
+
+async function verifyLocalCheckout(
+  git: GitRunner,
+  workspace: GitHubWorkspace,
+  repository: string,
+  sourceBranch: string,
+  expectedHead?: string
+): Promise<string> {
+  if ((await workspace.remotes(repository)).length)
+    throw new Error(
+      'This Project has a valid GitHub remote. Open the pull request details instead.'
+    )
+  const branch = (await git(['branch', '--show-current'])).stdout.trim()
+  const status = (await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'])).stdout
+  const head = (await git(['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim()
+  if (expectedHead !== undefined) {
+    if (branch !== sourceBranch || head !== expectedHead || status)
+      throw new Error(
+        'The Project repository changed during Review completion. Inspect it and retry.'
+      )
+    return head
+  }
+  if (branch !== sourceBranch)
+    throw new Error(
+      `Check out the Work Item's source branch (${sourceBranch}) before completing Review.`
+    )
+  if (status)
+    throw new Error(
+      'The Project repository has uncommitted changes. Commit or discard them before completing Review.'
+    )
+  return head
+}
+
 export async function mergeLocalReview(
   repository: string,
   sourceBranch: string | undefined,
@@ -11,22 +45,9 @@ export async function mergeLocalReview(
 ): Promise<void> {
   if (!sourceBranch)
     throw new Error('The Work Item has no recorded source branch. Merge its changes manually.')
-  const git = (args: string[]): Promise<{ stdout: string; stderr: string }> =>
-    execute('git', args, { cwd: repository, windowsHide: true })
-  if ((await new GitHubWorkspace().remotes(repository)).length)
-    throw new Error(
-      'This Project has a valid GitHub remote. Open the pull request details instead.'
-    )
-  const branch = (await git(['branch', '--show-current'])).stdout.trim()
-  if (branch !== sourceBranch)
-    throw new Error(
-      `Check out the Work Item's source branch (${sourceBranch}) before completing Review.`
-    )
-  if ((await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'])).stdout)
-    throw new Error(
-      'The Project repository has uncommitted changes. Commit or discard them before completing Review.'
-    )
-  const head = (await git(['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim()
+  const git: GitRunner = (args) => execute('git', args, { cwd: repository, windowsHide: true })
+  const workspace = new GitHubWorkspace()
+  const head = await verifyLocalCheckout(git, workspace, repository, sourceBranch)
   try {
     await git(['merge-tree', '--write-tree', head, commit])
   } catch (error) {
@@ -38,18 +59,7 @@ export async function mergeLocalReview(
       'The Work Item cannot be merged cleanly into its source branch. Resolve the merge manually, then retry Review completion.'
     )
   }
-  if ((await new GitHubWorkspace().remotes(repository)).length)
-    throw new Error(
-      'This Project has a valid GitHub remote. Open the pull request details instead.'
-    )
-  if (
-    (await git(['branch', '--show-current'])).stdout.trim() !== sourceBranch ||
-    (await git(['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim() !== head ||
-    (await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'])).stdout
-  )
-    throw new Error(
-      'The Project repository changed during Review completion. Inspect it and retry.'
-    )
+  await verifyLocalCheckout(git, workspace, repository, sourceBranch, head)
   try {
     await git(['merge', '--no-edit', '--', commit])
   } catch {
