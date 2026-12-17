@@ -11,6 +11,7 @@ import type { CodeDependencyEvidence } from '../src/main/projects/codeDependency
 import { GitHubStore } from '../src/main/integrations/github/GitHubStore.ts'
 import { GitHubClient } from '../src/main/integrations/github/GitHubClient.ts'
 import { GitHubService } from '../src/main/integrations/github/GitHubService.ts'
+import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
 
 const execute = promisify(execFile)
 
@@ -102,7 +103,7 @@ test('code prerequisites require fresh delivery and a containing committed base 
       ).ok
     ).toBe(true)
     await expect(projects.prepareWorkItemExecutionDirectory(dependent.id)).rejects.toThrow(
-      'unavailable'
+      'not completed'
     )
     expect(await projects.prepareWorkItemExecutionDirectory(manual.id)).toContain('manual')
     const prerequisite = await commit('delivered prerequisite')
@@ -110,6 +111,10 @@ test('code prerequisites require fresh delivery and a containing committed base 
     const storedBlocker = (await projects.request({ action: 'state' })).workItems.find(
       (item) => item.id === blocker.id
     )!
+    await git('remote', 'add', 'origin', 'https://github.com/owner/repo.git')
+    await expect(projects.prepareWorkItemExecutionDirectory(dependent.id)).rejects.toThrow(
+      'unavailable'
+    )
     const store = new GitHubStore(join(directory, 'app'))
     await store.update((state) => ({
       ...state,
@@ -241,11 +246,74 @@ test('code prerequisites require fresh delivery and a containing committed base 
     await expect(projects.workItemExecutionDirectory(dependent.id)).rejects.toThrow(
       'committed base'
     )
+    await execute('git', ['reset', '--hard', prerequisite], { cwd: workspace })
+    await persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) =>
+          item.id !== blocker.id
+            ? item
+            : {
+                ...item,
+                timeline: [
+                  ...item.timeline,
+                  createWorkItemTimelineEntry({
+                    type: 'review_prepared',
+                    description: 'Review prepared',
+                    payload: { commit: prerequisite, output: '' }
+                  }),
+                  createWorkItemTimelineEntry({ type: 'task_completed', description: 'Completed' })
+                ]
+              }
+        )
+      }
+    }))
     projects.codeDependencyEvidence = async () => {
       throw new Error('Refresh unavailable')
     }
-    await expect(projects.prepareWorkItemExecutionDirectory(dependent.id)).rejects.toThrow(
+    // With a GitHub remote configured, local ancestry must not bypass GitHub verification.
+    await expect(projects.workItemExecutionDirectory(dependent.id)).rejects.toThrow(
       'Refresh unavailable'
+    )
+    await git('remote', 'remove', 'origin')
+    await execute('git', ['reset', '--hard', original], { cwd: workspace })
+    await expect(projects.workItemExecutionDirectory(dependent.id)).rejects.toThrow(
+      'recorded base commit'
+    )
+    await execute('git', ['reset', '--hard', prerequisite], { cwd: workspace })
+    expect(await projects.workItemExecutionDirectory(dependent.id)).toBe(workspace)
+    await git('checkout', '--detach', original)
+    const local = await projects.request({
+      action: 'createWorkItem',
+      projectId,
+      name: 'Local dependent',
+      description: '',
+      assistanceMode: true
+    })
+    expect(local.ok).toBe(true)
+    const localItem = local.workItems.find((item) => item.name === 'Local dependent')!
+    await persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) =>
+          item.id === localItem.id
+            ? {
+                ...item,
+                executionInput: state.workItems.find((candidate) => candidate.id === dependent.id)!
+                  .executionInput
+              }
+            : item
+        )
+      }
+    }))
+    await expect(projects.prepareWorkItemExecutionDirectory(localItem.id)).rejects.toThrow(
+      "prerequisite's recorded commit"
+    )
+    await git('checkout', '--detach', prerequisite)
+    expect(await projects.prepareWorkItemExecutionDirectory(localItem.id)).toContain(
+      'local-dependent'
     )
     expect(await git('rev-parse', 'HEAD')).toBe(prerequisite)
   } finally {

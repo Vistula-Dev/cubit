@@ -59,8 +59,7 @@ test('push errors preserve publication recovery guidance and do not reveal subpr
 test.each([
   ['ENOENT', '', 'missing'],
   [4, 'private-token', 'signed-out'],
-  [1, 'not logged into any GitHub hosts', 'signed-out'],
-  [1, 'network failure private-token', 'failed']
+  [1, 'not logged into any GitHub hosts', 'signed-out']
 ])('gh process failure %s is classified without leaking stderr', async (code, stderr, kind) => {
   executeFile.mockImplementation((_file, _args, _options, callback) => {
     callback(Object.assign(new Error('private-token'), { code }), '', stderr)
@@ -68,6 +67,17 @@ test.each([
   })
   await expect(executeGitHub(['auth', 'status'])).rejects.toMatchObject({ kind })
   await expect(executeGitHub(['auth', 'status'])).rejects.not.toThrow('private-token')
+})
+
+test('gh request failures show useful output while redacting credentials', async () => {
+  const token = 'ghp_abcdefghijklmnopqrstuvwxyz1234567890'
+  executeFile.mockImplementation((_file, _args, _options, callback) => {
+    callback(Object.assign(new Error('failed'), { code: 1 }), `token=${token}`, 'HTTP 422')
+    return child
+  })
+  await expect(executeGitHub(['api', '/repos/o/r/pulls'])).rejects.toThrow('HTTP 422')
+  await expect(executeGitHub(['api', '/repos/o/r/pulls'])).rejects.not.toThrow(token)
+  await expect(executeGitHub(['api', '/repos/o/r/pulls'])).rejects.toMatchObject({ kind: 'failed' })
 })
 
 test('gh process receives JSON on stdin instead of command arguments', async () => {

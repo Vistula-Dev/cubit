@@ -17,10 +17,12 @@ import {
 import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 import {
   createWorkItemTimelineEntry,
+  getCompletedWorkItemCommit,
   getCurrentDifficultyEstimate,
   getCurrentImplementationPlanCorrection,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
+import { GitHubWorkspace } from '../integrations/github/GitHubWorkspace.ts'
 import {
   type AgentRunSnapshot,
   difficultyEstimateRunEntries,
@@ -215,8 +217,39 @@ export class ProjectService {
       throw new Error(
         'A code prerequisite is missing or belongs to another Project. Review the breakdown.'
       )
-    const evidence = await this.codeDependencyEvidence(workItem.projectId, blockers)
-    await assertCodeDependencyBase(cwd, baseCommit, blockers, evidence, requireCurrentTarget)
+    if ((await new GitHubWorkspace().remotes(cwd)).length) {
+      const evidence = await this.codeDependencyEvidence(workItem.projectId, blockers)
+      await assertCodeDependencyBase(cwd, baseCommit, blockers, evidence, requireCurrentTarget)
+      return
+    }
+    try {
+      await executeFile('git', ['merge-base', '--is-ancestor', baseCommit, 'HEAD'], {
+        cwd,
+        windowsHide: true
+      })
+    } catch {
+      throw new Error('The Work Item Workspace no longer contains its recorded base commit.')
+    }
+    for (const id of blockers) {
+      const blocker = state.workItems.find((item) => item.id === id)!
+      if (getWorkItemLifecycle(blocker.timeline, blocker.implementationRuns) !== 'completed')
+        throw new Error('A code prerequisite is not completed. Complete it before implementation.')
+      const commit = getCompletedWorkItemCommit(blocker.timeline)
+      if (!commit)
+        throw new Error(
+          'A code prerequisite has no recorded delivery commit. Complete its Review locally or connect GitHub in Project settings.'
+        )
+      try {
+        await executeFile('git', ['merge-base', '--is-ancestor', commit, baseCommit], {
+          cwd,
+          windowsHide: true
+        })
+      } catch {
+        throw new Error(
+          "The committed base does not contain a prerequisite's recorded commit. Merge or update the Project repository, then retry."
+        )
+      }
+    }
   }
 
   async prepareWorkItemExecutionDirectory(workItemId: string): Promise<string> {

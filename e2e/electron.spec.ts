@@ -8108,7 +8108,7 @@ test('planning proposals, estimate details and saved versions share the conversa
   ).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('button', { name: 'Automated checks', exact: false })).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Accept implementation', exact: true })
+    page.getByRole('button', { name: 'Accept and merge locally', exact: true })
   ).toBeEnabled()
   await expect(page.getByRole('combobox', { name: 'Model Target', exact: true })).toBeDisabled()
   await page
@@ -8130,7 +8130,7 @@ test('planning proposals, estimate details and saved versions share the conversa
     )
     .toBe(true)
   await expect(
-    page.getByRole('button', { name: 'Accept implementation', exact: true })
+    page.getByRole('button', { name: 'Accept and merge locally', exact: true })
   ).toBeEnabled()
   const checksWidget = page.getByRole('button', { name: 'Automated checks', exact: false })
   await expect(checksWidget).toContainText('1 successful')
