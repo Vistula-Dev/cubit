@@ -27,17 +27,17 @@ export class PersistenceService {
     return () => this.savedListeners.delete(listener)
   }
 
-  constructor(userDataPath: string) {
+  constructor(userDataPath: string, workerPath?: string) {
     this.userDataPath = userDataPath
-    const workerPath = join(__dirname, 'persistence-worker.js')
-    this.stateFile = existsSync(workerPath)
-      ? new PersistenceWorkerClient(workerPath, userDataPath)
-      : new AtomicJsonFile(
-          join(userDataPath, 'persistence'),
-          'app-state.json',
-          appStateDocumentSchema,
-          PERSISTENCE_SCHEMA_VERSION
-        )
+    this.stateFile =
+      workerPath && existsSync(workerPath)
+        ? new PersistenceWorkerClient(workerPath, userDataPath)
+        : new AtomicJsonFile(
+            join(userDataPath, 'persistence'),
+            'app-state.json',
+            appStateDocumentSchema,
+            PERSISTENCE_SCHEMA_VERSION
+          )
   }
 
   workspaceDirectory(workItemId: string, name: string): string {

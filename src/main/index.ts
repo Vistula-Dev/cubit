@@ -95,7 +95,7 @@ async function start(): Promise<void> {
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
 
   const directory = app.getPath('userData')
-  const persistence = new PersistenceService(directory)
+  const persistence = new PersistenceService(directory, join(__dirname, 'persistence-worker.js'))
   const projects = new ProjectService(persistence)
   const workspaceDirectory = async (
     projectId: string,
