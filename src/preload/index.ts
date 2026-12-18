@@ -4,6 +4,7 @@ import type { AppApi } from '../shared/appApi'
 import { appUpdateReplySchema, appUpdateStateSchema } from '../shared/appUpdates'
 import {
   conversationEventSchema,
+  conversationStreamEventSchema,
   conversationReplySchema,
   conversationRequestSchema,
   conversationSkillsEventSchema
@@ -190,6 +191,7 @@ const api: AppApi = {
         request
       ),
     onEvent: (listener) => listen('conversations:event', conversationEventSchema, listener),
+    onStream: (listener) => listen('conversations:stream', conversationStreamEventSchema, listener),
     onSkills: (listener) => listen('conversations:skills', conversationSkillsEventSchema, listener)
   },
   terminal: {

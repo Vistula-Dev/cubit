@@ -107,6 +107,8 @@ function ConversationTurns({
         <div key={turn.id} data-turn-id={turn.id}>
           <TurnView
             conversation={workItem ? conversation : undefined}
+            conversationId={conversation.id}
+            streamRevision={conversation.streamRevision ?? 0}
             onPermission={onPermission}
             onOpenDiff={openDiff}
             onOpenAttachment={openAttachment}

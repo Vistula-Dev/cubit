@@ -32,6 +32,7 @@ export function createConversationService(
     claimRun: () => {},
     releaseRun: () => {},
     emit: () => {},
+    emitStream: () => {},
     emitSkills: () => {},
     ...dependencies
   })

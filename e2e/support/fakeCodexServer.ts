@@ -154,6 +154,18 @@ function implement(turn: FakeTurn): NodeJS.Timeout {
 
 function runTurn(turn: FakeTurn): void {
   const { prompt } = turn
+  if (prompt === 'STREAM_PROBE') {
+    const timers = [
+      setTimeout(() => turn.delta('**First**'), 100),
+      setTimeout(() => turn.delta('\n\nSecond *paragraph*'), 250),
+      setTimeout(() => {
+        running.delete(turn.id)
+        turn.finish()
+      }, 2000)
+    ]
+    running.set(turn.id, { turn, timers })
+    return
+  }
   const { answer, end } = timing(prompt)
   const text = reply(prompt)
   const timers = [

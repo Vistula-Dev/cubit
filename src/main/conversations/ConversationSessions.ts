@@ -83,7 +83,8 @@ export class ConversationSessions {
         await this.emit(conversation)
       },
       saved,
-      target
+      target,
+      this.dependencies.emitStream
     )
   }
 

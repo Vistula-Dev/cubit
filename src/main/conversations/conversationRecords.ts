@@ -48,9 +48,10 @@ export function toRecord(conversation: Conversation): ConversationRecord {
     implementationRun: _run,
     reviewRun: _reviewRun,
     methodRestartAvailable: _restartAvailable,
+    streamRevision: _streamRevision,
     ...record
   } = conversation
-  void [_run, _reviewRun, _restartAvailable]
+  void [_run, _reviewRun, _restartAvailable, _streamRevision]
   return {
     ...record,
     turns: conversation.turns.map((turn) => ({

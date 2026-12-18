@@ -177,6 +177,28 @@ test('built app restores the Project Conversation without renderer execution aut
   await expect(send).toBeDisabled()
 })
 
+test('Conversation displays streamed text before completion and formats the final response', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await composer.fill('STREAM_PROBE')
+  await composer.press('Enter')
+  await expect(page.locator('.assistant-markdown strong').getByText('First')).toBeVisible({
+    timeout: 1500
+  })
+  await expect(page.locator('.assistant-markdown em').getByText('paragraph')).toBeVisible({
+    timeout: 1500
+  })
+  await expect(page.getByText('The agent is streaming a response.', { exact: true })).toBeAttached()
+  await expect(page.locator('.assistant-markdown strong').getByText('First')).toBeVisible({
+    timeout: 5000
+  })
+})
+
 test('Conversation sends with the keyboard', async () => {
   await createProject()
   await page

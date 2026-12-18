@@ -105,19 +105,29 @@ export class ActiveTurn {
     if (completed && phase === 'final_answer') this.finalItemId = id
   }
 
-  /** Writes one message of the answer, and returns false if the answer became too long. */
-  writeAssistantText(itemId: string, text: string, append: boolean): boolean {
+  /** Writes one message of the answer, and returns null if the answer became too long. */
+  writeAssistantText(
+    itemId: string,
+    text: string,
+    append: boolean
+  ): { append: boolean; text: string } | null {
+    const lastItem = [...this.assistantItems.keys()].at(-1)
+    const isAppend = append && (!this.assistantItems.has(itemId) || lastItem === itemId)
     const next = append ? (this.assistantItems.get(itemId) ?? '') + text : text
     const content = [...new Map(this.assistantItems).set(itemId, next).values()].join('\n\n')
     if (content.length > conversationTextMax) {
       this.outputLimitExceeded = true
-      return false
+      return null
     }
     this.assistantItems.set(itemId, next)
     const assistant = this.assistantMessage
+    const previous = assistant?.content ?? ''
     if (assistant) assistant.content = content
     else this.record.messages.push(newMessage('assistant', content))
-    return true
+    return {
+      append: isAppend,
+      text: isAppend ? content.slice(previous.length) : content
+    }
   }
 
   recordPlan(text: string): void {

@@ -16,6 +16,7 @@ import {
   type ConversationRecord,
   type ConversationTurnRecord,
   type ConversationPermission,
+  type ConversationStreamEvent,
   type PermissionDecision
 } from '../../shared/conversations.ts'
 import { runtimeMessageSchema, type FinishedTurnStatus } from '../providers/runtimeMessages.ts'
@@ -82,6 +83,10 @@ export class RuntimeConversation {
   private process?: AgentRuntimeProcess
   private unsubscribe?: () => void
   private changeQueue: Promise<void> = Promise.resolve()
+  private checkpointTimer?: ReturnType<typeof setTimeout>
+  private checkpointInFlight = false
+  private checkpointDirty = false
+  private streamRevision = 0
   private pendingProcessStop?: Promise<void>
   private readonly runPermissions = new Set<string>()
   private permissionRunId?: string
@@ -90,7 +95,8 @@ export class RuntimeConversation {
     projectId: string | null,
     emit: ChangeListener,
     saved?: ConversationRecord,
-    initialTarget: ConversationModelTarget | null = null
+    initialTarget: ConversationModelTarget | null = null,
+    private readonly emitStream: (event: ConversationStreamEvent) => void = () => {}
   ) {
     this.record = saved ?? {
       id: randomUUID(),
@@ -136,6 +142,7 @@ export class RuntimeConversation {
   projection(): Conversation {
     return {
       ...this.record,
+      streamRevision: this.streamRevision,
       turns: this.record.turns.map((turn) => ({
         ...turn,
         messages: turn.messages.map((message) => ({ ...message })),
@@ -255,10 +262,13 @@ export class RuntimeConversation {
   async flush(): Promise<void> {
     await this.pendingProcessStop
     await this.turn?.finishing?.catch(() => undefined)
+    if (this.checkpointDirty) await this.changed()
     await this.changeQueue
   }
 
   dispose(): void {
+    if (this.checkpointTimer) clearTimeout(this.checkpointTimer)
+    this.checkpointTimer = undefined
     this.unsubscribe?.()
     this.unsubscribe = undefined
     this.process = undefined
@@ -446,7 +456,8 @@ export class RuntimeConversation {
       case 'item/mcpToolCall/progress':
       case 'item/reasoning/summaryTextDelta':
         turn.appendActivity(message)
-        this.saveProgress()
+        this.touch()
+        this.checkpoint()
         break
       case 'error':
         turn.addActivity({
@@ -556,8 +567,19 @@ export class RuntimeConversation {
 
   private writeAssistantText(turn: ActiveTurn, itemId: string, text: string, append = false): void {
     if (turn.outputLimitExceeded) return
-    if (turn.writeAssistantText(itemId, text, append)) this.saveProgress()
-    else void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
+    const update = turn.writeAssistantText(itemId, text, append)
+    if (!update) {
+      void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
+      return
+    }
+    this.touch()
+    this.emitStream({
+      conversationId: this.id,
+      turnId: turn.record.id,
+      revision: ++this.streamRevision,
+      ...update
+    })
+    this.checkpoint()
   }
 
   private finish(status: FinishedTurnStatus, error?: unknown): Promise<void> {
@@ -614,10 +636,31 @@ export class RuntimeConversation {
   }
 
   private async changed(): Promise<void> {
+    if (this.checkpointTimer) clearTimeout(this.checkpointTimer)
+    this.checkpointTimer = undefined
+    this.checkpointDirty = false
     const projection = this.projection()
     const change = this.changeQueue.then(() => this.emit(projection))
     this.changeQueue = change.catch(() => undefined)
     await change
+  }
+
+  private checkpoint(): void {
+    this.checkpointDirty = true
+    if (this.checkpointTimer || this.checkpointInFlight) return
+    this.checkpointTimer = setTimeout(() => {
+      this.checkpointTimer = undefined
+      this.checkpointInFlight = true
+      void this.changed()
+        .catch((error: unknown) => {
+          if (this.active) void this.stop(error).catch(() => {})
+        })
+        .finally(() => {
+          this.checkpointInFlight = false
+          if (this.checkpointDirty) this.checkpoint()
+        })
+    }, 1000)
+    this.checkpointTimer.unref()
   }
 
   private touch(at = new Date().toISOString()): void {
