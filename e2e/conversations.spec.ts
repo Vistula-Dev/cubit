@@ -184,6 +184,16 @@ test('Conversation displays streamed text before completion and formats the fina
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
   await restoreProjectConversation(page)
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const count = document.querySelectorAll('.streaming-token-fade').length
+      if (count) document.body.dataset.streamingFadeSeen = 'yes'
+      document.body.dataset.streamingFadeMax = String(
+        Math.max(Number(document.body.dataset.streamingFadeMax ?? 0), count)
+      )
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
   const composer = page.getByRole('textbox', { name: 'Message', exact: true })
   await composer.fill('STREAM_PROBE')
   await composer.press('Enter')
@@ -194,9 +204,24 @@ test('Conversation displays streamed text before completion and formats the fina
     timeout: 1500
   })
   await expect(page.getByText('The agent is streaming a response.', { exact: true })).toBeAttached()
+  await expect.poll(() => page.locator('body').getAttribute('data-streaming-fade-seen')).toBe('yes')
+  await expect(page.locator('.streaming-token-fade')).toHaveCount(0, { timeout: 1500 })
+  expect(
+    Number(await page.locator('body').getAttribute('data-streaming-fade-max'))
+  ).toBeLessThanOrEqual(8)
   await expect(page.locator('.assistant-markdown strong').getByText('First')).toBeVisible({
     timeout: 5000
   })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const reducedMotionAnimation = await page.evaluate(() => {
+    const element = document.createElement('span')
+    element.className = 'streaming-token-fade'
+    document.body.append(element)
+    const animation = getComputedStyle(element).animationName
+    element.remove()
+    return animation
+  })
+  expect(reducedMotionAnimation).toBe('none')
 })
 
 test('Conversation sends with the keyboard', async () => {

@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import ReactMarkdown, { type UrlTransform } from 'react-markdown'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
@@ -6,6 +6,7 @@ import rehypeRaw from 'rehype-raw'
 import type { ConversationCitation } from '../../../shared/conversations'
 import { remarkSearchCitations } from './remarkSearchCitations'
 import { SearchCitation } from './SearchCitation'
+import { fadeStreamingText } from './fadeStreamingText'
 
 const safeUrl: UrlTransform = (url) => (/^(https?:|mailto:)/i.test(url) ? url : '')
 const sanitizeSchema = {
@@ -24,16 +25,37 @@ const sanitizeSchema = {
 export const AssistantMarkdown = memo(function AssistantMarkdown({
   content,
   citations = [],
-  className = ''
+  className = '',
+  fade = false
 }: {
   content: string
   citations?: ConversationCitation[]
   className?: string
+  fade?: boolean
 }): React.JSX.Element {
+  const previousText = useRef('')
+  const [fadedContent, setFadedContent] = useState<string | null>(null)
+  let renderedText: string | undefined
+  const fadePlugin =
+    () =>
+    (tree: Parameters<typeof fadeStreamingText>[0]): void => {
+      renderedText = fadeStreamingText(tree, previousText.current)
+    }
+  useLayoutEffect(() => {
+    if (renderedText !== undefined) previousText.current = renderedText
+  })
+  useEffect(() => {
+    if (!fade) return
+    const timer = setTimeout(() => setFadedContent(content), 180)
+    return () => clearTimeout(timer)
+  }, [content, fade])
   return (
     <div className={`assistant-markdown ${className}`}>
       <ReactMarkdown
         components={{
+          span: ({ node, ...props }) => (
+            <span key={node?.properties?.['data-streaming-fade']?.toString()} {...props} />
+          ),
           a: ({ children, href, className }) =>
             href ? (
               className?.split(' ').includes('search-citation') ? (
@@ -47,7 +69,11 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
               <>{children}</>
             )
         }}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema]]}
+        rehypePlugins={[
+          rehypeRaw,
+          [rehypeSanitize, sanitizeSchema],
+          ...(fade && fadedContent !== content ? [fadePlugin] : [])
+        ]}
         remarkPlugins={[remarkGfm, [remarkSearchCitations, citations]]}
         urlTransform={safeUrl}
       >
