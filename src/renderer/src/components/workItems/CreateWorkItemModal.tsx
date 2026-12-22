@@ -1,4 +1,4 @@
-import { workItemStartingStates } from '../../../../shared/projects'
+import { workItemLifecycleStates } from '../../../../shared/workItemLifecycle'
 import { savedFlag, savedText } from '../../utils/savedValues'
 import { z } from 'zod'
 import type { CreateWorkItemRequest, Project } from '../../../../shared/projects'
@@ -9,7 +9,7 @@ import { WorkItemFormFields } from '@renderer/components/workItems/WorkItemFormF
 import { useTabActive, useTabGuard, useTabValue } from '../workbench/tabContext'
 import { useState, type SubmitEvent } from 'react'
 
-const savedStatusSchema = z.enum(workItemStartingStates)
+const savedStatusSchema = z.enum(workItemLifecycleStates)
 
 interface CreateWorkItemModalProps {
   onClose: () => void

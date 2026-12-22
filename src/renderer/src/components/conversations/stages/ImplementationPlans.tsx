@@ -169,7 +169,7 @@ export function RetryConversationButton({
   disabled,
   label = 'Retry planning'
 }: {
-  retry: () => Promise<void>
+  retry: () => Promise<unknown>
   disabled: boolean
   label?: string
 }): React.JSX.Element {

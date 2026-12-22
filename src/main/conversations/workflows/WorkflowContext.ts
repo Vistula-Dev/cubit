@@ -1,5 +1,4 @@
 import type { WorkItemRuns } from '../../workItems/WorkItemRuns.ts'
-import type { ConnectRuntime } from '../../providers/RuntimeConnection.ts'
 import type { SavedState } from '../../persistence/SavedState.ts'
 import type { ConversationDependencies } from '../ConversationDependencies.ts'
 import type { ConversationDirectories } from '../ConversationDirectories.ts'
@@ -19,9 +18,3 @@ export interface WorkflowContext {
   runs: WorkItemRuns
   diffs: TurnDiffs
 }
-
-/** The part of it that Idea generation shares. */
-export type GenerationContext = Pick<
-  WorkflowContext,
-  'sessions' | 'directories' | 'models' | 'methods'
-> & { connect: ConnectRuntime }

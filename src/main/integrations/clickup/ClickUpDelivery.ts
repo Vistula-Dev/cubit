@@ -8,13 +8,10 @@ import {
   type DependencyLink
 } from '../../../shared/integrations/taskSources/publication.ts'
 import type { TaskEdit } from '../../../shared/integrations/taskSources/metadata.ts'
-import {
-  createWorkItemTimelineEntry,
-  latestTimelineEntry
-} from '../../../shared/workItemTimeline.ts'
+import { latestTimelineEntry } from '../../../shared/workItemTimeline.ts'
 import { SavedState } from '../../persistence/SavedState.ts'
 import type { PersistenceService } from '../../persistence/PersistenceService.ts'
-import { nextOrdering } from '../../workItems/workItemCommands.ts'
+import { newWorkItem, nextOrdering } from '../../workItems/workItemCommands.ts'
 import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
 import { isLinkedTo, type LinkedItem } from '../taskSources/externalTask.ts'
 import type { TaskSourceCredentials } from '../taskSources/TaskSourceAdapter.ts'
@@ -255,27 +252,18 @@ export class ClickUpDelivery {
           )
         workItems = [
           ...workItems,
-          {
-            id: randomUUID(),
-            projectId: item.projectId,
-            name: `Follow-up: ${item.name}`.slice(0, 200),
-            description: proposal.content,
-            assistanceMode: true,
-            ordering: nextOrdering(
-              workItems.filter(({ projectId }) => projectId === item.projectId)
-            ),
-            timeline: [
-              createWorkItemTimelineEntry({
-                type: 'work_item_created',
-                description: `Follow-up created from a reviewed ClickUp description change on ${item.externalTask.url}.`
-              })
-            ],
-            promotion: null,
-            manualPlanningResult: null,
-            workspace: null,
-            implementationRuns: [],
-            reviewRuns: []
-          }
+          newWorkItem(
+            {
+              projectId: item.projectId,
+              name: `Follow-up: ${item.name}`.slice(0, 200),
+              description: proposal.content,
+              assistanceMode: true,
+              ordering: nextOrdering(
+                workItems.filter(({ projectId }) => projectId === item.projectId)
+              )
+            },
+            `Follow-up created from a reviewed ClickUp description change on ${item.externalTask.url}.`
+          )
         ]
       }
       return { ...state, ideas, workItems }

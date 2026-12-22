@@ -33,9 +33,7 @@ export function useWindowClose({
       .then((reply) => {
         if (!reply.ok) onError(reply.error)
       })
-      .catch((error: unknown) =>
-        onError(error instanceof Error ? error.message : 'Could not save the floating window.')
-      )
+      .catch(() => onError('Could not save the floating window. Keep it open and retry.'))
       .finally(() => {
         saving.current = false
         setClosing(false)

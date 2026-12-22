@@ -157,17 +157,16 @@ export function useTerminals(
             )
           : [...current.groups, { id: groupId, panes: [instance], activeId: instance.id }]
     }))
-    try {
-      await instance.start()
-    } catch (failure) {
-      if (mounted.current) {
-        setError(failure instanceof Error ? failure.message : 'Terminal could not open.')
-        close(instance, false)
-      } else instance.dispose()
-    } finally {
-      pending.current = false
-      if (mounted.current) setBusy(false)
+    const failure = await instance.start().catch(() => 'Terminal could not open.')
+    pending.current = false
+    if (!mounted.current) {
+      if (failure) instance.dispose()
+      return
     }
+    setBusy(false)
+    if (!failure) return
+    setError(failure)
+    close(instance, false)
   }
 
   useEffect(() => {

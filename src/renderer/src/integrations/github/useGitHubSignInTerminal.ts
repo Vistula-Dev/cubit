@@ -54,23 +54,23 @@ export function useGitHubSignInTerminal(onFinished: () => void): {
     void (async () => {
       try {
         const reply = await request({ action: 'githubSignIn' })
-        if (!reply.ok) throw new Error(reply.error)
+        if (!reply.ok) {
+          if (!disposed) setError(reply.error)
+          return
+        }
         sessionId = reply.sessionId
         if (disposed) {
           await request({ action: 'close', sessionId })
           return
         }
         const attached = await request({ action: 'attach', sessionId })
-        if (!attached.ok) throw new Error(attached.error)
+        if (disposed) return
+        if (!attached.ok) return setError(attached.error)
         fit()
         terminal.focus()
-      } catch (error) {
+      } catch {
         if (!disposed)
-          setError(
-            error instanceof Error
-              ? error.message
-              : 'Could not start GitHub sign-in. Check that GitHub CLI is installed and retry.'
-          )
+          setError('Could not start GitHub sign-in. Check that GitHub CLI is installed and retry.')
       }
     })()
     return () => {

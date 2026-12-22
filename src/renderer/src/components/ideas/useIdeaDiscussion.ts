@@ -51,12 +51,11 @@ export function useIdeaDiscussion(
         conversationId,
         target
       })
-      if (!reply.ok) throw new Error(reply.error)
-      if (requestId.current === id)
-        setResult({ key: completed, suggestions: reply.discussionSuggestions })
-    } catch (cause) {
-      if (requestId.current === id)
-        setError(cause instanceof Error ? cause.message : 'Could not extract discussion.')
+      if (requestId.current !== id) return
+      if (reply.ok) setResult({ key: completed, suggestions: reply.discussionSuggestions })
+      else setError(reply.error)
+    } catch {
+      if (requestId.current === id) setError('Could not extract discussion.')
     } finally {
       if (requestId.current === id) setPending(false)
     }

@@ -110,14 +110,6 @@ const workItemFields = workItemSchema.omit({
   clickUpPublication: true,
   githubIssuePublication: true
 })
-export const workItemStartingStates = [
-  'draft',
-  'planning',
-  'implementing',
-  'review',
-  'completed'
-] as const
-
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
     .omit({
@@ -137,7 +129,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('createWorkItem'),
       projectId: z.uuid(),
-      lifecycleState: z.enum(workItemStartingStates).default('draft')
+      lifecycleState: z.enum(workItemLifecycleStates).default('draft')
     })
     .extend(workItemFields.shape)
     .strict(),

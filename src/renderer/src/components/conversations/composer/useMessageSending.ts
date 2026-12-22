@@ -49,16 +49,16 @@ export function useMessageSending({
       const prompt = await convertHtmlToMarkdown(draft.getHtml())
       if (!prompt.trim() && !files.ready.length) return
       if (unowned && unowned !== confirmedBranch) return setConfirming(unowned)
-      await onSend(prompt.trim() || 'Please inspect the attached files.', {
+      const failure = await onSend(prompt.trim() || 'Please inspect the attached files.', {
         permission,
         branch: git?.branch ?? undefined,
         confirmUnownedBranch: !!unowned,
         attachments: files.ready
       })
-      draft.clear()
-      setError(null)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Message could not be sent.')
+      setError(failure)
+      if (!failure) draft.clear()
+    } catch {
+      setError('Message could not be sent.')
     } finally {
       inFlight.current = false
       setSending(false)

@@ -345,7 +345,7 @@ export class ImplementationWorkflow {
         }
       })
       runs.startDeadline(session, workItemId, run)
-      await this.send(session, workItemId, cwd, run, prompt)
+      await this.send(session, cwd, run, prompt)
       return {
         ok: true,
         conversation: await sessions.describe(session.projection())
@@ -380,7 +380,7 @@ export class ImplementationWorkflow {
       await diffs.settled(session.id)
       await runs.reopen(session, workItemId, run)
       const cwd = await dependencies.workItemDirectory(workItemId)
-      await this.send(session, workItemId, cwd, run, prompt)
+      await this.send(session, cwd, run, prompt)
       return await sessions.reply(session)
     } catch (error) {
       await runs.abandon(workItemId, run.id, userMessage(error, failureFallback))
@@ -390,13 +390,11 @@ export class ImplementationWorkflow {
 
   private async send(
     session: RuntimeConversation,
-    workItemId: string,
     cwd: string,
     run: Run,
     prompt: string
   ): Promise<void> {
     const { methods, diffs, dependencies } = this.context
-    await this.readyDirectory(workItemId)
     const method = await methods.prepare(session, {
       cwd,
       slot: 'implementation',
@@ -418,17 +416,6 @@ export class ImplementationWorkflow {
       developerInstructions: implementationConversationInstructions
     })
     diffs.track(session, cwd, before)
-  }
-
-  /** The Workspace of a Work Item whose prerequisites are delivered. */
-  async readyDirectory(workItemId: string): Promise<string> {
-    const { dependencies } = this.context
-    try {
-      await dependencies.prepareWorkItemForExecution(workItemId)
-      return await dependencies.workItemDirectory(workItemId)
-    } catch (error) {
-      throw new SkillMethodError(userMessage(error, 'The Work Item Workspace is not ready.'))
-    }
   }
 
   private async acceptChanges(

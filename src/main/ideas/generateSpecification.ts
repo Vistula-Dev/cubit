@@ -173,20 +173,18 @@ async function draftFromEvidence(
     )
   const prompt = buildPrompt(state, ledger)
   const allowed = new Set(ledger.flatMap((entry) => entry.sources))
-  const staged = await runIdeaPrompt(
-    input,
-    stagedContentSchema,
+  const staged = await runIdeaPrompt(input, stagedContentSchema, {
     prompt,
     stage,
-    true,
-    (response) => {
+    final: true,
+    validate: (response) => {
       const labels = [...response.sources, ...response.requirements.flatMap((r) => r.sources)]
       if (labels.some((label) => !allowed.has(label)))
         throw new InvalidIdeaResponse(
           'You cited a message label absent from the evidence ledger. Cite only ledger labels.'
         )
     }
-  )
+  })
   const source = (label: string): (typeof evidence.sources)[number] =>
     evidence.sources[evidenceLabelIndex(label)]
   return {
@@ -218,20 +216,18 @@ export async function generateSpecification(
     ...content.sources,
     ...content.requirements.flatMap(({ sources }) => sources)
   ]
-  const direct = await runDirectPrompt(
-    input,
-    generatedContentSchema,
-    ideaPrompt(generatedContentSchema, task, instructions, context),
+  const direct = await runDirectPrompt(input, generatedContentSchema, {
+    prompt: ideaPrompt(generatedContentSchema, task, instructions, context),
+    stage: 'Specification drafting',
     budget,
-    'Specification drafting',
-    (content) => {
+    validate: (content) => {
       try {
         validateDiscussionSources(cited(content), conversations)
       } catch (error) {
         throw new InvalidIdeaResponse(userMessage(error, 'Invalid discussion sources.'))
       }
     }
-  )
+  })
   const generated =
     'result' in direct
       ? direct.result

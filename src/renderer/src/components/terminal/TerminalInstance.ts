@@ -72,12 +72,13 @@ export class TerminalInstance {
 
   onExit?: () => void
 
-  async start(): Promise<void> {
+  /** Opens the shell and resolves with why that failed, or with null. */
+  async start(): Promise<string | null> {
     if (!this.measured && !this.disposed)
       await new Promise<void>((resolve) => {
         this.firstMeasurement = resolve
       })
-    if (this.disposed) return
+    if (this.disposed) return null
     const columns = this.terminal.cols
     const rows = this.terminal.rows
     const reply = await window.api.terminal.request({
@@ -87,16 +88,16 @@ export class TerminalInstance {
       columns,
       rows
     })
-    if (!reply.ok) throw new Error(reply.error)
+    if (!reply.ok) return reply.error
     if (this.disposed) {
       await window.api.terminal.request({ action: 'close', sessionId: reply.sessionId })
-      return
+      return null
     }
     this.directory = reply.workingDirectory
     this.sessionId = reply.sessionId
     let syncedColumns = columns
     let syncedRows = rows
-    const syncDimensions = async (): Promise<void> => {
+    const syncDimensions = async (): Promise<string | null> => {
       while (syncedColumns !== this.terminal.cols || syncedRows !== this.terminal.rows) {
         syncedColumns = this.terminal.cols
         syncedRows = this.terminal.rows
@@ -106,22 +107,24 @@ export class TerminalInstance {
           columns: syncedColumns,
           rows: syncedRows
         })
-        if (!resized.ok) throw new Error(resized.error)
-        if (this.disposed) return
+        if (!resized.ok) return resized.error
+        if (this.disposed) return null
       }
+      return null
     }
-    await syncDimensions()
-    if (this.disposed) return
+    const resizeError = await syncDimensions()
+    if (resizeError || this.disposed) return resizeError
     const attached = await window.api.terminal.request({
       action: 'attach',
       sessionId: this.sessionId
     })
-    if (!attached.ok) throw new Error(attached.error)
-    if (this.disposed) return
-    await syncDimensions()
-    if (this.disposed) return
+    if (!attached.ok) return attached.error
+    if (this.disposed) return null
+    const lateResizeError = await syncDimensions()
+    if (lateResizeError || this.disposed) return lateResizeError
     this.ready = true
     this.fit()
+    return null
   }
 
   mount(host: HTMLElement): void {

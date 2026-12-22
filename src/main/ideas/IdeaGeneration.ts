@@ -6,10 +6,8 @@ import type {
   IdeaProjectDefaults,
   SpecificationContent
 } from '../../shared/ideas.ts'
-import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
-import { toRecord } from '../conversations/conversationRecords.ts'
-import { RuntimeConversation } from '../conversations/RuntimeConversation.ts'
-import type { GenerationContext } from '../conversations/workflows/WorkflowContext.ts'
+import type { SkillMethod } from '../../shared/skillMethods.ts'
+import type { IdeaAgents } from '../conversations/IdeaAgents.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { ActiveGeneration } from './ActiveGeneration.ts'
 import { extractDiscussion } from './extractDiscussion.ts'
@@ -26,21 +24,13 @@ export interface IdeaGenerationRequest {
   target?: ConversationModelTarget
 }
 
-type GenerationSlot = 'discovery' | 'specification' | 'tickets'
-
-interface GenerationMethod {
-  method?: SkillMethod
-  generator: RuntimeConversation
-  validateMethod?: () => Promise<void>
-}
-
 /** Generates specifications, task breakdowns and suggestions from the discussion of an Idea. */
 export class IdeaGeneration {
   private readonly active = new Map<string, ActiveGeneration>()
-  private readonly context: GenerationContext
+  private readonly agents: IdeaAgents
 
-  constructor(context: GenerationContext) {
-    this.context = context
+  constructor(agents: IdeaAgents) {
+    this.agents = agents
   }
 
   /**
@@ -108,110 +98,32 @@ export class IdeaGeneration {
   }
 
   /** Pins the methods with which Work Items created from an Idea are planned and implemented. */
-  async captureExecutionMethods(idea: Idea, conversationId: string): Promise<ExecutionMethods> {
-    const { sessions, directories, models, methods } = this.context
-    const source = sessions.get(conversationId)
-    if (!idea.projectId || !source || !idea.conversationIds.includes(conversationId))
-      throw new UserFacingError(
-        'Attach one Project and choose a Conversation belonging to this Idea.'
-      )
-    const target = source.projection().target ?? models.default
-    if (!target) throw new UserFacingError('Select a Model Target before creating work.')
-    models.require(target)
-    const cwd = await directories.forIdea(idea)
-    const temporary = new RuntimeConversation(idea.projectId, () => {}, undefined, target)
-    const capture = async (slot: 'planning' | 'implementation'): Promise<SkillMethod> =>
-      (await methods.prepare(temporary, { cwd, slot })) ?? emptySkillMethod(slot)
-    try {
-      return {
-        planning: await capture('planning'),
-        implementation: await capture('implementation')
-      }
-    } finally {
-      temporary.dispose()
-    }
+  captureExecutionMethods(idea: Idea, conversationId: string): Promise<ExecutionMethods> {
+    return this.agents.captureExecutionMethods(idea, conversationId)
   }
 
   private async generate<T>(
     active: ActiveGeneration,
-    request: IdeaGenerationRequest,
-    slot: GenerationSlot,
+    { records, ...request }: IdeaGenerationRequest,
+    slot: 'discovery' | 'specification' | 'tickets',
     generateContent: (input: IdeaGenerationInput) => Promise<T>
   ): Promise<{ content: T; method?: SkillMethod }> {
-    const { idea, records } = request
-    const { directories, models, connect } = this.context
-    let selected: GenerationMethod | undefined
+    const agent = await this.agents.prepare({ ...request, slot })
+    active.generator = agent.generator
     try {
-      const target = this.target(request)
-      const cwd = await directories.forIdea(idea)
-      selected = await this.selectMethod(request, slot, target, cwd)
-      active.generator = selected.generator
       active.assertActive()
-      const capabilities = models.find(target)?.capabilities
       const content = await generateContent({
-        idea,
+        ...agent,
+        idea: request.idea,
         conversations: records,
-        cwd,
-        target,
-        connect,
-        ...selected,
-        contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens,
         active
       })
       active.assertActive()
-      return {
-        content,
-        method: selected.generator.projection().turns.at(-1)?.method ?? selected.method
-      }
+      return { content, method: agent.generator.projection().turns.at(-1)?.method ?? agent.method }
     } finally {
       active.generator?.dispose()
       active.generator = undefined
-      selected?.generator.dispose()
-    }
-  }
-
-  private target({ idea, conversationId, target }: IdeaGenerationRequest): ConversationModelTarget {
-    const { sessions, models } = this.context
-    if (target) models.require(target)
-    const source = sessions.get(conversationId)
-    if (!source || !idea.conversationIds.includes(conversationId))
-      throw new UserFacingError('Choose a Conversation belonging to this Idea.')
-    if (idea.conversationIds.some((id) => sessions.get(id)?.active))
-      throw new UserFacingError('Wait for the Idea discussion to finish before drafting.')
-    const selected = target ?? source.projection().target ?? models.default
-    if (!selected) throw new UserFacingError('Select a Model Target before drafting.')
-    return selected
-  }
-
-  /** Chooses the method and the Conversation that runs it, which is kept only if it uses skills. */
-  private async selectMethod(
-    { idea }: IdeaGenerationRequest,
-    slot: GenerationSlot,
-    target: ConversationModelTarget,
-    cwd: string
-  ): Promise<GenerationMethod> {
-    const { sessions, methods } = this.context
-    const record: ConversationRecord = {
-      ...toRecord(sessions.create(null, undefined, target).projection()),
-      title: `${slot}: ${idea.title}`.slice(0, 200),
-      titleIsCustom: true,
-      projectId: idea.projectId,
-      sourceIdeaId: idea.id
-    }
-    const session = sessions.create(idea.projectId, record)
-    const method = await methods.prepare(session, { cwd, slot })
-    if (!method?.selected.length) {
-      session.dispose()
-      return {
-        method,
-        generator: new RuntimeConversation(idea.projectId, () => {}, record, target)
-      }
-    }
-    sessions.add(session)
-    return {
-      method,
-      generator: session,
-      validateMethod: () => methods.validate(session.id, method, target, cwd)
+      agent.generator.dispose()
     }
   }
 }

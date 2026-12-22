@@ -85,13 +85,20 @@ export const ideaPromptRetryReserveBytes = 512
 /** A response the provider can correct; thrown inside the retry loop to request another attempt. */
 export class InvalidIdeaResponse extends Error {}
 
+export interface IdeaPrompt<Result> {
+  prompt: string
+  /** Names the step in messages. */
+  stage: string
+  /** Uses the prepared agent and its method. Earlier steps get an agent of their own. */
+  final?: boolean
+  /** Throws `InvalidIdeaResponse` to ask the agent again. */
+  validate?: (result: Result) => void
+}
+
 export async function runIdeaPrompt<T extends z.ZodType>(
   input: IdeaGenerationInput,
   schema: T,
-  prompt: string,
-  stage: string,
-  final = false,
-  validate?: (result: z.output<T>) => void
+  { prompt, stage, final, validate }: IdeaPrompt<z.output<T>>
 ): Promise<z.output<T>> {
   let feedback = ''
   for (let attempt = 1; ; attempt++) {
@@ -99,7 +106,7 @@ export async function runIdeaPrompt<T extends z.ZodType>(
       const request = feedback
         ? prompt.replace('\nContext:\n', () => `${feedback}\nContext:\n`)
         : prompt
-      const result = await runIdeaPromptOnce(input, schema, request, stage, final)
+      const result = await runIdeaPromptOnce(input, schema, { prompt: request, stage, final })
       validate?.(result)
       return result
     } catch (error) {
@@ -114,9 +121,7 @@ export async function runIdeaPrompt<T extends z.ZodType>(
 async function runIdeaPromptOnce<T extends z.ZodType>(
   input: IdeaGenerationInput,
   schema: T,
-  prompt: string,
-  stage: string,
-  final = false
+  { prompt, stage, final }: IdeaPrompt<z.output<T>>
 ): Promise<z.output<T>> {
   const generator =
     final && input.generator
@@ -216,13 +221,11 @@ export async function generateIdeaContent<T extends z.ZodType>(
       'This Idea exceeds the current generation limit. Your discussion is preserved.'
     )
   try {
-    return await runIdeaPromptOnce(
-      input,
-      schema,
-      ideaPrompt(schema, task, instructions, context),
-      'Idea content generation',
-      true
-    )
+    return await runIdeaPromptOnce(input, schema, {
+      prompt: ideaPrompt(schema, task, instructions, context),
+      stage: 'Idea content generation',
+      final: true
+    })
   } catch (error) {
     if (error instanceof InvalidIdeaResponse)
       throw new UserFacingError(

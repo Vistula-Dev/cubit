@@ -62,7 +62,7 @@ function useIdeaProjectCreator(props: IdeaProjectCreatorProps): ProjectCreatorSt
         conversationId: props.conversationId,
         target: props.discovery.stage.target ?? undefined
       })
-      if (!result.ok) throw new Error(result.error)
+      if (!result.ok) return setError(result.error)
       const colors = getProjectColorSwatches()
       const next: IdeaProjectDraft = {
         ...result.projectDefaults,
@@ -78,10 +78,8 @@ function useIdeaProjectCreator(props: IdeaProjectCreatorProps): ProjectCreatorSt
       drafts.set(idea.id, next)
       setDraft(next)
       setOpened(true)
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : 'Could not suggest Project defaults. Try again.'
-      )
+    } catch {
+      setError('Could not suggest Project defaults. Try again.')
     } finally {
       generating.current = false
       setPending(false)
@@ -111,11 +109,10 @@ function useIdeaProjectCreator(props: IdeaProjectCreatorProps): ProjectCreatorSt
         return `Project created; attachment failed: ${attached.error} Submit again to retry attachment.`
       drafts.delete(idea.id)
       return null
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'Please try again.'
+    } catch {
       return current.projectId
-        ? `Project created; attachment failed: ${message} Submit again to retry attachment.`
-        : `Project creation failed: ${message}`
+        ? 'Project created; attachment failed. Submit again to retry attachment.'
+        : 'Project creation failed. Please try again.'
     } finally {
       const retained = drafts.get(idea.id)
       if (retained) retained.creating = false

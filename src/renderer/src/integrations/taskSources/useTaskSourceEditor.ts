@@ -124,9 +124,9 @@ export function useTaskSourceEditor(
     if (pending.current) return pending.current
     const submitted = latest.current
     setUploading(true)
-    const result = (async (): Promise<string | null> => {
+    const submit = async (): Promise<string | null> => {
       try {
-        if (!submitted.content.name.trim()) throw new Error('Work item name is required')
+        if (!submitted.content.name.trim()) return 'Work item name is required'
         const { baseline, metadata, initialMetadata } = submitted
         const initialContent = taskEditorContent(baseline)
         const content = {
@@ -171,9 +171,9 @@ export function useTaskSourceEditor(
             ? { assigneeIds: metadata.assigneeIds }
             : {})
         })
-        if (!reply.ok) throw new Error(reply.error)
+        if (!reply.ok) return reply.error
         const saved = reply.items.find(({ id }) => id === item.id)
-        if (!saved) throw new Error('Uploaded task was not returned. Refresh before retrying.')
+        if (!saved) return 'Uploaded task was not returned. Refresh before retrying.'
         const next = remoteDraft(saved)
         const unchanged =
           sameTaskContent(latest.current.content, submitted.content) &&
@@ -183,16 +183,16 @@ export function useTaskSourceEditor(
             ? next
             : { ...next, content: latest.current.content, metadata: latest.current.metadata }
         )
-        setError(null)
         return null
-      } catch (cause) {
-        const message = cause instanceof Error ? cause.message : 'Changes could not be uploaded.'
-        setError(message)
-        return message
+      } catch {
+        return 'Changes could not be uploaded.'
       }
-    })().finally(() => {
+    }
+    const result = submit().then((failure) => {
       pending.current = null
       setUploading(false)
+      setError(failure)
+      return failure
     })
     pending.current = result
     return result

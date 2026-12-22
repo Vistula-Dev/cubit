@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { replyError } from '../../../../shared/actionReply'
 import {
   isConversationTurnActive,
   type Conversation,
@@ -18,6 +19,7 @@ export interface ConversationSelection {
   projectId: string | null
 }
 
+/** Resolves with why the message was not sent, or with null. */
 export type SendMessage = (
   prompt: string,
   options: {
@@ -26,7 +28,7 @@ export type SendMessage = (
     confirmUnownedBranch?: boolean
     attachments: ConversationAttachment[]
   }
-) => Promise<void>
+) => Promise<string | null>
 
 export interface ConversationController {
   active: boolean
@@ -57,29 +59,26 @@ export function useConversation(
   const [draftTarget, setDraftTarget] = useTabValue('conversation-target', savedTargetSchema, null)
   const creatingRef = useRef(false)
 
-  const request = useCallback((input: ConversationRequest): Promise<void> => {
+  const request = useCallback(async (input: ConversationRequest): Promise<string | null> => {
     setError(null)
-    return window.api.conversations
-      .request(input)
-      .then((reply) => {
-        if (!reply.ok) throw new Error(reply.error)
-        if (reply.conversation) {
-          setConversation(reply.conversation)
-          if (input.action === 'send')
-            selectionChanged.current({
-              conversationId: reply.conversation.id,
-              projectId: reply.conversation.projectId
-            })
-        }
-      })
-      .catch((cause: unknown) => {
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'Conversation controls are unavailable. Open this application in Electron.'
-        )
-        if (input.action === 'send') throw cause
-      })
+    try {
+      const reply = await window.api.conversations.request(input)
+      setError(replyError(reply))
+      if (!reply.ok) return reply.error
+      if (reply.conversation) {
+        setConversation(reply.conversation)
+        if (input.action === 'send')
+          selectionChanged.current({
+            conversationId: reply.conversation.id,
+            projectId: reply.conversation.projectId
+          })
+      }
+      return null
+    } catch {
+      const failure = 'Conversation controls are unavailable. Restart Cubit and retry.'
+      setError(failure)
+      return failure
+    }
   }, [])
 
   useEffect(() => {
@@ -102,15 +101,15 @@ export function useConversation(
   }, [conversationId, projectId, request])
 
   const respondToPermission = useCallback(
-    (activityId: string, decision: PermissionDecision): Promise<void> =>
-      conversation
-        ? request({
-            action: 'respondToPermission',
-            conversationId: conversation.id,
-            activityId,
-            decision
-          })
-        : Promise.resolve(),
+    async (activityId: string, decision: PermissionDecision): Promise<void> => {
+      if (conversation)
+        await request({
+          action: 'respondToPermission',
+          conversationId: conversation.id,
+          activityId,
+          decision
+        })
+    },
     [conversation, request]
   )
 
@@ -120,14 +119,13 @@ export function useConversation(
     error,
     target: conversation?.target ?? draftTarget,
     respondToPermission,
-    selectTarget: (target) => {
+    selectTarget: async (target) => {
       if (conversation)
-        return request({ action: 'selectTarget', conversationId: conversation.id, target })
-      setDraftTarget(target)
-      return Promise.resolve()
+        await request({ action: 'selectTarget', conversationId: conversation.id, target })
+      else setDraftTarget(target)
     },
     send: (prompt, options) => {
-      if (!projectId && !conversationId) return Promise.resolve()
+      if (!projectId && !conversationId) return Promise.resolve(null)
       const selectedId = conversationId ?? conversation?.id
       creatingRef.current = !selectedId
       return request(
@@ -144,13 +142,11 @@ export function useConversation(
         creatingRef.current = false
       })
     },
-    restartMethod: () =>
-      conversation
-        ? request({ action: 'restartMethod', conversationId: conversation.id })
-        : Promise.resolve(),
-    stop: () =>
-      conversation
-        ? request({ action: 'stop', conversationId: conversation.id })
-        : Promise.resolve()
+    restartMethod: async () => {
+      if (conversation) await request({ action: 'restartMethod', conversationId: conversation.id })
+    },
+    stop: async () => {
+      if (conversation) await request({ action: 'stop', conversationId: conversation.id })
+    }
   }
 }

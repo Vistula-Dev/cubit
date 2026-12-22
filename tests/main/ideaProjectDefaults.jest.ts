@@ -68,9 +68,9 @@ test('uses the reviewed specification without resending historical messages', as
     description: 'Desktop application'
   })
   expect(request).toHaveBeenCalledTimes(1)
-  expect(request.mock.calls[0][2]).toContain('Electron')
-  expect(request.mock.calls[0][2]).not.toContain('Use Electron')
-  expect(request.mock.calls[0][2]).not.toContain('x'.repeat(1000))
+  expect(request.mock.calls[0][2].prompt).toContain('Electron')
+  expect(request.mock.calls[0][2].prompt).not.toContain('Use Electron')
+  expect(request.mock.calls[0][2].prompt).not.toContain('x'.repeat(1000))
   expect(extract).not.toHaveBeenCalled()
 })
 
@@ -84,8 +84,8 @@ test('uses bounded discussion evidence when no reviewed specification exists', a
     .mockResolvedValue({ name: 'Roster', description: 'Desktop application' })
   await generateProjectDefaults(input(false))
   expect(extract).toHaveBeenCalledTimes(1)
-  expect(request.mock.calls[0][2]).toContain('Electron')
-  expect(request.mock.calls[0][2]).not.toContain('x'.repeat(1000))
+  expect(request.mock.calls[0][2].prompt).toContain('Electron')
+  expect(request.mock.calls[0][2].prompt).not.toContain('x'.repeat(1000))
 })
 
 test('keeps the reviewed specification and uses only later messages as corrections', async () => {
@@ -94,7 +94,7 @@ test('keeps the reviewed specification and uses only later messages as correctio
     .mockResolvedValue({ name: 'Roster', description: 'Desktop application' })
   const extract = jest.spyOn(evidence, 'extractSpecificationEvidence')
   await generateProjectDefaults(input(true, true))
-  const prompt = request.mock.calls[0][2]
+  const prompt = request.mock.calls[0][2].prompt
   expect(prompt).toContain('"specification"')
   expect(prompt).toContain('Use Electron')
   expect(prompt).not.toContain('x'.repeat(1000))
@@ -116,8 +116,8 @@ test('fits final Project defaults synthesis to the request budget', async () => 
     .spyOn(generation, 'runIdeaPrompt')
     .mockResolvedValue({ name: 'Roster', description: 'Desktop application' })
   await generateProjectDefaults(data)
-  expect(request.mock.calls[0][2]).toContain('Decision ')
-  expect(Buffer.byteLength(request.mock.calls[0][2])).toBeLessThanOrEqual(budget)
+  expect(request.mock.calls[0][2].prompt).toContain('Decision ')
+  expect(Buffer.byteLength(request.mock.calls[0][2].prompt)).toBeLessThanOrEqual(budget)
 })
 
 test('keeps the reviewed specification when the provider rejects the initial request size', async () => {
@@ -128,7 +128,7 @@ test('keeps the reviewed specification when the provider rejects the initial req
   const extract = jest.spyOn(evidence, 'extractSpecificationEvidence')
   await generateProjectDefaults(input(true, true))
   expect(request).toHaveBeenCalledTimes(2)
-  expect(request.mock.calls[1][2]).toContain('"specification"')
-  expect(request.mock.calls[1][2]).toContain('Use Electron')
+  expect(request.mock.calls[1][2].prompt).toContain('"specification"')
+  expect(request.mock.calls[1][2].prompt).toContain('Use Electron')
   expect(extract).not.toHaveBeenCalled()
 })

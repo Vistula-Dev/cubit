@@ -28,6 +28,11 @@ export function recoverRecord(record: ConversationRecord): ConversationRecord {
   }
 }
 
+/** A record whose next Turn starts a new session, because the old one had another context. */
+export function withoutProviderSession(record: ConversationRecord): ConversationRecord {
+  return { ...record, provider: { threadId: null, turnId: null } }
+}
+
 export function replaceRecord(
   conversations: ConversationRecord[],
   changed: ConversationRecord

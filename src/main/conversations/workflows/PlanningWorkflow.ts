@@ -5,14 +5,11 @@ import {
   type ConversationReply,
   type ConversationRequest
 } from '../../../shared/conversations.ts'
-import { executionInputContext } from '../../../shared/executionInput.ts'
+import { executionInputContext, type ExecutionInput } from '../../../shared/executionInput.ts'
 import { extractImplementationPlan, isPlanningEstimatePending } from '../../../shared/planning.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import { emptySkillMethod } from '../../../shared/skillMethods.ts'
-import {
-  createWorkItemTimelineEntry,
-  type WorkItemTimelineEntryInput
-} from '../../../shared/workItemTimeline.ts'
+import type { WorkItemTimelineEntryInput } from '../../../shared/workItemTimeline.ts'
 import {
   buildPlanningConversationPrompt,
   planningConversationInstructions
@@ -20,7 +17,7 @@ import {
 import { repositoryStatus } from '../../repository/workspaceChanges.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
 import { appendToTimeline } from '../../workItems/WorkItemRuns.ts'
-import { nextOrdering } from '../../workItems/workItemCommands.ts'
+import { newWorkItem, nextOrdering } from '../../workItems/workItemCommands.ts'
 import { rejectChange } from '../../persistence/SavedState.ts'
 import { canRestartMethod } from '../ConversationMethods.ts'
 import { isPlanningConversation, replaceRecord, toRecord } from '../conversationRecords.ts'
@@ -92,33 +89,10 @@ export class PlanningWorkflow {
     if (!objective || turn?.status !== 'completed' || !design?.content.trim())
       throw new UserFacingError('Choose a completed assistant design.')
     const dirtyFiles = await repositoryStatus(await directories.forConversation(conversation))
-    const item: Omit<WorkItemData, 'ordering'> = {
-      id: randomUUID(),
-      projectId,
-      name: conversationTitleFromPrompt(objective.content),
-      description: `## Objective\n\n${objective.content}\n\n## Design\n\n${design.content}`,
-      assistanceMode: true,
-      timeline: [
-        createWorkItemTimelineEntry({
-          type: 'work_item_created',
-          description: 'Work Item promoted from Conversation.'
-        })
-      ],
-      promotion: {
-        sourceConversationId: conversation.id,
-        sourceObjectiveMessageId: objective.id,
-        sourceDesignMessageId: design.id,
-        dirtyFiles,
-        planningResult: { content: design.content, acceptedAt: null }
-      },
-      manualPlanningResult: null,
-      workspace: null,
-      implementationRuns: [],
-      reviewRuns: []
-    }
+    const workItemId = randomUUID()
     const promoted = {
       ...toRecord(conversation),
-      workItemId: item.id,
+      workItemId,
       updatedAt: new Date().toISOString()
     }
     await store.updateOrReject((state) => {
@@ -126,13 +100,30 @@ export class PlanningWorkflow {
         return rejectChange('Project was not found.')
       if (state.conversations.find(({ id }) => id === conversationId)?.workItemId)
         return rejectChange('Conversation is already bound to a Work Item.')
-      const siblings = state.workItems.filter((candidate) => candidate.projectId === projectId)
+      const item = newWorkItem(
+        {
+          id: workItemId,
+          projectId,
+          name: conversationTitleFromPrompt(objective.content),
+          description: `## Objective\n\n${objective.content}\n\n## Design\n\n${design.content}`,
+          assistanceMode: true,
+          ordering: nextOrdering(state.workItems.filter((other) => other.projectId === projectId)),
+          promotion: {
+            sourceConversationId: conversation.id,
+            sourceObjectiveMessageId: objective.id,
+            sourceDesignMessageId: design.id,
+            dirtyFiles,
+            planningResult: { content: design.content, acceptedAt: null }
+          }
+        },
+        'Work Item promoted from Conversation.'
+      )
       return {
         ok: true,
         value: {
           ...state,
           conversations: replaceRecord(state.conversations, promoted),
-          workItems: [...state.workItems, { ...item, ordering: nextOrdering(siblings) }]
+          workItems: [...state.workItems, item]
         }
       }
     })
@@ -182,7 +173,7 @@ export class PlanningWorkflow {
     if (!canRestartMethod(conversation, item) || previous?.type !== 'planning_requested')
       throw new SkillMethodError('Planning cannot restart at the current Stage.')
     methods.unblock(session.id)
-    if (item.executionInput) await this.replacePlanningMethod(session, item)
+    if (item.executionInput) await this.replacePlanningMethod(session, item.id, item.executionInput)
     return this.start({ workItemId: item.id, ...previous.payload }, true)
   }
 
@@ -359,10 +350,10 @@ export class PlanningWorkflow {
   /** A changed method makes a new execution input, so that earlier plans no longer match it. */
   private async replacePlanningMethod(
     session: RuntimeConversation,
-    item: WorkItemData
+    workItemId: string,
+    input: ExecutionInput
   ): Promise<void> {
     const { store, methods, directories } = this.context
-    const input = item.executionInput!
     const planning = await methods.prepare(session, {
       cwd: await directories.forConversation(session.projection()),
       slot: 'planning'
@@ -373,7 +364,7 @@ export class PlanningWorkflow {
       createdAt: new Date().toISOString(),
       methods: { ...input.methods, planning: planning ?? emptySkillMethod('planning') }
     }
-    await store.updateItem(item.id, (current) => {
+    await store.updateItem(workItemId, (current) => {
       if (current.executionInput?.id !== input.id)
         throw new SkillMethodError('The accepted Idea input changed. Retry restarting planning.')
       return { ...current, executionInput }

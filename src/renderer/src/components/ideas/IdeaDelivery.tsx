@@ -1,6 +1,7 @@
 import { Badge, Button, Group, Stack, Text, Title, UnstyledButton } from '@mantine/core'
 import { ArrowRightIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
+import type { ExecutionInput } from '../../../../shared/executionInput'
 import { specificationImpact } from '../../../../shared/specificationImpact'
 import type { SpecificationRevision } from '../../../../shared/ideas'
 import type { WorkItem } from '../../models/WorkItem'
@@ -16,15 +17,16 @@ interface DeliveryProps extends IdeaWorkspaceProps {
 }
 function WorkItemImpactSummary({
   item,
+  input,
   revision,
   idea,
   changed
 }: Pick<DeliveryProps, 'idea'> & {
   item: WorkItem
+  input: ExecutionInput
   revision: SpecificationRevision
   changed: boolean
 }): React.JSX.Element {
-  const input = item.executionInput!
   const source = idea.revisions.find(({ id }) => id === input.specificationRevisionId)
   const delivery =
     item.lifecycleState === 'completed'
@@ -89,11 +91,15 @@ function ImpactAction({
 
 function WorkItemImpact({
   item,
+  input,
   revision,
   ...props
-}: DeliveryProps & { item: WorkItem; revision: SpecificationRevision }): React.JSX.Element {
+}: DeliveryProps & {
+  item: WorkItem
+  input: ExecutionInput
+  revision: SpecificationRevision
+}): React.JSX.Element {
   const [pending, setPending] = useState(false)
-  const input = item.executionInput!
   const changed = specificationImpact(input, revision)
   const started = Boolean(item.workspace || item.implementationRuns.length)
   const adopt = async (): Promise<void> => {
@@ -122,7 +128,13 @@ function WorkItemImpact({
         className="absolute inset-0 rounded focus-visible:ring-1 focus-visible:ring-foreground"
         onClick={() => props.onOpenWorkItem(item.id)}
       />
-      <WorkItemImpactSummary item={item} revision={revision} idea={props.idea} changed={changed} />
+      <WorkItemImpactSummary
+        item={item}
+        input={input}
+        revision={revision}
+        idea={props.idea}
+        changed={changed}
+      />
       {changed && (
         <ImpactAction
           started={started}
@@ -135,16 +147,19 @@ function WorkItemImpact({
 }
 function SpecificationImpact(props: DeliveryProps): React.JSX.Element | null {
   const revision = props.idea.revisions.at(-1)
-  const items = props.workItems.filter((item) => item.executionInput?.ideaId === props.idea.id)
+  const items = props.workItems.flatMap((item) =>
+    item.executionInput?.ideaId === props.idea.id ? [{ item, input: item.executionInput }] : []
+  )
   if (!revision || !items.length) return null
   return (
     <Stack>
       <Title order={3}>Accepted work</Title>
-      {items.map((item) => (
+      {items.map(({ item, input }) => (
         <WorkItemImpact
-          key={`${item.id}:${item.executionInput?.id}`}
+          key={`${item.id}:${input.id}`}
           {...props}
           item={item}
+          input={input}
           revision={revision}
         />
       ))}

@@ -28,7 +28,15 @@ export function useGitHubRepository(
   const refresh = useCallback(async (): Promise<void> => {
     const current = ++sequence.current
     setResult((previous) => ({ ...previous, loading: true, error: '' }))
-    let failure = 'GitHub controls could not load. Fully close and reopen Cubit, then retry.'
+    const fail = (error: string): void => {
+      if (current === sequence.current)
+        setResult((previous) => ({
+          ...previous,
+          key: `${projectId}:${remote}`,
+          loading: false,
+          error
+        }))
+    }
     try {
       const reply = await window.api.integrations.github.request({
         action: 'repository',
@@ -36,10 +44,7 @@ export function useGitHubRepository(
         remote
       })
       if (current !== sequence.current) return
-      if (!reply.ok) {
-        failure = reply.error
-        throw new Error(failure)
-      }
+      if (!reply.ok) return fail(reply.error)
       setResult({
         key: `${projectId}:${remote}`,
         branches: reply.branches,
@@ -48,13 +53,7 @@ export function useGitHubRepository(
         error: ''
       })
     } catch {
-      if (current === sequence.current)
-        setResult((previous) => ({
-          ...previous,
-          key: `${projectId}:${remote}`,
-          loading: false,
-          error: failure
-        }))
+      fail('GitHub controls could not load. Fully close and reopen Cubit, then retry.')
     }
   }, [projectId, remote])
   useEffect(() => {

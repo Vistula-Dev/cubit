@@ -212,6 +212,36 @@ test('discarded question suggestions persist without creating tracked questions'
   ).toMatchObject({ ok: false })
 })
 
+test('a new discussion uses the requested Model Target and its ID is returned', async () => {
+  const projects = new ProjectService(persistence)
+  const option = { providerId: 'codex' as const, name: 'Test', efforts: null, defaultEffort: null }
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => {
+      throw new Error('No Turn is expected.')
+    },
+    persistence,
+    targets: () => ['default-model', 'other-model'].map((modelId) => ({ ...option, modelId }))
+  })
+  ideas = new IdeaService(persistence, projects, conversations)
+  const idea = await command({ action: 'create', title: 'Research', objective: 'Compare models' })
+  const target = { providerId: 'codex' as const, modelId: 'other-model', effort: null }
+  const reply = await ideas.request({ action: 'focus', ideaId: idea.id, target })
+  if (!reply.ok) throw new Error(reply.error)
+  const { conversationId } = reply
+  expect(reply.ideas[0].conversationIds).toEqual([...idea.conversationIds, conversationId])
+  expect(await conversations.request({ action: 'read', conversationId })).toMatchObject({
+    conversation: { target }
+  })
+  expect(
+    await ideas.request({
+      action: 'focus',
+      ideaId: idea.id,
+      target: { ...target, modelId: 'unavailable-model' }
+    })
+  ).toEqual({ ok: false, error: 'Choose an available Model Target.' })
+})
+
 test('focused findings retain evidence and conflicting proposals require explicit human adoption', async () => {
   runtime = startFakeCodex('ideas', directory)
   const projects = new ProjectService(persistence)

@@ -69,8 +69,8 @@ export function useTabDetach({
             })
           )
       })
-      .catch((error: unknown) =>
-        onError(error instanceof Error ? error.message : 'Could not open a floating window.')
+      .catch(() =>
+        onError('Could not open a floating window. Keep the original view open and retry.')
       )
       .finally(() => {
         detaching.current = false

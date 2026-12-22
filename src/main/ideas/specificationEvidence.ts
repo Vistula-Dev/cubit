@@ -7,7 +7,8 @@ import {
   InvalidIdeaResponse,
   runIdeaPrompt,
   type DiscussionMessage,
-  type IdeaGenerationInput
+  type IdeaGenerationInput,
+  type IdeaPrompt
 } from './generateIdeaContent.ts'
 import type { IdeaSource } from '../../shared/ideas.ts'
 
@@ -95,14 +96,11 @@ export type DirectPromptOutcome<T> = { result: T } | { stagedBudget: number }
 export async function runDirectPrompt<T extends z.ZodType>(
   input: IdeaGenerationInput,
   schema: T,
-  prompt: string,
-  budget: number,
-  stage: string,
-  validate?: (result: z.output<T>) => void
+  { budget, ...request }: Omit<IdeaPrompt<z.output<T>>, 'final'> & { budget: number }
 ): Promise<DirectPromptOutcome<z.output<T>>> {
-  if (Buffer.byteLength(prompt) > budget) return { stagedBudget: budget }
+  if (Buffer.byteLength(request.prompt) > budget) return { stagedBudget: budget }
   try {
-    return { result: await runIdeaPrompt(input, schema, prompt, stage, true, validate) }
+    return { result: await runIdeaPrompt(input, schema, { ...request, final: true }) }
   } catch (error) {
     if (!isContextOverflow(error)) throw error
     return { stagedBudget: Math.floor(budget / 2) }
@@ -215,13 +213,10 @@ export async function extractSpecificationEvidence(
     const shown = new Set(view.map((entry) => entry.id))
     const chunkSources = new Set(messages.filter((m) => !m.contextOnly).map(label))
     const allowed = new Set([...view.flatMap((entry) => entry.sources), ...messages.map(label)])
-    const result = await runIdeaPrompt(
-      input,
-      ledgerSchema,
-      build(view, messages),
+    const result = await runIdeaPrompt(input, ledgerSchema, {
+      prompt: build(view, messages),
       stage,
-      false,
-      (response) => {
+      validate: (response) => {
         requireSources(response.entries, allowed)
         if (response.entries.some((entry) => !entry.sources.some((s) => chunkSources.has(s))))
           throw new InvalidIdeaResponse(
@@ -233,7 +228,7 @@ export async function extractSpecificationEvidence(
           )
         requireSources(response.conflicts, chunkSources)
       }
-    )
+    })
     conflicts.push(...result.conflicts)
     ledger = [...ledger, ...qualifyEntries(result.entries, originals)]
   }

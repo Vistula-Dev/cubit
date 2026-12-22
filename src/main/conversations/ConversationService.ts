@@ -6,15 +6,16 @@ import {
   type ConversationReply,
   type ConversationRequest
 } from '../../shared/conversations.ts'
-import type { PersistenceResult } from '../persistence/PersistenceService.ts'
+import type { PersistedAppState, PersistenceResult } from '../persistence/PersistenceService.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { WorkItemRuns } from '../workItems/WorkItemRuns.ts'
 import { SavedState } from '../persistence/SavedState.ts'
 import { CitationRecovery } from './CitationRecovery.ts'
+import { IdeaAgents } from './IdeaAgents.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { ConversationDirectories } from './ConversationDirectories.ts'
 import { ConversationMethods } from './ConversationMethods.ts'
-import { recoverRecord } from './conversationRecords.ts'
+import { recoverRecord, withoutProviderSession } from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
 import { ConversationTurns } from './ConversationTurns.ts'
 import { ModelTargets } from './ModelTargets.ts'
@@ -27,7 +28,7 @@ import { TurnDiffs } from './TurnDiffs.ts'
 import { ImplementationWorkflow } from './workflows/ImplementationWorkflow.ts'
 import { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
 import { ReviewWorkflow } from './workflows/ReviewWorkflow.ts'
-import type { GenerationContext, WorkflowContext } from './workflows/WorkflowContext.ts'
+import type { WorkflowContext } from './workflows/WorkflowContext.ts'
 
 type Action = ConversationRequest['action']
 type RequestFor<A extends Action> = Extract<ConversationRequest, { action: A }>
@@ -60,6 +61,7 @@ const failureMessages: Partial<Record<Action, string>> = {
 
 /** Answers Conversation requests by passing each one to the part that owns it. */
 export class ConversationService {
+  readonly ideaAgents: IdeaAgents
   private readonly context: WorkflowContext
   private readonly catalog: SkillCatalog
   private readonly presets: SkillPresets
@@ -105,6 +107,7 @@ export class ConversationService {
       runs,
       diffs: new TurnDiffs(sessions)
     }
+    this.ideaAgents = new IdeaAgents(this.context)
     this.presets = new SkillPresets(this.catalog, methods.packages, store)
     this.citations = new CitationRecovery(dependencies.connect, sessions)
     this.planning = new PlanningWorkflow(this.context)
@@ -112,7 +115,6 @@ export class ConversationService {
     this.implementation = new ImplementationWorkflow(this.context, this.planning, this.review)
     this.turns = new ConversationTurns(this.context, {
       planning: this.planning,
-      implementation: this.implementation,
       review: this.review
     })
   }
@@ -145,7 +147,7 @@ export class ConversationService {
     if (this.loadFailure) return { ok: false, error: this.loadFailure }
     const request = parsed.data
     try {
-      if (executionActions.has(request.action)) await this.assertDelivered(request)
+      if (executionActions.has(request.action)) await this.assertReady(request)
       return await this.dispatch(request)
     } catch (error) {
       if (
@@ -196,16 +198,11 @@ export class ConversationService {
     this.context.sessions.closeWhere((conversation) => conversation.workItemId === workItemId)
   }
 
-  /** What an Idea needs to generate content with the same agents as its discussion. */
-  get generationContext(): GenerationContext {
-    const { sessions, directories, models, methods, dependencies } = this.context
-    return { sessions, directories, models, methods, connect: dependencies.connect }
-  }
-
   /** Creates the record of an Idea discussion, which the caller saves together with the Idea. */
-  newDiscussion(title: string): ConversationRecord {
+  newDiscussion(title: string, target?: ConversationModelTarget): ConversationRecord {
     const { sessions, models } = this.context
-    return sessions.newRecord(title, models.discussion)
+    if (target) models.require(target)
+    return sessions.newRecord(title, target ?? models.discussion)
   }
 
   /** Opens a saved record and reads its skills again, because its directory may have changed. */
@@ -220,6 +217,30 @@ export class ConversationService {
 
   whileIdle<T>(ids: string[], busyMessage: string, operation: () => Promise<T>): Promise<T> {
     return this.context.sessions.whileIdle(ids, busyMessage, operation)
+  }
+
+  /**
+   * Saves a change of what idle Conversations work on. They are opened again without the provider
+   * sessions that belong to their previous context.
+   */
+  async changeContext(
+    ids: string[],
+    busyMessage: string,
+    change: (state: PersistedAppState) => PersistedAppState
+  ): Promise<void> {
+    const { sessions, store } = this.context
+    await sessions.whileIdle(ids, busyMessage, async () => {
+      let reopened: ConversationRecord[] = []
+      await store.update((state) => {
+        const next = change(state)
+        const conversations = next.conversations.map((record) =>
+          ids.includes(record.id) ? withoutProviderSession(record) : record
+        )
+        reopened = conversations.filter(({ id }) => ids.includes(id))
+        return { ...next, conversations }
+      })
+      for (const record of reopened) this.open(record)
+    })
   }
 
   private async dispatch(request: ConversationRequest): Promise<ConversationReply> {
@@ -348,7 +369,8 @@ export class ConversationService {
     await this.planning.recoverInterrupted(state.workItems)
   }
 
-  private async assertDelivered(request: ConversationRequest): Promise<void> {
+  /** Refuses to work on a Work Item whose linked task or prerequisites are not in place. */
+  private async assertReady(request: ConversationRequest): Promise<void> {
     const workItemId =
       'workItemId' in request
         ? request.workItemId

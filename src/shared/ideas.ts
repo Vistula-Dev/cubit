@@ -184,7 +184,12 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('archive'), ideaId: id, archived: z.boolean() }).strict(),
   z.object({ action: z.literal('attach'), ideaId: id, projectId: id }).strict(),
   z
-    .object({ action: z.literal('focus'), ideaId: id, title: ideaSchema.shape.title.optional() })
+    .object({
+      action: z.literal('focus'),
+      ideaId: id,
+      title: ideaSchema.shape.title.optional(),
+      target: conversationModelTargetSchema.optional()
+    })
     .strict(),
   z.object({ action: z.literal('propose'), ideaId: id, text, sources: sources.min(1) }).strict(),
   z
@@ -240,6 +245,7 @@ const ideaReplies = {
   success: { ideas: z.array(ideaSchema) },
   failure: {},
   actions: {
+    focus: { conversationId: id },
     generate: { generatedContent: specificationContentSchema },
     extract: { discussionSuggestions: ideaDiscussionSuggestionsSchema },
     projectDefaults: { projectDefaults: ideaProjectDefaultsSchema }

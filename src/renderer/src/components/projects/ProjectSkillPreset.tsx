@@ -1,3 +1,4 @@
+import { replyError } from '../../../../shared/actionReply'
 import { Badge, Button, Group, Select, Stack, Text, Paper } from '@mantine/core'
 import { ArrowClockwiseIcon, LockSimpleIcon } from '@phosphor-icons/react'
 import { ProjectSkillCatalog, SkillDisclosure, SkillStatus } from './ProjectSkillCatalog'
@@ -301,11 +302,10 @@ function useProjectSkillPreset(projectId: string): ProjectPresetEditor {
         projectId,
         revision: data?.presetConfigured ? data.preset.revision : 0
       } satisfies ConversationRequest)
-      if (!reply.ok) throw new Error(reply.error)
-      setData(reply)
-      setError(null)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Preset could not be saved.')
+      setError(replyError(reply))
+      if (reply.ok) setData(reply)
+    } catch {
+      setError('Preset could not be saved.')
     } finally {
       setBusy(false)
     }

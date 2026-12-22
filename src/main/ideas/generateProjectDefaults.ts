@@ -83,31 +83,25 @@ export async function generateProjectDefaults(
   const budget = specificationBudget(input)
   const reviewed = [...input.idea.revisions].reverse().find(({ reviewedAt }) => reviewedAt)
   if (reviewed) {
-    const direct = await runDirectPrompt(
-      input,
-      ideaProjectDefaultsSchema,
-      reviewedSpecificationPrompt(reviewed, context, budget),
-      budget,
-      stage
-    )
-    if ('result' in direct) return direct.result
-    return runIdeaPrompt(
-      input,
-      ideaProjectDefaultsSchema,
-      reviewedSpecificationPrompt(reviewed, context, direct.stagedBudget),
+    const direct = await runDirectPrompt(input, ideaProjectDefaultsSchema, {
+      prompt: reviewedSpecificationPrompt(reviewed, context, budget),
       stage,
-      true
-    )
+      budget
+    })
+    if ('result' in direct) return direct.result
+    return runIdeaPrompt(input, ideaProjectDefaultsSchema, {
+      prompt: reviewedSpecificationPrompt(reviewed, context, direct.stagedBudget),
+      stage,
+      final: true
+    })
   }
   if (!context.messages.length)
     throw new UserFacingError('Discuss your Idea before suggesting Project defaults.')
-  const direct = await runDirectPrompt(
-    input,
-    ideaProjectDefaultsSchema,
-    ideaPrompt(ideaProjectDefaultsSchema, task, instructions, context),
-    budget,
-    stage
-  )
+  const direct = await runDirectPrompt(input, ideaProjectDefaultsSchema, {
+    prompt: ideaPrompt(ideaProjectDefaultsSchema, task, instructions, context),
+    stage,
+    budget
+  })
   if ('result' in direct) return direct.result
   const stagedBudget = direct.stagedBudget
   if (exceedsIdeaDiscussionLimit(input.conversations))
@@ -134,11 +128,9 @@ export async function generateProjectDefaults(
     evidence.entries.filter(({ status }) => status === 'accepted').map(({ text }) => text),
     stagedBudget - Buffer.byteLength(build(objective, findings, []))
   )
-  return runIdeaPrompt(
-    input,
-    ideaProjectDefaultsSchema,
-    build(objective, findings, ledger),
+  return runIdeaPrompt(input, ideaProjectDefaultsSchema, {
+    prompt: build(objective, findings, ledger),
     stage,
-    true
-  )
+    final: true
+  })
 }

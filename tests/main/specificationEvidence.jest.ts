@@ -40,7 +40,11 @@ test('retries when the provider returns the schema rather than evidence data', a
     }
   } as unknown as IdeaGenerationInput
   const prompt = generation.ideaPrompt(schema, 'Extract evidence', '', {})
-  const result = await generation.runIdeaPrompt(input, schema, prompt, 'Evidence extraction', true)
+  const result = await generation.runIdeaPrompt(input, schema, {
+    prompt,
+    stage: 'Evidence extraction',
+    final: true
+  })
   expect(result.entries).toEqual(['decision'])
   expect(send).toHaveBeenCalledTimes(2)
   expect(send.mock.calls[1][0].prompt).toContain('You returned the JSON Schema itself')
@@ -64,7 +68,12 @@ test('reserves room for citation feedback in a full prompt', async () => {
     throw new generation.InvalidIdeaResponse(`Invalid citation. ${'あ'.repeat(1000)}`)
   })
 
-  await generation.runIdeaPrompt(input, schema, prompt, 'Extraction', true, validate)
+  await generation.runIdeaPrompt(input, schema, {
+    prompt,
+    stage: 'Extraction',
+    final: true,
+    validate
+  })
 
   expect(send).toHaveBeenCalledTimes(2)
   expect(send.mock.calls[1][0].prompt).toContain('Invalid citation.')
@@ -90,7 +99,7 @@ test('processes an 80 KB discussion with one call per chunk and preserves source
   } as IdeaGenerationInput
   const request = jest
     .spyOn(generation, 'runIdeaPrompt')
-    .mockImplementation(async (_input, _schema, prompt) => {
+    .mockImplementation(async (_input, _schema, { prompt }) => {
       const context = JSON.parse(prompt.split('\nContext:\n')[1]) as {
         messages: Array<{ source: string }>
         ledger: unknown[]
@@ -109,7 +118,7 @@ test('processes an 80 KB discussion with one call per chunk and preserves source
   const result = await extractSpecificationEvidence(input, 24_000)
   expect(request).toHaveBeenCalled()
   expect(request.mock.calls.length).toBeLessThan(30)
-  expect(request.mock.calls.every((call) => Buffer.byteLength(call[2]) <= 24_000)).toBe(true)
+  expect(request.mock.calls.every((call) => Buffer.byteLength(call[2].prompt) <= 24_000)).toBe(true)
   expect(result.entries).toHaveLength(request.mock.calls.length)
   expect(result.sources).toHaveLength(20)
   expect(result.sources[0]).toEqual({
@@ -136,25 +145,27 @@ test('retains an earlier decision and links both messages when a later chunk con
   const input = {
     conversations: [{ id: conversationId, turns } as unknown as ConversationRecord]
   } as IdeaGenerationInput
-  jest.spyOn(generation, 'runIdeaPrompt').mockImplementation(async (_input, _schema, prompt) => {
-    const context = JSON.parse(prompt.split('\nContext:\n')[1]) as {
-      messages: Array<{ source: string }>
-      ledger: unknown[]
-    }
-    return (
-      context.ledger.length === 0
-        ? {
-            entries: [{ text: 'Earlier decision', status: 'accepted', sources: ['S1'] }],
-            conflicts: []
-          }
-        : {
-            entries: [],
-            conflicts: [
-              { earlier: 1, text: 'A later request appears inconsistent', sources: ['S2'] }
-            ]
-          }
-    ) as never
-  })
+  jest
+    .spyOn(generation, 'runIdeaPrompt')
+    .mockImplementation(async (_input, _schema, { prompt }) => {
+      const context = JSON.parse(prompt.split('\nContext:\n')[1]) as {
+        messages: Array<{ source: string }>
+        ledger: unknown[]
+      }
+      return (
+        context.ledger.length === 0
+          ? {
+              entries: [{ text: 'Earlier decision', status: 'accepted', sources: ['S1'] }],
+              conflicts: []
+            }
+          : {
+              entries: [],
+              conflicts: [
+                { earlier: 1, text: 'A later request appears inconsistent', sources: ['S2'] }
+              ]
+            }
+      ) as never
+    })
   const result = await extractSpecificationEvidence(input, 8_000)
   expect(result.entries[0]).toMatchObject({
     text: 'Earlier decision',
@@ -195,7 +206,7 @@ test('drafts a long discussion and resolves cited labels to original messages', 
   } as unknown as IdeaGenerationInput
   jest
     .spyOn(generation, 'runIdeaPrompt')
-    .mockImplementation(async (_input, _schema, prompt, _stage, final) => {
+    .mockImplementation(async (_input, _schema, { prompt, final }) => {
       if (final)
         return {
           problem: 'Problem',
@@ -255,13 +266,13 @@ test('fits chunks within the budget of a model with a small context', async () =
     .mockResolvedValue({ entries: [], conflicts: [] } as never)
   await extractSpecificationEvidence(input, budget)
   expect(request).toHaveBeenCalled()
-  expect(request.mock.calls.every((call) => Buffer.byteLength(call[2]) <= budget)).toBe(true)
+  expect(request.mock.calls.every((call) => Buffer.byteLength(call[2].prompt) <= budget)).toBe(true)
 })
 
 test('keeps chunk prompts within budget as the ledger grows', async () => {
   const request = jest
     .spyOn(generation, 'runIdeaPrompt')
-    .mockImplementation(async (_input, _schema, prompt) => {
+    .mockImplementation(async (_input, _schema, { prompt }) => {
       const context = JSON.parse(prompt.split('\nContext:\n')[1]) as {
         messages: Array<{ source: string }>
       }
@@ -275,7 +286,7 @@ test('keeps chunk prompts within budget as the ledger grows', async () => {
       } as never
     })
   const result = await extractSpecificationEvidence(longDiscussion(24, 3900), 24_000)
-  expect(request.mock.calls.every((call) => Buffer.byteLength(call[2]) <= 24_000)).toBe(true)
+  expect(request.mock.calls.every((call) => Buffer.byteLength(call[2].prompt) <= 24_000)).toBe(true)
   expect(result.entries.length).toBe(request.mock.calls.length * 5)
 })
 
@@ -283,7 +294,7 @@ test('rejects citations outside the chunk inside the retry loop', async () => {
   let validate: ((result: unknown) => void) | undefined
   jest
     .spyOn(generation, 'runIdeaPrompt')
-    .mockImplementation(async (_input, _schema, _prompt, _stage, _final, check) => {
+    .mockImplementation(async (_input, _schema, { validate: check }) => {
       validate = check as typeof validate
       return { entries: [], conflicts: [] } as never
     })
@@ -314,7 +325,7 @@ test('inserts retry feedback literally even when it contains replacement pattern
   } as unknown as RuntimeConversation
   const input = { generator, cwd: '' } as unknown as IdeaGenerationInput
   const prompt = generation.ideaPrompt(schema, 'Extract', '', { text: 'context marker' })
-  await generation.runIdeaPrompt(input, schema, prompt, 'Extraction', true)
+  await generation.runIdeaPrompt(input, schema, { prompt, stage: 'Extraction', final: true })
   expect(send).toHaveBeenCalledTimes(2)
   expect(send.mock.calls[1][0].prompt.split('context marker')).toHaveLength(2)
 })
@@ -340,7 +351,7 @@ test('rejects entries citing only the context-only overlap message', async () =>
   const prompts: string[] = []
   jest
     .spyOn(generation, 'runIdeaPrompt')
-    .mockImplementation(async (_input, _schema, prompt, _stage, _final, check) => {
+    .mockImplementation(async (_input, _schema, { prompt, validate: check }) => {
       prompts.push(prompt)
       checks.push(check as (result: unknown) => void)
       return { entries: [], conflicts: [] } as never
@@ -373,7 +384,7 @@ test('fails clearly when the staged ledger holds no human decisions', async () =
     conflicts: []
   } as never)
   await expect(generateSpecification(input)).rejects.toThrow('no human decisions')
-  expect(request.mock.calls.every((call) => !call[4])).toBe(true)
+  expect(request.mock.calls.every((call) => !call[2].final)).toBe(true)
 })
 
 function draftInput(revision = false): IdeaGenerationInput {
@@ -421,7 +432,7 @@ test('halves the staged budget after the provider rejects the direct prompt size
   let direct = true
   const request = jest
     .spyOn(generation, 'runIdeaPrompt')
-    .mockImplementation(async (_input, _schema, prompt, _stage, final) => {
+    .mockImplementation(async (_input, _schema, { prompt, final }) => {
       if (direct) {
         direct = false
         throw new Error('Specification drafting: context_length_exceeded')
@@ -438,7 +449,9 @@ test('halves the staged budget after the provider rejects the direct prompt size
   await generateSpecification(input)
   const staged = request.mock.calls.slice(1)
   expect(staged.length).toBeGreaterThan(1)
-  expect(staged.every((call) => Buffer.byteLength(call[2]) <= Math.floor(budget / 2))).toBe(true)
+  expect(staged.every((call) => Buffer.byteLength(call[2].prompt) <= Math.floor(budget / 2))).toBe(
+    true
+  )
 })
 
 test('does not treat an output-token limit as an input overflow', async () => {
@@ -453,7 +466,7 @@ test('keeps the current specification and every requirement ID when redrafting i
   const input = { ...draftInput(true), contextTokens: 16_000 } as IdeaGenerationInput
   jest
     .spyOn(generation, 'runIdeaPrompt')
-    .mockImplementation(async (_input, _schema, prompt, _stage, final) => {
+    .mockImplementation(async (_input, _schema, { prompt, final }) => {
       if (final && prompt.includes('"currentRequirements"')) return stagedDraft as never
       if (final) throw new Error('context_length_exceeded')
       return {
@@ -463,7 +476,7 @@ test('keeps the current specification and every requirement ID when redrafting i
     })
   const request = jest.mocked(generation.runIdeaPrompt)
   await generateSpecification(input)
-  const prompt = request.mock.calls.at(-1)![2]
+  const prompt = request.mock.calls.at(-1)![2].prompt
   expect(prompt).toContain('Existing constraint')
   for (const requirement of input.idea.revisions[0].content.requirements)
     expect(prompt).toContain(requirement.id)
@@ -474,7 +487,7 @@ test('retries invalid citations on the direct drafting path', async () => {
     .spyOn(generation, 'runIdeaPrompt')
     .mockResolvedValue({ ...stagedDraft, sources: [], requirements: [] } as never)
   await generateSpecification({ ...draftInput(), contextTokens: 200_000 }).catch(() => {})
-  const validate = request.mock.calls[0][5] as (result: unknown) => void
+  const validate = request.mock.calls[0][2].validate as (result: unknown) => void
   const missing = { conversationId: randomUUID(), turnId: randomUUID(), messageId: randomUUID() }
   expect(() => validate({ sources: [missing], requirements: [] })).toThrow(
     generation.InvalidIdeaResponse

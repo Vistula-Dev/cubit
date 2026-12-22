@@ -73,7 +73,9 @@ export function IdeaForm({
               }
         )
         if (reply) {
-          onSaved?.(idea ? reply.find((record) => record.id === idea.id)! : reply.at(-1)!)
+          onSaved?.(
+            idea ? reply.ideas.find((record) => record.id === idea.id)! : reply.ideas.at(-1)!
+          )
           if (!idea) form.reset()
         }
       }}

@@ -12,7 +12,7 @@ import type {
 } from '../../../shared/conversations.ts'
 import type { Run } from '../../../shared/runs.ts'
 import { approvedImplementationPlan } from '../../../shared/planning.ts'
-import type { Project, WorkItemData } from '../../../shared/projects.ts'
+import type { Project, WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
 import { getReviewChecks, reviewNeedsImplementationChanges } from '../../../shared/review.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import type { WorkItemTimelineEntryInput } from '../../../shared/workItemTimeline.ts'
@@ -45,6 +45,7 @@ interface FinishedReview {
   conversation: Conversation
   run: Run
   item: WorkItemData
+  workspace: WorkItemWorkspace
   project: Project
 }
 
@@ -238,11 +239,11 @@ export class ReviewWorkflow {
       )
     await this.exclusively([conversationId], review.run.id, async (signal) => {
       const commit = await this.commitAndVerify(review, cwd, signal)
-      const changes = await repositoryChanges(cwd, review.item.workspace!.baseCommit)
+      const changes = await repositoryChanges(cwd, review.workspace.baseCommit)
       if (complete)
         await mergeLocalReview(
           await dependencies.executionDirectory(review.item.projectId),
-          review.item.workspace!.sourceBranch,
+          review.workspace.sourceBranch,
           commit
         )
       const acceptedAt = new Date().toISOString()
@@ -290,8 +291,9 @@ export class ReviewWorkflow {
       throw new UserFacingError(unfinished)
     const item = await store.item(conversation.workItemId)
     assertInReview(item, 'This Work Item is not in Review.')
+    if (!item.workspace) throw new UserFacingError('Work Item Workspace is unavailable.')
     const project = await store.project(item.projectId)
-    return { session, conversation, run, item, project }
+    return { session, conversation, run, item, workspace: item.workspace, project }
   }
 
   /** Holds the Run slot and the Conversations while an operation that can be cancelled runs. */
@@ -341,12 +343,12 @@ export class ReviewWorkflow {
   }
 
   private async commitAndVerify(
-    { item, project, run }: FinishedReview,
+    { item, workspace, project, run }: FinishedReview,
     cwd: string,
     signal: AbortSignal
   ): Promise<string> {
     const { models, dependencies } = this.context
-    if ((await currentBranch(cwd)) !== item.workspace!.branch)
+    if ((await currentBranch(cwd)) !== workspace.branch)
       throw new UserFacingError('Return to the Work Item branch before completing Review.')
     if (await hasUncommittedChanges(cwd))
       await commitWorkspace({

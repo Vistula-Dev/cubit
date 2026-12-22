@@ -1,7 +1,8 @@
 import { Badge, Menu, UnstyledButton } from '@mantine/core'
 import { CaretDownIcon } from '@phosphor-icons/react'
 import { getKanbanColumn } from '@renderer/models/kanban'
-import { workItemStartingStates, type CreateWorkItemRequest } from '../../../../shared/projects'
+import type { CreateWorkItemRequest } from '../../../../shared/projects'
+import { workItemLifecycleStates } from '../../../../shared/workItemLifecycle'
 
 type StartingStatus = CreateWorkItemRequest['lifecycleState']
 
@@ -42,7 +43,7 @@ export function WorkItemStatusPicker({
         </UnstyledButton>
       </Menu.Target>
       <Menu.Dropdown className="!border-foreground-secondary !bg-background">
-        {workItemStartingStates.map((status) => (
+        {workItemLifecycleStates.map((status) => (
           <Menu.Item
             key={status}
             onClick={() => onChange(status)}

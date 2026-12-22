@@ -34,6 +34,26 @@ function lifecycleOf(item: WorkItemData): WorkItemLifecycle {
   return getWorkItemLifecycle(item.timeline, item.implementationRuns)
 }
 
+type NewWorkItem = Pick<
+  WorkItemData,
+  'projectId' | 'name' | 'description' | 'assistanceMode' | 'ordering'
+> &
+  Partial<Omit<WorkItemData, 'timeline'>>
+
+/** A Work Item on which nothing has happened yet. `created` says where it came from. */
+export function newWorkItem(fields: NewWorkItem, created: string): WorkItemData {
+  return {
+    id: randomUUID(),
+    timeline: [createWorkItemTimelineEntry({ type: 'work_item_created', description: created })],
+    promotion: null,
+    manualPlanningResult: null,
+    workspace: null,
+    implementationRuns: [],
+    reviewRuns: [],
+    ...fields
+  }
+}
+
 /** The position after the last of the given Work Items. */
 export function nextOrdering(items: Pick<WorkItemData, 'ordering'>[]): number {
   return Math.max(-1, ...items.map(({ ordering }) => ordering)) + 1
@@ -83,26 +103,13 @@ function createWorkItem(command: Command<'createWorkItem'>, state: PersistedAppS
   if (!state.projects.some(({ id }) => id === command.projectId))
     return rejectChange('Project was not found.')
   const lifecycle = command.assistanceMode ? 'draft' : command.lifecycleState
-  const workItem: WorkItemData = {
-    id: randomUUID(),
-    projectId: command.projectId,
-    name: command.name,
-    description: command.description,
-    assistanceMode: command.assistanceMode,
-    ordering: nextOrdering(lifecyclePeers(state, command.projectId, lifecycle)),
-    timeline: [
-      createWorkItemTimelineEntry({
-        type: 'work_item_created',
-        description: 'Work Item created.'
-      }),
-      ...(lifecycle === 'draft' ? [] : [createWorkItemTimelineEntry(movedTo[lifecycle])])
-    ],
-    promotion: null,
-    manualPlanningResult: null,
-    workspace: null,
-    implementationRuns: [],
-    reviewRuns: []
-  }
+  const { projectId, name, description, assistanceMode } = command
+  const ordering = nextOrdering(lifecyclePeers(state, projectId, lifecycle))
+  const workItem = newWorkItem(
+    { projectId, name, description, assistanceMode, ordering },
+    'Work Item created.'
+  )
+  if (lifecycle !== 'draft') workItem.timeline.push(createWorkItemTimelineEntry(movedTo[lifecycle]))
   return { ok: true, value: { ...state, workItems: [...state.workItems, workItem] } }
 }
 

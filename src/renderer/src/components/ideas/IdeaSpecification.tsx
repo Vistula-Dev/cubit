@@ -318,7 +318,7 @@ function useSpecificationDraft({
     clearDirty()
     setEditing(false)
     setGenerated(null)
-    setRevision(reply.find((record) => record.id === idea.id)?.revisions.at(-1))
+    setRevision(reply.ideas.find((record) => record.id === idea.id)?.revisions.at(-1))
     return null
   }
   useTabGuard(`specification:${idea.id}`, {
@@ -393,11 +393,15 @@ function useSpecificationDraft({
         baseRevisionId: revision?.id ?? null,
         target
       })
-      if (!reply.ok) throw new Error(reply.error)
+      if (!reply.ok) {
+        setError(reply.error)
+        onDirty(dirty)
+        return
+      }
       setGenerated({ id: crypto.randomUUID(), content: reply.generatedContent, discussionKey })
       setDirty(true)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Specification generation failed.')
+    } catch {
+      setError('Specification generation failed.')
       onDirty(dirty)
     } finally {
       setPending(false)

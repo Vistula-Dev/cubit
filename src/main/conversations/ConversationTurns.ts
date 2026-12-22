@@ -18,7 +18,6 @@ import { UserFacingError } from '../UserFacingError.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { enterBranch } from './turnBranch.ts'
-import type { ImplementationWorkflow } from './workflows/ImplementationWorkflow.ts'
 import type { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
 import type { ReviewWorkflow } from './workflows/ReviewWorkflow.ts'
 import type { WorkflowContext } from './workflows/WorkflowContext.ts'
@@ -27,29 +26,26 @@ type SendRequest = Extract<ConversationRequest, { action: 'send' }>
 
 /** What a message continues: an Idea, a Run, the plan of a Work Item, or a plain chat. */
 type TurnSubject =
-  | { kind: 'idea'; idea: Idea }
+  | { kind: 'idea'; run?: undefined; item?: undefined; idea: Idea }
   | { kind: 'run'; run: Run; item: WorkItemData }
-  | { kind: 'planning'; item: WorkItemData }
-  | { kind: 'chat'; item?: undefined }
+  | { kind: 'planning'; run?: undefined; item: WorkItemData }
+  | { kind: 'chat'; run?: undefined; item?: undefined }
 
 /** Sends the messages that a user writes in a Conversation. */
 export class ConversationTurns {
   private readonly context: WorkflowContext
   private readonly planning: PlanningWorkflow
-  private readonly implementation: ImplementationWorkflow
   private readonly review: ReviewWorkflow
 
   constructor(
     context: WorkflowContext,
     workflows: {
       planning: PlanningWorkflow
-      implementation: ImplementationWorkflow
       review: ReviewWorkflow
     }
   ) {
     this.context = context
     this.planning = workflows.planning
-    this.implementation = workflows.implementation
     this.review = workflows.review
   }
 
@@ -114,8 +110,7 @@ export class ConversationTurns {
     const { sessions, store, directories, models, methods, runs, diffs, dependencies } =
       this.context
     const conversation = session.projection()
-    const run = subject.kind === 'run' ? subject.run : undefined
-    const item = 'item' in subject ? subject.item : undefined
+    const { run, item } = subject
     const target = run?.profile.target ?? conversation.target
     const available = target
       ? models.require(
@@ -136,9 +131,10 @@ export class ConversationTurns {
     const isKnown = sessions.get(session.id) === session
     const permission = turnPermission(subject, request)
     const readOnly = permission === 'restricted'
-    const checkout = run
-      ? await this.implementation.readyDirectory(item!.id)
-      : await directories.forConversation(conversation)
+    const checkout =
+      subject.kind === 'run'
+        ? await dependencies.workItemDirectory(subject.item.id)
+        : await directories.forConversation(conversation)
     const { cwd, discard } = request.branch
       ? await enterBranch(store, {
           branch: request.branch,
@@ -161,9 +157,9 @@ export class ConversationTurns {
         pinned: pinnedMethod(subject, conversation)
       })
       const before = readOnly ? null : await snapshotTree(cwd)
-      if (run) {
-        runs.claim(run.id)
-        await runs.reopen(session, item!.id, run)
+      if (subject.kind === 'run') {
+        runs.claim(subject.run.id)
+        await runs.reopen(session, subject.item.id, subject.run)
       }
       const estimate = item?.timeline.findLast(({ type }) => type === 'planning_started')
       await session.send({

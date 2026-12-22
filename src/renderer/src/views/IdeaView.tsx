@@ -1,3 +1,4 @@
+import { replyError } from '../../../shared/actionReply'
 import { IconButton } from '../components/IconButton'
 import { z } from 'zod'
 import { IdeaDelivery } from '../components/ideas/IdeaDelivery'
@@ -334,31 +335,26 @@ function useIdeaWorkspace(props: IdeaViewProps): {
       const reply = await props.state.request({
         action: 'focus',
         ideaId: props.idea.id,
-        ...(question ? { title: question.text.slice(0, 200) } : {})
+        ...(question
+          ? {
+              title: question.text.slice(0, 200),
+              target: conversations.find(({ id }) => id === selectedId)?.target ?? undefined
+            }
+          : {})
       })
       if (!reply) return
-      const id = reply.find((idea) => idea.id === props.idea.id)!.conversationIds.at(-1)!
-      onSelect(id)
-      if (question) {
-        const target = conversations.find((conversation) => conversation.id === selectedId)?.target
-        if (target) {
-          const selection = await window.api.conversations.request({
-            action: 'selectTarget',
-            conversationId: id,
-            target
-          })
-          if (!selection.ok) throw new Error(selection.error)
-        }
-        const sent = await window.api.conversations.request({
-          action: 'send',
-          conversationId: id,
-          prompt: question.text,
-          permission: 'restricted'
-        })
-        if (!sent.ok) throw new Error(sent.error)
-      }
-    } catch (cause) {
-      setResearchError(cause instanceof Error ? cause.message : 'Could not start research.')
+      const { conversationId } = reply
+      onSelect(conversationId)
+      if (!question) return
+      const sent = await window.api.conversations.request({
+        action: 'send',
+        conversationId,
+        prompt: question.text,
+        permission: 'restricted'
+      })
+      setResearchError(replyError(sent))
+    } catch {
+      setResearchError('Could not start research.')
     } finally {
       researchPending.current = false
     }

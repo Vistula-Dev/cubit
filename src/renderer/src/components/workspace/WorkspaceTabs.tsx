@@ -524,11 +524,8 @@ function useUnsavedTabSave(tabs: WorkspaceTabs): {
       }
       pending.proceed()
       tabs.resolve()
-    } catch (cause) {
-      setFailure({
-        pending,
-        error: cause instanceof Error ? cause.message : 'Could not save changes.'
-      })
+    } catch {
+      setFailure({ pending, error: 'Could not save changes.' })
     } finally {
       setBusy(false)
     }

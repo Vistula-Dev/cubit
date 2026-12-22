@@ -1,4 +1,4 @@
-import { nextOrdering } from '../../workItems/workItemCommands.ts'
+import { newWorkItem, nextOrdering } from '../../workItems/workItemCommands.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import {
@@ -8,7 +8,6 @@ import {
   type LinkPreview
 } from '../../../shared/integrations/taskSources/publication.ts'
 import type { SavedState } from '../../persistence/SavedState.ts'
-import { createWorkItemTimelineEntry } from '../../../shared/workItemTimeline.ts'
 import type {
   RemoteTask,
   TaskSourceAccount,
@@ -382,31 +381,22 @@ export class TaskSourcePublication {
         )
       )
         throw new TaskSourceError('This task is already linked.')
-      const item: WorkItemData = {
-        id: randomUUID(),
-        projectId: preview.projectId,
-        name: task.name,
-        description: task.description,
-        assistanceMode: true,
-        ordering: nextOrdering(
-          state.workItems.filter((item) => item.projectId === preview.projectId)
-        ),
-        timeline: [
-          createWorkItemTimelineEntry({
-            type: 'work_item_created',
-            description: `Imported after reviewing ${this.source.label} values and metadata authority.`
-          })
-        ],
-        promotion: null,
-        manualPlanningResult: null,
-        workspace: null,
-        implementationRuns: [],
-        reviewRuns: [],
-        externalTask: {
-          ...externalTask(task, preview.accountId, this.source.vendor),
-          touched: false
-        }
-      }
+      const item = newWorkItem(
+        {
+          projectId: preview.projectId,
+          name: task.name,
+          description: task.description,
+          assistanceMode: true,
+          ordering: nextOrdering(
+            state.workItems.filter((item) => item.projectId === preview.projectId)
+          ),
+          externalTask: {
+            ...externalTask(task, preview.accountId, this.source.vendor),
+            touched: false
+          }
+        },
+        `Imported after reviewing ${this.source.label} values and metadata authority.`
+      )
       return { ...state, workItems: [...state.workItems, item] }
     })
   }
