@@ -47,9 +47,11 @@ export class GitHubWorkspace {
       if (lines.length !== 1 || ref !== `refs/heads/${branch}` || !/^[0-9a-f]{40,64}$/.test(commit))
         throw new Error('Invalid remote branch response.')
       return commit
-    } catch {
+    } catch (cause) {
       throw new GitHubError(
-        'Could not verify the remote branch. Check Git credentials, repository access, and network, then refresh. Local work is preserved.'
+        'Could not verify the remote branch. Check Git credentials, repository access, and network, then refresh. Local work is preserved.',
+        'failed',
+        { cause }
       )
     }
   }
@@ -73,9 +75,11 @@ export class GitHubWorkspace {
         ],
         remoteOptions()
       )
-    } catch {
+    } catch (cause) {
       throw new GitHubError(
-        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Refresh before retrying; local work is preserved.'
+        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Refresh before retrying; local work is preserved.',
+        'failed',
+        { cause }
       )
     }
   }
@@ -83,9 +87,11 @@ export class GitHubWorkspace {
   async git(cwd: string, args: string[]): Promise<string> {
     try {
       return (await git(cwd, args, { timeout: 20_000, maxBuffer: 2_000_000 })).trim()
-    } catch {
+    } catch (cause) {
       throw new GitHubError(
-        'Git operation failed. Check the workspace, branch, and repository configuration.'
+        'Git operation failed. Check the workspace, branch, and repository configuration.',
+        'failed',
+        { cause }
       )
     }
   }
@@ -157,9 +163,11 @@ export class GitHubWorkspace {
         ],
         remoteOptions()
       )
-    } catch {
+    } catch (cause) {
       throw new GitHubError(
-        'Push did not complete. Check Git credentials, local push hooks, network, and non-fast-forward changes. For GitHub CLI HTTPS credentials, run gh auth setup-git. The remote may already have received the commit; refresh before retrying. Cubit never force-pushes.'
+        'Push did not complete. Check Git credentials, local push hooks, network, and non-fast-forward changes. For GitHub CLI HTTPS credentials, run gh auth setup-git. The remote may already have received the commit; refresh before retrying. Cubit never force-pushes.',
+        'failed',
+        { cause }
       )
     }
   }

@@ -1,16 +1,29 @@
 /** An error whose message was written for the user. Any other error is replaced in replies. */
 export class UserFacingError extends Error {}
 
-let report: (error: unknown) => void = () => {}
+/** Each error counts once, however many times it is rethrown and answered. */
+const reported = new WeakSet<object>()
+
+let report = (error: unknown): void => console.error('Unexpected application error:', error)
 
 /** Sets where errors go when the user sees only a general message instead of them. */
 export function reportUnexpectedErrors(reporter: (error: unknown) => void): void {
   report = reporter
 }
 
+/** Records a failure that no reply will carry. */
+export function reportUnexpectedError(error: unknown): void {
+  if (error instanceof UserFacingError) return
+  if (typeof error === 'object' && error !== null) {
+    if (reported.has(error)) return
+    reported.add(error)
+  }
+  report(error)
+}
+
 /** The message to show for an error, at most 300 characters long. Reports unexpected errors. */
 export function userMessage(error: unknown, fallback: string): string {
   if (error instanceof UserFacingError) return error.message.slice(0, 300)
-  report(error)
+  reportUnexpectedError(error)
   return fallback.slice(0, 300)
 }

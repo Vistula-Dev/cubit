@@ -20,7 +20,7 @@ import { ProviderStore } from './ProviderStore.ts'
 const maxCredentialBytes = 8192
 const credentialSchema = z.string().min(16).max(maxCredentialBytes).regex(/^\S+$/)
 
-type ProviderCommand = Exclude<ProviderRequest, { action: 'status' | 'usage' }>
+type ProviderCommand = Exclude<ProviderRequest, { action: 'state' | 'usage' }>
 
 export async function registerProviders(
   ipc: TrustedIpc,
@@ -47,7 +47,7 @@ export async function registerProviders(
     if (!request.success) return reply('Invalid provider request.')
     if (loadFailure) return reply(loadFailure)
     const command = request.data
-    if (command.action === 'status') return reply()
+    if (command.action === 'state') return reply()
     if (command.action === 'usage') {
       await manager.refreshAllowances()
       return reply()

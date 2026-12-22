@@ -33,7 +33,8 @@ export class SavedState {
     return project
   }
 
-  async save(
+  /** Changes the saved state unless `change` rejects it with a reason for the user. */
+  async updateOrReject(
     change: (state: PersistedAppState) => PersistenceResult<PersistedAppState>
   ): Promise<void> {
     const saved = await this.persistence.update(change)
@@ -41,11 +42,11 @@ export class SavedState {
   }
 
   async update(change: (state: PersistedAppState) => PersistedAppState): Promise<void> {
-    await this.save((state) => ({ ok: true, value: change(state) }))
+    await this.updateOrReject((state) => ({ ok: true, value: change(state) }))
   }
 
   /** Replaces one Work Item, or does nothing if it was deleted in the meantime. */
-  async change(id: string, change: (item: WorkItemData) => WorkItemData): Promise<void> {
+  async updateItem(id: string, change: (item: WorkItemData) => WorkItemData): Promise<void> {
     await this.update((state) => ({
       ...state,
       workItems: state.workItems.map((item) => (item.id === id ? change(item) : item))

@@ -157,7 +157,7 @@ export class WorkItemWorkspaces {
     workspace: WorkItemWorkspace
   ): Promise<void> {
     const { branch, baseCommit } = workspace
-    await this.store.save((state) => {
+    await this.store.updateOrReject((state) => {
       if (!state.workItems.some(({ id }) => id === workItemId))
         return rejectChange('Work Item was removed during Workspace creation.')
       const entry = createWorkItemTimelineEntry({

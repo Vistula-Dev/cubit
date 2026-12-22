@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultProviderConfig, type ProviderReply } from '../../src/shared/providers.ts'
 import { AgentRunSlot } from '../../src/main/AgentRunSlot.ts'
-import { SettingsStore } from '../../src/main/settings/SettingsStore.ts'
+import { openSettings } from '../support/settings'
 import type { TrustedIpc } from '../../src/main/TrustedIpc.ts'
 
 const showOpenDialog = jest.fn()
@@ -24,8 +24,7 @@ let request: (input: unknown) => Promise<ProviderReply>
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'cubit-providers-ipc-'))
-  const settings = new SettingsStore(directory)
-  await settings.load()
+  const settings = await openSettings(directory)
   const ipc = {
     handle: (_channel: string, handler: typeof request) => (request = handler)
   } as unknown as TrustedIpc

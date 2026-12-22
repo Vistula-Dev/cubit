@@ -4,8 +4,9 @@ import { requestedAction } from '../../shared/actionReply.ts'
 import { clickUpReplySchema } from '../../shared/integrations/clickup/contracts.ts'
 import { githubIssuesReplySchema } from '../../shared/integrations/github/issues.ts'
 import {
-  githubBranchRequestSchema,
-  githubReplySchema
+  githubReplySchema,
+  githubRequestSchema,
+  type GitHubReply
 } from '../../shared/integrations/github/contracts.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
@@ -24,7 +25,10 @@ import type {
 } from './github/pullRequestDescription.ts'
 import { GitHubBranchPublication } from './github/GitHubBranchPublication.ts'
 import { GitHubClient } from './github/GitHubClient.ts'
+import { GitHubConnection } from './github/GitHubConnection.ts'
 import { GitHubIssuesService } from './github/GitHubIssuesService.ts'
+import { GitHubPrerequisites } from './github/GitHubPrerequisites.ts'
+import { GitHubPullRequests } from './github/GitHubPullRequests.ts'
 import { GitHubService } from './github/GitHubService.ts'
 import { GitHubStore } from './github/GitHubStore.ts'
 import { GitHubWorkspace } from './github/GitHubWorkspace.ts'
@@ -59,6 +63,8 @@ export function registerIntegrations(
 ): Integrations {
   const store = new GitHubStore(directory)
   const client = new GitHubClient()
+  const connection = new GitHubConnection(store, client, projects)
+  const prerequisites = new GitHubPrerequisites(store, client, connection, persistence)
   const workspace = new GitHubWorkspace()
   const summarize = async (input: PullRequestSummaryInput): Promise<PullRequestSummaries> => {
     const reservation = randomUUID()
@@ -83,19 +89,27 @@ export function registerIntegrations(
   const publication = new GitHubBranchPublication(
     store,
     client,
+    connection,
     projects,
     persistence,
     workspace,
     () => settings.snapshot().settings['github.autoPublishBranches'],
     githubChanged
   )
-  const github = new GitHubService(store, client, projects, persistence, {
+  const pullRequests = new GitHubPullRequests(store, client, connection, projects, persistence, {
     workspace,
-    changed: githubChanged,
     runActive: () => runs.active,
     pullRequestTarget: () => settings.snapshot().settings['github.pullRequestTarget'],
     summarize
   })
+  const github = new GitHubService(client, connection, pullRequests, githubChanged)
+  const answerGitHub = async (input: unknown): Promise<GitHubReply> => {
+    const { data: request } = githubRequestSchema.safeParse(input)
+    if (!request) return { ok: false, error: 'Invalid GitHub integration request.' }
+    return request.action === 'branchStatus' || request.action === 'publishBranch'
+      ? publication.request(request)
+      : github.request(request)
+  }
   const trackersChanged = (): void => {
     ipc.broadcast('integrations:clickup-changed')
     ipc.broadcast('integrations:github-issues-changed')
@@ -116,11 +130,9 @@ export function registerIntegrations(
   ipc.handle('integrations:github-issues', async (input) =>
     githubIssuesReplySchema(requestedAction(input)).parse(await issues.request(input))
   )
-  ipc.handle('integrations:github', async (input) => {
-    const request = requestedAction(input)
-    const service = githubBranchRequestSchema.safeParse(input).success ? publication : github
-    return githubReplySchema(request).parse(await service.request(input))
-  })
+  ipc.handle('integrations:github', async (input) =>
+    githubReplySchema(requestedAction(input)).parse(await answerGitHub(input))
+  )
   return {
     projectHooks: {
       workspaceCreated: (workItemId) => publication.workspaceCreated(workItemId),
@@ -128,8 +140,7 @@ export function registerIntegrations(
         await clickup.prepareTaskForExecution(workItemId)
         await issues.prepareTaskForExecution(workItemId)
       },
-      codeDependencyEvidence: (projectId, blockers) =>
-        github.codeDependencyEvidence(projectId, blockers)
+      codeDependencyEvidence: (projectId, blockers) => prerequisites.evidence(projectId, blockers)
     },
     close: async () => {
       await clickup.close()

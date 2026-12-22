@@ -123,7 +123,7 @@ export class ConversationSessions {
 
   async delete(id: string): Promise<void> {
     this.sessions.delete(id)
-    await this.store.save((state) => ({
+    await this.store.updateOrReject((state) => ({
       ok: true,
       value: { ...state, conversations: state.conversations.filter((record) => record.id !== id) }
     }))
@@ -132,7 +132,7 @@ export class ConversationSessions {
 
   async save(conversation: Conversation): Promise<void> {
     const { id, workItemId, projectId } = conversation
-    await this.store.save((state) => {
+    await this.store.updateOrReject((state) => {
       if (workItemId && !state.workItems.some((item) => item.id === workItemId)) {
         this.sessions.delete(id)
         return rejectChange('The Work Item was deleted.')

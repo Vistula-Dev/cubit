@@ -121,7 +121,7 @@ export class PlanningWorkflow {
       workItemId: item.id,
       updatedAt: new Date().toISOString()
     }
-    await store.save((state) => {
+    await store.updateOrReject((state) => {
       if (!state.projects.some(({ id }) => id === projectId))
         return rejectChange('Project was not found.')
       if (state.conversations.find(({ id }) => id === conversationId)?.workItemId)
@@ -265,7 +265,7 @@ export class PlanningWorkflow {
       workItemId,
       purpose: 'planning' as const
     }
-    await store.save((current) => {
+    await store.updateOrReject((current) => {
       if (!current.workItems.some(({ id, assistanceMode }) => id === workItemId && assistanceMode))
         return rejectChange('Work Item was not found.')
       if (
@@ -377,7 +377,7 @@ export class PlanningWorkflow {
       createdAt: new Date().toISOString(),
       methods: { ...input.methods, planning: planning ?? emptySkillMethod('planning') }
     }
-    await store.change(item.id, (current) => {
+    await store.updateItem(item.id, (current) => {
       if (current.executionInput?.id !== input.id)
         throw new SkillMethodError('The accepted Idea input changed. Retry restarting planning.')
       return { ...current, executionInput }
@@ -397,7 +397,7 @@ export class PlanningWorkflow {
   /** Adds an entry unless an earlier session of the application already recorded it. */
   private async record(workItemId: string, entry: WorkItemTimelineEntryInput): Promise<void> {
     const { store, sessions } = this.context
-    await store.change(workItemId, (item) =>
+    await store.updateItem(workItemId, (item) =>
       item.timeline.some((existing) => reportsSame(entry, existing))
         ? item
         : appendToTimeline(item, entry)

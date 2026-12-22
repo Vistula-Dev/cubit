@@ -1,6 +1,7 @@
 import { dialog } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import { diagnosticRequestSchema, type DiagnosticReply } from '../../shared/diagnostics.ts'
+import { userMessage } from '../UserFacingError.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
 import type { DiagnosticService } from './DiagnosticService.ts'
 
@@ -52,12 +53,14 @@ export function registerDiagnostics(ipc: TrustedIpc, service: DiagnosticService)
         }
       }
       return service.snapshot()
-    } catch {
+    } catch (error) {
       return {
         ...service.snapshot(),
         ok: false,
-        error:
+        error: userMessage(
+          error,
           'Diagnostic request could not be completed. Check local storage access and try again.'
+        )
       }
     }
   })

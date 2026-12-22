@@ -13,23 +13,30 @@ export interface ProviderStatuses {
 export function useProviderStatuses(enabled = true): ProviderStatuses {
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
   const [error, setError] = useState<string | null>(null)
-  const send = useCallback(async (request: ProviderRequest): Promise<void> => {
+  const [pollError, setPollError] = useState<string | null>(null)
+  const request = useCallback(async (input: ProviderRequest): Promise<string | null> => {
     try {
-      const reply = await window.api.providers.request(request)
+      const reply = await window.api.providers.request(input)
       setStatuses(reply.statuses)
-      setError(replyError(reply))
+      return replyError(reply)
     } catch {
-      setError('Provider controls are unavailable. Open this application in Electron.')
+      return 'Provider controls are unavailable. Open this application in Electron.'
     }
   }, [])
+  const send = useCallback(
+    async (input: ProviderRequest): Promise<void> => setError(await request(input)),
+    [request]
+  )
   useEffect(() => {
     if (!enabled) return
-    const initial = setTimeout(() => void send({ action: 'status' }), 0)
-    const timer = setInterval(() => void send({ action: 'status' }), 1000)
+    // A poll must not clear the error of the last command.
+    const poll = (): void => void request({ action: 'state' }).then(setPollError)
+    const initial = setTimeout(poll, 0)
+    const timer = setInterval(poll, 1000)
     return () => {
       clearTimeout(initial)
       clearInterval(timer)
     }
-  }, [enabled, send])
-  return { statuses, error, send }
+  }, [enabled, request])
+  return { statuses, error: error ?? pollError, send }
 }

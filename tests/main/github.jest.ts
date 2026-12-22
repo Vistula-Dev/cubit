@@ -9,7 +9,12 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import { GitHubClient } from '../../src/main/integrations/github/GitHubClient'
+import { GitHubConnection } from '../../src/main/integrations/github/GitHubConnection'
 import { GitHubError } from '../../src/main/integrations/github/GitHubError'
+import {
+  GitHubPullRequests,
+  type PullRequestOptions
+} from '../../src/main/integrations/github/GitHubPullRequests'
 import { GitHubService } from '../../src/main/integrations/github/GitHubService'
 import { GitHubStore } from '../../src/main/integrations/github/GitHubStore'
 import { GitHubWorkspace } from '../../src/main/integrations/github/GitHubWorkspace.ts'
@@ -187,6 +192,19 @@ interface GitHubFixture {
   switchAccount: (id: number) => void
 }
 
+function createService(
+  parts: Pick<GitHubFixture, 'store' | 'client' | 'projects' | 'persistence'>,
+  pullRequestOptions: PullRequestOptions
+): GitHubService {
+  const { store, client, projects, persistence } = parts
+  const connection = new GitHubConnection(store, client, projects)
+  return new GitHubService(
+    client,
+    connection,
+    new GitHubPullRequests(store, client, connection, projects, persistence, pullRequestOptions)
+  )
+}
+
 async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
   const repository = join(directory, 'repository')
   await execute('git', ['init', '-b', 'main', repository])
@@ -361,7 +379,7 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
   const workspace = new GitHubWorkspace()
   const push = jest.spyOn(workspace, 'push').mockResolvedValue()
   const client = new GitHubClient(fetcher)
-  const service = new GitHubService(store, client, projects, persistence, { ...options, workspace })
+  const service = createService({ store, client, projects, persistence }, { ...options, workspace })
   const binding = await service.request({
     action: 'bind',
     projectId,
@@ -415,9 +433,9 @@ test('repository setup discovers its actual default branch without saving a bind
   expect(await f.service.request({ ...request, projectId: randomUUID() })).toMatchObject({
     ok: false
   })
-  expect(await f.service.request({ ...request, owner: 'arbitrary-owner' })).toMatchObject({
-    ok: false
-  })
+  expect(githubRequestSchema.safeParse({ ...request, owner: 'arbitrary-owner' }).success).toBe(
+    false
+  )
   f.failRead()
   expect(await f.service.request(request)).toMatchObject({
     ok: false,
@@ -459,7 +477,7 @@ test('concurrent publication readiness checks do not start summary agents or cac
     preview: { body: expect.stringContaining('Implemented the requested feature.') }
   })
   expect(summarize).toHaveBeenCalledTimes(1)
-  const busy = new GitHubService(f.store, f.client, f.projects, f.persistence, {
+  const busy = createService(f, {
     ...options,
     runActive: () => true
   })
@@ -759,7 +777,7 @@ test('preview uses the preferred target and falls back to the Project default wi
       preview: { defaultTargetBranch: 'main' }
     })
     let preference: Preferences['github.pullRequestTarget'] = 'project-default'
-    const service = new GitHubService(f.store, f.client, f.projects, f.persistence, {
+    const service = createService(f, {
       ...options,
       pullRequestTarget: () => preference
     })
@@ -782,7 +800,7 @@ test('PR observations record draft, review, closure and merge once across refres
   expect(
     await f.service.request({ action: 'linkPullRequest', number: 42, ...context })
   ).toMatchObject({ ok: true })
-  const service = new GitHubService(f.store, f.client, f.projects, f.persistence, options)
+  const service = createService(f, options)
   const refresh = async (): Promise<void> => {
     const replies = await Promise.all([
       service.request({ action: 'syncWorkItem', ...context }),

@@ -185,7 +185,7 @@ export class IdeaDeliveryService {
       } else if (command.action === 'adoptSpecification') {
         await this.adopt(command)
       } else {
-        await this.store.save((state) => {
+        await this.store.updateOrReject((state) => {
           const idea = structuredClone(activeIdea(state, command.ideaId))
           if (command.action === 'saveBreakdown') {
             const revision = reviewedSpecification(idea, command.revisionId)
@@ -274,7 +274,7 @@ export class IdeaDeliveryService {
     }
     validateProposal(proposal, revision, false)
     await this.conversations.flushIdle(idea.conversationIds, discussionBusyMessage)
-    await this.store.save((state) => {
+    await this.store.updateOrReject((state) => {
       active.assertActive()
       const current = activeIdea(state, idea.id)
       if (
@@ -313,7 +313,7 @@ export class IdeaDeliveryService {
     if (!idea.projectId) throw new UserFacingError('Attach one Project before creating Work Items.')
     validateProposal(proposal, reviewedSpecification(idea, proposal.specificationRevisionId), true)
     const methods = await this.generation.captureExecutionMethods(idea, command.conversationId)
-    await this.store.save((state) => {
+    await this.store.updateOrReject((state) => {
       const current = structuredClone(activeIdea(state, idea.id))
       const latest = current.breakdowns?.find(({ id }) => id === command.breakdownId)
       if (latest?.batch) return { ok: true, value: state }
@@ -367,7 +367,7 @@ export class IdeaDeliveryService {
       .map((c) => c.id)
     const busyMessage = 'Stop active Planning before adopting changed inputs.'
     await this.conversations.whileIdle(ids, busyMessage, async () => {
-      await this.store.save((state) => {
+      await this.store.updateOrReject((state) => {
         const idea = activeIdea(state, command.ideaId)
         const revision = reviewedSpecification(idea, command.revisionId)
         const item = state.workItems.find(({ id }) => id === command.workItemId)

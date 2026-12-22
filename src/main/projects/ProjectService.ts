@@ -111,11 +111,11 @@ export class ProjectService {
           throw new UserFacingError(
             'The Project cannot be deleted during an active Conversation Turn.'
           )
-        await this.store.save((state) => withoutProject(command.projectId, state))
+        await this.store.updateOrReject((state) => withoutProject(command.projectId, state))
         this.hooks.projectDeleted(command.projectId)
         return undefined
       default:
-        await this.store.save((state) => applyWorkItemCommand(command, state))
+        await this.store.updateOrReject((state) => applyWorkItemCommand(command, state))
         if (command.action === 'deleteWorkItem') this.hooks.workItemDeleted(command.workItemId)
         return undefined
     }
@@ -136,7 +136,7 @@ export class ProjectService {
       commitInstructions: ''
     }
     try {
-      await this.store.save((state) => ({
+      await this.store.updateOrReject((state) => ({
         ok: true,
         value: { ...state, projects: [...state.projects, project] }
       }))
@@ -156,7 +156,7 @@ export class ProjectService {
     await Promise.all(
       (command.standardsFiles ?? []).map((path) => resolveStandardFile(repositoryLocation, path))
     )
-    await this.store.save((state) =>
+    await this.store.updateOrReject((state) =>
       state.projects.some(({ id }) => id === projectId)
         ? {
             ok: true,

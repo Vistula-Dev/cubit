@@ -72,7 +72,7 @@ export const settingsPatchSchema = z
     providers: z.partialRecord(z.enum(providerIds), providerConfigSchema).optional()
   })
 export const settingsRequestSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('read') }).strict(),
+  z.object({ action: z.literal('state') }).strict(),
   z.object({ action: z.literal('resetAll') }).strict(),
   z.object({ action: z.literal('openFile') }).strict(),
   z.object({ action: z.literal('patch'), patch: settingsPatchSchema }).strict(),
@@ -90,7 +90,7 @@ const settingsReplies = {
   failure: settingsState,
   actions: {}
 } satisfies ReplyContract
-export const settingsReplySchema = replySchemaFor(settingsReplies, { action: 'read' })
+export const settingsReplySchema = replySchemaFor(settingsReplies, { action: 'state' })
 export type SettingsRequest = z.infer<typeof settingsRequestSchema>
 /** The settings in effect, also when a request failed or the file holds invalid settings. */
 export type SettingsReply = ActionReply<typeof settingsReplies, SettingsRequest['action']>

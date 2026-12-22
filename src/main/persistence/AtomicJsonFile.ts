@@ -75,16 +75,6 @@ export class AtomicJsonFile<T extends VersionedDocument> {
   }
 
   async write(document: T): Promise<PersistenceResult<void>> {
-    if (!hasCurrentSchemaVersion(document, this.schemaVersion)) {
-      return {
-        ok: false,
-        error: {
-          code: 'incompatible',
-          message: 'Refusing to overwrite persisted data with an unsupported schema version.'
-        }
-      }
-    }
-
     const savedDocument = {
       ...document,
       savedAt: new Date().toISOString(),
@@ -164,15 +154,4 @@ function isCurrentSchemaVersion(
   schemaVersion: PersistenceSchemaVersion
 ): boolean {
   return version.major === schemaVersion.major && version.minor === schemaVersion.minor
-}
-
-function hasCurrentSchemaVersion(
-  document: unknown,
-  schemaVersion: PersistenceSchemaVersion
-): boolean {
-  return (
-    isRecord(document) &&
-    isSchemaVersion(document.schemaVersion) &&
-    isCurrentSchemaVersion(document.schemaVersion, schemaVersion)
-  )
 }

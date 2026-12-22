@@ -5,7 +5,6 @@ import { AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
 import {
   appStateDocumentSchema,
   PERSISTENCE_SCHEMA_VERSION,
-  persistedAppStateSchema,
   type AppStateDocument,
   type PersistedAppState
 } from './schemas.ts'
@@ -113,12 +112,6 @@ export class PersistenceService {
     state: PersistedAppState,
     previous: PersistedAppState
   ): Promise<PersistenceResult<void>> {
-    if (!persistedAppStateSchema.safeParse(state).success) {
-      return {
-        ok: false,
-        error: { code: 'invalid', message: 'Refusing to save invalid application state.' }
-      }
-    }
     const result = await this.stateFile.write({
       ...state,
       schemaVersion: PERSISTENCE_SCHEMA_VERSION

@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import type { ProjectReply } from './projects.ts'
 
 export const workspaceWindowBoundsSchema = z.object({
   x: z.number().int(),
@@ -21,5 +20,4 @@ export interface WorkspaceWindowAPI {
   open: (request: WorkspaceWindowRequest) => Promise<WorkspaceWindowReply>
   close: () => Promise<WorkspaceWindowReply>
   onCloseRequested: (listener: () => void) => () => void
-  onProjectsChanged: (listener: (reply: ProjectReply<'state'>) => void) => () => void
 }

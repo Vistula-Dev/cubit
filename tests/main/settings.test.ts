@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { SettingsStore } from '../../src/main/settings/SettingsStore.ts'
+import { openSettings } from '../support/settings.ts'
 import { ProviderStore } from '../../src/main/providers/ProviderStore.ts'
 import {
   defaultSettings,
@@ -17,8 +18,7 @@ import { waitFor } from '../support/waitFor.ts'
 test('font preferences have independent defaults and persist selected families and manual fallbacks', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {
-    const store = new SettingsStore(directory)
-    await store.load()
+    const store = await openSettings(directory)
     assert.equal(store.snapshot().settings['appearance.fontFamily'], "'JetBrains Mono', monospace")
     assert.equal(store.snapshot().settings['appearance.chatFontFamily'], 'Inter, sans-serif')
     assert.equal(
@@ -37,8 +37,7 @@ test('font preferences have independent defaults and persist selected families a
       await assert.rejects(store.patch({ 'appearance.chatFontFamily': value }))
       await assert.rejects(store.patch({ 'appearance.codeFontFamily': value }))
     }
-    const restored = new SettingsStore(directory)
-    await restored.load()
+    const restored = await openSettings(directory)
     for (const key of Object.keys(fonts) as (keyof typeof fonts)[]) {
       assert.equal(restored.snapshot().settings[key], fonts[key])
     }
@@ -50,8 +49,7 @@ test('font preferences have independent defaults and persist selected families a
 test('settings validate known keys, use defaults, and patch without resetting other preferences', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {
-    const store = new SettingsStore(directory)
-    await store.load()
+    const store = await openSettings(directory)
     assert.deepEqual(store.snapshot().settings, defaultSettings)
     assert.equal(store.snapshot().settings['workItem.richTextControls'], true)
     assert.equal(store.snapshot().settings['search.fuzzy'], true)
@@ -89,8 +87,7 @@ test('settings validate known keys, use defaults, and patch without resetting ot
     assert.deepEqual(store.snapshot().settings['planning.estimateTarget'], estimateTarget)
     assert.deepEqual(store.snapshot().settings['planning.planningTarget'], planningTarget)
     assert.deepEqual(store.snapshot().settings['implementation.target'], planningTarget)
-    const restored = new SettingsStore(directory)
-    await restored.load()
+    const restored = await openSettings(directory)
     assert.deepEqual(restored.snapshot().settings, store.snapshot().settings)
   } finally {
     await rm(directory, { recursive: true, force: true })
@@ -100,13 +97,12 @@ test('settings validate known keys, use defaults, and patch without resetting ot
 test('JSON edits reject conflicts and invalid values without changing the file; omitted keys reset to defaults', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {
-    const store = new SettingsStore(directory)
-    await store.load()
+    const store = await openSettings(directory)
     const original = store.snapshot().text
     await store.patch({ 'appearance.fontSize': 19 })
     const current = store.snapshot().text
     await assert.rejects(store.write('{}', original), /changed while/)
-    await assert.rejects(store.write('{', current), SyntaxError)
+    await assert.rejects(store.write('{', current), /Invalid settings JSON/)
     await assert.rejects(store.write('{"terminal.fontSize":0}', current))
     assert.equal(await readFile(store.path, 'utf8'), current)
     store.connect({
@@ -126,9 +122,8 @@ test('JSON edits reject conflicts and invalid values without changing the file; 
 
 test('external edits notify subscribers, keep last valid settings on errors, and recover after repair', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
-  const store = new SettingsStore(directory)
+  const store = await openSettings(directory)
   try {
-    await store.load()
     let notifications = 0
     store.subscribe(() => notifications++)
     store.watch()
@@ -156,8 +151,7 @@ test('provider choices stay in settings and the encrypted credential stays out o
       encryptString: (value: string) => Buffer.from(`encrypted:${value}`),
       decryptString: (value: Buffer) => value.toString().slice(10)
     }
-    const settings = new SettingsStore(directory)
-    await settings.load()
+    const settings = await openSettings(directory)
     const providers = new ProviderStore(directory, storage, settings)
     await providers.load()
     await providers.setCredential('test-secret')
@@ -169,8 +163,7 @@ test('provider choices stay in settings and the encrypted credential stays out o
     assert.equal(settings.snapshot().text.includes('test-secret'), false)
     await providers.configure('ollama', { ...providers.config('ollama'), port: 11437 })
     assert.equal(settings.snapshot().settings.providers.ollama.port, 11437)
-    const restored = new SettingsStore(directory)
-    await restored.load()
+    const restored = await openSettings(directory)
     assert.equal(restored.snapshot().settings.providers.ollama.port, 11437)
   } finally {
     await rm(directory, { recursive: true, force: true })
@@ -180,8 +173,7 @@ test('provider choices stay in settings and the encrypted credential stays out o
 test('rejected runtime changes preserve accepted settings and malformed startup files remain recoverable', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {
-    const store = new SettingsStore(directory)
-    await store.load()
+    const store = await openSettings(directory)
     store.connect({
       beforeChange: async () => {
         throw new Error('Provider is busy.')
@@ -194,8 +186,7 @@ test('rejected runtime changes preserve accepted settings and malformed startup 
     )
     assert.equal(await readFile(store.path, 'utf8'), original)
     await writeFile(store.path, '{broken')
-    const restarted = new SettingsStore(directory)
-    await restarted.load()
+    const restarted = await openSettings(directory)
     assert.match(replyError(restarted.snapshot()) ?? '', /Invalid settings JSON/)
     assert.equal(await readFile(store.path, 'utf8'), '{broken')
     await restarted.write('{}', '{broken')
@@ -208,13 +199,11 @@ test('rejected runtime changes preserve accepted settings and malformed startup 
 test('repository location preference defaults, persists, validates, and resets', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {
-    const store = new SettingsStore(directory)
-    await store.load()
+    const store = await openSettings(directory)
     const key = 'projects.defaultRepositoryLocation'
     assert.equal(store.snapshot().settings[key], '~/CubitProjects')
     await store.patch({ [key]: join(directory, 'custom repositories') })
-    const restored = new SettingsStore(directory)
-    await restored.load()
+    const restored = await openSettings(directory)
     assert.equal(restored.snapshot().settings[key], join(directory, 'custom repositories'))
     for (const value of ['', ' ', 'x'.repeat(4097)]) {
       await assert.rejects(restored.patch({ [key]: value }))
@@ -223,6 +212,18 @@ test('repository location preference defaults, persists, validates, and resets',
     await store.refresh()
     assert.equal(store.snapshot().settings[key], '~/CubitProjects')
     assert.equal(settingsSchema.parse({})[key], '~/CubitProjects')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('settings refuse changes until the services that must accept them are connected', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
+  try {
+    const store = new SettingsStore(directory)
+    await store.load()
+    await assert.rejects(store.patch({ 'search.fuzzy': false }), /until Cubit has started/)
+    assert.equal(store.snapshot().settings['search.fuzzy'], true)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

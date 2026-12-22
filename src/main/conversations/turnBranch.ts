@@ -62,7 +62,7 @@ export async function enterBranch(
   await git(cwd, ['switch', branch])
   if (!owned && item?.workspace)
     try {
-      await store.change(item.id, (current) =>
+      await store.updateItem(item.id, (current) =>
         current.workspace
           ? {
               ...current,

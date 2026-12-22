@@ -109,7 +109,7 @@ export const providerStatusSchema = z
   .strict()
 export type ProviderStatus = z.infer<typeof providerStatusSchema>
 export const providerRequestSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('status') }).strict(),
+  z.object({ action: z.literal('state') }).strict(),
   z.object({ action: z.literal('usage') }).strict(),
   z
     .object({
@@ -139,7 +139,7 @@ const providerReplies = {
   failure: providerState,
   actions: {}
 } satisfies ReplyContract
-export const providerReplySchema = replySchemaFor(providerReplies, { action: 'status' })
+export const providerReplySchema = replySchemaFor(providerReplies, { action: 'state' })
 /** The current provider statuses, also when a request failed. */
 export type ProviderReply = ActionReply<typeof providerReplies, ProviderRequest['action']>
 export interface ProviderAPI {

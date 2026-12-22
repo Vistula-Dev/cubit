@@ -83,7 +83,7 @@ export class ReviewWorkflow {
           purpose: 'review',
           title: `${source.title.replace(/ - Implementation$/, '')} - Review`
         }))
-      await store.change(workItemId, (item) =>
+      await store.updateItem(workItemId, (item) =>
         appendToTimeline(
           {
             ...item,
@@ -265,7 +265,7 @@ export class ReviewWorkflow {
           type: 'task_completed',
           description: 'Implementation accepted after Review.'
         })
-      await this.context.store.change(review.item.id, (item) =>
+      await this.context.store.updateItem(review.item.id, (item) =>
         changeRun(appendToTimeline(item, ...entries), review.run.id, (run) => ({
           ...run,
           status: 'completed',
@@ -469,7 +469,7 @@ export class ReviewWorkflow {
 
   private async record(workItemId: string, entry: WorkItemTimelineEntryInput): Promise<void> {
     const { store, sessions } = this.context
-    await store.change(workItemId, (item) => appendToTimeline(item, entry))
+    await store.updateItem(workItemId, (item) => appendToTimeline(item, entry))
     await sessions.announceWhere((conversation) => conversation.workItemId === workItemId)
   }
 }

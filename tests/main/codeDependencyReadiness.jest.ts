@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { PersistenceService } from '../../src/main/persistence/PersistenceService.ts'
-import { GitHubWorkspace } from '../../src/main/integrations/github/GitHubWorkspace.ts'
 import { ProjectService } from '../../src/main/projects/ProjectService.ts'
 import { emptySkillMethod } from '../../src/shared/skillMethods.ts'
 import type { CodeDependencyEvidence } from '../../src/main/workItems/codeDependencyReadiness.ts'
 import { GitHubStore } from '../../src/main/integrations/github/GitHubStore.ts'
 import { GitHubClient } from '../../src/main/integrations/github/GitHubClient.ts'
-import { GitHubService } from '../../src/main/integrations/github/GitHubService.ts'
+import { GitHubConnection } from '../../src/main/integrations/github/GitHubConnection.ts'
+import { GitHubPrerequisites } from '../../src/main/integrations/github/GitHubPrerequisites.ts'
 import { createWorkItemTimelineEntry } from '../../src/shared/workItemTimeline.ts'
 
 const execute = promisify(execFile)
@@ -159,39 +159,33 @@ test('code prerequisites require fresh delivery and a containing committed base 
         default_branch: 'main'
       })
     })
-    const github = new GitHubService(store, client, projects, persistence, {
-      workspace: new GitHubWorkspace(),
-      runActive: () => false,
-      pullRequestTarget: () => 'project-default',
-      summarize: async () => {
-        throw new Error('No summary expected.')
-      }
-    })
-    expect(await github.codeDependencyEvidence(projectId, [blocker.id])).toEqual({
+    const prerequisites = new GitHubPrerequisites(
+      store,
+      client,
+      new GitHubConnection(store, client, projects),
+      persistence
+    )
+    expect(await prerequisites.evidence(projectId, [blocker.id])).toEqual({
       targetCommit: prerequisite,
       mergeCommits: { [blocker.id]: prerequisite }
     })
     pr.base.ref = 'other'
-    await expect(github.codeDependencyEvidence(projectId, [blocker.id])).rejects.toThrow(
+    await expect(prerequisites.evidence(projectId, [blocker.id])).rejects.toThrow(
       'configured GitHub target'
     )
     pr.base.ref = 'main'
     pr.merged_at = null
-    await expect(github.codeDependencyEvidence(projectId, [blocker.id])).rejects.toThrow(
-      'must be merged'
-    )
+    await expect(prerequisites.evidence(projectId, [blocker.id])).rejects.toThrow('must be merged')
     pr.merged_at = new Date().toISOString()
     pr.merge_commit_sha = null
-    await expect(github.codeDependencyEvidence(projectId, [blocker.id])).rejects.toThrow(
-      'must be merged'
-    )
+    await expect(prerequisites.evidence(projectId, [blocker.id])).rejects.toThrow('must be merged')
     pr.merge_commit_sha = prerequisite
     changedTarget = true
-    await expect(github.codeDependencyEvidence(projectId, [blocker.id])).rejects.toThrow(
+    await expect(prerequisites.evidence(projectId, [blocker.id])).rejects.toThrow(
       'changed during verification'
     )
     offline = true
-    await expect(github.codeDependencyEvidence(projectId, [blocker.id])).rejects.toThrow(
+    await expect(prerequisites.evidence(projectId, [blocker.id])).rejects.toThrow(
       'could not be verified'
     )
     const evidence: CodeDependencyEvidence = {

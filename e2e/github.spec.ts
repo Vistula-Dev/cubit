@@ -945,7 +945,9 @@ test('GitHub automatic branch publication preference is enabled by default and c
   await settings.getByRole('button', { name: 'Save', exact: true }).click()
   const saved = await page.evaluate(
     async () =>
-      (await window.api.settings.request({ action: 'read' })).settings['github.autoPublishBranches']
+      (await window.api.settings.request({ action: 'state' })).settings[
+        'github.autoPublishBranches'
+      ]
   )
   expect(saved).toBe(false)
   await page.keyboard.press('Escape')
@@ -973,7 +975,9 @@ test('GitHub pull request target preference defaults to Project and persists sou
   expect(
     await page.evaluate(
       async () =>
-        (await window.api.settings.request({ action: 'read' })).settings['github.pullRequestTarget']
+        (await window.api.settings.request({ action: 'state' })).settings[
+          'github.pullRequestTarget'
+        ]
     )
   ).toBe('work-item-source')
   await page.keyboard.press('Escape')

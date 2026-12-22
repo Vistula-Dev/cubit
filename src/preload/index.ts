@@ -8,7 +8,7 @@ import {
   conversationRequestSchema,
   conversationSkillsEventSchema
 } from '../shared/conversations'
-import { diagnosticReplySchema, diagnosticRequestSchema } from '../shared/diagnostics'
+import { diagnosticReplySchema } from '../shared/diagnostics'
 import { editingRequestSchema, textContextMenuSchema } from '../shared/editing'
 import { ideaReplySchema, ideaRequestSchema } from '../shared/ideas'
 import {
@@ -25,8 +25,8 @@ import {
   type GitHubIssuesRequest
 } from '../shared/integrations/github/issues'
 import { projectReplySchema, projectRequestSchema } from '../shared/projects'
-import { providerReplySchema, providerRequestSchema } from '../shared/providers'
-import { settingsReplySchema, settingsRequestSchema } from '../shared/settings'
+import { providerReplySchema } from '../shared/providers'
+import { settingsReplySchema } from '../shared/settings'
 import { terminalEventSchema, terminalReplySchema, terminalRequestSchema } from '../shared/terminal'
 import {
   workspaceWindowReplySchema,
@@ -34,17 +34,16 @@ import {
 } from '../shared/workspaceWindows'
 import { workspaceToolReplySchema, workspaceToolRequestSchema } from '../shared/workspaceTools'
 
-/** Calls a channel that answers with its current state even when the request failed. */
+/** Calls a channel that answers every request, even an invalid one, with its current state. */
 async function invoke<Reply>(
   channel: string,
-  request: z.ZodType,
   reply: z.ZodType<Reply>,
   input: unknown
 ): Promise<Reply> {
-  return reply.parse(await ipcRenderer.invoke(channel, request.parse(input)))
+  return reply.parse(await ipcRenderer.invoke(channel, input))
 }
 
-/** Calls a channel that reports failures in its reply, so an invalid request does too. */
+/** Calls a channel that has no state to answer with, so an invalid request never reaches it. */
 async function ask<Reply>(
   channel: string,
   subject: string,
@@ -80,12 +79,11 @@ const signalSchema = z.unknown()
 const api: AppApi = {
   appUpdates: {
     request: (request) =>
-      invoke('app-updates:request', appUpdateRequestSchema, appUpdateStateSchema, request),
+      invoke('app-updates:request', appUpdateStateSchema, appUpdateRequestSchema.parse(request)),
     onState: (listener) => listen('app-updates:state', appUpdateStateSchema, listener)
   },
   diagnostics: {
-    request: (request) =>
-      invoke('diagnostics:request', diagnosticRequestSchema, diagnosticReplySchema, request)
+    request: (request) => invoke('diagnostics:request', diagnosticReplySchema, request)
   },
   editing: {
     execute: async (request) =>
@@ -136,8 +134,7 @@ const api: AppApi = {
     }
   },
   settings: {
-    request: (request) =>
-      invoke('settings:request', settingsRequestSchema, settingsReplySchema, request),
+    request: (request) => invoke('settings:request', settingsReplySchema, request),
     onChanged: (listener) => listen('settings:changed', settingsReplySchema, listener)
   },
   workspaceTools: {
@@ -162,9 +159,7 @@ const api: AppApi = {
     close: async () =>
       workspaceWindowReplySchema.parse(await ipcRenderer.invoke('workspace:close-window')),
     onCloseRequested: (listener) =>
-      listen('workspace:close-requested', signalSchema, () => listener()),
-    onProjectsChanged: (listener) =>
-      listen('workspace:projects-changed', projectReplySchema({ action: 'state' }), listener)
+      listen('workspace:close-requested', signalSchema, () => listener())
   },
   projects: {
     request: (request) =>
@@ -179,11 +174,12 @@ const api: AppApi = {
       z
         .string()
         .nullable()
-        .parse(await ipcRenderer.invoke('projects:select-repository'))
+        .parse(await ipcRenderer.invoke('projects:select-repository')),
+    onChanged: (listener) =>
+      listen('projects:changed', projectReplySchema({ action: 'state' }), listener)
   },
   providers: {
-    request: (request) =>
-      invoke('providers:request', providerRequestSchema, providerReplySchema, request)
+    request: (request) => invoke('providers:request', providerReplySchema, request)
   },
   conversations: {
     request: (request) =>

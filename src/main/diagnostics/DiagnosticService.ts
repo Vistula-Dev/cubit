@@ -52,6 +52,8 @@ export class DiagnosticService {
   private noticeIds = new Set<string>()
   private writable = true
   private failure: string | null = null
+  /** Cleared by the next successful save, unlike `failure`. */
+  private lastFailure: string | null = null
   private closing = false
   private pending = 0
   private rendererGeneration = 0
@@ -203,7 +205,7 @@ export class DiagnosticService {
   ): Promise<void> {
     if (this.closing) return Promise.resolve()
     if (this.pending >= 20) {
-      this.failure = 'Diagnostic capture queue is full; some reports were omitted.'
+      this.lastFailure = 'Diagnostic capture queue is full; some reports were omitted.'
       return Promise.resolve()
     }
     this.pending++
@@ -250,7 +252,7 @@ export class DiagnosticService {
     })
     this.queue = operation
       .catch(() => {
-        this.failure = 'Could not capture a diagnostic report.'
+        this.lastFailure = 'Could not capture a diagnostic report.'
       })
       .finally(() => {
         this.pending--
@@ -293,7 +295,8 @@ export class DiagnosticService {
       noticeCount: this.reports.filter((report) => this.noticeIds.has(report.id) && !report.seen)
         .length
     }
-    return this.failure ? { ok: false, error: this.failure, ...state } : { ok: true, ...state }
+    const error = this.failure ?? this.lastFailure
+    return error ? { ok: false, error, ...state } : { ok: true, ...state }
   }
 
   report(id: string): DiagnosticReport {
@@ -321,7 +324,7 @@ export class DiagnosticService {
         await this.save()
       })
       .catch(() => {
-        this.failure = 'Could not dismiss the diagnostic notice.'
+        this.lastFailure = 'Could not dismiss the diagnostic notice.'
       })
     await this.queue
   }
@@ -333,7 +336,7 @@ export class DiagnosticService {
         await this.save()
       })
       .catch(() => {
-        this.failure = 'Could not delete the diagnostic report.'
+        this.lastFailure = 'Could not delete the diagnostic report.'
       })
     await this.queue
   }
@@ -363,7 +366,7 @@ export class DiagnosticService {
   private async save(): Promise<boolean> {
     if (!this.writable) return false
     const result = await this.file.write({ schemaVersion: version, reports: this.reports })
-    if (!result.ok) this.failure = result.error.message
+    this.lastFailure = result.ok ? null : result.error.message
     return result.ok
   }
 
@@ -382,7 +385,7 @@ export class DiagnosticService {
       )
       renameSync(temp, join(this.path, 'session.json'))
     } catch {
-      this.failure = 'Could not save the session marker.'
+      this.lastFailure = 'Could not save the session marker.'
     }
   }
 }

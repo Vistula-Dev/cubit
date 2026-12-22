@@ -35,7 +35,7 @@ function JsonActions({
         className={settingsButtonClass}
         disabled={saving}
         onClick={() =>
-          void request({ action: 'read' }).then((next) =>
+          void request({ action: 'state' }).then((next) =>
             setDraft({ text: next.text, expectedText: next.text })
           )
         }

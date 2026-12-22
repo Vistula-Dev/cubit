@@ -68,7 +68,10 @@ test('a failed check is reported and the next one runs on schedule', async () =>
   autoUpdater.checkForUpdates.mockRejectedValueOnce(new Error('offline'))
   await updater.check()
   autoUpdater.emit('error', new Error('x'.repeat(400)))
-  expect(updater.snapshot).toMatchObject({ status: 'error', message: 'x'.repeat(300) })
+  expect(updater.snapshot).toMatchObject({
+    status: 'error',
+    message: 'Could not update Cubit. Check your internet connection and try again.'
+  })
   await jest.advanceTimersByTimeAsync(4 * 60 * 60 * 1000)
   expect(autoUpdater.checkForUpdates).toHaveBeenCalledTimes(3)
   autoUpdater.emit('checking-for-update')

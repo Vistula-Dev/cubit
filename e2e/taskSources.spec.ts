@@ -248,7 +248,7 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
     const item = state.workItems[0]
     const broadcast = (): void => {
       for (const window of BrowserWindow.getAllWindows()) {
-        window.webContents.send('workspace:projects-changed', state)
+        window.webContents.send('projects:changed', state)
         window.webContents.send('integrations:clickup-changed')
       }
     }

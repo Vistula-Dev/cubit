@@ -116,7 +116,7 @@ async function waitForModels(): Promise<void> {
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const { statuses } = await window.api.providers.request({ action: 'status' })
+        const { statuses } = await window.api.providers.request({ action: 'state' })
         return statuses.some(({ models }) => models.length > 0)
       })
     )

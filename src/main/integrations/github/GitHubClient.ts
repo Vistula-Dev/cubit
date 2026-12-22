@@ -5,7 +5,8 @@ import { execFile } from 'node:child_process'
 import { redactDiagnostic } from '../../diagnostics/redact.ts'
 import {
   githubAccountSchema,
-  type GitHubAccount
+  type GitHubAccount,
+  type GitHubBinding
 } from '../../../shared/integrations/github/contracts.ts'
 
 export type GitHubCommand = (args: string[], input?: string) => Promise<string>
@@ -83,6 +84,32 @@ export const remotePullRequestSchema = z.object({
 })
 export type RemotePullRequest = z.infer<typeof remotePullRequestSchema>
 
+export function repositoryPath({ owner, repository }: GitHubBinding): string {
+  return `/repos/${owner}/${repository}`
+}
+
+export function assertWritable({ permissions }: z.infer<typeof remoteRepositorySchema>): void {
+  if (permissions?.push === false)
+    throw new GitHubError(
+      'Your GitHub account cannot push to this repository. Choose another repository or ask its owner for access.'
+    )
+}
+
+export function assertPullRequest(
+  pr: RemotePullRequest,
+  binding: GitHubBinding,
+  branch: string
+): void {
+  if (
+    pr.head.repo?.id !== binding.repositoryId ||
+    pr.base.repo.id !== binding.repositoryId ||
+    pr.head.ref !== branch
+  )
+    throw new GitHubError(
+      'The pull request does not belong to this Work Item’s repository and branch.'
+    )
+}
+
 export class GitHubClient {
   private readonly execute: GitHubCommand
 
@@ -158,7 +185,11 @@ export class GitHubClient {
       return parsed.data
     } catch (error) {
       if (error instanceof GitHubError) throw error
-      throw new GitHubError('GitHub CLI returned an unexpected response. Refresh and retry.')
+      throw new GitHubError(
+        'GitHub CLI returned an unexpected response. Refresh and retry.',
+        'failed',
+        { cause: error }
+      )
     }
   }
 }

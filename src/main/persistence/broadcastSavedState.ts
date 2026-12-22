@@ -5,7 +5,7 @@ import type { PersistenceService } from './PersistenceService.ts'
 export function broadcastSavedState(ipc: TrustedIpc, persistence: PersistenceService): void {
   persistence.onSaved(({ ideas, projects, workItems }, previous) => {
     if (projects !== previous.projects || workItems !== previous.workItems)
-      ipc.broadcast('workspace:projects-changed', { ok: true, projects, workItems })
+      ipc.broadcast('projects:changed', { ok: true, projects, workItems })
     if (ideas !== previous.ideas) ipc.broadcast('ideas:changed', { ok: true, ideas })
   })
 }

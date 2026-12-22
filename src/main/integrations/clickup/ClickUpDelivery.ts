@@ -47,7 +47,7 @@ export class ClickUpDelivery {
   }
 
   private updateItem(id: string, update: (item: LinkedItem) => WorkItemData): Promise<void> {
-    return this.saved.change(id, (item) => (isLinkedTo(item, 'clickup') ? update(item) : item))
+    return this.saved.updateItem(id, (item) => (isLinkedTo(item, 'clickup') ? update(item) : item))
   }
   private async account(): Promise<number> {
     const account = (await this.credentials.read()).account

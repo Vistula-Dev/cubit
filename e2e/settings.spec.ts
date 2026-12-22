@@ -75,7 +75,7 @@ test('font selectors group built-ins before system fonts and apply independent p
     )
     .toEqual(['Joan', 'Atkinson Hyperlegible', "'Custom Code', monospace"])
   const settings = await page.evaluate(
-    async () => (await window.api.settings.request({ action: 'read' })).settings
+    async () => (await window.api.settings.request({ action: 'state' })).settings
   )
   expect(settings['terminal.fontFamily']).toBe('Consolas')
   await page.keyboard.press('Escape')
@@ -134,7 +134,7 @@ test('settings UI and JSON share a local file, recover from invalid external edi
   await modal.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('18px')
   const settingsPath = await page.evaluate(
-    async () => (await window.api.settings.request({ action: 'read' })).path
+    async () => (await window.api.settings.request({ action: 'state' })).path
   )
   const document = JSON.parse(await readFile(settingsPath, 'utf8'))
   expect(document['appearance.fontSize']).toBe(18)
@@ -186,7 +186,7 @@ test('settings UI and JSON share a local file, recover from invalid external edi
   await launchApp()
   await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
   const restored = await page.evaluate(
-    async () => (await window.api.settings.request({ action: 'read' })).settings
+    async () => (await window.api.settings.request({ action: 'state' })).settings
   )
   expect(restored['sidebar.groupByProject']).toBe(false)
 })
@@ -212,7 +212,7 @@ test('preferences share a save button and confirm unsaved changes on close', asy
   await confirmation.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(modal).not.toBeVisible()
   const saved = await page.evaluate(
-    async () => (await window.api.settings.request({ action: 'read' })).settings
+    async () => (await window.api.settings.request({ action: 'state' })).settings
   )
   expect(saved['appearance.fontSize']).toBe(18)
   expect(saved['terminal.fontSize']).toBe(20)
@@ -227,7 +227,7 @@ test('preferences share a save button and confirm unsaved changes on close', asy
   await search.fill('UI font size')
   await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('21')
   const path = await page.evaluate(
-    async () => (await window.api.settings.request({ action: 'read' })).path
+    async () => (await window.api.settings.request({ action: 'state' })).path
   )
   await writeFile(path, '{broken')
   await expect(modal.getByRole('alert').first()).toContainText('Invalid settings JSON')

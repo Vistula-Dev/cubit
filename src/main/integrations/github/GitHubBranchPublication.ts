@@ -1,16 +1,16 @@
 import { userMessage } from '../../UserFacingError.ts'
-import {
-  githubBranchRequestSchema,
-  type GitHubBinding,
-  type GitHubBranchPublicationStatus,
-  type GitHubBranchRequest,
-  type GitHubReply
+import type {
+  GitHubBinding,
+  GitHubBranchPublicationStatus,
+  GitHubBranchRequest,
+  GitHubReply
 } from '../../../shared/integrations/github/contracts.ts'
 import type { WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
 import type { PersistenceService } from '../../persistence/PersistenceService.ts'
 import { SavedState } from '../../persistence/SavedState.ts'
 import type { ProjectService } from '../../projects/ProjectService.ts'
-import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
+import type { GitHubClient } from './GitHubClient.ts'
+import type { GitHubConnection } from './GitHubConnection.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubStore } from './GitHubStore.ts'
 import { GitHubWorkspace } from './GitHubWorkspace.ts'
@@ -30,6 +30,7 @@ interface RemoteBranch {
 export class GitHubBranchPublication {
   private readonly store: GitHubStore
   private readonly client: GitHubClient
+  private readonly connection: GitHubConnection
   private readonly projects: ProjectService
   private readonly workspace: GitHubWorkspace
   private readonly autoPublishEnabled: () => boolean
@@ -44,6 +45,7 @@ export class GitHubBranchPublication {
   constructor(
     store: GitHubStore,
     client: GitHubClient,
+    connection: GitHubConnection,
     projects: ProjectService,
     persistence: PersistenceService,
     workspace = new GitHubWorkspace(),
@@ -52,6 +54,7 @@ export class GitHubBranchPublication {
   ) {
     this.store = store
     this.client = client
+    this.connection = connection
     this.projects = projects
     this.workspace = workspace
     this.autoPublishEnabled = autoPublishEnabled
@@ -59,10 +62,7 @@ export class GitHubBranchPublication {
     this.saved = new SavedState(persistence)
   }
 
-  async request(input: unknown): Promise<GitHubReply<GitHubBranchRequest['action']>> {
-    const parsed = githubBranchRequestSchema.safeParse(input)
-    if (!parsed.success) return { ok: false, error: 'Invalid branch publication request.' }
-    const request = parsed.data
+  async request(request: GitHubBranchRequest): Promise<GitHubReply<GitHubBranchRequest['action']>> {
     if (request.action === 'branchStatus')
       return { ok: true, publication: await this.status(request) }
     const key = this.key(request)
@@ -110,21 +110,7 @@ export class GitHubBranchPublication {
   }
 
   private async remote(local: LocalBranch): Promise<RemoteBranch> {
-    const binding = (await this.store.read()).projects[local.item.projectId]
-    if (!binding)
-      throw new GitHubError('Set up pull requests for this Project before publishing its branch.')
-    if ((await this.client.account()).id !== binding.accountId)
-      throw new GitHubError(
-        'This Project is configured for another GitHub account. Set up pull requests again.'
-      )
-    const repository = await this.client.api(
-      `/repos/${binding.owner}/${binding.repository}`,
-      remoteRepositorySchema
-    )
-    if (repository.id !== binding.repositoryId || repository.permissions?.push === false)
-      throw new GitHubError(
-        'Repository identity or push access changed. Set up pull requests again.'
-      )
+    const binding = await this.connection.writableBinding(local.item.projectId)
     return { binding, target: await this.workspace.pushTarget(local.cwd, binding) }
   }
 

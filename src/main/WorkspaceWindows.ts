@@ -38,6 +38,7 @@ export class WorkspaceWindows {
   private readonly file: AtomicJsonFile<z.infer<typeof documentSchema>>
   private windows = new Map<string, WorkspaceWindowRequest>()
   private preserving = false
+  private restored = false
   private approved = new Set<number>()
   private writes: Promise<void> = Promise.resolve()
 
@@ -66,6 +67,7 @@ export class WorkspaceWindows {
     const result = await this.file.read({ schemaVersion: PERSISTENCE_SCHEMA_VERSION, windows: [] })
     if (!result.ok) throw new UserFacingError(result.error.message)
     for (const request of result.value.windows) this.open(request)
+    this.restored = true
   }
 
   private close(window: BrowserWindow): void {
@@ -119,9 +121,10 @@ export class WorkspaceWindows {
     })
   }
 
-  preserveForQuit(): Promise<void> {
+  /** Keeps the saved list if quitting comes before it was restored. */
+  async preserveForQuit(): Promise<void> {
     this.preserving = true
-    return this.save()
+    if (this.restored) await this.save()
   }
 
   private save(): Promise<void> {

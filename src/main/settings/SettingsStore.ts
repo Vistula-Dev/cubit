@@ -1,10 +1,9 @@
 import { errorCode } from '../errorCode.ts'
-import { UserFacingError } from '../UserFacingError.ts'
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomically } from '../persistence/writeFileAtomically.ts'
-import { z } from 'zod'
 import {
   defaultSettings,
   settingsSchema,
@@ -13,10 +12,39 @@ import {
   type SettingsReply
 } from '../../shared/settings.ts'
 
+const unreadable =
+  'Could not read or save settings.json. Check file permissions and available disk space.'
+
 export interface SettingsHooks {
   /** Rejecting keeps the current settings. */
   beforeChange: (previous: AppSettings, next: AppSettings) => Promise<void>
   afterChange: (previous: AppSettings, next: AppSettings) => Promise<void>
+}
+
+/** Checks a settings document. A rejection names the problem for the person who edited it. */
+function parseSettings(document: unknown): AppSettings {
+  const result = settingsSchema.safeParse(document)
+  if (result.success) return result.data
+  throw new UserFacingError(
+    result.error.issues
+      .map((issue) => `${issue.path.join('.') || 'settings'}: ${issue.message}`)
+      .join('; ')
+  )
+}
+
+function parseSettingsText(text: string): Record<string, unknown> {
+  let document: unknown
+  try {
+    document = JSON.parse(text)
+  } catch {
+    throw new UserFacingError('Invalid settings JSON. Fix the file to apply changes.')
+  }
+  parseSettings(document)
+  return document as Record<string, unknown>
+}
+
+function formatSettings(document: unknown): string {
+  return `${JSON.stringify(document, null, 2)}\n`
 }
 
 export class SettingsStore {
@@ -29,14 +57,19 @@ export class SettingsStore {
   private watcher?: FSWatcher
   private timer?: ReturnType<typeof setTimeout>
   private listeners = new Set<(reply: SettingsReply) => void>()
-  private hooks: SettingsHooks = { beforeChange: async () => {}, afterChange: async () => {} }
+  private hooks: SettingsHooks = {
+    beforeChange: async () => {
+      throw new UserFacingError('Settings cannot change until Cubit has started.')
+    },
+    afterChange: async () => {}
+  }
 
   constructor(directory: string) {
     this.directory = directory
     this.path = join(directory, 'settings.json')
   }
 
-  /** Connects the services that must accept or react to changed settings. */
+  /** Connects the services that must accept or react to changes. Changes are refused until then. */
   connect(hooks: Partial<SettingsHooks>): void {
     this.hooks = { ...this.hooks, ...hooks }
   }
@@ -55,15 +88,21 @@ export class SettingsStore {
     return () => this.listeners.delete(listener)
   }
 
+  /** Reads the saved settings, before the services that react to changes exist. */
   async load(): Promise<void> {
     await mkdir(this.directory, { recursive: true })
     try {
-      await readFile(this.path, 'utf8')
+      this.text = await readFile(this.path, 'utf8')
     } catch (error) {
       if (errorCode(error) !== 'ENOENT') throw error
-      await this.save({})
+      this.text = formatSettings({})
+      await writeFileAtomically(this.path, this.text)
     }
-    await this.reload()
+    try {
+      this.settings = parseSettings(parseSettingsText(this.text))
+    } catch (error) {
+      this.error = userMessage(error, unreadable)
+    }
   }
 
   watch(): void {
@@ -103,37 +142,26 @@ export class SettingsStore {
       const text = await readFile(this.path, 'utf8')
       if (text === this.text && !this.error) return
       this.text = text
-      const next = settingsSchema.parse(JSON.parse(text))
+      const next = parseSettings(parseSettingsText(text))
       await this.hooks.beforeChange(this.settings, next)
       const previous = this.settings
       this.settings = next
       this.error = null
       await this.hooks.afterChange(previous, next)
     } catch (error) {
-      this.error = this.message(error)
+      this.error = userMessage(error, unreadable)
     }
     this.emit()
   }
 
-  private message(error: unknown): string {
-    if (error instanceof z.ZodError)
-      return error.issues
-        .map((issue) => `${issue.path.join('.') || 'settings'}: ${issue.message}`)
-        .join('; ')
-        .slice(0, 500)
-    if (error instanceof SyntaxError) return 'Invalid settings JSON. Fix the file to apply changes.'
-    if (error instanceof Error && !('code' in error)) return error.message
-    return 'Could not read or save settings.json. Check file permissions and available disk space.'
-  }
-
   private async save(
-    document: unknown,
-    text = JSON.stringify(document, null, 2) + '\n',
-    expectedText?: string
+    document: Record<string, unknown>,
+    text: string,
+    expectedText: string
   ): Promise<void> {
-    const next = settingsSchema.parse(document)
+    const next = parseSettings(document)
     await this.hooks.beforeChange(this.settings, next)
-    if (expectedText !== undefined && (await readFile(this.path, 'utf8')) !== expectedText)
+    if ((await readFile(this.path, 'utf8')) !== expectedText)
       throw new UserFacingError(
         'Settings changed while you were editing. Reload the JSON before saving.'
       )
@@ -150,27 +178,19 @@ export class SettingsStore {
     const patch = settingsPatchSchema.parse(input)
     await this.enqueue(async () => {
       const text = await readFile(this.path, 'utf8')
-      const document = JSON.parse(text)
-      settingsSchema.parse(document)
-      await this.save(
-        {
-          ...document,
-          ...patch,
-          ...(patch.providers ? { providers: { ...document.providers, ...patch.providers } } : {})
-        },
-        undefined,
-        text
-      )
+      const document = parseSettingsText(text)
+      const next = {
+        ...document,
+        ...patch,
+        ...(patch.providers && {
+          providers: { ...(document.providers as object | undefined), ...patch.providers }
+        })
+      }
+      await this.save(next, formatSettings(next), text)
     })
   }
 
   async write(text: string, expectedText: string): Promise<void> {
-    await this.enqueue(async () => {
-      if ((await readFile(this.path, 'utf8')) !== expectedText)
-        throw new UserFacingError(
-          'Settings changed while you were editing. Reload the JSON before saving.'
-        )
-      await this.save(JSON.parse(text), text, expectedText)
-    })
+    await this.enqueue(() => this.save(parseSettingsText(text), text, expectedText))
   }
 }

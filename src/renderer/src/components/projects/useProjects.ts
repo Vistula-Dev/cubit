@@ -66,7 +66,7 @@ export function useProjects(): ProjectsState {
   }
 
   useEffect(() => {
-    const unsubscribe = window.api.workspace.onProjectsChanged(applyReply)
+    const unsubscribe = window.api.projects.onChanged(applyReply)
     void window.api.projects
       .request({ action: 'state' })
       .then(applyReply)

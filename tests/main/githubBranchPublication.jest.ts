@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { GitHubBranchPublication } from '../../src/main/integrations/github/GitHubBranchPublication'
 import { GitHubClient } from '../../src/main/integrations/github/GitHubClient'
+import { GitHubConnection } from '../../src/main/integrations/github/GitHubConnection'
 import { GitHubError } from '../../src/main/integrations/github/GitHubError'
 import { GitHubStore } from '../../src/main/integrations/github/GitHubStore'
 import { GitHubWorkspace } from '../../src/main/integrations/github/GitHubWorkspace.ts'
@@ -12,6 +13,7 @@ import { PersistenceService } from '../../src/main/persistence/PersistenceServic
 import { ProjectService } from '../../src/main/projects/ProjectService'
 import {
   githubReplySchema,
+  githubRequestSchema,
   type GitHubBinding,
   type GitHubReply
 } from '../../src/shared/integrations/github/contracts'
@@ -125,6 +127,7 @@ async function fixture(): Promise<BranchPublicationFixture> {
   const service = new GitHubBranchPublication(
     store,
     client,
+    new GitHubConnection(store, client, projects),
     projects,
     persistence,
     workspace,
@@ -192,6 +195,7 @@ test('initial publication sends only the starting commit, preserves implementati
   const restarted = new GitHubBranchPublication(
     f.store,
     f.client,
+    new GitHubConnection(f.store, f.client, f.projects),
     f.projects,
     f.persistence,
     f.workspace
@@ -338,13 +342,17 @@ test('configuration and identity failures preserve local work and never claim ve
   account.mockRestore()
   await f.store.update((document) => ({ ...document, projects: {} }))
   expect(await f.status()).toMatchObject({
-    publication: { state: 'failed', message: expect.stringContaining('Set up pull requests') }
+    publication: {
+      state: 'failed',
+      message: expect.stringContaining('Connect this Project to GitHub')
+    }
   })
   expect(create).not.toHaveBeenCalled()
   expect(await git(f.cwd, 'rev-parse', 'HEAD')).toBe(f.base)
   expect(
-    await f.service.request({ action: 'publishBranch', ...f.request, baseCommit: f.base })
-  ).toMatchObject({ ok: false })
+    githubRequestSchema.safeParse({ action: 'publishBranch', ...f.request, baseCommit: f.base })
+      .success
+  ).toBe(false)
 })
 
 test('push target validation pins one matching GitHub push URL and rejects changed or multiple destinations', async () => {

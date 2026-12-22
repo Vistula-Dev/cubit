@@ -38,7 +38,7 @@ export function useSettingsState(): SettingsContextValue {
       if (current) setReply(next)
     })
     void window.api.settings
-      .request({ action: 'read' })
+      .request({ action: 'state' })
       .then((next) => {
         if (current) {
           setReply(next)

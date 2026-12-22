@@ -197,7 +197,7 @@ export class ImplementationWorkflow {
     }
     runs.claim(run.id)
     try {
-      await store.change(item.id, (current) =>
+      await store.updateItem(item.id, (current) =>
         changeRun(current, prior.id, (saved) =>
           saved.finishedAt
             ? saved
@@ -303,7 +303,7 @@ export class ImplementationWorkflow {
   private async savePlan(planning: RuntimeConversation, proposalId: string): Promise<void> {
     const { store, dependencies } = this.context
     const { workItemId } = planning.projection()
-    await store.save((state) => {
+    await store.updateOrReject((state) => {
       const item = state.workItems.find(({ id }) => id === workItemId)
       if (!item?.assistanceMode) return rejectChange('Assisted Work Item was not found.')
       const conversation = planning.projection()
@@ -340,7 +340,7 @@ export class ImplementationWorkflow {
     const { store, sessions, runs, dependencies } = this.context
     try {
       const cwd = await dependencies.prepareWorkItemDirectory(workItemId)
-      await store.save((state) => {
+      await store.updateOrReject((state) => {
         const item = state.workItems.find(({ id }) => id === workItemId)
         if (!item?.workspace || !approvedImplementationPlan(item))
           return rejectChange('Work Item is no longer ready for Implementation.')
@@ -505,7 +505,7 @@ export class ImplementationWorkflow {
     const turns = conversation.turns.filter(({ runId }) => runId === run.id)
     const output = turns.at(-1)?.assistantText ?? ''
     const acceptedAt = new Date().toISOString()
-    await this.context.store.change(workItemId, (item) =>
+    await this.context.store.updateItem(workItemId, (item) =>
       changeRun(
         appendToTimeline(item, {
           agentRunId: run.id,

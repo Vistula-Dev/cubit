@@ -180,4 +180,5 @@ export interface ProjectAPI {
     request: Request
   ) => Promise<ProjectReply<Request['action']>>
   selectRepository: () => Promise<string | null>
+  onChanged: (listener: (reply: ProjectReply<'state'>) => void) => () => void
 }

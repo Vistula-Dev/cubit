@@ -317,7 +317,7 @@ export class ConversationService {
       workItemId !== null && !workItemIds.has(workItemId)
     const orphans = state.conversations.filter(isOrphan)
     if (orphans.length)
-      await store.save((current) => ({
+      await store.updateOrReject((current) => ({
         ok: true,
         value: {
           ...current,

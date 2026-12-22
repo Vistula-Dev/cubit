@@ -60,7 +60,7 @@ export class SkillPresets {
   }
 
   private async save(projectId: string, revision: number, preset: SkillPreset): Promise<void> {
-    await this.store.save((state) => {
+    await this.store.updateOrReject((state) => {
       const project = state.projects.find(({ id }) => id === projectId)
       if (!project || (project.skillPreset?.revision ?? 0) !== revision)
         return rejectChange(staleMessage)

@@ -130,7 +130,7 @@ export class IdeaService {
     }
     const generated = await this.generation.draftSpecification(active, request)
     await settled()
-    await this.store.save((state) => {
+    await this.store.updateOrReject((state) => {
       assertUnchanged(state)
       return {
         ok: true,
@@ -197,7 +197,7 @@ export class IdeaService {
       createdAt: now,
       updatedAt: now
     }
-    await this.store.save((state) => ({
+    await this.store.updateOrReject((state) => ({
       ok: true,
       value: {
         ...state,
@@ -228,7 +228,7 @@ export class IdeaService {
   /** Saves one change and opens the Conversations that it added or moved to another Project. */
   private async saveChange(command: IdeaChange, focused?: ConversationRecord): Promise<void> {
     let refreshed: ConversationRecord[] = focused ? [focused] : []
-    await this.store.save((current) => {
+    await this.store.updateOrReject((current) => {
       const record = current.ideas.find(({ id }) => id === command.ideaId)
       if (!record) throw new UserFacingError('Idea was not found.')
       const next = structuredClone(record)

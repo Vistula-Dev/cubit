@@ -65,7 +65,7 @@ export class WorkItemRuns {
 
   /** Continues an earlier Run, whose slot the caller holds, with a new deadline. */
   async reopen(session: RunSession, workItemId: string, run: Run): Promise<void> {
-    await this.store.change(workItemId, (item) =>
+    await this.store.updateItem(workItemId, (item) =>
       changeRun(item, run.id, (saved) => ({
         ...saved,
         profile: run.profile,
@@ -103,7 +103,7 @@ export class WorkItemRuns {
     if (failed) events.push(runFailure(runId, turn.error ?? 'Agent Runtime Turn failed.'))
     if (!isConversationTurnActive(turn)) this.settle(turn, runId)
     if (!events.length && run.status === status && run.turnId === turn.id) return
-    await this.store.change(workItemId, (item) =>
+    await this.store.updateItem(workItemId, (item) =>
       changeRun(appendToTimeline(item, ...events), runId, (saved) => ({
         ...saved,
         turnId: turn.id,
@@ -120,7 +120,7 @@ export class WorkItemRuns {
     const finishedAt = new Date().toISOString()
     const recover = (run: Run): Run =>
       wasInterrupted(run) ? { ...run, status: 'failed', finishedAt } : run
-    await this.store.save((state) => ({
+    await this.store.updateOrReject((state) => ({
       ok: true,
       value: {
         ...state,
@@ -148,7 +148,7 @@ export class WorkItemRuns {
   }
 
   private async fail(workItemId: string, runId: string, message: string): Promise<void> {
-    await this.store.change(workItemId, (item) => {
+    await this.store.updateItem(workItemId, (item) => {
       const run = item[runCollection(item, runId)].find(({ id }) => id === runId)
       if (!run || run.finishedAt) return item
       return changeRun(appendToTimeline(item, runFailure(runId, message)), runId, (saved) => ({

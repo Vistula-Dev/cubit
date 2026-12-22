@@ -17,7 +17,7 @@ export function registerSettings(
         case 'resetAll':
           await resetAll()
           break
-        case 'read':
+        case 'state':
           await store.refresh()
           break
         case 'patch':
