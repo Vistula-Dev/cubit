@@ -1,0 +1,26 @@
+import type { Conversation } from '../../../../shared/conversations'
+import type { Idea, IdeaSource } from '../../../../shared/ideas'
+import type { Project } from '../../../../shared/projects'
+import type { IdeaState } from './useIdeas'
+import type { IdeaDiscussionState } from './useIdeaDiscussion'
+import type { CreateProject } from '../projects/NewProjectModal'
+
+export interface IdeaWorkspaceProps {
+  idea: Idea
+  state: IdeaState
+  projects: Project[]
+  conversations: Conversation[]
+}
+
+export type IdeaDialogKind = 'edit' | 'project' | 'question' | 'finding'
+
+export interface IdeaSidebarProps extends IdeaWorkspaceProps {
+  conversationId: string
+  onCreateProject: CreateProject
+  discovery: IdeaDiscussionState
+  onResearchQuestion: (question: Idea['questions'][number]) => void
+  onSource: (source: IdeaSource) => void
+  onDialog: (dialog: IdeaDialogKind) => void
+  onSpecification: () => void
+  onDecisions: () => void
+}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WorkspaceTab } from '../../models/workspaceTabs'
-import type { TabGuard } from './tabContext'
+import type { TabGuard } from '../workbench/tabContext'
 
 /** Gives a double-click time to open permanently without replacing the dirty preview. */
 const previewDelayMs = 350

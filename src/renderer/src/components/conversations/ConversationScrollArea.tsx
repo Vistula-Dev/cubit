@@ -3,7 +3,7 @@ import { ArrowDownIcon } from '@phosphor-icons/react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { z } from 'zod'
 import { savedFlag } from '../../utils/savedValues'
-import { useTabActive, useTabValue } from '../workspace/tabContext'
+import { useTabActive, useTabValue } from '../workbench/tabContext'
 
 const savedScrollSchema = z.number().nullable()
 

@@ -1,4 +1,4 @@
-import type { ImplementationRun } from '../../shared/implementationRuns.ts'
+import type { Run } from '../../shared/runs.ts'
 import {
   isConversationTurnActive,
   type Conversation,
@@ -53,7 +53,7 @@ export class WorkItemRuns {
   }
 
   /** Stops a Turn that is still running when the wall-clock limit of its Run passes. */
-  startDeadline(session: RunSession, workItemId: string, run: ImplementationRun): void {
+  startDeadline(session: RunSession, workItemId: string, run: Run): void {
     clearTimeout(this.deadlines.get(run.id))
     const timer = setTimeout(
       () => void this.expire(session, workItemId, run.id).catch(() => undefined),
@@ -64,7 +64,7 @@ export class WorkItemRuns {
   }
 
   /** Continues an earlier Run, whose slot the caller holds, with a new deadline. */
-  async reopen(session: RunSession, workItemId: string, run: ImplementationRun): Promise<void> {
+  async reopen(session: RunSession, workItemId: string, run: Run): Promise<void> {
     await this.store.change(workItemId, (item) =>
       changeRun(item, run.id, (saved) => ({
         ...saved,
@@ -115,10 +115,10 @@ export class WorkItemRuns {
 
   /** Fails the Runs that were working when the application closed. */
   async recoverInterrupted(interruptedRunIds: ReadonlySet<string>): Promise<void> {
-    const wasInterrupted = (run: ImplementationRun): boolean =>
+    const wasInterrupted = (run: Run): boolean =>
       run.status === 'starting' || (run.status === 'active' && interruptedRunIds.has(run.id))
     const finishedAt = new Date().toISOString()
-    const recover = (run: ImplementationRun): ImplementationRun =>
+    const recover = (run: Run): Run =>
       wasInterrupted(run) ? { ...run, status: 'failed', finishedAt } : run
     await this.store.save((state) => ({
       ok: true,
@@ -203,8 +203,8 @@ export class WorkItemRuns {
 export function newRun(
   id: string,
   target: ConversationModelTarget,
-  details: Pick<ImplementationRun, 'executionInput' | 'method'> = {}
-): ImplementationRun {
+  details: Pick<Run, 'executionInput' | 'method'> = {}
+): Run {
   return {
     id,
     ...details,
@@ -236,7 +236,7 @@ export function appendToTimeline(
 export function changeRun(
   item: WorkItemData,
   runId: string,
-  change: (run: ImplementationRun) => ImplementationRun
+  change: (run: Run) => Run
 ): WorkItemData {
   const collection = runCollection(item, runId)
   return {

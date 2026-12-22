@@ -10,7 +10,7 @@ import {
   type AvailableModelTarget,
   type ConversationAttachment
 } from '../../../../../shared/conversations'
-import { useTabValue } from '../../workspace/tabContext'
+import { useTabValue } from '../../workbench/tabContext'
 import { AttachmentQueue, type QueuedAttachment } from './AttachmentQueue'
 
 const savedAttachmentsSchema = z.array(conversationAttachmentSchema)

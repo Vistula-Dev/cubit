@@ -3,12 +3,12 @@ import { useState } from 'react'
 import type { IdeaDiscussionState } from './useIdeaDiscussion'
 import type { IdeaSource } from '../../../../shared/ideas'
 import { readSources, sourceKey } from './ideaForms'
-import type { IdeaDialogKind, IdeaWorkspaceContext } from './IdeaWorkspaceContext'
+import type { IdeaDialogKind, IdeaWorkspaceProps } from './ideaViewProps'
 import { IdeaForm, QuestionForm } from './IdeaForm'
 import { SourceLinks, SourceSelect } from './IdeaSources'
 import { buttonClass, inputClasses } from '../controlClasses'
 
-interface IdeaDialogsProps extends IdeaWorkspaceContext {
+interface IdeaDialogsProps extends IdeaWorkspaceProps {
   discovery: IdeaDiscussionState
   dialog: IdeaDialogKind | null
   source: IdeaSource | null

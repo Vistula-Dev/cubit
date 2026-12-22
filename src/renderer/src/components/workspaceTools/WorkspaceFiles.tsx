@@ -3,7 +3,7 @@ import { ArrowClockwiseIcon, FolderIcon, FolderOpenIcon, FoldersIcon } from '@ph
 import { useState } from 'react'
 import type { WorkspaceFile } from '../../../../shared/workspaceTools'
 import { FileViewerRow } from '../FileViewerRow'
-import { useSupportingPanel } from '../workspace/supportingPanelContext'
+import { useSupportingPanel } from '../workbench/supportingPanelContext'
 import { useWorkspaceQuery, type WorkspaceScope } from './useWorkspaceQuery'
 
 interface FileTreeProps {

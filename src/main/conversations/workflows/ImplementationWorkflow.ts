@@ -5,7 +5,7 @@ import {
   type ConversationModelTarget,
   type ConversationReply
 } from '../../../shared/conversations.ts'
-import type { ImplementationRun } from '../../../shared/implementationRuns.ts'
+import type { Run } from '../../../shared/runs.ts'
 import {
   approvedImplementationPlan,
   getPlanningProposal,
@@ -27,7 +27,7 @@ import { appendToTimeline, changeRun, newRun } from '../../workItems/WorkItemRun
 import { rejectChange } from '../../persistence/SavedState.ts'
 import { canRestartMethod } from '../ConversationMethods.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
-import { SkillMethodError } from '../SkillMethodError.ts'
+import { SkillMethodError } from '../skills/SkillMethodError.ts'
 import { implementationConversationInstructions } from '../prompts/implementationConversationPrompt.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
 import type { PlanningWorkflow } from './PlanningWorkflow.ts'
@@ -230,7 +230,7 @@ export class ImplementationWorkflow {
     const { projectId, title } = planning.projection()
     const runId = randomUUID()
     runs.claim(runId)
-    let run: ImplementationRun
+    let run: Run
     let session: RuntimeConversation
     let plan: string | null
     try {
@@ -268,7 +268,7 @@ export class ImplementationWorkflow {
     planning: RuntimeConversation,
     workItemId: string,
     implementation: RuntimeConversation,
-    run: ImplementationRun,
+    run: Run,
     proposalId: string
   ): Promise<ConversationReply> {
     const { store, models, methods, runs, diffs, dependencies } = this.context
@@ -334,7 +334,7 @@ export class ImplementationWorkflow {
   private async startRun(
     session: RuntimeConversation,
     workItemId: string,
-    run: ImplementationRun,
+    run: Run,
     prompt: string
   ): Promise<ConversationReply> {
     const { store, sessions, runs, dependencies } = this.context
@@ -389,7 +389,7 @@ export class ImplementationWorkflow {
   private async continueRun(
     session: RuntimeConversation,
     workItemId: string,
-    run: ImplementationRun,
+    run: Run,
     prompt: string
   ): Promise<ConversationReply> {
     const { sessions, runs, diffs, dependencies } = this.context
@@ -409,7 +409,7 @@ export class ImplementationWorkflow {
     session: RuntimeConversation,
     workItemId: string,
     cwd: string,
-    run: ImplementationRun,
+    run: Run,
     prompt: string
   ): Promise<void> {
     const { methods, diffs, dependencies } = this.context
@@ -498,7 +498,7 @@ export class ImplementationWorkflow {
   private async recordAcceptance(
     workItemId: string,
     conversation: Conversation,
-    run: ImplementationRun,
+    run: Run,
     committed: { commit: string; message: string },
     changes: WorkspaceChanges
   ): Promise<void> {
@@ -542,7 +542,7 @@ function proposalProblem(
     : 'The plan proposal changed. Review the current proposal.'
 }
 
-function actionLedger(turns: Conversation['turns']): ImplementationRun['actionLedger'] {
+function actionLedger(turns: Conversation['turns']): Run['actionLedger'] {
   return turns.flatMap(({ activities }) =>
     activities.flatMap(({ type, title, status, exitCode, updatedAt }) =>
       type === 'reasoning'

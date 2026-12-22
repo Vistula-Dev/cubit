@@ -6,7 +6,7 @@ import type {
   ConversationRequest
 } from '../../shared/conversations.ts'
 import type { Idea } from '../../shared/ideas.ts'
-import type { ImplementationRun } from '../../shared/implementationRuns.ts'
+import type { Run } from '../../shared/runs.ts'
 import { canContinuePlanning } from '../../shared/planning.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
@@ -16,7 +16,7 @@ import { planningConversationInstructions } from './prompts/planningConversation
 import { snapshotTree } from '../repository/workspaceChanges.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
-import { SkillMethodError } from './SkillMethodError.ts'
+import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { enterBranch } from './turnBranch.ts'
 import type { ImplementationWorkflow } from './workflows/ImplementationWorkflow.ts'
 import type { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
@@ -28,7 +28,7 @@ type SendRequest = Extract<ConversationRequest, { action: 'send' }>
 /** What a message continues: an Idea, a Run, the plan of a Work Item, or a plain chat. */
 type TurnSubject =
   | { kind: 'idea'; idea: Idea }
-  | { kind: 'run'; run: ImplementationRun; item: WorkItemData }
+  | { kind: 'run'; run: Run; item: WorkItemData }
   | { kind: 'planning'; item: WorkItemData }
   | { kind: 'chat'; item?: undefined }
 

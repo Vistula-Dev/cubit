@@ -4,11 +4,14 @@ import { SidebarSimpleIcon, SquaresFourIcon, TerminalWindowIcon } from '@phospho
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TerminalPanel } from '../terminal/TerminalPanel'
 import type { TerminalScope } from '../../../../shared/terminal'
-import { SupportingPanelContext, type SupportingPanelSection } from './supportingPanelContext'
+import {
+  SupportingPanelContext,
+  type SupportingPanelSection
+} from '../workbench/supportingPanelContext'
 import { useSupportingTabs } from './useSupportingTabs'
 import { useSavedState } from '../../utils/useSavedState'
 import { TopMenus } from './TopMenus'
-import { useWorkbenchCommands } from './useWorkbenchCommands'
+import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
 const isMac = navigator.platform.startsWith('Mac')
 const minimumNavigationWidth = 224
 const minimumSupportWidth = 160

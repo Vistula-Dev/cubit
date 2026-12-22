@@ -1,6 +1,6 @@
 import type { Conversation } from '../../../../shared/conversations'
 import type { WorkItem } from '../../models/WorkItem'
-import { useWorkspaceRecords } from '../workspace/workspaceRecordsContext'
+import { useWorkspaceRecords } from '../workbench/workspaceRecordsContext'
 
 /** The current state of a Conversation that was read earlier, with its Work Item. */
 export function useLiveConversation<Snapshot extends Conversation | null>(

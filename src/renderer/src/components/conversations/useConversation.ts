@@ -8,8 +8,8 @@ import {
   type ConversationRequest,
   type PermissionDecision
 } from '../../../../shared/conversations'
-import { conversationModelTargetSchema } from '../../../../shared/implementationRuns'
-import { useTabValue } from '../workspace/tabContext'
+import { conversationModelTargetSchema } from '../../../../shared/runs'
+import { useTabValue } from '../workbench/tabContext'
 
 const savedTargetSchema = conversationModelTargetSchema.nullable()
 

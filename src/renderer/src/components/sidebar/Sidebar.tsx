@@ -11,7 +11,7 @@ import { SidebarFooter, type SidebarFooterProps } from './SidebarFooter'
 import { SidebarIdeas, type SidebarIdeasProps } from './SidebarIdeas'
 import { SidebarProjects, type SidebarProjectsProps } from './SidebarProjects'
 import { SidebarSplit } from './SidebarSplit'
-import { useWorkbenchCommands } from '../workspace/useWorkbenchCommands'
+import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
 
 interface SidebarProps
   extends SidebarConversationsProps, SidebarProjectsProps, SidebarIdeasProps, SidebarFooterProps {

@@ -3,7 +3,7 @@ import type {
   SupportingPanelControls,
   SupportingPanelContent,
   SupportingPanelSection
-} from './supportingPanelContext'
+} from '../workbench/supportingPanelContext'
 import { SupportingPanelTabs } from './SupportingPanelTabs'
 import {
   activeTabId,

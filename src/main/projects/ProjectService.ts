@@ -58,6 +58,8 @@ export class ProjectService {
     this.hooks = { ...this.hooks, ...hooks }
   }
 
+  request<Request extends ProjectRequest>(input: Request): Promise<ProjectReply<Request['action']>>
+  request(input: unknown): Promise<ProjectReply>
   async request(input: unknown): Promise<ProjectReply> {
     const request = projectRequestSchema.safeParse(input)
     if (!request.success) return { ok: false, error: 'Invalid Project request.' }

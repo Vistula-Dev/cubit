@@ -2,7 +2,7 @@ import { TaskSourceContext } from '../integrations/taskSources/TaskSourceContext
 import { IssueBrowser } from '../integrations/github/IssueBrowser'
 import { WorkItemSource } from '../components/workItems/WorkItemSource'
 import { DiagnosticExport } from '../components/diagnostics/DiagnosticExport'
-import { StartPlanningModal } from '../components/conversations/StartPlanningModal'
+import { StartPlanningModal } from '../components/conversations/stages/StartPlanningModal'
 import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
 import { ClickUpLinkForm } from '../integrations/clickup/ClickUpLinkForm'
 import { TaskSourceWorkItem } from '../integrations/taskSources/TaskSourceWorkItem'

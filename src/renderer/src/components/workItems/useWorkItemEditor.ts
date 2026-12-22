@@ -1,6 +1,6 @@
 import { savedFlag, savedText } from '../../utils/savedValues'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { useTabGuard, useTabValue } from '../workspace/tabContext'
+import { useTabGuard, useTabValue } from '../workbench/tabContext'
 import type { WorkItem } from '../../models/WorkItem'
 
 export interface WorkItemDraft {

@@ -65,7 +65,7 @@ Primary repository evidence:
 - [Runtime Conversation integration](../src/main/conversations/RuntimeConversation.ts)
 - [Planning instructions](../src/main/conversations/prompts/planningConversationPrompt.ts)
 - [Work Item lifecycle projection](../src/shared/workItemLifecycle.ts)
-- [Implementation Run contract](../src/shared/implementationRuns.ts)
+- [Implementation Run contract](../src/shared/runs.ts)
 - [Skill catalog hook](../src/renderer/src/components/conversations/useConversationSkills.ts)
 - [Skill autocomplete](../src/renderer/src/components/conversations/conversationSkillSearch.ts)
 - [GitHub integration boundary](integrations/github.md)

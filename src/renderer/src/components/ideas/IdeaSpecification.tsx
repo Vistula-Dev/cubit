@@ -1,5 +1,5 @@
 import { DotsThreeIcon, PencilSimpleIcon } from '@phosphor-icons/react'
-import { ConversationActionGroup } from '../conversations/ConversationActionGroup'
+import { ConversationActionGroup } from '../conversations/stages/ConversationActionGroup'
 import {
   exceedsIdeaDiscussionLimit,
   ideaDiscussionBytes
@@ -18,7 +18,7 @@ import type {
   SpecificationRevision
 } from '../../../../shared/ideas'
 import type { IdeaState } from './useIdeas'
-import { useTabGuard } from '../workspace/tabContext'
+import { useTabGuard } from '../workbench/tabContext'
 import { readSources } from './ideaForms'
 import { SourceSelect } from './IdeaSources'
 import { useStageTarget, type StageTarget } from '../modelTargets/useStageTarget'

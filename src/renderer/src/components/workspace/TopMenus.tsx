@@ -2,15 +2,15 @@ import { ActionIcon, Menu, Popover, UnstyledButton } from '@mantine/core'
 import { CheckIcon, ListIcon } from '@phosphor-icons/react'
 import { useMediaQuery } from '@mantine/hooks'
 import { useRef, useState } from 'react'
-import { workbenchCommands } from './WorkbenchCommands'
+import { workbenchCommands } from '../workbench/WorkbenchCommands'
 import {
   commandDefinitions,
   menuNames,
   type WorkbenchCommandDefinition,
   type WorkbenchMenuName
 } from '../../models/workbenchCommandDefinitions'
-import { useWorkbenchEditing } from './useWorkbenchEditing'
-import { useWorkbenchCommand } from './useWorkbenchCommands'
+import { useWorkbenchEditing } from '../workbench/useWorkbenchEditing'
+import { useWorkbenchCommand } from '../workbench/useWorkbenchCommands'
 
 const dropdownClass = '!border-foreground-secondary/20 !bg-background-secondary !text-foreground'
 const itemClass =

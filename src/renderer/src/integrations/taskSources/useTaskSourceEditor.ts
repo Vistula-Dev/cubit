@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useTabGuard, useTabValue } from '../../components/workspace/tabContext'
+import { useTabGuard, useTabValue } from '../../components/workbench/tabContext'
 import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import type { WorkItemContentEditor } from '../../components/workItems/WorkItemContentFields'
 import {

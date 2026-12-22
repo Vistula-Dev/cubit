@@ -5,23 +5,23 @@ import { ConversationNavigationContext } from './components/conversations/conver
 import { useReportDiagnosticContext } from './components/diagnostics/useReportDiagnosticContext'
 import { DismissibleErrorNotice } from './components/GlobalNoticeStack'
 import { NewProjectModal } from './components/projects/NewProjectModal'
-import type { SupportingPanelSection } from './components/workspace/supportingPanelContext'
+import type { SupportingPanelSection } from './components/workbench/supportingPanelContext'
 import {
   activeContext,
   tabTitle,
   useIdeaSections,
   useWorkspace,
   type Workspace
-} from './components/workspace/useWorkspace'
-import { useWorkspaceCommands } from './components/workspace/useWorkspaceCommands'
-import { useWorkspaceMenuCommands } from './components/workspace/useWorkspaceMenuCommands'
+} from './app/useWorkspace'
+import { useEntityCommands } from './app/useEntityCommands'
+import { useTabCommands } from './components/workspace/useTabCommands'
 import { useWorkspaceTabKeyboard } from './components/workspace/useWorkspaceTabKeyboard'
 import { WorkbenchLayout } from './components/workspace/WorkbenchLayout'
 import { WorkspaceEditors } from './components/workspace/WorkspaceEditors'
-import { WorkspaceNavigation } from './components/sidebar/WorkspaceNavigation'
-import { WorkspaceRecordsContext } from './components/workspace/workspaceRecordsContext'
-import { workspaceSupportingSections } from './components/workspace/workspaceSupportingSections'
-import { WorkspaceTabContent } from './components/workspace/WorkspaceTabContent'
+import { WorkspaceNavigation } from './app/WorkspaceNavigation'
+import { WorkspaceRecordsContext } from './components/workbench/workspaceRecordsContext'
+import { workspaceSupportingSections } from './app/workspaceSupportingSections'
+import { WorkspaceTabContent } from './app/WorkspaceTabContent'
 import { UnsavedTabModal } from './components/workspace/WorkspaceTabs'
 import { TaskSourceNotices } from './integrations/taskSources/TaskSourceNotices'
 import { TaskSourceContext } from './integrations/taskSources/TaskSourceContext'
@@ -104,8 +104,8 @@ export default function App(): React.JSX.Element {
   const openNewProject = (): void => setNewProjectOpen(true)
   const { tabs, conversations, projects } = workspace
   useWorkspaceTabKeyboard(tabs)
-  useWorkspaceMenuCommands(tabs)
-  useWorkspaceCommands(workspace, openNewProject)
+  useTabCommands(tabs)
+  useEntityCommands(workspace, openNewProject)
   const openConversation = (conversation: Conversation): void => {
     // The tab closes itself unless its Conversation is already listed.
     flushSync(() => conversations.remember(conversation))

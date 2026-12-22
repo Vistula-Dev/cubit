@@ -5,7 +5,7 @@ import { executionInputSchema } from './executionInput.ts'
 import { projectCheckSchema } from './checks.ts'
 import { workItemLifecycleStates } from './workItemLifecycle.ts'
 import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
-import { implementationRunSchema } from './implementationRuns.ts'
+import { runSchema } from './runs.ts'
 import { skillPresetSchema } from './skillMethods.ts'
 import {
   externalTaskSchema,
@@ -76,8 +76,8 @@ export const workItemSchema = z
     promotion: conversationPromotionSchema.nullable().default(null),
     manualPlanningResult: planningStageResultSchema.nullable().default(null),
     workspace: workItemWorkspaceSchema.nullable().default(null),
-    implementationRuns: z.array(implementationRunSchema).default([]),
-    reviewRuns: z.array(implementationRunSchema).default([]),
+    implementationRuns: z.array(runSchema).default([]),
+    reviewRuns: z.array(runSchema).default([]),
     externalTask: externalTaskSchema.optional(),
     taskSourceHistory: z.array(externalTaskSchema).optional(),
     clickUpPublication: publicationOutcomeSchema.optional(),

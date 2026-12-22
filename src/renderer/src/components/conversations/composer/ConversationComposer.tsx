@@ -11,9 +11,9 @@ import {
 import { hasText } from '../../../utils/hasText'
 import { ConfirmationModal } from '../../ConfirmationModal'
 import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
-import { WorkItemDescriptionEditor } from '../../workItems/WorkItemDescriptionEditor'
-import { useTabValue } from '../../workspace/tabContext'
-import { useWorkbenchCommands } from '../../workspace/useWorkbenchCommands'
+import { RichTextEditor } from '../../richTextEditor/RichTextEditor'
+import { useTabValue } from '../../workbench/tabContext'
+import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import type { SendMessage } from '../useConversation'
 import { AttachButton } from './AttachButton'
 import { ConversationAttachments } from './ConversationAttachments'
@@ -97,7 +97,7 @@ function MessageInput({
 }): React.JSX.Element {
   return (
     <>
-      <WorkItemDescriptionEditor
+      <RichTextEditor
         description={initialHtml}
         editorRef={editor}
         hideLabel

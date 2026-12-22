@@ -12,7 +12,7 @@ import type { KanbanColumnId, KanbanItemOrder } from '@renderer/models/kanban'
 import type { Project } from '../../../shared/projects'
 import type { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
-import { useTabValue } from '../components/workspace/tabContext'
+import { useTabValue } from '../components/workbench/tabContext'
 
 interface KanbanViewProps {
   onCreateWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>

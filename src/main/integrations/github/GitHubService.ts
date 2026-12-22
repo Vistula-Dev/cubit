@@ -14,7 +14,7 @@ import {
   type GitHubPullRequestRequest,
   type GitHubPreview
 } from '../../../shared/integrations/github/contracts.ts'
-import type { ImplementationRun } from '../../../shared/implementationRuns.ts'
+import type { Run } from '../../../shared/runs.ts'
 import { isConversationTurnActive, type ConversationRecord } from '../../../shared/conversations.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import type { Preferences } from '../../../shared/settings.ts'
@@ -78,7 +78,7 @@ const exclusiveActions: ReadonlySet<GitHubPullRequestRequest['action']> = new Se
 
 /** The latest Review of a Work Item and whether publication has to wait for it. */
 interface ReviewEvidence {
-  run: ImplementationRun | undefined
+  run: Run | undefined
   prepared: TimelineEntry<'review_prepared'> | undefined
   conversation: ConversationRecord | undefined
   required: boolean

@@ -3,7 +3,7 @@ import type {
   GitHubCommit,
   GitHubBinding
 } from '../../../shared/integrations/github/contracts.ts'
-import { parseGitNumstat } from '../../repository/parseGitNumstat.ts'
+import { parseGitNumstat } from './parseGitNumstat.ts'
 import { git, parseGitHubRemote } from '../../repository/git.ts'
 import { GitHubError } from './GitHubError.ts'
 

@@ -192,6 +192,10 @@ $ pnpm test:e2e
 
 ```
 
+Tests sit in the folder of the process they cover (`tests/main`, `tests/renderer`, `tests/preload`,
+`tests/shared`). A new test uses `node:test` (`*.test.ts`) unless it needs Jest's module mocks or
+spies, or extends an existing `*.jest.ts` suite.
+
 Jest tests the public Conversation contract and lifecycle: strict IPC payloads, exact Codex
 parameters, thread resume, ordered output, terminal states, fail-closed approvals,
 interruption, malformed provider data, directory isolation, and secret-safe errors.

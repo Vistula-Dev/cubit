@@ -6,7 +6,7 @@ import {
 } from '../../../shared/integrations/clickup/contracts.ts'
 import type { PublicationPreview } from '../../../shared/integrations/taskSources/publication.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
-import type { PersistedAppState, PersistenceService } from '../../persistence/PersistenceService.ts'
+import type { PersistenceService } from '../../persistence/PersistenceService.ts'
 import { clickUpSource } from '../taskSources/TaskSourceDescriptor.ts'
 import { TaskSourceService } from '../taskSources/TaskSourceService.ts'
 import type { ClickUpClient } from './ClickUpClient.ts'
@@ -91,12 +91,6 @@ export class ClickUpService {
       await this.delivery.publishDependencies(projectId).catch(() => undefined)
   }
 
-  state(): Promise<PersistedAppState> {
-    return this.tracking.state()
-  }
-  refresh(scope?: { projectId?: string; workItemId?: string }): Promise<void> {
-    return this.tracking.refresh(scope)
-  }
   prepareTaskForExecution(id: string): Promise<void> {
     return this.tracking.prepareTaskForExecution(id)
   }

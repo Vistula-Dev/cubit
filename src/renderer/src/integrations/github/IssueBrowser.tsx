@@ -24,7 +24,7 @@ import {
   type IssuePage,
   type IssueBrowserRequest
 } from '../../../../shared/integrations/github/issues'
-import { useTabActive } from '../../components/workspace/tabContext'
+import { useTabActive } from '../../components/workbench/tabContext'
 import { LinkReview } from '../taskSources/PublicationControls'
 import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
 import {

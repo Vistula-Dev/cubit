@@ -27,8 +27,11 @@ import {
   startWorkspaceDrag,
   workspaceDragType
 } from '../../models/workspaceDrag'
-import { TabContext, type TabControls } from './tabContext'
-import { SupportingPanelContext, type SupportingPanelControls } from './supportingPanelContext'
+import { TabContext, type TabControls } from '../workbench/tabContext'
+import {
+  SupportingPanelContext,
+  type SupportingPanelControls
+} from '../workbench/supportingPanelContext'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
 import { WorkspaceTabMenu } from './WorkspaceTabMenu'
 import { TabStripScrollButtons } from './TabStripOverflow'

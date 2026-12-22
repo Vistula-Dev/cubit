@@ -25,7 +25,7 @@ import { rejectChange } from '../../persistence/SavedState.ts'
 import { canRestartMethod } from '../ConversationMethods.ts'
 import { isPlanningConversation, replaceRecord, toRecord } from '../conversationRecords.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
-import { SkillMethodError } from '../SkillMethodError.ts'
+import { SkillMethodError } from '../skills/SkillMethodError.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 
 type StartRequest = Omit<Extract<ConversationRequest, { action: 'startPlanning' }>, 'action'>

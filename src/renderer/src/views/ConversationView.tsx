@@ -13,10 +13,10 @@ import {
 } from '../components/conversations/ConversationHeader'
 import { ConversationScrollArea } from '../components/conversations/ConversationScrollArea'
 import { SavedAttachmentPreview } from '../components/conversations/ConversationSidePanels'
-import { ConversationStageActions } from '../components/conversations/ConversationStageActions'
+import { ConversationStageActions } from '../components/conversations/stages/ConversationStageActions'
 import { DiffPreview } from '../components/conversations/DiffPreview'
-import { PlanningEstimate } from '../components/conversations/PlanningEstimate'
-import { ReviewChecks } from '../components/conversations/ReviewChecks'
+import { PlanningEstimate } from '../components/conversations/stages/PlanningEstimate'
+import { ReviewChecks } from '../components/conversations/stages/ReviewChecks'
 import { TurnView } from '../components/conversations/TurnView'
 import {
   useConversation,
@@ -25,7 +25,7 @@ import {
 } from '../components/conversations/useConversation'
 import { useLiveConversation } from '../components/conversations/useLiveConversation'
 import { useProviderStatuses } from '../components/modelTargets/useProviderStatuses'
-import { useSupportingPanel } from '../components/workspace/supportingPanelContext'
+import { useSupportingPanel } from '../components/workbench/supportingPanelContext'
 import type { WorkItem } from '../models/WorkItem'
 
 interface MessageSource {

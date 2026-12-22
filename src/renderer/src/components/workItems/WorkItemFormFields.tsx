@@ -1,7 +1,7 @@
 import { useSettings } from '../settings/useSettings'
 import { WorkItemNameInput } from './WorkItemNameInput'
 import { WorkItemAssistanceToggle } from './WorkItemAssistanceToggle'
-import { WorkItemDescriptionEditor } from '@renderer/components/workItems/WorkItemDescriptionEditor'
+import { RichTextEditor } from '@renderer/components/richTextEditor/RichTextEditor'
 
 interface WorkItemFormFieldsProps {
   assistanceMode: boolean
@@ -31,7 +31,7 @@ export function WorkItemFormFields({
     <>
       <WorkItemNameInput error={nameError} onChange={onNameChange} required value={name} />
       {statusPicker}
-      <WorkItemDescriptionEditor
+      <RichTextEditor
         description={description}
         hideLabel
         inline

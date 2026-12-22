@@ -10,7 +10,7 @@ import type {
   ConversationReply,
   ConversationRequest
 } from '../../../shared/conversations.ts'
-import type { ImplementationRun } from '../../../shared/implementationRuns.ts'
+import type { Run } from '../../../shared/runs.ts'
 import { approvedImplementationPlan } from '../../../shared/planning.ts'
 import type { Project, WorkItemData } from '../../../shared/projects.ts'
 import { getReviewChecks, reviewNeedsImplementationChanges } from '../../../shared/review.ts'
@@ -30,8 +30,8 @@ import {
 } from '../../repository/workspaceChanges.ts'
 import { UserFacingError, userMessage } from '../../UserFacingError.ts'
 import { appendToTimeline, changeRun, newRun } from '../../workItems/WorkItemRuns.ts'
-import { generateReviewChanges } from '../generateReviewChanges.ts'
-import { mergeLocalReview } from '../mergeLocalReview.ts'
+import { generateReviewChanges } from './generateReviewChanges.ts'
+import { mergeLocalReview } from './mergeLocalReview.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
@@ -43,7 +43,7 @@ const failureFallback = 'The Review agent could not start. Check its provider.'
 interface FinishedReview {
   session: RuntimeConversation
   conversation: Conversation
-  run: ImplementationRun
+  run: Run
   item: WorkItemData
   project: Project
 }
@@ -322,7 +322,7 @@ export class ReviewWorkflow {
   private async checkAndReport(
     session: RuntimeConversation,
     workItemId: string,
-    run: ImplementationRun,
+    run: Run,
     signal: AbortSignal
   ): Promise<void> {
     const { sessions, store, runs, dependencies } = this.context
@@ -371,11 +371,7 @@ export class ReviewWorkflow {
     return headCommit(cwd)
   }
 
-  private async send(
-    session: RuntimeConversation,
-    run: ImplementationRun,
-    request?: SendRequest
-  ): Promise<void> {
+  private async send(session: RuntimeConversation, run: Run, request?: SendRequest): Promise<void> {
     const { store, models, dependencies } = this.context
     const conversation = session.projection()
     const { conversations } = await store.state()

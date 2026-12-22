@@ -1,4 +1,4 @@
-import { useWorkbenchCommands } from '../workspace/useWorkbenchCommands'
+import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
 import type { Terminals } from './useTerminals'
 
 interface TerminalMenuOptions {

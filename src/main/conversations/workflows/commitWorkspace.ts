@@ -5,7 +5,7 @@ import { repositoryChanges, snapshotTree } from '../../repository/workspaceChang
 import { WorkspaceGitError } from '../../repository/WorkspaceGitError.ts'
 import { UserFacingError } from '../../UserFacingError.ts'
 import type { ConversationDependencies } from '../ConversationDependencies.ts'
-import { generateCommitMessage } from '../generateCommitMessage.ts'
+import { generateCommitMessage } from './generateCommitMessage.ts'
 
 interface CommitRequest {
   cwd: string

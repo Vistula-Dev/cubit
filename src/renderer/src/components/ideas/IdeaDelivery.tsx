@@ -4,12 +4,12 @@ import { useState } from 'react'
 import { specificationImpact } from '../../../../shared/specificationImpact'
 import type { SpecificationRevision } from '../../../../shared/ideas'
 import type { WorkItem } from '../../models/WorkItem'
-import type { IdeaWorkspaceContext } from './IdeaWorkspaceContext'
+import type { IdeaWorkspaceProps } from './ideaViewProps'
 import { IdeaBreakdown } from './IdeaBreakdown'
 import { IdeaClickUp } from '../../integrations/clickup/IdeaClickUp'
 import { buttonClass } from '../controlClasses'
 
-interface DeliveryProps extends IdeaWorkspaceContext {
+interface DeliveryProps extends IdeaWorkspaceProps {
   workItems: WorkItem[]
   conversationId: string
   onOpenWorkItem: (id: string) => void

@@ -4,7 +4,7 @@ import type { WorkItem } from '../../models/WorkItem'
 import { getKanbanColumn } from '../../models/kanban'
 import { useSettings } from '../settings/useSettings'
 import { WorkItemNameInput } from './WorkItemNameInput'
-import { WorkItemDescriptionEditor } from './WorkItemDescriptionEditor'
+import { RichTextEditor } from '../richTextEditor/RichTextEditor'
 
 export interface WorkItemContentEditor {
   name: string
@@ -70,7 +70,7 @@ function WorkItemDescriptionField({
         if (!event.currentTarget.contains(event.relatedTarget)) onSave?.()
       }}
     >
-      <WorkItemDescriptionEditor
+      <RichTextEditor
         description={editor.description}
         onDescriptionChange={editor.setDescription}
         hideLabel

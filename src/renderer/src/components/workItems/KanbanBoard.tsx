@@ -40,7 +40,7 @@ import {
 } from '@renderer/models/kanban'
 import type { WorkItem } from '@renderer/models/WorkItem'
 import { useRef, useState } from 'react'
-import { useTabValue } from '../workspace/tabContext'
+import { useTabValue } from '../workbench/tabContext'
 
 const savedColumnsSchema = z.array(z.enum(kanbanColumnIds))
 const noColumns: KanbanColumnId[] = []

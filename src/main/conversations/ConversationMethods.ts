@@ -13,11 +13,11 @@ import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import type { ConversationDirectories } from './ConversationDirectories.ts'
-import { pathInCheckout, relocateMethod } from './relocateMethod.ts'
+import { pathInCheckout, relocateMethod } from './skills/relocateMethod.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
-import type { SkillCatalog } from './SkillCatalog.ts'
-import { SkillMethodError } from './SkillMethodError.ts'
-import { SkillMethods } from './SkillMethods.ts'
+import type { SkillCatalog } from './skills/SkillCatalog.ts'
+import { SkillMethodError } from './skills/SkillMethodError.ts'
+import { SkillMethods } from './skills/SkillMethods.ts'
 
 interface MethodRequest {
   cwd: string

@@ -19,7 +19,7 @@ import {
 } from '../../../../shared/ideaDelivery'
 import type { Idea, IdeaRequest, SpecificationRevision } from '../../../../shared/ideas'
 import { mergeTickets, readBreakdown } from './breakdownForms'
-import { useTabGuard } from '../workspace/tabContext'
+import { useTabGuard } from '../workbench/tabContext'
 import type { IdeaState } from './useIdeas'
 import { BreakdownCoverage, TicketFields } from './BreakdownFields'
 import { IconButton } from '../IconButton'

@@ -2,20 +2,20 @@ import { ArrowClockwiseIcon, LockSimpleIcon, PlusIcon, XIcon } from '@phosphor-i
 import { useState } from 'react'
 import { ActionIcon, Button, Group, Stack, Text, Tooltip } from '@mantine/core'
 import type { IdeaDiscussionSuggestions } from '../../../../shared/ideas'
-import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
+import type { IdeaSidebarProps } from './ideaViewProps'
 import { SourceLinks } from './IdeaSources'
 import { IconButton } from '../IconButton'
 import { StageModelSelect } from '../modelTargets/StageModelSelect'
 import { buttonClass } from '../controlClasses'
 
-type SourceProps = Pick<IdeaSidebarContext, 'conversations' | 'onSource'>
-type SuggestionProps = SourceProps & Pick<IdeaSidebarContext, 'idea' | 'state'>
-type SuggestionsProps = SuggestionProps & Pick<IdeaSidebarContext, 'discovery'>
+type SourceProps = Pick<IdeaSidebarProps, 'conversations' | 'onSource'>
+type SuggestionProps = SourceProps & Pick<IdeaSidebarProps, 'idea' | 'state'>
+type SuggestionsProps = SuggestionProps & Pick<IdeaSidebarProps, 'discovery'>
 
 export function DiscussionRefresh({
   discovery,
   idea
-}: Pick<IdeaSidebarContext, 'discovery' | 'idea'>): React.JSX.Element {
+}: Pick<IdeaSidebarProps, 'discovery' | 'idea'>): React.JSX.Element {
   return (
     <Stack gap="xs">
       <Group justify="space-between">

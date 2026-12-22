@@ -10,7 +10,7 @@ import {
   PlusIcon,
   XIcon
 } from '@phosphor-icons/react'
-import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
+import type { IdeaSidebarProps } from './ideaViewProps'
 import type { Idea } from '../../../../shared/ideas'
 import {
   DiscussionRefresh,
@@ -48,7 +48,7 @@ function HumanAnswerInput({ answer }: { answer: string | null }): React.JSX.Elem
   )
 }
 
-interface QuestionAnswerProps extends Pick<IdeaSidebarContext, 'idea' | 'state'> {
+interface QuestionAnswerProps extends Pick<IdeaSidebarProps, 'idea' | 'state'> {
   question: Idea['questions'][number]
 }
 
@@ -148,7 +148,7 @@ function QuestionAnswer({
   onSource,
   onResearchQuestion
 }: { question: Idea['questions'][number] } & Pick<
-  IdeaSidebarContext,
+  IdeaSidebarProps,
   'idea' | 'state' | 'conversations' | 'discovery' | 'onSource' | 'onResearchQuestion'
 >): React.JSX.Element {
   const answer = !question.answer
@@ -191,7 +191,7 @@ function IdeaNextStep({
   idea,
   conversations,
   onSpecification
-}: Pick<IdeaSidebarContext, 'idea' | 'conversations' | 'onSpecification'>): React.JSX.Element {
+}: Pick<IdeaSidebarProps, 'idea' | 'conversations' | 'onSpecification'>): React.JSX.Element {
   const revision = idea.revisions.at(-1)
   const blocking = idea.questions.filter((question) => question.blocking && !question.answer).length
   const discussed = conversations.some((conversation) =>
@@ -239,7 +239,7 @@ function IdeaIdentity({
   onDialog,
   onCreateProject
 }: Pick<
-  IdeaSidebarContext,
+  IdeaSidebarProps,
   | 'idea'
   | 'projects'
   | 'conversations'
@@ -292,7 +292,7 @@ function IdeaIdentity({
   )
 }
 
-export function IdeaOverview(props: IdeaSidebarContext): React.JSX.Element {
+export function IdeaOverview(props: IdeaSidebarProps): React.JSX.Element {
   const { idea, state, conversations, discovery, onSource } = props
   const suggestion = { idea, state, conversations, discovery, onSource }
   return (
@@ -388,7 +388,7 @@ function FindingActions({
   idea,
   state
 }: { finding: Idea['findings'][number] } & Pick<
-  IdeaSidebarContext,
+  IdeaSidebarProps,
   'idea' | 'state'
 >): React.JSX.Element {
   const decide = (status: Idea['findings'][number]['status']): void => {
@@ -436,7 +436,7 @@ function FindingActions({
   )
 }
 
-type FindingProps = Pick<IdeaSidebarContext, 'idea' | 'state' | 'conversations' | 'onSource'>
+type FindingProps = Pick<IdeaSidebarProps, 'idea' | 'state' | 'conversations' | 'onSource'>
 
 function FindingCard({
   finding,
@@ -477,7 +477,7 @@ function FindingGroup({
   ) : null
 }
 
-export function IdeaDecisions(props: IdeaSidebarContext): React.JSX.Element {
+export function IdeaDecisions(props: IdeaSidebarProps): React.JSX.Element {
   const { idea, state, conversations, discovery, onSource } = props
   const finding = { idea, state, conversations, onSource }
   return (

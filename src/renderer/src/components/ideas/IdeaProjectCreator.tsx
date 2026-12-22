@@ -9,11 +9,11 @@ import {
 } from '../projects/NewProjectModal'
 import { useSettings } from '../settings/useSettings'
 import { getProjectColorSwatches } from '../projects/getProjectColorSwatches'
-import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
+import type { IdeaSidebarProps } from './ideaViewProps'
 import { buttonClass } from '../controlClasses'
 
 type IdeaProjectCreatorProps = Pick<
-  IdeaSidebarContext,
+  IdeaSidebarProps,
   'idea' | 'conversations' | 'conversationId' | 'discovery' | 'onCreateProject'
 >
 

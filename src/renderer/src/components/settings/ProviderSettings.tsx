@@ -24,7 +24,7 @@ import {
 } from '@phosphor-icons/react'
 import { UsageLimit } from './UsageLimit'
 import { usageWindows } from './usageWindows'
-import { useWorkbenchCommands } from '../workspace/useWorkbenchCommands'
+import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
 import { SettingsContent } from './SettingsContent'
 import { UpdatesContent } from './UpdatesContent'
 import { useEffect, useState, type ReactNode } from 'react'

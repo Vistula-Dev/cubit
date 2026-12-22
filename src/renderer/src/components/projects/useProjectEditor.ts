@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { useTabGuard, useTabValue } from '../workspace/tabContext'
+import { useTabGuard, useTabValue } from '../workbench/tabContext'
 import type { Project } from '../../../../shared/projects'
 
 // Drafts may be incomplete, so this is looser than the saved Project.

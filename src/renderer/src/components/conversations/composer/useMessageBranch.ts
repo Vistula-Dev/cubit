@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { z } from 'zod'
 import type { ConversationGitContext } from '../../../../../shared/conversations'
-import { useTabValue } from '../../workspace/tabContext'
+import { useTabValue } from '../../workbench/tabContext'
 
 const savedBranchSchema = z.string().nullable()
 

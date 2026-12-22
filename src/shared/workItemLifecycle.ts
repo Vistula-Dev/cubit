@@ -1,4 +1,4 @@
-import type { ImplementationRun } from './implementationRuns.ts'
+import type { Run } from './runs.ts'
 import type { WorkItemTimelineEntry } from './workItemTimeline.ts'
 
 export const workItemLifecycleStates = [
@@ -12,7 +12,7 @@ export type WorkItemLifecycle = (typeof workItemLifecycleStates)[number]
 
 export function getWorkItemLifecycle(
   timeline: readonly WorkItemTimelineEntry[],
-  runs: readonly ImplementationRun[] = []
+  runs: readonly Run[] = []
 ): WorkItemLifecycle {
   let state: WorkItemLifecycle = 'draft'
   for (const entry of timeline) {

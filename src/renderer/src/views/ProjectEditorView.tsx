@@ -11,7 +11,7 @@ import { Divider, Group, Stack, Text, Textarea, UnstyledButton } from '@mantine/
 import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
 import { ProjectChecksInput } from '../components/projects/ProjectChecksInput'
 import { ProjectColorInput } from '../components/projects/ProjectColorInput'
-import { WorkItemDescriptionEditor } from '../components/workItems/WorkItemDescriptionEditor'
+import { RichTextEditor } from '../components/richTextEditor/RichTextEditor'
 import type { Project } from '../../../shared/projects'
 import { useSettings } from '../components/settings/useSettings'
 import {
@@ -107,7 +107,7 @@ function ProjectGeneralFields({ editor }: { editor: ProjectEditor }): React.JSX.
     <CollapsibleCard title="General" defaultOpen>
       <ProjectIdentityFields editor={editor} />
       <ProjectEditorSection editor={editor}>
-        <WorkItemDescriptionEditor
+        <RichTextEditor
           description={editor.draft.description}
           onDescriptionChange={(description) => editor.update({ description })}
           hideLabel

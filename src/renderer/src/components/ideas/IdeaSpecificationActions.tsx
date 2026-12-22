@@ -1,15 +1,15 @@
 import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
-import type { IdeaWorkspaceContext } from './IdeaWorkspaceContext'
+import type { IdeaWorkspaceProps } from './ideaViewProps'
 import { exceedsIdeaDiscussionLimit } from '../../../../shared/ideaDiscussionSize'
-import { ConversationActionGroup } from '../conversations/ConversationActionGroup'
+import { ConversationActionGroup } from '../conversations/stages/ConversationActionGroup'
 import { buttonClass } from '../controlClasses'
 
 export function IdeaSpecificationActions({
   idea,
   conversations,
   onOpen
-}: IdeaWorkspaceContext & { onOpen: () => void }): React.JSX.Element | null {
+}: IdeaWorkspaceProps & { onOpen: () => void }): React.JSX.Element | null {
   const revision = idea.revisions.at(-1)
   const completed = conversations.some((conversation) =>
     conversation.turns.some((turn) => turn.status === 'completed')

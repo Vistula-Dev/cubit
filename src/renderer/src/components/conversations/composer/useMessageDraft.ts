@@ -1,7 +1,7 @@
 import { useContext, useRef, useState, type RefObject } from 'react'
 import { hasText } from '../../../utils/hasText'
-import type { DescriptionEditorHandle } from '../../workItems/WorkItemDescriptionEditor'
-import { TabContext, useTabGuard } from '../../workspace/tabContext'
+import type { DescriptionEditorHandle } from '../../richTextEditor/RichTextEditor'
+import { TabContext, useTabGuard } from '../../workbench/tabContext'
 import type { MessageAttachments } from './useMessageAttachments'
 
 export interface MessageDraft {

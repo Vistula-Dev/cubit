@@ -183,7 +183,7 @@ provider connection.
 | `src/renderer/src/components/conversations/PlanningEstimate.tsx` | Difficulty estimate details and failed-estimate retry controls     |
 | `src/renderer/src/components/settings/ProviderSettings.tsx`      | Settings and diagnostics UI                                        |
 | `src/renderer/src/views/ConversationView.tsx`                    | Project Conversation timeline, composer, Send, and Stop            |
-| `tests/providers.test.ts`                                        | Security-boundary and process-lifecycle tests                      |
+| `tests/main/providers.test.ts`                                   | Security-boundary and process-lifecycle tests                      |
 
 ## How to test it
 

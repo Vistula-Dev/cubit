@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { is } from '@electron-toolkit/utils'
 import icon from '../../resources/favicon.png?asset'
 import type { WorkspaceWindowRequest } from '../shared/workspaceWindows.ts'
-import { registerWorkspaceBrowser } from './repository/registerWorkspaceBrowser.ts'
+import { registerWorkspaceBrowser } from './registerWorkspaceBrowser.ts'
 import { registerSpellchecking } from './registerSpellchecking.ts'
 
 const rendererFile = join(__dirname, '../renderer/index.html')

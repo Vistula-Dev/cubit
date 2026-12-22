@@ -1,7 +1,7 @@
 import { Button, Stack, Text } from '@mantine/core'
 import { useIntersection } from '@mantine/hooks'
 import { GitPullRequestIcon } from '@phosphor-icons/react'
-import { useSupportingPanel } from '../../components/workspace/supportingPanelContext'
+import { useSupportingPanel } from '../../components/workbench/supportingPanelContext'
 import { GitHubPullRequestStatusBadge } from './GitHubStatusBadge'
 import { GitHubPullRequestPanel } from './GitHubWorkItem'
 import {

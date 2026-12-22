@@ -60,7 +60,7 @@ Use a disposable ClickUp List and task, and a test GitHub repository for externa
 8. Configure native GitHub integration as above. Accept implementation, review/push, and create a PR whose preview includes the task reference. Verify the PR appears in the ClickUp task's native GitHub panel. Cubit does not merge it automatically.
 9. Optional fallback: enable PR comments, link a PR, and verify exactly one ClickUp comment after repeated refreshes.
 
-Automated checks: `pnpm check` and `pnpm build`. Focused suites: `pnpm exec jest --runInBand tests/clickup.jest.ts tests/clickupPublication.jest.ts`, `node --test tests/publicationDescription.test.ts`, and `pnpm exec playwright test e2e/taskSources.spec.ts --grep ClickUp`. The publication journey uses the real service and persistence with fake HTTP and credential encryption, without contacting real ClickUp/GitHub accounts.
+Automated checks: `pnpm check` and `pnpm build`. Focused suites: `node --test tests/main/clickup.test.ts tests/main/clickupPublication.test.ts tests/main/publicationDescription.test.ts`, and `pnpm exec playwright test e2e/taskSources.spec.ts --grep ClickUp`. The publication journey uses the real service and persistence with fake HTTP and credential encryption, without contacting real ClickUp/GitHub accounts.
 
 ## POC limits
 

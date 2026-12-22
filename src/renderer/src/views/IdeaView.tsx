@@ -17,17 +17,17 @@ import { createPortal } from 'react-dom'
 import { useIdeaDiscussion } from '../components/ideas/useIdeaDiscussion'
 import type { IdeaSource } from '../../../shared/ideas'
 import type { Conversation, ConversationTurn } from '../../../shared/conversations'
-import type { SupportingPanelSection } from '../components/workspace/supportingPanelContext'
-import { useSupportingPanel } from '../components/workspace/supportingPanelContext'
-import { SupportingPanelMount } from '../components/workspace/SupportingPanelMount'
+import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
+import { useSupportingPanel } from '../components/workbench/supportingPanelContext'
+import { SupportingPanelMount } from '../components/workbench/SupportingPanelMount'
 import type {
   IdeaDialogKind,
-  IdeaSidebarContext,
-  IdeaWorkspaceContext
-} from '../components/ideas/IdeaWorkspaceContext'
+  IdeaSidebarProps,
+  IdeaWorkspaceProps
+} from '../components/ideas/ideaViewProps'
 import { IdeaOverview, IdeaDecisions } from '../components/ideas/IdeaSidebar'
 import { IdeaDialogs } from '../components/ideas/IdeaDialogs'
-import { useTabValue } from '../components/workspace/tabContext'
+import { useTabValue } from '../components/workbench/tabContext'
 import { IdeaSpecification } from '../components/ideas/IdeaSpecification'
 import { IdeaSpecificationActions } from '../components/ideas/IdeaSpecificationActions'
 import ConversationView from './ConversationView'
@@ -37,7 +37,7 @@ const savedConversationSchema = z.string().nullable()
 const viewModeSchema = z.enum(['discussion', 'specification'])
 type IdeaViewMode = z.infer<typeof viewModeSchema>
 
-interface IdeaViewProps extends IdeaWorkspaceContext {
+interface IdeaViewProps extends IdeaWorkspaceProps {
   onCreateProject: CreateProject
   workItems: WorkItem[]
   onOpenWorkItem: (id: string) => void
@@ -64,7 +64,7 @@ function useIdeaPanels(onSections: IdeaViewProps['onSections']): HTMLDivElement[
   return elements
 }
 
-interface DiscussionProps extends IdeaWorkspaceContext {
+interface DiscussionProps extends IdeaWorkspaceProps {
   selectedId: string
   onSelect: (id: string) => void
   source: IdeaSource | null
@@ -75,7 +75,7 @@ interface DiscussionProps extends IdeaWorkspaceContext {
 
 function discussionName(
   id: string,
-  idea: IdeaWorkspaceContext['idea'],
+  idea: IdeaWorkspaceProps['idea'],
   conversations: Conversation[]
 ): string {
   const index = idea.conversationIds.indexOf(id)
@@ -148,7 +148,7 @@ function IdeaHeader({
   onOverview,
   idea,
   state
-}: IdeaWorkspaceContext & {
+}: IdeaWorkspaceProps & {
   onDialog: (dialog: IdeaDialogKind) => void
   onOverview: () => void
 }): React.JSX.Element {
@@ -231,7 +231,7 @@ function IdeaEditor({
   delivery: React.ReactNode
   mode: IdeaViewMode
   onDiscussion: () => void
-  sidebar: IdeaSidebarContext
+  sidebar: IdeaSidebarProps
   discussion: React.ReactNode
   conversationId: string
 }): React.JSX.Element {
@@ -267,7 +267,7 @@ function IdeaEditor({
 }
 
 function useIdeaWorkspace(props: IdeaViewProps): {
-  sidebar: IdeaSidebarContext
+  sidebar: IdeaSidebarProps
   discussion: DiscussionProps
   mode: IdeaViewMode
   setMode: (mode: IdeaViewMode) => void
@@ -325,7 +325,7 @@ function useIdeaWorkspace(props: IdeaViewProps): {
     setMode('discussion')
   }
   const startResearch = async (
-    question?: IdeaWorkspaceContext['idea']['questions'][number]
+    question?: IdeaWorkspaceProps['idea']['questions'][number]
   ): Promise<void> => {
     if (researchPending.current) return
     researchPending.current = true
@@ -370,7 +370,7 @@ function useIdeaWorkspace(props: IdeaViewProps): {
       setDialog('finding')
     }
   }
-  const sidebar: IdeaSidebarContext = {
+  const sidebar: IdeaSidebarProps = {
     ...props,
     conversationId: selectedId,
     discovery,

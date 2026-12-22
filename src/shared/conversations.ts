@@ -7,11 +7,7 @@ import {
   attachmentMaxImageBytes,
   modelCapabilitiesSchema
 } from './attachmentPolicy.ts'
-import {
-  activityStatusSchema,
-  conversationModelTargetSchema,
-  implementationRunSchema
-} from './implementationRuns.ts'
+import { activityStatusSchema, conversationModelTargetSchema, runSchema } from './runs.ts'
 import { implementationPlanSchema } from './implementationPlan.ts'
 import {
   installedSkillSchema,
@@ -189,8 +185,8 @@ export type ConversationRecord = z.infer<typeof conversationRecordSchema>
 export const conversationSchema = conversationRecordSchema
   .extend({
     turns: z.array(conversationTurnSchema).max(10_000),
-    implementationRun: implementationRunSchema.nullable().optional(),
-    reviewRun: implementationRunSchema.nullable().optional(),
+    implementationRun: runSchema.nullable().optional(),
+    reviewRun: runSchema.nullable().optional(),
     methodRestartAvailable: z.boolean().optional()
   })
   .strict()
