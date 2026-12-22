@@ -25,7 +25,9 @@ export async function generatePullRequestSummaries(
   try {
     const json = answer.replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i, '$1')
     return pullRequestSummariesSchema.parse(JSON.parse(json))
-  } catch {
-    throw new GitHubError('The model returned invalid PR summaries. Retry generation.')
+  } catch (cause) {
+    throw new GitHubError('The model returned invalid PR summaries. Retry generation.', 'failed', {
+      cause
+    })
   }
 }

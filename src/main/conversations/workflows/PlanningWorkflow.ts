@@ -8,6 +8,7 @@ import {
 import { executionInputContext, type ExecutionInput } from '../../../shared/executionInput.ts'
 import { extractImplementationPlan, isPlanningEstimatePending } from '../../../shared/planning.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
+import type { ProviderId } from '../../../shared/providers.ts'
 import { emptySkillMethod } from '../../../shared/skillMethods.ts'
 import type { WorkItemTimelineEntryInput } from '../../../shared/workItemTimeline.ts'
 import {
@@ -30,6 +31,8 @@ type StartRequest = Omit<Extract<ConversationRequest, { action: 'startPlanning' 
 interface PlanningTask {
   controller: AbortController
   done: Promise<void>
+  /** Where the difficulty estimate runs, until it is ready. */
+  estimatesOn?: ProviderId
 }
 
 /** Binds Conversations to Work Items and runs the Planning Stage. */
@@ -59,13 +62,19 @@ export class PlanningWorkflow {
     for (const { controller } of this.tasks.values()) controller.abort()
   }
 
+  /** Ends the estimates of the Codex process that exited, which would otherwise time out. */
+  codexExited(): void {
+    for (const { controller, estimatesOn } of this.tasks.values())
+      if (estimatesOn === 'codex') controller.abort()
+  }
+
   async flush(): Promise<void> {
     await Promise.all([...this.tasks.values()].map(({ done }) => done))
   }
 
   /** Opens the Planning Conversation of a Work Item, creating it if there is none. */
   async open(workItemId: string): Promise<OpenConversationReply> {
-    const { session } = await this.bind(workItemId)
+    const session = await this.bind(workItemId)
     return {
       ok: true,
       conversation: await this.context.sessions.describe(session.projection())
@@ -140,7 +149,7 @@ export class PlanningWorkflow {
     const { models, sessions, runs, dependencies } = this.context
     models.require(request.estimateTarget)
     models.require(request.planningTarget)
-    const { session } = await this.bind(request.workItemId)
+    const session = await this.bind(request.workItemId)
     if (
       session.active ||
       this.isStarting(session.id) ||
@@ -158,7 +167,11 @@ export class PlanningWorkflow {
     })
     const controller = new AbortController()
     const done = this.run(session, request, runId, controller.signal).catch(reportUnexpectedError)
-    this.tasks.set(session.id, { controller, done })
+    this.tasks.set(session.id, {
+      controller,
+      done,
+      estimatesOn: request.estimateTarget.providerId
+    })
     const conversation = session.projection()
     dependencies.emit({ conversation })
     return { ok: true, conversation }
@@ -233,9 +246,7 @@ export class PlanningWorkflow {
         })
   }
 
-  private async bind(
-    workItemId: string
-  ): Promise<{ session: RuntimeConversation; item: WorkItemData }> {
+  private async bind(workItemId: string): Promise<RuntimeConversation> {
     const { store, sessions, dependencies } = this.context
     const state = await store.state()
     const item = state.workItems.find(({ id }) => id === workItemId)
@@ -244,7 +255,7 @@ export class PlanningWorkflow {
     const bound = state.conversations.find(
       (record) => record.workItemId === workItemId && isPlanningConversation(record)
     )
-    if (bound) return { session: sessions.require(bound.id), item }
+    if (bound) return sessions.require(bound.id)
     const record = {
       ...toRecord(sessions.create(item.projectId).projection()),
       title: item.name,
@@ -265,7 +276,7 @@ export class PlanningWorkflow {
     })
     const session = sessions.add(sessions.create(record.projectId, record))
     dependencies.emit({ conversation: session.projection() })
-    return { session, item }
+    return session
   }
 
   private async run(
@@ -323,6 +334,8 @@ export class PlanningWorkflow {
       signal
     )
     signal.throwIfAborted()
+    const task = this.tasks.get(session.id)
+    if (task) task.estimatesOn = undefined
     await this.record(item.id, {
       type: 'planning_started',
       description: 'Difficulty estimate ready; planning conversation started.',

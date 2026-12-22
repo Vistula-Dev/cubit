@@ -21,8 +21,9 @@ export class ActiveGeneration {
     await this.generator?.stop('Idea generation was cancelled.')
   }
 
-  async processStopped(): Promise<void> {
+  async codexExited(): Promise<void> {
+    if (!this.generator?.lostCodex) return
     this.cancelled = true
-    await this.generator?.processStopped()
+    await this.generator.processStopped()
   }
 }

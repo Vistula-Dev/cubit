@@ -33,7 +33,8 @@ test('workspace containment follows links and accepts names that start with dots
 async function answer(
   permission: ConversationPermission,
   method: string,
-  params: object
+  params: object,
+  changedPaths: string[] = []
 ): Promise<'approved' | 'declined' | 'pending'> {
   let listener: RuntimeMessageListener = () => false
   let result: 'approved' | 'declined' | 'pending' = 'pending'
@@ -53,7 +54,6 @@ async function answer(
       ),
     approve: () => (result = 'approved'),
     decline: () => (result = 'declined'),
-    acceptElicitation: () => {},
     declineElicitation: () => {},
     stop: async () => {}
   }
@@ -63,6 +63,19 @@ async function answer(
     cwd: tmpdir(),
     connect: async () => ({ process }),
     permission
+  })
+  listener({
+    method: 'item/started',
+    params: {
+      threadId: 'thread',
+      turnId: 'turn',
+      item: {
+        type: 'fileChange',
+        id: 'item',
+        status: 'inProgress',
+        changes: changedPaths.map((path) => ({ path, kind: { type: 'update' }, diff: '' }))
+      }
+    }
   })
   listener({
     id: 1,
@@ -82,7 +95,11 @@ test('approval requests follow the permission level', async () => {
   assert.equal(await answer('allowSafe', command, read('notes.txt')), 'approved')
   assert.equal(await answer('allowSafe', command, read('../secrets.txt')), 'pending')
   assert.equal(await answer('allowAll', command, read('../secrets.txt')), 'approved')
-  assert.equal(await answer('allowSafe', fileChange, {}), 'approved')
-  assert.equal(await answer('alwaysAsk', fileChange, {}), 'pending')
+  const inside = ['notes.txt']
+  assert.equal(await answer('allowSafe', fileChange, {}, inside), 'approved')
+  assert.equal(await answer('allowSafe', fileChange, {}), 'pending')
+  assert.equal(await answer('allowSafe', fileChange, {}, [...inside, '../notes.txt']), 'pending')
+  assert.equal(await answer('allowSafe', fileChange, { grantRoot: '..' }, inside), 'pending')
+  assert.equal(await answer('alwaysAsk', fileChange, {}, inside), 'pending')
   assert.equal(await answer('restricted', fileChange, {}), 'declined')
 })

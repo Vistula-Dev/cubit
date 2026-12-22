@@ -17,8 +17,7 @@ export const runtimeInputSchema = z.discriminatedUnion('type', [
     type: z.literal('skill'),
     name: z.string().min(1).max(200),
     path: z.string().max(4096).optional()
-  }),
-  z.object({ type: z.literal('audio') }).passthrough()
+  })
 ])
 
 export const runtimeTurnParamsSchema = z.object({

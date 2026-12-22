@@ -41,7 +41,6 @@ export interface AttachmentPolicy {
   images: boolean | null
   fileReferences: boolean | null
   imageMimeTypes: string[]
-  audio: boolean
 }
 
 export function getAttachmentPolicy(capabilities?: ModelCapabilities): AttachmentPolicy {
@@ -61,8 +60,7 @@ export function getAttachmentPolicy(capabilities?: ModelCapabilities): Attachmen
     fileReferences: capabilities?.fileReferences ?? null,
     imageMimeTypes: supportedImageMimeTypes.filter(
       (mimeType) => !capabilities?.imageMimeTypes || capabilities.imageMimeTypes.includes(mimeType)
-    ),
-    audio: false
+    )
   }
 }
 
@@ -74,13 +72,9 @@ export function attachmentIssue(file: AttachmentFile, policy: AttachmentPolicy):
     return 'This model does not support images. Choose an image-capable model or remove this file.'
   if (file.mimeType.startsWith('image/') && !policy.imageMimeTypes.includes(file.mimeType))
     return `This provider does not support ${file.mimeType} images. Supported types: ${policy.imageMimeTypes.join(', ')}.`
-  if (file.mimeType.startsWith('audio/') && !policy.audio)
+  if (file.mimeType.startsWith('audio/'))
     return 'Audio attachments are not supported by this provider. Remove this file or attach a transcript.'
-  if (
-    !file.mimeType.startsWith('image/') &&
-    !file.mimeType.startsWith('audio/') &&
-    policy.fileReferences === false
-  )
+  if (!file.mimeType.startsWith('image/') && policy.fileReferences === false)
     return 'This model does not support filesystem tools to read attached files. Choose a tool-capable model or paste text into your message.'
   return null
 }

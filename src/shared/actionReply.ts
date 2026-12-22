@@ -45,8 +45,3 @@ export function replySchemaFor<Contract extends ReplyContract, Request extends {
       .strict()
   ]) as unknown as z.ZodType<ActionReply<Contract, Request['action']>>
 }
-
-/** The action a request names, before the request itself is known to be valid. */
-export function requestedAction(request: unknown): { action: string } {
-  return z.object({ action: z.string() }).safeParse(request).data ?? { action: '' }
-}

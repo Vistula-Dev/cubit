@@ -125,10 +125,6 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
   }
 
   // Claude Code has no MCP elicitation channel in print mode, so no elicitation is ever pending.
-  acceptElicitation(): void {
-    return
-  }
-
   declineElicitation(): void {
     return
   }

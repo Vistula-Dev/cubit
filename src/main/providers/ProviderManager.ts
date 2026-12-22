@@ -68,7 +68,6 @@ function changedProviders(previous: AppSettings, next: AppSettings): ProviderId[
 interface ProviderHooks {
   conversationActive: () => boolean
   codexExited: () => void
-  beforeShutdown: () => Promise<void>
 }
 
 export class ProviderManager {
@@ -81,8 +80,7 @@ export class ProviderManager {
     conversationActive: () => {
       throw new UserFacingError('Conversations are not connected to the providers.')
     },
-    codexExited: () => {},
-    beforeShutdown: async () => {}
+    codexExited: () => {}
   }
   private shuttingDown = false
 
@@ -663,7 +661,6 @@ export class ProviderManager {
   async shutdown(): Promise<void> {
     this.shuttingDown = true
     await this.stopAll()
-    await this.hooks.beforeShutdown()
   }
 
   async stopAll(): Promise<void> {

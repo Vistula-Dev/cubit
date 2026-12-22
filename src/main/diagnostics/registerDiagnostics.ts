@@ -7,8 +7,9 @@ import type { DiagnosticService } from './DiagnosticService.ts'
 
 export function registerDiagnostics(ipc: TrustedIpc, service: DiagnosticService): void {
   ipc.handle('diagnostics:request', async (input, window): Promise<DiagnosticReply> => {
+    const { data: request } = diagnosticRequestSchema.safeParse(input)
+    if (!request) return { ...service.snapshot(), ok: false, error: 'Invalid diagnostic request.' }
     try {
-      const request = diagnosticRequestSchema.parse(input)
       service.rendererResponsive()
       switch (request.action) {
         case 'context':

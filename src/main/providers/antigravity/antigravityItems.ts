@@ -198,10 +198,10 @@ function extractOutputText(tool: TrackedAcpToolCall): string | undefined {
   return undefined
 }
 
-function extractFileChanges(
-  tool: TrackedAcpToolCall
-): Array<{ path: string; kind: string; diff?: string }> {
-  const changes: Array<{ path: string; kind: string; diff?: string }> = []
+type FileChange = Extract<EmittedActivityItem, { type: 'fileChange' }>['changes'][number]
+
+function extractFileChanges(tool: TrackedAcpToolCall): FileChange[] {
+  const changes: FileChange[] = []
   for (const block of tool.content ?? []) {
     const entry = asRecord(block)
     if (entry?.type !== 'diff' || typeof entry.path !== 'string') continue
@@ -212,12 +212,12 @@ function extractFileChanges(
     const diff = clip([...lines(oldText, '-'), ...lines(newText, '+')].join('\n'), outputMax)
     changes.push({
       path: entry.path,
-      kind: oldText ? 'update' : 'add',
+      kind: { type: oldText ? 'update' : 'add' },
       ...(diff ? { diff } : {})
     })
   }
   if (changes.length) return changes
-  const kind = tool.kind === 'delete' ? 'delete' : 'update'
+  const kind = { type: tool.kind === 'delete' ? 'delete' : 'update' }
   return (tool.locations.length ? tool.locations : [tool.title]).map((path) => ({ path, kind }))
 }
 

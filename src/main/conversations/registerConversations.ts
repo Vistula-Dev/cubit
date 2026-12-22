@@ -1,9 +1,7 @@
 import {
   conversationEventSchema,
-  conversationReplySchema,
   conversationSkillsEventSchema
 } from '../../shared/conversations.ts'
-import { requestedAction } from '../../shared/actionReply.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ProjectService } from '../projects/ProjectService.ts'
 import type { ProviderManager } from '../providers/ProviderManager.ts'
@@ -45,8 +43,6 @@ export async function registerConversations(
       ipc.broadcast('conversations:skills', conversationSkillsEventSchema.parse(event))
   })
   await conversations.load()
-  ipc.handle('conversations:request', async (input) =>
-    conversationReplySchema(requestedAction(input)).parse(await conversations.request(input))
-  )
+  ipc.handle('conversations:request', (input) => conversations.request(input))
   return conversations
 }

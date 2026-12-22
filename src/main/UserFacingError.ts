@@ -11,9 +11,15 @@ export function reportUnexpectedErrors(reporter: (error: unknown) => void): void
   report = reporter
 }
 
-/** Records a failure that no reply will carry. */
+/** Records a failure that no reply will carry, and the cause of one that a reply explains. */
 export function reportUnexpectedError(error: unknown): void {
-  if (error instanceof UserFacingError) return
+  if (error instanceof UserFacingError) {
+    // The user reads what happened; the technical cause is only kept in the log.
+    if (error.cause === undefined || reported.has(error)) return
+    reported.add(error)
+    console.error(error.message, error.cause)
+    return
+  }
   if (typeof error === 'object' && error !== null) {
     if (reported.has(error)) return
     reported.add(error)
@@ -23,7 +29,6 @@ export function reportUnexpectedError(error: unknown): void {
 
 /** The message to show for an error, at most 300 characters long. Reports unexpected errors. */
 export function userMessage(error: unknown, fallback: string): string {
-  if (error instanceof UserFacingError) return error.message.slice(0, 300)
   reportUnexpectedError(error)
-  return fallback.slice(0, 300)
+  return (error instanceof UserFacingError ? error.message : fallback).slice(0, 300)
 }

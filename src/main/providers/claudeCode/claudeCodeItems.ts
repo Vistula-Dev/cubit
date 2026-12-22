@@ -1,4 +1,5 @@
 import { basename } from 'node:path'
+import { z } from 'zod'
 import type {
   EmittedActivityItem,
   RuntimeCommandAction,
@@ -12,6 +13,7 @@ const commandTools = new Set(['Bash', 'PowerShell', 'Read', 'Glob', 'Grep'])
 const fileChangeTools = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
 // Internal plumbing of Claude Code that has no user-facing activity.
 const hiddenTools = new Set(['StructuredOutput'])
+const editsSchema = z.array(z.record(z.string(), z.unknown()))
 const outputMax = 100_000
 const commandMax = 10_000
 
@@ -73,12 +75,9 @@ function fileChangeDiff({ name, input }: ClaudeToolUseBlock): string {
     value ? value.split('\n').map((line) => `${prefix}${line}`) : []
   if (name === 'Write') return clip(lines(text(input.content), '+').join('\n'), outputMax)
   if (name === 'NotebookEdit') return clip(lines(text(input.new_source), '+').join('\n'), outputMax)
-  const edits =
-    name === 'MultiEdit' && Array.isArray(input.edits)
-      ? (input.edits as Array<Record<string, unknown>>)
-      : [input]
+  const edits = editsSchema.safeParse(input.edits)
   return clip(
-    edits
+    (name === 'MultiEdit' && edits.success ? edits.data : [input])
       .flatMap((edit) => [
         ...lines(text(edit.old_string), '-'),
         ...lines(text(edit.new_string), '+')
@@ -126,7 +125,7 @@ export function toolItem(
       changes: [
         {
           path: toolFilePath(block),
-          kind: block.name === 'Write' ? 'add' : 'update',
+          kind: { type: block.name === 'Write' ? 'add' : 'update' },
           diff: fileChangeDiff(block)
         }
       ]

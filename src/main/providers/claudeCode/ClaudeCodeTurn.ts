@@ -1,5 +1,10 @@
+import { reportUnexpectedError } from '../../UserFacingError.ts'
 import { OwnedProcess } from '../OwnedProcess.ts'
-import type { EmittedRuntimeMessage, TurnNotification } from '../runtimeMessages.ts'
+import type {
+  EmittedRuntimeMessage,
+  FinishedTurnStatus,
+  TurnNotification
+} from '../runtimeMessages.ts'
 import { type RuntimeSandbox } from '../runtimeRequests.ts'
 import { isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
 import {
@@ -21,8 +26,6 @@ import {
   toolKind
 } from './claudeCodeItems.ts'
 import { claudeCodeRateLimitUpdate } from './claudeCodeUsage.ts'
-
-type TurnStatus = 'completed' | 'interrupted' | 'failed'
 
 export interface ClaudeCodeTurnOptions {
   executable: string
@@ -152,8 +155,9 @@ export class ClaudeCodeTurn {
     if (!parsed.success || this.finished) return
     try {
       this.handle(parsed.data)
-    } catch {
+    } catch (error) {
       // Listener failures must not be mistaken for invalid provider output.
+      reportUnexpectedError(error)
     }
   }
 
@@ -341,7 +345,7 @@ export class ClaudeCodeTurn {
     if (!handled) this.respond(id, false)
   }
 
-  private finish(status: TurnStatus, failure?: string): void {
+  private finish(status: FinishedTurnStatus, failure?: string): void {
     if (this.finished) return
     this.finished = true
     if (this.interruptTimer) clearTimeout(this.interruptTimer)

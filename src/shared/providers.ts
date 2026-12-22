@@ -17,6 +17,10 @@ export type ProviderId = z.infer<typeof providerIdSchema>
 export function isHostedProvider(id: ProviderId): id is HostedProviderId {
   return (hostedProviderIds as readonly string[]).includes(id)
 }
+/** Local models run through Codex, so only the other hosted providers have a runtime of their own. */
+export function runsOnCodex(id: ProviderId): boolean {
+  return id !== 'claude' && id !== 'antigravity'
+}
 export const providerNames: Record<ProviderId, string> = {
   codex: 'Codex',
   claude: 'Claude Code',

@@ -80,8 +80,8 @@ export async function checkLmStudio(
   signal: AbortSignal,
   start: boolean
 ): Promise<void> {
-  const readModels = (): Promise<(typeof lmStudioModelsSchema)['_output']> =>
-    requestLocalServer(port, '/api/v1/models', lmStudioModelsSchema, signal)
+  const readModels = (): Promise<z.infer<typeof lmStudioModelsSchema>> =>
+    requestLocalServer(port, '/api/v1/models', lmStudioModelsSchema, { signal })
   const { models } = await readModels().catch(async () => {
     signal.throwIfAborted()
     if (!start)
@@ -99,7 +99,7 @@ export async function checkLmStudio(
   runtime.status.connection = 'external'
   runtime.status.version = null
   runtime.status.authenticated = null
-  const executable = await requestLocalServer(port, '/v1/models', openAiModelsSchema, signal)
+  const executable = await requestLocalServer(port, '/v1/models', openAiModelsSchema, { signal })
   const executableIds = new Set(executable.data.map(({ id }) => id))
   runtime.status.models = models
     .filter(({ type, key }) => type === 'llm' && executableIds.has(key))

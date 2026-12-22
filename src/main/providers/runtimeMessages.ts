@@ -31,6 +31,8 @@ export const loginStartSchema = z.object({
     .refine((value) => new URL(value).protocol === 'https:')
 })
 export const threadStartSchema = z.object({ thread: z.object({ id: z.string().min(1).max(200) }) })
+const turnStatusSchema = z.enum(['completed', 'interrupted', 'failed', 'inProgress'])
+export type FinishedTurnStatus = Exclude<z.infer<typeof turnStatusSchema>, 'inProgress'>
 const turnErrorSchema = z
   .object({ message: z.string().min(1).max(10_000) })
   .nullable()
@@ -39,7 +41,7 @@ const turnErrorSchema = z
 export const turnStartSchema = z.object({
   turn: z.object({
     id: z.string().min(1).max(200),
-    status: z.enum(['completed', 'interrupted', 'failed', 'inProgress']),
+    status: turnStatusSchema,
     error: turnErrorSchema
   })
 })
@@ -100,7 +102,7 @@ export const readOnlyRunMessageSchema = z.union([
       threadId: z.string().min(1).max(200),
       turn: z.object({
         id: z.string().min(1).max(200),
-        status: z.enum(['completed', 'interrupted', 'failed', 'inProgress']),
+        status: turnStatusSchema,
         error: turnErrorSchema
       })
     })
@@ -132,7 +134,7 @@ const commandItemSchema = z.object({
   id: z.string().min(1).max(200),
   command: z.string().max(100_000),
   status: itemStatusSchema,
-  aggregatedOutput: z.string().max(1_000_000).optional(),
+  aggregatedOutput: z.string().max(1_000_000).nullish(),
   exitCode: z.number().int().nullable().optional()
 })
 const fileChangeItemSchema = z.object({
@@ -142,7 +144,10 @@ const fileChangeItemSchema = z.object({
   changes: z.array(
     z.object({
       path: z.string().max(10_000),
-      kind: z.string().max(100),
+      kind: z.object({
+        type: z.string().max(100),
+        move_path: z.string().max(10_000).nullish()
+      }),
       diff: z.string().max(1_000_000).optional()
     })
   )
@@ -156,12 +161,12 @@ const toolItemSchema = z.union([
     status: itemStatusSchema,
     arguments: z.unknown(),
     result: z.unknown().optional(),
-    error: z.object({ message: z.string().max(10_000) }).optional()
+    error: z.object({ message: z.string().max(10_000) }).nullish()
   }),
   z.object({
     type: z.literal('dynamicToolCall'),
     id: z.string().min(1).max(200),
-    namespace: z.string().max(200).optional(),
+    namespace: z.string().max(200).nullish(),
     tool: z.string().max(200),
     status: itemStatusSchema,
     arguments: z.unknown(),
@@ -181,20 +186,6 @@ export const activityItemSchema = z.union([
   reasoningItemSchema
 ])
 export type RuntimeActivityItem = z.infer<typeof activityItemSchema>
-export const elicitationRequestedSchema = z.object({
-  type: z.literal('object'),
-  properties: z
-    .record(
-      z.string().min(1).max(200),
-      z.object({
-        type: z.enum(['string', 'number', 'integer', 'boolean']),
-        enum: z.array(z.union([z.string(), z.number(), z.boolean()])).optional()
-      })
-    )
-    .optional(),
-  required: z.array(z.string().min(1).max(200)).max(100).optional()
-})
-export type ElicitationRequestedSchema = z.infer<typeof elicitationRequestedSchema>
 export const runtimeMessageSchema = z.discriminatedUnion('method', [
   z.object({
     method: z.literal('item/agentMessage/delta'),
@@ -209,7 +200,7 @@ export const runtimeMessageSchema = z.discriminatedUnion('method', [
       threadId: z.string().min(1).max(200),
       turn: z.object({
         id: z.string().min(1).max(200),
-        status: z.enum(['completed', 'interrupted', 'failed', 'inProgress']),
+        status: turnStatusSchema,
         error: z.unknown().nullable().optional()
       })
     })
@@ -273,15 +264,7 @@ export const runtimeMessageSchema = z.discriminatedUnion('method', [
     params: z.object({
       threadId: z.string().min(1).max(200),
       turnId: z.string().min(1).max(200).nullable().optional(),
-      serverName: z.string().min(1).max(200),
-      request: z
-        .object({
-          mode: z.enum(['form', 'openai/form', 'url']),
-          message: z.string().max(10_000),
-          requestedSchema: elicitationRequestedSchema.optional(),
-          meta: z.record(z.string(), z.unknown()).optional()
-        })
-        .passthrough()
+      message: z.string().max(10_000)
     })
   }),
   z.object({
@@ -294,7 +277,9 @@ export const runtimeMessageSchema = z.discriminatedUnion('method', [
     id: z.union([z.number().int(), z.string().max(200)]),
     params: runIdsSchema.extend({
       itemId: z.string().min(1).max(200),
-      reason: z.string().max(10_000).optional(),
+      reason: z.string().max(10_000).nullish(),
+      /** A directory outside the workspace that a file change asks to write to. */
+      grantRoot: z.string().max(4096).nullish(),
       questions: z.unknown().optional(),
       cwd: z.string().max(4096).nullable().optional(),
       commandActions: z.array(commandActionSchema).max(100).nullable().optional()

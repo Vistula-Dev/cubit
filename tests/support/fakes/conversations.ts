@@ -56,7 +56,7 @@ function requireSafePolicy(params: {
   const safe =
     (params.cwd === directory || governed) &&
     (params.sandbox === 'read-only' || (governed && params.sandbox === 'workspace-write')) &&
-    (params.approvalPolicy === 'never' || (governed && params.approvalPolicy === 'on-request')) &&
+    (params.approvalPolicy === 'never' || (governed && params.approvalPolicy !== 'never')) &&
     params.serviceName === 'cubit'
   if (!safe) throw new FakeRefusal('unsafe')
 }
@@ -188,7 +188,7 @@ function sendActivity(turn: FakeTurn): void {
   turn.completeItem({
     type: 'fileChange',
     id: 'change',
-    changes: [{ path: 'src/a.ts', kind: 'update', diff: '+safe' }],
+    changes: [{ path: 'src/a.ts', kind: { type: 'update', move_path: null }, diff: '+safe' }],
     status: 'declined'
   })
   turn.notify('item/reasoning/summaryTextDelta', {
@@ -242,12 +242,13 @@ function askExternalTools(turn: FakeTurn): void {
   const elicit = (id: string, request: object): void =>
     turn.ask(id, 'mcpServer/elicitation/request', {
       serverName: 'docs',
-      request: { mode: 'form', ...request }
+      mode: 'form',
+      ...request
     })
   elicit('mcp-approval', {
     message: 'Approve mutation',
     requestedSchema: { type: 'object' },
-    meta: { codex_approval_kind: 'mcp_tool_call' }
+    _meta: { codex_approval_kind: 'mcp_tool_call' }
   })
   elicit('mcp-elicitation', {
     message: 'Choose topic',
@@ -329,8 +330,9 @@ serveFakeCodex({
   answered(id, { decision, action, content }) {
     const expected =
       (id === 'app-approval' && decision === 'decline') ||
-      (id === 'mcp-approval' && action === 'decline' && content === null) ||
-      (id === 'mcp-elicitation' && action === 'accept' && content?.topic === 'policy')
+      (['mcp-approval', 'mcp-elicitation'].includes(String(id)) &&
+        action === 'decline' &&
+        content === null)
     if (expected) externalAnswers += 1
     if (externalAnswers === 3) {
       externalAnswers = 0

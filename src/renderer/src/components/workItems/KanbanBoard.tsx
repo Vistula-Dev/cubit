@@ -410,8 +410,8 @@ export function KanbanBoard({
     >
       <KanbanColumns
         getColumnItems={drag.getColumnItems}
-        onOpenWorkItem={(workItem) => {
-          if (drag.draggedWorkItemIdRef.current !== workItem.id) onOpenWorkItem(workItem)
+        onOpenWorkItem={(workItem, permanent) => {
+          if (drag.draggedWorkItemIdRef.current !== workItem.id) onOpenWorkItem(workItem, permanent)
         }}
       />
       <DragOverlay zIndex={1000}>

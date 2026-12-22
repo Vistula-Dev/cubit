@@ -168,8 +168,8 @@ export class ConversationService {
     }
   }
 
-  async processStopped(): Promise<void> {
-    this.planning.cancelAll()
+  async codexExited(): Promise<void> {
+    this.planning.codexExited()
     await Promise.all(this.context.sessions.all().map((session) => session.processStopped()))
   }
 
@@ -190,12 +190,12 @@ export class ConversationService {
       .some((session) => (!projectId || session.projectId === projectId) && this.isBusy(session))
   }
 
-  deleteProject(projectId: string): void {
+  projectDeleted(projectId: string): void {
     this.catalog.forget(projectId)
     this.context.sessions.closeWhere((conversation) => conversation.projectId === projectId)
   }
 
-  deleteWorkItem(workItemId: string): void {
+  workItemDeleted(workItemId: string): void {
     this.context.sessions.closeWhere((conversation) => conversation.workItemId === workItemId)
   }
 
@@ -305,9 +305,7 @@ export class ConversationService {
   /** Requests that change one open Conversation and answer with its new state. */
   private async changeSession(
     session: RuntimeConversation,
-    request: RequestFor<
-      'rename' | 'respondToPermission' | 'respondToElicitation' | 'selectTarget' | 'stop'
-    >
+    request: RequestFor<'rename' | 'respondToPermission' | 'selectTarget' | 'stop'>
   ): Promise<OpenConversationReply> {
     switch (request.action) {
       case 'rename':
@@ -315,9 +313,6 @@ export class ConversationService {
         break
       case 'respondToPermission':
         await session.respondToPermission(request.activityId, request.decision)
-        break
-      case 'respondToElicitation':
-        await session.respondToElicitation(request.activityId, request.response)
         break
       case 'selectTarget':
         await this.selectTarget(session, request.target)

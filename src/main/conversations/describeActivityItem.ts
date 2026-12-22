@@ -27,7 +27,7 @@ export function describeActivityItem(
         status: item.status,
         title: 'File change',
         detail: item.changes
-          .map(({ path, kind, diff }) => `${path} (${kind})${diff ? `\n${diff}` : ''}`)
+          .map(({ path, kind, diff }) => `${path} (${kind.type})${diff ? `\n${diff}` : ''}`)
           .join('\n')
       }
     case 'reasoning':

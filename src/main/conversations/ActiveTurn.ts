@@ -14,14 +14,13 @@ import {
 } from '../../shared/implementationPlan.ts'
 import { extractImplementationPlan } from '../../shared/planning.ts'
 import type {
-  ElicitationRequestedSchema,
+  FinishedTurnStatus,
   RuntimeActivityItem,
   runtimeMessageSchema
 } from '../providers/runtimeMessages.ts'
+import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
 import { describeActivityItem, type ActivityDescription } from './describeActivityItem.ts'
 import type { TurnRequest } from './TurnRequest.ts'
-
-export type FinishedTurnStatus = 'completed' | 'interrupted' | 'failed'
 
 type RequestId = number | string
 type MessagePhase = 'commentary' | 'final_answer'
@@ -49,10 +48,6 @@ export class ActiveTurn {
   /** Resolves once the provider accepted the Turn, or failed to. */
   readonly ready = Promise.withResolvers<void>()
   readonly finished = Promise.withResolvers<void>()
-  readonly pendingElicitations = new Map<
-    string,
-    { requestId: RequestId; schema?: ElicitationRequestedSchema }
-  >()
   readonly pendingPermissions = new Map<string, { requestId: RequestId; key: string }>()
   /** Cancels the steps before the provider has the Turn. */
   startup?: AbortController
@@ -64,6 +59,8 @@ export class ActiveTurn {
   private readonly planningIsAbsurd: boolean
   private readonly assistantItems = new Map<string, string>()
   private readonly messagePhases = new Map<string, MessagePhase>()
+  /** The files that each announced file change writes to. */
+  private readonly changedPaths = new Map<string, string[]>()
   private finalItemId?: string
   private planError?: string
 
@@ -156,11 +153,33 @@ export class ActiveTurn {
   }
 
   recordItem(item: RuntimeActivityItem, completed: boolean): void {
+    if (item.type === 'fileChange')
+      this.changedPaths.set(
+        item.id,
+        item.changes.flatMap(({ path, kind }) => (kind.move_path ? [path, kind.move_path] : [path]))
+      )
     const existing = this.findActivity(item.id)
     const description = describeActivityItem(item, completed, existing?.detail)
     if (existing)
       Object.assign(existing, limited(description), { updatedAt: new Date().toISOString() })
     else this.addActivity({ providerItemId: item.id, ...description })
+  }
+
+  /** Whether a file change is known to write inside the workspace only. */
+  changesWorkspaceOnly({
+    itemId,
+    grantRoot
+  }: {
+    itemId: string
+    grantRoot?: string | null
+  }): boolean {
+    const paths = this.changedPaths.get(itemId)
+    return (
+      !!paths?.length &&
+      [...paths, ...(grantRoot ? [grantRoot] : [])].every((path) =>
+        isInsideWorkspace(this.directory, path)
+      )
+    )
   }
 
   appendActivity({ method, params }: ProgressMessage): void {

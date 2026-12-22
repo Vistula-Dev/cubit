@@ -16,7 +16,8 @@ import type {
 } from './TaskSourceAdapter.ts'
 import { publicationKeys, type TaskSourceDescriptor } from './TaskSourceDescriptor.ts'
 import { TaskSourceError } from './TaskSourceError.ts'
-import { externalTask, isLinkedTo } from './externalTask.ts'
+import { userMessage } from '../../UserFacingError.ts'
+import { bindingCovers, externalTask, isLinkedTo } from './externalTask.ts'
 import type { TaskSourceList } from '../../../shared/integrations/taskSources/externalTask.ts'
 import { publicationContent } from './publicationDescription.ts'
 
@@ -26,10 +27,13 @@ function revision(item: WorkItemData): string {
     .digest('hex')
 }
 
-function linkValues(
-  task: RemoteTask
-): Pick<LinkPreview, 'name' | 'description' | 'status' | 'priority' | 'assignees' | 'labels'> {
-  const { name, description, status, priority, assignees, labels } = task
+type LinkValues = Pick<
+  LinkPreview,
+  'name' | 'description' | 'status' | 'priority' | 'assignees' | 'labels'
+>
+
+function linkValues(source: LinkValues): LinkValues {
+  const { name, description, status, priority, assignees, labels } = source
   return { name, description, status, priority, assignees, ...(labels ? { labels } : {}) }
 }
 
@@ -174,11 +178,11 @@ export class TaskSourcePublication {
           parentId: preview.parentId
         })
         await this.attach(current.id, task, preview.accountId, preview.projectId, true)
-      } catch {
+      } catch (error) {
         // The provider may have created the task even when no usable response reached us.
         await this.recordError(
           current.id,
-          'Creation outcome is uncertain. Reconcile before retrying; never publish a replacement blindly.'
+          `${userMessage(error, 'Creation outcome is uncertain.')} Reconcile before retrying; never publish a replacement blindly.`
         )
       }
     }
@@ -196,8 +200,7 @@ export class TaskSourcePublication {
         if (
           revision(item) !== outcome.preview.revision ||
           item.projectId !== outcome.preview.projectId ||
-          binding?.accountId !== outcome.preview.accountId ||
-          !binding.lists.some((list) => list.id === outcome.preview.listId)
+          !bindingCovers(binding, outcome.preview)
         )
           throw new TaskSourceError(
             'Work Item or destination changed before publication. Review again.'
@@ -239,8 +242,7 @@ export class TaskSourcePublication {
       ]
       if (
         item.projectId !== projectId ||
-        binding?.accountId !== accountId ||
-        !binding.lists.some((list) => list.id === task.listId)
+        !bindingCovers(binding, { accountId, listId: task.listId })
       )
         throw new TaskSourceError(
           'Project or destination changed before linking. Local work was preserved.'
@@ -352,15 +354,7 @@ export class TaskSourcePublication {
     const task = await this.client.task(preview.taskId)
     if (
       task.listId !== preview.listId ||
-      JSON.stringify(linkValues(task)) !==
-        JSON.stringify({
-          name: preview.name,
-          description: preview.description,
-          status: preview.status,
-          priority: preview.priority,
-          assignees: preview.assignees,
-          ...(preview.labels ? { labels: preview.labels } : {})
-        })
+      JSON.stringify(linkValues(task)) !== JSON.stringify(linkValues(preview))
     )
       throw new TaskSourceError('Remote content changed. Review again.')
     if (preview.workItemId)
@@ -369,10 +363,7 @@ export class TaskSourcePublication {
       const binding = state.projects.find((project) => project.id === preview.projectId)?.[
         this.source.bindingKey
       ]
-      if (
-        binding?.accountId !== preview.accountId ||
-        !binding.lists.some((list) => list.id === preview.listId)
-      )
+      if (!bindingCovers(binding, preview))
         throw new TaskSourceError('Project destination changed before import. Review again.')
       if (
         state.workItems.some(

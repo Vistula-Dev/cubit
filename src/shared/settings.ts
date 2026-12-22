@@ -59,10 +59,7 @@ export type PreferenceKey = keyof Preferences
 export type AppSettings = z.infer<typeof settingsSchema>
 export const defaultSettings = settingsSchema.parse({})
 const preferencePatchShape = Object.fromEntries(
-  Object.entries(preferenceSchema.shape).map(([key, schema]) => [
-    key,
-    schema.removeDefault().optional()
-  ])
+  Object.entries(preferenceSchema.shape).map(([key, schema]) => [key, schema.unwrap().optional()])
 ) as unknown as { [Key in PreferenceKey]: z.ZodOptional<z.ZodType<Preferences[Key]>> }
 export const settingsPatchSchema = z
   .object(preferencePatchShape)

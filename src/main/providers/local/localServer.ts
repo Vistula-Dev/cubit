@@ -19,8 +19,7 @@ export async function requestLocalServer<T>(
   port: number,
   path: string,
   schema: z.ZodType<T>,
-  signal?: AbortSignal,
-  body?: object
+  { signal, body }: { signal?: AbortSignal; body?: object } = {}
 ): Promise<T> {
   const timeout = AbortSignal.timeout(5000)
   try {

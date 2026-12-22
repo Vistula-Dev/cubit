@@ -51,10 +51,10 @@ async function createFixture(
 ): Promise<ConversationFixture> {
   const events: ConversationEvent[] = []
   const skillEvents: ConversationFixture['skillEvents'] = []
-  let processStopped = (): void => {}
+  let codexExited = (): void => {}
   const child = startFakeCodex('conversations', repository, {
     env,
-    stopped: () => processStopped()
+    stopped: () => codexExited()
   })
   const persistence = temporaryPersistence()
   if (projectId) await saveProject(persistence, projectId, repository)
@@ -68,7 +68,7 @@ async function createFixture(
     emit: (event) => events.push(event),
     emitSkills: (event) => skillEvents.push(event)
   })
-  processStopped = () => service.processStopped()
+  codexExited = () => service.codexExited()
   return { child, events, service, skillEvents }
 }
 
@@ -931,26 +931,6 @@ describe('public Conversation contract', () => {
       })
       expect(sent.ok).toBe(true)
       if (!sent.ok || !sent.conversation) return
-      await waitFor(
-        () => events.at(-1)?.conversation.turns[0].activities.at(-1)?.status === 'pending'
-      )
-      const elicitation = events.at(-1)?.conversation.turns[0].activities.at(-1)
-      expect(
-        await service.request({
-          action: 'respondToElicitation',
-          conversationId: sent.conversation.id,
-          activityId: elicitation?.id ?? crypto.randomUUID(),
-          response: { action: 'accept', content: { topic: 'unsafe' } }
-        })
-      ).toEqual({ ok: false, error: 'Elicitation response is invalid.' })
-      expect(
-        await service.request({
-          action: 'respondToElicitation',
-          conversationId: sent.conversation.id,
-          activityId: elicitation?.id ?? crypto.randomUUID(),
-          response: { action: 'accept', content: { topic: 'policy' } }
-        })
-      ).toMatchObject({ ok: true })
       await waitFor(() => events.at(-1)?.conversation.status === 'completed')
       expect(events.at(-1)?.conversation.turns[0].activities).toMatchObject([
         {
@@ -970,29 +950,17 @@ describe('public Conversation contract', () => {
           providerItemId: 'mcp-approval',
           type: 'userInput',
           status: 'declined',
-          title: 'External tool elicitation declined',
+          title: 'External tool input declined',
           detail: 'Approve mutation'
         },
         {
           providerItemId: 'mcp-elicitation',
           type: 'userInput',
-          status: 'completed',
-          title: 'External tool input requested',
+          status: 'declined',
+          title: 'External tool input declined',
           detail: 'Choose topic'
         }
       ])
-
-      const second = await service.request({
-        action: 'send',
-        conversationId: sent.conversation.id,
-        prompt: '$review external tools'
-      })
-      expect(second.ok).toBe(true)
-      await waitFor(
-        () => events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.status === 'pending'
-      )
-      await service.request({ action: 'stop', conversationId: sent.conversation.id })
-      expect(events.at(-1)?.conversation.turns.at(-1)?.activities.at(-1)?.status).toBe('declined')
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
@@ -1303,7 +1271,7 @@ test('deleting a Work Item removes its bound conversation and attachments withou
     persistence,
     targets: () => [{ ...target, name: 'Test model', efforts: null, defaultEffort: null }]
   })
-  projects.connect({ workItemDeleted: (id) => conversations.deleteWorkItem(id) })
+  projects.connect({ workItemDeleted: (id) => conversations.workItemDeleted(id) })
   await persistence.update((state) => ({
     ok: true,
     value: {

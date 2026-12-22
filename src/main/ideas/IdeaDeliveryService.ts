@@ -12,7 +12,7 @@ import {
   type ExecutionMethods,
   type TicketProposal
 } from '../../shared/ideaDelivery.ts'
-import { executionInputContext, type ExecutionInput } from '../../shared/executionInput.ts'
+import { executionInputExceedsLimit, type ExecutionInput } from '../../shared/executionInput.ts'
 import { specificationImpact } from '../../shared/specificationImpact.ts'
 import { isPlanningEstimatePending } from '../../shared/planning.ts'
 import { isConversationTurnActive } from '../../shared/conversations.ts'
@@ -123,7 +123,10 @@ function acceptedInput(
     }),
     createdAt: new Date().toISOString()
   }
-  executionInputContext(input)
+  if (executionInputExceedsLimit(input))
+    throw new UserFacingError(
+      `“${ticket.title}” carries too much of the specification. Shorten the specification or split the task.`
+    )
   return input
 }
 function descriptionHtml(text: string): string {
@@ -356,7 +359,10 @@ export class IdeaDeliveryService {
     if (!projectId) throw new UserFacingError('Attach one Project before creating Work Items.')
     const revision = reviewedSpecification(idea, proposal.specificationRevisionId)
     validateProposal(proposal, revision, true)
-    const methods = await this.generation.captureExecutionMethods(idea, command.conversationId)
+    const methods = await this.conversations.ideaAgents.captureExecutionMethods(
+      idea,
+      command.conversationId
+    )
     await this.store.update((state) => {
       const current = activeIdea(state, idea.id)
       if (current.breakdowns?.find(({ id }) => id === proposal.id)?.batch) return state
@@ -465,7 +471,10 @@ export class IdeaDeliveryService {
     const idea = activeIdea(state, command.ideaId)
     reviewedSpecification(idea, command.revisionId)
     return {
-      methods: await this.generation.captureExecutionMethods(idea, command.conversationId),
+      methods: await this.conversations.ideaAgents.captureExecutionMethods(
+        idea,
+        command.conversationId
+      ),
       conversationIds: state.conversations
         .filter(({ workItemId }) => workItemId === command.workItemId)
         .map(({ id }) => id)

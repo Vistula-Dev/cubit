@@ -1,10 +1,11 @@
-import { UserFacingError, userMessage } from '../UserFacingError.ts'
+import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { executionInputContext } from '../../shared/executionInput.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { runsOnCodex } from '../../shared/providers.ts'
 import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
 import {
   conversationTitleFromPrompt,
@@ -22,12 +23,12 @@ import {
   emptyResultSchema,
   threadStartSchema,
   turnStartSchema,
-  type ElicitationRequestedSchema
+  type FinishedTurnStatus
 } from '../providers/runtimeMessages.ts'
 import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
-import { ActiveTurn, type FinishedTurnStatus } from './ActiveTurn.ts'
+import { ActiveTurn } from './ActiveTurn.ts'
 import { mergeCitations } from './mergeCitations.ts'
 import { stringifyDetail } from './describeActivityItem.ts'
 import type { TurnRequest } from './TurnRequest.ts'
@@ -38,7 +39,7 @@ type ChangeListener = (conversation: Conversation) => Promise<void> | void
 type TurnInput =
   | { type: 'skill'; name: string; path: string }
   | { type: 'text'; text: string }
-  | { type: 'image' | 'audio'; url: string }
+  | { type: 'image'; url: string }
 
 type ApprovalRequest = Extract<
   z.infer<typeof runtimeMessageSchema>,
@@ -219,7 +220,7 @@ export class RuntimeConversation {
           timer = setTimeout(resolve, 5000)
         })
       ])
-      if (timer) clearTimeout(timer)
+      clearTimeout(timer)
       if (this.active) {
         await this.process.stop()
         await this.finishStop(turn)
@@ -228,26 +229,6 @@ export class RuntimeConversation {
       await this.process?.stop()
       await this.finishStop(turn)
     }
-  }
-
-  async respondToElicitation(
-    activityId: string,
-    response: { action: 'decline' } | { action: 'accept'; content: Record<string, unknown> }
-  ): Promise<void> {
-    const pending = this.turn?.pendingElicitations.get(activityId)
-    const activity = this.turn?.record.activities.find(({ id }) => id === activityId)
-    if (!pending || !activity || !this.process || !this.active)
-      throw new UserFacingError('Elicitation is no longer active.')
-    if (response.action === 'accept' && !matchesSchema(response.content, pending.schema))
-      throw new UserFacingError('Elicitation response is invalid.')
-    if (response.action === 'accept')
-      this.process.acceptElicitation(pending.requestId, response.content)
-    else this.process.declineElicitation(pending.requestId)
-    this.turn?.pendingElicitations.delete(activityId)
-    activity.status = response.action === 'accept' ? 'completed' : 'declined'
-    activity.updatedAt = new Date().toISOString()
-    this.touch()
-    await this.changed()
   }
 
   async respondToPermission(activityId: string, decision: PermissionDecision): Promise<void> {
@@ -268,10 +249,16 @@ export class RuntimeConversation {
     await this.changed()
   }
 
+  /** Whether this Conversation works on Codex, whose process is gone. */
+  get lostCodex(): boolean {
+    const { target } = this.record
+    return (!target || runsOnCodex(target.providerId)) && !this.process?.running
+  }
+
+  /** Ends the Turn after the Codex process exited. Turns on other runtimes continue. */
   processStopped(): Promise<void> {
-    // Another runtime's process stopping leaves Turns on a still-running runtime untouched.
-    if (!this.active || this.process?.running) return Promise.resolve()
-    this.pendingProcessStop ??= this.finish('interrupted').catch(() => {})
+    if (!this.active || !this.lostCodex) return Promise.resolve()
+    this.pendingProcessStop ??= this.finish('interrupted').catch(reportUnexpectedError)
     return this.pendingProcessStop
   }
 
@@ -458,7 +445,7 @@ export class RuntimeConversation {
     if (message.params.threadId !== this.record.provider.threadId) return false
     // A request must always be answered, even when it is not for the current Turn.
     if (message.method === 'mcpServer/elicitation/request') {
-      this.answerElicitation(message)
+      this.declineElicitation(message)
       return true
     }
     if ('id' in message && message.params.turnId !== this.record.provider.turnId) {
@@ -501,25 +488,18 @@ export class RuntimeConversation {
     return true
   }
 
-  /** Shows a form that an external tool asks the user to fill in, and declines any other kind. */
-  private answerElicitation({ id, params: { turnId, request } }: ElicitationRequest): void {
+  /** Declines an external tool that asks the user for input, which Cubit does not support. */
+  private declineElicitation({ id, params: { turnId, message } }: ElicitationRequest): void {
     const turn = turnId ? this.acceptTurn(turnId) : this.active && this.turn
-    if (!turn) {
-      this.process?.declineElicitation(id)
-      return
-    }
-    const permitted =
-      request.mode === 'form' && request.meta?.codex_approval_kind !== 'mcp_tool_call'
-    const activity = turn.addActivity({
+    this.process?.declineElicitation(id)
+    if (!turn) return
+    turn.addActivity({
       providerItemId: String(id),
       type: 'userInput',
-      status: permitted ? 'pending' : 'declined',
-      title: permitted ? 'External tool input requested' : 'External tool elicitation declined',
-      detail: request.message
+      status: 'declined',
+      title: 'External tool input declined',
+      detail: message
     })
-    if (permitted)
-      turn.pendingElicitations.set(activity.id, { requestId: id, schema: request.requestedSchema })
-    else this.process?.declineElicitation(id)
     this.saveProgress()
   }
 
@@ -544,7 +524,7 @@ export class RuntimeConversation {
       turn.stop?.error !== undefined
         ? this.finishStop(turn)
         : this.finish(status, status === 'failed' ? 'Agent Runtime Turn failed.' : null)
-    void finished.catch(() => {})
+    void finished.catch(reportUnexpectedError)
   }
 
   /** Only a planning Turn of a Work Item produces an Implementation Plan. */
@@ -570,7 +550,7 @@ export class RuntimeConversation {
     if (decision === 'ask')
       turn.pendingPermissions.set(activity.id, {
         requestId: message.id,
-        key: permissionKey(message)
+        key: permissionKey(turn, message)
       })
     else if (decision === 'decline') this.process?.decline(message.id)
     else this.process?.approve(message.id)
@@ -582,11 +562,12 @@ export class RuntimeConversation {
     const command = message.method === 'item/commandExecution/requestApproval'
     const fileChange = message.method === 'item/fileChange/requestApproval'
     if (mode === 'restricted' || (!command && !fileChange)) return 'decline'
-    if (this.runPermissions.has(permissionKey(message))) return 'remembered'
+    if (this.runPermissions.has(permissionKey(turn, message))) return 'remembered'
     if (mode === 'alwaysAsk') return 'ask'
-    return fileChange || mode === 'allowAll' || staysInWorkspace(turn.directory, message)
-      ? 'approve'
-      : 'ask'
+    const safe = fileChange
+      ? turn.changesWorkspaceOnly(message.params)
+      : staysInWorkspace(turn.directory, message)
+    return mode === 'allowAll' || safe ? 'approve' : 'ask'
   }
 
   async restoreSearchResults(turnId: string, results: unknown[]): Promise<void> {
@@ -637,9 +618,6 @@ export class RuntimeConversation {
 
   /** Declines what still waits for the user and closes work that the Turn left unfinished. */
   private closePendingActivity(turn: ActiveTurn, status: FinishedTurnStatus): void {
-    for (const { requestId } of turn.pendingElicitations.values())
-      this.process?.declineElicitation(requestId)
-    turn.pendingElicitations.clear()
     for (const { requestId } of turn.pendingPermissions.values()) this.process?.decline(requestId)
     turn.pendingPermissions.clear()
     turn.closeActivities(status)
@@ -679,20 +657,6 @@ export class RuntimeConversation {
   }
 }
 
-function matchesSchema(
-  content: Record<string, unknown>,
-  schema?: ElicitationRequestedSchema
-): boolean {
-  if (!schema) return Object.keys(content).length === 0
-  if (schema.required?.some((key) => !(key in content))) return false
-  return Object.entries(content).every(([key, value]) => {
-    const property = schema.properties?.[key]
-    if (!property || value === null) return false
-    if (property.enum && !property.enum.includes(value as string | number | boolean)) return false
-    return property.type === 'integer' ? Number.isInteger(value) : typeof value === property.type
-  })
-}
-
 /** Providers report failures as text; anything thrown is shown only if written for the user. */
 function turnError(error: unknown): string {
   return typeof error === 'string'
@@ -700,16 +664,18 @@ function turnError(error: unknown): string {
     : userMessage(error, 'Conversation Turn failed.')
 }
 
-function approvalPolicy(permission: ConversationPermission): 'never' | 'on-request' {
-  return permission === 'restricted' || permission === 'allowAll' ? 'never' : 'on-request'
+/** When Codex asks. With `on-request` it changes files in the workspace without asking. */
+function approvalPolicy(permission: ConversationPermission): 'never' | 'on-request' | 'untrusted' {
+  if (permission === 'alwaysAsk') return 'untrusted'
+  return permission === 'allowSafe' ? 'on-request' : 'never'
 }
 
 /** What `allowForRun` remembers about a request. */
-function permissionKey({ method, params }: ApprovalRequest): string {
-  // A file change names no path, so allowing it for the Run covers every change in the workspace.
-  return method === 'item/fileChange/requestApproval'
-    ? 'fileChange'
-    : JSON.stringify([params.cwd, params.commandActions])
+function permissionKey(turn: ActiveTurn, { method, params }: ApprovalRequest): string {
+  if (method !== 'item/fileChange/requestApproval')
+    return JSON.stringify([params.cwd, params.commandActions])
+  // Allowing a change in the workspace covers every later one there, but never one outside it.
+  return turn.changesWorkspaceOnly(params) ? 'fileChange' : `fileChange:${params.itemId}`
 }
 
 /** Whether a message that could not be parsed carries part of the agent's answer. */

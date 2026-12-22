@@ -1,5 +1,5 @@
 import type { ConversationModelTarget, ConversationRecord } from '../../shared/conversations.ts'
-import type { BreakdownContent, ExecutionMethods } from '../../shared/ideaDelivery.ts'
+import type { BreakdownContent } from '../../shared/ideaDelivery.ts'
 import type {
   Idea,
   IdeaDiscussionSuggestions,
@@ -93,13 +93,8 @@ export class IdeaGeneration {
     await Promise.all([...this.active.values()].map((generation) => generation.cancel()))
   }
 
-  async processStopped(): Promise<void> {
-    await Promise.all([...this.active.values()].map((generation) => generation.processStopped()))
-  }
-
-  /** Pins the methods with which Work Items created from an Idea are planned and implemented. */
-  captureExecutionMethods(idea: Idea, conversationId: string): Promise<ExecutionMethods> {
-    return this.agents.captureExecutionMethods(idea, conversationId)
+  async codexExited(): Promise<void> {
+    await Promise.all([...this.active.values()].map((generation) => generation.codexExited()))
   }
 
   private async generate<T>(
@@ -121,7 +116,6 @@ export class IdeaGeneration {
       active.assertActive()
       return { content, method: agent.generator.projection().turns.at(-1)?.method ?? agent.method }
     } finally {
-      active.generator?.dispose()
       active.generator = undefined
       agent.generator.dispose()
     }

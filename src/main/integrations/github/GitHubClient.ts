@@ -179,16 +179,12 @@ export class GitHubClient {
 
   private parse<T>(output: string, schema: z.ZodType<T>): T {
     try {
-      const parsed = schema.safeParse(JSON.parse(output))
-      if (!parsed.success)
-        throw new GitHubError('GitHub returned an unexpected response. Retry later.')
-      return parsed.data
-    } catch (error) {
-      if (error instanceof GitHubError) throw error
+      return schema.parse(JSON.parse(output))
+    } catch (cause) {
       throw new GitHubError(
         'GitHub CLI returned an unexpected response. Refresh and retry.',
         'failed',
-        { cause: error }
+        { cause }
       )
     }
   }

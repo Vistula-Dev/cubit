@@ -1,6 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
-import { UserFacingError } from '../UserFacingError.ts'
+import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
 import { PendingRequests } from './PendingRequests.ts'
 import { spawnProviderProcess, terminateProcessTree } from './processTree.ts'
 
@@ -96,7 +96,9 @@ export class ProviderChild {
         this.buffer = this.buffer.slice(index + 1)
         if (line) onLine(line)
       }
-    } catch {
+    } catch (error) {
+      // A syntax error quotes the output, which must not reach the log.
+      if (!(error instanceof SyntaxError)) reportUnexpectedError(error)
       this.fail(`${name} sent invalid or oversized data.`)
     }
   }

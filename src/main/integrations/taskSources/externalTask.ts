@@ -1,5 +1,8 @@
 import type { WorkItemData } from '../../../shared/projects.ts'
-import type { ExternalTask } from '../../../shared/integrations/taskSources/externalTask.ts'
+import type {
+  ExternalTask,
+  TaskSourceBinding
+} from '../../../shared/integrations/taskSources/externalTask.ts'
 import type { RemoteTask } from './TaskSourceAdapter.ts'
 
 /** A Work Item that is linked to an external task. */
@@ -7,6 +10,14 @@ export type LinkedItem = WorkItemData & { externalTask: ExternalTask }
 
 export function isLinkedTo(item: WorkItemData, vendor: ExternalTask['vendor']): item is LinkedItem {
   return item.externalTask?.vendor === vendor
+}
+
+/** Whether a Project's connection still uses the account and List of a task. */
+export function bindingCovers(
+  binding: TaskSourceBinding | null | undefined,
+  { accountId, listId }: Pick<ExternalTask, 'accountId' | 'listId'>
+): binding is TaskSourceBinding {
+  return binding?.accountId === accountId && binding.lists.some(({ id }) => id === listId)
 }
 
 /** The assignees of a task as one comparable value. */

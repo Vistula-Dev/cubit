@@ -12,7 +12,7 @@ import type { GitHubClient } from './GitHubClient.ts'
 import type { GitHubConnection } from './GitHubConnection.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubStore } from './GitHubStore.ts'
-import { GitHubWorkspace } from './GitHubWorkspace.ts'
+import type { GitHubWorkspace } from './GitHubWorkspace.ts'
 
 interface LocalBranch {
   item: WorkItemData
@@ -35,6 +35,13 @@ type PublicationOutcome = { publication: GitHubBranchPublicationStatus } & (
   { ok: true } | { ok: false; error: string }
 )
 
+interface GitHubBranchPublicationOptions {
+  workspace: GitHubWorkspace
+  autoPublishEnabled: () => boolean
+  /** Runs when the publication state of a branch may have changed. */
+  changed: () => void
+}
+
 /** Publishes the branch of a Work Item without a pull request and reports its state. */
 export class GitHubBranchPublication {
   private readonly store: GitHubStore
@@ -54,9 +61,7 @@ export class GitHubBranchPublication {
     connection: GitHubConnection,
     projects: ProjectService,
     persistence: PersistenceService,
-    workspace = new GitHubWorkspace(),
-    autoPublishEnabled: () => boolean = () => true,
-    changed: () => void = () => {}
+    { workspace, autoPublishEnabled, changed }: GitHubBranchPublicationOptions
   ) {
     this.store = store
     this.client = client

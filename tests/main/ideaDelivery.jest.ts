@@ -145,7 +145,7 @@ test('separate exact revision reviews precede one atomic repeat-safe batch and r
     ideaId: idea.id,
     breakdownId: idea.breakdowns![0].id
   })
-  jest.spyOn(ideas.generation, 'captureExecutionMethods').mockResolvedValue(methods)
+  jest.spyOn(conversations.ideaAgents, 'captureExecutionMethods').mockResolvedValue(methods)
   const replies = await Promise.all([createBatch(idea), createBatch(idea), createBatch(idea)])
   expect(replies.every((r) => r.ok)).toBe(true)
   const persisted = await state()
@@ -343,7 +343,7 @@ async function deliveredBatch(): Promise<Idea> {
     ideaId: idea.id,
     breakdownId: idea.breakdowns![0].id
   })
-  jest.spyOn(ideas.generation, 'captureExecutionMethods').mockResolvedValue(methods)
+  jest.spyOn(conversations.ideaAgents, 'captureExecutionMethods').mockResolvedValue(methods)
   const result = await createBatch(idea)
   if (!result.ok) throw Error(result.error)
   return result.ideas[0]

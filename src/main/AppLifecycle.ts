@@ -7,7 +7,7 @@ export interface LifecycleServices {
   confirmStoppingRun: (window?: BrowserWindow) => boolean
   closeTerminals: () => void
   closeIntegrations: () => Promise<void>
-  shutdownProviders: () => Promise<void>
+  stopAgents: () => Promise<void>
   preserveWindows: () => Promise<void>
   closeSettings: () => void
   closeDiagnostics: () => Promise<void>
@@ -62,7 +62,7 @@ export class AppLifecycle {
     try {
       this.services.closeTerminals()
       await this.services.closeIntegrations()
-      await this.services.shutdownProviders()
+      await this.services.stopAgents()
       this.services.closeSettings()
       await this.services.closeDiagnostics()
       await this.services.resetSavedData()
@@ -85,7 +85,7 @@ export class AppLifecycle {
     // One service failing to stop must not leave the application unable to quit.
     await Promise.allSettled([
       this.services.closeIntegrations(),
-      this.services.shutdownProviders(),
+      this.services.stopAgents(),
       this.services.preserveWindows()
     ])
     await this.services.closeDiagnostics().catch(() => undefined)

@@ -20,7 +20,7 @@ function fixture(overrides: Partial<LifecycleServices> = {}): {
     },
     closeTerminals: record('terminals'),
     closeIntegrations: recordAsync('integrations'),
-    shutdownProviders: recordAsync('providers'),
+    stopAgents: recordAsync('providers'),
     preserveWindows: recordAsync('windows'),
     closeSettings: record('settings'),
     closeDiagnostics: recordAsync('diagnostics'),
@@ -134,7 +134,7 @@ test('reset refuses during a Run and keeps saved data when a writer cannot stop'
   assert.deepEqual(busy.calls, [])
 
   const stuck = fixture({
-    shutdownProviders: async () => {
+    stopAgents: async () => {
       throw new Error('Stuck.')
     }
   })

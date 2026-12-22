@@ -125,8 +125,7 @@ async function fixture(): Promise<BranchPublicationFixture> {
     new GitHubConnection(store, client, projects),
     projects,
     persistence,
-    workspace,
-    () => enabled
+    { workspace, autoPublishEnabled: () => enabled, changed: () => {} }
   )
   return {
     repository,
@@ -193,7 +192,7 @@ test('initial publication sends only the starting commit, preserves implementati
     new GitHubConnection(f.store, f.client, f.projects),
     f.projects,
     f.persistence,
-    f.workspace
+    { workspace: f.workspace, autoPublishEnabled: () => true, changed: () => {} }
   )
   expect(await restarted.reply({ ...f.request })).toMatchObject({
     publication: { state: 'published' }

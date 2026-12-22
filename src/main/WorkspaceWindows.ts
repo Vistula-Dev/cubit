@@ -11,7 +11,8 @@ import {
   type WorkspaceWindowRequest
 } from '../shared/workspaceWindows.ts'
 import type { TrustedIpc } from './TrustedIpc.ts'
-import { UserFacingError, userMessage } from './UserFacingError.ts'
+import { persistenceFailure } from './persistence/SavedState.ts'
+import { UserFacingError, reportUnexpectedError, userMessage } from './UserFacingError.ts'
 
 const documentSchema = z.object({
   schemaVersion: persistenceSchemaVersionSchema,
@@ -65,7 +66,7 @@ export class WorkspaceWindows {
       reply('Could not open a floating window.', () => this.openRequested(input))
     )
     const result = await this.file.read({ schemaVersion: PERSISTENCE_SCHEMA_VERSION, windows: [] })
-    if (!result.ok) throw new UserFacingError(result.error.message)
+    if (!result.ok) throw persistenceFailure(result.error)
     for (const request of result.value.windows) this.open(request)
     this.restored = true
   }
@@ -110,14 +111,14 @@ export class WorkspaceWindows {
     const remember = (): void => {
       if (window.isDestroyed()) return
       this.windows.set(request.id, { id: request.id, bounds: window.getNormalBounds() })
-      void this.save().catch(() => undefined)
+      void this.save().catch(reportUnexpectedError)
     }
     window.on('resized', remember)
     window.on('moved', remember)
     window.on('closed', () => {
       if (this.preserving) return
       this.windows.delete(request.id)
-      void this.save().catch(() => undefined)
+      void this.save().catch(reportUnexpectedError)
     })
   }
 
@@ -136,7 +137,7 @@ export class WorkspaceWindows {
       .catch(() => undefined)
       .then(async () => {
         const result = await this.file.write(document)
-        if (!result.ok) throw new UserFacingError(result.error.message)
+        if (!result.ok) throw persistenceFailure(result.error)
       })
     this.writes = write
     return write

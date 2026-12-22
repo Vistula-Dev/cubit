@@ -49,7 +49,10 @@ export class PendingRequests {
       })
       const result = schema.safeParse(value)
       if (!result.success)
-        throw new UserFacingError('Provider response did not match the expected protocol.')
+        throw new UserFacingError(
+          `Provider response to ${method} did not match the expected protocol.`,
+          { cause: result.error }
+        )
       return result.data
     } finally {
       this.pending.delete(id)

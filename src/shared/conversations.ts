@@ -87,7 +87,6 @@ export const conversationCitationSchema = z
     refId: z.string().min(1).max(200),
     title: z.string().min(1).max(1000),
     url: z
-      .string()
       .url()
       .max(4096)
       .refine((value) => /^https?:\/\//i.test(value))
@@ -318,27 +317,6 @@ export const conversationRequestSchema = z.union([
     .strict(),
   z
     .object({
-      action: z.literal('respondToElicitation'),
-      conversationId: id,
-      activityId: id,
-      response: z.union([
-        z.object({ action: z.literal('decline') }).strict(),
-        z
-          .object({
-            action: z.literal('accept'),
-            content: z
-              .record(
-                z.string().min(1).max(200),
-                z.union([z.string().max(10_000), z.number().finite(), z.boolean(), z.null()])
-              )
-              .refine((value) => Object.keys(value).length <= 100)
-          })
-          .strict()
-      ])
-    })
-    .strict(),
-  z
-    .object({
       action: z.literal('selectTarget'),
       conversationId: id,
       target: conversationModelTargetSchema
@@ -391,7 +369,6 @@ const conversationReplies = {
     send: openConversation,
     rename: openConversation,
     respondToPermission: openConversation,
-    respondToElicitation: openConversation,
     selectTarget: openConversation,
     stop: openConversation
   }

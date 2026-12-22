@@ -54,7 +54,8 @@ export class SavedState {
   }
 }
 
-function persistenceFailure(error: PersistenceError): UserFacingError {
+/** The error to throw for data that could not be read or saved. */
+export function persistenceFailure(error: PersistenceError): UserFacingError {
   return new UserFacingError(error.message, { cause: 'cause' in error ? error.cause : undefined })
 }
 

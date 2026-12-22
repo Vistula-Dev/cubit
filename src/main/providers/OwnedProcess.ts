@@ -85,10 +85,6 @@ export class OwnedProcess implements AgentRuntimeProcess {
     this.reply({ id, result: { action: 'decline', content: null } })
   }
 
-  acceptElicitation(id: number | string, content: Record<string, unknown>): void {
-    this.reply({ id, result: { action: 'accept', content } })
-  }
-
   approve(id: number | string): void {
     this.reply({ id, result: { decision: 'accept' } })
   }

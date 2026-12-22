@@ -11,8 +11,9 @@ export function registerSettings(
 ): void {
   store.subscribe((reply) => ipc.broadcast('settings:changed', reply))
   ipc.handle('settings:request', async (input): Promise<SettingsReply> => {
+    const { data: request } = settingsRequestSchema.safeParse(input)
+    if (!request) return { ...store.snapshot(), ok: false, error: 'Invalid settings request.' }
     try {
-      const request = settingsRequestSchema.parse(input)
       switch (request.action) {
         case 'resetAll':
           await resetAll()

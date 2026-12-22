@@ -72,7 +72,7 @@ test('Review follow-ups use the chosen permission and never run restricted', asy
     await fixture.refusal({ ...followUp, permission: 'allowAll', branch: 'another-branch' })
   ).toContain('stay on the Work Item branch')
   for (const [turns, permission, policy] of [
-    [2, 'alwaysAsk', 'on-request'],
+    [2, 'alwaysAsk', 'untrusted'],
     [3, 'allowAll', 'never']
   ] as const) {
     await fixture.run({ ...followUp, permission })

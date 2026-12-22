@@ -1,10 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { safeStorage } from 'electron'
-import { requestedAction } from '../../shared/actionReply.ts'
-import { clickUpReplySchema } from '../../shared/integrations/clickup/contracts.ts'
-import { githubIssuesReplySchema } from '../../shared/integrations/github/issues.ts'
 import {
-  githubReplySchema,
   githubRequestSchema,
   type GitHubReply
 } from '../../shared/integrations/github/contracts.ts'
@@ -92,9 +88,11 @@ export function registerIntegrations(
     connection,
     projects,
     persistence,
-    workspace,
-    () => settings.snapshot().settings['github.autoPublishBranches'],
-    githubChanged
+    {
+      workspace,
+      autoPublishEnabled: () => settings.snapshot().settings['github.autoPublishBranches'],
+      changed: githubChanged
+    }
   )
   const pullRequests = new GitHubPullRequests(store, client, connection, projects, persistence, {
     workspace,
@@ -122,15 +120,9 @@ export function registerIntegrations(
   )
   const issues = new GitHubIssuesService(persistence, client, trackersChanged)
 
-  ipc.handle('integrations:clickup', async (input) =>
-    clickUpReplySchema(requestedAction(input)).parse(await clickup.request(input))
-  )
-  ipc.handle('integrations:github-issues', async (input) =>
-    githubIssuesReplySchema(requestedAction(input)).parse(await issues.request(input))
-  )
-  ipc.handle('integrations:github', async (input) =>
-    githubReplySchema(requestedAction(input)).parse(await answerGitHub(input))
-  )
+  ipc.handle('integrations:clickup', (input) => clickup.request(input))
+  ipc.handle('integrations:github-issues', (input) => issues.request(input))
+  ipc.handle('integrations:github', answerGitHub)
   return {
     projectHooks: {
       workspaceCreated: (workItemId) => publication.workspaceCreated(workItemId),

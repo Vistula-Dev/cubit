@@ -40,8 +40,7 @@ async function readOllamaModel(
     port,
     '/api/show',
     ollamaShowSchema,
-    signal,
-    { model: name }
+    { signal, body: { model: name } }
   )
   if (capabilities && !capabilities.includes('completion')) return null
   const contexts = contextLengths(modelInfo)
@@ -69,7 +68,7 @@ export async function checkOllama(
   launch?: () => void
 ): Promise<void> {
   const readVersion = (): Promise<{ version: string }> =>
-    requestLocalServer(port, '/api/version', ollamaVersionSchema, signal)
+    requestLocalServer(port, '/api/version', ollamaVersionSchema, { signal })
   const { version } = await readVersion().catch(() => {
     signal.throwIfAborted()
     if (!launch)
@@ -84,14 +83,14 @@ export async function checkOllama(
   })
   runtime.status.version = version
   runtime.status.connection = runtime.process?.running ? 'owned' : 'external'
-  const catalog = await requestLocalServer(port, '/api/tags', ollamaModelsSchema, signal)
+  const catalog = await requestLocalServer(port, '/api/tags', ollamaModelsSchema, { signal })
   const models: ProviderModel[] = []
   for (const { name } of catalog.models) {
     signal.throwIfAborted()
     const model = await readOllamaModel(port, name, signal)
     if (model) models.push(model)
   }
-  const executable = await requestLocalServer(port, '/v1/models', openAiModelsSchema, signal)
+  const executable = await requestLocalServer(port, '/v1/models', openAiModelsSchema, { signal })
   const executableIds = new Set(executable.data.map(({ id }) => id))
   runtime.status.models = models.filter(({ id }) => executableIds.has(id))
   runtime.status.allowance = null
@@ -103,8 +102,8 @@ export async function readOllamaModelMetadata(
   port: number,
   model: string
 ): Promise<LocalModelMetadata> {
-  const details = await requestLocalServer(port, '/api/show', ollamaShowSchema, undefined, {
-    model
+  const details = await requestLocalServer(port, '/api/show', ollamaShowSchema, {
+    body: { model }
   })
   if (details.capabilities && !details.capabilities.includes('tools'))
     throw new UserFacingError('The selected local model does not support tool calling.')

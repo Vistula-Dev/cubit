@@ -24,7 +24,7 @@ import { SettingsStore } from './settings/SettingsStore.ts'
 import { TerminalService } from './terminal/TerminalService.ts'
 import { TrustedIpc } from './TrustedIpc.ts'
 import { AppUpdater } from './updates/AppUpdater.ts'
-import { reportUnexpectedErrors } from './UserFacingError.ts'
+import { reportUnexpectedErrors, userMessage } from './UserFacingError.ts'
 import { WorkspaceWindows } from './WorkspaceWindows.ts'
 
 app.setName('Cubit')
@@ -144,19 +144,15 @@ async function start(): Promise<void> {
   providers.connect({
     conversationActive: () => conversations.hasActiveTurn(),
     codexExited: () => {
-      void ideas.generation.processStopped()
-      void conversations.processStopped()
-    },
-    beforeShutdown: async () => {
-      await ideas.generation.cancelAll()
-      await conversations.flush()
+      void ideas.generation.codexExited()
+      void conversations.codexExited()
     }
   })
   projects.connect({
     ...integrations.projectHooks,
     conversationActive: (projectId) => conversations.hasActiveTurn(projectId) || runs.active,
-    projectDeleted: (projectId) => conversations.deleteProject(projectId),
-    workItemDeleted: (workItemId) => conversations.deleteWorkItem(workItemId)
+    projectDeleted: (projectId) => conversations.projectDeleted(projectId),
+    workItemDeleted: (workItemId) => conversations.workItemDeleted(workItemId)
   } satisfies ProjectHooks)
   settings.connect(providers.settingsHooks)
 
@@ -171,9 +167,11 @@ async function start(): Promise<void> {
     confirmStoppingRun,
     closeTerminals: () => terminals.closeAll(),
     closeIntegrations: () => integrations.close(),
-    shutdownProviders: () => {
+    stopAgents: async () => {
       runs.close()
-      return providers.shutdown()
+      await providers.shutdown()
+      await ideas.generation.cancelAll()
+      await conversations.flush()
     },
     preserveWindows: () => workspaceWindows.preserveForQuit(),
     closeSettings: () => settings.close(),
@@ -204,7 +202,7 @@ async function start(): Promise<void> {
   await workspaceWindows.initialize().catch((error: unknown) => {
     dialog.showErrorBox(
       'Workspace windows could not be restored',
-      error instanceof Error ? error.message : 'Could not restore floating windows.'
+      userMessage(error, 'Could not restore floating windows.')
     )
   })
 }
@@ -248,7 +246,7 @@ app
   .catch(async (error: unknown) => {
     dialog.showErrorBox(
       'Cubit could not start',
-      error instanceof Error ? error.message : 'An unexpected error occurred during startup.'
+      userMessage(error, 'An unexpected error occurred during startup.')
     )
     await diagnostics?.closeClean().catch(() => undefined)
     app.exit(1)

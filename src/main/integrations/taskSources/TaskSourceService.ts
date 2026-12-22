@@ -19,7 +19,7 @@ import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../../shared/planning.ts'
 import type { PersistenceService, PersistedAppState } from '../../persistence/PersistenceService.ts'
 import { SavedState } from '../../persistence/SavedState.ts'
-import { assignment, isLinkedTo, type LinkedItem } from './externalTask.ts'
+import { assignment, bindingCovers, isLinkedTo, type LinkedItem } from './externalTask.ts'
 import { reconcileTask, routed, unavailable } from './reconcileTask.ts'
 import { taskChanges } from './taskChanges.ts'
 import type {
@@ -307,30 +307,7 @@ export class TaskSourceService {
   }
 
   private async bind(command: Extract<TaskSourceRequest, { action: 'bind' }>): Promise<void> {
-    const account = (await this.credentials.read()).account
-    const binding = command.binding
-    if (binding && binding.vendor !== this.source.vendor)
-      throw new TaskSourceError('Task source vendor mismatch.')
-    if (binding && (!account || (await this.client.account()).id !== account.id))
-      throw new TaskSourceError(
-        `Reconnect the original ${this.source.label} identity before saving the destination.`
-      )
-    if (binding && account?.id !== binding.accountId)
-      throw new TaskSourceError(
-        `Refresh the connected ${this.source.label} account before saving settings.`
-      )
-    if (binding) {
-      const lists: TaskSourceBinding['lists'] = []
-      for (const list of binding.lists) {
-        const current = await this.client.list(list.id)
-        if (Object.values(list.mappings).some((value) => !current.mappingValues.includes(value)))
-          throw new TaskSourceError(
-            `A configured ${this.source.mappedField === 'labels' ? 'label' : 'status'} no longer exists. Refresh Lists before saving.`
-          )
-        lists.push({ ...list, name: current.name, statuses: current.mappingValues })
-      }
-      binding.lists = lists
-    }
+    const binding = command.binding && (await this.verifiedBinding(command.binding))
     await this.change((state) => {
       if (!state.projects.some(({ id }) => id === command.projectId))
         throw new TaskSourceError('Project was not found.')
@@ -340,8 +317,7 @@ export class TaskSourceService {
           (item) =>
             item.projectId === command.projectId &&
             this.linked(item) &&
-            (binding?.accountId !== item.externalTask.accountId ||
-              !binding.lists.some((list) => list.id === item.externalTask!.listId))
+            !bindingCovers(binding, item.externalTask)
         )
       )
         throw new TaskSourceError(
@@ -372,6 +348,31 @@ export class TaskSourceService {
       }
     })
   }
+  /** Checks a chosen connection against the tracker and takes over its current List details. */
+  private async verifiedBinding(binding: TaskSourceBinding): Promise<TaskSourceBinding> {
+    if (binding.vendor !== this.source.vendor)
+      throw new TaskSourceError('Task source vendor mismatch.')
+    const { account } = await this.credentials.read()
+    if (!account || (await this.client.account()).id !== account.id)
+      throw new TaskSourceError(
+        `Reconnect the original ${this.source.label} identity before saving the destination.`
+      )
+    if (account.id !== binding.accountId)
+      throw new TaskSourceError(
+        `Refresh the connected ${this.source.label} account before saving settings.`
+      )
+    const lists: TaskSourceBinding['lists'] = []
+    for (const list of binding.lists) {
+      const current = await this.client.list(list.id)
+      if (Object.values(list.mappings).some((value) => !current.mappingValues.includes(value)))
+        throw new TaskSourceError(
+          `A configured ${this.source.mappedField === 'labels' ? 'label' : 'status'} no longer exists. Refresh Lists before saving.`
+        )
+      lists.push({ ...list, name: current.name, statuses: current.mappingValues })
+    }
+    return { ...binding, lists }
+  }
+
   private async resolve(command: Extract<TaskSourceRequest, { action: 'resolve' }>): Promise<void> {
     const item = (await this.state()).workItems.find(({ id }) => id === command.workItemId)
     if (!item || !this.linked(item)) throw new TaskSourceError('Linked Work Item was not found.')
@@ -382,11 +383,7 @@ export class TaskSourceService {
         )
       const binding = this.binding(await this.state(), item.projectId)
       const account = (await this.credentials.read()).account
-      if (
-        binding?.accountId !== item.externalTask.accountId ||
-        account?.id !== item.externalTask.accountId ||
-        !binding.lists.some(({ id }) => id === item.externalTask.listId)
-      )
+      if (account?.id !== item.externalTask.accountId || !bindingCovers(binding, item.externalTask))
         throw new TaskSourceError(
           `Reconnect this task’s original ${this.source.label} account, Project, and List first.`
         )
@@ -575,12 +572,7 @@ export class TaskSourceService {
     const account = (await this.credentials.read()).account
     if (!item || !this.linked(item)) throw new TaskSourceError('Linked Work Item was not found.')
     const binding = this.binding(state, item.projectId)
-    if (
-      !binding ||
-      binding.accountId !== item.externalTask.accountId ||
-      account?.id !== item.externalTask.accountId ||
-      !binding.lists.some(({ id }) => id === item.externalTask.listId)
-    )
+    if (account?.id !== item.externalTask.accountId || !bindingCovers(binding, item.externalTask))
       throw new TaskSourceError(
         'Reconnect the original account and List before changing this task.'
       )
@@ -707,8 +699,7 @@ export class TaskSourceService {
         externalTask.accountId !== accountId ||
         externalTask.archived ||
         (projectId && item.projectId !== projectId) ||
-        binding?.accountId !== accountId ||
-        !binding.lists.some(({ id }) => id === externalTask.listId)
+        !bindingCovers(binding, externalTask)
       )
         continue
       try {

@@ -5,7 +5,11 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { ProviderModel } from '../../../shared/providers.ts'
 import type { AgentRuntimeProcess, RuntimeMessageListener } from '../AgentRuntimeProcess.ts'
-import type { EmittedRuntimeMessage, TurnNotification } from '../runtimeMessages.ts'
+import type {
+  EmittedRuntimeMessage,
+  FinishedTurnStatus,
+  TurnNotification
+} from '../runtimeMessages.ts'
 import {
   resolveRuntimeSandbox,
   runtimeInterruptSchema,
@@ -40,7 +44,6 @@ import {
   acpSessionUpdateNotificationSchema,
   acpSetConfigOptionResponseSchema,
   acpToolCallUpdateSchema,
-  antigravityAppendsSystemPrompt,
   antigravityMinVersion,
   antigravitySessionMeta,
   antigravityThinkingConfig,
@@ -107,6 +110,11 @@ function authMethodForEnv(env: NodeJS.ProcessEnv): string {
   if (env.GEMINI_API_KEY) return 'gemini-api-key'
   if (env.GOOGLE_API_KEY || env.GOOGLE_GENAI_USE_VERTEXAI) return 'agent-platform'
   return 'oauth-personal'
+}
+
+function chunkText(content: unknown): string | undefined {
+  const block = acpContentBlockSchema.safeParse(content)
+  return block.success && block.data.type === 'text' ? block.data.text : undefined
 }
 
 function isSignInRequiredError(error: unknown): boolean {
@@ -258,10 +266,6 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     this.resolvePermission(String(id), false)
   }
 
-  acceptElicitation(): void {
-    return
-  }
-
   declineElicitation(): void {
     return
   }
@@ -387,18 +391,13 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       sessionId = setup.sessionId
       configOptions = setup.configOptions ?? []
     }
-    const fallbackInstructions =
-      params.developerInstructions &&
-      (!this.initializeResult || !antigravityAppendsSystemPrompt(this.initializeResult))
-        ? params.developerInstructions
-        : undefined
     this.threads.set(sessionId, {
       id: sessionId,
       cwd: params.cwd,
       sandbox: params.sandbox ?? 'read-only',
       model: params.model,
       configOptions,
-      pendingInstructions: fallbackInstructions
+      pendingInstructions: meta ? undefined : params.developerInstructions
     })
     return { thread: { id: sessionId, cwd: params.cwd } }
   }
@@ -463,12 +462,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     } catch (error) {
       if (thread.turn !== turn) return
       const message = userMessage(error, 'Antigravity Turn failed.')
-      this.finalizeTurn(
-        thread,
-        turn,
-        turn.interruptRequested ? 'interrupted' : 'failed',
-        turn.interruptRequested ? undefined : message
-      )
+      this.failTurn(thread, turn, message)
     }
   }
 
@@ -512,7 +506,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
   private finalizeTurn(
     thread: AntigravityThread,
     turn: ActiveTurn,
-    status: 'completed' | 'interrupted' | 'failed',
+    status: FinishedTurnStatus,
     errorMessage?: string
   ): void {
     thread.turn = undefined
@@ -560,15 +554,14 @@ export class AntigravityProcess implements AgentRuntimeProcess {
 
   private failActiveTurns(message: string): void {
     for (const thread of this.threads.values()) {
-      const turn = thread.turn
-      if (!turn) continue
-      this.finalizeTurn(
-        thread,
-        turn,
-        turn.interruptRequested ? 'interrupted' : 'failed',
-        turn.interruptRequested ? undefined : message
-      )
+      if (thread.turn) this.failTurn(thread, thread.turn, message)
     }
+  }
+
+  /** Ends a Turn that broke off, which is no failure if the user interrupted it. */
+  private failTurn(thread: AntigravityThread, turn: ActiveTurn, message: string): void {
+    if (turn.interruptRequested) this.finalizeTurn(thread, turn, 'interrupted')
+    else this.finalizeTurn(thread, turn, 'failed', message)
   }
 
   private handleIncoming(message: AcpIncomingMessage): boolean {
@@ -597,8 +590,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     if (!turn) return
 
     if (update.sessionUpdate === 'agent_message_chunk') {
-      const content = acpContentBlockSchema.safeParse(update.content)
-      const text = content.success && content.data.type === 'text' ? content.data.text : undefined
+      const text = chunkText(update.content)
       if (!text) return
       turn.messageText += text
       this.notify(thread.id, turn.id, {
@@ -612,8 +604,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     }
 
     if (update.sessionUpdate === 'agent_thought_chunk') {
-      const content = acpContentBlockSchema.safeParse(update.content)
-      const text = content.success && content.data.type === 'text' ? content.data.text : undefined
+      const text = chunkText(update.content)
       if (!text) return
       turn.thoughtText += text
       this.notify(thread.id, turn.id, {
@@ -637,15 +628,27 @@ export class AntigravityProcess implements AgentRuntimeProcess {
         turn.declinedTools.has(toolId)
       )
       turn.tools.set(toolId, merged)
-      const item = acpToolItem(merged, thread.cwd)
-      if (!turn.startedTools.has(toolId)) {
-        turn.startedTools.add(toolId)
-        this.notify(thread.id, turn.id, { method: 'item/started', params: { item } })
-      }
-      if (merged.status !== 'inProgress') {
-        this.notify(thread.id, turn.id, { method: 'item/completed', params: { item } })
-      }
+      this.announceTool(thread, turn, merged)
+      if (merged.status !== 'inProgress')
+        this.notify(thread.id, turn.id, {
+          method: 'item/completed',
+          params: { item: acpToolItem(merged, thread.cwd) }
+        })
     }
+  }
+
+  /** Reports a tool the first time it is seen. */
+  private announceTool(
+    thread: AntigravityThread,
+    turn: ActiveTurn,
+    tool: TrackedAcpToolCall
+  ): void {
+    if (turn.startedTools.has(tool.toolCallId)) return
+    turn.startedTools.add(tool.toolCallId)
+    this.notify(thread.id, turn.id, {
+      method: 'item/started',
+      params: { item: acpToolItem(tool, thread.cwd) }
+    })
   }
 
   private handlePermissionRequest(rpcId: number | string, rawParams: unknown): void {
@@ -668,12 +671,8 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       thread.cwd,
       turn.tools.get(request.toolCall.toolCallId)
     )
-    if (outsideWorkspace) {
-      turn.declinedTools.add(request.toolCall.toolCallId)
-      this.client?.respondResult(rpcId, acpPermissionOutcome(request, false))
-      return
-    }
-    if (turn.sandbox === 'read-only' && !isReadOnly && kind !== 'execute') {
+    const writesReadOnly = turn.sandbox === 'read-only' && !isReadOnly && kind !== 'execute'
+    if (outsideWorkspace || writesReadOnly) {
       turn.declinedTools.add(request.toolCall.toolCallId)
       this.client?.respondResult(rpcId, acpPermissionOutcome(request, false))
       return
@@ -686,6 +685,8 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     const permissionId = `antigravity-perm-${++this.permissionSequence}`
     this.permissions.set(permissionId, { rpcId, sessionId: thread.id, request })
     const tool = permissionToolCall(turn.tools.get(request.toolCall.toolCallId), request)
+    // Cubit judges a file change by the paths of the announced tool.
+    this.announceTool(thread, turn, tool)
     const method =
       kind === 'edit' || kind === 'delete' || kind === 'move'
         ? 'item/fileChange/requestApproval'

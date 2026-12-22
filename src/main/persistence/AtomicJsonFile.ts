@@ -7,7 +7,7 @@ import { writeFileAtomically } from './writeFileAtomically.ts'
 
 export type PersistenceError =
   | { code: 'read_failed'; message: string; cause?: unknown }
-  | { code: 'corrupt'; message: string }
+  | { code: 'corrupt'; message: string; cause?: unknown }
   | { code: 'incompatible'; message: string }
   | { code: 'invalid'; message: string; cause?: unknown }
   | { code: 'write_failed'; message: string; cause?: unknown }
@@ -49,8 +49,11 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     let document: unknown
     try {
       document = JSON.parse(text)
-    } catch {
-      return { ok: false, error: { code: 'corrupt', message: 'Persisted data is not valid JSON.' } }
+    } catch (cause) {
+      return {
+        ok: false,
+        error: { code: 'corrupt', message: 'Persisted data is not valid JSON.', cause }
+      }
     }
 
     if (!isRecord(document) || !isSchemaVersion(document.schemaVersion))
@@ -71,7 +74,14 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     const result = this.schema.safeParse(document)
     return result.success
       ? { ok: true, value: result.data }
-      : { ok: false, error: { code: 'invalid', message: 'Persisted data has an invalid shape.' } }
+      : {
+          ok: false,
+          error: {
+            code: 'invalid',
+            message: 'Persisted data has an invalid shape.',
+            cause: result.error
+          }
+        }
   }
 
   async write(document: T): Promise<PersistenceResult<void>> {
@@ -80,10 +90,11 @@ export class AtomicJsonFile<T extends VersionedDocument> {
       savedAt: new Date().toISOString(),
       schemaVersion: this.schemaVersion
     }
-    if (!this.schema.safeParse(savedDocument).success) {
+    const { error: cause } = this.schema.safeParse(savedDocument)
+    if (cause) {
       return {
         ok: false,
-        error: { code: 'invalid', message: 'Refusing to write an invalid document.' }
+        error: { code: 'invalid', message: 'Refusing to write an invalid document.', cause }
       }
     }
 
@@ -123,8 +134,8 @@ export class AtomicJsonFile<T extends VersionedDocument> {
             code: 'incompatible',
             message: 'Refusing to overwrite persisted data with an unsupported schema version.'
           }
-    } catch {
-      return { code: 'corrupt', message: 'Persisted data is not valid JSON.' }
+    } catch (cause) {
+      return { code: 'corrupt', message: 'Persisted data is not valid JSON.', cause }
     }
   }
 }

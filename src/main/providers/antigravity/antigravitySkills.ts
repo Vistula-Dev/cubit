@@ -14,7 +14,7 @@ const skillsConfigSchema = z.object({
         .object({
           path: z.unknown().optional()
         })
-        .passthrough()
+        .loose()
     )
     .optional()
 })

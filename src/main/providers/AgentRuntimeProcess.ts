@@ -25,7 +25,6 @@ export interface AgentRuntimeProcess {
   /** Answers to a request. They do nothing once the process has stopped. */
   approve: (id: number | string) => void
   decline: (id: number | string) => void
-  acceptElicitation: (id: number | string, content: Record<string, unknown>) => void
   declineElicitation: (id: number | string) => void
   stop: () => Promise<void>
 }
