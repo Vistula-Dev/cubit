@@ -37,8 +37,8 @@ import {
   getKanbanItemOrder,
   moveKanbanItem,
   moveKanbanItemOver
-} from '@renderer/models/kanban'
-import type { WorkItem } from '@renderer/models/WorkItem'
+} from '../../models/kanban'
+import type { WorkItem } from '../../models/WorkItem'
 import { useRef, useState } from 'react'
 import { useTabValue } from '../workbench/tabContext'
 

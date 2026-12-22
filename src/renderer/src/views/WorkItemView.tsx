@@ -10,14 +10,14 @@ import { PublicationControls } from '../integrations/taskSources/PublicationCont
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
 import { WorkItemContentFields } from '../components/workItems/WorkItemContentFields'
 import { Button, Stack, Text, UnstyledButton } from '@mantine/core'
-import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
-import { WorkItemAssistanceToggle } from '@renderer/components/workItems/WorkItemAssistanceToggle'
-import { WorkItemTimeline } from '@renderer/components/workItems/WorkItemTimeline'
+import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
+import { WorkItemAssistanceToggle } from '../components/workItems/WorkItemAssistanceToggle'
+import { WorkItemTimeline } from '../components/workItems/WorkItemTimeline'
 import {
   WorkItemConversations,
   type WorkItemConversationIds
-} from '@renderer/components/workItems/WorkItemConversations'
-import type { WorkItem } from '@renderer/models/WorkItem'
+} from '../components/workItems/WorkItemConversations'
+import type { WorkItem } from '../models/WorkItem'
 import { useState } from 'react'
 import {
   useWorkItemEditor,

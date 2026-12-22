@@ -1,6 +1,6 @@
 import { Badge, Menu, UnstyledButton } from '@mantine/core'
 import { CaretDownIcon } from '@phosphor-icons/react'
-import { getKanbanColumn } from '@renderer/models/kanban'
+import { getKanbanColumn } from '../../models/kanban'
 import type { CreateWorkItemRequest } from '../../../../shared/projects'
 import { workItemLifecycleStates } from '../../../../shared/workItemLifecycle'
 

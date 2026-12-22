@@ -13,11 +13,6 @@
     "noImplicitAny": true,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
-    "jsx": "react-jsx",
-    "paths": {
-      "@renderer/*": [
-        "./src/renderer/src/*"
-      ]
-    }
+    "jsx": "react-jsx"
   }
 }

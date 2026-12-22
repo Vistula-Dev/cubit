@@ -1,7 +1,7 @@
 import { useSettings } from '../settings/useSettings'
 import { WorkItemNameInput } from './WorkItemNameInput'
 import { WorkItemAssistanceToggle } from './WorkItemAssistanceToggle'
-import { RichTextEditor } from '@renderer/components/richTextEditor/RichTextEditor'
+import { RichTextEditor } from '../richTextEditor/RichTextEditor'
 
 interface WorkItemFormFieldsProps {
   assistanceMode: boolean

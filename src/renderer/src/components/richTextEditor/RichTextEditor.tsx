@@ -34,8 +34,8 @@ import {
   TextItalicIcon,
   TextStrikethroughIcon
 } from '@phosphor-icons/react'
-import { handleMarkdownTextInput } from '@renderer/components/richTextEditor/MarkdownTextInput'
-import { convertHtmlToMarkdown } from '@renderer/utils/convertHtmlToMarkdown'
+import { handleMarkdownTextInput } from './MarkdownTextInput'
+import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import {
   useEffect,
   useImperativeHandle,

@@ -1,5 +1,5 @@
 import { Group, Textarea, TextInput } from '@mantine/core'
-import { ProjectColorInput } from '@renderer/components/projects/ProjectColorInput'
+import { ProjectColorInput } from './ProjectColorInput'
 
 interface ProjectFormFieldsProps {
   color: string

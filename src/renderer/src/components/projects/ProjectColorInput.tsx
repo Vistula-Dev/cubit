@@ -9,7 +9,7 @@ import {
 } from '@mantine/core'
 import { useEyeDropper } from '@mantine/hooks'
 import { EyedropperIcon } from '@phosphor-icons/react'
-import { getProjectColorSwatches } from '@renderer/components/projects/getProjectColorSwatches'
+import { getProjectColorSwatches } from './getProjectColorSwatches'
 import { useState } from 'react'
 
 interface ProjectColorInputProps {

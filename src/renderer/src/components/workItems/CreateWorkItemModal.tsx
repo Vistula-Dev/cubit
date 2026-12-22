@@ -5,7 +5,7 @@ import type { CreateWorkItemRequest, Project } from '../../../../shared/projects
 import { WorkItemStatusPicker } from './WorkItemStatusPicker'
 import { Button, Modal, Select, Stack } from '@mantine/core'
 import { CaretDownIcon, XIcon } from '@phosphor-icons/react'
-import { WorkItemFormFields } from '@renderer/components/workItems/WorkItemFormFields'
+import { WorkItemFormFields } from './WorkItemFormFields'
 import { useTabActive, useTabGuard, useTabValue } from '../workbench/tabContext'
 import { useState, type SubmitEvent } from 'react'
 
