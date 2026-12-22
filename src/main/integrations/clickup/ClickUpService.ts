@@ -1,4 +1,4 @@
-import { userMessage } from '../../UserFacingError.ts'
+import { answerRequest } from '../../answerRequest.ts'
 import {
   clickUpRequestSchema,
   type ClickUpReply,
@@ -45,13 +45,12 @@ export class ClickUpService {
   request<Request extends ClickUpRequest>(input: Request): Promise<ClickUpReply<Request['action']>>
   request(input: unknown): Promise<ClickUpReply>
   async request(input: unknown): Promise<ClickUpReply> {
-    const parsed = clickUpRequestSchema.safeParse(input)
-    if (!parsed.success) return { ok: false, error: 'Invalid ClickUp request.' }
-    try {
-      return await this.answer(parsed.data)
-    } catch (error) {
-      return { ok: false, error: userMessage(error, 'ClickUp operation failed.') }
-    }
+    return answerRequest(
+      clickUpRequestSchema,
+      input,
+      { invalid: 'Invalid ClickUp request.', failed: 'ClickUp operation failed.' },
+      (request) => this.answer(request)
+    )
   }
 
   private async answer(command: ClickUpRequest): Promise<ClickUpReply> {

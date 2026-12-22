@@ -39,7 +39,7 @@ test('internal tabs allow copy or move while sidebar drags copy a view', () => {
 
 test('sidebar drops copy the conversation at the insertion position without replacing its draft', () => {
   const content = { kind: 'conversation' as const, entityId: 'c', projectId: 'p' }
-  const original = openTab(emptyWorkbench, content, true, 'original')
+  const original = openTab(emptyWorkbench, content, 'original', { permanent: true })
   original.tabs[0].values = { draft: 'keep me' }
   const copied = dropWorkbenchTab(
     original,
@@ -59,7 +59,7 @@ test('sidebar drops copy the conversation at the insertion position without repl
 
 test('copying a sole tab creates an equal split; ordinary dragging still moves', () => {
   const content = { kind: 'conversation' as const, entityId: 'c', projectId: 'p' }
-  const original = openTab(emptyWorkbench, content, true, 'original')
+  const original = openTab(emptyWorkbench, content, 'original', { permanent: true })
   const copied = dropWorkbenchTab(
     original,
     { tabId: 'original' },

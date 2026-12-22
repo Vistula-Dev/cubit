@@ -13,7 +13,7 @@ jest.setTimeout(45_000)
 
 test('a plan is accepted only with a model, a free Run slot and a usable method', async () => {
   const accept = {
-    action: 'acceptPlanning',
+    action: 'acceptPlan',
     conversationId: fixture.planningId,
     proposalId: fixture.proposalId
   } as const
@@ -50,7 +50,7 @@ test('an accepted plan starts a separate implementation without committing', asy
   expect(await fixture.refusal({ action: 'finishImplementation', conversationId: id })).toContain(
     'Model Target'
   )
-  expect(await fixture.refusal({ action: 'resumeImplementation', conversationId: id })).toContain(
+  expect(await fixture.refusal({ action: 'retryImplementation', conversationId: id })).toContain(
     'cannot be retried'
   )
 })
@@ -94,15 +94,6 @@ test('a Run keeps the method it started with until the method is restarted', asy
   })
   expect(await readFile(join(workspace, 'retained-human-work.txt'), 'utf8')).toBe('Keep this work')
   expect(await fixture.git(['rev-list', '--count', 'HEAD'], workspace)).toBe('1')
-
-  const reset = await fixture.projects.request({
-    action: 'resetWorkItem',
-    workItemId: fixture.workItemId
-  })
-  expect(reset.ok).toBe(true)
-  expect(await fixture.refusal({ action: 'restartMethod', conversationId: id })).toContain(
-    'current Stage'
-  )
 })
 
 test('implementation changes that are too large to show are reported', async () => {
@@ -145,7 +136,7 @@ test('a revised plan continues the same implementation and Review', async () => 
   const id = await fixture.implement()
   const reviewId = await fixture.review(id)
   const revised = await fixture.run({
-    action: 'acceptPlanning',
+    action: 'acceptPlan',
     conversationId: fixture.planningId,
     proposalId: await fixture.proposePlan('\n\nRevised plan.')
   })
@@ -208,7 +199,7 @@ test('an implementation Turn interrupted by closing the application can be resum
   const { conversation } = await fixture.run({ action: 'read', conversationId: id })
   expect(conversation!.status).toBe('interrupted')
   expect(conversation!.turns.at(-1)!.assistantText).toBe('Implemented changes.')
-  await fixture.run({ action: 'resumeImplementation', conversationId: id })
+  await fixture.run({ action: 'retryImplementation', conversationId: id })
   const resumed = await fixture.finished(id, 3)
   expect(resumed.status).toBe('completed')
   expect(resumed.turns.at(-1)!.promptOrigin).toBe('injected')

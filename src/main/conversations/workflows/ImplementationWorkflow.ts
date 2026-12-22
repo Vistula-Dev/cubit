@@ -23,9 +23,8 @@ import {
   type WorkspaceChanges
 } from '../../repository/workspaceChanges.ts'
 import { WorkspaceGitError } from '../../repository/WorkspaceGitError.ts'
-import { UserFacingError, userMessage } from '../../UserFacingError.ts'
+import { UserFacingError } from '../../UserFacingError.ts'
 import { appendToTimeline, changeRun, newRun } from '../../workItems/WorkItemRuns.ts'
-import { rejectChange } from '../../persistence/SavedState.ts'
 import { canRestartMethod } from '../ConversationMethods.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
 import { SkillMethodError } from '../skills/SkillMethodError.ts'
@@ -36,12 +35,11 @@ import type { ReviewWorkflow } from './ReviewWorkflow.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 import { promptTasks } from '../prompts/promptTasks.ts'
 
-const failureFallback = 'The implementation agent could not start. Check its provider.'
 const retryPrompt =
   'Retry the interrupted turn from the current worktree and conversation state. Preserve completed work and continue the latest user request.'
 
 /** Answers an accepted plan whose implementation has started. */
-function accepted(reply: OpenConversationReply): ConversationReply<'acceptPlanning'> {
+function accepted(reply: OpenConversationReply): ConversationReply<'acceptPlan'> {
   return reply.ok ? { ...reply, implementationTargetRequired: false } : reply
 }
 
@@ -62,7 +60,7 @@ export class ImplementationWorkflow {
     conversationId: string,
     proposalId: string,
     requestedTarget?: ConversationModelTarget
-  ): Promise<ConversationReply<'acceptPlanning'>> {
+  ): Promise<ConversationReply<'acceptPlan'>> {
     const { sessions } = this.context
     const session = sessions.get(conversationId)
     const workItemId = session?.projection().workItemId
@@ -264,7 +262,7 @@ export class ImplementationWorkflow {
     const { target } = run.profile
     models.require(target)
     await diffs.settled(implementation.id)
-    return runs.claimFor(run.id, async () => {
+    const prepare = async (): Promise<void> => {
       await methods.prepare(planning, {
         cwd: await dependencies.prepareWorkItemDirectory(workItemId),
         slot: 'implementation',
@@ -272,14 +270,17 @@ export class ImplementationWorkflow {
         target
       })
       await this.recordPlanAcceptance(planning, proposalId)
+    }
+    const send = async (): Promise<OpenConversationReply> => {
       const [previous, revised] = getAcceptedPlans(await store.item(workItemId)).slice(-2)
-      return this.continueRun(
+      return this.sendAgain(
         implementation,
         workItemId,
         run,
         `The user accepted a revised Implementation Plan. Treat it as a request for follow-up changes. Compare it with the previously accepted plan and focus on the differences, preserving existing work.\n\nPrevious plan:\n${revised ? previous.content : '(none)'}\n\nRevised plan:\n${(revised ?? previous).content}`
       )
-    })
+    }
+    return runs.continue(implementation, workItemId, run, send, prepare)
   }
 
   /** Saves the acceptance of a proposal after checking that it is still the current one. */
@@ -287,14 +288,14 @@ export class ImplementationWorkflow {
     planning: RuntimeConversation,
     proposalId: string
   ): Promise<void> {
-    const { store, dependencies } = this.context
+    const { store, sessions } = this.context
     const { workItemId } = planning.projection()
-    await store.updateOrReject((state) => {
+    await store.update((state) => {
       const item = state.workItems.find(({ id }) => id === workItemId)
-      if (!item?.assistanceMode) return rejectChange('Assisted Work Item was not found.')
+      if (!item?.assistanceMode) throw new UserFacingError('Assisted Work Item was not found.')
       const conversation = planning.projection()
       const problem = proposalProblem(conversation, item, proposalId)
-      if (problem) return rejectChange(problem)
+      if (problem) throw new UserFacingError(problem)
       const proposal = getPlanningProposal(conversation, item)!
       const accepted = appendToTimeline(item, {
         type: 'implementation_plan_accepted',
@@ -306,14 +307,11 @@ export class ImplementationWorkflow {
         }
       })
       return {
-        ok: true,
-        value: {
-          ...state,
-          workItems: state.workItems.map((other) => (other.id === item.id ? accepted : other))
-        }
+        ...state,
+        workItems: state.workItems.map((other) => (other.id === item.id ? accepted : other))
       }
     })
-    dependencies.emit({ conversation: planning.projection() })
+    await sessions.announce(planning)
   }
 
   /** Saves a new Run, whose slot the caller holds, and starts its first Turn. */
@@ -326,10 +324,10 @@ export class ImplementationWorkflow {
     const { store, sessions, runs, dependencies } = this.context
     try {
       const cwd = await dependencies.prepareWorkItemDirectory(workItemId)
-      await store.updateOrReject((state) => {
+      await store.update((state) => {
         const item = state.workItems.find(({ id }) => id === workItemId)
         if (!item?.workspace || !getCurrentAcceptedPlan(item))
-          return rejectChange('Work Item is no longer ready for Implementation.')
+          throw new UserFacingError('Work Item is no longer ready for Implementation.')
         const started = appendToTimeline(
           { ...item, implementationRuns: [...item.implementationRuns, run] },
           {
@@ -340,21 +338,15 @@ export class ImplementationWorkflow {
           }
         )
         return {
-          ok: true,
-          value: {
-            ...state,
-            workItems: state.workItems.map((other) => (other.id === workItemId ? started : other))
-          }
+          ...state,
+          workItems: state.workItems.map((other) => (other.id === workItemId ? started : other))
         }
       })
       runs.startDeadline(session, workItemId, run)
       await this.send(session, cwd, run, prompt)
-      return {
-        ok: true,
-        conversation: await sessions.describe(session.projection())
-      }
+      return await sessions.reply(session)
     } catch (error) {
-      await runs.abandon(workItemId, run.id, userMessage(error, failureFallback))
+      await runs.abandon(workItemId, run.id, error)
       throw error
     }
   }
@@ -363,32 +355,27 @@ export class ImplementationWorkflow {
     session: RuntimeConversation,
     prompt: string
   ): Promise<OpenConversationReply> {
-    const { sessions, models, runs } = this.context
+    const { sessions, models, runs, diffs } = this.context
     const { workItemId, implementationRun: run } = await sessions.describe(session.projection())
     if (!workItemId || !run) throw new UserFacingError('Implementation cannot be retried now.')
     models.require(run.profile.target)
-    runs.claim(run.id)
-    return this.continueRun(session, workItemId, run, prompt)
+    await diffs.settled(session.id)
+    return runs.continue(session, workItemId, run, () =>
+      this.sendAgain(session, workItemId, run, prompt)
+    )
   }
 
-  /** Starts another Turn of a Run, whose slot the caller holds. */
-  private async continueRun(
+  /** Sends another Turn of a Run in the Workspace it already has. */
+  private async sendAgain(
     session: RuntimeConversation,
     workItemId: string,
     run: Run,
     prompt: string
   ): Promise<OpenConversationReply> {
-    const { sessions, runs, diffs, dependencies } = this.context
-    try {
-      await diffs.settled(session.id)
-      await runs.reopen(session, workItemId, run)
-      const cwd = await dependencies.workItemDirectory(workItemId)
-      await this.send(session, cwd, run, prompt)
-      return await sessions.reply(session)
-    } catch (error) {
-      await runs.abandon(workItemId, run.id, userMessage(error, failureFallback))
-      throw error
-    }
+    const { sessions, dependencies } = this.context
+    const cwd = await dependencies.workItemDirectory(workItemId)
+    await this.send(session, cwd, run, prompt)
+    return sessions.reply(session)
   }
 
   private async send(

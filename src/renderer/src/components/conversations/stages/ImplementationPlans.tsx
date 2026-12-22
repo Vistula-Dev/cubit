@@ -40,7 +40,7 @@ function usePlanAcceptance(
   const { busy, error, run } = useConversationAction()
   const accept = async (): Promise<void> => {
     if (busy) return
-    const reply = await run({ action: 'acceptPlanning', conversationId, proposalId })
+    const reply = await run({ action: 'acceptPlan', conversationId, proposalId })
     if (reply?.implementationTargetRequired) setOpened(true)
     else if (reply) openConversation(reply.conversation)
   }

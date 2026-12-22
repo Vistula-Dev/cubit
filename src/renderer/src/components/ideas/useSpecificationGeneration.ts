@@ -72,7 +72,7 @@ export function useSpecificationGeneration({
     setError(null)
     try {
       const reply = await window.api.ideas.request({
-        action: 'generate',
+        action: 'generateSpecification',
         ideaId: idea.id,
         conversationId,
         baseRevisionId,

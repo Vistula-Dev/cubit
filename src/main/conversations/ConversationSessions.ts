@@ -5,7 +5,7 @@ import type {
 } from '../../shared/conversations.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
 import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
-import { rejectChange, type SavedState } from '../persistence/SavedState.ts'
+import { type SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { replaceRecord, toRecord } from './conversationRecords.ts'
 import { RuntimeConversation } from './RuntimeConversation.ts'
@@ -80,7 +80,7 @@ export class ConversationSessions {
       async (conversation) => {
         await this.save(conversation)
         await this.hooks.changed(conversation)
-        this.dependencies.emit({ conversation: await this.describe(conversation) })
+        await this.emit(conversation)
       },
       saved,
       target
@@ -123,30 +123,27 @@ export class ConversationSessions {
 
   async delete(id: string): Promise<void> {
     this.sessions.delete(id)
-    await this.store.updateOrReject((state) => ({
-      ok: true,
-      value: { ...state, conversations: state.conversations.filter((record) => record.id !== id) }
+    await this.store.update((state) => ({
+      ...state,
+      conversations: state.conversations.filter((record) => record.id !== id)
     }))
     await this.dependencies.persistence.deleteAttachments(id)
   }
 
   async save(conversation: Conversation): Promise<void> {
     const { id, workItemId, projectId } = conversation
-    await this.store.updateOrReject((state) => {
+    await this.store.update((state) => {
       if (workItemId && !state.workItems.some((item) => item.id === workItemId)) {
         this.sessions.delete(id)
-        return rejectChange('The Work Item was deleted.')
+        throw new UserFacingError('The Work Item was deleted.')
       }
       if (projectId && !state.projects.some((project) => project.id === projectId)) {
         this.sessions.delete(id)
-        return rejectChange('The Project was deleted.')
+        throw new UserFacingError('The Project was deleted.')
       }
       return {
-        ok: true,
-        value: {
-          ...state,
-          conversations: replaceRecord(state.conversations, toRecord(conversation))
-        }
+        ...state,
+        conversations: replaceRecord(state.conversations, toRecord(conversation))
       }
     })
   }
@@ -177,7 +174,12 @@ export class ConversationSessions {
   }
 
   async announce(session: RuntimeConversation): Promise<void> {
-    this.dependencies.emit({ conversation: await this.describe(session.projection()) })
+    await this.emit(session.projection())
+  }
+
+  /** The only way a Conversation reaches the interface, so that it is always described. */
+  private async emit(conversation: Conversation): Promise<void> {
+    this.dependencies.emit({ conversation: await this.describe(conversation) })
   }
 
   async announceWhere(matches: (conversation: Conversation) => boolean): Promise<void> {
@@ -195,10 +197,9 @@ export class ConversationSessions {
   }
 
   /** Opens a saved record, replacing the Conversation that was open before it changed. */
-  open(record: ConversationRecord): void {
+  async open(record: ConversationRecord): Promise<void> {
     this.sessions.get(record.id)?.dispose()
-    const session = this.add(this.create(record.projectId, record))
-    this.dependencies.emit({ conversation: session.projection() })
+    await this.announce(this.add(this.create(record.projectId, record)))
   }
 
   /** Waits until everything said in idle Conversations is saved. */

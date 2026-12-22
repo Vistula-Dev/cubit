@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { z } from 'zod'
 import type { AppApi } from '../shared/appApi'
-import { appUpdateRequestSchema, appUpdateStateSchema } from '../shared/appUpdates'
+import { appUpdateReplySchema, appUpdateStateSchema } from '../shared/appUpdates'
 import {
   conversationEventSchema,
   conversationReplySchema,
@@ -78,8 +78,7 @@ const signalSchema = z.unknown()
 
 const api: AppApi = {
   appUpdates: {
-    request: (request) =>
-      invoke('app-updates:request', appUpdateStateSchema, appUpdateRequestSchema.parse(request)),
+    request: (request) => invoke('app-updates:request', appUpdateReplySchema, request),
     onState: (listener) => listen('app-updates:state', appUpdateStateSchema, listener)
   },
   diagnostics: {

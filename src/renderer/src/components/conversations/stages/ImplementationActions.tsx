@@ -79,7 +79,7 @@ function useImplementationActions(conversation: Conversation): {
       return true
     },
     resume: async () => {
-      if (await run({ action: 'resumeImplementation', conversationId })) clear()
+      if (await run({ action: 'retryImplementation', conversationId })) clear()
     },
     review: conversations.find(
       ({ purpose, workItemId }) => purpose === 'review' && workItemId === conversation.workItemId

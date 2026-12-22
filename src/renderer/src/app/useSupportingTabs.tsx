@@ -31,7 +31,9 @@ export function useSupportingTabs(
   const initialSections = sections.filter((section) => section.initial !== false)
   const opened = initialSections.reduce(
     (session, section) =>
-      openTab(session, { kind: 'supporting', entityId: section.id }, true, idFor(section.id)),
+      openTab(session, { kind: 'supporting', entityId: section.id }, idFor(section.id), {
+        permanent: true
+      }),
     emptyWorkbench
   )
   const initial = initialSections[0] ? focusTab(opened, idFor(initialSections[0].id)) : opened
@@ -44,7 +46,9 @@ export function useSupportingTabs(
       const section = sections.find((section) => section.id === preview.id)
       const key = section?.id ?? `preview:${preview.id ?? preview.title}`
       update((state) => {
-        const next = openTab(state, { kind: 'supporting', entityId: key }, true, idFor(key))
+        const next = openTab(state, { kind: 'supporting', entityId: key }, idFor(key), {
+          permanent: true
+        })
         if (section) return next
         return {
           ...next,
@@ -85,7 +89,7 @@ export function useSupportingTabs(
       if (!('tabId' in drag)) return
       update((state) => {
         const active = activeTabId(state)
-        const moved = moveTab(state, drag.tabId, groupId, beforeId)
+        const moved = moveTab(state, drag.tabId, { groupId, beforeId })
         return active ? focusTab(moved, active) : moved
       })
     }
@@ -107,7 +111,9 @@ export function useSupportingTabs(
         sections={sections}
         onAdd={(section) =>
           update((state) =>
-            openTab(state, { kind: 'supporting', entityId: section.id }, true, idFor(section.id))
+            openTab(state, { kind: 'supporting', entityId: section.id }, idFor(section.id), {
+              permanent: true
+            })
           )
         }
       />

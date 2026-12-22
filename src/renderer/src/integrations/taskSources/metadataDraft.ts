@@ -31,15 +31,30 @@ export function taskMetadata(item: TaskItem): TaskMetadata {
   }
 }
 
+function sameValues<T>(left: readonly T[], right: readonly T[]): boolean {
+  const known = new Set(right)
+  return left.length === right.length && left.every((value) => known.has(value))
+}
+
+/** The fields that differ, in the form in which an edit sends them. */
+export function changedMetadata(
+  value: TaskMetadata,
+  initial: TaskMetadata
+): Pick<TaskEdit, 'status' | 'labels' | 'priority' | 'assigneeIds' | 'dueDate'> {
+  return {
+    ...(value.status !== initial.status && { status: value.status }),
+    ...(!sameValues(value.labels, initial.labels) && { labels: value.labels }),
+    ...(value.priority !== initial.priority && { priority: value.priority }),
+    ...(!sameValues(value.assigneeIds, initial.assigneeIds) && { assigneeIds: value.assigneeIds }),
+    // ClickUp anchors dates without a time at 04:00 local time.
+    ...(value.dueDate !== initial.dueDate && {
+      dueDate: value.dueDate ? new Date(`${value.dueDate}T04:00:00`).getTime() : null
+    })
+  }
+}
+
 export function sameMetadata(left: TaskMetadata, right: TaskMetadata): boolean {
-  return (
-    JSON.stringify([...left.labels].sort()) === JSON.stringify([...right.labels].sort()) &&
-    left.status === right.status &&
-    left.priority === right.priority &&
-    left.dueDate === right.dueDate &&
-    JSON.stringify([...left.assigneeIds].sort((a, b) => a - b)) ===
-      JSON.stringify([...right.assigneeIds].sort((a, b) => a - b))
-  )
+  return !Object.keys(changedMetadata(left, right)).length
 }
 
 export function metadataDraft(item: TaskItem): TaskMetadataDraft {

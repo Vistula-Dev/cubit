@@ -158,11 +158,7 @@ export class ConversationTurns {
         pinned: pinnedMethod(subject, conversation)
       })
       const before = readOnly ? null : await snapshotTree(cwd)
-      if (subject.kind === 'run') {
-        runs.claim(subject.run.id)
-        await runs.reopen(session, subject.item.id, subject.run)
-      }
-      await session.send({
+      const turn: Parameters<typeof session.send>[0] = {
         prompt: request.prompt,
         cwd,
         connect: dependencies.connect,
@@ -179,10 +175,12 @@ export class ConversationTurns {
         attachmentPolicy,
         saveAttachments: (turnId, attachments) =>
           dependencies.persistence.saveAttachments(session.id, turnId, attachments)
-      })
+      }
+      if (subject.kind === 'run')
+        await runs.continue(session, subject.item.id, subject.run, () => session.send(turn))
+      else await session.send(turn)
       diffs.track(session, cwd, before, discard)
     } catch (error) {
-      if (run) runs.release(run.id)
       await discard()
       throw error
     }

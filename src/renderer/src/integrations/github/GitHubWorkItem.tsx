@@ -1,12 +1,10 @@
 import { Group, Stack, Text } from '@mantine/core'
-import { useOnScreen } from '../../utils/useOnScreen'
 import { GitBranchIcon } from '@phosphor-icons/react'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
 import type {
   GitHubPullRequest,
   GitHubReply
 } from '../../../../shared/integrations/github/contracts'
-import { useGitHubResource } from './useGitHub'
 import { GitHubPullRequestStatusBadge } from './GitHubStatusBadge'
 import { GitHubSetup } from './GitHubSetup'
 import {
@@ -14,12 +12,7 @@ import {
   GitHubPublicationControls,
   GitHubStatusRow
 } from './GitHubWorkItemControls'
-import { useGitHubBranchPublication } from './useGitHubBranchPublication'
-
-interface GitHubWorkItemProps {
-  projectId: string
-  workItemId: string
-}
+import { useGitHubWorkItem, type GitHubWorkItemScope } from './useGitHubWorkItem'
 
 function PullRequestDetails({ pr }: { pr: GitHubPullRequest }): React.JSX.Element {
   return (
@@ -79,15 +72,8 @@ function WorkItemGitHubStatus({
   )
 }
 
-export function GitHubWorkItem(scope: GitHubWorkItemProps): React.JSX.Element {
-  const { projectId, workItemId } = scope
-  const { ref, onScreen: visible } = useOnScreen()
-  const { reply, refresh } = useGitHubResource(
-    { action: 'syncWorkItem', projectId, workItemId },
-    60000,
-    visible
-  )
-  const branch = useGitHubBranchPublication(projectId, workItemId, visible)
+export function GitHubWorkItem(scope: GitHubWorkItemScope): React.JSX.Element {
+  const { ref, reply, refresh, branch } = useGitHubWorkItem(scope)
   return (
     <Stack ref={ref} gap="xs" component="section" aria-label="Work Item GitHub">
       <GitHubBranchRow
@@ -106,7 +92,7 @@ export function GitHubWorkItem(scope: GitHubWorkItemProps): React.JSX.Element {
         <WorkItemGitHubStatus reply={reply} />
       </GitHubPublicationControls>
       {reply?.ok && !reply.connected && (
-        <GitHubSetup projectId={projectId} onClose={() => void refresh()} />
+        <GitHubSetup projectId={scope.projectId} onClose={() => void refresh()} />
       )}
     </Stack>
   )

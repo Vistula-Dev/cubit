@@ -17,17 +17,17 @@ test('edge drops choose four split directions while the center moves into the gr
 test('nested split regions tile the central area and follow persisted proportions', () => {
   let session = openTab(
     openTab(
-      openTab(emptyWorkbench, { kind: 'project', entityId: 'p' }, true, 'p'),
+      openTab(emptyWorkbench, { kind: 'project', entityId: 'p' }, 'p', { permanent: true }),
       { kind: 'workItem', entityId: 'w' },
-      true,
-      'w'
+      'w',
+      { permanent: true }
     ),
     { kind: 'inbox' },
-    true,
-    'i'
+    'i',
+    { permanent: true }
   )
-  session = moveTab(session, 'w', 'main', undefined, 'right', 'right')
-  session = moveTab(session, 'i', 'main', undefined, 'bottom', 'bottom')
+  session = moveTab(session, 'w', { groupId: 'main', side: 'right' }, 'right')
+  session = moveTab(session, 'i', { groupId: 'main', side: 'bottom' }, 'bottom')
   if (session.layout.kind !== 'split') throw new Error('Expected split')
   session.layout.ratio = 0.4
   const groups = workbenchRegions(session.layout).filter(({ node }) => node.kind === 'group')

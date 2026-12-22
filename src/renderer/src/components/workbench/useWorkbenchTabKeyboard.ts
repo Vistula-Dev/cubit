@@ -52,7 +52,7 @@ function reorder({ session, setSession }: WorkbenchTabs, id: string, step: 1 | -
   const index = siblings.findIndex((tab) => tab.id === id)
   if (!siblings[index + step]) return
   const beforeId = siblings[step === 1 ? index + 2 : index - 1]?.id
-  setSession((current) => moveTab(current, id, current.activeGroupId, beforeId))
+  setSession((current) => moveTab(current, id, { groupId: current.activeGroupId, beforeId }))
 }
 
 function focusNumberedGroup({ session, setSession, focus }: WorkbenchTabs, index: number): void {

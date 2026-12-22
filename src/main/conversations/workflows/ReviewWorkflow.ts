@@ -42,8 +42,6 @@ import type { WorkflowContext } from './WorkflowContext.ts'
 
 type SendRequest = Extract<ConversationRequest, { action: 'send' }>
 
-const failureFallback = 'The Review agent could not start. Check its provider.'
-
 interface FinishedReview {
   session: RuntimeConversation
   conversation: Conversation
@@ -135,15 +133,8 @@ export class ReviewWorkflow {
     if (request.branch && request.branch !== item.workspace?.branch)
       throw new UserFacingError('Review must stay on the Work Item branch.')
     models.require(run.profile.target)
-    runs.claim(run.id)
-    try {
-      await runs.reopen(session, workItemId, run)
-      await this.send(session, run, request)
-      return await sessions.reply(session)
-    } catch (error) {
-      await runs.abandon(workItemId, run.id, userMessage(error, failureFallback))
-      throw error
-    }
+    await runs.continue(session, workItemId, run, () => this.send(session, run, request))
+    return sessions.reply(session)
   }
 
   async retry(conversationId: string): Promise<OpenConversationReply> {
@@ -350,7 +341,7 @@ export class ReviewWorkflow {
       runs.startDeadline(session, workItemId, run)
       await this.send(session, run)
     } catch (error) {
-      await runs.abandon(workItemId, run.id, userMessage(error, failureFallback))
+      await runs.abandon(workItemId, run.id, error)
       await sessions.announce(session)
     }
   }

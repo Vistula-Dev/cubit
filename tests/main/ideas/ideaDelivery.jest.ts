@@ -73,7 +73,7 @@ async function reviewedIdea(): Promise<Idea> {
     value: { ...state, ideas: state.ideas.map((i) => ({ ...i, projectId })) }
   }))
   idea = await request({
-    action: 'draft',
+    action: 'saveSpecification',
     ideaId: idea.id,
     baseRevisionId: null,
     content: {
@@ -93,7 +93,11 @@ async function reviewedIdea(): Promise<Idea> {
       sources: []
     }
   })
-  return request({ action: 'review', ideaId: idea.id, revisionId: idea.revisions[0].id })
+  return request({
+    action: 'reviewSpecification',
+    ideaId: idea.id,
+    revisionId: idea.revisions[0].id
+  })
 }
 function breakdown(idea: Idea): BreakdownContent {
   return {
@@ -197,7 +201,7 @@ test('stale reviews, invalid graphs, uncovered scope, and incompatible attachmen
   const content = breakdown(idea)
   const missingId = randomUUID()
   idea = await request({
-    action: 'draft',
+    action: 'saveSpecification',
     ideaId: idea.id,
     baseRevisionId: idea.revisions[0].id,
     content: {
@@ -214,9 +218,17 @@ test('stale reviews, invalid graphs, uncovered scope, and incompatible attachmen
     }
   })
   expect(
-    await ideas.request({ action: 'review', ideaId: idea.id, revisionId: idea.revisions[0].id })
+    await ideas.request({
+      action: 'reviewSpecification',
+      ideaId: idea.id,
+      revisionId: idea.revisions[0].id
+    })
   ).toMatchObject({ ok: false })
-  idea = await request({ action: 'review', ideaId: idea.id, revisionId: idea.revisions.at(-1)!.id })
+  idea = await request({
+    action: 'reviewSpecification',
+    ideaId: idea.id,
+    revisionId: idea.revisions.at(-1)!.id
+  })
   idea = await request({
     action: 'saveBreakdown',
     ideaId: idea.id,
@@ -351,7 +363,7 @@ async function deliveredBatch(): Promise<Idea> {
 async function revised(idea: Idea): Promise<Idea> {
   const revision = idea.revisions.at(-1)!
   const draft = await request({
-    action: 'draft',
+    action: 'saveSpecification',
     ideaId: idea.id,
     baseRevisionId: revision.id,
     content: {
@@ -363,7 +375,11 @@ async function revised(idea: Idea): Promise<Idea> {
       }))
     }
   })
-  return request({ action: 'review', ideaId: idea.id, revisionId: draft.revisions.at(-1)!.id })
+  return request({
+    action: 'reviewSpecification',
+    ideaId: idea.id,
+    revisionId: draft.revisions.at(-1)!.id
+  })
 }
 
 test('adoption invalidates unstarted plans while active scopes stay immutable and follow-up creation is repeat-safe', async () => {
@@ -401,12 +417,16 @@ test('adoption invalidates unstarted plans while active scopes stay immutable an
   }))
   const current = idea.revisions.at(-1)!
   idea = await request({
-    action: 'draft',
+    action: 'saveSpecification',
     ideaId: idea.id,
     baseRevisionId: current.id,
     content: { ...current.content, constraints: 'Changed accepted scope' }
   })
-  idea = await request({ action: 'review', ideaId: idea.id, revisionId: idea.revisions.at(-1)!.id })
+  idea = await request({
+    action: 'reviewSpecification',
+    ideaId: idea.id,
+    revisionId: idea.revisions.at(-1)!.id
+  })
   const active = {
     ...adopt,
     inputId: updated.executionInput!.id,

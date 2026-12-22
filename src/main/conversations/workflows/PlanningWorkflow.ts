@@ -23,7 +23,6 @@ import { repositoryStatus } from '../../repository/workspaceChanges.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
 import { appendToTimeline } from '../../workItems/WorkItemRuns.ts'
 import { newWorkItem, nextOrdering } from '../../workItems/workItemCommands.ts'
-import { rejectChange } from '../../persistence/SavedState.ts'
 import { canRestartMethod } from '../ConversationMethods.ts'
 import { isPlanningConversation, replaceRecord, toRecord } from '../conversationRecords.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
@@ -76,18 +75,9 @@ export class PlanningWorkflow {
     await Promise.all([...this.tasks.values()].map(({ done }) => done))
   }
 
-  /** Opens the Planning Conversation of a Work Item, creating it if there is none. */
-  async open(workItemId: string): Promise<OpenConversationReply> {
-    const session = await this.bind(workItemId)
-    return {
-      ok: true,
-      conversation: await this.context.sessions.describe(session.projection())
-    }
-  }
-
   /** Creates a Work Item from a Conversation and one of its completed designs. */
   async promote(conversationId: string, turnId: string): Promise<OpenConversationReply> {
-    const { sessions, store, directories, dependencies } = this.context
+    const { sessions, store, directories } = this.context
     const conversation = sessions.require(conversationId).projection()
     const { projectId } = conversation
     if (!projectId)
@@ -108,11 +98,11 @@ export class PlanningWorkflow {
       workItemId,
       updatedAt: new Date().toISOString()
     }
-    await store.updateOrReject((state) => {
+    await store.update((state) => {
       if (!state.projects.some(({ id }) => id === projectId))
-        return rejectChange('Project was not found.')
+        throw new UserFacingError('Project was not found.')
       if (state.conversations.find(({ id }) => id === conversationId)?.workItemId)
-        return rejectChange('Conversation is already bound to a Work Item.')
+        throw new UserFacingError('Conversation is already bound to a Work Item.')
       const item = newWorkItem(
         {
           id: workItemId,
@@ -132,17 +122,14 @@ export class PlanningWorkflow {
         'Work Item promoted from Conversation.'
       )
       return {
-        ok: true,
-        value: {
-          ...state,
-          conversations: replaceRecord(state.conversations, promoted),
-          workItems: [...state.workItems, item]
-        }
+        ...state,
+        conversations: replaceRecord(state.conversations, promoted),
+        workItems: [...state.workItems, item]
       }
     })
-    const projection = sessions.add(sessions.create(projectId, promoted)).projection()
-    dependencies.emit({ conversation: projection })
-    return { ok: true, conversation: projection }
+    const session = sessions.add(sessions.create(projectId, promoted))
+    await sessions.announce(session)
+    return sessions.reply(session)
   }
 
   /**
@@ -150,7 +137,7 @@ export class PlanningWorkflow {
    * already holds the Conversation, so only then may it be changing.
    */
   async start(request: StartRequest, restarting = false): Promise<OpenConversationReply> {
-    const { models, sessions, runs, dependencies } = this.context
+    const { models, sessions, runs } = this.context
     models.require(request.estimateTarget)
     models.require(request.planningTarget)
     const session = await this.bind(request.workItemId)
@@ -176,9 +163,8 @@ export class PlanningWorkflow {
       done,
       estimatesOn: request.estimateTarget.providerId
     })
-    const conversation = session.projection()
-    dependencies.emit({ conversation })
-    return { ok: true, conversation }
+    await sessions.announce(session)
+    return sessions.reply(session)
   }
 
   /** Starts Planning again with the method that is selected now. */
@@ -251,7 +237,7 @@ export class PlanningWorkflow {
   }
 
   private async bind(workItemId: string): Promise<RuntimeConversation> {
-    const { store, sessions, dependencies } = this.context
+    const { store, sessions } = this.context
     const state = await store.state()
     const item = state.workItems.find(({ id }) => id === workItemId)
     if (!item?.assistanceMode)
@@ -267,19 +253,19 @@ export class PlanningWorkflow {
       workItemId,
       purpose: 'planning' as const
     }
-    await store.updateOrReject((current) => {
+    await store.update((current) => {
       if (!current.workItems.some(({ id, assistanceMode }) => id === workItemId && assistanceMode))
-        return rejectChange('Work Item was not found.')
+        throw new UserFacingError('Work Item was not found.')
       if (
         current.conversations.some(
           (other) => other.workItemId === workItemId && isPlanningConversation(other)
         )
       )
-        return rejectChange('Work Item already has a Conversation.')
-      return { ok: true, value: { ...current, conversations: [...current.conversations, record] } }
+        throw new UserFacingError('Work Item already has a Conversation.')
+      return { ...current, conversations: [...current.conversations, record] }
     })
     const session = sessions.add(sessions.create(record.projectId, record))
-    dependencies.emit({ conversation: session.projection() })
+    await sessions.announce(session)
     return session
   }
 

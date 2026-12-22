@@ -1,3 +1,4 @@
+import { planningConversation } from '../../support/planningConversation.ts'
 import { UserFacingError } from '../../../src/main/UserFacingError.ts'
 import { implementationPlanSections } from '../../../src/shared/workItems/implementationPlan.ts'
 import { workItemSchema } from '../../../src/shared/projects.ts'
@@ -28,7 +29,10 @@ import {
   conversationRequestSchema,
   type ConversationEvent
 } from '../../../src/shared/conversations.ts'
-import { createWorkItemTimelineEntry } from '../../../src/shared/workItems/workItemTimeline.ts'
+import {
+  createWorkItemTimelineEntry,
+  type WorkItemTimelineEntryInput
+} from '../../../src/shared/workItems/workItemTimeline.ts'
 import { startFakeCodex } from '../../support/startFakeCodex.ts'
 import { waitFor } from '../../support/waitFor.ts'
 
@@ -454,7 +458,7 @@ describe('public Conversation contract', () => {
       ).toEqual({ ok: false, error: 'Conversation is already bound to a Work Item.' })
 
       const accepted = await service.request({
-        action: 'acceptPlanning',
+        action: 'acceptPlan',
         conversationId: sent.conversation.id,
         proposalId: events
           .at(-1)!
@@ -1266,6 +1270,7 @@ test('deleting a Work Item removes its bound conversation and attachments withou
   const { child, events } = await createFixture(repository)
   const projectId = crypto.randomUUID()
   const workItemId = crypto.randomUUID()
+  const planning = planningConversation({ id: workItemId, projectId, name: 'Planning item' })
   const target = { providerId: 'codex', modelId: 'test-model', effort: null } as const
   const conversations = createConversationService({
     executionDirectory: async () => repository,
@@ -1298,48 +1303,48 @@ test('deleting a Work Item removes its bound conversation and attachments withou
           assistanceMode: true,
           ordering: 0,
           timeline: [
-            createWorkItemTimelineEntry({
-              type: 'planning_requested',
-              description: 'Requested.',
-              payload: { estimateTarget: target, planningTarget: target }
-            })
+            createWorkItemTimelineEntry({ type: 'work_item_created', description: 'Created.' })
           ]
         })
-      ]
+      ],
+      conversations: [planning]
     }
   }))
-  try {
-    const bound = await conversations.request({ action: 'bindWorkItem', workItemId })
-    if (!bound.ok || !bound.conversation) throw new Error('Conversation was not bound.')
-    const conversationId = bound.conversation.id
-    expect(await projects.request({ action: 'deleteWorkItem', workItemId })).toMatchObject({
-      ok: false
-    })
-    await persistence.update((state) => ({
+  const record = (entry: WorkItemTimelineEntryInput): Promise<unknown> =>
+    persistence.update((state) => ({
       ok: true,
       value: {
         ...state,
         workItems: state.workItems.map((item) => ({
           ...item,
-          timeline: [
-            ...item.timeline,
-            createWorkItemTimelineEntry({
-              type: 'planning_started',
-              description: 'Estimated.',
-              payload: {
-                difficulty: 'easy',
-                rationale: 'Small change.',
-                modelCategory: 'balanced',
-                reasoningEffort: 'low',
-                uncertainty: 'low',
-                missingContext: '',
-                executionLimits: { wallClockMinutes: 30 }
-              }
-            })
-          ]
+          timeline: [...item.timeline, createWorkItemTimelineEntry(entry)]
         }))
       }
     }))
+  try {
+    expect((await conversations.load()).ok).toBe(true)
+    await record({
+      type: 'planning_requested',
+      description: 'Requested.',
+      payload: { estimateTarget: target, planningTarget: target }
+    })
+    const conversationId = planning.id
+    expect(await projects.request({ action: 'deleteWorkItem', workItemId })).toMatchObject({
+      ok: false
+    })
+    await record({
+      type: 'planning_started',
+      description: 'Estimated.',
+      payload: {
+        difficulty: 'easy',
+        rationale: 'Small change.',
+        modelCategory: 'balanced',
+        reasoningEffort: 'low',
+        uncertainty: 'low',
+        missingContext: '',
+        executionLimits: { wallClockMinutes: 30 }
+      }
+    })
     expect(
       (await conversations.request({ action: 'send', conversationId, prompt: 'stop' })).ok
     ).toBe(true)
@@ -1678,6 +1683,7 @@ describe('conversational planning', () => {
     const estimateGate = new Promise<void>((resolve) => {
       releaseEstimate = resolve
     })
+    const planning = planningConversation({ id: workItemId, projectId, name: 'Plan this' })
     let estimates = 0
     let claimed: string | null = null
     await persistence.update((state) => ({
@@ -1706,7 +1712,8 @@ describe('conversational planning', () => {
               createWorkItemTimelineEntry({ type: 'work_item_created', description: 'Created.' })
             ]
           })
-        ]
+        ],
+        conversations: [planning]
       }
     }))
     const service = createConversationService({
@@ -1754,20 +1761,17 @@ describe('conversational planning', () => {
     }
     try {
       await service.load()
-      const bound = await service.request({ action: 'bindWorkItem', workItemId })
-      expect(bound.ok && bound.conversation?.turns).toEqual([])
-      expect(estimates).toBe(0)
-      if (bound.ok && bound.conversation)
-        expect(
-          await service.request({
-            action: 'send',
-            conversationId: bound.conversation.id,
-            prompt: 'Start implicitly'
-          })
-        ).toMatchObject({
-          ok: false,
-          error: 'Start planning from the Work Item to generate a difficulty estimate.'
+      expect(
+        await service.request({
+          action: 'send',
+          conversationId: planning.id,
+          prompt: 'Start implicitly'
         })
+      ).toMatchObject({
+        ok: false,
+        error: 'Start planning from the Work Item to generate a difficulty estimate.'
+      })
+      expect(estimates).toBe(0)
       expect((await readState()).timeline.map(({ type }) => type)).toEqual(['work_item_created'])
       expect(
         await service.request({
@@ -1856,7 +1860,7 @@ describe('conversational planning', () => {
       const proposalId = await sendPlan(plan, '')
       expect(estimates).toBe(1)
       expect(
-        await service.request({ action: 'acceptPlanning', conversationId, proposalId: 'stale' })
+        await service.request({ action: 'acceptPlan', conversationId, proposalId: 'stale' })
       ).toMatchObject({
         ok: false,
         error: 'The plan proposal changed. Review the current proposal.'

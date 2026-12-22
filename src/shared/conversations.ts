@@ -261,7 +261,7 @@ export const conversationRequestSchema = z.union([
     ),
   z.object({ action: z.literal('stop'), conversationId: id }).strict(),
   z.object({ action: z.literal('gitContext'), projectId: id, workItemId: id.nullable() }).strict(),
-  z.object({ action: z.literal('resumeImplementation'), conversationId: id }).strict(),
+  z.object({ action: z.literal('retryImplementation'), conversationId: id }).strict(),
   z.object({ action: z.literal('restartMethod'), conversationId: id }).strict(),
   z
     .object({
@@ -270,17 +270,16 @@ export const conversationRequestSchema = z.union([
       target: conversationModelTargetSchema.optional()
     })
     .strict(),
-  z.object({ action: z.literal('prepareReview'), conversationId: id }).strict(),
+  z.object({ action: z.literal('finalizeReview'), conversationId: id }).strict(),
   z.object({ action: z.literal('completeReview'), conversationId: id }).strict(),
   z.object({ action: z.literal('retryReview'), conversationId: id }).strict(),
   z.object({ action: z.literal('generateReviewChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
-  z.object({ action: z.literal('bindWorkItem'), workItemId: id }).strict(),
   z
     .object({
-      action: z.literal('acceptPlanning'),
+      action: z.literal('acceptPlan'),
       conversationId: id,
       proposalId: z.string().min(1).max(200),
       target: conversationModelTargetSchema.optional()
@@ -339,17 +338,16 @@ const conversationReplies = {
     selectPresetSkill: skillPresetReply,
     readAttachment: { attachment: conversationAttachmentSchema },
     gitContext: { gitContext: conversationGitContextSchema },
-    acceptPlanning: { ...openConversation, implementationTargetRequired: z.boolean() },
+    acceptPlan: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
     generateReviewChanges: { implementationChangePrompt: prompt },
     read: { conversation: conversationSchema.nullable() },
     startPlanning: openConversation,
-    bindWorkItem: openConversation,
     promote: openConversation,
-    resumeImplementation: openConversation,
+    retryImplementation: openConversation,
     finishImplementation: openConversation,
     applyReviewChanges: openConversation,
-    prepareReview: openConversation,
+    finalizeReview: openConversation,
     completeReview: openConversation,
     retryReview: openConversation,
     restartMethod: openConversation,

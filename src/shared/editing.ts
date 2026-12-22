@@ -32,6 +32,7 @@ export type EditingRequest = z.infer<typeof editingRequestSchema>
 export type EditCommand = Extract<EditingRequest, { action: 'command' }>['command']
 export type ContextMenuChoice = Extract<EditingRequest, { action: 'menu' }>
 export interface EditingAPI {
+  /** Rejects when the request is invalid or its command could not run. */
   execute: (request: EditingRequest) => Promise<void>
   onContextMenu: (listener: (menu: TextContextMenu | null) => void) => () => void
 }

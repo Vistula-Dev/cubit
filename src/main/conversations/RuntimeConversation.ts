@@ -32,7 +32,7 @@ import { ActiveTurn } from './ActiveTurn.ts'
 import { mergeCitations } from './mergeCitations.ts'
 import { stringifyDetail } from './describeActivityItem.ts'
 import type { TurnRequest } from './TurnRequest.ts'
-import { cubitMethodInstructions, methodInputs } from '../../shared/skillMethods.ts'
+import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMethods.ts'
 
 type ChangeListener = (conversation: Conversation) => Promise<void> | void
 
@@ -376,7 +376,7 @@ export class RuntimeConversation {
     const prompt = restoredFromHistory
       ? promptWithHistory(this.record.turns.slice(0, -1), current)
       : current
-    const skills = request.method ? methodInputs(request.method) : (request.skills ?? [])
+    const skills = request.method ? requestedSkills(request.method) : (request.skills ?? [])
     const input: TurnInput[] = [
       ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
       {

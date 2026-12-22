@@ -139,39 +139,51 @@ export function contentKey(content: TabContent): string {
       : `${content.kind}:${content.entityId}`
 }
 
-export function openTab(
+/** The group for a new tab, which is split off when every group is locked. */
+function unlockedGroup(
   session: WorkbenchSession,
-  content: TabContent,
-  permanent: boolean,
-  id: string,
-  sourceId?: string,
-  groupId = session.activeGroupId
-): WorkbenchSession {
-  if (!workbenchGroups(session.layout).some(({ id }) => id === groupId)) return session
-  const groups = workbenchGroups(session.layout)
-  if (groups.find(({ id }) => id === groupId)?.locked) {
-    const unlocked = groups.find((group) => !group.locked)
-    if (unlocked) groupId = unlocked.id
-    else {
-      groupId = `${id}-group`
-      session = {
-        ...session,
-        layout: {
-          kind: 'split',
-          id: `${id}-split`,
-          direction: 'horizontal',
-          ratio: 0.5,
-          first: session.layout,
-          second: { kind: 'group', id: groupId, activeId: null }
-        }
-      }
+  id: string
+): { layout: TabLayout; groupId: string } {
+  const { layout, activeGroupId } = session
+  const groups = workbenchGroups(layout)
+  if (!groups.find((group) => group.id === activeGroupId)?.locked)
+    return { layout, groupId: activeGroupId }
+  const unlocked = groups.find((group) => !group.locked)
+  if (unlocked) return { layout, groupId: unlocked.id }
+  const groupId = `${id}-group`
+  return {
+    groupId,
+    layout: {
+      kind: 'split',
+      id: `${id}-split`,
+      direction: 'horizontal',
+      ratio: 0.5,
+      first: layout,
+      second: { kind: 'group', id: groupId, activeId: null }
     }
   }
-  if (sourceId)
-    session = {
-      ...session,
-      tabs: session.tabs.map((tab) => (tab.id === sourceId ? { ...tab, temporary: false } : tab))
-    }
+}
+
+/** Shows content in the active group, in its open tab or in a new one with the given id. */
+export function openTab(
+  current: WorkbenchSession,
+  content: TabContent,
+  newId: string,
+  {
+    permanent = false,
+    sourceId
+  }: {
+    permanent?: boolean
+    /** The tab from which the content was opened, which stays open. */
+    sourceId?: string
+  } = {}
+): WorkbenchSession {
+  const { layout, groupId } = unlockedGroup(current, newId)
+  const session = {
+    ...current,
+    layout,
+    tabs: current.tabs.map((tab) => (tab.id === sourceId ? { ...tab, temporary: false } : tab))
+  }
   const existing =
     session.tabs.find(
       (tab) => tab.groupId === groupId && contentKey(tab.content) === contentKey(content)
@@ -186,32 +198,36 @@ export function openTab(
       },
       existing.id
     )
-  const tab: WorkbenchTab = { id, groupId, content, temporary: !permanent, values: {} }
+  const tab: WorkbenchTab = { id: newId, groupId, content, temporary: !permanent, values: {} }
   const temporary = session.tabs.findIndex((tab) => tab.temporary && tab.groupId === groupId)
   const tabs = [...session.tabs]
   if (!permanent && temporary >= 0) tabs.splice(temporary, 1, tab)
   else tabs.push(tab)
-  return pruneWorkbench(focusTab({ ...session, tabs }, id))
+  return pruneWorkbench(focusTab({ ...session, tabs }, newId))
+}
+
+/** The layout once a tab leaves its group, where the next tab becomes active if it was. */
+function activateNeighbour(session: WorkbenchSession, leaving: WorkbenchTab): TabLayout {
+  const siblings = session.tabs.filter(({ groupId }) => groupId === leaving.groupId)
+  const index = siblings.indexOf(leaving)
+  const remaining = siblings.filter((tab) => tab !== leaving)
+  return updateLayout(session.layout, leaving.groupId, (node) =>
+    node.kind === 'group' && node.activeId === leaving.id
+      ? { ...node, activeId: remaining[Math.min(index, remaining.length - 1)]?.id ?? null }
+      : node
+  )
 }
 
 export function closeTab(session: WorkbenchSession, id: string): WorkbenchSession {
   const tab = session.tabs.find((tab) => tab.id === id)
   if (!tab) return session
-  const siblings = session.tabs.filter(({ groupId }) => groupId === tab.groupId)
-  const index = siblings.findIndex((tab) => tab.id === id)
-  const tabs = session.tabs.filter((tab) => tab.id !== id)
-  const remaining = siblings.filter((tab) => tab.id !== id)
   return pruneWorkbench({
     ...session,
-    tabs,
+    tabs: session.tabs.filter((tab) => tab.id !== id),
     ...(session.selectedIds
       ? { selectedIds: session.selectedIds.filter((selected) => selected !== id) }
       : {}),
-    layout: updateLayout(session.layout, tab.groupId, (node) =>
-      node.kind === 'group' && node.activeId === id
-        ? { ...node, activeId: remaining[Math.min(index, remaining.length - 1)]?.id ?? null }
-        : node
-    )
+    layout: activateNeighbour(session, tab)
   })
 }
 
@@ -222,49 +238,52 @@ export function selectAdjacentTab(session: WorkbenchSession, direction: number):
   return focusTab(session, tabs[(index + direction + tabs.length) % tabs.length].id)
 }
 
+export interface TabDestination {
+  groupId: string
+  /** The tab before which the moved one is placed, instead of last. */
+  beforeId?: string
+  /** Splits the group and moves into the new half. */
+  side?: SplitSide
+}
+
+function splitGroup(
+  layout: TabLayout,
+  groupId: string,
+  side: SplitSide,
+  group: WorkbenchGroup
+): TabLayout {
+  const before = side === 'left' || side === 'top'
+  return updateLayout(layout, groupId, (node) => ({
+    kind: 'split',
+    id: `${group.id}-split`,
+    direction: side === 'left' || side === 'right' ? 'horizontal' : 'vertical',
+    ratio: 0.5,
+    first: before ? group : node,
+    second: before ? node : group
+  }))
+}
+
 export function moveTab(
   session: WorkbenchSession,
   id: string,
-  groupId: string,
-  beforeId?: string,
-  side?: SplitSide,
+  { groupId, beforeId, side }: TabDestination,
   newGroupId: string = crypto.randomUUID()
 ): WorkbenchSession {
   const tab = session.tabs.find((tab) => tab.id === id)
   if (!tab || !workbenchGroups(session.layout).some(({ id }) => id === groupId) || beforeId === id)
     return session
-  if (
-    side &&
-    tab.groupId === groupId &&
-    session.tabs.filter((tab) => tab.groupId === groupId).length === 1
-  )
-    return session
-  let layout = session.layout
-  const siblings = session.tabs.filter(({ groupId }) => groupId === tab.groupId)
-  const sourceIndex = siblings.findIndex((item) => item.id === id)
-  const remaining = siblings.filter((item) => item.id !== id)
-  layout = updateLayout(layout, tab.groupId, (node) =>
-    node.kind === 'group' && node.activeId === id
-      ? { ...node, activeId: remaining[Math.min(sourceIndex, remaining.length - 1)]?.id ?? null }
-      : node
-  )
-  if (side) {
-    const group: WorkbenchGroup = { kind: 'group', id: newGroupId, activeId: id }
-    layout = updateLayout(layout, groupId, (node) => ({
-      kind: 'split',
-      id: `${newGroupId}-split`,
-      direction: side === 'left' || side === 'right' ? 'horizontal' : 'vertical',
-      ratio: 0.5,
-      first: side === 'left' || side === 'top' ? group : node,
-      second: side === 'left' || side === 'top' ? node : group
-    }))
-    groupId = newGroupId
-  }
-  const tabs = session.tabs.filter((tab) => tab.id !== id)
+  const alone = session.tabs.filter((other) => other.groupId === tab.groupId).length === 1
+  if (side && tab.groupId === groupId && alone) return session
+  const left = activateNeighbour(session, tab)
+  const layout = side
+    ? splitGroup(left, groupId, side, { kind: 'group', id: newGroupId, activeId: id })
+    : left
+  const targetId = side ? newGroupId : groupId
+  const tabs = session.tabs.filter((other) => other !== tab)
   const index = beforeId
-    ? tabs.findIndex((tab) => tab.id === beforeId && tab.groupId === groupId)
+    ? tabs.findIndex((other) => other.id === beforeId && other.groupId === targetId)
     : -1
-  tabs.splice(index < 0 ? tabs.length : index, 0, { ...tab, groupId, temporary: false })
+  tabs.splice(index < 0 ? tabs.length : index, 0, { ...tab, groupId: targetId, temporary: false })
   tabs.sort((first, second) => Number(!!second.pinned) - Number(!!first.pinned))
   return pruneWorkbench(focusTab({ ...session, tabs, layout }, id))
 }

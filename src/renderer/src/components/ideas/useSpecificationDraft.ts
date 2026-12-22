@@ -101,7 +101,7 @@ export function useSpecificationDraft({
       return null
     }
     const reply = await state.request({
-      action: 'draft',
+      action: 'saveSpecification',
       ideaId: idea.id,
       baseRevisionId: revision?.id ?? null,
       content: updated

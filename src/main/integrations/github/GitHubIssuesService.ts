@@ -1,4 +1,6 @@
-import { UserFacingError, userMessage } from '../../UserFacingError.ts'
+import type { z } from 'zod'
+import { answerRequest } from '../../answerRequest.ts'
+import { UserFacingError } from '../../UserFacingError.ts'
 import {
   githubIssuesRequestSchema,
   type GitHubIssuesReply,
@@ -86,44 +88,43 @@ export class GitHubIssuesService {
   ): Promise<GitHubIssuesReply<Request['action']>>
   request(input: unknown): Promise<GitHubIssuesReply>
   async request(input: unknown): Promise<GitHubIssuesReply> {
-    const parsed = githubIssuesRequestSchema.safeParse(input)
-    if (!parsed.success) return { ok: false, error: 'Invalid GitHub Issues request.' }
-    try {
-      const command = parsed.data
-      if (command.action === 'remotes') {
-        const remotes = await this.remotes(command.projectId)
-        return { ...(await this.tracking.snapshot()), remotes }
-      }
-      if (command.action === 'browse') {
-        const state = await this.tracking.state()
-        const binding = state.projects.find(
-          ({ id }) => id === command.projectId
-        )?.githubIssuesSource
-        if (!binding?.lists.some(({ id }) => id === command.repositoryId))
-          throw new UserFacingError('Select a connected Issue repository first.')
-        if (binding.accountId !== (await this.client.account()).id)
-          throw new UserFacingError('Reconnect the original GitHub account.')
-        const browser = await this.client.browse(command)
-        return { ...(await this.tracking.snapshot()), browser }
-      }
-      if (command.action === 'bind' && command.binding) {
-        const remotes = await this.remotes(command.projectId)
-        if (
-          command.binding.commentFallback ||
-          command.binding.vendor !== 'github' ||
-          command.binding.lists.some((list) => !remotes.some(({ id }) => id === list.id))
-        )
-          throw new UserFacingError(
-            'Select Issue repositories from this Project’s GitHub remotes. PR-comment fallback is unavailable.'
-          )
-      }
-      return await this.tracking.answer(command)
-    } catch (error) {
-      return {
-        ok: false,
-        error: userMessage(error, 'GitHub Issues operation failed.')
-      }
+    return answerRequest(
+      githubIssuesRequestSchema,
+      input,
+      { invalid: 'Invalid GitHub Issues request.', failed: 'GitHub Issues operation failed.' },
+      (command) => this.answer(command)
+    )
+  }
+
+  private async answer(
+    command: z.infer<typeof githubIssuesRequestSchema>
+  ): Promise<GitHubIssuesReply> {
+    if (command.action === 'remotes') {
+      const remotes = await this.remotes(command.projectId)
+      return { ...(await this.tracking.snapshot()), remotes }
     }
+    if (command.action === 'browse') {
+      const state = await this.tracking.state()
+      const binding = state.projects.find(({ id }) => id === command.projectId)?.githubIssuesSource
+      if (!binding?.lists.some(({ id }) => id === command.repositoryId))
+        throw new UserFacingError('Select a connected Issue repository first.')
+      if (binding.accountId !== (await this.client.account()).id)
+        throw new UserFacingError('Reconnect the original GitHub account.')
+      const browser = await this.client.browse(command)
+      return { ...(await this.tracking.snapshot()), browser }
+    }
+    if (command.action === 'bind' && command.binding) {
+      const remotes = await this.remotes(command.projectId)
+      if (
+        command.binding.commentFallback ||
+        command.binding.vendor !== 'github' ||
+        command.binding.lists.some((list) => !remotes.some(({ id }) => id === list.id))
+      )
+        throw new UserFacingError(
+          'Select Issue repositories from this Project’s GitHub remotes. PR-comment fallback is unavailable.'
+        )
+    }
+    return await this.tracking.answer(command)
   }
   prepareTaskForExecution(id: string): Promise<void> {
     return this.tracking.prepareTaskForExecution(id)

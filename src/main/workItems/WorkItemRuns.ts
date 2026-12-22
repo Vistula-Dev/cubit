@@ -10,7 +10,7 @@ import {
   createWorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItems/workItemTimeline.ts'
-import { reportUnexpectedError } from '../UserFacingError.ts'
+import { reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
 
 type RunCollection = 'implementationRuns' | 'reviewRuns'
@@ -75,8 +75,28 @@ export class WorkItemRuns {
     this.deadlines.set(run.id, timer)
   }
 
-  /** Continues an earlier Run, whose slot the caller holds, with a new deadline. */
-  async reopen(session: RunSession, workItemId: string, run: Run): Promise<void> {
+  /**
+   * Continues an earlier Run with another Turn. A Run whose Turn could not start has failed, but
+   * `prepare` may still refuse without changing it.
+   */
+  async continue<T>(
+    session: RunSession,
+    workItemId: string,
+    run: Run,
+    send: () => Promise<T>,
+    prepare: () => Promise<void> = async () => {}
+  ): Promise<T> {
+    await this.claimFor(run.id, prepare)
+    try {
+      await this.reopen(session, workItemId, run)
+      return await send()
+    } catch (error) {
+      await this.abandon(workItemId, run.id, error)
+      throw error
+    }
+  }
+
+  private async reopen(session: RunSession, workItemId: string, run: Run): Promise<void> {
     await this.store.updateItem(workItemId, (item) =>
       changeRun(item, run.id, (saved) => ({
         ...saved,
@@ -90,8 +110,9 @@ export class WorkItemRuns {
   }
 
   /** Ends a Run that could not start its Turn. The caller reports the original error. */
-  async abandon(workItemId: string, runId: string, message: string): Promise<void> {
+  async abandon(workItemId: string, runId: string, reason: unknown): Promise<void> {
     try {
+      const message = userMessage(reason, 'The agent could not start. Check its provider.')
       await this.fail(workItemId, runId, message)
     } catch (error) {
       // The next start of the application marks the Run as interrupted.
@@ -133,30 +154,27 @@ export class WorkItemRuns {
     const finishedAt = new Date().toISOString()
     const recover = (run: Run): Run =>
       wasInterrupted(run) ? { ...run, status: 'failed', finishedAt } : run
-    await this.store.updateOrReject((state) => ({
-      ok: true,
-      value: {
-        ...state,
-        workItems: state.workItems.map((item) => {
-          const interrupted = item.implementationRuns.find(wasInterrupted)
-          const recovered = {
-            ...item,
-            reviewRuns: item.reviewRuns.map(recover),
-            implementationRuns: item.implementationRuns.map(recover)
-          }
-          return interrupted
-            ? appendToTimeline(recovered, {
-                agentRunId: interrupted.id,
-                type: 'implementation_error',
-                description: 'Run failed after application restart.',
-                payload: {
-                  message: 'Run interrupted by application restart.',
-                  terminal: true
-                }
-              })
-            : recovered
-        })
-      }
+    await this.store.update((state) => ({
+      ...state,
+      workItems: state.workItems.map((item) => {
+        const interrupted = item.implementationRuns.find(wasInterrupted)
+        const recovered = {
+          ...item,
+          reviewRuns: item.reviewRuns.map(recover),
+          implementationRuns: item.implementationRuns.map(recover)
+        }
+        return interrupted
+          ? appendToTimeline(recovered, {
+              agentRunId: interrupted.id,
+              type: 'implementation_error',
+              description: 'Run failed after application restart.',
+              payload: {
+                message: 'Run interrupted by application restart.',
+                terminal: true
+              }
+            })
+          : recovered
+      })
     }))
   }
 

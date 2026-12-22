@@ -1,4 +1,5 @@
-import { UserFacingError, userMessage } from '../UserFacingError.ts'
+import { answerRequest } from '../answerRequest.ts'
+import { UserFacingError } from '../UserFacingError.ts'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { git } from './git.ts'
@@ -33,13 +34,12 @@ export class WorkspaceToolsService {
   ): Promise<WorkspaceToolReply<Request['action']>>
   request(input: unknown): Promise<WorkspaceToolReply>
   async request(input: unknown): Promise<WorkspaceToolReply> {
-    const request = workspaceToolRequestSchema.safeParse(input)
-    if (!request.success) return { ok: false, error: 'Invalid workspace request.' }
-    try {
-      return await this.execute(request.data)
-    } catch (error) {
-      return { ok: false, error: userMessage(error, 'Workspace operation failed.') }
-    }
+    return answerRequest(
+      workspaceToolRequestSchema,
+      input,
+      { invalid: 'Invalid workspace request.', failed: 'Workspace operation failed.' },
+      (request) => this.execute(request)
+    )
   }
 
   private async execute(request: WorkspaceToolRequest): Promise<WorkspaceToolReply> {

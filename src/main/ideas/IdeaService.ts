@@ -25,9 +25,10 @@ import type { ConversationService } from '../conversations/ConversationService.t
 
 type GenerationRequest = Extract<
   IdeaRequest,
-  { action: 'generate' | 'extract' | 'projectDefaults' }
+  { action: 'generateSpecification' | 'extract' | 'projectDefaults' }
 >
-type DiscoveryRequest = IdeaEdit | Extract<IdeaRequest, { action: 'state' | 'create' | 'focus' }>
+type DiscoveryRequest =
+  IdeaEdit | Extract<IdeaRequest, { action: 'state' | 'create' | 'startDiscussion' }>
 
 const busyMessage = 'Stop active Idea Turns before changing Project context.'
 
@@ -60,7 +61,7 @@ export class IdeaService {
     const command = parsed.data
     if (isDeliveryRequest(command)) return this.delivery.request(command)
     if (
-      command.action === 'generate' ||
+      command.action === 'generateSpecification' ||
       command.action === 'extract' ||
       command.action === 'projectDefaults'
     )
@@ -74,7 +75,7 @@ export class IdeaService {
     try {
       const output = await this.generation.run(
         command.ideaId,
-        command.action === 'generate' ? 'artifact' : 'discovery',
+        command.action === 'generateSpecification' ? 'artifact' : 'discovery',
         (active) => this.generateOutput(command, active)
       )
       return { ok: true, ideas: (await this.store.state()).ideas, ...output }
@@ -143,7 +144,7 @@ export class IdeaService {
     if (command.action === 'projectDefaults' && idea.projectId)
       throw new UserFacingError('This Idea already has a Project.')
     if (
-      command.action === 'generate' &&
+      command.action === 'generateSpecification' &&
       (idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId
     )
       throw new UserFacingError(
@@ -154,18 +155,20 @@ export class IdeaService {
 
   private async execute(command: DiscoveryRequest): Promise<IdeaReply> {
     try {
-      let conversationId: string | undefined
-      if (command.action === 'create') await this.create(command)
-      else if (command.action === 'focus') conversationId = await this.focus(command)
+      let added = {}
+      if (command.action === 'create') added = { ideaId: await this.create(command) }
+      else if (command.action === 'startDiscussion')
+        added = { conversationId: await this.startDiscussion(command) }
       else if (command.action !== 'state') await this.edit(command)
       const { ideas } = await this.store.state()
-      return { ok: true, ideas, ...(conversationId ? { conversationId } : {}) }
+      return { ok: true, ideas, ...added }
     } catch (error) {
       return { ok: false, error: userMessage(error, 'Idea operation failed.') }
     }
   }
 
-  private async create(command: Extract<IdeaRequest, { action: 'create' }>): Promise<void> {
+  /** Creates an Idea with its first discussion and returns its ID. */
+  private async create(command: Extract<IdeaRequest, { action: 'create' }>): Promise<string> {
     if (command.projectId) await this.projects.executionDirectory(command.projectId)
     const title = command.title ?? conversationTitleFromPrompt(command.objective)
     const record = this.conversations.newDiscussion(title)
@@ -188,7 +191,8 @@ export class IdeaService {
       ideas: [...state.ideas, idea],
       conversations: [...state.conversations, record]
     }))
-    this.conversations.open(record)
+    await this.conversations.open(record)
+    return idea.id
   }
 
   /** Applies an edit. What the discussion works on changes only while nobody is talking. */
@@ -206,13 +210,15 @@ export class IdeaService {
   }
 
   /** Opens another discussion of an Idea and returns its ID. */
-  private async focus(command: Extract<IdeaRequest, { action: 'focus' }>): Promise<string> {
+  private async startDiscussion(
+    command: Extract<IdeaRequest, { action: 'startDiscussion' }>
+  ): Promise<string> {
     const idea = await this.idea(command.ideaId)
     const { conversations } = await this.store.state()
     const title = researchTitle(discussionTitles(idea, conversations), command.title)
     const record = this.conversations.newDiscussion(title, command.target)
     await this.store.update((state) => addDiscussion(idea.id, record, state))
-    this.conversations.open(record)
+    await this.conversations.open(record)
     return record.id
   }
 

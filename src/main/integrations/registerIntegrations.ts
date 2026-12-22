@@ -1,3 +1,4 @@
+import type { AppServices } from '../AppServices.ts'
 import { randomUUID } from 'node:crypto'
 import { safeStorage } from 'electron'
 import {
@@ -5,12 +6,7 @@ import {
   type GitHubReply
 } from '../../shared/integrations/github/contracts.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
-import type { PersistenceService } from '../persistence/PersistenceService.ts'
-import type { ProjectHooks, ProjectService } from '../projects/ProjectService.ts'
-import type { ProviderManager } from '../providers/ProviderManager.ts'
-import type { SettingsStore } from '../settings/SettingsStore.ts'
-import type { AgentRunSlot } from '../AgentRunSlot.ts'
-import type { TrustedIpc } from '../TrustedIpc.ts'
+import type { ProjectHooks } from '../projects/ProjectService.ts'
 import { ClickUpClient } from './clickup/ClickUpClient.ts'
 import { ClickUpCredentials } from './clickup/ClickUpCredentials.ts'
 import { ClickUpService } from './clickup/ClickUpService.ts'
@@ -48,15 +44,15 @@ async function linkedPullRequest(store: GitHubStore, item: WorkItemData): Promis
     : null
 }
 
-export function registerIntegrations(
-  ipc: TrustedIpc,
-  directory: string,
-  projects: ProjectService,
-  persistence: PersistenceService,
-  settings: SettingsStore,
-  providers: ProviderManager,
-  runs: AgentRunSlot
-): Integrations {
+export function registerIntegrations({
+  ipc,
+  directory,
+  projects,
+  persistence,
+  settings,
+  providers,
+  runs
+}: AppServices): Integrations {
   const store = new GitHubStore(directory)
   const client = new GitHubClient()
   const connection = new GitHubConnection(store, client, projects)

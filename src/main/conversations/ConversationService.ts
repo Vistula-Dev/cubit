@@ -37,12 +37,12 @@ type RequestFor<A extends Action> = Extract<ConversationRequest, { action: A }>
 /** Actions that move a Work Item forward, which bring its linked task up to date and check its Workspace first. */
 const executionActions: ReadonlySet<Action> = new Set([
   'startPlanning',
-  'acceptPlanning',
-  'resumeImplementation',
+  'acceptPlan',
+  'retryImplementation',
   'restartMethod',
   'send',
   'finishImplementation',
-  'prepareReview',
+  'finalizeReview',
   'completeReview',
   'retryReview',
   'generateReviewChanges',
@@ -109,7 +109,7 @@ export class ConversationService {
       diffs: new TurnDiffs(sessions)
     }
     this.ideaAgents = new IdeaAgents(this.context)
-    this.presets = new SkillPresets(this.catalog, methods.packages, store)
+    this.presets = new SkillPresets(this.catalog, methods.skillMethods, store)
     this.citations = new CitationRecovery(dependencies.connect, sessions)
     this.planning = new PlanningWorkflow(this.context)
     this.review = new ReviewWorkflow(this.context)
@@ -207,8 +207,8 @@ export class ConversationService {
   }
 
   /** Opens a saved record and reads its skills again, because its directory may have changed. */
-  open(record: ConversationRecord): void {
-    this.context.sessions.open(record)
+  async open(record: ConversationRecord): Promise<void> {
+    await this.context.sessions.open(record)
     this.catalog.refresh(record.id)
   }
 
@@ -265,17 +265,15 @@ export class ConversationService {
         return this.gitContext(request)
       case 'startPlanning':
         return this.planning.start(request)
-      case 'bindWorkItem':
-        return this.planning.open(request.workItemId)
       case 'promote':
         return this.planning.promote(request.conversationId, request.turnId)
-      case 'acceptPlanning':
+      case 'acceptPlan':
         return this.implementation.acceptPlan(
           request.conversationId,
           request.proposalId,
           request.target
         )
-      case 'resumeImplementation':
+      case 'retryImplementation':
         return this.implementation.retry(request.conversationId)
       case 'implementationChanges':
         return this.implementation.changes(request.conversationId)
@@ -285,7 +283,7 @@ export class ConversationService {
         return this.implementation.applyReviewChanges(request.conversationId, request.prompt)
       case 'generateReviewChanges':
         return this.review.generateChanges(request.conversationId)
-      case 'prepareReview':
+      case 'finalizeReview':
         return this.review.finalize(request.conversationId, 'pullRequest')
       case 'completeReview':
         return this.review.finalize(request.conversationId, 'merge')
@@ -335,14 +333,11 @@ export class ConversationService {
       workItemId !== null && !workItemIds.has(workItemId)
     const orphans = state.conversations.filter(isOrphan)
     if (orphans.length)
-      await store.updateOrReject((current) => ({
-        ok: true,
-        value: {
-          ...current,
-          conversations: current.conversations.filter(
-            ({ id }) => !orphans.some((orphan) => orphan.id === id)
-          )
-        }
+      await store.update((current) => ({
+        ...current,
+        conversations: current.conversations.filter(
+          ({ id }) => !orphans.some((orphan) => orphan.id === id)
+        )
       }))
     for (const { id } of orphans)
       void dependencies.persistence.deleteAttachments(id).catch(reportUnexpectedError)

@@ -62,20 +62,17 @@ export function IdeaForm({
           title: String(data.get('title')),
           objective: String(data.get('objective'))
         }
-        const reply = await state.request(
-          idea
-            ? { action: 'edit', ideaId: idea.id, ...fields }
-            : {
-                action: 'create',
-                objective: fields.objective,
-                ...(fields.title.trim() ? { title: fields.title } : {}),
-                ...(data.get('projectId') ? { projectId: String(data.get('projectId')) } : {})
-              }
-        )
-        if (reply) {
-          onSaved?.(
-            idea ? reply.ideas.find((record) => record.id === idea.id)! : reply.ideas.at(-1)!
-          )
+        const saved = idea
+          ? await state.request({ action: 'edit', ideaId: idea.id, ...fields })
+          : await state.request({
+              action: 'create',
+              objective: fields.objective,
+              ...(fields.title.trim() ? { title: fields.title } : {}),
+              ...(data.get('projectId') ? { projectId: String(data.get('projectId')) } : {})
+            })
+        if (saved) {
+          const id = 'ideaId' in saved ? saved.ideaId : idea!.id
+          onSaved?.(saved.ideas.find((record) => record.id === id)!)
           if (!idea) form.reset()
         }
       }}
@@ -102,7 +99,7 @@ export function QuestionForm({
         const data = new FormData(form)
         if (
           await state.request({
-            action: 'question',
+            action: 'addQuestion',
             ideaId: idea.id,
             text: String(data.get('question')),
             blocking: data.has('blocking')

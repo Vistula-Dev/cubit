@@ -23,13 +23,13 @@ export type IdeaEdit = Extract<
       | 'attach'
       | 'propose'
       | 'decide'
-      | 'question'
+      | 'addQuestion'
       | 'dismissQuestion'
       | 'dismissScopeProposal'
       | 'answer'
       | 'confirmAnswer'
-      | 'draft'
-      | 'review'
+      | 'saveSpecification'
+      | 'reviewSpecification'
   }
 >
 type Edit<Action extends IdeaEdit['action']> = Extract<IdeaEdit, { action: Action }>
@@ -97,7 +97,7 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
       finding.status = command.status
       break
     }
-    case 'question':
+    case 'addQuestion':
       idea.questions.push({
         id: randomUUID(),
         text: command.text,
@@ -124,10 +124,10 @@ function edit(command: IdeaEdit, idea: Idea, state: PersistedAppState): void {
       question.answer = command.answer
       break
     }
-    case 'draft':
+    case 'saveSpecification':
       saveRevision(command, idea, state)
       break
-    case 'review':
+    case 'reviewSpecification':
       reviewRevision(command.revisionId, idea)
       break
   }
@@ -157,7 +157,7 @@ function attachProject(projectId: string, idea: Idea, state: PersistedAppState):
 }
 
 function saveRevision(
-  { baseRevisionId, content }: Edit<'draft'>,
+  { baseRevisionId, content }: Edit<'saveSpecification'>,
   idea: Idea,
   state: PersistedAppState
 ): void {

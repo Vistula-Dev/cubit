@@ -435,7 +435,7 @@ test('Idea sidebar follows the focused inner editor and survives joining', async
     const state = await window.api.ideas.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
     const reply = await window.api.ideas.request({
-      action: 'draft',
+      action: 'saveSpecification',
       ideaId: state.ideas[0].id,
       baseRevisionId: null,
       content: {

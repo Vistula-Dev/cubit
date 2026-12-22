@@ -359,7 +359,7 @@ test('Idea results follow the planning pattern with a readable proposal and expl
     const idea = state.ideas[0],
       revision = idea.revisions.at(-1)!
     const reply = await window.api.ideas.request({
-      action: 'draft',
+      action: 'saveSpecification',
       ideaId: idea.id,
       baseRevisionId: revision.id,
       content: {
@@ -528,7 +528,7 @@ test('Idea discussion controls select uniquely named chats and save a finding fr
     const state = await window.api.ideas.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
     const result = await window.api.ideas.request({
-      action: 'focus',
+      action: 'startDiscussion',
       ideaId: state.ideas[0].id,
       title
     })
@@ -900,7 +900,7 @@ test('specification saves require changes and reverting edits restores the uncha
     if (!reply.ok) throw new Error(reply.error)
     const ideaId = reply.ideas[0].id
     const question = await window.api.ideas.request({
-      action: 'question',
+      action: 'addQuestion',
       ideaId,
       text: 'Which shade?',
       blocking: true
@@ -1189,7 +1189,7 @@ test('Idea discovery retains personal history, focused decisions and exact revie
     if (!state.ok) throw new Error(state.error)
     const idea = state.ideas[0]
     return window.api.ideas.request({
-      action: 'review',
+      action: 'reviewSpecification',
       ideaId: idea.id,
       revisionId: idea.revisions[0].id
     })
@@ -1272,13 +1272,13 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
       }))
     }
     await window.api.ideas.request({
-      action: 'question',
+      action: 'addQuestion',
       ideaId: idea.id,
       text: 'How are drafts retained?',
       blocking: false
     })
     const draft = await window.api.ideas.request({
-      action: 'draft',
+      action: 'saveSpecification',
       ideaId: idea.id,
       baseRevisionId: null,
       content
@@ -1375,7 +1375,7 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
     const idea = state.ideas.find((idea) => idea.id === ideaId)!
     const base = idea.revisions.at(-1)!
     const reply = await window.api.ideas.request({
-      action: 'draft',
+      action: 'saveSpecification',
       ideaId,
       baseRevisionId: base.id,
       content: { ...base.content, problem: 'Another view saved this problem' }

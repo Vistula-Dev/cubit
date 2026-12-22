@@ -7,7 +7,9 @@ import { dropWorkbenchTab } from '../../src/renderer/src/models/workbenchDrag.ts
 test('draft edits persist current text without notifying React; structural edits preserve the latest drafts', () => {
   const store = new WorkbenchSessionStore()
   store.setSession(
-    openTab(emptyWorkbench, { kind: 'conversation', entityId: 'c', projectId: 'p' }, true, 'tab')
+    openTab(emptyWorkbench, { kind: 'conversation', entityId: 'c', projectId: 'p' }, 'tab', {
+      permanent: true
+    })
   )
   store.setSession((session) => ({
     ...session,
@@ -58,12 +60,14 @@ test('draft edits persist current text without notifying React; structural edits
 
 test('restoring the saved workspace keeps tabs opened before it loaded', () => {
   const store = new WorkbenchSessionStore()
-  store.setSession((session) => openTab(session, { kind: 'ideas', entityId: 'all' }, true, 'early'))
+  store.setSession((session) =>
+    openTab(session, { kind: 'ideas', entityId: 'all' }, 'early', { permanent: true })
+  )
   const saved = openTab(
     emptyWorkbench,
     { kind: 'conversation', entityId: 'c', projectId: 'p' },
-    true,
-    'saved'
+    'saved',
+    { permanent: true }
   )
   store.restore(saved)
   assert.deepEqual(

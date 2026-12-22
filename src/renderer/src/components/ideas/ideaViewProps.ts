@@ -22,5 +22,4 @@ export interface IdeaSidebarProps extends IdeaWorkspaceProps {
   onSource: (source: IdeaSource) => void
   onDialog: (dialog: IdeaDialogKind) => void
   onSpecification: () => void
-  onDecisions: () => void
 }

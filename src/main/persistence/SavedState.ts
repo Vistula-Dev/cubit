@@ -1,10 +1,6 @@
 import type { Project, WorkItemData } from '../../shared/projects.ts'
 import type { PersistenceError } from './AtomicJsonFile.ts'
-import type {
-  PersistedAppState,
-  PersistenceResult,
-  PersistenceService
-} from './PersistenceService.ts'
+import type { PersistedAppState, PersistenceService } from './PersistenceService.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 
 /** The saved state for services, which report failures by throwing. */
@@ -33,16 +29,10 @@ export class SavedState {
     return project
   }
 
-  /** Changes the saved state unless `change` rejects it with a reason for the user. */
-  async updateOrReject(
-    change: (state: PersistedAppState) => PersistenceResult<PersistedAppState>
-  ): Promise<void> {
-    const saved = await this.persistence.update(change)
-    if (!saved.ok) throw persistenceFailure(saved.error)
-  }
-
+  /** Changes the saved state. `change` refuses by throwing a reason for the user. */
   async update(change: (state: PersistedAppState) => PersistedAppState): Promise<void> {
-    await this.updateOrReject((state) => ({ ok: true, value: change(state) }))
+    const saved = await this.persistence.update((state) => ({ ok: true, value: change(state) }))
+    if (!saved.ok) throw persistenceFailure(saved.error)
   }
 
   /** Replaces one Work Item, or does nothing if it was deleted in the meantime. */
@@ -57,9 +47,4 @@ export class SavedState {
 /** The error to throw for data that could not be read or saved. */
 export function persistenceFailure(error: PersistenceError): UserFacingError {
   return new UserFacingError(error.message, { cause: 'cause' in error ? error.cause : undefined })
-}
-
-/** Rejects a saved-state change with a reason for the user. */
-export function rejectChange(message: string): PersistenceResult<never> {
-  return { ok: false, error: { code: 'invalid', message } }
 }

@@ -192,11 +192,11 @@ function SuggestedQuestion({
   question: IdeaDiscussionSuggestions['questions'][number]
 }): React.JSX.Element {
   const [pending, setPending] = useState(false)
-  const act = async (action: 'question' | 'dismissQuestion'): Promise<void> => {
+  const act = async (action: 'addQuestion' | 'dismissQuestion'): Promise<void> => {
     setPending(true)
     try {
       await state.request(
-        action === 'question'
+        action === 'addQuestion'
           ? { action, ideaId: idea.id, text: question.text, blocking: question.blocking }
           : { action, ideaId: idea.id, text: question.text }
       )
@@ -215,7 +215,7 @@ function SuggestedQuestion({
         <SuggestedQuestionTitle question={question} />
         <SuggestedQuestionActions
           disabled={idea.archived || pending}
-          onTrack={() => void act('question')}
+          onTrack={() => void act('addQuestion')}
           onDiscard={() => void act('dismissQuestion')}
         />
       </Group>

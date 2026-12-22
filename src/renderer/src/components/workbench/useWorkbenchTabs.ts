@@ -89,7 +89,7 @@ export function useWorkbenchTabs(): WorkbenchTabs {
       replaced ? [replaced] : [],
       () =>
         setSession((current) =>
-          openTab(current, content, permanent, crypto.randomUUID(), sourceId)
+          openTab(current, content, crypto.randomUUID(), { permanent, sourceId })
         ),
       { preview: true }
     )

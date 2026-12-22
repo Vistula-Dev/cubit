@@ -7,7 +7,7 @@ import {
   getCompletedWorkItemCommit
 } from '../../shared/workItems/workItemTimeline.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
-import { rejectChange, SavedState } from '../persistence/SavedState.ts'
+import { SavedState } from '../persistence/SavedState.ts'
 import {
   currentBranch,
   descendsFrom,
@@ -160,24 +160,21 @@ export class WorkItemWorkspaces {
     workspace: WorkItemWorkspace
   ): Promise<void> {
     const { branch, baseCommit } = workspace
-    await this.store.updateOrReject((state) => {
+    await this.store.update((state) => {
       if (!state.workItems.some(({ id }) => id === workItemId))
-        return rejectChange('Work Item was removed during Workspace creation.')
+        throw new UserFacingError('Work Item was removed during Workspace creation.')
       const entry = createWorkItemTimelineEntry({
         type: 'git_worktree_created',
         description: 'Git Worktree created.',
         payload: { repositoryPath: path, branch, baseCommit }
       })
       return {
-        ok: true,
-        value: {
-          ...state,
-          workItems: state.workItems.map((item) =>
-            item.id === workItemId
-              ? { ...item, workspace, timeline: [...item.timeline, entry] }
-              : item
-          )
-        }
+        ...state,
+        workItems: state.workItems.map((item) =>
+          item.id === workItemId
+            ? { ...item, workspace, timeline: [...item.timeline, entry] }
+            : item
+        )
       }
     })
   }

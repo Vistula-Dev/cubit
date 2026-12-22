@@ -49,7 +49,7 @@ function useImplementationSelection({
       : null)
   const start = async (): Promise<void> => {
     if (!target || action.busy) return
-    const reply = await action.run({ action: 'acceptPlanning', conversationId, proposalId, target })
+    const reply = await action.run({ action: 'acceptPlan', conversationId, proposalId, target })
     if (!reply) return
     onClose()
     openConversation(reply.conversation)

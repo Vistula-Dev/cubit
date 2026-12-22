@@ -36,7 +36,7 @@ function appUpdateMessage(state: AppUpdateState | null): string {
 }
 
 function AppUpdateSection(): React.JSX.Element {
-  const { state, request } = useAppUpdate()
+  const { state, error, request } = useAppUpdate()
   return (
     <Stack component="section" aria-label="Cubit" gap="sm">
       <Text component="h3" size="sm" fw={600}>
@@ -45,6 +45,11 @@ function AppUpdateSection(): React.JSX.Element {
       <Text size="sm" aria-live="polite">
         {appUpdateMessage(state)}
       </Text>
+      {error && (
+        <Text role="alert" size="sm" className="text-danger">
+          {error}
+        </Text>
+      )}
       <Group gap="xs">
         <Button
           className={buttonClass}

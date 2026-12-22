@@ -231,7 +231,7 @@ test('a new discussion uses the requested Model Target and its ID is returned', 
   ideas = new IdeaService(persistence, projects, conversations)
   const idea = await command({ action: 'create', title: 'Research', objective: 'Compare models' })
   const target = { providerId: 'codex' as const, modelId: 'other-model', effort: null }
-  const reply = await ideas.request({ action: 'focus', ideaId: idea.id, target })
+  const reply = await ideas.request({ action: 'startDiscussion', ideaId: idea.id, target })
   if (!reply.ok) throw new Error(reply.error)
   const { conversationId } = reply
   expect(reply.ideas[0].conversationIds).toEqual([...idea.conversationIds, conversationId])
@@ -240,7 +240,7 @@ test('a new discussion uses the requested Model Target and its ID is returned', 
   })
   expect(
     await ideas.request({
-      action: 'focus',
+      action: 'startDiscussion',
       ideaId: idea.id,
       target: { ...target, modelId: 'unavailable-model' }
     })
@@ -257,7 +257,7 @@ test('focused findings retain evidence and conflicting proposals require explici
   })
   ideas = new IdeaService(persistence, projects, conversations)
   let idea = await command({ action: 'create', title: 'Research', objective: 'Reconcile evidence' })
-  idea = await command({ action: 'focus', ideaId: idea.id, title: 'Storage research' })
+  idea = await command({ action: 'startDiscussion', ideaId: idea.id, title: 'Storage research' })
   const conversationId = idea.conversationIds[1]
   await conversations.request({ action: 'send', conversationId, prompt: 'Compare storage' })
   await waitForTurn(conversationId)
@@ -329,16 +329,21 @@ test('review is atomic for an exact revision and cannot bypass blocking or chang
     objective: 'Review exact content'
   })
   idea = await command({
-    action: 'question',
+    action: 'addQuestion',
     ideaId: idea.id,
     text: 'Which storage?',
     blocking: true
   })
   const content = specification()
-  idea = await command({ action: 'draft', ideaId: idea.id, baseRevisionId: null, content })
+  idea = await command({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: null,
+    content
+  })
   const first = idea.revisions[0]
   expect(
-    await ideas.request({ action: 'review', ideaId: idea.id, revisionId: first.id })
+    await ideas.request({ action: 'reviewSpecification', ideaId: idea.id, revisionId: first.id })
   ).toMatchObject({ ok: false, error: expect.stringContaining('blocking') })
   idea = await command({
     action: 'answer',
@@ -347,18 +352,23 @@ test('review is atomic for an exact revision and cannot bypass blocking or chang
     answer: 'JSON'
   })
   expect(
-    await ideas.request({ action: 'review', ideaId: idea.id, revisionId: first.id })
+    await ideas.request({ action: 'reviewSpecification', ideaId: idea.id, revisionId: first.id })
   ).toMatchObject({ ok: false, error: expect.stringContaining('changed') })
-  idea = await command({ action: 'draft', ideaId: idea.id, baseRevisionId: first.id, content })
+  idea = await command({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: first.id,
+    content
+  })
   const second = idea.revisions[1]
   expect(
-    await ideas.request({ action: 'review', ideaId: idea.id, revisionId: first.id })
+    await ideas.request({ action: 'reviewSpecification', ideaId: idea.id, revisionId: first.id })
   ).toMatchObject({ ok: false })
-  idea = await command({ action: 'review', ideaId: idea.id, revisionId: second.id })
+  idea = await command({ action: 'reviewSpecification', ideaId: idea.id, revisionId: second.id })
   const accepted = structuredClone(idea.revisions[1])
   expect(accepted.reviewedAt).not.toBeNull()
   idea = await command({
-    action: 'draft',
+    action: 'saveSpecification',
     ideaId: idea.id,
     baseRevisionId: second.id,
     content: { ...content, nonGoals: 'Remote publication' }
@@ -367,12 +377,22 @@ test('review is atomic for an exact revision and cannot bypass blocking or chang
   expect(idea.revisions[2].reviewedAt).toBeNull()
   expect(idea.revisions[2].content.requirements[0].id).toBe(content.requirements[0].id)
   expect(
-    await ideas.request({ action: 'draft', ideaId: idea.id, baseRevisionId: second.id, content })
+    await ideas.request({
+      action: 'saveSpecification',
+      ideaId: idea.id,
+      baseRevisionId: second.id,
+      content
+    })
   ).toMatchObject({ ok: false })
   const current = idea.revisions[2]
   const [review, edit] = await Promise.all([
-    ideas.request({ action: 'review', ideaId: idea.id, revisionId: current.id }),
-    ideas.request({ action: 'draft', ideaId: idea.id, baseRevisionId: current.id, content })
+    ideas.request({ action: 'reviewSpecification', ideaId: idea.id, revisionId: current.id }),
+    ideas.request({
+      action: 'saveSpecification',
+      ideaId: idea.id,
+      baseRevisionId: current.id,
+      content
+    })
   ])
   expect(review.ok).toBe(true)
   expect(edit.ok && edit.ideas[0].revisions.at(-1)?.reviewedAt).toBeNull()
@@ -381,11 +401,16 @@ test('review is atomic for an exact revision and cannot bypass blocking or chang
 test('unchanged specifications cannot create duplicate revisions, including after review', async () => {
   let idea = await command({ action: 'create', objective: 'Avoid duplicate revisions' })
   const content = specification()
-  idea = await command({ action: 'draft', ideaId: idea.id, baseRevisionId: null, content })
+  idea = await command({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: null,
+    content
+  })
   const first = idea.revisions[0]
   const saveAgain = (): Promise<IdeaReply> =>
     ideas.request({
-      action: 'draft',
+      action: 'saveSpecification',
       ideaId: idea.id,
       baseRevisionId: first.id,
       content
@@ -394,18 +419,23 @@ test('unchanged specifications cannot create duplicate revisions, including afte
     ok: false,
     error: expect.stringContaining('No specification changes')
   })
-  idea = await command({ action: 'review', ideaId: idea.id, revisionId: first.id })
+  idea = await command({ action: 'reviewSpecification', ideaId: idea.id, revisionId: first.id })
   const reviewed = structuredClone(idea.revisions[0])
   expect(await saveAgain()).toMatchObject({ ok: false })
   idea = await command({ action: 'state' })
   expect(idea.revisions).toEqual([reviewed])
   idea = await command({
-    action: 'question',
+    action: 'addQuestion',
     ideaId: idea.id,
     text: 'Which format?',
     blocking: true
   })
-  idea = await command({ action: 'draft', ideaId: idea.id, baseRevisionId: first.id, content })
+  idea = await command({
+    action: 'saveSpecification',
+    ideaId: idea.id,
+    baseRevisionId: first.id,
+    content
+  })
   expect(idea.revisions).toHaveLength(2)
   expect(idea.revisions[1].questions).toEqual(idea.questions)
   idea = await command({
@@ -415,7 +445,7 @@ test('unchanged specifications cannot create duplicate revisions, including afte
     answer: 'JSON'
   })
   idea = await command({
-    action: 'draft',
+    action: 'saveSpecification',
     ideaId: idea.id,
     baseRevisionId: idea.revisions[1].id,
     content
@@ -442,7 +472,7 @@ test('a personal Idea and its main Conversation restore without a Git Project', 
     new ProjectService(persistence),
     conversations
   )
-  expect(await restored.request({ action: 'state' })).toEqual(created)
+  expect(await restored.request({ action: 'state' })).toEqual({ ok: true, ideas: created.ideas })
   expect(await persistence.load()).toMatchObject({ ok: true, value: { projects: [] } })
   expect(await conversations.load()).toEqual({ ok: true, value: undefined })
   expect(
@@ -632,7 +662,11 @@ test('Idea discovery dispatches and pins the Project method across preset change
       })
     ).ok
   ).toBe(true)
-  idea = await command({ action: 'focus', ideaId: idea.id, title: 'New discovery attempt' })
+  idea = await command({
+    action: 'startDiscussion',
+    ideaId: idea.id,
+    title: 'New discovery attempt'
+  })
   const conversationId = idea.conversationIds.at(-1)!
   expect(
     (
@@ -710,7 +744,7 @@ test('automatic specification drafting uses the Project method with retained nat
     ).ok
   ).toBe(true)
   const generated = await ideas.request({
-    action: 'generate',
+    action: 'generateSpecification',
     ideaId: idea.id,
     conversationId: idea.conversationIds[0],
     baseRevisionId: null
@@ -739,7 +773,7 @@ test('automatic specification drafting uses the Project method with retained nat
 
 test('generating from discussion returns an editable sourced draft without saving or approving anything', async () => {
   let idea = await prepareDraft()
-  idea = await command({ action: 'focus', ideaId: idea.id, title: 'Color research' })
+  idea = await command({ action: 'startDiscussion', ideaId: idea.id, title: 'Color research' })
   const conversationId = idea.conversationIds[1]
   await conversations.request({
     action: 'send',
@@ -758,7 +792,7 @@ test('generating from discussion returns an editable sourced draft without savin
   expect(returnedContext.instructions).toContain('Use teal instead of indigo')
   const shutdownFlush = jest.spyOn(conversations, 'flush')
   idea = await command({
-    action: 'question',
+    action: 'addQuestion',
     ideaId: idea.id,
     text: 'Which dark theme?',
     blocking: true
@@ -766,7 +800,7 @@ test('generating from discussion returns an editable sourced draft without savin
   await conversations.context.sessions.get(idea.conversationIds[0])?.flush()
   const before = await persistence.load()
   const reply = await ideas.request({
-    action: 'generate',
+    action: 'generateSpecification',
     ideaId: idea.id,
     conversationId,
     baseRevisionId: null
@@ -808,14 +842,14 @@ test('generating from discussion returns an editable sourced draft without savin
   expect(shutdownFlush).not.toHaveBeenCalled()
   shutdownFlush.mockRestore()
   idea = await command({
-    action: 'draft',
+    action: 'saveSpecification',
     ideaId: idea.id,
     baseRevisionId: null,
     content: reply.generatedContent
   })
   expect(idea.revisions[0].reviewedAt).toBeNull()
   const regenerated = await ideas.request({
-    action: 'generate',
+    action: 'generateSpecification',
     ideaId: idea.id,
     conversationId,
     baseRevisionId: idea.revisions[0].id
@@ -825,7 +859,7 @@ test('generating from discussion returns an editable sourced draft without savin
   )
   expect(
     await ideas.request({
-      action: 'generate',
+      action: 'generateSpecification',
       ideaId: idea.id,
       conversationId,
       baseRevisionId: null
@@ -838,7 +872,7 @@ test.each(['Bad JSON', 'Bad source', 'Bad requirement', 'Missing evidence'])(
   async (title) => {
     const idea = await prepareDraft(title)
     const reply = await ideas.request({
-      action: 'generate',
+      action: 'generateSpecification',
       ideaId: idea.id,
       conversationId: idea.conversationIds[0],
       baseRevisionId: null
@@ -864,7 +898,7 @@ test('generation does not block Idea commands and rejects a result when its inpu
     return generated.then((content) => ({ content }))
   })
   const pending = ideas.request({
-    action: 'generate',
+    action: 'generateSpecification',
     ideaId: idea.id,
     conversationId: idea.conversationIds[0],
     baseRevisionId: null
@@ -887,7 +921,7 @@ test('generation does not block Idea commands and rejects a result when its inpu
 test('discussion extraction prepares sourced content and human answers without adopting or rewriting saved data', async () => {
   let idea = await prepareDraft()
   idea = await command({
-    action: 'question',
+    action: 'addQuestion',
     ideaId: idea.id,
     text: 'Which format?',
     blocking: true
@@ -926,7 +960,7 @@ test('discussion extraction prepares sourced content and human answers without a
 test('extraction and answer confirmation reject agent-authored answer evidence', async () => {
   let idea = await prepareDraft('Agent answer')
   idea = await command({
-    action: 'question',
+    action: 'addQuestion',
     ideaId: idea.id,
     text: 'Which format?',
     blocking: true
@@ -965,10 +999,10 @@ test('extraction and answer confirmation reject agent-authored answer evidence',
 test('research chat names are unique within an Idea, including custom titles', async () => {
   let idea = await command({ action: 'create', objective: 'Explore local task storage' })
   expect(idea.title).toBe('Explore local task storage')
-  idea = await command({ action: 'focus', ideaId: idea.id })
-  idea = await command({ action: 'focus', ideaId: idea.id, title: 'Research chat 2' })
-  idea = await command({ action: 'focus', ideaId: idea.id })
-  idea = await command({ action: 'focus', ideaId: idea.id, title: 'Research chat 2' })
+  idea = await command({ action: 'startDiscussion', ideaId: idea.id })
+  idea = await command({ action: 'startDiscussion', ideaId: idea.id, title: 'Research chat 2' })
+  idea = await command({ action: 'startDiscussion', ideaId: idea.id })
+  idea = await command({ action: 'startDiscussion', ideaId: idea.id, title: 'Research chat 2' })
   const titles = await Promise.all(
     idea.conversationIds.slice(1).map(async (conversationId) => {
       const reply = await conversations.request({ action: 'read', conversationId })
@@ -988,7 +1022,7 @@ test('research chat names are unique within an Idea, including custom titles', a
 test('fallback generation is cancellable, rejects concurrent generation, and preserves artifacts', async () => {
   let idea = await prepareDraft('Cancelled generation')
   idea = await command({
-    action: 'draft',
+    action: 'saveSpecification',
     ideaId: idea.id,
     baseRevisionId: null,
     content: specification()
@@ -1005,7 +1039,7 @@ test('fallback generation is cancellable, rejects concurrent generation, and pre
   })
   const before = await persistence.load()
   const request = {
-    action: 'generate' as const,
+    action: 'generateSpecification' as const,
     ideaId: idea.id,
     conversationId: idea.conversationIds[0],
     baseRevisionId: idea.revisions[0].id
@@ -1035,7 +1069,7 @@ test.each(['Valid breakdown', 'Cyclic breakdown'])(
   async (title) => {
     let idea = await prepareDraft(title)
     idea = await command({
-      action: 'draft',
+      action: 'saveSpecification',
       ideaId: idea.id,
       baseRevisionId: null,
       content: specification()
@@ -1050,7 +1084,7 @@ test.each(['Valid breakdown', 'Cyclic breakdown'])(
         baseBreakdownId: null
       })
     ).toMatchObject({ ok: false, error: expect.stringContaining('Review') })
-    idea = await command({ action: 'review', ideaId: idea.id, revisionId })
+    idea = await command({ action: 'reviewSpecification', ideaId: idea.id, revisionId })
     const before = await persistence.load()
     const generated = await ideas.request({
       action: 'generateBreakdown',

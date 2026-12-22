@@ -1,4 +1,5 @@
-import { UserFacingError, userMessage } from '../UserFacingError.ts'
+import { answerRequest } from '../answerRequest.ts'
+import { UserFacingError } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -48,13 +49,12 @@ export class TerminalService {
   ): Promise<TerminalReply<Request['action']>>
   request(input: unknown): Promise<TerminalReply>
   async request(input: unknown): Promise<TerminalReply> {
-    const request = terminalRequestSchema.safeParse(input)
-    if (!request.success) return { ok: false, error: 'Invalid terminal request.' }
-    try {
-      return await this.execute(request.data)
-    } catch (error) {
-      return { ok: false, error: userMessage(error, 'Terminal request failed.') }
-    }
+    return answerRequest(
+      terminalRequestSchema,
+      input,
+      { invalid: 'Invalid terminal request.', failed: 'Terminal request failed.' },
+      (request) => this.execute(request)
+    )
   }
   private async execute(request: TerminalRequest): Promise<TerminalReply> {
     switch (request.action) {

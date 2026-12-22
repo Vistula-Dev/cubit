@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, nativeTheme, session, type Session } from '
 import { release } from 'node:os'
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
-import { appUpdateRequestSchema } from '../shared/appUpdates.ts'
+import { appUpdateRequestSchema, type AppUpdateReply } from '../shared/appUpdates.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
@@ -123,24 +123,10 @@ async function start(): Promise<void> {
   await settings.load()
   const runs = new AgentRunSlot()
   const providers = await registerProviders(ipc, directory, settings, runs)
-  const conversations = await registerConversations(
-    ipc,
-    persistence,
-    projects,
-    providers,
-    settings,
-    runs
-  )
-  const ideas = registerIdeas(ipc, persistence, projects, conversations)
-  const integrations = registerIntegrations(
-    ipc,
-    directory,
-    projects,
-    persistence,
-    settings,
-    providers,
-    runs
-  )
+  const services = { ipc, directory, persistence, projects, settings, providers, runs }
+  const conversations = await registerConversations(services)
+  const ideas = registerIdeas(services, conversations)
+  const integrations = registerIntegrations(services)
   providers.connect({
     conversationActive: () => conversations.hasActiveTurn(),
     codexExited: () => {
@@ -232,11 +218,16 @@ function registerWorkspaceRequests(
     if (request.action === 'command') return webContents[request.command]()
     return executeContextMenu(webContents, request)
   })
-  ipc.handle('app-updates:request', async (input) => {
-    const { action } = appUpdateRequestSchema.parse(input)
-    if (action === 'check') await updater.check()
-    if (action === 'install' && updater.downloaded) lifecycle?.installUpdate()
-    return updater.snapshot
+  ipc.handle('app-updates:request', async (input): Promise<AppUpdateReply> => {
+    const { data: request } = appUpdateRequestSchema.safeParse(input)
+    if (!request) return { ok: false, error: 'Invalid update request.', state: updater.snapshot }
+    if (request.action === 'install') {
+      if (!updater.downloaded)
+        return { ok: false, error: 'No update is ready to install.', state: updater.snapshot }
+      lifecycle?.installUpdate()
+    }
+    if (request.action === 'check') await updater.check()
+    return { ok: true, state: updater.snapshot }
   })
 }
 

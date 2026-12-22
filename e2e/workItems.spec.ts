@@ -1,3 +1,4 @@
+import { planningConversation } from '../tests/support/planningConversation'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -146,15 +147,12 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   await planningModal.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect((await persisted()).timeline).toEqual(beforePlanning)
   await expect(details).toBeVisible()
-  const bound = await page.evaluate(async () => {
-    const state = await window.api.projects.request({ action: 'state' })
-    if (!state.ok) throw new Error(state.error)
-    return window.api.conversations.request({
-      action: 'bindWorkItem',
-      workItemId: state.workItems[0].id
-    })
-  })
-  expect(bound.ok && bound.conversation?.turns).toEqual([])
+  await closeApp()
+  const path = join(userData, 'persistence', 'app-state.json')
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  document.conversations = [planningConversation(document.workItems[0])]
+  await writeFile(path, JSON.stringify(document))
+  await launchApp()
   await expect(planningCard).toBeEnabled()
   await details.getByRole('switch', { name: 'Assistance mode' }).uncheck()
   await expect(conversations).toHaveCount(0)

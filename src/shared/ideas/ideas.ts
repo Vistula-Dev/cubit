@@ -185,7 +185,7 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('attach'), ideaId: id, projectId: id }).strict(),
   z
     .object({
-      action: z.literal('focus'),
+      action: z.literal('startDiscussion'),
       ideaId: id,
       title: ideaSchema.shape.title.optional(),
       target: conversationModelTargetSchema.optional()
@@ -200,7 +200,7 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
       status: z.enum(['adopted', 'rejected', 'proposed'])
     })
     .strict(),
-  z.object({ action: z.literal('question'), ideaId: id, text, blocking: z.boolean() }).strict(),
+  z.object({ action: z.literal('addQuestion'), ideaId: id, text, blocking: z.boolean() }).strict(),
   z.object({ action: z.literal('dismissQuestion'), ideaId: id, text }).strict(),
   z.object({ action: z.literal('dismissScopeProposal'), ideaId: id, proposalId: id }).strict(),
   z.object({ action: z.literal('answer'), ideaId: id, questionId: id, answer: text }).strict(),
@@ -223,7 +223,7 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
-      action: z.literal('generate'),
+      action: z.literal('generateSpecification'),
       ideaId: id,
       conversationId: id,
       baseRevisionId: id.nullable(),
@@ -232,21 +232,22 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
-      action: z.literal('draft'),
+      action: z.literal('saveSpecification'),
       ideaId: id,
       baseRevisionId: id.nullable(),
       content: specificationContentSchema
     })
     .strict(),
-  z.object({ action: z.literal('review'), ideaId: id, revisionId: id }).strict()
+  z.object({ action: z.literal('reviewSpecification'), ideaId: id, revisionId: id }).strict()
 ])
 export type IdeaRequest = z.infer<typeof ideaRequestSchema>
 const ideaReplies = {
   success: { ideas: z.array(ideaSchema) },
   failure: {},
   actions: {
-    focus: { conversationId: id },
-    generate: { generatedContent: specificationContentSchema },
+    create: { ideaId: id },
+    startDiscussion: { conversationId: id },
+    generateSpecification: { generatedContent: specificationContentSchema },
     extract: { discussionSuggestions: ideaDiscussionSuggestionsSchema },
     projectDefaults: { projectDefaults: ideaProjectDefaultsSchema }
   }

@@ -20,7 +20,10 @@ function useReviewCompletion(
   const { show } = useSupportingPanel()
   const remote = reply?.ok ? reply.remotes.length > 0 : null
   const finish = async (): Promise<void> => {
-    const reply = await run({ action: remote ? 'prepareReview' : 'completeReview', conversationId })
+    const reply = await run({
+      action: remote ? 'finalizeReview' : 'completeReview',
+      conversationId
+    })
     if (reply && remote)
       show({
         title: 'Pull request details',

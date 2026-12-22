@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { isConversationTurnActive } from '../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../shared/workItems/planning.ts'
@@ -10,20 +11,18 @@ import {
   createWorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItems/workItemTimeline.ts'
-import type { PersistedAppState, PersistenceResult } from '../persistence/PersistenceService.ts'
-import { rejectChange } from '../persistence/SavedState.ts'
+import type { PersistedAppState } from '../persistence/PersistenceService.ts'
 
 type WorkItemCommand = Extract<
   ProjectRequest,
   {
-    action: 'createWorkItem' | 'editWorkItem' | 'deleteWorkItem' | 'resetWorkItem' | 'moveWorkItem'
+    action: 'createWorkItem' | 'editWorkItem' | 'deleteWorkItem' | 'moveWorkItem'
   }
 >
 type Command<Action extends WorkItemCommand['action']> = Extract<
   WorkItemCommand,
   { action: Action }
 >
-type StateChange = PersistenceResult<PersistedAppState>
 
 const movedTo: Record<WorkItemLifecycle, WorkItemTimelineEntryInput> = {
   draft: { type: 'moved_to_draft', description: 'Moved to Draft.' },
@@ -62,33 +61,28 @@ export function nextOrdering(items: Pick<WorkItemData, 'ordering'>[]): number {
   return Math.max(-1, ...items.map(({ ordering }) => ordering)) + 1
 }
 
-/** Applies the user's change of a Work Item to the saved state, or says why it is refused. */
+/** Applies the user's change of a Work Item to the saved state, or throws why it is refused. */
 export function applyWorkItemCommand(
   command: WorkItemCommand,
   state: PersistedAppState
-): StateChange {
+): PersistedAppState {
   if (command.action === 'createWorkItem') return createWorkItem(command, state)
   const item = state.workItems.find(({ id }) => id === command.workItemId)
-  if (!item) return rejectChange('Work Item was not found.')
+  if (!item) throw new UserFacingError('Work Item was not found.')
   switch (command.action) {
     case 'editWorkItem':
       return editWorkItem(command, item, state)
     case 'deleteWorkItem':
       return deleteWorkItem(item, state)
-    case 'resetWorkItem':
-      return resetWorkItem(item, state)
     case 'moveWorkItem':
       return moveWorkItem(command, item, state)
   }
 }
 
-function replaceItem(state: PersistedAppState, changed: WorkItemData): StateChange {
+function replaceItem(state: PersistedAppState, changed: WorkItemData): PersistedAppState {
   return {
-    ok: true,
-    value: {
-      ...state,
-      workItems: state.workItems.map((item) => (item.id === changed.id ? changed : item))
-    }
+    ...state,
+    workItems: state.workItems.map((item) => (item.id === changed.id ? changed : item))
   }
 }
 
@@ -102,9 +96,12 @@ function lifecyclePeers(
   )
 }
 
-function createWorkItem(command: Command<'createWorkItem'>, state: PersistedAppState): StateChange {
+function createWorkItem(
+  command: Command<'createWorkItem'>,
+  state: PersistedAppState
+): PersistedAppState {
   if (!state.projects.some(({ id }) => id === command.projectId))
-    return rejectChange('Project was not found.')
+    throw new UserFacingError('Project was not found.')
   const lifecycle = command.assistanceMode ? 'draft' : command.lifecycleState
   const { projectId, name, description, assistanceMode } = command
   const ordering = nextOrdering(lifecyclePeers(state, projectId, lifecycle))
@@ -113,24 +110,24 @@ function createWorkItem(command: Command<'createWorkItem'>, state: PersistedAppS
     'Work Item created.'
   )
   if (lifecycle !== 'draft') workItem.timeline.push(createWorkItemTimelineEntry(movedTo[lifecycle]))
-  return { ok: true, value: { ...state, workItems: [...state.workItems, workItem] } }
+  return { ...state, workItems: [...state.workItems, workItem] }
 }
 
 function editWorkItem(
   command: Command<'editWorkItem'>,
   item: WorkItemData,
   state: PersistedAppState
-): StateChange {
+): PersistedAppState {
   if (item.name !== command.name || item.description !== command.description) {
     if (
       item.clickUpPublication?.state === 'uncertain' ||
       item.githubIssuePublication?.state === 'uncertain'
     )
-      return rejectChange(
+      throw new UserFacingError(
         'Reconcile the uncertain tracker publication before changing this Work Item.'
       )
     if (item.externalTask)
-      return rejectChange('Edit shared content through the external task controls.')
+      throw new UserFacingError('Edit shared content through the external task controls.')
   }
   return replaceItem(state, {
     ...item,
@@ -140,9 +137,9 @@ function editWorkItem(
   })
 }
 
-function deleteWorkItem(item: WorkItemData, state: PersistedAppState): StateChange {
+function deleteWorkItem(item: WorkItemData, state: PersistedAppState): PersistedAppState {
   if (state.workItems.some((other) => other.executionInput?.blockerWorkItemIds.includes(item.id)))
-    return rejectChange(
+    throw new UserFacingError(
       'This Work Item is a required code prerequisite. Review its dependent work before deleting it.'
     )
   if (
@@ -150,41 +147,26 @@ function deleteWorkItem(item: WorkItemData, state: PersistedAppState): StateChan
       ({ status }) => status === 'starting' || status === 'active'
     )
   )
-    return rejectChange('Stop the active Run first.')
+    throw new UserFacingError('Stop the active Run first.')
   if (
     isPlanningEstimatePending(item) ||
     state.conversations.some(
       ({ workItemId, turns }) => workItemId === item.id && isConversationTurnActive(turns.at(-1))
     )
   )
-    return rejectChange('Stop the active planning conversation first.')
+    throw new UserFacingError('Stop the active planning conversation first.')
   return {
-    ok: true,
-    value: {
-      ...state,
-      workItems: state.workItems.filter(({ id }) => id !== item.id),
-      conversations: state.conversations.filter(({ workItemId }) => workItemId !== item.id)
-    }
+    ...state,
+    workItems: state.workItems.filter(({ id }) => id !== item.id),
+    conversations: state.conversations.filter(({ workItemId }) => workItemId !== item.id)
   }
-}
-
-function resetWorkItem(item: WorkItemData, state: PersistedAppState): StateChange {
-  if (lifecycleOf(item) === 'draft') return rejectChange('Work Item is already in Draft.')
-  return replaceItem(state, {
-    ...item,
-    ordering: nextOrdering(lifecyclePeers(state, item.projectId, 'draft')),
-    timeline: [
-      ...item.timeline,
-      createWorkItemTimelineEntry({ type: 'moved_to_draft', description: 'Reset to Draft.' })
-    ]
-  })
 }
 
 function moveWorkItem(
   command: Command<'moveWorkItem'>,
   moved: WorkItemData,
   state: PersistedAppState
-): StateChange {
+): PersistedAppState {
   const columns = Object.values(command.itemOrder)
   const ordering = new Map(columns.flatMap((ids) => ids.map((id, index) => [id, index] as const)))
   const visible = state.workItems.filter(
@@ -195,21 +177,19 @@ function moveWorkItem(
     ordering.size !== visible.length ||
     visible.some(({ id }) => !ordering.has(id))
   )
-    return rejectChange('Invalid Work Item ordering.')
-  if (moved.assistanceMode) return rejectChange('Assisted Work Items cannot be moved manually.')
+    throw new UserFacingError('Invalid Work Item ordering.')
+  if (moved.assistanceMode)
+    throw new UserFacingError('Assisted Work Items cannot be moved manually.')
   const timeline =
     lifecycleOf(moved) === command.lifecycleState
       ? moved.timeline
       : [...moved.timeline, createWorkItemTimelineEntry(movedTo[command.lifecycleState])]
   return {
-    ok: true,
-    value: {
-      ...state,
-      workItems: state.workItems.map((item) => ({
-        ...item,
-        ...(item.id === moved.id ? { timeline } : {}),
-        ordering: ordering.get(item.id) ?? item.ordering
-      }))
-    }
+    ...state,
+    workItems: state.workItems.map((item) => ({
+      ...item,
+      ...(item.id === moved.id ? { timeline } : {}),
+      ordering: ordering.get(item.id) ?? item.ordering
+    }))
   }
 }

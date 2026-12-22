@@ -138,16 +138,6 @@ test('public Project commands reject unusable repositories and retain the canoni
         manualMove.workItems.find(({ id }) => id === otherWorkItemId)?.timeline.at(-1)?.type,
         'moved_to_planning'
       )
-
-    const reset = await projects.request({
-      action: 'resetWorkItem',
-      workItemId: otherWorkItemId
-    })
-    assert.equal(reset.ok, true)
-    if (reset.ok) {
-      const resetWorkItem = reset.workItems.find(({ id }) => id === otherWorkItemId)
-      assert.equal(resetWorkItem?.timeline.at(-1)?.type, 'moved_to_draft')
-    }
     const persisted = await persistence.load()
     assert.equal(persisted.ok && persisted.value.projects.length, 21)
     assert.equal(

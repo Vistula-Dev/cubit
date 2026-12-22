@@ -1,3 +1,4 @@
+import { planningConversation } from '../tests/support/planningConversation'
 import type { ConversationModelTarget } from '../src/shared/modelTargets'
 import { implementationPlanSections } from '../src/shared/workItems/implementationPlan'
 import { execFileSync } from 'node:child_process'
@@ -14,6 +15,7 @@ import { restoreProjectConversation } from './support/restoreProjectConversation
 import type {
   Conversation,
   ConversationRecord,
+  ConversationMessage,
   ConversationTurnRecord
 } from '../src/shared/conversations'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
@@ -1120,23 +1122,15 @@ async function restorePlanning(
       return state.ok && state.workItems[0].assistanceMode
     })
     .toBe(true)
-  const bound = await page.evaluate(async () => {
-    const state = await window.api.projects.request({ action: 'state' })
-    if (!state.ok) throw new Error(state.error)
-    return window.api.conversations.request({
-      action: 'bindWorkItem',
-      workItemId: state.workItems[0].id
-    })
-  })
-  if (!bound.ok) throw new Error(bound.error)
   await closeApp()
   const path = join(userData, 'persistence', 'app-state.json')
   const document = JSON.parse(await readFile(path, 'utf8'))
   const [workItem] = document.workItems
-  const [conversation] = document.conversations
+  const conversation = planningConversation(workItem)
+  document.conversations = [conversation]
   const requestedAt = new Date(Date.now() - 2000).toISOString()
   const now = new Date().toISOString()
-  const message = (role: string, content: string): object => ({
+  const message = (role: ConversationMessage['role'], content: string): ConversationMessage => ({
     id: randomUUID(),
     role,
     content,
@@ -1181,17 +1175,18 @@ async function restorePlanning(
       ...(turn.implementationPlan ? [message('assistant', 'Implementation plan created.')] : [])
     ],
     activities: [],
+    promptOrigin: 'user',
+    attachmentNames: [],
+    attachmentMimeTypes: [],
     createdAt: now,
     updatedAt: now,
     runId: null,
     ...turn
   }))
   const latest = conversation.turns.at(-1)
-  Object.assign(conversation, {
-    selectedTurnId: latest.id,
-    status: latest.status,
-    target: planTarget
-  })
+  conversation.selectedTurnId = latest?.id ?? null
+  conversation.status = latest?.status ?? 'idle'
+  conversation.target = planTarget
   document.projects[0].checks = [
     {
       id: randomUUID(),
@@ -1471,21 +1466,16 @@ test('method restart appears when planning is blocked by a changed skill', async
       return state.ok && state.workItems[0].assistanceMode
     })
     .toBe(true)
-  const bound = await page.evaluate(async () => {
-    const state = await window.api.projects.request({ action: 'state' })
-    if (!state.ok) throw new Error(state.error)
-    return window.api.conversations.request({
-      action: 'bindWorkItem',
-      workItemId: state.workItems[0].id
-    })
-  })
-  if (!bound.ok) throw new Error(bound.error)
+  const path = join(userData, 'persistence', 'app-state.json')
+  await closeApp()
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  document.conversations = [planningConversation(document.workItems[0])]
+  await writeFile(path, JSON.stringify(document))
+  await launchApp()
   await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
   await page.locator('[data-sidebar-row]').filter({ hasText: 'Method recovery' }).click()
   await expect(page.getByRole('button', { name: 'Restart with current skills' })).toHaveCount(0)
   await closeApp()
-  const path = join(userData, 'persistence', 'app-state.json')
-  const document = JSON.parse(await readFile(path, 'utf8'))
   const target: ConversationModelTarget = {
     providerId: 'codex',
     modelId: 'fake-model',

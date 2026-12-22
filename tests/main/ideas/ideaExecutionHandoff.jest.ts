@@ -290,7 +290,7 @@ describe('a Work Item from an Idea', () => {
   }
 
   async function implement(): Promise<string> {
-    const reply = await service.request({ action: 'acceptPlanning', ...proposal, target })
+    const reply = await service.request({ action: 'acceptPlan', ...proposal, target })
     if (!reply.ok || !reply.conversation) throw new Error(JSON.stringify(reply))
     await completed(reply.conversation.id, 1)
     return reply.conversation.id

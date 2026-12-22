@@ -1,24 +1,19 @@
+import type { AppServices } from '../AppServices.ts'
 import {
   conversationEventSchema,
   conversationSkillsEventSchema
 } from '../../shared/conversations.ts'
-import type { PersistenceService } from '../persistence/PersistenceService.ts'
-import type { ProjectService } from '../projects/ProjectService.ts'
-import type { ProviderManager } from '../providers/ProviderManager.ts'
-import type { SettingsStore } from '../settings/SettingsStore.ts'
-import type { AgentRunSlot } from '../AgentRunSlot.ts'
 import { estimateDifficulty } from './difficultyEstimate.ts'
-import type { TrustedIpc } from '../TrustedIpc.ts'
 import { ConversationService } from './ConversationService.ts'
 
-export async function registerConversations(
-  ipc: TrustedIpc,
-  persistence: PersistenceService,
-  projects: ProjectService,
-  providers: ProviderManager,
-  settings: SettingsStore,
-  runs: AgentRunSlot
-): Promise<ConversationService> {
+export async function registerConversations({
+  ipc,
+  persistence,
+  projects,
+  providers,
+  settings,
+  runs
+}: Omit<AppServices, 'directory'>): Promise<ConversationService> {
   const conversations = new ConversationService({
     persistence,
     executionDirectory: (projectId) => projects.executionDirectory(projectId),

@@ -1,3 +1,4 @@
+import { UserFacingError } from '../../../src/main/UserFacingError.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
@@ -71,7 +72,7 @@ test('a Run that cannot start gives up its slot even when the failure cannot be 
     changed: async () => {}
   })
   const run = newRun(randomUUID(), { providerId: 'codex', modelId: 'model', effort: null })
-  await runs.abandon(randomUUID(), run.id, 'The agent could not start.')
+  await runs.abandon(randomUUID(), run.id, new UserFacingError('The agent could not start.'))
   assert.deepEqual(released, [run.id])
 })
 
@@ -86,6 +87,19 @@ test('work that fails to start a Turn gives up the slot it claimed', async () =>
     /No agent/
   )
   assert.deepEqual(released, [run.id])
+})
+
+test('continuing a Run fails it only once its Turn was attempted', async () => {
+  const { runs, run, workItemId, released, item } = await activeRun()
+  const session = { active: false, stop: async () => {} }
+  const refuse = async (): Promise<never> => {
+    throw new UserFacingError('Not now.')
+  }
+  await assert.rejects(runs.continue(session, workItemId, run, refuse, refuse), /Not now/)
+  assert.equal((await item()).implementationRuns[0].status, run.status)
+  await assert.rejects(runs.continue(session, workItemId, run, refuse), /Not now/)
+  assert.equal((await item()).implementationRuns[0].status, 'failed')
+  assert.deepEqual(released, [run.id, run.id])
 })
 
 test('the wall-clock limit stops a Turn that is still running', async (t) => {

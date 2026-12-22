@@ -447,7 +447,11 @@ function SpecificationReview({
           revision.id !== revisionId
         }
         onClick={() =>
-          void state.request({ action: 'review', ideaId: idea.id, revisionId: revision.id })
+          void state.request({
+            action: 'reviewSpecification',
+            ideaId: idea.id,
+            revisionId: revision.id
+          })
         }
       >
         Mark reviewed

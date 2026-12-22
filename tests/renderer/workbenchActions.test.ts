@@ -22,14 +22,14 @@ import { dropWorkbenchTab } from '../../src/renderer/src/models/workbenchDrag.ts
 function session(): ReturnType<typeof openTab> {
   return openTab(
     openTab(
-      openTab(emptyWorkbench, { kind: 'project', entityId: 'p' }, true, 'p'),
+      openTab(emptyWorkbench, { kind: 'project', entityId: 'p' }, 'p', { permanent: true }),
       { kind: 'workItem', entityId: 'w' },
-      true,
-      'w'
+      'w',
+      { permanent: true }
     ),
     { kind: 'inbox' },
-    true,
-    'i'
+    'i',
+    { permanent: true }
   )
 }
 
@@ -86,14 +86,14 @@ test('locked groups redirect navigation, explicitly dropped tabs may enter them,
   let current = applyPreset(session(), 'columns')
   const other = workbenchGroups(current.layout)[1].id
   current = toggleGroupLock(current, 'main')
-  current = openTab(current, { kind: 'project', entityId: 'a' }, false, 'a')
+  current = openTab(current, { kind: 'project', entityId: 'a' }, 'a')
   assert.equal(current.tabs.find(({ id }) => id === 'a')?.groupId, other)
   current = toggleGroupLock(current, 'main')
-  current = openTab(current, { kind: 'project', entityId: 'b' }, false, 'b', undefined, 'main')
+  current = openTab({ ...current, activeGroupId: 'main' }, { kind: 'project', entityId: 'b' }, 'b')
   assert.equal(current.tabs.filter(({ temporary }) => temporary).length, 2)
   assert.equal(restoreWorkbench(current).tabs.filter(({ temporary }) => temporary).length, 2)
   current = toggleGroupLock(toggleGroupLock(current, 'main'), other)
-  const opened = openTab(current, { kind: 'project', entityId: 'c' }, true, 'c')
+  const opened = openTab(current, { kind: 'project', entityId: 'c' }, 'c', { permanent: true })
   assert.equal(workbenchGroups(opened.layout).length, 3)
   const dropped = dropWorkbenchTab(
     current,
@@ -107,8 +107,8 @@ test('locked groups redirect navigation, explicitly dropped tabs may enter them,
 test('merging preset groups promotes moved previews and selects a view in an empty destination', () => {
   let current = applyPreset(emptyWorkbench, 'columns')
   const other = workbenchGroups(current.layout)[1].id
-  current = openTab(current, { kind: 'project', entityId: 'a' }, false, 'a', undefined, 'main')
-  current = openTab(current, { kind: 'project', entityId: 'b' }, false, 'b', undefined, other)
+  current = openTab({ ...current, activeGroupId: 'main' }, { kind: 'project', entityId: 'a' }, 'a')
+  current = openTab({ ...current, activeGroupId: other }, { kind: 'project', entityId: 'b' }, 'b')
   current.tabs[1].values = { draft: 'retain' }
   const merged = applyPreset(current, 'single')
   assert.equal(merged.tabs.filter(({ temporary }) => temporary).length, 1)
@@ -174,13 +174,13 @@ test('directional group navigation follows the spatial grid rather than tab orde
 
 test('supporting tabs share opening and closing rules without reopening duplicates', () => {
   const content = { kind: 'supporting' as const, entityId: 'changes' }
-  let current = openTab(emptyWorkbench, content, true, 'changes')
-  current = openTab(current, content, true, 'duplicate')
+  let current = openTab(emptyWorkbench, content, 'changes', { permanent: true })
+  current = openTab(current, content, 'duplicate', { permanent: true })
   assert.equal(current.tabs.length, 1)
   assert.equal(activeTabId(current), 'changes')
   current = closeWorkbenchTabs(current, ['changes'])
   assert.equal(current.tabs.length, 0)
-  current = openTab(current, content, true, 'new-changes')
+  current = openTab(current, content, 'new-changes', { permanent: true })
   current = reopenTab(current)
   assert.equal(current.tabs.length, 1)
   assert.equal(activeTabId(current), 'new-changes')

@@ -32,7 +32,7 @@ interface MethodRequest {
 
 /** Selects, pins and checks the skills with which a Conversation works. */
 export class ConversationMethods {
-  readonly packages: SkillMethods
+  readonly skillMethods: SkillMethods
   /** Conversations whose last request failed because of their method. */
   private readonly blocked = new Set<string>()
   private readonly catalog: SkillCatalog
@@ -50,7 +50,7 @@ export class ConversationMethods {
     this.store = store
     this.directories = directories
     this.workItemDirectory = workItemDirectory
-    this.packages = new SkillMethods((skills) => catalog.toolsFor(skills))
+    this.skillMethods = new SkillMethods((skills) => catalog.toolsFor(skills))
   }
 
   block(conversationId: string): void {
@@ -122,7 +122,7 @@ export class ConversationMethods {
     target: Conversation['target'],
     cwd: string
   ): Promise<void> {
-    await this.packages.validate(method, await this.reload(scopeId, target, cwd))
+    await this.skillMethods.validate(method, await this.reload(scopeId, target, cwd))
   }
 
   async restartAvailable(
@@ -153,7 +153,7 @@ export class ConversationMethods {
       const cwd = planning
         ? await this.directories.forConversation(conversation)
         : await this.workItemDirectory(item.id)
-      return await this.packages.hasChanged(
+      return await this.skillMethods.hasChanged(
         relocateMethod(pinned, project?.repositoryLocation, cwd)
       )
     } catch {
@@ -200,7 +200,7 @@ export class ConversationMethods {
       ),
       dispatched: []
     }
-    await this.packages.validate(method, catalog)
+    await this.skillMethods.validate(method, catalog)
     if (direct.some(({ id }) => !selected.some((skill) => skill.id === id)))
       throw new UserFacingError(
         'This attempt pins a different method. Review and start a new attempt to change skills.'
@@ -225,7 +225,7 @@ export class ConversationMethods {
       slot && project && preset
         ? [presetSkill(slot, preset.selections[slot], catalog, project.repositoryLocation, cwd)]
         : []
-    return this.packages.pin([...skills, ...direct], catalog, slot, preset?.revision ?? null)
+    return this.skillMethods.pin([...skills, ...direct], catalog, slot, preset?.revision ?? null)
   }
 }
 

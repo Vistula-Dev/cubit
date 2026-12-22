@@ -1,3 +1,4 @@
+import { answerRequest } from '../answerRequest.ts'
 import { randomUUID } from 'node:crypto'
 import {
   projectRequestSchema,
@@ -6,13 +7,9 @@ import {
   type ProjectReply,
   type ProjectRequest
 } from '../../shared/projects.ts'
-import type {
-  PersistedAppState,
-  PersistenceResult,
-  PersistenceService
-} from '../persistence/PersistenceService.ts'
-import { rejectChange, SavedState } from '../persistence/SavedState.ts'
-import { UserFacingError, userMessage } from '../UserFacingError.ts'
+import type { PersistedAppState, PersistenceService } from '../persistence/PersistenceService.ts'
+import { SavedState } from '../persistence/SavedState.ts'
+import { UserFacingError } from '../UserFacingError.ts'
 import { applyWorkItemCommand } from '../workItems/workItemCommands.ts'
 import { WorkItemWorkspaces, type WorkspaceHooks } from '../workItems/WorkItemWorkspaces.ts'
 import { initializeRepository, resolveRepository } from './projectRepository.ts'
@@ -61,18 +58,21 @@ export class ProjectService {
   request<Request extends ProjectRequest>(input: Request): Promise<ProjectReply<Request['action']>>
   request(input: unknown): Promise<ProjectReply>
   async request(input: unknown): Promise<ProjectReply> {
-    const request = projectRequestSchema.safeParse(input)
-    if (!request.success) return { ok: false, error: 'Invalid Project request.' }
-    try {
-      const projectId = await this.execute(request.data)
-      const { projects, workItems } = await this.store.state()
-      if (!projectId) return { ok: true, projects, workItems }
-      const project = projects.find(({ id }) => id === projectId)
-      if (!project) throw new UserFacingError('Project was not found.')
-      return { ok: true, project, projects, workItems }
-    } catch (error) {
-      return { ok: false, error: userMessage(error, 'Project operation failed.') }
-    }
+    return answerRequest(
+      projectRequestSchema,
+      input,
+      { invalid: 'Invalid Project request.', failed: 'Project operation failed.' },
+      (request) => this.answer(request)
+    )
+  }
+
+  private async answer(request: ProjectRequest): Promise<ProjectReply> {
+    const projectId = await this.execute(request)
+    const { projects, workItems } = await this.store.state()
+    if (!projectId) return { ok: true, projects, workItems }
+    const project = projects.find(({ id }) => id === projectId)
+    if (!project) throw new UserFacingError('Project was not found.')
+    return { ok: true, project, projects, workItems }
   }
 
   async executionDirectory(projectId: string): Promise<string> {
@@ -111,11 +111,11 @@ export class ProjectService {
           throw new UserFacingError(
             'The Project cannot be deleted during an active Conversation Turn.'
           )
-        await this.store.updateOrReject((state) => withoutProject(command.projectId, state))
+        await this.store.update((state) => withoutProject(command.projectId, state))
         this.hooks.projectDeleted(command.projectId)
         return undefined
       default:
-        await this.store.updateOrReject((state) => applyWorkItemCommand(command, state))
+        await this.store.update((state) => applyWorkItemCommand(command, state))
         if (command.action === 'deleteWorkItem') this.hooks.workItemDeleted(command.workItemId)
         return undefined
     }
@@ -136,10 +136,7 @@ export class ProjectService {
       commitInstructions: ''
     }
     try {
-      await this.store.updateOrReject((state) => ({
-        ok: true,
-        value: { ...state, projects: [...state.projects, project] }
-      }))
+      await this.store.update((state) => ({ ...state, projects: [...state.projects, project] }))
     } catch (cause) {
       if (!command.newRepositoryName) throw cause
       throw new UserFacingError(
@@ -156,51 +153,42 @@ export class ProjectService {
     await Promise.all(
       (command.standardsFiles ?? []).map((path) => resolveStandardFile(repositoryLocation, path))
     )
-    await this.store.updateOrReject((state) =>
-      state.projects.some(({ id }) => id === projectId)
-        ? {
-            ok: true,
-            value: {
-              ...state,
-              projects: state.projects.map((project) =>
-                project.id === projectId
-                  ? {
-                      ...project,
-                      name,
-                      description,
-                      color,
-                      checks,
-                      commitInstructions,
-                      standardsFiles: command.standardsFiles ?? project.standardsFiles
-                    }
-                  : project
-              )
-            }
-          }
-        : rejectChange('Project was not found.')
-    )
+    await this.store.update((state) => {
+      if (!state.projects.some(({ id }) => id === projectId))
+        throw new UserFacingError('Project was not found.')
+      return {
+        ...state,
+        projects: state.projects.map((project) =>
+          project.id === projectId
+            ? {
+                ...project,
+                name,
+                description,
+                color,
+                checks,
+                commitInstructions,
+                standardsFiles: command.standardsFiles ?? project.standardsFiles
+              }
+            : project
+        )
+      }
+    })
   }
 }
 
-function withoutProject(
-  projectId: string,
-  state: PersistedAppState
-): PersistenceResult<PersistedAppState> {
+function withoutProject(projectId: string, state: PersistedAppState): PersistedAppState {
   if (state.ideas.some((idea) => idea.projectId === projectId))
-    return rejectChange(
+    throw new UserFacingError(
       'This Project is referenced by an Idea. Retain the Project to preserve discovery evidence.'
     )
   if (!state.projects.some(({ id }) => id === projectId))
-    return rejectChange('Project was not found.')
+    throw new UserFacingError('Project was not found.')
   return {
-    ok: true,
-    value: {
-      ...state,
-      projects: state.projects.filter(({ id }) => id !== projectId),
-      workItems: state.workItems.filter((item) => item.projectId !== projectId),
-      conversations: state.conversations.filter(
-        (conversation) => conversation.projectId !== projectId
-      )
-    }
+    ...state,
+    projects: state.projects.filter(({ id }) => id !== projectId),
+    workItems: state.workItems.filter((item) => item.projectId !== projectId),
+    conversations: state.conversations.filter(
+      (conversation) => conversation.projectId !== projectId
+    )
   }
 }

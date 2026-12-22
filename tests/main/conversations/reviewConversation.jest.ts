@@ -130,7 +130,7 @@ test('Review cannot be prepared when its checks change files', async () => {
     }
   ])
   const reviewId = await fixture.review(id)
-  expect(await fixture.refusal({ action: 'prepareReview', conversationId: reviewId })).toContain(
+  expect(await fixture.refusal({ action: 'finalizeReview', conversationId: reviewId })).toContain(
     'Checks changed files'
   )
   expect(await fixture.lifecycle()).toBe('review')
@@ -152,7 +152,7 @@ test('completing Review merges it locally unless the Project uses GitHub', async
   expect(await fixture.refusal({ action: 'completeReview', conversationId: reviewId })).toContain(
     'GitHub remote'
   )
-  await fixture.run({ action: 'prepareReview', conversationId: reviewId })
+  await fixture.run({ action: 'finalizeReview', conversationId: reviewId })
   expect(await fixture.git(['show', 'HEAD:review-fix.txt'], workspace)).toBe('fixed during review')
   expect(await fixture.git(['status', '--porcelain'], workspace)).toBe('')
 
@@ -163,7 +163,7 @@ test('completing Review merges it locally unless the Project uses GitHub', async
 
   // A plan accepted after completion continues the original Run, so its model stays.
   const continued = await fixture.run({
-    action: 'acceptPlanning',
+    action: 'acceptPlan',
     conversationId: fixture.planningId,
     proposalId: await fixture.proposePlan('\n\nUse a new model.'),
     target: otherTarget

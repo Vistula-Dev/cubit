@@ -3,8 +3,8 @@ import {
   focusTab,
   restoreWorkbench,
   workbenchGroups,
-  type SplitSide,
   type TabContent,
+  type TabDestination,
   type WorkbenchSession
 } from './workbenchTabs.ts'
 
@@ -22,12 +22,7 @@ export function startWorkbenchDrag(
   transfer.setData(type, JSON.stringify(value))
 }
 
-export interface DropDestination {
-  groupId: string
-  /** The tab before which the dropped one is placed, instead of last. */
-  beforeId?: string
-  /** Splits the group and drops into the new half. */
-  side?: SplitSide
+export interface DropDestination extends TabDestination {
   copy?: boolean
 }
 
@@ -64,13 +59,13 @@ export function dropWorkbenchTab(
   }
   const source = 'tabId' in drag ? session.tabs.find(({ id }) => id === drag.tabId) : undefined
   if ('tabId' in drag && !source) return session
-  if (source && !copy) return moveTab(session, source.id, groupId, beforeId, side, newGroupId)
+  if (source && !copy) return moveTab(session, source.id, destination, newGroupId)
   const content = 'content' in drag ? drag.content : source!.content
   const opened: WorkbenchSession = {
     ...session,
     tabs: [...session.tabs, { id, groupId, content, temporary: false, values: {} }]
   }
-  return moveTab(focusTab(opened, id), id, groupId, beforeId, side, newGroupId)
+  return moveTab(focusTab(opened, id), id, destination, newGroupId)
 }
 
 export function readWorkbenchDrag(

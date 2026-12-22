@@ -10,6 +10,7 @@ import {
 import { taskDate } from '../../../../shared/integrations/taskSources/date'
 import { taskEditorContent, sameTaskContent } from './taskContent'
 import {
+  changedMetadata,
   metadataDraft,
   sameMetadata,
   taskMetadataSchema,
@@ -146,30 +147,7 @@ export function useTaskSourceEditor(
           },
           baseline,
           ...content,
-          ...(JSON.stringify([...metadata.labels].sort()) !==
-          JSON.stringify([...initialMetadata.labels].sort())
-            ? { labels: metadata.labels }
-            : {}),
-          ...(!statusLocked && metadata.status !== initialMetadata.status
-            ? { status: metadata.status }
-            : {}),
-          ...(metadata.priority !== initialMetadata.priority
-            ? { priority: metadata.priority }
-            : {}),
-          // ClickUp anchors dates without a time at 04:00 local time.
-          ...(metadata.dueDate !== initialMetadata.dueDate
-            ? {
-                dueDate: metadata.dueDate
-                  ? new Date(`${metadata.dueDate}T04:00:00`).getTime()
-                  : null
-              }
-            : {}),
-          ...(!sameMetadata(
-            { ...initialMetadata, assigneeIds: metadata.assigneeIds },
-            initialMetadata
-          )
-            ? { assigneeIds: metadata.assigneeIds }
-            : {})
+          ...changedMetadata(metadata, initialMetadata)
         })
         if (!reply.ok) return reply.error
         const saved = reply.items.find(({ id }) => id === item.id)

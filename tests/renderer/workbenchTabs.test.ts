@@ -18,18 +18,20 @@ const item: TabContent = { kind: 'workItem', entityId: 'w' }
 
 function threeTabs(): ReturnType<typeof openTab> {
   return openTab(
-    openTab(openTab(emptyWorkbench, project, true, 'p'), item, true, 'w'),
+    openTab(openTab(emptyWorkbench, project, 'p', { permanent: true }), item, 'w', {
+      permanent: true
+    }),
     { kind: 'inbox' },
-    true,
-    'i'
+    'i',
+    { permanent: true }
   )
 }
 
 test('temporary navigation replaces its slot while permanent tabs keep their entity and state', () => {
-  let session = openTab(emptyWorkbench, project, true, 'p')
+  let session = openTab(emptyWorkbench, project, 'p', { permanent: true })
   session.tabs[0].values = { scrollTop: 20 }
-  session = openTab(session, item, false, 'w')
-  session = openTab(session, { kind: 'inbox' }, false, 'i')
+  session = openTab(session, item, 'w')
+  session = openTab(session, { kind: 'inbox' }, 'i')
   assert.deepEqual(
     session.tabs.map(({ id }) => id),
     ['p', 'i']
@@ -45,24 +47,26 @@ test('temporary navigation replaces its slot while permanent tabs keep their ent
 })
 
 test('opening an entity focuses its existing tab and Enter promotes without duplicating', () => {
-  let session = openTab(emptyWorkbench, item, false, 'w')
+  let session = openTab(emptyWorkbench, item, 'w')
   session.tabs[0].values = { draft: 'keep me' }
-  session = openTab(session, project, true, 'p')
-  session = openTab(session, item, true, 'unused')
+  session = openTab(session, project, 'p', { permanent: true })
+  session = openTab(session, item, 'unused', { permanent: true })
   assert.equal(session.tabs.length, 2)
   assert.equal(activeTabId(session), 'w')
   assert.equal(session.tabs[0].temporary, false)
   assert.deepEqual(session.tabs[0].values, { draft: 'keep me' })
-  session = openTab(session, item, false, 'unused')
+  session = openTab(session, item, 'unused')
   assert.equal(session.tabs[0].temporary, false)
 })
 
 test('closing uses the right neighbor, then left, and permits an empty workspace', () => {
   let session = openTab(
-    openTab(openTab(emptyWorkbench, project, true, 'p'), item, true, 'w'),
+    openTab(openTab(emptyWorkbench, project, 'p', { permanent: true }), item, 'w', {
+      permanent: true
+    }),
     { kind: 'inbox' },
-    true,
-    'i'
+    'i',
+    { permanent: true }
   )
   session = closeTab(focusTab(session, 'w'), 'w')
   assert.equal(activeTabId(session), 'i')
@@ -72,7 +76,9 @@ test('closing uses the right neighbor, then left, and permits an empty workspace
 })
 
 test('Alt navigation wraps and closing an inactive tab preserves the active tab', () => {
-  const session = openTab(openTab(emptyWorkbench, project, true, 'p'), item, true, 'w')
+  const session = openTab(openTab(emptyWorkbench, project, 'p', { permanent: true }), item, 'w', {
+    permanent: true
+  })
   assert.equal(activeTabId(selectAdjacentTab(session, 1)), 'p')
   assert.equal(activeTabId(selectAdjacentTab(focusTab(session, 'p'), -1)), 'w')
   assert.equal(activeTabId(closeTab(session, 'p')), 'w')
@@ -80,7 +86,7 @@ test('Alt navigation wraps and closing an inactive tab preserves the active tab'
 })
 
 test('restoration keeps drafts, order and selection, repairs duplicates and rejects malformed tabs', () => {
-  const session = openTab(openTab(emptyWorkbench, project, true, 'p'), item, false, 'w')
+  const session = openTab(openTab(emptyWorkbench, project, 'p', { permanent: true }), item, 'w')
   session.tabs[1].values = { draft: 'unsaved', scrollTop: 100 }
   assert.deepEqual(restoreWorkbench(JSON.parse(JSON.stringify(session))), session)
   const repaired = restoreWorkbench({
@@ -100,9 +106,8 @@ test('restoration keeps drafts, order and selection, repairs duplicates and reje
 test('new conversations are unique per project and persisted conversations have one tab', () => {
   const content: TabContent = { kind: 'conversation', entityId: null, projectId: 'p' }
   const session = openTab(
-    openTab(emptyWorkbench, content, true, 'new'),
+    openTab(emptyWorkbench, content, 'new', { permanent: true }),
     content,
-    false,
     'duplicate'
   )
   assert.equal(session.tabs.length, 1)
@@ -111,15 +116,15 @@ test('new conversations are unique per project and persisted conversations have 
 
 test('restoration keeps separate views of one conversation and their independent drafts', () => {
   const content: TabContent = { kind: 'conversation', entityId: 'c', projectId: 'p' }
-  const session = openTab(emptyWorkbench, content, true, 'original')
+  const session = openTab(emptyWorkbench, content, 'original', { permanent: true })
   session.tabs.push({ ...session.tabs[0], id: 'second', values: { draft: 'second draft' } })
   assert.deepEqual(restoreWorkbench(JSON.parse(JSON.stringify(session))), session)
 })
 
 test('main-view navigation promotes its source and retains drafts while opening a preview', () => {
-  let session = openTab(emptyWorkbench, project, false, 'p')
+  let session = openTab(emptyWorkbench, project, 'p')
   session.tabs[0].values = { draft: 'retain me' }
-  session = openTab(session, item, false, 'w', 'p')
+  session = openTab(session, item, 'w', { sourceId: 'p' })
   assert.deepEqual(
     session.tabs.map(({ id, temporary }) => ({ id, temporary })),
     [
@@ -128,7 +133,7 @@ test('main-view navigation promotes its source and retains drafts while opening 
     ]
   )
   assert.deepEqual(session.tabs[0].values, { draft: 'retain me' })
-  session = openTab(session, project, false, 'unused', 'w')
+  session = openTab(session, project, 'unused', { sourceId: 'w' })
   assert.equal(session.tabs.length, 2)
   assert.equal(activeTabId(session), 'p')
   assert.ok(session.tabs.every(({ temporary }) => !temporary))
@@ -138,29 +143,25 @@ test('reordering tabs preserves their drafts and promotes a moved preview', () =
   let session = threeTabs()
   session.tabs[1].values = { draft: 'keep', scrollTop: 120 }
   session.tabs[1].temporary = true
-  session = moveTab(session, 'w', 'main', 'p')
+  session = moveTab(session, 'w', { groupId: 'main', beforeId: 'p' })
   assert.deepEqual(
     session.tabs.map(({ id }) => id),
     ['w', 'p', 'i']
   )
   assert.deepEqual(session.tabs[0].values, { draft: 'keep', scrollTop: 120 })
   assert.equal(session.tabs[0].temporary, false)
-  session = moveTab(session, 'w', 'main')
+  session = moveTab(session, 'w', { groupId: 'main' })
   assert.deepEqual(
     session.tabs.map(({ id }) => id),
     ['p', 'i', 'w']
   )
   assert.equal(activeTabId(session), 'w')
-  assert.equal(moveTab(session, 'w', 'missing'), session)
-  assert.equal(
-    openTab(session, { kind: 'project', entityId: 'other' }, true, 'other', undefined, 'missing'),
-    session
-  )
-  assert.equal(moveTab(session, 'w', 'main', 'w'), session)
+  assert.equal(moveTab(session, 'w', { groupId: 'missing' }), session)
+  assert.equal(moveTab(session, 'w', { groupId: 'main', beforeId: 'w' }), session)
 })
 
 test('splits start equally, keep independent selections and collapse when a group empties', () => {
-  let session = moveTab(threeTabs(), 'w', 'main', undefined, 'right', 'right')
+  let session = moveTab(threeTabs(), 'w', { groupId: 'main', side: 'right' }, 'right')
   assert.equal(session.layout.kind, 'split')
   if (session.layout.kind !== 'split') throw new Error('Expected split')
   assert.equal(session.layout.ratio, 0.5)
@@ -175,20 +176,20 @@ test('splits start equally, keep independent selections and collapse when a grou
   session = focusTab(session, 'p')
   assert.equal(workbenchGroups(session.layout)[1].activeId, 'w')
   assert.equal(activeTabId(selectAdjacentTab(session, 1)), 'i')
-  session = moveTab(session, 'i', 'right', 'w')
+  session = moveTab(session, 'i', { groupId: 'right', beforeId: 'w' })
   assert.deepEqual(
     session.tabs.filter(({ groupId }) => groupId === 'right').map(({ id }) => id),
     ['i', 'w']
   )
-  session = moveTab(session, 'p', 'right')
+  session = moveTab(session, 'p', { groupId: 'right' })
   assert.equal(session.layout.kind, 'group')
   assert.equal(workbenchGroups(session.layout)[0].id, 'right')
   assert.deepEqual(closeTab(closeTab(closeTab(session, 'p'), 'w'), 'i'), emptyWorkbench)
 })
 
 test('nested splits and resized ratios round-trip; closing a split preserves the sibling layout', () => {
-  let session = moveTab(threeTabs(), 'w', 'main', undefined, 'left', 'left')
-  session = moveTab(session, 'i', 'main', undefined, 'bottom', 'bottom')
+  let session = moveTab(threeTabs(), 'w', { groupId: 'main', side: 'left' }, 'left')
+  session = moveTab(session, 'i', { groupId: 'main', side: 'bottom' }, 'bottom')
   if (session.layout.kind !== 'split') throw new Error('Expected split')
   session.layout.ratio = 0.35
   assert.deepEqual(restoreWorkbench(JSON.parse(JSON.stringify(session))), session)
@@ -201,10 +202,10 @@ test('nested splits and resized ratios round-trip; closing a split preserves the
 })
 
 test('a sole tab cannot split onto itself, but can move to an edge of another group', () => {
-  const single = openTab(emptyWorkbench, project, true, 'p')
-  assert.equal(moveTab(single, 'p', 'main', undefined, 'right'), single)
-  const split = moveTab(threeTabs(), 'w', 'main', undefined, 'right', 'right')
-  const moved = moveTab(split, 'w', 'main', undefined, 'top', 'top')
+  const single = openTab(emptyWorkbench, project, 'p', { permanent: true })
+  assert.equal(moveTab(single, 'p', { groupId: 'main', side: 'right' }), single)
+  const split = moveTab(threeTabs(), 'w', { groupId: 'main', side: 'right' }, 'right')
+  const moved = moveTab(split, 'w', { groupId: 'main', side: 'top' }, 'top')
   assert.deepEqual(
     workbenchGroups(moved.layout).map(({ id }) => id),
     ['top', 'main']
@@ -212,9 +213,14 @@ test('a sole tab cannot split onto itself, but can move to an edge of another gr
 })
 
 test('moving the selected tab leaves its right neighbor selected in the source group', () => {
-  const session = moveTab(focusTab(threeTabs(), 'w'), 'w', 'main', undefined, 'right', 'right')
+  const session = moveTab(
+    focusTab(threeTabs(), 'w'),
+    'w',
+    { groupId: 'main', side: 'right' },
+    'right'
+  )
   assert.equal(workbenchGroups(session.layout)[0].activeId, 'i')
-  const selected = moveTab(session, 'i', 'right')
+  const selected = moveTab(session, 'i', { groupId: 'right' })
   assert.equal(workbenchGroups(selected.layout)[0].activeId, 'p')
 })
 
@@ -238,11 +244,11 @@ test('corrupt layouts recover every tab with its preview and draft', () => {
 
 test('project editor tabs are distinct from Kanban, deduplicated and restored with drafts', () => {
   const content: TabContent = { kind: 'projectEditor', entityId: 'p' }
-  let session = openTab(emptyWorkbench, project, false, 'board')
-  session = openTab(session, content, false, 'editor', 'board')
+  let session = openTab(emptyWorkbench, project, 'board')
+  session = openTab(session, content, 'editor', { sourceId: 'board' })
   session.tabs[1].values = { 'project-draft': { name: 'Unsaved project' } }
   session.tabs[0].values = { 'collapsed-columns': ['planning'] }
-  session = openTab(session, content, true, 'duplicate')
+  session = openTab(session, content, 'duplicate', { permanent: true })
   assert.equal(session.tabs.length, 2)
   assert.equal(session.tabs[0].temporary, false)
   assert.equal(activeTabId(session), 'editor')

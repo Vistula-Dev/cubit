@@ -26,9 +26,8 @@ export async function restoreProjectConversation(page: Page): Promise<void> {
   const next = openTab(
     session,
     { kind: 'conversation', entityId: null, projectId: source.content.entityId },
-    false,
     randomUUID(),
-    source.id
+    { sourceId: source.id }
   )
   await page.evaluate(async (session) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {

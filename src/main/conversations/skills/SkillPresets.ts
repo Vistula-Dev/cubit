@@ -1,3 +1,4 @@
+import { UserFacingError } from '../../UserFacingError.ts'
 import type { ConversationReply, ConversationRequest } from '../../../shared/conversations.ts'
 import {
   presetSteps,
@@ -5,7 +6,7 @@ import {
   type SkillCompatibility,
   type SkillPreset
 } from '../../../shared/skillMethods.ts'
-import { rejectChange, type SavedState } from '../../persistence/SavedState.ts'
+import { type SavedState } from '../../persistence/SavedState.ts'
 import type { SkillCatalog } from './SkillCatalog.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
 import type { SkillMethods } from './SkillMethods.ts'
@@ -20,12 +21,12 @@ const staleMessage = 'Preset changed. Reload before editing.'
 /** The skill that each Stage of a Project uses. */
 export class SkillPresets {
   private readonly catalog: SkillCatalog
-  private readonly packages: SkillMethods
+  private readonly skillMethods: SkillMethods
   private readonly store: SavedState
 
-  constructor(catalog: SkillCatalog, packages: SkillMethods, store: SavedState) {
+  constructor(catalog: SkillCatalog, skillMethods: SkillMethods, store: SavedState) {
     this.catalog = catalog
-    this.packages = packages
+    this.skillMethods = skillMethods
     this.store = store
   }
 
@@ -36,7 +37,7 @@ export class SkillPresets {
     const compatibility = await Promise.all(
       catalog
         .filter(({ userInvocable }) => userInvocable !== false)
-        .map(async (skill) => ({ skill, ...(await this.packages.inspect(skill, catalog)) }))
+        .map(async (skill) => ({ skill, ...(await this.skillMethods.inspect(skill, catalog)) }))
     )
     const saved = project.skillPreset
     let preset = saved ?? defaultPreset(catalog, 'Matt')
@@ -59,18 +60,15 @@ export class SkillPresets {
   }
 
   private async save(projectId: string, revision: number, preset: SkillPreset): Promise<void> {
-    await this.store.updateOrReject((state) => {
+    await this.store.update((state) => {
       const project = state.projects.find(({ id }) => id === projectId)
       if (!project || (project.skillPreset?.revision ?? 0) !== revision)
-        return rejectChange(staleMessage)
+        throw new UserFacingError(staleMessage)
       return {
-        ok: true,
-        value: {
-          ...state,
-          projects: state.projects.map((item) =>
-            item.id === projectId ? { ...item, skillPreset: preset } : item
-          )
-        }
+        ...state,
+        projects: state.projects.map((item) =>
+          item.id === projectId ? { ...item, skillPreset: preset } : item
+        )
       }
     })
   }

@@ -48,7 +48,7 @@ export function emptySkillMethod(slot: SkillSlot | null): SkillMethod {
   return { slot, presetRevision: null, selected: [], inputs: [], dispatched: [] }
 }
 
-export function methodInputs(method?: SkillMethod): CapturedSkill[] {
+export function requestedSkills(method?: SkillMethod): CapturedSkill[] {
   return method?.selected.filter(({ id }) => method.inputs.includes(id)) ?? []
 }
 

@@ -230,7 +230,7 @@ export class ImplementationFixture {
   /** Accepts the first plan and waits until it is implemented. */
   async implement(): Promise<string> {
     const { conversation } = await this.run({
-      action: 'acceptPlanning',
+      action: 'acceptPlan',
       conversationId: this.planningId,
       proposalId: this.proposalId,
       target
