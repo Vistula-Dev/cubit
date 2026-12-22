@@ -13,24 +13,13 @@ JSON** opens that file in the operating system's associated editor. The Settings
 screen displays its actual location inside Electron's application user-data
 directory. Settings are local to this installation, with no account synchronization.
 
-## Initial preferences
+## Preferences
 
-| Key                                  | Purpose                                                            |
-| ------------------------------------ | ------------------------------------------------------------------ |
-| `appearance.fontFamily`              | Interface font family and fallback fonts                           |
-| `appearance.chatFontFamily`          | Chat message and composer font                                     |
-| `appearance.codeFontFamily`          | Markdown inline code and code block font                           |
-| `appearance.fontSize`                | Base UI font size in pixels                                        |
-| `appearance.zoom`                    | Interface scale; `1` means 100%                                    |
-| `sidebar.groupByProject`             | Group conversations by project                                     |
-| `sidebar.split`                      | Percentage of sidebar space for conversations                      |
-| `terminal.fontFamily`                | Terminal font family                                               |
-| `terminal.fontSize`                  | Terminal font size in pixels                                       |
-| `terminal.cursorBlink`               | Terminal cursor blinking                                           |
-| `terminal.scrollback`                | Retained terminal history in lines                                 |
-| `conversation.defaultProvider`       | Provider for new conversations                                     |
-| `projects.defaultRepositoryLocation` | Parent folder for new Git repositories (default `~/CubitProjects`) |
-| `providers`                          | Configuration of each provider                                     |
+`preferenceSchema` in [`settings.ts`](../src/shared/settings.ts) holds every key with its default and
+allowed values, and
+[`preferenceFields.ts`](../src/renderer/src/components/settings/preferenceFields.ts) holds its label
+and description, which the Settings screen shows. The `providers` key holds the configuration of each
+provider.
 
 Provider configuration contains `enabled`, `executable`, `home`, `port`, `model`,
 and `effort`. The home directory applies to Codex, Claude Code, and

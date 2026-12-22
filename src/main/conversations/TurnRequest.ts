@@ -1,0 +1,35 @@
+import type { AttachmentPolicy } from '../../shared/attachmentPolicy.ts'
+import type {
+  ConversationAttachment,
+  ConversationModelTarget,
+  ConversationPermission,
+  ConversationSkill
+} from '../../shared/conversations.ts'
+import type { ExecutionInput } from '../../shared/executionInput.ts'
+import type { SkillMethod } from '../../shared/skillMethods.ts'
+import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
+
+/** One message to an agent and everything that decides how its Turn runs. */
+export interface TurnRequest {
+  prompt: string
+  cwd: string
+  connect: ConnectRuntime
+  /** The one source of what the agent may do. */
+  permission: ConversationPermission
+  /** The Work Item Run that this Turn belongs to. */
+  run?: { id: string; target: ConversationModelTarget }
+  /** Skills that the user mentioned, used when no method dispatches its own. */
+  skills?: SkillInput[]
+  method?: SkillMethod
+  validateMethod?: () => Promise<void>
+  executionInput?: ExecutionInput
+  newAttempt?: boolean
+  planningIsAbsurd?: boolean
+  developerInstructions?: string
+  promptOrigin?: 'injected'
+  attachments?: ConversationAttachment[]
+  attachmentPolicy?: AttachmentPolicy
+  saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>
+}
+
+type SkillInput = ConversationSkill & { path: string }

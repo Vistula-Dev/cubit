@@ -38,7 +38,7 @@ Publication previews show the title, portable scope content, separately recorded
 
 Before each create, Cubit persists an operation identity, immutable preview, and uncertain outcome on the Work Item. A stable marker in the generated description lets Reconcile publication search all accessible destination pages, including closed/archived tasks. Repeated/concurrent requests reuse the intent. Exactly one marker match can restore an association; zero/multiple matches require manual reconciliation and never trigger another create. Use a verified existing task ID to resolve ambiguity. If creation never reached ClickUp, manually create the task with the retained reviewed content/marker, then associate its ID. Partial batch successes remain published. No remote task is deleted to compensate failures.
 
-The public `previewPublish`, `publish`, `reconcilePublication`, `previewLink`, `link`, `refresh`, `edit`, `retryEdit`, `discardEdit`, and `unlink` commands provide the seam for later specification/delivery integration. `ClickUpReply.publications` exposes durable per-item outcomes; no second identity map is needed.
+`ClickUpReply.publications` exposes durable per-item outcomes; no second identity map is needed.
 
 ## Ideas, blockers, and delivery evidence
 

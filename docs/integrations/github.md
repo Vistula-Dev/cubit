@@ -76,8 +76,15 @@ This release supports same-repository PRs on github.com.
 
 GitHub's backend, contracts, and UI live in the respective `integrations/github/` folders.
 `registerIntegrations.ts` and `IntegrationSettings.tsx` compose integrations explicitly.
-A future ClickUp integration belongs in sibling `clickup/` folders, linking its external IDs
-to the same Cubit Project and Work Item UUIDs without importing GitHub implementation details.
+Three sibling folders have separate roles:
+
+- `github/` holds the repository connection, branches, and Pull Requests, and the GitHub Issues
+  client.
+- `clickup/` holds the ClickUp client, credentials, and delivery evidence.
+- `taskSources/` holds the engine that both trackers share: linking, refreshing, reviewed edits, and
+  publication. Each tracker supplies a `TaskSourceClient`, `TaskSourceCredentials`, and a `TaskSourceDescriptor`.
+
+The trackers refer to the same Cubit Project and Work Item UUIDs and never import each other.
 
 Cubit persists only repository bindings and PR links/cache in `integrations/github/links.json`,
 using `AtomicJsonFile`. The previous custom-app credential document is not read or used;
