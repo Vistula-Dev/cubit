@@ -20,6 +20,7 @@ import {
   modelsPageSchema
 } from '../src/main/providers/runtimeMessages.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
+import { waitFor } from './support/waitFor.ts'
 import { openProviderStore } from './support/providerStore.ts'
 import { AgentRunSlot } from '../src/main/AgentRunSlot.ts'
 import { ProviderManager } from '../src/main/providers/ProviderManager.ts'
@@ -287,9 +288,13 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
   const directory = await mkdtemp(join(tmpdir(), 'cubit-ollama-'))
   let invalid = false
   let hanging = false
+  let received = false
   const server = createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json')
-    if (hanging) return
+    if (hanging) {
+      received = true
+      return
+    }
     if (invalid) return void response.end(JSON.stringify({ models: 'secret-api-key' }))
     const replies = {
       '/api/version': { version: 'future-version' },
@@ -374,7 +379,7 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
     hanging = true
     const check = manager.check('ollama', false)
     const joined = manager.check('ollama', true, AbortSignal.timeout(10))
-    await delay(20)
+    await waitFor(() => received)
     await manager.stop('ollama')
     await check
     await assert.rejects(joined, { name: 'TimeoutError' })

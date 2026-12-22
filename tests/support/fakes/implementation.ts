@@ -71,6 +71,7 @@ function review(turn: FakeTurn, text: string): string {
     )
       throw new Error('Missing check or standards evidence')
   }
+  if (text.startsWith('Report approval policy')) return `Approval: ${turn.params.approvalPolicy}`
   if (text.startsWith('Fix review finding')) {
     writeFileSync(join(workspace, 'review-fix.txt'), 'fixed during review')
     return `${report.replace(requiredMarker, '')}\n\n## Must fix\n\n1. Correct the remaining date-boundary issue.`

@@ -1,10 +1,11 @@
 import { strict as assert } from 'node:assert'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import { CheckRunner } from '../src/main/checks/CheckRunner.ts'
+import { waitFor } from './support/waitFor.ts'
 
 test('runs checks in order-sensitive shell mode and captures evidence', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-check-'))
@@ -32,11 +33,15 @@ test('cancelling a check stops its shell and prevents later checks from starting
   try {
     const runner = new CheckRunner()
     const running = runner.run(
-      { id: crypto.randomUUID(), name: 'Wait', script: 'node -e "setTimeout(() => {}, 60000)"' },
+      {
+        id: crypto.randomUUID(),
+        name: 'Wait',
+        script: `node -e "require('fs').writeFileSync('started', ''); setTimeout(() => {}, 60000)"`
+      },
       directory,
       controller.signal
     )
-    await delay(100)
+    await waitFor(() => existsSync(join(directory, 'started')))
     const cancelledAt = Date.now()
     controller.abort()
     assert.equal((await running).outcome, 'cancelled')
