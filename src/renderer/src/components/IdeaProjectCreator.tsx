@@ -6,7 +6,7 @@ import {
   type CreateProject,
   type ProjectCreationDraft,
   type ProjectDraftChange
-} from '../views/ProjectsView'
+} from './NewProjectModal'
 import { useSettings } from '../utils/useSettings'
 import { getProjectColorSwatches } from '../utils/getProjectColorSwatches'
 import { ideaButtonClass } from '../utils/ideaForms'

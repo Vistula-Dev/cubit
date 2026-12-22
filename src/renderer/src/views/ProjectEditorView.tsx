@@ -12,7 +12,7 @@ import { DeleteConfirmationControl } from '../components/DeleteConfirmationContr
 import { ProjectChecksInput } from '../components/ProjectChecksInput'
 import { ProjectColorInput } from '../components/ProjectColorInput'
 import { WorkItemDescriptionEditor } from '../components/WorkItemDescriptionEditor'
-import type { Project } from '../models/Project'
+import type { Project } from '../../../shared/projects'
 import { useSettings } from '../utils/useSettings'
 import { useProjectEditor, type EditProject, type ProjectEditor } from './useProjectEditor'
 

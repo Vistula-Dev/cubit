@@ -1,3 +1,4 @@
+import { savedFlag, savedIds } from '../utils/savedValues'
 import { ActionIcon, Button, Group, Text, Tooltip } from '@mantine/core'
 import {
   CaretDownIcon,
@@ -10,7 +11,7 @@ import {
 import { useMemo } from 'react'
 import type { Conversation } from '../../../shared/conversations'
 import type { Idea } from '../../../shared/ideas'
-import type { Project } from '../models/Project'
+import type { Project } from '../../../shared/projects'
 import { useSavedState } from '../utils/useSavedState'
 import NavigationRow from './SidebarNavigationRow'
 import SidebarModeButton from './SidebarModeButton'
@@ -127,7 +128,7 @@ function IdeasHeading({
 }
 
 function IdeasList(props: SidebarIdeasProps & { grouped: boolean }): React.JSX.Element {
-  const [collapsed, setCollapsed] = useSavedState<string[]>('sidebar-idea-collapsed-groups', [])
+  const [collapsed, setCollapsed] = useSavedState('sidebar-idea-collapsed-groups', savedIds, [])
   const entries = useMemo(
     () => sidebarIdeaEntries(props.ideas, props.projects, props.ideaConversations),
     [props.ideas, props.projects, props.ideaConversations]
@@ -163,7 +164,7 @@ function IdeasList(props: SidebarIdeasProps & { grouped: boolean }): React.JSX.E
 }
 
 export default function SidebarIdeas(props: SidebarIdeasProps): React.JSX.Element {
-  const [grouped, setGrouped] = useSavedState('sidebar-ideas-grouped', false)
+  const [grouped, setGrouped] = useSavedState('sidebar-ideas-grouped', savedFlag, false)
   return (
     <section aria-label="Ideas" className="flex min-h-0 flex-col">
       <IdeasHeading {...props} grouped={grouped} setGrouped={setGrouped} />

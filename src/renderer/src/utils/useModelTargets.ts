@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AvailableModelTarget } from '../../../shared/conversations'
-import { providerNames } from '../../../shared/providers'
+import { availableModelTargets } from '../../../shared/modelTargets'
 
 export function useModelTargets(): AvailableModelTarget[] {
   const [targets, setTargets] = useState<AvailableModelTarget[]>([])
@@ -9,21 +9,7 @@ export function useModelTargets(): AvailableModelTarget[] {
     const refresh = async (): Promise<void> => {
       try {
         const { statuses } = await window.api.providers.request({ action: 'status' })
-        if (!disposed)
-          setTargets(
-            statuses.flatMap((status) =>
-              status.available
-                ? status.models.map((model) => ({
-                    providerId: status.id,
-                    modelId: model.id,
-                    name: `${model.name} · ${providerNames[status.id]}`,
-                    efforts: model.efforts,
-                    defaultEffort: model.defaultEffort,
-                    capabilities: model.capabilities
-                  }))
-                : []
-            )
-          )
+        if (!disposed) setTargets(availableModelTargets(statuses))
       } catch {
         if (!disposed) setTargets([])
       }

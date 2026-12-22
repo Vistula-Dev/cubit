@@ -3,14 +3,15 @@ import { CpuIcon, FoldersIcon, GitDiffIcon, PaperclipIcon, type Icon } from '@ph
 import { useEffect, useState } from 'react'
 import type { Conversation, ConversationReply } from '../../../shared/conversations'
 import { providerNames } from '../../../shared/providers'
-import type { Project } from '../models/Project'
+import type { Project } from '../../../shared/projects'
 import type { WorkItem } from '../models/WorkItem'
 import { getKanbanColumn } from '../models/kanban'
 import { AttachmentPreview } from './AttachmentPreview'
 import GitDiff from './GitDiff'
 import { FileTypeIcon, FileViewerRow } from './FileViewerRow'
 import { useSupportingPanel } from './supportingPanelContext'
-import { WorkspaceFiles, type WorkspaceScope } from './WorkspaceFiles'
+import type { WorkspaceScope } from './useWorkspaceRead'
+import { WorkspaceFiles } from './WorkspaceFiles'
 import { WorkspaceDiff } from './WorkspaceDiff'
 
 export function SavedAttachmentPreview({

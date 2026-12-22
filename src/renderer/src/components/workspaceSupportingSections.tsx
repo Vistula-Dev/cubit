@@ -1,6 +1,6 @@
 import { ImplementationPlans } from './ImplementationPlans'
 import type { Conversation } from '../../../shared/conversations'
-import type { Project } from '../models/Project'
+import type { Project } from '../../../shared/projects'
 import type { WorkItem } from '../models/WorkItem'
 import type { WorkspaceTab } from '../models/workspaceTabs'
 import {

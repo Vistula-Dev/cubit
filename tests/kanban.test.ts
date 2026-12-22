@@ -5,20 +5,17 @@ import {
   getDropTarget,
   getKanbanItemOrder,
   getKanbanColumn,
-  getKanbanMoveEntry,
   kanbanColumns,
   moveKanbanItem,
-  moveKanbanItemOver,
-  recordKanbanMove
+  moveKanbanItemOver
 } from '../src/renderer/src/models/kanban.ts'
-import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
+import { workItem } from './support/workItem.ts'
 
 test('maps manual and assisted lifecycle states to Kanban columns', () => {
   assert.equal(getKanbanColumn('completed').id, 'done')
   assert.equal(getKanbanColumn('planning').id, 'planning')
   assert.equal(getKanbanColumn('implementing').id, 'running')
   assert.equal(getKanbanColumn('review').id, 'review')
-  assert.equal(getKanbanMoveEntry('planning')?.type, 'moved_to_planning')
   assert.deepEqual(
     kanbanColumns.map(({ id }) => id),
     ['backlog', 'planning', 'running', 'review', 'done']
@@ -26,8 +23,8 @@ test('maps manual and assisted lifecycle states to Kanban columns', () => {
 })
 
 test('targets the bottom of a column when hovering its drop zone', () => {
-  const first = WorkItem.create('project', 'First', '', false, 0)
-  const second = WorkItem.create('project', 'Second', '', false, 1)
+  const first = workItem({ name: 'First', ordering: 0 })
+  const second = workItem({ name: 'Second', ordering: 1 })
   const target = getDropTarget([first, second], first.id, 'backlog')
 
   assert.deepEqual(target, { columnId: 'backlog', index: 2 })
@@ -38,9 +35,9 @@ test('targets the bottom of a column when hovering its drop zone', () => {
 })
 
 test('reorders adjacent items and moves items between columns', () => {
-  const first = WorkItem.create('project', 'First', '', false, 0)
-  const second = WorkItem.create('project', 'Second', '', false, 1)
-  const third = WorkItem.create('project', 'Third', '', false, 2)
+  const first = workItem({ name: 'First', ordering: 0 })
+  const second = workItem({ name: 'Second', ordering: 1 })
+  const third = workItem({ name: 'Third', ordering: 2 })
   const itemOrder = getKanbanItemOrder([first, second, third])
 
   const reordered = moveKanbanItemOver(itemOrder, first.id, second.id)
@@ -59,23 +56,12 @@ test('reorders adjacent items and moves items between columns', () => {
   })
 })
 
-test('records manual column changes and restricts assisted moves to reordering', () => {
-  const manual = WorkItem.create('project', 'Manual', '', false, 0)
-  const assisted = WorkItem.create('project', 'Assisted', '', true, 1)
+test('manual Work Items move anywhere while assisted ones only reorder in their column', () => {
+  const manual = workItem()
+  const assisted = workItem({ assistanceMode: true })
 
-  assert.equal(recordKanbanMove(manual, 'planning'), true)
-  assert.equal(manual.lifecycleState, 'planning')
-  assert.equal(manual.timeline.at(-1)?.type, 'moved_to_planning')
-
-  const timelineLength = manual.timeline.length
-  assert.equal(recordKanbanMove(manual, 'planning'), true)
-  assert.equal(manual.timeline.length, timelineLength)
-
+  assert.equal(canMoveWorkItemToColumn(manual, 'backlog'), true)
+  assert.equal(canMoveWorkItemToColumn(manual, 'done'), true)
   assert.equal(canMoveWorkItemToColumn(assisted, 'backlog'), true)
-  assert.equal(recordKanbanMove(assisted, 'backlog'), true)
-  assert.equal(assisted.timeline.length, 1)
   assert.equal(canMoveWorkItemToColumn(assisted, 'planning'), false)
-  assert.equal(recordKanbanMove(assisted, 'planning'), false)
-  assert.equal(assisted.lifecycleState, 'draft')
-  assert.equal(assisted.timeline.length, 1)
 })

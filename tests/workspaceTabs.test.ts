@@ -89,8 +89,7 @@ test('restoration keeps drafts, order and selection, repairs duplicates and reje
       session.tabs[1],
       { id: 'i', content: { kind: 'inbox' }, temporary: true },
       { id: 'broken', content: { kind: 'project' } }
-    ],
-    activeId: 'missing'
+    ]
   })
   assert.equal(repaired.tabs.length, 3)
   assert.equal(repaired.tabs.filter(({ temporary }) => temporary).length, 1)
@@ -219,7 +218,7 @@ test('moving the selected tab leaves its right neighbor selected in the source g
   assert.equal(workspaceGroups(selected.layout)[0].activeId, 'p')
 })
 
-test('legacy sessions migrate without losing selection, previews or drafts; corrupt layouts recover tabs', () => {
+test('corrupt layouts recover every tab with its preview and draft', () => {
   const tabs = threeTabs().tabs.map(({ id, content, temporary, values }) => ({
     id,
     content,
@@ -227,17 +226,14 @@ test('legacy sessions migrate without losing selection, previews or drafts; corr
     values
   }))
   tabs[1].temporary = true
-  tabs[1].values = { draft: 'legacy draft' }
-  const migrated = restoreWorkspace({ tabs, activeId: 'w' })
-  assert.equal(activeTabId(migrated), 'w')
-  assert.deepEqual(migrated.tabs[1].values, tabs[1].values)
-  assert.equal(migrated.tabs[1].temporary, true)
+  tabs[1].values = { draft: 'unsaved draft' }
   const recovered = restoreWorkspace({
     tabs,
-    layout: { kind: 'split', id: 'broken', first: null },
-    activeId: 'w'
+    layout: { kind: 'split', id: 'broken', first: null }
   })
-  assert.deepEqual(recovered, migrated)
+  assert.equal(activeTabId(recovered), tabs[0].id)
+  assert.deepEqual(recovered.tabs[1].values, tabs[1].values)
+  assert.equal(recovered.tabs[1].temporary, true)
 })
 
 test('project editor tabs are distinct from Kanban, deduplicated and restored with drafts', () => {

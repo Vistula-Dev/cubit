@@ -1,25 +1,20 @@
+import { z } from 'zod'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useTabGuard, useTabValue } from '../components/tabContext'
-import type { Project } from '../models/Project'
-import type { ProjectCheck } from '../../../shared/checks'
+import type { Project } from '../../../shared/projects'
 
-interface ProjectDraft {
-  name: string
-  description: string
-  color: string
-  commitInstructions: string
-  checks: ProjectCheck[]
-  standardsFiles: string[]
-}
+// Drafts may be incomplete, so this is looser than the saved Project.
+const projectDraftSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  color: z.string(),
+  commitInstructions: z.string(),
+  checks: z.array(z.object({ id: z.string(), name: z.string(), script: z.string() })),
+  standardsFiles: z.array(z.string())
+})
+export type ProjectDraft = z.infer<typeof projectDraftSchema>
 
-export type EditProject = (
-  name: string,
-  description: string,
-  color: string,
-  checks: ProjectCheck[],
-  commitInstructions: string,
-  standardsFiles: string[]
-) => Promise<string | null>
+export type EditProject = (draft: ProjectDraft) => Promise<string | null>
 
 export interface ProjectEditor {
   draft: ProjectDraft
@@ -34,10 +29,10 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
     description: project.description,
     color: project.color,
     checks: project.checks,
-    standardsFiles: project.standardsFiles,
+    standardsFiles: project.standardsFiles ?? [],
     commitInstructions: project.commitInstructions
   }
-  const [draft, setDraft] = useTabValue('project-draft', original)
+  const [draft, setDraft] = useTabValue('project-draft', projectDraftSchema, original)
   const current = useRef(draft)
   useLayoutEffect(() => {
     current.current = draft
@@ -73,14 +68,7 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
         if (next.checks.some((check) => !check.name.trim() || !check.script.trim()))
           return 'Each check needs a name and a shell script'
         try {
-          return await onEdit(
-            next.name,
-            next.description,
-            next.color,
-            next.checks,
-            next.commitInstructions,
-            next.standardsFiles
-          )
+          return await onEdit(next)
         } catch {
           return 'Project could not be saved. Try again.'
         }

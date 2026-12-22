@@ -1,3 +1,4 @@
+import { savedFlag } from '../utils/savedValues'
 import { TaskSourceContext } from '../integrations/TaskSourceContext'
 import { IssueBoardRefresh } from '../integrations/github/IssueBrowser'
 import type { CreateWorkItemRequest } from '../../../shared/projects'
@@ -8,7 +9,7 @@ import { WorkItemCreationMenu } from '../components/WorkItemCreationMenu'
 import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
 import KanbanBoard from '@renderer/components/KanbanBoard'
 import type { KanbanColumnId, KanbanItemOrder } from '@renderer/models/kanban'
-import type { Project } from '@renderer/models/Project'
+import type { Project } from '../../../shared/projects'
 import type { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
 import { useTabValue } from '../components/tabContext'
@@ -33,7 +34,7 @@ interface ProjectHeaderProps {
 }
 
 function ProjectDescription({ description }: { description: string }): React.JSX.Element {
-  const [expanded, setExpanded] = useTabValue('project-description-expanded', false)
+  const [expanded, setExpanded] = useTabValue('project-description-expanded', savedFlag, false)
 
   return (
     <>
@@ -105,7 +106,11 @@ function KanbanView({
   projects,
   workItems
 }: KanbanViewProps): React.JSX.Element {
-  const [creatingWorkItem, setCreatingWorkItem] = useTabValue('creating-work-item', false)
+  const [creatingWorkItem, setCreatingWorkItem] = useTabValue(
+    'creating-work-item',
+    savedFlag,
+    false
+  )
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader onEdit={onEditProject} project={project} />

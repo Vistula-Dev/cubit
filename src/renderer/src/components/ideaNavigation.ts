@@ -1,6 +1,6 @@
 import type { Conversation } from '../../../shared/conversations'
 import type { Idea } from '../../../shared/ideas'
-import type { Project } from '../models/Project'
+import type { Project } from '../../../shared/projects'
 
 export interface SidebarIdeaEntry {
   idea: Idea

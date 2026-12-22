@@ -1,3 +1,4 @@
+import { savedFlag, savedNumber } from '../utils/savedValues'
 import { ActionIcon, Group, Tooltip } from '@mantine/core'
 import { SidebarSimpleIcon, SquaresFourIcon, TerminalWindowIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -274,16 +275,22 @@ export default function WorkbenchLayout({
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  const [navigationOpen, setNavigationOpen] = useSavedState('workspace-navigationOpen', true)
-  const [supportOpen, setSupportOpen] = useSavedState('workspace-supportOpen', true)
-  const [terminalOpen, setTerminalOpen] = useSavedState('workspace-terminalOpen', false)
+  const [navigationOpen, setNavigationOpen] = useSavedState(
+    'workspace-navigationOpen',
+    savedFlag,
+    true
+  )
+  const [supportOpen, setSupportOpen] = useSavedState('workspace-supportOpen', savedFlag, true)
+  const [terminalOpen, setTerminalOpen] = useSavedState('workspace-terminalOpen', savedFlag, false)
   const [navigationWidth, setNavigationWidth] = useSavedState(
     'workspace-navigationWidth',
+    savedNumber,
     minimumNavigationWidth
   )
-  const [supportWidth, setSupportWidth] = useSavedState('workspace-supportWidth', 288)
+  const [supportWidth, setSupportWidth] = useSavedState('workspace-supportWidth', savedNumber, 288)
   const [terminalMaximized, setTerminalMaximized] = useSavedState(
     'workspace-terminalMaximized',
+    savedFlag,
     false
   )
   const closeTerminal = useCallback(() => setTerminalOpen(false), [setTerminalOpen])
@@ -296,7 +303,11 @@ export default function WorkbenchLayout({
     { id: 'view.support', checked: supportOpen, run: toggleSupport },
     { id: 'view.terminal', checked: panelVisible, enabled: !!terminalScope, run: toggleTerminal }
   ])
-  const [terminalHeight, setTerminalHeight] = useSavedState('workspace-terminalHeight', 192)
+  const [terminalHeight, setTerminalHeight] = useSavedState(
+    'workspace-terminalHeight',
+    savedNumber,
+    192
+  )
   const { controls, tabs } = useSupportingTabs(supportingContextKey, supportingSections, () =>
     setSupportOpen(true)
   )

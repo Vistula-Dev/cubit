@@ -10,7 +10,7 @@ import {
   projectReplySchema,
   projectRequestSchema,
   type WorkItemData,
-  type ProjectData,
+  type Project,
   type ProjectReply,
   type ProjectRequest
 } from '../../shared/projects.ts'
@@ -89,7 +89,7 @@ export class ProjectService {
           ? await initializeRepository(command.repositoryLocation, command.newRepositoryName)
           : await resolveRepository(command.repositoryLocation)
         if (!repository.ok) return projectReplySchema.parse(repository)
-        const project: ProjectData = {
+        const project: Project = {
           id: randomUUID(),
           name: command.name,
           description: command.description,
@@ -698,7 +698,7 @@ export class ProjectService {
     }
   }
 
-  private success(state: PersistedAppState, project?: ProjectData): ProjectReply {
+  private success(state: PersistedAppState, project?: Project): ProjectReply {
     return projectReplySchema.parse({
       ok: true,
       ...(project ? { project } : {}),

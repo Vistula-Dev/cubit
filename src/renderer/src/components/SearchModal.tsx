@@ -10,7 +10,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { defaultSettings } from '../../../shared/settings'
 import type { Conversation } from '../../../shared/conversations'
-import type { Project } from '../models/Project'
+import type { Project } from '../../../shared/projects'
 import { useSettings } from '../utils/useSettings'
 import type { WorkItem } from '../models/WorkItem'
 import { matchSearchContent, type SearchFragment } from './search'

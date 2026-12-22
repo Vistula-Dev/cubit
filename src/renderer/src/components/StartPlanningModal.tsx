@@ -1,5 +1,6 @@
+import { StartStageActions } from './StartStageActions'
 import { isPlanningTargetAvailable } from '../../../shared/planning'
-import { Button, Group, Modal, Stack, Text } from '@mantine/core'
+import { Modal, Stack } from '@mantine/core'
 import { useState } from 'react'
 import { usePlanningStart, type PlanningStartControls } from '../utils/usePlanningStart'
 import { useSettings } from '../utils/useSettings'
@@ -35,38 +36,6 @@ function usePlanningSelection(): {
   return { values, targets, setValues }
 }
 
-function PlanningStartActions({
-  busy,
-  valid,
-  onClose,
-  onStart
-}: {
-  busy: boolean
-  valid: boolean
-  onClose: () => void
-  onStart: () => void
-}): React.JSX.Element {
-  return (
-    <Group justify="flex-end">
-      <Button
-        className="!bg-background-secondary !text-foreground"
-        disabled={busy}
-        onClick={onClose}
-      >
-        Cancel
-      </Button>
-      <Button
-        className="!bg-foreground !text-background"
-        loading={busy}
-        disabled={busy || !valid}
-        onClick={onStart}
-      >
-        Start planning
-      </Button>
-    </Group>
-  )
-}
-
 function PlanningStartBody({
   selection,
   controls,
@@ -89,16 +58,13 @@ function PlanningStartBody({
         disabled={busy}
         onChange={(key, target) => setValues((current) => ({ ...current, [key]: target }))}
       />
-      {error && (
-        <Text role="alert" className="text-danger">
-          {error}
-        </Text>
-      )}
-      <PlanningStartActions
+      <StartStageActions
+        label="Start planning"
+        error={error}
         busy={busy}
         valid={valid}
         onClose={onClose}
-        onStart={() => {
+        onConfirm={() => {
           if (values.estimateTarget && values.planningTarget)
             void start(values.estimateTarget, values.planningTarget)
         }}

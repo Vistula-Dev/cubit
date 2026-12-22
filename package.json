@@ -24,7 +24,6 @@
     "check-fast": "pnpm format:check && pnpm lint && pnpm typecheck",
     "start": "electron-vite preview",
     "test:description": "node --test tests/truncateDescription.test.ts",
-    "test:project": "node --test tests/Project.test.ts",
     "test:work-item": "node --test tests/WorkItem.test.ts",
     "test:node": "node --test tests/*.test.ts",
     "test:jest": "jest --runInBand --passWithNoTests",

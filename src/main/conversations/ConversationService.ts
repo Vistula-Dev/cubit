@@ -66,7 +66,7 @@ import {
   recoverSearchCitations
 } from './recoverSearchCitations.ts'
 import type { ExecutionProfile, ImplementationRun } from '../../shared/implementationRuns.ts'
-import type { ProjectData, WorkItemData } from '../../shared/projects.ts'
+import type { Project, WorkItemData } from '../../shared/projects.ts'
 import { CheckRunner } from '../checks/CheckRunner.ts'
 import type { CheckResult, ProjectCheck } from '../../shared/checks.ts'
 import { getReviewChecks, reviewNeedsImplementationChanges } from '../../shared/review.ts'
@@ -3417,7 +3417,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   private async methodRestartAvailable(
     conversation: Conversation,
     item: WorkItemData | undefined,
-    project: ProjectData | undefined
+    project: Project | undefined
   ): Promise<boolean> {
     if (!item || (conversation.purpose !== 'planning' && conversation.purpose !== 'implementation'))
       return false

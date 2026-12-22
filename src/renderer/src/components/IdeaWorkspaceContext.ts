@@ -1,9 +1,9 @@
 import type { Conversation } from '../../../shared/conversations'
 import type { Idea, IdeaSource } from '../../../shared/ideas'
-import type { Project } from '../models/Project'
+import type { Project } from '../../../shared/projects'
 import type { IdeaState } from '../utils/useIdeas'
 import type { IdeaDiscussionState } from '../utils/useIdeaDiscussion'
-import type { CreateProject } from '../views/ProjectsView'
+import type { CreateProject } from './NewProjectModal'
 
 export interface IdeaWorkspaceContext {
   idea: Idea

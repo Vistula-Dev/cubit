@@ -4,12 +4,8 @@ import { useState } from 'react'
 import type { WorkspaceToolReply } from '../../../shared/workspaceTools'
 import { FileViewerRow } from './FileViewerRow'
 import { useSupportingPanel } from './supportingPanelContext'
-import { useWorkspaceRead } from './useWorkspaceRead'
+import { useWorkspaceRead, type WorkspaceScope } from './useWorkspaceRead'
 
-export interface WorkspaceScope {
-  projectId: string
-  workItemId: string | null
-}
 type WorkspaceFile = NonNullable<Extract<WorkspaceToolReply, { ok: true }>['files']>[number]
 interface FileTreeProps {
   scope: WorkspaceScope

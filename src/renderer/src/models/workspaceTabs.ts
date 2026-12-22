@@ -1,12 +1,18 @@
-export type TabContent =
-  | { kind: 'idea'; entityId: string }
-  | { kind: 'ideas'; entityId: string }
-  | { kind: 'project'; entityId: string }
-  | { kind: 'projectEditor'; entityId: string }
-  | { kind: 'workItem'; entityId: string }
-  | { kind: 'conversation'; entityId: string | null; projectId: string | null }
-  | { kind: 'inbox' }
-  | { kind: 'supporting'; entityId: string }
+import { z } from 'zod'
+
+const tabContentSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('inbox') }),
+  z.object({
+    kind: z.enum(['idea', 'ideas', 'project', 'projectEditor', 'workItem', 'supporting']),
+    entityId: z.string()
+  }),
+  z.object({
+    kind: z.literal('conversation'),
+    entityId: z.string().nullable(),
+    projectId: z.string().nullable()
+  })
+])
+export type TabContent = z.infer<typeof tabContentSchema>
 
 export interface WorkspaceTab {
   id: string
@@ -263,129 +269,93 @@ export function moveTab(
   return pruneWorkspace(focusTab({ ...session, tabs, layout }, id))
 }
 
-export function restoreWorkspace(value: unknown): WorkspaceSession {
-  if (!value || typeof value !== 'object' || !('tabs' in value) || !Array.isArray(value.tabs))
-    return emptyWorkspace
-  const ids = new Set<string>()
-  const temporaryGroups = new Set<string>()
-  const tabs: WorkspaceTab[] = []
-  const layoutIds = new Set<string>()
-  const restoreLayout = (value: unknown, depth = 0): WorkspaceLayout | null => {
-    if (
-      !value ||
-      typeof value !== 'object' ||
-      depth > 20 ||
-      !('kind' in value) ||
-      !('id' in value) ||
-      typeof value.id !== 'string' ||
-      layoutIds.has(value.id)
-    )
-      return null
-    layoutIds.add(value.id)
-    if (value.kind === 'group')
-      return {
-        kind: 'group',
-        id: value.id,
-        activeId: 'activeId' in value && typeof value.activeId === 'string' ? value.activeId : null,
-        ...('locked' in value && value.locked === true ? { locked: true } : {}),
-        ...('keepEmpty' in value && value.keepEmpty === true ? { keepEmpty: true } : {})
-      }
-    if (
-      value.kind !== 'split' ||
-      !('first' in value) ||
-      !('second' in value) ||
-      !('direction' in value) ||
-      !['horizontal', 'vertical'].includes(String(value.direction))
-    )
-      return null
-    const first = restoreLayout(value.first, depth + 1)
-    const second = restoreLayout(value.second, depth + 1)
-    if (!first || !second) return null
-    return {
-      kind: 'split',
-      id: value.id,
-      direction: value.direction as WorkspaceSplit['direction'],
-      ratio:
-        'ratio' in value && typeof value.ratio === 'number' && Number.isFinite(value.ratio)
-          ? Math.max(0.1, Math.min(0.9, value.ratio))
-          : 0.5,
-      first,
-      second
-    }
-  }
-  const restoredLayout = 'layout' in value ? restoreLayout(value.layout) : null
-  const layout = restoredLayout ?? emptyWorkspace.layout
-  const groupIds = new Set(workspaceGroups(layout).map(({ id }) => id))
-  for (const tab of value.tabs) {
-    if (
-      !tab ||
-      typeof tab !== 'object' ||
-      typeof tab.id !== 'string' ||
-      !tab.content ||
-      typeof tab.content !== 'object'
-    )
-      continue
-    const content = tab.content
-    if (!(
-      content.kind === 'inbox' ||
-      ((content.kind === 'idea' ||
-        content.kind === 'ideas' ||
-        content.kind === 'project' ||
-        content.kind === 'projectEditor' ||
-        content.kind === 'workItem' ||
-        content.kind === 'supporting') &&
-        typeof content.entityId === 'string') ||
-      (content.kind === 'conversation' &&
-        (content.projectId === null || typeof content.projectId === 'string') &&
-        (content.entityId === null || typeof content.entityId === 'string'))
-    ))
-      continue
-    if (ids.has(tab.id)) continue
-    ids.add(tab.id)
-    const groupId =
-      typeof tab.groupId === 'string' && groupIds.has(tab.groupId)
-        ? tab.groupId
-        : workspaceGroups(layout)[0].id
-    const isTemporary = tab.temporary === true && !tab.pinned && !temporaryGroups.has(groupId)
-    if (isTemporary) temporaryGroups.add(groupId)
-    tabs.push({
-      id: tab.id,
-      groupId,
-      content,
-      temporary: isTemporary,
-      ...(tab.pinned === true ? { pinned: true } : {}),
-      ...(tab.innerView &&
-      typeof tab.innerView === 'object' &&
-      ['horizontal', 'vertical'].includes(tab.innerView.direction) &&
-      tab.innerView.values &&
-      typeof tab.innerView.values === 'object' &&
-      !Array.isArray(tab.innerView.values)
-        ? { innerView: { direction: tab.innerView.direction, values: tab.innerView.values } }
-        : {}),
-      values:
-        tab.values && typeof tab.values === 'object' && !Array.isArray(tab.values) ? tab.values : {}
+const valuesSchema = z.record(z.string(), z.unknown())
+const savedTabSchema = z.object({
+  id: z.string(),
+  groupId: z.string().catch(''),
+  content: tabContentSchema,
+  temporary: z.boolean().catch(false),
+  pinned: z.literal(true).optional().catch(undefined),
+  innerView: z
+    .object({ direction: z.enum(['horizontal', 'vertical']), values: valuesSchema })
+    .optional()
+    .catch(undefined),
+  values: valuesSchema.catch({})
+})
+const savedLayoutSchema: z.ZodType<WorkspaceLayout> = z.lazy(() =>
+  z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('group'),
+      id: z.string(),
+      activeId: z.string().nullable().catch(null),
+      locked: z.boolean().optional(),
+      keepEmpty: z.boolean().optional()
+    }),
+    z.object({
+      kind: z.literal('split'),
+      id: z.string(),
+      direction: z.enum(['horizontal', 'vertical']),
+      ratio: z
+        .number()
+        .catch(0.5)
+        .transform((ratio) => Math.max(0.1, Math.min(0.9, ratio))),
+      first: savedLayoutSchema,
+      second: savedLayoutSchema
     })
-  }
-  const legacyActiveId =
-    'activeId' in value && typeof value.activeId === 'string' && ids.has(value.activeId)
-      ? value.activeId
-      : (tabs[0]?.id ?? null)
+  ])
+)
+const savedSessionSchema = z.object({
+  tabs: z.array(z.unknown()),
+  layout: savedLayoutSchema
+    .refine((layout) => {
+      const ids = layoutIds(layout)
+      return new Set(ids).size === ids.length
+    })
+    .nullable()
+    .catch(null),
+  activeGroupId: z.string().optional().catch(undefined),
+  closedTabs: z.array(z.unknown()).optional().catch(undefined),
+  maximizedGroupId: z.string().optional().catch(undefined)
+})
+
+function layoutIds(layout: WorkspaceLayout): string[] {
+  return layout.kind === 'group'
+    ? [layout.id]
+    : [layout.id, ...layoutIds(layout.first), ...layoutIds(layout.second)]
+}
+
+/** Keeps each valid tab once, in a known group, with at most one preview per group. */
+function restoreTabs(saved: unknown[], layout: WorkspaceLayout): WorkspaceTab[] {
+  const groupIds = workspaceGroups(layout).map(({ id }) => id)
+  const ids = new Set<string>()
+  const previewGroups = new Set<string>()
+  return saved.flatMap((value) => {
+    const { success, data } = savedTabSchema.safeParse(value)
+    if (!success || ids.has(data.id)) return []
+    ids.add(data.id)
+    const groupId = groupIds.includes(data.groupId) ? data.groupId : groupIds[0]
+    const temporary = data.temporary && !data.pinned && !previewGroups.has(groupId)
+    if (temporary) previewGroups.add(groupId)
+    return [{ ...data, groupId, temporary }]
+  })
+}
+
+/** Rebuilds a saved session, dropping only the parts that are damaged. */
+export function restoreWorkspace(value: unknown): WorkspaceSession {
+  const { success, data } = savedSessionSchema.safeParse(value)
+  if (!success) return emptyWorkspace
+  const layout = data.layout ?? emptyWorkspace.layout
+  const groups = workspaceGroups(layout)
+  const tabs = restoreTabs(data.tabs, layout)
   let session = pruneWorkspace({
     tabs,
     layout,
-    activeGroupId:
-      'activeGroupId' in value && typeof value.activeGroupId === 'string'
-        ? value.activeGroupId
-        : workspaceGroups(layout)[0].id
+    activeGroupId: data.activeGroupId ?? groups[0].id
   })
-  if (!restoredLayout && legacyActiveId) session = focusTab(session, legacyActiveId)
-  if ('closedTabs' in value && Array.isArray(value.closedTabs))
-    session.closedTabs = restoreWorkspace({ tabs: value.closedTabs.slice(-20) }).tabs
-  if (
-    'maximizedGroupId' in value &&
-    typeof value.maximizedGroupId === 'string' &&
-    groupIds.has(value.maximizedGroupId)
-  )
-    session.maximizedGroupId = value.maximizedGroupId
+  if (!data.layout && tabs.length) session = focusTab(session, tabs[0].id)
+  if (data.closedTabs)
+    session.closedTabs = restoreTabs(data.closedTabs.slice(-20), emptyWorkspace.layout)
+  if (groups.some(({ id }) => id === data.maximizedGroupId))
+    session.maximizedGroupId = data.maximizedGroupId
   return session
 }

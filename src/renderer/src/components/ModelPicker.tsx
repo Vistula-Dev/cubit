@@ -1,3 +1,5 @@
+import { providerIdSchema } from '../../../shared/providers'
+import { z } from 'zod'
 import {
   Button,
   Combobox,
@@ -30,6 +32,8 @@ import {
 import { modelTargetName } from '../utils/modelTargetName'
 import { useSavedState } from '../utils/useSavedState'
 import { conversationSelectOpenClassName } from './conversationSelectAppearance'
+
+const savedProvidersSchema = z.array(providerIdSchema)
 
 interface ModelPickerProps {
   disabled: boolean
@@ -208,8 +212,9 @@ function ModelProviderGroups({
   selected: ModelPickerProps['selected']
   onGroupToggle: () => void
 }): React.JSX.Element {
-  const [collapsedProviders, setCollapsedProviders] = useSavedState<ProviderId[]>(
+  const [collapsedProviders, setCollapsedProviders] = useSavedState(
     'model-picker-collapsed-providers',
+    savedProvidersSchema,
     []
   )
   return (

@@ -1,0 +1,298 @@
+import { z } from 'zod'
+import { ActionIcon, Group, Menu, Text, Tooltip } from '@mantine/core'
+import {
+  CaretDownIcon,
+  CaretRightIcon,
+  ChatCircleTextIcon,
+  ClockIcon,
+  DotsThreeIcon,
+  FoldersIcon,
+  GearSixIcon,
+  WarningCircleIcon
+} from '@phosphor-icons/react'
+import { useEffect, useMemo } from 'react'
+import type { Conversation } from '../../../shared/conversations'
+import type { Project } from '../../../shared/projects'
+import type { WorkItem } from '../models/WorkItem'
+import { useSavedState } from '../utils/useSavedState'
+import { useSettings } from '../utils/useSettings'
+import SidebarModeButton from './SidebarModeButton'
+import NavigationRow from './SidebarNavigationRow'
+import {
+  avatarTextColor,
+  getConversationState,
+  latestMessage,
+  type SidebarConversationState
+} from './sidebarState'
+import { useExpandedRows } from './useExpandedRows'
+import { WorkItemStage } from './WorkItemStage'
+
+const savedMessagesSchema = z.record(z.string(), z.string())
+
+export interface SidebarConversationsProps {
+  conversations: Conversation[]
+  currentConversationId: string | null
+  onDeleteConversation: (conversation: Conversation) => void
+  onOpenConversation: (conversation: Conversation, permanent?: boolean) => void
+  onRenameConversation: (conversation: Conversation) => void
+  projects: Project[]
+  workItems: WorkItem[]
+}
+
+interface ConversationRowProps {
+  conversation: Conversation
+  grouped: boolean
+  onDelete: () => void
+  onOpen: (permanent?: boolean) => void
+  onRename: () => void
+  project?: Project
+  selected: boolean
+  seen?: string
+  workItem?: WorkItem
+}
+
+function initials(name: string): string {
+  const words = name.trim().split(/\s+/)
+  if (words.length > 3)
+    return words
+      .slice(0, 3)
+      .map((word) => word[0])
+      .join('')
+  return words
+    .map((word) => word[0])
+    .join('')
+    .toUpperCase()
+}
+
+function ConversationStatus({
+  state
+}: {
+  state: SidebarConversationState | null
+}): React.JSX.Element | null {
+  if (!state) return null
+  const label =
+    state === 'attention' ? 'Needs attention' : state === 'working' ? 'Working' : 'Unread'
+  return (
+    <Tooltip label={label} classNames={{ tooltip: '!bg-background !text-foreground' }}>
+      <span
+        role="img"
+        aria-label={label}
+        className="flex size-4 shrink-0 items-center justify-center"
+      >
+        {state === 'attention' ? (
+          <WarningCircleIcon aria-hidden className="text-danger" size={14} />
+        ) : state === 'working' ? (
+          <GearSixIcon
+            aria-hidden
+            className="animate-spin motion-reduce:animate-none text-foreground"
+            size={14}
+          />
+        ) : (
+          <span className="size-2 rounded-full bg-foreground" />
+        )}
+      </span>
+    </Tooltip>
+  )
+}
+
+function ConversationRow({
+  conversation,
+  grouped,
+  onDelete,
+  onOpen,
+  onRename,
+  project,
+  selected,
+  seen,
+  workItem
+}: ConversationRowProps): React.JSX.Element {
+  const state = getConversationState(conversation, seen)
+  return (
+    <NavigationRow
+      content={{
+        kind: 'conversation',
+        entityId: conversation.id,
+        projectId: conversation.projectId
+      }}
+      depth={grouped ? 2 : 0}
+      end={
+        state || workItem ? (
+          <>
+            <ConversationStatus state={state} />
+            {workItem && <WorkItemStage workItem={workItem} />}
+          </>
+        ) : undefined
+      }
+      label={conversation.title}
+      onClick={onOpen}
+      selected={selected}
+      trailing={
+        <Menu position="right-start" withinPortal>
+          <Menu.Target>
+            <ActionIcon
+              aria-label={`Manage ${conversation.title}`}
+              className="sidebar-button opacity-0 group-hover:opacity-100 focus:opacity-100"
+              size="xs"
+              variant="subtle"
+            >
+              <DotsThreeIcon aria-hidden size={15} />
+            </ActionIcon>
+          </Menu.Target>
+          <Menu.Dropdown className="!bg-background-secondary">
+            <Menu.Item className="sidebar-button" onClick={onRename}>
+              Rename
+            </Menu.Item>
+            <Menu.Item
+              className="sidebar-button"
+              disabled={conversation.status === 'active' || conversation.status === 'starting'}
+              onClick={onDelete}
+            >
+              Delete
+            </Menu.Item>
+          </Menu.Dropdown>
+        </Menu>
+      }
+    >
+      {!grouped && project && (
+        <span
+          aria-label={`Project: ${project.name}`}
+          className="flex size-5 shrink-0 items-center justify-center rounded-sm text-[9px]"
+          style={{ backgroundColor: project.color, color: avatarTextColor(project.color) }}
+        >
+          {initials(project.name)}
+        </span>
+      )}
+      {!grouped && !project && <ChatCircleTextIcon aria-hidden className="shrink-0" size={14} />}
+    </NavigationRow>
+  )
+}
+
+interface ConversationGroupProps {
+  project: Project
+  expanded: boolean
+  onExpand: (expanded: boolean) => void
+  children: React.ReactNode
+}
+
+function ConversationGroup({
+  project,
+  expanded,
+  onExpand,
+  children
+}: ConversationGroupProps): React.JSX.Element {
+  return (
+    <div>
+      <NavigationRow
+        expanded={expanded}
+        label={project.name}
+        onClick={() => onExpand(!expanded)}
+        onToggle={onExpand}
+      >
+        <span className="shrink-0">
+          {expanded ? <CaretDownIcon size={12} /> : <CaretRightIcon size={12} />}
+        </span>
+      </NavigationRow>
+      {expanded && children}
+    </div>
+  )
+}
+
+function ConversationsHeader({
+  grouped,
+  onGroup
+}: {
+  grouped: boolean
+  onGroup: (grouped: boolean) => void
+}): React.JSX.Element {
+  return (
+    <Group justify="space-between" pl="xs" py={4} wrap="nowrap">
+      <Text fw={600} size="sm">
+        Conversations
+      </Text>
+      <Group gap={2} wrap="nowrap">
+        <SidebarModeButton
+          icon={<ClockIcon aria-hidden size={16} />}
+          label="Recent conversations"
+          onClick={() => onGroup(false)}
+          selected={!grouped}
+        />
+        <SidebarModeButton
+          icon={<FoldersIcon aria-hidden size={16} />}
+          label="Grouped conversations"
+          onClick={() => onGroup(true)}
+          selected={grouped}
+        />
+      </Group>
+    </Group>
+  )
+}
+
+/** Remembers the last message read in each Conversation; the open one is always read. */
+function useSeenMessages(
+  conversations: Conversation[],
+  currentId: string | null
+): Record<string, string> {
+  const [seen, setSeen] = useSavedState('sidebar-seen-messages', savedMessagesSchema, {})
+  useEffect(() => {
+    const current = conversations.find(({ id }) => id === currentId)
+    const message = current && latestMessage(current)
+    if (current && message && seen[current.id] !== message)
+      setSeen((value) => ({ ...value, [current.id]: message }))
+  }, [conversations, currentId, seen, setSeen])
+  return seen
+}
+
+export function SidebarConversations({
+  conversations,
+  currentConversationId,
+  onDeleteConversation,
+  onOpenConversation,
+  onRenameConversation,
+  projects,
+  workItems
+}: SidebarConversationsProps): React.JSX.Element {
+  const { reply, request } = useSettings()
+  const grouped = reply.settings['sidebar.groupByProject']
+  const groups = useExpandedRows('sidebar-conversation-groups')
+  const seen = useSeenMessages(conversations, currentConversationId)
+  const sorted = useMemo(
+    () => [...conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [conversations]
+  )
+  const row = (conversation: Conversation): React.JSX.Element => (
+    <ConversationRow
+      conversation={conversation}
+      grouped={grouped}
+      key={conversation.id}
+      onDelete={() => onDeleteConversation(conversation)}
+      onOpen={(permanent) => onOpenConversation(conversation, permanent)}
+      onRename={() => onRenameConversation(conversation)}
+      project={projects.find(({ id }) => id === conversation.projectId)}
+      selected={currentConversationId === conversation.id}
+      seen={seen[conversation.id]}
+      workItem={workItems.find(({ id }) => id === conversation.workItemId)}
+    />
+  )
+  return (
+    <section aria-label="Conversations" className="min-h-0 overflow-x-hidden overflow-y-auto">
+      <ConversationsHeader
+        grouped={grouped}
+        onGroup={(value) =>
+          void request({ action: 'patch', patch: { 'sidebar.groupByProject': value } })
+        }
+      />
+      {grouped
+        ? projects.map((project) => (
+            <ConversationGroup
+              key={project.id}
+              project={project}
+              expanded={groups.has(project.id)}
+              onExpand={(expanded) => groups.set(project.id, expanded)}
+            >
+              {sorted.filter(({ projectId }) => projectId === project.id).map(row)}
+            </ConversationGroup>
+          ))
+        : sorted.map(row)}
+    </section>
+  )
+}

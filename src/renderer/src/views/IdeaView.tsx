@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import IdeaDelivery from '../components/IdeaDelivery'
 import type { WorkItem } from '../models/WorkItem'
 import { ActionIcon, Button, Group, Menu, Text, Title, Tooltip } from '@mantine/core'
@@ -29,9 +30,12 @@ import { useTabValue } from '../components/tabContext'
 import IdeaSpecification from '../components/IdeaSpecification'
 import { IdeaSpecificationActions } from '../components/IdeaSpecificationActions'
 import ConversationView from './ConversationView'
-import type { CreateProject } from './ProjectsView'
+import type { CreateProject } from '../components/NewProjectModal'
 
-type IdeaViewMode = 'discussion' | 'specification'
+const savedConversationSchema = z.string().nullable()
+const viewModeSchema = z.enum(['discussion', 'specification'])
+type IdeaViewMode = z.infer<typeof viewModeSchema>
+
 interface IdeaViewProps extends IdeaWorkspaceContext {
   onCreateProject: CreateProject
   workItems: WorkItem[]
@@ -298,8 +302,8 @@ function useIdeaWorkspace(props: IdeaViewProps): {
   onOverview: () => void
   researchError: string | null
 } {
-  const [selected, setSelected] = useTabValue<string | null>('idea-conversation', null)
-  const [mode, setMode] = useTabValue<IdeaViewMode>('idea-view', 'discussion')
+  const [selected, setSelected] = useTabValue('idea-conversation', savedConversationSchema, null)
+  const [mode, setMode] = useTabValue('idea-view', viewModeSchema, 'discussion')
   const [source, setSource] = useState<IdeaSource | null>(null)
   const [findingSource, setFindingSource] = useState<IdeaSource | null>(null)
   const [researchError, setResearchError] = useState<string | null>(null)

@@ -1,4 +1,5 @@
-import { Button, Group, Modal, Stack, Text } from '@mantine/core'
+import { StartStageActions } from './StartStageActions'
+import { Modal, Stack, Text } from '@mantine/core'
 import { useId, useState } from 'react'
 import type { ConversationModelTarget } from '../../../shared/conversations'
 import { isPlanningTargetAvailable } from '../../../shared/planning'
@@ -12,38 +13,6 @@ interface StartReviewModalProps {
   error: string | null
   onClose: () => void
   onConfirm: (target: ConversationModelTarget) => Promise<void>
-}
-
-function ReviewStartButtons({
-  busy,
-  valid,
-  onClose,
-  onConfirm
-}: {
-  busy: boolean
-  valid: boolean
-  onClose: () => void
-  onConfirm: () => void
-}): React.JSX.Element {
-  return (
-    <Group justify="flex-end">
-      <Button
-        className="!bg-background-secondary !text-foreground"
-        disabled={busy}
-        onClick={onClose}
-      >
-        Cancel
-      </Button>
-      <Button
-        className="!bg-foreground !text-background"
-        loading={busy}
-        disabled={busy || !valid}
-        onClick={onConfirm}
-      >
-        Accept and review
-      </Button>
-    </Group>
-  )
 }
 
 function ReviewSelection({
@@ -71,12 +40,9 @@ function ReviewSelection({
         targets={targets}
         onSelect={setSelected}
       />
-      {error && (
-        <Text role="alert" className="text-danger">
-          {error}
-        </Text>
-      )}
-      <ReviewStartButtons
+      <StartStageActions
+        label="Accept and review"
+        error={error}
         busy={busy}
         valid={isPlanningTargetAvailable(selected, targets)}
         onClose={onClose}

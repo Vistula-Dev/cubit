@@ -11,21 +11,22 @@ import { Button, Stack, Text, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
 import { WorkItemAssistanceToggle } from '@renderer/components/WorkItemAssistanceToggle'
 import { WorkItemTimeline } from '@renderer/components/WorkItemTimeline'
-import { WorkItemConversations } from '@renderer/components/WorkItemConversations'
+import {
+  WorkItemConversations,
+  type WorkItemConversationIds
+} from '@renderer/components/WorkItemConversations'
 import type { WorkItem } from '@renderer/models/WorkItem'
 import { useState } from 'react'
-import { useWorkItemEditor, type WorkItemEditor } from './useWorkItemEditor'
+import { useWorkItemEditor, type WorkItemDraft, type WorkItemEditor } from './useWorkItemEditor'
 
 interface WorkItemViewProps {
   onOpenIdea: (ideaId: string) => void
   ideaName?: string
   onClose: (permanent?: boolean) => void
   onDelete: () => void
-  onEdit: (name: string, description: string, assistanceMode: boolean) => Promise<string | null>
+  onEdit: (draft: WorkItemDraft) => Promise<string | null>
   onOpenConversation: (conversationId: string) => void
-  implementationConversationId: string | null
-  reviewConversationId: string | null
-  planningConversationId: string | null
+  conversationIds: WorkItemConversationIds
   projectName: string
   workItem: WorkItem
 }
@@ -192,9 +193,7 @@ function WorkItemDetails({
   ideaName,
   onDelete,
   onOpenConversation,
-  implementationConversationId,
-  reviewConversationId,
-  planningConversationId,
+  conversationIds,
   projectName,
   workItem,
   editor
@@ -218,9 +217,7 @@ function WorkItemDetails({
       />
       <WorkItemConversations
         assistanceMode={workItem.assistanceMode}
-        planningConversationId={planningConversationId}
-        implementationConversationId={implementationConversationId}
-        reviewConversationId={reviewConversationId}
+        conversationIds={conversationIds}
         onOpenConversation={(id) => void controls.openConversation(id)}
       />
       <WorkItemActions

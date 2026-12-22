@@ -1,264 +1,69 @@
-import { ActionIcon, Group, Menu, Popover, Text, TextInput, Tooltip } from '@mantine/core'
-import {
-  BellIcon,
-  CaretDownIcon,
-  CaretRightIcon,
-  ChatCircleTextIcon,
-  ClockIcon,
-  CoinsIcon,
-  DotsThreeIcon,
-  FoldersIcon,
-  GearSixIcon,
-  MagnifyingGlassIcon,
-  PlusIcon,
-  UserCircleIcon,
-  WarningCircleIcon
-} from '@phosphor-icons/react'
-import { useEffect, useMemo, useState } from 'react'
+import { savedNumber } from '../utils/savedValues'
+import { ActionIcon, Group, TextInput, Tooltip } from '@mantine/core'
+import { MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react'
+import { useCallback, useEffect, useState } from 'react'
 import banner from '../../../../resources/banner.png'
-import type { Conversation } from '../../../shared/conversations'
-import { Project } from '../models/Project'
-import { WorkItem } from '../models/WorkItem'
-import { getKanbanColumn } from '../models/kanban'
 import { useSavedState } from '../utils/useSavedState'
 import { useSettings } from '../utils/useSettings'
-import { startWorkspaceDrag } from '../models/workspaceDrag'
-import NavigationRow from './SidebarNavigationRow'
-import SidebarModeButton from './SidebarModeButton'
-import SidebarSplit from './SidebarSplit'
-import SidebarIdeas, { type SidebarIdeasProps } from './SidebarIdeas'
-import ProviderSettings from './ProviderSettings'
-import AppUpdateButton from './AppUpdateButton'
-import UsagePanel from './UsagePanel'
 import SearchModal from './SearchModal'
+import { SidebarConversations, type SidebarConversationsProps } from './SidebarConversations'
+import { SidebarFooter, type SidebarFooterProps } from './SidebarFooter'
+import SidebarIdeas, { type SidebarIdeasProps } from './SidebarIdeas'
+import { SidebarProjects, type SidebarProjectsProps } from './SidebarProjects'
+import SidebarSplit from './SidebarSplit'
 import { useWorkbenchCommands } from './useWorkbenchCommands'
-import {
-  avatarTextColor,
-  getConversationState,
-  latestMessage,
-  type SidebarConversationState
-} from './sidebarState'
 
-interface SidebarProps extends SidebarIdeasProps {
-  conversations: Conversation[]
-  currentConversationId: string | null
-  inboxSelected: boolean
+interface SidebarProps
+  extends SidebarConversationsProps, SidebarProjectsProps, SidebarIdeasProps, SidebarFooterProps {
   newProjectSelected: boolean
-  currentProjectId: string | null
-  currentWorkItemId: string | null
-  onDeleteConversation: (conversation: Conversation) => void
   onNewProject: () => void
-  onOpenConversation: (conversation: Conversation, permanent?: boolean) => void
-  onOpenInbox: (permanent?: boolean) => void
-  onOpenProject: (project: Project, permanent?: boolean) => void
-  onOpenWorkItem: (workItem: WorkItem, permanent?: boolean) => void
-  onRenameConversation: (conversation: Conversation) => void
-  workItems: WorkItem[]
 }
 
-function initials(name: string): string {
-  const words = name.trim().split(/\s+/)
-  if (words.length > 3)
-    return words
-      .slice(0, 3)
-      .map((word) => word[0])
-      .join('')
-  return words
-    .map((word) => word[0])
-    .join('')
-    .toUpperCase()
+interface SidebarSearchProps {
+  newProjectSelected: boolean
+  onNewProject: () => void
+  onSearch: () => void
 }
 
-function ConversationStatus({
-  state
-}: {
-  state: SidebarConversationState | null
-}): React.JSX.Element | null {
-  if (!state) return null
-  const label =
-    state === 'attention' ? 'Needs attention' : state === 'working' ? 'Working' : 'Unread'
+function SidebarSearch({
+  newProjectSelected,
+  onNewProject,
+  onSearch
+}: SidebarSearchProps): React.JSX.Element {
   return (
-    <Tooltip label={label} classNames={{ tooltip: '!bg-background !text-foreground' }}>
-      <span
-        role="img"
-        aria-label={label}
-        className="flex size-4 shrink-0 items-center justify-center"
-      >
-        {state === 'attention' ? (
-          <WarningCircleIcon aria-hidden className="text-danger" size={14} />
-        ) : state === 'working' ? (
-          <GearSixIcon
-            aria-hidden
-            className="animate-spin motion-reduce:animate-none text-foreground"
-            size={14}
-          />
-        ) : (
-          <span className="size-2 rounded-full bg-foreground" />
-        )}
-      </span>
-    </Tooltip>
-  )
-}
-
-function WorkItemStage({ workItem }: { workItem: WorkItem }): React.JSX.Element {
-  const lifecycle = workItem.lifecycleState
-  const column = getKanbanColumn(lifecycle)
-  return (
-    <Tooltip label={lifecycle} classNames={{ tooltip: '!bg-background !text-foreground' }}>
-      <span
-        role="img"
-        aria-label={`Work item stage: ${lifecycle}`}
-        className="flex size-4 shrink-0 items-center justify-center"
-      >
-        <span
-          className="size-2.5 rounded-full"
-          style={{ backgroundColor: column.badgeColor ?? column.color }}
-        />
-      </span>
-    </Tooltip>
-  )
-}
-
-function ConversationRow({
-  conversation,
-  grouped,
-  onDelete,
-  onOpen,
-  onRename,
-  project,
-  selected,
-  seen,
-  workItem
-}: {
-  conversation: Conversation
-  grouped: boolean
-  onDelete: () => void
-  onOpen: (permanent?: boolean) => void
-  onRename: () => void
-  project?: Project
-  selected: boolean
-  seen?: string
-  workItem?: WorkItem
-}): React.JSX.Element {
-  const state = getConversationState(conversation, seen)
-  return (
-    <NavigationRow
-      content={{
-        kind: 'conversation',
-        entityId: conversation.id,
-        projectId: conversation.projectId
-      }}
-      depth={grouped ? 2 : 0}
-      end={
-        state || workItem ? (
-          <>
-            <ConversationStatus state={state} />
-            {workItem && <WorkItemStage workItem={workItem} />}
-          </>
-        ) : undefined
-      }
-      label={conversation.title}
-      onClick={onOpen}
-      selected={selected}
-      trailing={
-        <Menu position="right-start" withinPortal>
-          <Menu.Target>
-            <ActionIcon
-              aria-label={`Manage ${conversation.title}`}
-              className="sidebar-button opacity-0 group-hover:opacity-100 focus:opacity-100"
-              size="xs"
-              variant="subtle"
-            >
-              <DotsThreeIcon aria-hidden size={15} />
-            </ActionIcon>
-          </Menu.Target>
-          <Menu.Dropdown className="!bg-background-secondary">
-            <Menu.Item className="sidebar-button" onClick={onRename}>
-              Rename
-            </Menu.Item>
-            <Menu.Item
-              className="sidebar-button"
-              disabled={conversation.status === 'active' || conversation.status === 'starting'}
-              onClick={onDelete}
-            >
-              Delete
-            </Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
-      }
-    >
-      {!grouped && project && (
-        <span
-          aria-label={`Project: ${project.name}`}
-          className="flex size-5 shrink-0 items-center justify-center rounded-sm text-[9px]"
-          style={{ backgroundColor: project.color, color: avatarTextColor(project.color) }}
+    <Group gap="xs" wrap="nowrap">
+      <TextInput
+        aria-label="Search"
+        aria-keyshortcuts={navigator.platform.startsWith('Mac') ? 'Meta+P' : 'Control+P'}
+        className="min-w-0 flex-1"
+        classNames={{ input: '!border-foreground-secondary/40 !bg-background !text-foreground' }}
+        leftSection={<MagnifyingGlassIcon aria-hidden size={14} />}
+        onClick={onSearch}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') onSearch()
+        }}
+        placeholder="Search"
+        radius="xl"
+        readOnly
+        size="xs"
+      />
+      <Tooltip label="New Project">
+        <ActionIcon
+          aria-label="Create project"
+          aria-pressed={newProjectSelected}
+          className="sidebar-button shrink-0"
+          onClick={onNewProject}
+          variant="subtle"
         >
-          {initials(project.name)}
-        </span>
-      )}
-      {!grouped && !project && <ChatCircleTextIcon aria-hidden className="shrink-0" size={14} />}
-    </NavigationRow>
+          <PlusIcon aria-hidden size={16} />
+        </ActionIcon>
+      </Tooltip>
+    </Group>
   )
 }
 
-export default function Sidebar(props: SidebarProps): React.JSX.Element {
-  const {
-    conversations,
-    currentConversationId,
-    currentProjectId,
-    currentWorkItemId,
-    inboxSelected,
-    newProjectSelected,
-    onDeleteConversation,
-    onNewProject,
-    onOpenConversation,
-    onOpenInbox,
-    onOpenProject,
-    onOpenWorkItem,
-    onRenameConversation,
-    projects,
-    workItems
-  } = props
-  const { reply: settingsReply, request: settingsRequest } = useSettings()
-  const grouped = settingsReply.settings['sidebar.groupByProject']
-  const setGrouped = (value: boolean): void => {
-    void settingsRequest({ action: 'patch', patch: { 'sidebar.groupByProject': value } })
-  }
-  const [expandedConversations, setExpandedConversations] = useSavedState<string[]>(
-    'sidebar-conversation-groups',
-    []
-  )
-  const [expandedProjects, setExpandedProjects] = useSavedState<string[]>(
-    'sidebar-project-groups',
-    []
-  )
-  const [seen, setSeen] = useSavedState<Record<string, string>>('sidebar-seen-messages', {})
-  const [ideasSplit, setIdeasSplit] = useSavedState('sidebar-ideas-split', 67)
-  const split = settingsReply.settings['sidebar.split']
-  const setSplit = (value: number): void => {
-    void settingsRequest({ action: 'patch', patch: { 'sidebar.split': value } })
-  }
-  const [searchOpen, setSearchOpen] = useState(false)
-  const openSearch = (): void => setSearchOpen(true)
+function useSearchShortcut(openSearch: () => void): void {
   useWorkbenchCommands([{ id: 'go.search', run: openSearch }])
-  const [usageOpen, setUsageOpen] = useState(false)
-  const sorted = useMemo(
-    () => [...conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [conversations]
-  )
-  const toggle = (items: string[], id: string, setItems: (value: string[]) => void): void =>
-    setItems(items.includes(id) ? items.filter((item) => item !== id) : [...items, id])
-  const openConversation = (conversation: Conversation, permanent?: boolean): void => {
-    const message = latestMessage(conversation)
-    if (message) setSeen((current) => ({ ...current, [conversation.id]: message }))
-    onOpenConversation(conversation, permanent)
-  }
-  useEffect(() => {
-    const current = conversations.find(({ id }) => id === currentConversationId)
-    const message = current && latestMessage(current)
-    if (current && message && seen[current.id] !== message)
-      setSeen((value) => ({ ...value, [current.id]: message }))
-  }, [conversations, currentConversationId, seen, setSeen])
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent): void => {
       if (
@@ -272,269 +77,56 @@ export default function Sidebar(props: SidebarProps): React.JSX.Element {
     }
     window.addEventListener('keydown', onShortcut, true)
     return () => window.removeEventListener('keydown', onShortcut, true)
-  }, [])
+  }, [openSearch])
+}
+
+/** Moves focus between sidebar rows with the arrow keys. */
+function moveRowFocus(event: React.KeyboardEvent<HTMLElement>): void {
+  if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return
+  const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-sidebar-row]')]
+  const index = rows.indexOf(document.activeElement as HTMLButtonElement)
+  if (index < 0) return
+  event.preventDefault()
+  const next = index + (event.key === 'ArrowDown' ? 1 : -1)
+  rows[Math.max(0, Math.min(rows.length - 1, next))].focus()
+}
+
+export function Sidebar(props: SidebarProps): React.JSX.Element {
+  const { reply, request } = useSettings()
+  const [ideasSplit, setIdeasSplit] = useSavedState('sidebar-ideas-split', savedNumber, 67)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const openSearch = useCallback(() => setSearchOpen(true), [])
+  useSearchShortcut(openSearch)
   return (
     <aside
       aria-label="Main navigation"
       className="flex min-h-0 flex-col overflow-hidden rounded-sm border border-foreground-secondary/20 bg-background-secondary p-2"
       style={{ gridRow: '1 / -1' }}
-      onKeyDown={(event) => {
-        if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return
-        const rows = [
-          ...event.currentTarget.querySelectorAll<HTMLButtonElement>('[data-sidebar-row]')
-        ]
-        const index = rows.indexOf(document.activeElement as HTMLButtonElement)
-        if (index < 0) return
-        event.preventDefault()
-        rows[
-          Math.max(0, Math.min(rows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))
-        ]?.focus()
-      }}
+      onKeyDown={moveRowFocus}
     >
       <img
         alt="Cubit"
         className="mx-auto mt-2 mb-4 h-6 w-auto shrink-0 object-contain"
         src={banner}
       />
-      <Group gap="xs" wrap="nowrap">
-        <TextInput
-          aria-label="Search"
-          aria-keyshortcuts={navigator.platform.startsWith('Mac') ? 'Meta+P' : 'Control+P'}
-          className="min-w-0 flex-1"
-          classNames={{ input: '!border-foreground-secondary/40 !bg-background !text-foreground' }}
-          leftSection={<MagnifyingGlassIcon aria-hidden size={14} />}
-          onClick={() => setSearchOpen(true)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') setSearchOpen(true)
-          }}
-          placeholder="Search"
-          radius="xl"
-          readOnly
-          size="xs"
-        />
-        <Tooltip label="New Project">
-          <ActionIcon
-            aria-label="Create project"
-            aria-pressed={newProjectSelected}
-            className="sidebar-button shrink-0"
-            onClick={onNewProject}
-            variant="subtle"
-          >
-            <PlusIcon aria-hidden size={16} />
-          </ActionIcon>
-        </Tooltip>
-      </Group>
+      <SidebarSearch {...props} onSearch={openSearch} />
       <SidebarSplit
         className="mt-2"
         label="Resize Projects and Ideas"
         value={ideasSplit}
         onChange={setIdeasSplit}
       >
-        <SidebarSplit label="Resize Conversations and Projects" value={split} onChange={setSplit}>
-          <section aria-label="Conversations" className="min-h-0 overflow-x-hidden overflow-y-auto">
-            <Group justify="space-between" pl="xs" py={4} wrap="nowrap">
-              <Text fw={600} size="sm">
-                Conversations
-              </Text>
-              <Group gap={2} wrap="nowrap">
-                <SidebarModeButton
-                  icon={<ClockIcon aria-hidden size={16} />}
-                  label="Recent conversations"
-                  onClick={() => setGrouped(false)}
-                  selected={!grouped}
-                />
-                <SidebarModeButton
-                  icon={<FoldersIcon aria-hidden size={16} />}
-                  label="Grouped conversations"
-                  onClick={() => setGrouped(true)}
-                  selected={grouped}
-                />
-              </Group>
-            </Group>
-            {grouped
-              ? projects.map((project) => (
-                  <div key={project.id}>
-                    <NavigationRow
-                      expanded={expandedConversations.includes(project.id)}
-                      label={project.name}
-                      onClick={() =>
-                        toggle(expandedConversations, project.id, setExpandedConversations)
-                      }
-                      onToggle={(open) =>
-                        setExpandedConversations((items) =>
-                          open
-                            ? [...new Set([...items, project.id])]
-                            : items.filter((id) => id !== project.id)
-                        )
-                      }
-                    >
-                      <span className="shrink-0">
-                        {expandedConversations.includes(project.id) ? (
-                          <CaretDownIcon size={12} />
-                        ) : (
-                          <CaretRightIcon size={12} />
-                        )}
-                      </span>
-                    </NavigationRow>
-                    {expandedConversations.includes(project.id) &&
-                      sorted
-                        .filter(({ projectId }) => projectId === project.id)
-                        .map((conversation) => (
-                          <ConversationRow
-                            conversation={conversation}
-                            grouped
-                            key={conversation.id}
-                            onDelete={() => onDeleteConversation(conversation)}
-                            onOpen={(permanent) => openConversation(conversation, permanent)}
-                            onRename={() => onRenameConversation(conversation)}
-                            selected={currentConversationId === conversation.id}
-                            seen={seen[conversation.id]}
-                            workItem={workItems.find(({ id }) => id === conversation.workItemId)}
-                          />
-                        ))}
-                  </div>
-                ))
-              : sorted.map((conversation) => (
-                  <ConversationRow
-                    conversation={conversation}
-                    grouped={false}
-                    key={conversation.id}
-                    onDelete={() => onDeleteConversation(conversation)}
-                    onOpen={(permanent) => openConversation(conversation, permanent)}
-                    onRename={() => onRenameConversation(conversation)}
-                    project={projects.find(({ id }) => id === conversation.projectId)}
-                    selected={currentConversationId === conversation.id}
-                    seen={seen[conversation.id]}
-                    workItem={workItems.find(({ id }) => id === conversation.workItemId)}
-                  />
-                ))}
-          </section>
-          <section aria-label="Projects" className="min-h-0 overflow-x-hidden overflow-y-auto">
-            <Text fw={600} px="xs" py={4} size="sm">
-              Projects
-            </Text>
-            {projects.map((project) => (
-              <div key={project.id}>
-                <NavigationRow
-                  depth={0}
-                  content={{ kind: 'project', entityId: project.id }}
-                  expanded={expandedProjects.includes(project.id)}
-                  label={project.name}
-                  onClick={(permanent) => onOpenProject(project, permanent)}
-                  onToggle={(open) =>
-                    setExpandedProjects((items) =>
-                      open
-                        ? [...new Set([...items, project.id])]
-                        : items.filter((id) => id !== project.id)
-                    )
-                  }
-                  selected={
-                    currentProjectId === project.id && !currentWorkItemId && !currentConversationId
-                  }
-                  trailing={
-                    <button
-                      aria-label={`${expandedProjects.includes(project.id) ? 'Collapse' : 'Expand'} ${project.name}`}
-                      className="sidebar-button rounded-sm px-1"
-                      onClick={() => toggle(expandedProjects, project.id, setExpandedProjects)}
-                      type="button"
-                    >
-                      {expandedProjects.includes(project.id) ? (
-                        <CaretDownIcon size={12} />
-                      ) : (
-                        <CaretRightIcon size={12} />
-                      )}
-                    </button>
-                  }
-                />
-                {expandedProjects.includes(project.id) &&
-                  workItems
-                    .filter(({ projectId }) => projectId === project.id)
-                    .map((item) => (
-                      <NavigationRow
-                        depth={1}
-                        content={{ kind: 'workItem', entityId: item.id }}
-                        end={<WorkItemStage workItem={item} />}
-                        key={item.id}
-                        label={item.name}
-                        onClick={(permanent) => onOpenWorkItem(item, permanent)}
-                        selected={currentWorkItemId === item.id}
-                      />
-                    ))}
-              </div>
-            ))}
-          </section>
+        <SidebarSplit
+          label="Resize Conversations and Projects"
+          value={reply.settings['sidebar.split']}
+          onChange={(value) => void request({ action: 'patch', patch: { 'sidebar.split': value } })}
+        >
+          <SidebarConversations {...props} />
+          <SidebarProjects {...props} />
         </SidebarSplit>
         <SidebarIdeas {...props} />
       </SidebarSplit>
-      <Group
-        className="shrink-0 border-t border-foreground-secondary/20 pt-2"
-        gap={2}
-        justify="space-between"
-        wrap="nowrap"
-      >
-        <Group gap={2} wrap="nowrap">
-          <ProviderSettings compact />
-          <Popover
-            onChange={setUsageOpen}
-            opened={usageOpen}
-            position="top-start"
-            shadow="md"
-            withArrow
-          >
-            <Tooltip label="Usage">
-              <Popover.Target>
-                <ActionIcon
-                  aria-label="Usage"
-                  aria-pressed={usageOpen}
-                  className="sidebar-button"
-                  onClick={() => setUsageOpen((open) => !open)}
-                  size="lg"
-                  variant="subtle"
-                >
-                  <CoinsIcon aria-hidden size={20} />
-                </ActionIcon>
-              </Popover.Target>
-            </Tooltip>
-            <Popover.Dropdown className="!border-foreground-secondary/20 !bg-background-secondary !text-foreground">
-              <UsagePanel opened={usageOpen} />
-            </Popover.Dropdown>
-          </Popover>
-          <AppUpdateButton />
-        </Group>
-        <Group gap={2} wrap="nowrap">
-          <Tooltip label="Inbox">
-            <ActionIcon
-              aria-label="Inbox"
-              draggable
-              onDragStart={(event) =>
-                startWorkspaceDrag(event.dataTransfer, { content: { kind: 'inbox' } })
-              }
-              aria-pressed={inboxSelected}
-              className="sidebar-button"
-              onClick={() => onOpenInbox(false)}
-              onDoubleClick={() => onOpenInbox(true)}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                event.preventDefault()
-                if (!event.repeat) onOpenInbox(event.key === 'Enter')
-              }}
-              size="lg"
-              variant="subtle"
-            >
-              <BellIcon aria-hidden size={20} />
-            </ActionIcon>
-          </Tooltip>
-          <ActionIcon
-            aria-label="Account (coming soon)"
-            className="sidebar-button"
-            disabled
-            size="lg"
-            variant="subtle"
-          >
-            <UserCircleIcon aria-hidden size={20} />
-          </ActionIcon>
-        </Group>
-      </Group>
+      <SidebarFooter {...props} />
       <SearchModal {...props} onClose={() => setSearchOpen(false)} opened={searchOpen} />
     </aside>
   )

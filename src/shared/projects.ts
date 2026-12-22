@@ -30,7 +30,7 @@ export const projectSchema = z
       .optional()
   })
   .strict()
-export type ProjectData = z.infer<typeof projectSchema>
+export type Project = z.infer<typeof projectSchema>
 
 export const planningStageResultSchema = z
   .object({ content: z.string().max(1_000_000), acceptedAt: z.iso.datetime().nullable() })

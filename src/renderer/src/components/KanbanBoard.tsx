@@ -1,3 +1,5 @@
+import { kanbanColumnIds } from '../models/kanban'
+import { z } from 'zod'
 import {
   DndContext,
   DragOverlay,
@@ -36,9 +38,12 @@ import {
   moveKanbanItem,
   moveKanbanItemOver
 } from '@renderer/models/kanban'
-import { WorkItem } from '@renderer/models/WorkItem'
+import type { WorkItem } from '@renderer/models/WorkItem'
 import { useRef, useState } from 'react'
 import { useTabValue } from './tabContext'
+
+const savedColumnsSchema = z.array(z.enum(kanbanColumnIds))
+const noColumns: KanbanColumnId[] = []
 
 interface KanbanBoardProps {
   onMoveWorkItem: (workItemId: string, columnId: KanbanColumnId, itemOrder: KanbanItemOrder) => void
@@ -362,7 +367,7 @@ interface KanbanColumnsProps {
 }
 
 function KanbanColumns({ getColumnItems, onOpenWorkItem }: KanbanColumnsProps): React.JSX.Element {
-  const [collapsed, setCollapsed] = useTabValue<KanbanColumnId[]>('collapsed-columns', [])
+  const [collapsed, setCollapsed] = useTabValue('collapsed-columns', savedColumnsSchema, noColumns)
   return (
     <div className="kanban-layout">
       <div className="kanban-columns">

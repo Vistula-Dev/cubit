@@ -2,7 +2,7 @@ import { ActionIcon, Group, Select, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import type { WorkspaceToolReply } from '../../../shared/workspaceTools'
-import type { WorkspaceScope } from './WorkspaceFiles'
+import type { WorkspaceScope } from './useWorkspaceRead'
 import GitDiff from './GitDiff'
 
 type DiffScope = 'unstaged' | 'staged' | 'branch'

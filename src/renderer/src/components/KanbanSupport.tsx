@@ -1,6 +1,6 @@
 import { Group, Stack, Text } from '@mantine/core'
 import type { Conversation } from '../../../shared/conversations'
-import type { Project } from '../models/Project'
+import type { Project } from '../../../shared/projects'
 import type { WorkItem } from '../models/WorkItem'
 import { kanbanColumns } from '../models/kanban'
 
@@ -18,10 +18,7 @@ function KanbanStageCounts({ workItems }: { workItems: WorkItem[] }): React.JSX.
             <Text size="sm">{column.name}</Text>
           </Group>
           <Text aria-label={`${column.name} Work Items`} size="sm">
-            {
-              workItems.filter((item) => column.lifecycleStates.includes(item.lifecycleState))
-                .length
-            }
+            {workItems.filter((item) => item.lifecycleState === column.lifecycleState).length}
           </Text>
         </Group>
       ))}

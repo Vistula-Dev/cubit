@@ -1,5 +1,6 @@
+import { StartStageActions } from './StartStageActions'
 import { useOpenConversation } from './conversationNavigationContext'
-import { Button, Group, Modal, Stack, Text } from '@mantine/core'
+import { Modal, Stack, Text } from '@mantine/core'
 import { useId, useState } from 'react'
 import type { ConversationModelTarget } from '../../../shared/conversations'
 import { isPlanningTargetAvailable } from '../../../shared/planning'
@@ -70,38 +71,6 @@ function useImplementationSelection({
   return { id, targets, target, setSelected, error, start }
 }
 
-function ImplementationStartActions({
-  busy,
-  valid,
-  onClose,
-  start
-}: {
-  busy: boolean
-  valid: boolean
-  onClose: () => void
-  start: () => Promise<void>
-}): React.JSX.Element {
-  return (
-    <Group justify="flex-end">
-      <Button
-        className="!bg-background-secondary !text-foreground"
-        disabled={busy}
-        onClick={onClose}
-      >
-        Cancel
-      </Button>
-      <Button
-        className="!bg-foreground !text-background"
-        loading={busy}
-        disabled={busy || !valid}
-        onClick={() => void start()}
-      >
-        Accept plan and implement
-      </Button>
-    </Group>
-  )
-}
-
 function ImplementationSelection(
   props: StartImplementationModalProps & { busy: boolean; setBusy: (busy: boolean) => void }
 ): React.JSX.Element {
@@ -119,16 +88,13 @@ function ImplementationSelection(
         targets={targets}
         onSelect={setSelected}
       />
-      {error && (
-        <Text role="alert" className="text-danger">
-          {error}
-        </Text>
-      )}
-      <ImplementationStartActions
+      <StartStageActions
+        label="Accept plan and implement"
+        error={error}
         busy={props.busy}
         valid={isPlanningTargetAvailable(target, targets)}
         onClose={props.onClose}
-        start={start}
+        onConfirm={() => void start()}
       />
     </Stack>
   )

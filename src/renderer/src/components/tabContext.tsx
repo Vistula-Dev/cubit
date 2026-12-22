@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import type { z } from 'zod'
 
 export interface TabGuard {
   dirty: boolean
@@ -24,28 +25,31 @@ export function useTabActive(): boolean {
   return useContext(TabContext)?.active ?? true
 }
 
+/** State kept with the tab across restarts. Restored values that do not match the schema reset. */
 export function useTabValue<T>(
   key: string,
+  schema: z.ZodType<T>,
   fallback: T
 ): [T, (value: T | ((current: T) => T)) => void] {
   const context = useContext(TabContext)
   const [local, setLocal] = useState(fallback)
-  const value =
-    context && key in context.values ? (context.values[key] as T) : context ? fallback : local
+  const stored = context?.values[key]
+  const valid = useMemo(() => schema.safeParse(stored).success, [schema, stored])
+  // The stored object itself is returned so that callers can compare drafts by identity.
+  const value = !context ? local : valid ? (stored as T) : fallback
   const setContextValue = context?.setValue
   const setValue = useCallback(
     (next: T | ((current: T) => T)): void => {
-      if (!setContextValue) {
-        setLocal(next)
-        return
-      }
+      if (!setContextValue) return setLocal(next)
       setContextValue(key, (current: unknown) =>
         typeof next === 'function'
-          ? (next as (current: T) => T)((current === undefined ? fallback : current) as T)
+          ? (next as (current: T) => T)(
+              schema.safeParse(current).success ? (current as T) : fallback
+            )
           : next
       )
     },
-    [setContextValue, fallback, key]
+    [setContextValue, schema, fallback, key]
   )
   return [value, setValue]
 }

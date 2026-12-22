@@ -1,3 +1,8 @@
+import {
+  conversationAttachmentSchema,
+  conversationPermissionSchema
+} from '../../../shared/conversations'
+import { z } from 'zod'
 import { ActionIcon, Divider, Group, Select, Stack, Text, Tooltip } from '@mantine/core'
 import {
   FolderOpenIcon,
@@ -41,6 +46,10 @@ import {
   conversationSelectAppearance,
   conversationSelectWidth
 } from './conversationSelectAppearance'
+
+const savedAttachmentsSchema = z.array(conversationAttachmentSchema)
+const savedPermissionSchema = conversationPermissionSchema.nullable()
+const savedBranchSchema = z.string().nullable()
 
 interface ComposerProps {
   advisory?: boolean
@@ -106,8 +115,9 @@ export function ConversationComposer({
   const [initialHtml] = useState(() => tab?.getDraft() ?? '')
   const editor = useRef<DescriptionEditorHandle>(null)
   const sendButton = useRef<HTMLButtonElement>(null)
-  const [savedAttachments, setSavedAttachments] = useTabValue<ConversationAttachment[]>(
+  const [savedAttachments, setSavedAttachments] = useTabValue(
     'message-attachments',
+    savedAttachmentsSchema,
     []
   )
   const [queue] = useState(() => new AttachmentQueue(savedAttachments))
@@ -162,8 +172,9 @@ export function ConversationComposer({
       queue.clear()
     }
   })
-  const [selectedPermission, setPermission] = useTabValue<ConversationPermission | null>(
+  const [selectedPermission, setPermission] = useTabValue(
     'message-permission',
+    savedPermissionSchema,
     null
   )
   const permission =
@@ -173,7 +184,7 @@ export function ConversationComposer({
   const PermissionIcon =
     permissionOptions.find(({ value }) => value === permission)?.icon ?? LockSimpleIcon
   const [context, setContext] = useState<GitContext | null>(null)
-  const [selectedBranch, setBranch] = useTabValue<string | null>('message-branch', null)
+  const [selectedBranch, setBranch] = useTabValue('message-branch', savedBranchSchema, null)
   const [error, setError] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const effectivePermission = advisory ? 'restricted' : permission

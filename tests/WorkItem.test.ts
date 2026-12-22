@@ -1,197 +1,125 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { WorkItem } from '../src/renderer/src/models/WorkItem.ts'
-import { getCurrentWorkItemTimeline } from '../src/shared/workItemTimeline.ts'
+import {
+  getCurrentWorkItemTimeline,
+  type WorkItemTimelineEntryInput
+} from '../src/shared/workItemTimeline.ts'
+import { workItem } from './support/workItem.ts'
 
-test('edits content and changes lifecycle and ordering independently', () => {
-  const item = WorkItem.create('project', 'Draft', 'Initial description', false, 0)
-  const { id, projectId } = item
-
-  item.edit('Ready', 'Updated description', true)
-  item.recordTimelineEntry({
-    type: 'execution_proposal_requested',
-    description: 'Difficulty estimate requested.'
-  })
-  item.setOrdering(2)
-
-  assert.equal(item.id, id)
-  assert.equal(item.projectId, projectId)
-  assert.equal(item.name, 'Ready')
-  assert.equal(item.description, 'Updated description')
-  assert.equal(item.assistanceMode, true)
-  assert.equal(item.lifecycleState, 'planning')
-  assert.equal(item.ordering, 2)
-})
-
-test('only changes assistance mode while in draft', () => {
-  const item = WorkItem.create('project', 'Draft', '', true, 0)
-  item.recordTimelineEntry({
-    type: 'execution_proposal_requested',
-    description: 'Difficulty estimate requested.'
-  })
-
-  item.edit('Planned', 'Updated description', false)
-
-  assert.equal(item.name, 'Planned')
-  assert.equal(item.description, 'Updated description')
-  assert.equal(item.assistanceMode, true)
-})
-
-test('records an append-only timeline beginning with creation', () => {
-  const item = WorkItem.create('project', 'Draft', '', true, 0)
-  const created = item.timeline[0]
-
-  assert.equal(created.type, 'work_item_created')
-  assert.match(created.timestamp, /^\d{4}-\d{2}-\d{2}T/)
-
-  const requested = item.recordTimelineEntry({
-    type: 'execution_proposal_requested',
-    description: 'Difficulty estimate requested.'
-  })
-
-  assert.deepEqual(item.timeline, [created, requested])
-})
+/** The lifecycle state after creation and after each following entry. */
+function lifecycleAfterEach(...entries: WorkItemTimelineEntryInput[]): string[] {
+  return entries.map(
+    (_entry, index) =>
+      workItem({ assistanceMode: true }, ...entries.slice(0, index + 1)).lifecycleState
+  )
+}
 
 test('derives lifecycle from retained timeline history', () => {
-  const item = WorkItem.create('project', 'Manual', '', false, 0)
-
-  item.recordTimelineEntry({ type: 'moved_to_planning', description: 'Moved to Planning.' })
-  assert.equal(item.lifecycleState, 'planning')
-  item.recordTimelineEntry({
-    type: 'moved_to_implementing',
-    description: 'Moved to Implementing.'
-  })
-  assert.equal(item.lifecycleState, 'implementing')
-  item.recordTimelineEntry({ type: 'moved_to_review', description: 'Moved to Review.' })
-  assert.equal(item.lifecycleState, 'review')
-  item.recordTimelineEntry({ type: 'moved_to_complete', description: 'Moved to Complete.' })
-  assert.equal(item.lifecycleState, 'completed')
-  item.recordTimelineEntry({ type: 'moved_to_draft', description: 'Moved to Draft.' })
-
-  assert.equal(item.lifecycleState, 'draft')
+  assert.equal(workItem().lifecycleState, 'draft')
   assert.deepEqual(
-    item.timeline.map(({ type }) => type),
-    [
-      'work_item_created',
-      'moved_to_planning',
-      'moved_to_implementing',
-      'moved_to_review',
-      'moved_to_complete',
-      'moved_to_draft'
-    ]
+    lifecycleAfterEach(
+      { type: 'moved_to_planning', description: 'Moved to Planning.' },
+      { type: 'moved_to_implementing', description: 'Moved to Implementing.' },
+      { type: 'moved_to_review', description: 'Moved to Review.' },
+      { type: 'moved_to_complete', description: 'Moved to Complete.' },
+      { type: 'moved_to_draft', description: 'Moved to Draft.' }
+    ),
+    ['planning', 'implementing', 'review', 'completed', 'draft']
   )
 })
 
 test('keeps assisted failures and retries in planning from timeline history', () => {
-  const item = WorkItem.create('project', 'Assisted', '', true, 0)
-
-  item.recordTimelineEntry({
-    type: 'execution_proposal_requested',
-    description: 'Difficulty estimate requested.'
-  })
-  assert.equal(item.lifecycleState, 'planning')
-
-  item.recordTimelineEntry({
-    type: 'execution_proposal_failed',
-    description: 'Difficulty estimate failed.',
-    payload: { message: 'Provider unavailable.' }
-  })
-  assert.equal(item.lifecycleState, 'planning')
-
-  item.recordTimelineEntry({
-    type: 'execution_proposal_requested',
-    description: 'Difficulty estimate requested again.'
-  })
-  assert.equal(item.lifecycleState, 'planning')
+  assert.deepEqual(
+    lifecycleAfterEach(
+      { type: 'execution_proposal_requested', description: 'Difficulty estimate requested.' },
+      {
+        type: 'execution_proposal_failed',
+        description: 'Difficulty estimate failed.',
+        payload: { message: 'Provider unavailable.' }
+      },
+      { type: 'execution_proposal_requested', description: 'Difficulty estimate requested again.' }
+    ),
+    ['planning', 'planning', 'planning']
+  )
 })
 
 test('keeps plan preparation in planning until acceptance', () => {
-  const item = WorkItem.create('project', 'Assisted', '', true, 0)
-
-  item.recordTimelineEntry({
-    type: 'implementation_plan_requested',
-    description: 'Implementation Plan requested.'
-  })
-  assert.equal(item.lifecycleState, 'planning')
-  item.recordTimelineEntry({
-    type: 'implementation_plan_failed',
-    description: 'Implementation Plan failed.',
-    payload: { message: 'Provider unavailable.' }
-  })
-  assert.equal(item.lifecycleState, 'planning')
-  item.recordTimelineEntry({
-    type: 'implementation_plan_requested',
-    description: 'Implementation Plan requested again.'
-  })
-  item.recordTimelineEntry({
-    type: 'implementation_plan_ready',
-    description: 'Implementation Plan is ready.',
-    payload: '# Scope\n\nImplement the requested feature.'
-  })
-  assert.equal(item.lifecycleState, 'planning')
-  item.recordTimelineEntry({
-    type: 'implementation_plan_rejected',
-    description: 'Implementation Plan rejected.',
-    payload: { comment: 'Add a migration step.' }
-  })
-  assert.equal(item.lifecycleState, 'planning')
-  item.recordTimelineEntry({
-    type: 'implementation_plan_accepted',
-    description: 'Implementation Plan accepted.'
-  })
-  assert.equal(item.lifecycleState, 'planning')
+  assert.deepEqual(
+    lifecycleAfterEach(
+      { type: 'implementation_plan_requested', description: 'Implementation Plan requested.' },
+      {
+        type: 'implementation_plan_failed',
+        description: 'Implementation Plan failed.',
+        payload: { message: 'Provider unavailable.' }
+      },
+      {
+        type: 'implementation_plan_requested',
+        description: 'Implementation Plan requested again.'
+      },
+      {
+        type: 'implementation_plan_ready',
+        description: 'Implementation Plan is ready.',
+        payload: '# Scope\n\nImplement the requested feature.'
+      },
+      {
+        type: 'implementation_plan_rejected',
+        description: 'Implementation Plan rejected.',
+        payload: { comment: 'Add a migration step.' }
+      },
+      { type: 'implementation_plan_accepted', description: 'Implementation Plan accepted.' }
+    ),
+    Array(6).fill('planning')
+  )
 })
 
 test('derives Implementation Run lifecycle states', () => {
-  const item = WorkItem.create('project', 'Name', '', true, 0)
-  item.recordTimelineEntry({
-    type: 'implementation_started',
-    description: 'Implementation Run started.',
-    payload: {
-      target: { providerId: 'codex', modelId: 'gpt-5', effort: 'high' },
-      executionLimits: { wallClockMinutes: 90 }
-    }
-  })
-  assert.equal(item.lifecycleState, 'implementing')
-  item.recordTimelineEntry({
-    type: 'execution_proposal_requested',
-    description: 'Planning continued.'
-  })
-  item.recordTimelineEntry({
-    type: 'implementation_error',
-    description: 'Turn failed.',
-    payload: { message: 'Retry available.', terminal: true }
-  })
-  assert.equal(item.lifecycleState, 'implementing')
-  item.recordTimelineEntry({
-    type: 'implementation_accepted',
-    description: 'Implementation Run finished.',
-    payload: { output: 'Done.', commit: 'a'.repeat(40), message: 'Implement change' }
-  })
-  assert.equal(item.lifecycleState, 'review')
-  item.recordTimelineEntry({ type: 'checks_started', description: 'Checks started.' })
-  assert.equal(item.lifecycleState, 'review')
-  item.recordTimelineEntry({
-    type: 'checks_complete',
-    description: 'Checks complete.',
-    payload: { successful: 0, failed: 1, cancelled: 0 }
-  })
-  assert.equal(item.lifecycleState, 'review')
+  assert.deepEqual(
+    lifecycleAfterEach(
+      {
+        type: 'implementation_started',
+        description: 'Implementation Run started.',
+        payload: {
+          target: { providerId: 'codex', modelId: 'gpt-5', effort: 'high' },
+          executionLimits: { wallClockMinutes: 90 }
+        }
+      },
+      { type: 'execution_proposal_requested', description: 'Planning continued.' },
+      {
+        type: 'implementation_error',
+        description: 'Turn failed.',
+        payload: { message: 'Retry available.', terminal: true }
+      },
+      {
+        type: 'implementation_accepted',
+        description: 'Implementation Run finished.',
+        payload: { output: 'Done.', commit: 'a'.repeat(40), message: 'Implement change' }
+      },
+      { type: 'checks_started', description: 'Checks started.' },
+      {
+        type: 'checks_complete',
+        description: 'Checks complete.',
+        payload: { successful: 0, failed: 1, cancelled: 0 }
+      }
+    ),
+    ['implementing', 'implementing', 'implementing', 'review', 'review', 'review']
+  )
 })
 
 test('keeps pre-reset events only as historical records', () => {
-  const item = WorkItem.create('project', 'Assisted', '', true, 0)
-  item.recordTimelineEntry({
-    type: 'implementation_plan_requested',
-    description: 'Implementation Plan requested.',
-    payload: { target: { providerId: 'codex', modelId: 'gpt-5', effort: 'high' } }
-  })
-  item.recordTimelineEntry({
-    type: 'implementation_plan_ready',
-    description: 'Implementation Plan is ready.',
-    payload: '# Scope\n\nOld evidence.'
-  })
-  item.recordTimelineEntry({ type: 'moved_to_draft', description: 'Reset to Draft.' })
+  const item = workItem(
+    { assistanceMode: true },
+    {
+      type: 'implementation_plan_requested',
+      description: 'Implementation Plan requested.',
+      payload: { target: { providerId: 'codex', modelId: 'gpt-5', effort: 'high' } }
+    },
+    {
+      type: 'implementation_plan_ready',
+      description: 'Implementation Plan is ready.',
+      payload: '# Scope\n\nOld evidence.'
+    },
+    { type: 'moved_to_draft', description: 'Reset to Draft.' }
+  )
 
   assert.equal(item.timeline.length, 4)
   assert.deepEqual(

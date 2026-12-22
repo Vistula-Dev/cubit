@@ -1,4 +1,7 @@
-import type { CreateWorkItemRequest, ProjectData } from '../../../shared/projects'
+import { workItemStartingStates } from '../../../shared/projects'
+import { savedFlag, savedText } from '../utils/savedValues'
+import { z } from 'zod'
+import type { CreateWorkItemRequest, Project } from '../../../shared/projects'
 import { WorkItemStatusPicker } from './WorkItemStatusPicker'
 import { Button, Modal, Select, Stack } from '@mantine/core'
 import { CaretDownIcon, XIcon } from '@phosphor-icons/react'
@@ -6,11 +9,13 @@ import { WorkItemFormFields } from '@renderer/components/WorkItemFormFields'
 import { useTabActive, useTabGuard, useTabValue } from './tabContext'
 import { useState, type SubmitEvent } from 'react'
 
+const savedStatusSchema = z.enum(workItemStartingStates)
+
 interface CreateWorkItemModalProps {
   onClose: () => void
   onCreate: (request: CreateWorkItemRequest) => Promise<string | null>
   projectId: string
-  projects: ProjectData[]
+  projects: Project[]
   opened: boolean
 }
 
@@ -19,7 +24,7 @@ function ProjectPicker({
   value,
   onChange
 }: {
-  projects: ProjectData[]
+  projects: Project[]
   value: string
   onChange: (id: string) => void
 }): React.JSX.Element {
@@ -75,14 +80,19 @@ function useWorkItemCreator({
   projectId,
   projects
 }: CreateWorkItemModalProps): WorkItemCreator {
-  const [assistanceMode, setAssistanceMode] = useTabValue('new-work-item-assistance', false)
-  const [description, setDescription] = useTabValue('new-work-item-description', '')
-  const [name, setName] = useTabValue('new-work-item-name', '')
-  const [selectedProjectId, setSelectedProjectId] = useTabValue('new-work-item-project', projectId)
-  const [status, setStatus] = useTabValue<CreateWorkItemRequest['lifecycleState']>(
-    'new-work-item-status',
-    'draft'
+  const [assistanceMode, setAssistanceMode] = useTabValue(
+    'new-work-item-assistance',
+    savedFlag,
+    false
   )
+  const [description, setDescription] = useTabValue('new-work-item-description', savedText, '')
+  const [name, setName] = useTabValue('new-work-item-name', savedText, '')
+  const [selectedProjectId, setSelectedProjectId] = useTabValue(
+    'new-work-item-project',
+    savedText,
+    projectId
+  )
+  const [status, setStatus] = useTabValue('new-work-item-status', savedStatusSchema, 'draft')
   const [nameError, setNameError] = useState<string>()
 
   const close = (): void => {

@@ -1,7 +1,7 @@
 import { Badge, Group, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import type { WorkItem } from '../models/WorkItem'
-import { kanbanColumns } from '../models/kanban'
+import { getKanbanColumn } from '../models/kanban'
 import { useSettings } from '../utils/useSettings'
 import { WorkItemNameInput } from './WorkItemNameInput'
 import { WorkItemDescriptionEditor } from './WorkItemDescriptionEditor'
@@ -22,9 +22,7 @@ function WorkItemStatus({
   ideaName?: string
   onOpenIdea?: (id: string) => void
 }): React.JSX.Element {
-  const column = kanbanColumns.find((column) =>
-    column.lifecycleStates.includes(workItem.lifecycleState)
-  )!
+  const column = getKanbanColumn(workItem.lifecycleState)
   return (
     <Group gap="xs" wrap="nowrap" className="min-w-0">
       <Badge className="!text-foreground" style={{ backgroundColor: column.color }}>

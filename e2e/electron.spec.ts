@@ -216,12 +216,13 @@ async function configureFakeCodex(): Promise<void> {
     effort: ''
   })
   await writeFile(
-    join(userData, 'providers.json'),
+    join(userData, 'settings.json'),
     JSON.stringify({
-      codex: config(true, executable),
-      ollama: config(false),
-      lmstudio: { ...config(false), port: 1234 },
-      credential: null
+      providers: {
+        codex: config(true, executable),
+        ollama: config(false),
+        lmstudio: { ...config(false), port: 1234 }
+      }
     })
   )
 }
@@ -7285,7 +7286,7 @@ test('conversation drafts and attachments survive restart and offer discard with
     'Keep this draft'
   )
   await page
-    .getByRole('button', { name: 'Close New conversation ? E2E project', exact: true })
+    .getByRole('button', { name: 'Close New conversation · E2E project', exact: true })
     .click()
   await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
   await expect(strip.getByRole('tab')).toHaveCount(1)

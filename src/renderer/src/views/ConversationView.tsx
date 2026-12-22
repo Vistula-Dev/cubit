@@ -1,3 +1,7 @@
+import { availableModelTargets } from '../../../shared/modelTargets'
+import { conversationModelTargetSchema } from '../../../shared/conversations'
+import { savedFlag } from '../utils/savedValues'
+import { z } from 'zod'
 import { getReviewMessage } from '../../../shared/review'
 import { ReviewChecks } from '../components/ReviewChecks'
 import { ReviewActions } from '../components/ReviewActions'
@@ -40,12 +44,10 @@ import {
   type ConversationTurn,
   type ConversationPermission,
   type ConversationAttachment,
-  type AvailableModelTarget,
   type PermissionDecision
 } from '../../../shared/conversations'
 import {
   providerIds,
-  providerNames,
   type ProviderId,
   type ProviderRequest,
   type ProviderStatus
@@ -61,8 +63,11 @@ import { useSupportingPanel } from '../components/supportingPanelContext'
 import GitDiff from '../components/GitDiff'
 import { parseGitDiff } from '../utils/parseGitDiff'
 import { formatMessageTimestamp } from '../utils/formatMessageTimestamp'
-import type { Project } from '../models/Project'
+import type { Project } from '../../../shared/projects'
 import type { WorkItemData } from '../../../shared/projects'
+
+const savedScrollSchema = z.number().nullable()
+const savedTargetSchema = conversationModelTargetSchema.nullable()
 
 interface ConversationViewProps {
   conversationId: string | null
@@ -111,8 +116,12 @@ function ConversationScrollArea({
   const scroll = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const active = useTabActive()
-  const [savedScroll, setSavedScroll] = useTabValue<number | null>('conversation-scroll', null)
-  const [awayFromBottom, setAwayFromBottom] = useTabValue('conversation-away-from-bottom', false)
+  const [savedScroll, setSavedScroll] = useTabValue('conversation-scroll', savedScrollSchema, null)
+  const [awayFromBottom, setAwayFromBottom] = useTabValue(
+    'conversation-away-from-bottom',
+    savedFlag,
+    false
+  )
   const restored = useRef(false)
   useLayoutEffect(() => {
     if (!active || !scroll.current || restored.current || savedScroll === null || !followKey) return
@@ -505,10 +514,7 @@ function useConversation(
     selectionChanged.current = onConversationChange
   }, [conversation, onConversationChange])
   const [error, setError] = useState<string | null>(null)
-  const [draftTarget, setDraftTarget] = useTabValue<ConversationModelTarget | null>(
-    'conversation-target',
-    null
-  )
+  const [draftTarget, setDraftTarget] = useTabValue('conversation-target', savedTargetSchema, null)
   const creatingRef = useRef(false)
 
   const request = useCallback((input: ConversationRequest): Promise<void> => {
@@ -768,22 +774,7 @@ export default function ConversationView({
   )
   const stage = review ? 'review' : implementation ? 'implementing' : 'planning'
   const reviewStarting = review && run?.status === 'starting'
-  const targets = useMemo<AvailableModelTarget[]>(
-    () =>
-      statuses.flatMap((status) =>
-        status.available
-          ? status.models.map((model) => ({
-              providerId: status.id,
-              modelId: model.id,
-              name: `${model.name} · ${providerNames[status.id]}`,
-              efforts: model.efforts,
-              defaultEffort: model.defaultEffort,
-              capabilities: model.capabilities
-            }))
-          : []
-      ),
-    [statuses]
-  )
+  const targets = useMemo(() => availableModelTargets(statuses), [statuses])
 
   const openAttachment = useCallback(
     async (turnId: string, index: number, name: string): Promise<void> => {

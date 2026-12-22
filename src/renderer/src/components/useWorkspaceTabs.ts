@@ -2,10 +2,8 @@ import type { WorkspaceSessionStore } from '../models/WorkspaceSessionStore'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   contentKey,
-  activeTabId,
   openTab,
   selectAdjacentTab,
-  moveTab,
   workspaceGroups,
   pruneWorkspace,
   type TabContent,
@@ -36,13 +34,6 @@ import {
 export interface PendingTabAction {
   guards: TabGuard[]
   proceed: () => void
-}
-
-const arrowSides: Record<string, SplitSide | undefined> = {
-  ArrowLeft: 'left',
-  ArrowRight: 'right',
-  ArrowUp: 'top',
-  ArrowDown: 'bottom'
 }
 
 export interface WorkspaceTabs {
@@ -93,12 +84,9 @@ export function useWorkspaceTabs(): WorkspaceTabs {
   const [closing, setClosing] = useState(false)
   const closingSave = useRef(false)
   const previewPrompt = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const chord = useRef(false)
-  const chordTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(
     () => () => {
       if (previewPrompt.current) clearTimeout(previewPrompt.current)
-      clearTimeout(chordTimer.current)
     },
     []
   )
@@ -351,159 +339,6 @@ export function useWorkspaceTabs(): WorkspaceTabs {
     pendingRef.current = false
     setPending(null)
   }
-  useEffect(() => {
-    const handleKey = (event: KeyboardEvent): void => {
-      if (['Control', 'Meta', 'Alt', 'Shift'].includes(event.key)) return
-      if (event.target instanceof Element && event.target.closest('[data-terminal-panel]')) return
-      if (
-        event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.shiftKey &&
-        ['ArrowLeft', 'ArrowRight'].includes(event.key) &&
-        event.target instanceof Element &&
-        event.target.closest('[data-supporting-tabs]')
-      )
-        return
-      if (pendingRef.current || document.querySelector('[role="dialog"]')) return
-      const command = event.ctrlKey || event.metaKey
-      const consume = (): void => {
-        event.preventDefault()
-        event.stopPropagation()
-      }
-      const id = activeTabId(session)
-      if (chord.current) {
-        chord.current = false
-        clearTimeout(chordTimer.current)
-        const key = event.code === 'Backslash' ? '\\' : event.key.toLowerCase()
-        const side = arrowSides[event.key]
-        if (side && command && id) {
-          const target = adjacentGroup(session, side)
-          if (target) {
-            consume()
-            drop({ tabId: id }, target)
-            return
-          }
-        }
-        if (side && !command && id) {
-          consume()
-          const inner = side === 'right' || side === 'bottom'
-          document.getElementById(`panel-${id}${inner ? '-inner' : ''}`)?.focus()
-          return
-        }
-        if (key === 'm') {
-          consume()
-          maximize(session.activeGroupId)
-          return
-        }
-        if (key === 'w' && id) {
-          consume()
-          close(id, 'group')
-          return
-        }
-        if (key === 'enter' && id) {
-          consume()
-          pin(id)
-          return
-        }
-        if (key === 'o' && id) {
-          consume()
-          detach([id], true)
-          return
-        }
-        if (key === '\\' && id && command && event.shiftKey) {
-          consume()
-          splitInside(id)
-          return
-        }
-      }
-      if (command && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k' && id) {
-        consume()
-        chord.current = true
-        chordTimer.current = setTimeout(() => {
-          chord.current = false
-        }, 2000)
-        return
-      }
-      if (command && event.shiftKey && event.key.toLowerCase() === 't') {
-        consume()
-        reopen()
-        return
-      }
-      if (command && !event.shiftKey && event.key === '\\' && id) {
-        consume()
-        drop({ tabId: id }, session.activeGroupId, undefined, 'right', true)
-        return
-      }
-      if (command && ['1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(event.key)) {
-        const group = workspaceGroups(session.layout)[Number(event.key) - 1]
-        if (group) {
-          consume()
-          if (group.activeId) focus(group.activeId)
-          else setSession((current) => ({ ...current, activeGroupId: group.id }))
-        }
-        return
-      }
-      if (command && (event.key === 'Tab' || event.key === 'PageUp' || event.key === 'PageDown')) {
-        consume()
-        if (event.shiftKey && event.key !== 'Tab' && id) {
-          const siblings = session.tabs.filter((tab) => tab.groupId === session.activeGroupId)
-          const index = siblings.findIndex((tab) => tab.id === id)
-          const beforeId =
-            event.key === 'PageUp' ? siblings[index - 1]?.id : siblings[index + 2]?.id
-          if (
-            (event.key === 'PageUp' && index > 0) ||
-            (event.key === 'PageDown' && index < siblings.length - 1)
-          )
-            setSession((current) => moveTab(current, id, current.activeGroupId, beforeId))
-          return
-        }
-        adjacent(event.shiftKey || event.key === 'PageUp' ? -1 : 1)
-        return
-      }
-      if (command && event.key.toLowerCase() === 'w' && id) {
-        consume()
-        close(id)
-        return
-      }
-      if (
-        command &&
-        event.altKey &&
-        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)
-      ) {
-        const side = arrowSides[event.key]!
-        const target = adjacentGroup(session, side)
-        if (target) {
-          consume()
-          focusGroup(side)
-        }
-        return
-      }
-      if (
-        event.key === 'F4' &&
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        activeTabId(session)
-      ) {
-        consume()
-        close(activeTabId(session)!)
-      } else if (
-        event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.shiftKey &&
-        ['ArrowLeft', 'ArrowRight'].includes(event.key)
-      ) {
-        consume()
-        adjacent(event.key === 'ArrowRight' ? 1 : -1)
-      }
-    }
-    window.addEventListener('keydown', handleKey, true)
-    return () => {
-      window.removeEventListener('keydown', handleKey, true)
-    }
-  })
   return {
     ...storage,
     open,

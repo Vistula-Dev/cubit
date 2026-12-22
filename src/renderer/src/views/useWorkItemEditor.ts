@@ -1,8 +1,9 @@
+import { savedFlag, savedText } from '../utils/savedValues'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useTabGuard, useTabValue } from '../components/tabContext'
 import type { WorkItem } from '../models/WorkItem'
 
-interface WorkItemDraft {
+export interface WorkItemDraft {
   name: string
   description: string
   assistanceMode: boolean
@@ -18,15 +19,17 @@ export interface WorkItemEditor extends WorkItemDraft {
 
 export function useWorkItemEditor(
   workItem: WorkItem,
-  onEdit: (name: string, description: string, assistanceMode: boolean) => Promise<string | null>
+  onEdit: (draft: WorkItemDraft) => Promise<string | null>
 ): WorkItemEditor {
-  const [name, setNameValue] = useTabValue('work-item-name', workItem.name)
+  const [name, setNameValue] = useTabValue('work-item-name', savedText, workItem.name)
   const [description, setDescriptionValue] = useTabValue(
     'work-item-description',
+    savedText,
     workItem.description
   )
   const [assistanceMode, setAssistanceModeValue] = useTabValue(
     'work-item-assistance',
+    savedFlag,
     workItem.assistanceMode
   )
   const [error, setError] = useState<string | null>(null)
@@ -68,7 +71,7 @@ export function useWorkItemEditor(
       .then(async () => {
         if (!next.name) return 'Work item name is required'
         try {
-          return await onEdit(next.name, next.description, next.assistanceMode)
+          return await onEdit(next)
         } catch {
           return 'Work item could not be saved. Try again.'
         }

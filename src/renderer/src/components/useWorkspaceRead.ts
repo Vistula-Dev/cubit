@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { WorkspaceToolReply, WorkspaceToolRequest } from '../../../shared/workspaceTools'
-import type { WorkspaceScope } from './WorkspaceFiles'
+
+export interface WorkspaceScope {
+  projectId: string
+  workItemId: string | null
+}
 
 export function useWorkspaceRead(
   { projectId, workItemId }: WorkspaceScope,

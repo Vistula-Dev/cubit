@@ -1,3 +1,4 @@
+import { availableModelTargets } from '../../shared/modelTargets.ts'
 import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -155,18 +156,7 @@ export class ProviderManager {
   }
 
   conversationTargets(): AvailableModelTarget[] {
-    return this.statuses().flatMap((status) =>
-      status.available
-        ? status.models.map((model) => ({
-            providerId: status.id,
-            modelId: model.id,
-            name: `${model.name} · ${providerNames[status.id]}`,
-            efforts: model.efforts,
-            defaultEffort: model.defaultEffort,
-            capabilities: model.capabilities
-          }))
-        : []
-    )
+    return availableModelTargets(this.statuses())
   }
 
   defaultConversationTarget(): ConversationModelTarget | null {

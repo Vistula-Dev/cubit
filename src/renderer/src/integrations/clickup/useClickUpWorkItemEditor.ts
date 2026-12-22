@@ -1,11 +1,12 @@
+import { z } from 'zod'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTabGuard, useTabValue } from '../../components/tabContext'
 import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import type { WorkItemContentEditor } from '../../components/WorkItemContentFields'
-import type { ClickUpEdit } from '../../../../shared/integrations/clickup/metadata'
+import { clickUpEditSchema } from '../../../../shared/integrations/clickup/metadata'
 import { clickUpPriorities } from '../../../../shared/integrations/clickup/metadata'
 import { clickUpDate } from '../../../../shared/integrations/clickup/date'
-import { clickUpEditorContent, sameClickUpContent, type ClickUpContent } from './clickUpContent'
+import { clickUpEditorContent, sameClickUpContent } from './clickUpContent'
 import {
   metadataDraft,
   sameMetadata,
@@ -25,12 +26,20 @@ export interface ClickUpWorkItemEditor extends WorkItemContentEditor {
   discard: () => void
 }
 
-interface ClickUpEditorDraft {
-  baseline: ClickUpEdit['baseline']
-  content: ClickUpContent
-  initialMetadata: ClickUpMetadata
-  metadata: ClickUpMetadata
-}
+const editorMetadataSchema = z.object({
+  status: z.string(),
+  priority: z.number().nullable(),
+  assigneeIds: z.array(z.number()),
+  dueDate: z.string(),
+  labels: z.array(z.string())
+})
+const editorDraftSchema = z.object({
+  baseline: clickUpEditSchema.shape.baseline,
+  content: z.object({ name: z.string(), description: z.string() }),
+  initialMetadata: editorMetadataSchema,
+  metadata: editorMetadataSchema
+})
+type ClickUpEditorDraft = z.infer<typeof editorDraftSchema>
 
 function remoteDraft(item: ClickUpTaskItem): ClickUpEditorDraft {
   const current = metadataDraft(item)
@@ -85,8 +94,9 @@ export function useClickUpWorkItemEditor(
 ): ClickUpWorkItemEditor {
   const current = useMemo(() => remoteDraft(item), [item])
   const fallback = useMemo(() => pendingDraft(item, current), [item, current])
-  const [stored, setStored] = useTabValue<ClickUpEditorDraft>(
+  const [stored, setStored] = useTabValue(
     `tracker-content:${item.task.vendor}:${item.task.accountId}:${item.task.listId}:${item.task.id}`,
+    editorDraftSchema,
     fallback
   )
   const normalized = statusLocked
