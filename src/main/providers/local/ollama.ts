@@ -1,6 +1,10 @@
 import { UserFacingError } from '../../UserFacingError.ts'
 import type { ProviderModel } from '../../../shared/providers.ts'
-import type { ProviderRuntime } from '../ProviderRuntime.ts'
+import { providerEnvironment } from '../discovery.ts'
+import { OwnedProcess } from '../OwnedProcess.ts'
+import { requireExecutable } from '../ProviderRuntime.ts'
+import type { LocalCheck } from './LocalProvider.ts'
+import { homedir } from 'node:os'
 import { z } from 'zod'
 import {
   defaultContextWindow,
@@ -60,22 +64,34 @@ async function readOllamaModel(
   }
 }
 
-/** Reads the state of a local Ollama server, launching it first if `launch` is given. */
-export async function checkOllama(
-  runtime: ProviderRuntime,
-  port: number,
-  signal: AbortSignal,
-  launch?: () => void
-): Promise<void> {
+function serveOllama({ runtime, port, exited }: LocalCheck): void {
+  const child = new OwnedProcess({
+    executable: requireExecutable(runtime),
+    args: ['serve'],
+    env: {
+      ...providerEnvironment(),
+      OLLAMA_HOST: `127.0.0.1:${port}`,
+      OLLAMA_NO_CLOUD: '1'
+    },
+    cwd: homedir(),
+    output: 'ignore',
+    onExit: () => exited(child)
+  })
+  runtime.process = child
+  runtime.status.connection = 'owned'
+}
+
+export async function checkOllama(check: LocalCheck): Promise<void> {
+  const { runtime, port, signal, start } = check
   const readVersion = (): Promise<{ version: string }> =>
     requestLocalServer(port, '/api/version', ollamaVersionSchema, { signal })
   const { version } = await readVersion().catch(() => {
     signal.throwIfAborted()
-    if (!launch)
+    if (!start)
       throw new UserFacingError(
         'Ollama is not responding. Start its local server or check the configured port.'
       )
-    if (!runtime.process?.running) launch()
+    if (!runtime.process?.running) serveOllama(check)
     return waitForLocalServer('Ollama', readVersion, signal, () => {
       if (!runtime.process?.running)
         throw new UserFacingError('Ollama exited during startup. Check that its port is free.')
@@ -93,11 +109,9 @@ export async function checkOllama(
   const executable = await requestLocalServer(port, '/v1/models', openAiModelsSchema, { signal })
   const executableIds = new Set(executable.data.map(({ id }) => id))
   runtime.status.models = models.filter(({ id }) => executableIds.has(id))
-  runtime.status.allowance = null
   runtime.status.allowanceFailure = 'Local Ollama does not expose an account allowance.'
 }
 
-/** Confirms a model can call tools and returns the context window Codex may use. */
 export async function readOllamaModelMetadata(
   port: number,
   model: string

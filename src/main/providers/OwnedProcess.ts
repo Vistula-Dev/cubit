@@ -1,10 +1,10 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import type { z } from 'zod'
-import type { AgentRuntimeProcess, RuntimeMessageListener } from './AgentRuntimeProcess.ts'
+import type { ProviderProcess, RuntimeMessageListener } from './AgentRuntimeProcess.ts'
 import { ProviderChild, type ProviderChildOptions } from './ProviderChild.ts'
 import { rpcMessageSchema } from './runtimeMessages.ts'
 
-interface OwnedProcessOptions extends Pick<
+export interface OwnedProcessOptions extends Pick<
   ProviderChildOptions,
   'executable' | 'args' | 'env' | 'cwd' | 'onExit'
 > {
@@ -13,7 +13,7 @@ interface OwnedProcessOptions extends Pick<
 }
 
 /** A provider that speaks JSON lines. Its raw output is never logged or persisted. */
-export class OwnedProcess implements AgentRuntimeProcess {
+export class OwnedProcess implements ProviderProcess {
   private readonly child: ProviderChild
   private readonly listeners = new Set<RuntimeMessageListener>()
 
@@ -68,25 +68,9 @@ export class OwnedProcess implements AgentRuntimeProcess {
     this.child.endInput()
   }
 
-  initialized(): void {
-    this.child.write({ method: 'initialized' })
-  }
-
   onMessage(listener: RuntimeMessageListener): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
-  }
-
-  decline(id: number | string): void {
-    this.reply({ id, result: { decision: 'decline' } })
-  }
-
-  declineElicitation(id: number | string): void {
-    this.reply({ id, result: { action: 'decline', content: null } })
-  }
-
-  approve(id: number | string): void {
-    this.reply({ id, result: { decision: 'accept' } })
   }
 
   request<T>(

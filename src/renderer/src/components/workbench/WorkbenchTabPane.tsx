@@ -136,7 +136,7 @@ export function WorkbenchTabPane({
         <div
           aria-labelledby={`tab-${tab.id}`}
           className="absolute min-h-0 min-w-0 overflow-auto bg-background p-6"
-          data-workspace-group={tab.groupId}
+          data-workbench-group={tab.groupId}
           style={style}
           onFocusCapture={() => {
             if (!focused) tabs.focusView(tab.id, inner)

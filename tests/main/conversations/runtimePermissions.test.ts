@@ -44,14 +44,12 @@ async function answer(
       listener = next
       return () => {}
     },
-    request: async (name, _params, schema) =>
-      schema.parse(
-        name === 'thread/start'
-          ? { thread: { id: 'thread' } }
-          : name === 'turn/start'
-            ? { turn: { id: 'turn', status: 'inProgress' } }
-            : {}
-      ),
+    openThread: async () => ({ id: 'thread' }),
+    startTurn: async () => ({ id: 'turn', status: 'inProgress' }),
+    interruptTurn: async () => {},
+    closeThread: async () => {},
+    listSkills: async () => [],
+    supportsDelegation: async () => false,
     approve: () => (result = 'approved'),
     decline: () => (result = 'declined'),
     declineElicitation: () => {},

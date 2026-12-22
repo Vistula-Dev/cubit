@@ -18,14 +18,12 @@ import {
   type ConversationPermission,
   type PermissionDecision
 } from '../../shared/conversations.ts'
-import {
-  runtimeMessageSchema,
-  emptyResultSchema,
-  threadStartSchema,
-  turnStartSchema,
-  type FinishedTurnStatus
-} from '../providers/runtimeMessages.ts'
-import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
+import { runtimeMessageSchema, type FinishedTurnStatus } from '../providers/runtimeMessages.ts'
+import type {
+  AgentRuntimeProcess,
+  RuntimeApprovalPolicy,
+  RuntimeInput
+} from '../providers/AgentRuntimeProcess.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
 import { ActiveTurn } from './ActiveTurn.ts'
@@ -35,11 +33,6 @@ import type { TurnRequest } from './TurnRequest.ts'
 import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMethods.ts'
 
 type ChangeListener = (conversation: Conversation) => Promise<void> | void
-
-type TurnInput =
-  | { type: 'skill'; name: string; path: string }
-  | { type: 'text'; text: string }
-  | { type: 'image'; url: string }
 
 type ApprovalRequest = Extract<
   z.infer<typeof runtimeMessageSchema>,
@@ -207,12 +200,8 @@ export class RuntimeConversation {
         await this.finishStop(turn)
         return
       }
-      await this.process.request(
-        'turn/interrupt',
-        { threadId: this.record.provider.threadId, turnId: this.record.provider.turnId },
-        emptyResultSchema,
-        5000
-      )
+      const { threadId, turnId } = this.record.provider
+      await this.process.interruptTurn(threadId, turnId)
       let timer: ReturnType<typeof setTimeout> | undefined
       await Promise.race([
         turn.finished.promise,
@@ -298,8 +287,8 @@ export class RuntimeConversation {
   private async prepareAttachments(
     turn: ActiveTurn,
     { attachments, attachmentPolicy = getAttachmentPolicy(), saveAttachments }: TurnRequest
-  ): Promise<{ inputs: TurnInput[]; paths: string[] }> {
-    const inputs: TurnInput[] = []
+  ): Promise<{ inputs: RuntimeInput[]; paths: string[] }> {
+    const inputs: RuntimeInput[] = []
     const paths: string[] = []
     if (!attachments?.length) return { inputs, paths }
     const issue = attachmentsIssue(
@@ -333,13 +322,11 @@ export class RuntimeConversation {
         const connection = await request.connect(request.run?.target ?? this.record.target, signal)
         this.attachProcess(connection.process)
         const { threadId } = this.record.provider
-        const { thread } = await connection.process.request(
-          threadId ? 'thread/resume' : 'thread/start',
+        const thread = await connection.process.openThread(
           {
             cwd: request.cwd,
             sandbox: request.permission === 'restricted' ? 'read-only' : 'workspace-write',
             approvalPolicy: approvalPolicy(request.permission),
-            serviceName: 'cubit',
             developerInstructions: [request.developerInstructions, cubitMethodInstructions]
               .filter(Boolean)
               .join('\n\n'),
@@ -347,8 +334,6 @@ export class RuntimeConversation {
             ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {}),
             ...(threadId ? { threadId } : {})
           },
-          threadStartSchema,
-          15000,
           signal
         )
         this.record.provider.threadId = thread.id
@@ -369,7 +354,7 @@ export class RuntimeConversation {
     turn: ActiveTurn,
     request: TurnRequest,
     { connection, threadId, restoredFromHistory }: OpenThread,
-    attachments: { inputs: TurnInput[]; paths: string[] },
+    attachments: { inputs: RuntimeInput[]; paths: string[] },
     signal: AbortSignal
   ): Promise<void> {
     const current = request.prompt + executionInputContext(turn.record.executionInput)
@@ -377,7 +362,7 @@ export class RuntimeConversation {
       ? promptWithHistory(this.record.turns.slice(0, -1), current)
       : current
     const skills = request.method ? requestedSkills(request.method) : (request.skills ?? [])
-    const input: TurnInput[] = [
+    const input: RuntimeInput[] = [
       ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
       {
         type: 'text',
@@ -387,37 +372,26 @@ export class RuntimeConversation {
       },
       ...attachments.inputs
     ]
-    const started = await connection.process.request(
-      'turn/start',
+    const started = await connection.process.startTurn(
       {
         threadId,
+        cwd: request.cwd,
         approvalPolicy: approvalPolicy(request.permission),
-        sandboxPolicy:
-          request.permission === 'restricted'
-            ? { type: 'readOnly', networkAccess: false }
-            : {
-                type: 'workspaceWrite',
-                writableRoots: [request.cwd],
-                networkAccess: false,
-                excludeTmpdirEnvVar: true,
-                excludeSlashTmp: true
-              },
+        sandbox: request.permission === 'restricted' ? 'read-only' : 'workspace-write',
         input,
         ...(connection.model ? { model: connection.model } : {}),
         ...(connection.effort ? { effort: connection.effort } : {})
       },
-      turnStartSchema,
-      15000,
       signal
     )
-    this.record.provider.turnId = started.turn.id
+    this.record.provider.turnId = started.id
     if (turn.record.method) turn.record.method.dispatched = skills.map(({ id }) => id)
     await this.changed()
     turn.ready.resolve()
-    if (started.turn.status !== 'inProgress')
+    if (started.status !== 'inProgress')
       await this.finish(
-        started.turn.status,
-        started.turn.status === 'failed' ? 'Agent Runtime Turn failed.' : null
+        started.status,
+        started.status === 'failed' ? 'Agent Runtime Turn failed.' : null
       )
     else if (turn.record.status === 'starting') {
       turn.record.status = 'active'
@@ -665,7 +639,7 @@ function turnError(error: unknown): string {
 }
 
 /** When Codex asks. With `on-request` it changes files in the workspace without asking. */
-function approvalPolicy(permission: ConversationPermission): 'never' | 'on-request' | 'untrusted' {
+function approvalPolicy(permission: ConversationPermission): RuntimeApprovalPolicy {
   if (permission === 'alwaysAsk') return 'untrusted'
   return permission === 'allowSafe' ? 'on-request' : 'never'
 }

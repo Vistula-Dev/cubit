@@ -2,17 +2,16 @@ import { UserFacingError } from '../../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { ProviderModel } from '../../../shared/providers.ts'
-import type { AgentRuntimeProcess, RuntimeMessageListener } from '../AgentRuntimeProcess.ts'
-import type { EmittedRuntimeMessage } from '../runtimeMessages.ts'
-import {
-  resolveRuntimeSandbox,
-  runtimeInterruptSchema,
-  runtimeSkillsParamsSchema,
-  runtimeThreadIdSchema,
-  runtimeThreadParamsSchema,
-  runtimeTurnParamsSchema,
-  type RuntimeSandbox
-} from '../runtimeRequests.ts'
+import type {
+  OpenedThread,
+  OpenThreadRequest,
+  RuntimeInput,
+  RuntimeSandbox,
+  StartedTurn,
+  StartTurnRequest
+} from '../AgentRuntimeProcess.ts'
+import { RuntimeAdapter } from '../RuntimeAdapter.ts'
+import type { RuntimeSkill } from '../runtimeMessages.ts'
 import { ClaudeCodeTurn } from './ClaudeCodeTurn.ts'
 import { listClaudeSkills } from './claudeCodeSkills.ts'
 
@@ -54,8 +53,6 @@ const unsupportedTools = [
 ]
 const readOnlyTools = ['Read', 'Glob', 'Grep', 'Skill', 'Task']
 
-const resumeParamsSchema = runtimeThreadParamsSchema.extend({ threadId: z.uuid() })
-
 interface ClaudeThread {
   id: string
   cwd: string
@@ -75,16 +72,15 @@ export interface ClaudeCodeProcessOptions {
 }
 
 /**
- * Presents Claude Code as a Codex app-server runtime. Each Thread is a Claude Code session and
+ * Translates Claude Code for Cubit. Each Thread is a Claude Code session and
  * each Turn runs one `claude --print` process in stream-json mode.
  */
-export class ClaudeCodeProcess implements AgentRuntimeProcess {
+export class ClaudeCodeProcess extends RuntimeAdapter {
   private readonly options: ClaudeCodeProcessOptions
   private readonly threads = new Map<string, ClaudeThread>()
-  private readonly listeners = new Set<RuntimeMessageListener>()
-  private stopped = false
 
   constructor(options: ClaudeCodeProcessOptions) {
+    super()
     this.options = options
   }
 
@@ -96,24 +92,20 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
     return [...this.threads.values()].some(({ turn }) => turn?.active)
   }
 
-  onMessage(listener: RuntimeMessageListener): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
+  async interruptTurn(threadId: string, turnId: string): Promise<void> {
+    this.assertUsable()
+    const turn = this.threads.get(threadId)?.turn
+    if (turn?.id === turnId) turn.interrupt()
   }
 
-  async request<T>(
-    method: string,
-    params: object,
-    schema: z.ZodType<T>,
-    _timeout?: number,
-    signal?: AbortSignal
-  ): Promise<T> {
-    if (signal?.aborted) throw new UserFacingError('Provider operation cancelled.')
-    if (this.stopped) throw new UserFacingError('Provider is stopped.')
-    const result = schema.safeParse(await this.handle(method, params))
-    if (!result.success)
-      throw new UserFacingError('Provider response did not match the expected protocol.')
-    return result.data
+  async closeThread(threadId: string): Promise<void> {
+    this.assertUsable()
+    if (!this.threads.get(threadId)?.turn?.active) this.threads.delete(threadId)
+  }
+
+  async listSkills(cwd: string): Promise<RuntimeSkill[]> {
+    this.assertUsable()
+    return listClaudeSkills(cwd, this.options.configDirectory)
   }
 
   approve(id: number | string): void {
@@ -122,11 +114,6 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
 
   decline(id: number | string): void {
     this.respond(id, false)
-  }
-
-  // Claude Code has no MCP elicitation channel in print mode, so no elicitation is ever pending.
-  declineElicitation(): void {
-    return
   }
 
   async stop(): Promise<void> {
@@ -139,75 +126,29 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
     for (const { turn } of this.threads.values()) if (turn?.respond(String(id), allow)) return
   }
 
-  private emit(message: EmittedRuntimeMessage): boolean {
-    let handled = false
-    for (const listener of this.listeners) handled = listener(message) === true || handled
-    return handled
-  }
-
-  private async handle(method: string, params: object): Promise<unknown> {
-    switch (method) {
-      case 'thread/start':
-        return this.openThread(runtimeThreadParamsSchema.parse(params), randomUUID(), false)
-      case 'thread/resume': {
-        const resume = resumeParamsSchema.parse(params)
-        return this.openThread(resume, resume.threadId, true)
-      }
-      case 'turn/start':
-        return this.startTurn(runtimeTurnParamsSchema.parse(params))
-      case 'turn/interrupt': {
-        const { threadId, turnId } = runtimeInterruptSchema.parse(params)
-        const turn = this.threads.get(threadId)?.turn
-        if (turn?.id === turnId) turn.interrupt()
-        return {}
-      }
-      case 'thread/unsubscribe': {
-        const { threadId } = runtimeThreadIdSchema.parse(params)
-        if (!this.threads.get(threadId)?.turn?.active) this.threads.delete(threadId)
-        return {}
-      }
-      case 'skills/list': {
-        const { cwds } = runtimeSkillsParamsSchema.parse(params)
-        return {
-          data: await Promise.all(
-            cwds.map((cwd) => listClaudeSkills(cwd, this.options.configDirectory))
-          )
-        }
-      }
-      case 'experimentalFeature/list':
-        // Claude Code delegates natively through its Task tool.
-        return { data: [{ name: 'multi_agent', enabled: true, stage: 'stable' }], nextCursor: null }
-      default:
-        throw new UserFacingError('Claude Code does not support this request.')
-    }
-  }
-
-  private openThread(
-    params: z.infer<typeof runtimeThreadParamsSchema>,
-    id: string,
-    resumed: boolean
-  ): { thread: { id: string; cwd: string } } {
+  async openThread(request: OpenThreadRequest, signal?: AbortSignal): Promise<OpenedThread> {
+    this.assertUsable(signal)
+    const id = request.threadId ? z.uuid().parse(request.threadId) : randomUUID()
     const existing = this.threads.get(id)
     if (existing?.turn?.active)
       throw new UserFacingError('Claude Code Thread already has an active Turn.')
     this.threads.set(id, {
       id,
-      cwd: params.cwd,
-      sandbox: params.sandbox ?? 'read-only',
-      instructions: params.developerInstructions || undefined,
-      started: existing?.started ?? resumed
+      cwd: request.cwd,
+      sandbox: request.sandbox,
+      instructions: request.developerInstructions || undefined,
+      started: existing?.started ?? !!request.threadId
     })
-    return { thread: { id, cwd: params.cwd } }
+    return { id, cwd: request.cwd }
   }
 
-  private startTurn(params: z.infer<typeof runtimeTurnParamsSchema>): {
-    turn: { id: string; status: 'inProgress'; error: null }
-  } {
+  async startTurn(params: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn> {
+    this.assertUsable(signal)
     const thread = this.threads.get(params.threadId)
     if (!thread) throw new UserFacingError('Claude Code Thread is not open.')
     if (thread.turn?.active)
       throw new UserFacingError('Claude Code Thread already has an active Turn.')
-    const sandbox: RuntimeSandbox = resolveRuntimeSandbox(params.sandboxPolicy, thread.sandbox)
+    const sandbox = params.sandbox ?? thread.sandbox
     const args = [
       ...(this.options.args ?? []),
       '--print',
@@ -248,11 +189,11 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
       }
     })
     thread.turn = turn
-    return { turn: { id: turn.id, status: 'inProgress', error: null } }
+    return { id: turn.id, status: 'inProgress' }
   }
 }
 
-function turnContent(input: z.infer<typeof runtimeTurnParamsSchema>['input']): object[] {
+function turnContent(input: RuntimeInput[]): object[] {
   const skills = input.flatMap((item) => (item.type === 'skill' ? [item.name] : []))
   const content: object[] = skills.length
     ? [

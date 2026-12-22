@@ -2,7 +2,7 @@ import { app, BrowserWindow, shell, type Event, type RenderProcessGoneDetails } 
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { is } from '@electron-toolkit/utils'
-import icon from '../../resources/favicon.png?asset'
+import icon from '../../../resources/favicon.png?asset'
 import type { WorkbenchWindowRequest } from '../../shared/workbenchWindows.ts'
 import { registerWorkspaceBrowser } from './registerWorkspaceBrowser.ts'
 import { registerSpellchecking } from './registerSpellchecking.ts'

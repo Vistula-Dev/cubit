@@ -2,7 +2,8 @@ import { homedir } from 'node:os'
 import { UserFacingError } from '../../UserFacingError.ts'
 import { providerEnvironment } from '../discovery.ts'
 import { OwnedProcess } from '../OwnedProcess.ts'
-import { requireExecutable, type ProviderRuntime } from '../ProviderRuntime.ts'
+import { requireExecutable } from '../ProviderRuntime.ts'
+import type { LocalCheck } from './LocalProvider.ts'
 import { z } from 'zod'
 import {
   defaultContextWindow,
@@ -73,13 +74,7 @@ async function runLmStudioCommand(
   }
 }
 
-/** Reads the state of a local LM Studio server, starting it first if `start` is set. */
-export async function checkLmStudio(
-  runtime: ProviderRuntime,
-  port: number,
-  signal: AbortSignal,
-  start: boolean
-): Promise<void> {
+export async function checkLmStudio({ runtime, port, signal, start }: LocalCheck): Promise<void> {
   const readModels = (): Promise<z.infer<typeof lmStudioModelsSchema>> =>
     requestLocalServer(port, '/api/v1/models', lmStudioModelsSchema, { signal })
   const { models } = await readModels().catch(async () => {
@@ -120,11 +115,9 @@ export async function checkLmStudio(
             : null
       }
     }))
-  runtime.status.allowance = null
   runtime.status.allowanceFailure = 'Local LM Studio does not expose an account allowance.'
 }
 
-/** Confirms a model can call tools and returns the context window Codex may use. */
 export async function readLmStudioModelMetadata(
   port: number,
   model: string

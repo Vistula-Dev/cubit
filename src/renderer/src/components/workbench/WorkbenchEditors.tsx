@@ -163,7 +163,7 @@ function useWorkbenchDrop(
     }
   }, [])
   const target = (event: React.DragEvent<HTMLDivElement>): DropPlacement | null => {
-    const element = (event.target as Element).closest<HTMLElement>('[data-workspace-group]')
+    const element = (event.target as Element).closest<HTMLElement>('[data-workbench-group]')
     const groupId = element?.dataset.workbenchGroup
     const frame = groups.find(({ node }) => node.id === groupId)
     const box = container.current?.getBoundingClientRect()
@@ -279,7 +279,7 @@ function EditorGroupFrame({
           .map(({ id }) => `panel-${id}`)
           .join(' ') || undefined
       }
-      data-workspace-group={group.id}
+      data-workbench-group={group.id}
       hidden={!!tabs.session.maximizedGroupId && tabs.session.maximizedGroupId !== group.id}
       onPointerDown={() => tabs.setSession((current) => ({ ...current, activeGroupId: group.id }))}
       className={`absolute flex min-h-0 min-w-0 flex-col border border-foreground-secondary/20 ${!tabs.session.tabs.length && !group.keepEmpty ? 'invisible' : ''} ${tabs.session.activeGroupId === group.id ? 'ring-1 ring-inset ring-foreground-secondary/40' : ''}`}
@@ -375,7 +375,7 @@ export function WorkbenchEditors(props: WorkbenchEditorsProps): React.JSX.Elemen
   return (
     <div
       aria-label="Workspace editors"
-      data-workspace-group={tabs.session.activeGroupId}
+      data-workbench-group={tabs.session.activeGroupId}
       className="relative min-h-0 flex-1 overflow-hidden"
       ref={container}
       {...handlers}

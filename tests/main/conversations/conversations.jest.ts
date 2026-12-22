@@ -22,7 +22,7 @@ import {
   temporaryPersistence
 } from '../../support/persistence.ts'
 import { RuntimeConversation } from '../../../src/main/conversations/RuntimeConversation.ts'
-import { OwnedProcess } from '../../../src/main/providers/OwnedProcess.ts'
+import { CodexProcess } from '../../../src/main/providers/codex/CodexProcess.ts'
 import { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../../../src/main/projects/ProjectService.ts'
 import {
@@ -41,7 +41,7 @@ const executeFile = promisify(execFile)
 afterAll(removeTemporaryPersistence)
 
 interface ConversationFixture {
-  child: OwnedProcess
+  child: CodexProcess
   events: ConversationEvent[]
   service: ConversationService
   skillEvents: Array<{
@@ -1940,7 +1940,7 @@ test('planning cancellation, estimate errors and restart recovery never start th
   let estimates = 0
   let connections = 0
   let released = 0
-  let retryChild: OwnedProcess | undefined
+  let retryChild: CodexProcess | undefined
   await persistence.update((state) => ({
     ok: true,
     value: {

@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { z } from 'zod'
 import { AntigravityProcess } from '../../../src/main/providers/antigravity/AntigravityProcess.ts'
 import {
   acpPermissionOutcome,
@@ -359,7 +358,7 @@ async function withFakeAgy(
 test('AntigravityProcess rejects unsupported versions even without a probe', async () => {
   await withFakeAgy('old', async (runtime, dir) => {
     await assert.rejects(
-      runtime.request('thread/start', { cwd: dir }, z.unknown()),
+      runtime.openThread({ cwd: dir, approvalPolicy: 'on-request', sandbox: 'read-only' }),
       /or newer is required/
     )
   })
@@ -367,11 +366,12 @@ test('AntigravityProcess rejects unsupported versions even without a probe', asy
 
 test('interrupt during model setup prevents prompt dispatch', { timeout: 10000 }, async () => {
   await withFakeAgy('model-echo', async (runtime, dir) => {
-    const { thread } = await runtime.request(
-      'thread/start',
-      { cwd: dir, model: 'gemini-3-flash' },
-      z.object({ thread: z.object({ id: z.string() }) })
-    )
+    const thread = await runtime.openThread({
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only',
+      model: 'gemini-3-flash'
+    })
     const messages: RecordedMessage[] = []
     const done = new Promise<void>((resolve) => {
       runtime.onMessage((raw) => {
@@ -381,12 +381,12 @@ test('interrupt during model setup prevents prompt dispatch', { timeout: 10000 }
         return true
       })
     })
-    const { turn } = await runtime.request(
-      'turn/start',
-      { threadId: thread.id, input: [{ type: 'text', text: 'cancel me' }] },
-      z.object({ turn: z.object({ id: z.string() }) })
-    )
-    await runtime.request('turn/interrupt', { threadId: thread.id, turnId: turn.id }, z.object({}))
+    const turn = await runtime.startTurn({
+      threadId: thread.id,
+      cwd: dir,
+      input: [{ type: 'text', text: 'cancel me' }]
+    })
+    await runtime.interruptTurn(thread.id, turn.id)
     await done
     assert.deepEqual(
       messages.map(({ method }) => method),
@@ -422,11 +422,11 @@ test('AntigravityProcess probes version, authentication, and models over ACP', a
 
 test('AntigravityProcess streams text, thoughts, tools, and approvals during a Turn', async () => {
   await withFakeAgy('ok', async (runtime, dir) => {
-    const { thread } = await runtime.request(
-      'thread/start',
-      { cwd: dir, sandbox: 'workspace-write' },
-      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
-    )
+    const thread = await runtime.openThread({
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'workspace-write'
+    })
     const messages: RecordedMessage[] = []
     await new Promise<void>((resolve, reject) => {
       runtime.onMessage((raw) => {
@@ -437,16 +437,13 @@ test('AntigravityProcess streams text, thoughts, tools, and approvals during a T
         return true
       })
       void runtime
-        .request(
-          'turn/start',
-          {
-            threadId: thread.id,
-            input: [{ type: 'text', text: 'Go' }],
-            model: 'gemini-3-flash',
-            effort: 'high'
-          },
-          z.object({ turn: z.object({ id: z.string(), status: z.string() }) })
-        )
+        .startTurn({
+          threadId: thread.id,
+          cwd: dir,
+          input: [{ type: 'text', text: 'Go' }],
+          model: 'gemini-3-flash',
+          effort: 'high'
+        })
         .catch(reject)
     })
 
@@ -468,11 +465,11 @@ test('AntigravityProcess streams text, thoughts, tools, and approvals during a T
 
 test('AntigravityProcess blocks out-of-workspace edits and supports turn/interrupt', async () => {
   await withFakeAgy('outside', async (runtime, dir) => {
-    const { thread } = await runtime.request(
-      'thread/start',
-      { cwd: dir, sandbox: 'workspace-write' },
-      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
-    )
+    const thread = await runtime.openThread({
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'workspace-write'
+    })
     const messages: RecordedMessage[] = []
     await new Promise<void>((resolve, reject) => {
       runtime.onMessage((raw) => {
@@ -482,11 +479,11 @@ test('AntigravityProcess blocks out-of-workspace edits and supports turn/interru
         return true
       })
       void runtime
-        .request(
-          'turn/start',
-          { threadId: thread.id, input: [{ type: 'text', text: 'Edit outside' }] },
-          z.object({ turn: z.object({ id: z.string() }) })
-        )
+        .startTurn({
+          threadId: thread.id,
+          cwd: dir,
+          input: [{ type: 'text', text: 'Edit outside' }]
+        })
         .catch(reject)
     })
     assert.ok(!messages.some(({ method }) => method === 'item/fileChange/requestApproval'))
@@ -498,11 +495,11 @@ test('AntigravityProcess blocks out-of-workspace edits and supports turn/interru
   })
 
   await withFakeAgy('hang', async (runtime, dir) => {
-    const { thread } = await runtime.request(
-      'thread/start',
-      { cwd: dir, sandbox: 'read-only' },
-      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
-    )
+    const thread = await runtime.openThread({
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only'
+    })
     let turnId = ''
     const messages: RecordedMessage[] = []
     await new Promise<void>((resolve, reject) => {
@@ -510,18 +507,14 @@ test('AntigravityProcess blocks out-of-workspace edits and supports turn/interru
         const message = raw as RecordedMessage
         messages.push(message)
         if (message.method === 'item/agentMessage/delta' && turnId) {
-          void runtime.request('turn/interrupt', { threadId: thread.id, turnId }, z.object({}))
+          void runtime.interruptTurn(thread.id, turnId)
         }
         if (message.method === 'turn/completed') resolve()
         return true
       })
       void runtime
-        .request(
-          'turn/start',
-          { threadId: thread.id, input: [{ type: 'text', text: 'Wait' }] },
-          z.object({ turn: z.object({ id: z.string() }) })
-        )
-        .then(({ turn }) => {
+        .startTurn({ threadId: thread.id, cwd: dir, input: [{ type: 'text', text: 'Wait' }] })
+        .then((turn) => {
           turnId = turn.id
         })
         .catch(reject)
@@ -533,11 +526,11 @@ test('AntigravityProcess blocks out-of-workspace edits and supports turn/interru
 
 test('AntigravityProcess extracts JSON output when outputSchema is provided', async () => {
   await withFakeAgy('json', async (runtime, dir) => {
-    const { thread } = await runtime.request(
-      'thread/start',
-      { cwd: dir, sandbox: 'read-only' },
-      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
-    )
+    const thread = await runtime.openThread({
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only'
+    })
     const messages: RecordedMessage[] = []
     await new Promise<void>((resolve, reject) => {
       runtime.onMessage((raw) => {
@@ -547,15 +540,12 @@ test('AntigravityProcess extracts JSON output when outputSchema is provided', as
         return true
       })
       void runtime
-        .request(
-          'turn/start',
-          {
-            threadId: thread.id,
-            input: [{ type: 'text', text: 'Return JSON' }],
-            outputSchema: { type: 'object', properties: { ok: { type: 'boolean' } } }
-          },
-          z.object({ turn: z.object({ id: z.string() }) })
-        )
+        .startTurn({
+          threadId: thread.id,
+          cwd: dir,
+          input: [{ type: 'text', text: 'Return JSON' }],
+          outputSchema: { type: 'object', properties: { ok: { type: 'boolean' } } }
+        })
         .catch(reject)
     })
     const agentMessage = messages
@@ -694,7 +684,7 @@ test('listAntigravitySkills applies project and global priority order', async ()
     await writeSkill(join(userHome, 'custom-skills'), 'tilde-skill', 'from tilde skills.json')
 
     const result = await listAntigravitySkills(cwd, geminiHome, userHome)
-    const byName = new Map(result.skills.map((skill) => [skill.name, skill]))
+    const byName = new Map(result.map((skill) => [skill.name, skill]))
     assert.equal(byName.get('shared')?.description, 'gemini')
     assert.equal(byName.get('repo-only')?.description, 'from .agent')
     assert.equal(byName.get('global-agent-skill')?.description, 'from ~/.agents')
@@ -717,33 +707,34 @@ test('provider updates detect native Antigravity CLI installations', () => {
 
 test('AntigravityProcess authenticates before session/new when probe was not called', async () => {
   await withFakeAgy('require-auth', async (runtime, dir) => {
-    const started = await runtime.request(
-      'thread/start',
-      { cwd: dir },
-      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
-    )
-    assert.equal(started.thread.id, 'sess-1')
+    const started = await runtime.openThread({
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only'
+    })
+    assert.equal(started.id, 'sess-1')
   })
 })
 
 test('AntigravityProcess resumes via session/resume and falls back to session/load without sessionId in response', async () => {
-  const resumeSchema = z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
   await withFakeAgy('ok', async (runtime, dir) => {
-    const resumed = await runtime.request(
-      'thread/resume',
-      { threadId: 'sess-existing', cwd: dir },
-      resumeSchema
-    )
-    assert.equal(resumed.thread.id, 'sess-existing')
+    const resumed = await runtime.openThread({
+      threadId: 'sess-existing',
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only'
+    })
+    assert.equal(resumed.id, 'sess-existing')
   })
 
   await withFakeAgy('load-fallback', async (runtime, dir) => {
-    const loaded = await runtime.request(
-      'thread/resume',
-      { threadId: 'sess-loaded', cwd: dir },
-      resumeSchema
-    )
-    assert.equal(loaded.thread.id, 'sess-loaded')
+    const loaded = await runtime.openThread({
+      threadId: 'sess-loaded',
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only'
+    })
+    assert.equal(loaded.id, 'sess-loaded')
   })
 })
 
@@ -755,18 +746,19 @@ test('AntigravityProcess rejects requests when stopped', async () => {
   })
   await runtime.stop()
   await assert.rejects(
-    runtime.request('thread/start', { cwd: tmpdir() }, z.unknown()),
+    runtime.openThread({ cwd: tmpdir(), approvalPolicy: 'on-request', sandbox: 'read-only' }),
     /Provider is stopped\./
   )
 })
 
 test('AntigravityProcess applies model from thread/start, blocks outside reads, forwards read-only execute approvals, and masks RPC errors', async () => {
   await withFakeAgy('model-echo', async (runtime, dir) => {
-    const { thread } = await runtime.request(
-      'thread/start',
-      { cwd: dir, sandbox: 'read-only', model: 'gemini-3-flash' },
-      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
-    )
+    const thread = await runtime.openThread({
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only',
+      model: 'gemini-3-flash'
+    })
     const messages: RecordedMessage[] = []
     await new Promise<void>((resolve, reject) => {
       runtime.onMessage((raw) => {
@@ -776,11 +768,11 @@ test('AntigravityProcess applies model from thread/start, blocks outside reads, 
         return true
       })
       void runtime
-        .request(
-          'turn/start',
-          { threadId: thread.id, input: [{ type: 'text', text: 'Which model?' }] },
-          z.object({ turn: z.object({ id: z.string() }) })
-        )
+        .startTurn({
+          threadId: thread.id,
+          cwd: dir,
+          input: [{ type: 'text', text: 'Which model?' }]
+        })
         .catch(reject)
     })
     const completed = messages
@@ -791,11 +783,11 @@ test('AntigravityProcess applies model from thread/start, blocks outside reads, 
   })
 
   await withFakeAgy('read-outside', async (runtime, dir) => {
-    const { thread } = await runtime.request(
-      'thread/start',
-      { cwd: dir, sandbox: 'read-only' },
-      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
-    )
+    const thread = await runtime.openThread({
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only'
+    })
     const messages: RecordedMessage[] = []
     await new Promise<void>((resolve, reject) => {
       runtime.onMessage((raw) => {
@@ -805,11 +797,11 @@ test('AntigravityProcess applies model from thread/start, blocks outside reads, 
         return true
       })
       void runtime
-        .request(
-          'turn/start',
-          { threadId: thread.id, input: [{ type: 'text', text: 'Read outside' }] },
-          z.object({ turn: z.object({ id: z.string() }) })
-        )
+        .startTurn({
+          threadId: thread.id,
+          cwd: dir,
+          input: [{ type: 'text', text: 'Read outside' }]
+        })
         .catch(reject)
     })
     const toolDone = messages
@@ -820,11 +812,11 @@ test('AntigravityProcess applies model from thread/start, blocks outside reads, 
   })
 
   await withFakeAgy('read-only-exec', async (runtime, dir) => {
-    const { thread } = await runtime.request(
-      'thread/start',
-      { cwd: dir, sandbox: 'read-only' },
-      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
-    )
+    const thread = await runtime.openThread({
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only'
+    })
     const messages: RecordedMessage[] = []
     await new Promise<void>((resolve, reject) => {
       runtime.onMessage((raw) => {
@@ -837,11 +829,11 @@ test('AntigravityProcess applies model from thread/start, blocks outside reads, 
         return true
       })
       void runtime
-        .request(
-          'turn/start',
-          { threadId: thread.id, input: [{ type: 'text', text: 'List repo files' }] },
-          z.object({ turn: z.object({ id: z.string() }) })
-        )
+        .startTurn({
+          threadId: thread.id,
+          cwd: dir,
+          input: [{ type: 'text', text: 'List repo files' }]
+        })
         .catch(reject)
     })
     const approval = messages.find(
@@ -857,11 +849,11 @@ test('AntigravityProcess applies model from thread/start, blocks outside reads, 
   })
 
   await withFakeAgy('rpc-error', async (runtime, dir) => {
-    const { thread } = await runtime.request(
-      'thread/start',
-      { cwd: dir, sandbox: 'read-only' },
-      z.object({ thread: z.object({ id: z.string(), cwd: z.string() }) })
-    )
+    const thread = await runtime.openThread({
+      cwd: dir,
+      approvalPolicy: 'on-request',
+      sandbox: 'read-only'
+    })
     const messages: RecordedMessage[] = []
     await new Promise<void>((resolve, reject) => {
       runtime.onMessage((raw) => {
@@ -871,11 +863,7 @@ test('AntigravityProcess applies model from thread/start, blocks outside reads, 
         return true
       })
       void runtime
-        .request(
-          'turn/start',
-          { threadId: thread.id, input: [{ type: 'text', text: 'Fail' }] },
-          z.object({ turn: z.object({ id: z.string() }) })
-        )
+        .startTurn({ threadId: thread.id, cwd: dir, input: [{ type: 'text', text: 'Fail' }] })
         .catch(reject)
     })
     const turnDone = messages.find(({ method }) => method === 'turn/completed')

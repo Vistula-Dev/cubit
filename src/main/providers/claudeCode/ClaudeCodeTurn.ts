@@ -5,7 +5,7 @@ import type {
   FinishedTurnStatus,
   TurnNotification
 } from '../runtimeMessages.ts'
-import { type RuntimeSandbox } from '../runtimeRequests.ts'
+import type { RuntimeSandbox } from '../AgentRuntimeProcess.ts'
 import { isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
 import {
   claudeCanUseToolSchema,

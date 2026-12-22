@@ -3,12 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { providerEnvironment } from '../discovery.ts'
 import type { LocalModelMetadata } from '../local/localServer.ts'
-import { OwnedProcess } from '../OwnedProcess.ts'
-import { codexInitializeParams, initializeSchema } from '../runtimeMessages.ts'
+import { CodexProcess } from './CodexProcess.ts'
 
 interface CodexReadOnlyProcess {
   close: () => Promise<void>
-  process: OwnedProcess
+  process: CodexProcess
 }
 
 const baseInstructions = `You are a read-only repository analyst.
@@ -53,7 +52,7 @@ export async function startCodexReadOnlyProcess(
       ]
     })
   )
-  const child = new OwnedProcess({
+  const child = new CodexProcess({
     executable,
     args: [
       'app-server',
@@ -93,12 +92,10 @@ export async function startCodexReadOnlyProcess(
       GIT_CONFIG_KEY_0: 'safe.directory',
       GIT_CONFIG_VALUE_0: '*'
     },
-    cwd: tmpdir(),
-    output: 'rpc'
+    cwd: tmpdir()
   })
   try {
-    await child.request('initialize', codexInitializeParams, initializeSchema, 15_000, signal)
-    child.initialized()
+    await child.initialize(signal)
     return {
       process: child,
       close: async () => {

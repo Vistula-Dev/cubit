@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { OwnedProcess } from '../../src/main/providers/OwnedProcess.ts'
+import { CodexProcess } from '../../src/main/providers/codex/CodexProcess.ts'
 
 type FakeScenario =
   | 'conversations'
@@ -19,14 +19,13 @@ export function startFakeCodex(
   scenario: FakeScenario,
   directory: string,
   { env = process.env, stopped = () => {} }: FakeOptions = {}
-): OwnedProcess {
+): CodexProcess {
   const script = join(process.cwd(), 'tests', 'support', 'fakes', `${scenario}.ts`)
-  return new OwnedProcess({
+  return new CodexProcess({
     executable: process.execPath,
     args: [script],
     env,
     cwd: directory,
-    output: 'rpc',
     onExit: stopped
   })
 }

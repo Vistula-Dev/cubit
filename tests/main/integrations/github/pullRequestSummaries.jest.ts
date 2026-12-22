@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generatePullRequestSummaries } from '../../../../src/main/integrations/github/generatePullRequestSummaries.ts'
-import type { OwnedProcess } from '../../../../src/main/providers/OwnedProcess.ts'
+import type { CodexProcess } from '../../../../src/main/providers/codex/CodexProcess.ts'
 import type { PullRequestSummaryInput } from '../../../../src/main/integrations/github/pullRequestDescription.ts'
 import { startFakeCodex } from '../../../support/startFakeCodex.ts'
 
@@ -11,7 +11,7 @@ test.each([false, true])(
   'PR summaries use read-only evidence and validate model output (invalid=%s)',
   async (invalid) => {
     const directory = await mkdtemp(join(tmpdir(), 'cubit-pr-summary-test-'))
-    const children: OwnedProcess[] = []
+    const children: CodexProcess[] = []
     try {
       const input: PullRequestSummaryInput = {
         projectId: randomUUID(),

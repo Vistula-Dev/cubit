@@ -1,30 +1,81 @@
-import type { z } from 'zod'
+import type { FinishedTurnStatus, RuntimeSkill } from './runtimeMessages.ts'
 
 export type RuntimeMessageListener = (message: unknown) => boolean | void
 
-/**
- * The app-server surface every Agent Runtime exposes to conversations and Agent Runs.
- * Codex implements it natively; other runtimes adapt their own protocol onto it.
- */
-export interface AgentRuntimeProcess {
+export type RuntimeSandbox = 'read-only' | 'workspace-write'
+export type RuntimeApprovalPolicy = 'never' | 'on-request' | 'untrusted'
+
+export type RuntimeInput =
+  | { type: 'text'; text: string }
+  | { type: 'image'; url: string }
+  | { type: 'skill'; name: string; path?: string }
+
+export interface OpenThreadRequest {
+  /** The Thread to continue. A new one starts without it. */
+  threadId?: string
+  cwd: string
+  sandbox: RuntimeSandbox
+  approvalPolicy: RuntimeApprovalPolicy
+  developerInstructions?: string
+  model?: string
+  modelProvider?: string
+  /** Makes a Thread that Codex does not keep, for work that is not part of a Conversation. */
+  temporary?: { source: string; config: object }
+}
+
+/** The Thread as the runtime reports it; adapters leave out what they do not know. */
+export interface OpenedThread {
+  id: string
+  cwd?: string | null
+  model?: string | null
+  modelProvider?: string | null
+}
+
+export interface StartTurnRequest {
+  threadId: string
+  /** The workspace that a writing Turn may change. */
+  cwd: string
+  input: RuntimeInput[]
+  /** Replaces the sandbox with which the Thread was opened. */
+  sandbox?: RuntimeSandbox
+  approvalPolicy?: RuntimeApprovalPolicy
+  model?: string
+  effort?: string
+  outputSchema?: object
+  metadata?: Record<string, string>
+}
+
+export interface StartedTurn {
+  id: string
+  status: FinishedTurnStatus | 'inProgress'
+  error?: { message: string } | null
+}
+
+/** A process that belongs to a provider. */
+export interface ProviderProcess {
   readonly running: boolean
   /** Whether a Turn is running, where the runtime can tell. */
   readonly busy?: boolean
+  stop: () => Promise<void>
+}
+
+/**
+ * What Conversations and Agent Runs need from an Agent Runtime. Its messages have the form of the
+ * Codex app-server protocol; other runtimes translate their own events into it.
+ */
+export interface AgentRuntimeProcess extends ProviderProcess {
   onMessage: (listener: RuntimeMessageListener) => () => void
-  /**
-   * `timeout` limits the wait for a Codex reply only; the adapters of other runtimes set their own
-   * limits. `signal` may be checked only before the request starts.
-   */
-  request: <T>(
-    method: string,
-    params: object,
-    schema: z.ZodType<T>,
-    timeout?: number,
-    signal?: AbortSignal
-  ) => Promise<T>
+  openThread: (request: OpenThreadRequest, signal?: AbortSignal) => Promise<OpenedThread>
+  startTurn: (request: StartTurnRequest, signal?: AbortSignal) => Promise<StartedTurn>
+  interruptTurn: (threadId: string, turnId: string) => Promise<void>
+  closeThread: (threadId: string) => Promise<void>
+  listSkills: (cwd: string, reload: boolean) => Promise<RuntimeSkill[]>
+  /** Whether agents can start other agents, which some skills depend on. */
+  supportsDelegation: () => Promise<boolean>
+  /** The items of every Turn of a Thread, where the runtime can read them back. */
+  readThreadItems?: (threadId: string) => Promise<unknown[][]>
   /** Answers to a request. They do nothing once the process has stopped. */
   approve: (id: number | string) => void
   decline: (id: number | string) => void
   declineElicitation: (id: number | string) => void
-  stop: () => Promise<void>
 }

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
-import type { RuntimeSandbox } from '../../../src/main/providers/runtimeRequests.ts'
+import type { RuntimeSandbox } from '../../../src/main/providers/AgentRuntimeProcess.ts'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { z } from 'zod'
 import { ClaudeCodeProcess } from '../../../src/main/providers/claudeCode/ClaudeCodeProcess.ts'
 import { ClaudeCodeTurn } from '../../../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
 import { commandActions, toolItem } from '../../../src/main/providers/claudeCode/claudeCodeItems.ts'
@@ -202,7 +201,7 @@ test('Claude Code skills come from personal and project skill directories', asyn
     await write(join(directory, 'repo', '.claude', 'skills'), 'local', 'Only project')
     const result = await listClaudeSkills(join(directory, 'repo'), join(directory, 'config'))
     assert.deepEqual(
-      result.skills.map(({ name, description, scope }) => [name, description, scope]).sort(),
+      result.map(({ name, description, scope }) => [name, description, scope]).sort(),
       [
         ['local', 'Only project', 'repo'],
         ['shared', 'Personal', 'user']
@@ -333,16 +332,17 @@ lines.on('close', () => process.exit(0))`
     configDirectory: directory
   })
   try {
-    const { thread } = await runtime.request(
-      'thread/start',
-      { cwd: directory, sandbox: 'workspace-write' },
-      z.object({ thread: z.object({ id: z.string() }) })
-    )
-    const runToEnd = async (sandbox: 'readOnly' | 'workspaceWrite'): Promise<void> => {
+    const thread = await runtime.openThread({
+      cwd: directory,
+      approvalPolicy: 'on-request',
+      sandbox: 'workspace-write'
+    })
+    const runToEnd = async (sandbox: RuntimeSandbox): Promise<void> => {
       const params = {
         threadId: thread.id,
-        input: [{ type: 'text', text: 'Go' }],
-        sandboxPolicy: { type: sandbox }
+        cwd: directory,
+        input: [{ type: 'text' as const, text: 'Go' }],
+        sandbox
       }
       const finished = new Promise<void>((resolve) => {
         const unsubscribe = runtime.onMessage((message) => {
@@ -351,15 +351,12 @@ lines.on('close', () => process.exit(0))`
           resolve()
         })
       })
-      await runtime.request('turn/start', params, z.object({}))
-      await assert.rejects(
-        runtime.request('turn/start', params, z.object({})),
-        /already has an active Turn/
-      )
+      await runtime.startTurn(params)
+      await assert.rejects(runtime.startTurn(params), /already has an active Turn/)
       await finished
     }
-    await runToEnd('readOnly')
-    await runToEnd('workspaceWrite')
+    await runToEnd('read-only')
+    await runToEnd('workspace-write')
     const [first, second] = (await readFile(log, 'utf8'))
       .trim()
       .split('\n')

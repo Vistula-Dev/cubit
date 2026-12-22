@@ -1,11 +1,11 @@
 import type { ProviderModel } from '../../../shared/providers.ts'
 import { UserFacingError } from '../../UserFacingError.ts'
-import type { AgentRuntimeProcess } from '../AgentRuntimeProcess.ts'
+import type { OwnedProcess } from '../OwnedProcess.ts'
 import { modelsPageSchema } from '../runtimeMessages.ts'
 
 /** Reads every page of the Codex model catalog. */
 export async function listCodexModels(
-  process: AgentRuntimeProcess,
+  process: Pick<OwnedProcess, 'request'>,
   signal: AbortSignal
 ): Promise<ProviderModel[]> {
   const models = new Map<string, ProviderModel>()

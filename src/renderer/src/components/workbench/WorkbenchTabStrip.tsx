@@ -215,7 +215,7 @@ function WorkbenchTabButton(props: WorkbenchTabButtonProps): React.JSX.Element {
         ref={element}
         style={tab.pinned ? { left: pinnedLeft } : undefined}
         data-pinned-tab={tab.pinned || undefined}
-        data-workspace-tab={tab.id}
+        data-workbench-tab={tab.id}
         onContextMenu={(event) => {
           event.preventDefault()
           setMenuOpened(true)
@@ -335,10 +335,10 @@ function useWorkbenchTabStrip({
       const bounds = event.currentTarget.getBoundingClientRect()
       if (event.clientX < bounds.left + 30) event.currentTarget.scrollLeft -= 20
       else if (event.clientX > bounds.right - 30) event.currentTarget.scrollLeft += 20
-      const hovered = (event.target as Element).closest<HTMLElement>('[data-workspace-tab]')
+      const hovered = (event.target as Element).closest<HTMLElement>('[data-workbench-tab]')
       const target =
         hovered ??
-        [...event.currentTarget.querySelectorAll<HTMLElement>('[data-workspace-tab]')].at(-1)
+        [...event.currentTarget.querySelectorAll<HTMLElement>('[data-workbench-tab]')].at(-1)
       if (!target) return
       const tabBounds = target.getBoundingClientRect()
       const left =

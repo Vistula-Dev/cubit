@@ -1,12 +1,6 @@
 import { z } from 'zod'
 import type { Conversation } from '../../shared/conversations.ts'
 
-export const citationThreadSchema = z.object({
-  thread: z.object({
-    turns: z.array(z.object({ items: z.array(z.unknown()).max(10_000) })).max(10_000)
-  })
-})
-
 const agentMessage = z.object({ type: z.literal('agentMessage'), text: z.string().max(1_000_000) })
 const searchResults = z.object({
   type: z.literal('webSearch'),
@@ -21,11 +15,12 @@ export function missingSearchCitations(turn: Conversation['turns'][number]): boo
 
 export function recoverSearchCitations(
   conversation: Conversation,
-  thread: z.infer<typeof citationThreadSchema>
+  /** The items of each Turn in the history of the provider. */
+  history: unknown[][]
 ): Array<{ turnId: string; results: unknown[] }> {
   return conversation.turns.flatMap((turn) => {
     if (!missingSearchCitations(turn)) return []
-    const candidates = thread.thread.turns.filter(({ items }) =>
+    const candidates = history.filter((items) =>
       items.some((item) => {
         const message = agentMessage.safeParse(item)
         return (
@@ -36,7 +31,7 @@ export function recoverSearchCitations(
       })
     )
     if (candidates.length !== 1) return []
-    const results = candidates[0].items.flatMap((item) => {
+    const results = candidates[0].flatMap((item) => {
       const parsed = searchResults.safeParse(item)
       return parsed.success ? (parsed.data.results ?? []) : []
     })

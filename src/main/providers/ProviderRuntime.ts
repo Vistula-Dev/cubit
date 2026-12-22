@@ -1,6 +1,6 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import type { ProviderId, ProviderStatus } from '../../shared/providers.ts'
-import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
+import type { ProviderProcess } from './AgentRuntimeProcess.ts'
 import type { ProviderUpdate } from './ProviderUpdates.ts'
 
 /** What Cubit currently knows about one provider and the process it started for it. */
@@ -10,7 +10,7 @@ export interface ProviderRuntime {
     'config' | 'running' | 'busy' | 'available' | 'update' | 'hasCredential' | 'secureStorage'
   >
   update?: ProviderUpdate
-  process?: AgentRuntimeProcess
+  process?: ProviderProcess
   controller?: AbortController
   /** The check or update in progress. */
   operation?: Promise<void>
@@ -35,6 +35,12 @@ export function newProviderRuntime(id: ProviderId): ProviderRuntime {
       checkedAt: null
     }
   }
+}
+
+/** Forgets the account limits, which a stopped or failed provider cannot confirm. */
+export function clearAllowance({ status }: ProviderRuntime): void {
+  status.allowance = null
+  status.allowanceCheckedAt = null
 }
 
 export function requireExecutable({ status }: ProviderRuntime): string {

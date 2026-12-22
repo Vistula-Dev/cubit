@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { OwnedProcess } from '../../../src/main/providers/OwnedProcess.ts'
+import { CodexProcess } from '../../../src/main/providers/codex/CodexProcess.ts'
 import type {
   Idea,
   IdeaReply,
@@ -25,7 +25,7 @@ let directory: string
 let persistence: PersistenceService
 let conversations: ConversationService
 let ideas: IdeaService
-let runtime: OwnedProcess | undefined
+let runtime: CodexProcess | undefined
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'cubit-ideas-'))

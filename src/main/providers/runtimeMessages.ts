@@ -30,7 +30,26 @@ export const loginStartSchema = z.object({
     .max(4096)
     .refine((value) => new URL(value).protocol === 'https:')
 })
-export const threadStartSchema = z.object({ thread: z.object({ id: z.string().min(1).max(200) }) })
+export const threadStartSchema = z.object({
+  thread: z.object({
+    id: z.string().min(1).max(200),
+    cwd: z.string().max(4096).nullish(),
+    model: z.string().min(1).max(200).nullish(),
+    modelProvider: z.string().min(1).max(200).nullish()
+  })
+})
+export const threadItemsSchema = z.object({
+  thread: z.object({
+    turns: z.array(z.object({ items: z.array(z.unknown()).max(10_000) })).max(10_000)
+  })
+})
+export const featuresSchema = z.object({
+  data: z.array(z.object({ name: z.string(), enabled: z.boolean(), stage: z.string() })),
+  nextCursor: z.string().nullable().optional()
+})
+export const installedPluginSchema = z.object({
+  plugin: z.object({ summary: z.object({ installed: z.boolean(), enabled: z.boolean() }) })
+})
 const turnStatusSchema = z.enum(['completed', 'interrupted', 'failed', 'inProgress'])
 export type FinishedTurnStatus = Exclude<z.infer<typeof turnStatusSchema>, 'inProgress'>
 const turnErrorSchema = z
@@ -325,20 +344,20 @@ export const modelsPageSchema = z.object({
     .max(1000),
   nextCursor: z.string().max(1000).nullable().optional()
 })
+const runtimeSkillSchema = z.object({
+  name: z.string().min(1).max(200),
+  description: z.string().max(1_000),
+  path: z.string().min(1).max(4096),
+  scope: z.string().min(1).max(200).optional(),
+  enabled: z.boolean(),
+  userInvocable: z.boolean().optional()
+})
+export type RuntimeSkill = z.infer<typeof runtimeSkillSchema>
 export const skillsListSchema = z.object({
   data: z.array(
     z.object({
       cwd: z.string().max(4096),
-      skills: z.array(
-        z.object({
-          name: z.string().min(1).max(200),
-          description: z.string().max(1_000),
-          path: z.string().min(1).max(4096),
-          scope: z.string().min(1).max(200).optional(),
-          enabled: z.boolean(),
-          userInvocable: z.boolean().optional()
-        })
-      ),
+      skills: z.array(runtimeSkillSchema),
       errors: z.array(z.unknown())
     })
   )

@@ -134,7 +134,6 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   expect((await persisted()).name).toBe('Saved item')
   await expect(details.getByRole('button', { name: 'Start planning', exact: true })).toHaveCount(0)
   const conversations = details.getByRole('region', { name: 'Conversations', exact: true })
-  const planningCard = conversations.getByRole('button', { name: 'Open planning conversation' })
   await expect(conversations).toHaveCount(0)
   await details.getByRole('switch', { name: 'Assistance mode' }).check()
   await expect.poll(async () => (await persisted()).assistanceMode).toBe(true)
@@ -153,10 +152,15 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   document.conversations = [planningConversation(document.workItems[0])]
   await writeFile(path, JSON.stringify(document))
   await launchApp()
+  const reopened = page.getByRole('region', { name: 'Work item details', exact: true })
+  const reopenedConversations = reopened.getByRole('region', { name: 'Conversations', exact: true })
+  const planningCard = reopenedConversations.getByRole('button', {
+    name: 'Open planning conversation'
+  })
   await expect(planningCard).toBeEnabled()
-  await details.getByRole('switch', { name: 'Assistance mode' }).uncheck()
-  await expect(conversations).toHaveCount(0)
-  await details.getByRole('switch', { name: 'Assistance mode' }).check()
+  await reopened.getByRole('switch', { name: 'Assistance mode' }).uncheck()
+  await expect(reopenedConversations).toHaveCount(0)
+  await reopened.getByRole('switch', { name: 'Assistance mode' }).check()
   await expect(planningCard).toBeEnabled()
   await planningCard.click()
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()

@@ -660,7 +660,7 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
   await expect(repository).toHaveValue('')
   await repository.click()
   await page.getByRole('option', { name: /octocat\/repo.*origin/ }).click()
-  await expect(setup.getByRole('alert')).toContainText('Fully close and reopen Cubit')
+  await expect(setup.getByRole('alert')).toContainText('Cubit did not answer')
   await expect(setup).not.toContainText('invalid_union')
   await setup.getByRole('button', { name: /Retry/ }).click()
   await expect(setup.getByRole('alert')).toContainText('Could not load branches')

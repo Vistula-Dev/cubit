@@ -1,15 +1,12 @@
-import { z } from 'zod'
 import type {
   Conversation,
   ConversationSkill,
   ConversationSkillsEvent
 } from '../../../shared/conversations.ts'
 import type { InstalledSkill } from '../../../shared/skillMethods.ts'
-import { skillsListSchema } from '../../providers/runtimeMessages.ts'
 import type { ConversationDependencies } from '../ConversationDependencies.ts'
 import type { ConversationDirectories } from '../ConversationDirectories.ts'
 import type { RuntimeConnection } from '../../providers/RuntimeConnection.ts'
-import { detectDelegationSupport } from './detectDelegationSupport.ts'
 import { skillIdentity } from './SkillMethods.ts'
 
 type Runtime = RuntimeConnection['process']
@@ -20,10 +17,6 @@ interface CatalogEntry {
   skills: InstalledSkill[]
   target: Conversation['target']
 }
-
-const installedPluginSchema = z.object({
-  plugin: z.object({ summary: z.object({ installed: z.boolean(), enabled: z.boolean() }) })
-})
 
 /** The installed skills of each scope, which is a Project or a Conversation. */
 export class SkillCatalog {
@@ -68,7 +61,7 @@ export class SkillCatalog {
     const { process } = await this.dependencies.connect(target, new AbortController().signal)
     this.watch(process)
     const skills = await this.read(process, directory, options.reload ?? false)
-    this.tools.set(skills, (await detectDelegationSupport(process)) ? ['delegation'] : [])
+    this.tools.set(skills, (await process.supportsDelegation()) ? ['delegation'] : [])
     this.entries.set(key, { scopeId, directory, skills, target })
     return skills
   }
@@ -114,17 +107,9 @@ export class SkillCatalog {
   private async read(
     process: Runtime,
     directory: string,
-    forceReload: boolean
+    reload: boolean
   ): Promise<InstalledSkill[]> {
-    const list = (force: boolean): Promise<z.infer<typeof skillsListSchema>> =>
-      process.request('skills/list', { cwds: [directory], forceReload: force }, skillsListSchema)
-    let result = await list(forceReload)
-    const hydrated = result.data.some(({ skills }) =>
-      skills.some(({ name }) => name === 'superpowers:brainstorming')
-    )
-    if (!hydrated && (await hydratePluginSkills(process)))
-      result = await list(true).catch(() => result)
-    return (result.data.find(({ cwd }) => cwd === directory)?.skills ?? [])
+    return (await process.listSkills(directory, reload))
       .filter(({ enabled }) => enabled)
       .map(({ name, description, path, scope = 'unknown', userInvocable }) => ({
         name,
@@ -134,22 +119,6 @@ export class SkillCatalog {
         id: skillIdentity(scope, path),
         ...(userInvocable === undefined ? {} : { userInvocable })
       }))
-  }
-}
-
-/** Reading the installed plugin hydrates its native catalog on a fresh CLI connection. */
-async function hydratePluginSkills(process: Runtime): Promise<boolean> {
-  try {
-    const { plugin } = await process.request(
-      'plugin/read',
-      { remoteMarketplaceName: 'openai-curated-remote', pluginName: 'superpowers' },
-      installedPluginSchema,
-      5000
-    )
-    return plugin.summary.installed && plugin.summary.enabled
-  } catch {
-    // The native catalog stays usable when the optional plugin or endpoint is unavailable.
-    return false
   }
 }
 

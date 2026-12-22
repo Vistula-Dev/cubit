@@ -7,7 +7,7 @@ import type { ConversationService } from '../../src/main/conversations/Conversat
 import { PersistenceService } from '../../src/main/persistence/PersistenceService.ts'
 import type { PersistedAppState } from '../../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../../src/main/projects/ProjectService.ts'
-import type { OwnedProcess } from '../../src/main/providers/OwnedProcess.ts'
+import type { CodexProcess } from '../../src/main/providers/codex/CodexProcess.ts'
 import { UserFacingError } from '../../src/main/UserFacingError.ts'
 import type { ProjectCheck } from '../../src/shared/workItems/checks.ts'
 import {
@@ -80,7 +80,7 @@ export class ImplementationFixture {
   private readonly directory: string
   private readonly repository: string
   private readonly persistence: PersistenceService
-  private readonly children: OwnedProcess[] = []
+  private readonly children: CodexProcess[] = []
   private readonly current = new Map<string, Conversation>()
 
   private constructor(directory: string) {

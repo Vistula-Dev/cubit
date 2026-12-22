@@ -1,17 +1,10 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import { resolve } from 'node:path'
-import { z } from 'zod'
 import { isHostedProvider, providerNames, type ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { git } from '../repository/git.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
-import {
-  readOnlyRunMessageSchema,
-  emptyResultSchema,
-  threadStartSchema,
-  turnStartSchema,
-  type RuntimeCommandExecution
-} from './runtimeMessages.ts'
+import { readOnlyRunMessageSchema, type RuntimeCommandExecution } from './runtimeMessages.ts'
 
 /** A runtime for one read-only run; `port` is set when a local server hosts its model. */
 export interface ReadOnlyConnection {
@@ -44,15 +37,6 @@ interface ActiveTurn {
 /** What the one kind of read-only run produces, as named in messages. */
 const artifact = 'difficulty estimate'
 const timeoutMs = 180_000
-const readOnlyThreadStartSchema = threadStartSchema.extend({
-  thread: z.object({
-    id: z.string().min(1).max(200),
-    cwd: z.string().max(4096).optional(),
-    model: z.string().min(1).max(200).optional(),
-    modelProvider: z.string().min(1).max(200).optional()
-  })
-})
-
 /** Whether a command only prints files of the repository, judged by its text alone. */
 function isReadOnlyRepositoryCommand(command: string): boolean {
   const trimmed = command.trim()
@@ -161,39 +145,35 @@ async function startReadOnlyThread(
     : input.provider === 'claude'
       ? 'anthropic'
       : 'openai'
-  const { thread } = await process.request(
-    'thread/start',
+  const thread = await process.openThread(
     {
       approvalPolicy: 'on-request',
-      config: {
-        ...(local
-          ? {
-              model_providers: {
-                [modelProvider]: {
-                  name: providerNames[input.provider],
-                  base_url: `http://127.0.0.1:${input.port}/v1`,
-                  wire_api: 'responses'
-                }
-              }
-            }
-          : {}),
-        project_doc_max_bytes: 0
-      },
       cwd: input.cwd,
       developerInstructions: input.developerInstructions,
-      ephemeral: true,
       model: input.model,
       modelProvider,
-      personality: 'none',
       sandbox: 'read-only',
-      serviceName: 'cubit',
-      threadSource: 'cubit-difficulty-estimate'
+      temporary: {
+        source: 'cubit-difficulty-estimate',
+        config: {
+          ...(local
+            ? {
+                model_providers: {
+                  [modelProvider]: {
+                    name: providerNames[input.provider],
+                    base_url: `http://127.0.0.1:${input.port}/v1`,
+                    wire_api: 'responses'
+                  }
+                }
+              }
+            : {}),
+          project_doc_max_bytes: 0
+        }
+      }
     },
-    readOnlyThreadStartSchema,
-    15_000,
     signal
   )
-  const matches = (actual: string | undefined, expected: string): boolean =>
+  const matches = (actual: string | null | undefined, expected: string): boolean =>
     actual === expected || (actual === undefined && !local)
   if (
     !matches(thread.cwd, input.cwd) ||
@@ -253,10 +233,7 @@ export async function runReadOnly(
   const interrupt = (error: Error): void => {
     terminalError = error
     active?.finish(error)
-    if (active?.id)
-      void process
-        .request('turn/interrupt', { threadId, turnId: active.id }, emptyResultSchema, 5_000)
-        .catch(() => undefined)
+    if (active?.id) void process.interruptTurn(threadId, active.id).catch(() => undefined)
   }
   const cancel = (): void =>
     interrupt(new UserFacingError(`${agent} ${artifact} generation was cancelled.`))
@@ -276,12 +253,12 @@ export async function runReadOnly(
     const current: ActiveTurn = { assistantText: '', finish }
     active = current
     try {
-      const started = await process.request(
-        'turn/start',
+      const started = await process.startTurn(
         {
           threadId,
+          cwd: input.cwd,
           input: [{ type: 'text', text }],
-          responsesapiClientMetadata: {
+          metadata: {
             agent_run_id: input.runId,
             purpose: 'difficulty_estimate',
             work_item_id: input.workItemId
@@ -289,18 +266,16 @@ export async function runReadOnly(
           ...(input.effort ? { effort: input.effort } : {}),
           ...(outputSchema ? { outputSchema } : {})
         },
-        turnStartSchema,
-        15_000,
         signal
       )
-      if (current.id && current.id !== started.turn.id)
+      if (current.id && current.id !== started.id)
         throw new UserFacingError(`${agent} returned mismatched ${artifact} Turn events.`)
-      current.id = started.turn.id
-      if (started.turn.status !== 'inProgress')
+      current.id = started.id
+      if (started.status !== 'inProgress')
         current.finish(
-          started.turn.status === 'completed'
+          started.status === 'completed'
             ? undefined
-            : turnFailure(agent, started.turn.error?.message, 'start')
+            : turnFailure(agent, started.error?.message, 'start')
         )
       await completed
       return current.assistantText
@@ -317,9 +292,7 @@ export async function runReadOnly(
     clearTimeout(timer)
     signal.removeEventListener('abort', cancel)
     unsubscribe()
-    void process
-      .request('thread/unsubscribe', { threadId }, emptyResultSchema, 5_000)
-      .catch(() => undefined)
+    void process.closeThread(threadId).catch(() => undefined)
   }
 }
 

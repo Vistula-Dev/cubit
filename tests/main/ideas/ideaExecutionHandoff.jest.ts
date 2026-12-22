@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SkillMethods, skillIdentity } from '../../../src/main/conversations/skills/SkillMethods.ts'
 import { RuntimeConversation } from '../../../src/main/conversations/RuntimeConversation.ts'
-import { OwnedProcess } from '../../../src/main/providers/OwnedProcess.ts'
+import { CodexProcess } from '../../../src/main/providers/codex/CodexProcess.ts'
 import { emptySkillMethod, type InstalledSkill } from '../../../src/shared/skillMethods.ts'
 import {
   executionInputSchema,
@@ -69,7 +69,7 @@ test('accepted input survives provider session loss outside history truncation a
   const child = startFakeCodex('ideaHandoff', directory)
   const conversation = new RuntimeConversation(null, () => {})
   try {
-    const connect = async (): Promise<{ process: OwnedProcess }> => ({ process: child })
+    const connect = async (): Promise<{ process: CodexProcess }> => ({ process: child })
     await conversation.send({
       prompt: 'Start planning',
       cwd: directory,
@@ -109,7 +109,7 @@ test('accepted input survives provider session loss outside history truncation a
 
 describe('a Work Item from an Idea', () => {
   const target = { providerId: 'codex' as const, modelId: 'test-model', effort: null }
-  const children: OwnedProcess[] = []
+  const children: CodexProcess[] = []
   let directory: string
   let repository: string
   let persistence: PersistenceService
