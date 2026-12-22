@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { appUpdateRequestSchema } from '../shared/appUpdates.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
-import { projectReplySchema } from '../shared/projects.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
 import { AppWindows } from './AppWindows.ts'
@@ -203,9 +202,7 @@ function registerWorkspaceRequests(
     projects.supportingDirectory(projectId, workItemId)
   )
   ipc.handle('workspace-tools:request', (input) => workspaceTools.request(input))
-  ipc.handle('projects:request', async (input) =>
-    projectReplySchema.parse(await projects.request(input))
-  )
+  ipc.handle('projects:request', (input) => projects.request(input))
   ipc.handle('projects:select-repository', async (_input, window) => {
     const result = await dialog.showOpenDialog(window, {
       properties: ['openDirectory'],
@@ -215,14 +212,14 @@ function registerWorkspaceRequests(
   })
   ipc.handle('terminal:request', (input) => terminals.request(input))
   ipc.handle('editing:execute', (input, { webContents }) => {
-    const action = editingRequestSchema.parse(input)
-    if (typeof action === 'string') return webContents[action]()
-    return executeContextMenu(webContents, action)
+    const request = editingRequestSchema.parse(input)
+    if (request.action === 'command') return webContents[request.command]()
+    return executeContextMenu(webContents, request)
   })
   ipc.handle('app-updates:request', async (input) => {
-    const request = appUpdateRequestSchema.parse(input)
-    if (request === 'check') await updater.check()
-    if (request === 'install' && updater.downloaded) lifecycle?.installUpdate()
+    const { action } = appUpdateRequestSchema.parse(input)
+    if (action === 'check') await updater.check()
+    if (action === 'install' && updater.downloaded) lifecycle?.installUpdate()
     return updater.snapshot
   })
 }

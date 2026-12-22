@@ -26,6 +26,11 @@ export type ActionReply<Contract extends ReplyContract, Action extends string> =
       : never)
   | FailedReply<Contract>
 
+/** Why a request failed, or null when it did not. */
+export function replyError(reply: { ok: true } | { ok: false; error: string }): string | null {
+  return reply.ok ? null : reply.error
+}
+
 /** Builds the schema that a reply to a request must match. */
 export function replySchemaFor<Contract extends ReplyContract, Request extends { action: string }>(
   contract: Contract,

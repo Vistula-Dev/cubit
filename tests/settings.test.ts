@@ -1,3 +1,4 @@
+import { replyError } from '../src/shared/actionReply.ts'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -130,11 +131,11 @@ test('external edits notify subscribers, keep last valid settings on errors, and
     await writeFile(store.path, '{"appearance.fontSize":21}')
     await waitFor(() => store.snapshot().settings['appearance.fontSize'] === 21)
     await writeFile(store.path, '{')
-    await waitFor(() => store.snapshot().error !== null)
+    await waitFor(() => !store.snapshot().ok)
     assert.equal(store.snapshot().settings['appearance.fontSize'], 21)
     assert.equal(await readFile(store.path, 'utf8'), '{')
     await writeFile(store.path, '{}')
-    await waitFor(() => store.snapshot().error === null)
+    await waitFor(() => store.snapshot().ok)
     assert.equal(store.snapshot().settings['appearance.fontSize'], 16)
     assert.ok(notifications >= 3)
   } finally {
@@ -191,10 +192,10 @@ test('rejected runtime changes preserve accepted settings and malformed startup 
     await writeFile(store.path, '{broken')
     const restarted = new SettingsStore(directory)
     await restarted.load()
-    assert.match(restarted.snapshot().error!, /Invalid settings JSON/)
+    assert.match(replyError(restarted.snapshot()) ?? '', /Invalid settings JSON/)
     assert.equal(await readFile(store.path, 'utf8'), '{broken')
     await restarted.write('{}', '{broken')
-    assert.equal(restarted.snapshot().error, null)
+    assert.equal(restarted.snapshot().ok, true)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

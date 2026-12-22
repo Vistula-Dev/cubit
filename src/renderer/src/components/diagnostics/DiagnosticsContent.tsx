@@ -74,7 +74,7 @@ export function DiagnosticsContent(): React.JSX.Element {
         Credentials, email addresses, and local user paths are redacted on a best-effort basis.
         Review reports before sharing. Attachment contents are excluded.
       </Text>
-      {controls.reply.error && <Text role="alert">{controls.reply.error}</Text>}
+      {!controls.reply.ok && <Text role="alert">{controls.reply.error}</Text>}
       {!controls.reply.reports.length && <Text size="sm">No diagnostic reports saved.</Text>}
       {controls.reply.reports.map((report) => (
         <DiagnosticRow key={report.id} report={report} controls={controls} />

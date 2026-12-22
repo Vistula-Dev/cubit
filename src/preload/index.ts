@@ -28,7 +28,10 @@ import { projectReplySchema, projectRequestSchema } from '../shared/projects'
 import { providerReplySchema, providerRequestSchema } from '../shared/providers'
 import { settingsReplySchema, settingsRequestSchema } from '../shared/settings'
 import { terminalEventSchema, terminalReplySchema, terminalRequestSchema } from '../shared/terminal'
-import { workspaceWindowRequestSchema } from '../shared/workspaceWindows'
+import {
+  workspaceWindowReplySchema,
+  workspaceWindowRequestSchema
+} from '../shared/workspaceWindows'
 import { workspaceToolReplySchema, workspaceToolRequestSchema } from '../shared/workspaceTools'
 
 /** Calls a channel that answers with its current state even when the request failed. */
@@ -85,8 +88,8 @@ const api: AppApi = {
       invoke('diagnostics:request', diagnosticRequestSchema, diagnosticReplySchema, request)
   },
   editing: {
-    execute: async (action) =>
-      ipcRenderer.invoke('editing:execute', editingRequestSchema.parse(action)),
+    execute: async (request) =>
+      ipcRenderer.invoke('editing:execute', editingRequestSchema.parse(request)),
     onContextMenu: (listener) =>
       listen('editing:context-menu', textContextMenuSchema.nullable(), listener)
   },
@@ -143,23 +146,40 @@ const api: AppApi = {
         'workspace-tools:request',
         'Workspace',
         workspaceToolRequestSchema,
-        workspaceToolReplySchema,
+        workspaceToolReplySchema(request),
         request
       )
   },
   workspace: {
     open: (request) =>
-      ipcRenderer.invoke('workspace:open-window', workspaceWindowRequestSchema.parse(request)),
-    close: () => ipcRenderer.invoke('workspace:close-window'),
+      ask(
+        'workspace:open-window',
+        'Workspace window',
+        workspaceWindowRequestSchema,
+        workspaceWindowReplySchema,
+        request
+      ),
+    close: async () =>
+      workspaceWindowReplySchema.parse(await ipcRenderer.invoke('workspace:close-window')),
     onCloseRequested: (listener) =>
       listen('workspace:close-requested', signalSchema, () => listener()),
     onProjectsChanged: (listener) =>
-      listen('workspace:projects-changed', projectReplySchema, listener)
+      listen('workspace:projects-changed', projectReplySchema({ action: 'state' }), listener)
   },
   projects: {
     request: (request) =>
-      ask('projects:request', 'Project', projectRequestSchema, projectReplySchema, request),
-    selectRepository: () => ipcRenderer.invoke('projects:select-repository')
+      ask(
+        'projects:request',
+        'Project',
+        projectRequestSchema,
+        projectReplySchema(request),
+        request
+      ),
+    selectRepository: async () =>
+      z
+        .string()
+        .nullable()
+        .parse(await ipcRenderer.invoke('projects:select-repository'))
   },
   providers: {
     request: (request) =>
@@ -179,7 +199,13 @@ const api: AppApi = {
   },
   terminal: {
     request: (request) =>
-      ask('terminal:request', 'Terminal', terminalRequestSchema, terminalReplySchema, request),
+      ask(
+        'terminal:request',
+        'Terminal',
+        terminalRequestSchema,
+        terminalReplySchema(request),
+        request
+      ),
     onEvent: (listener) => listen('terminal:event', terminalEventSchema, listener)
   }
 }

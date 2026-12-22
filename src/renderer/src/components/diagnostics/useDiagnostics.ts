@@ -7,11 +7,17 @@ export interface DiagnosticControls {
   request: (input: DiagnosticRequest) => Promise<void>
 }
 
+const unavailable = (current: DiagnosticReply): DiagnosticReply => ({
+  ...current,
+  ok: false,
+  error: 'Diagnostic controls are unavailable.'
+})
+
 export function useDiagnostics(): DiagnosticControls {
   const [reply, setReply] = useState<DiagnosticReply>({
+    ok: true,
     reports: [],
-    noticeCount: 0,
-    error: null
+    noticeCount: 0
   })
   const [busy, setBusy] = useState(false)
   const request = useCallback(async (input: DiagnosticRequest): Promise<void> => {
@@ -19,7 +25,7 @@ export function useDiagnostics(): DiagnosticControls {
     try {
       setReply(await window.api.diagnostics.request(input))
     } catch {
-      setReply((current) => ({ ...current, error: 'Diagnostic controls are unavailable.' }))
+      setReply(unavailable)
     } finally {
       setBusy(false)
     }
@@ -33,8 +39,7 @@ export function useDiagnostics(): DiagnosticControls {
           if (active) setReply(next)
         })
         .catch(() => {
-          if (active)
-            setReply((current) => ({ ...current, error: 'Diagnostic controls are unavailable.' }))
+          if (active) setReply(unavailable)
         })
     }
     refresh()

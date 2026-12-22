@@ -1,4 +1,5 @@
 import { Text } from '@mantine/core'
+import { replyError } from '../../../../shared/actionReply'
 import { ArrowSquareOutIcon } from '@phosphor-icons/react'
 import { useDiagnostics } from './useDiagnostics'
 import { FieldAction } from '../FieldHeader'
@@ -30,10 +31,10 @@ function DiagnosticNoticeText({
 
 export function DiagnosticNotice(): React.JSX.Element | null {
   const { reply, busy, request } = useDiagnostics()
-  if (!reply.noticeCount && !reply.error) return null
+  if (!reply.noticeCount && reply.ok) return null
   return (
     <GlobalNotice
-      variant={reply.error && !reply.noticeCount ? 'error' : 'info'}
+      variant={!reply.ok && !reply.noticeCount ? 'error' : 'info'}
       role="status"
       actions={
         <FieldAction
@@ -50,7 +51,7 @@ export function DiagnosticNotice(): React.JSX.Element | null {
       dismissLabel="Dismiss diagnostic notice"
       dismissDisabled={busy}
     >
-      <DiagnosticNoticeText count={reply.noticeCount} error={reply.error} />
+      <DiagnosticNoticeText count={reply.noticeCount} error={replyError(reply)} />
     </GlobalNotice>
   )
 }

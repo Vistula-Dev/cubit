@@ -1,4 +1,5 @@
 import { availableModelTargets } from '../../../shared/modelTargets'
+import { replyError } from '../../../shared/actionReply'
 import { conversationModelTargetSchema } from '../../../shared/implementationRuns'
 import { savedFlag } from '../utils/savedValues'
 import { z } from 'zod'
@@ -620,17 +621,21 @@ function useConversation(
 }
 
 function useProviderStatuses(): {
-  login: () => Promise<void>
-  refresh: (id: ProviderId) => Promise<void>
+  error: string | null
   statuses: ProviderStatus[]
 } {
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
+  const [error, setError] = useState<string | null>(null)
   const request = useCallback(async (input: ProviderRequest): Promise<void> => {
-    const reply = await window.api.providers.request(input)
-    setStatuses(reply.statuses)
+    try {
+      const reply = await window.api.providers.request(input)
+      setStatuses(reply.statuses)
+      setError(replyError(reply))
+    } catch {
+      setError('Provider controls are unavailable. Restart the app.')
+    }
   }, [])
   const refresh = useCallback((id: ProviderId) => request({ action: 'refresh', id }), [request])
-  const login = useCallback(() => request({ action: 'login', id: 'codex' }), [request])
   useEffect(() => {
     const initial = setTimeout(() => {
       void Promise.all(providerIds.map(refresh)).then(() => request({ action: 'status' }))
@@ -641,7 +646,7 @@ function useProviderStatuses(): {
       clearInterval(timer)
     }
   }, [refresh, request])
-  return { login, refresh, statuses }
+  return { error, statuses }
 }
 
 function ConversationHeader({
@@ -745,7 +750,7 @@ export default function ConversationView({
     target
   } = useConversation(project?.id, conversationId, onConversationChange)
   const { show: showSupportingPanel } = useSupportingPanel()
-  const { statuses } = useProviderStatuses()
+  const { statuses, error: providerError } = useProviderStatuses()
   const sourceContainer = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!source || !conversation) return
@@ -840,7 +845,7 @@ export default function ConversationView({
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
           {active ? 'Codex is streaming a response.' : 'Codex is not streaming.'}
         </Text>
-        {error && <Text role="alert">{error}</Text>}
+        {(error ?? providerError) && <Text role="alert">{error ?? providerError}</Text>}
       </ConversationScrollArea>
       <section
         aria-label="Message composer"

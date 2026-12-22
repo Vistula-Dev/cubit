@@ -3,11 +3,11 @@ import { useState, type SubmitEvent } from 'react'
 import { RepositoryCreationFields, type RepositoryCreationDraft } from './RepositoryCreationFields'
 import { ProjectFormFields } from './ProjectFormFields'
 import { getProjectColorSwatches } from './getProjectColorSwatches'
-import type { ProjectRequest } from '../../../../shared/projects'
+import type { CreateProjectRequest } from '../../../../shared/projects'
 import { buttonClass } from '../controlClasses'
 
 export type CreateProject = (
-  request: ProjectRequest,
+  request: CreateProjectRequest,
   onCreated?: (projectId: string) => void
 ) => Promise<string | null>
 

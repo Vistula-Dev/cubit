@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 
 const context = { projectId: z.uuid(), workItemId: z.uuid().nullable() }
 export const workspaceToolRequestSchema = z.discriminatedUnion('action', [
@@ -13,19 +14,30 @@ export const workspaceToolRequestSchema = z.discriminatedUnion('action', [
     .strict()
 ])
 export type WorkspaceToolRequest = z.infer<typeof workspaceToolRequestSchema>
-export const workspaceToolReplySchema = z.discriminatedUnion('ok', [
-  z
-    .object({
-      ok: z.literal(true),
-      files: z
-        .array(z.object({ name: z.string(), path: z.string(), directory: z.boolean() }).strict())
-        .optional(),
-      text: z.string().optional()
-    })
-    .strict(),
-  z.object({ ok: z.literal(false), error: z.string() }).strict()
-])
-export type WorkspaceToolReply = z.infer<typeof workspaceToolReplySchema>
+export type DiffScope = Extract<WorkspaceToolRequest, { action: 'diff' }>['scope']
+const workspaceFileSchema = z
+  .object({ name: z.string(), path: z.string(), directory: z.boolean() })
+  .strict()
+export type WorkspaceFile = z.infer<typeof workspaceFileSchema>
+const workspaceToolReplies = {
+  success: {},
+  failure: {},
+  actions: {
+    files: { files: z.array(workspaceFileSchema) },
+    read: { text: z.string() },
+    diff: { text: z.string() }
+  }
+} satisfies ReplyContract
+export type WorkspaceToolReply<
+  Action extends WorkspaceToolRequest['action'] = WorkspaceToolRequest['action']
+> = ActionReply<typeof workspaceToolReplies, Action>
+export function workspaceToolReplySchema<Request extends { action: string }>(
+  request: Request
+): z.ZodType<ActionReply<typeof workspaceToolReplies, Request['action']>> {
+  return replySchemaFor(workspaceToolReplies, request)
+}
 export interface WorkspaceToolsAPI {
-  request: (request: WorkspaceToolRequest) => Promise<WorkspaceToolReply>
+  request: <Request extends WorkspaceToolRequest>(
+    request: Request
+  ) => Promise<WorkspaceToolReply<Request['action']>>
 }

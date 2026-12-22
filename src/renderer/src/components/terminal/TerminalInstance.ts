@@ -87,13 +87,12 @@ export class TerminalInstance {
       columns,
       rows
     })
-    if (!reply.ok || !reply.sessionId)
-      throw new Error(reply.ok ? 'Terminal could not open.' : reply.error)
+    if (!reply.ok) throw new Error(reply.error)
     if (this.disposed) {
       await window.api.terminal.request({ action: 'close', sessionId: reply.sessionId })
       return
     }
-    this.directory = reply.workingDirectory ?? ''
+    this.directory = reply.workingDirectory
     this.sessionId = reply.sessionId
     let syncedColumns = columns
     let syncedRows = rows

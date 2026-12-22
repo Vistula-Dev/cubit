@@ -1095,7 +1095,12 @@ test('GitHub settings explain missing and signed-out CLI setup without applicati
       if (request.action === 'githubSignIn') {
         if (open) return { ok: false, error: 'Previous sign-in was not cancelled.' }
         open = true
-        return { ok: true, sessionId }
+        return {
+          ok: true,
+          sessionId,
+          workingDirectory: 'C:/Users/octocat',
+          shell: { id: 'github', name: 'GitHub sign-in' }
+        }
       }
       if (request.action === 'close') open = false
       if (request.action === 'attach')

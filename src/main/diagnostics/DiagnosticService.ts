@@ -6,11 +6,13 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import {
   diagnosticReportSchema,
+  diagnosticSummarySchema,
   type DiagnosticReply,
   type DiagnosticReport,
   type DiagnosticTrigger
 } from '../../shared/diagnostics.ts'
 import { AtomicJsonFile } from '../persistence/AtomicJsonFile.ts'
+import { SavedState } from '../persistence/SavedState.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 import { collectEvidence, type DiagnosticDirectory } from './collectEvidence.ts'
@@ -286,28 +288,12 @@ export class DiagnosticService {
   }
 
   snapshot(): DiagnosticReply {
-    return {
-      reports: this.reports.map(
-        ({
-          evidence: _evidence,
-          sessionId: _session,
-          app: _app,
-          workItemIds: _ids,
-          limitations: _limits,
-          ...summary
-        }) => {
-          void _evidence
-          void _session
-          void _app
-          void _ids
-          void _limits
-          return summary
-        }
-      ),
+    const state = {
+      reports: this.reports.map((report) => diagnosticSummarySchema.parse(report)),
       noticeCount: this.reports.filter((report) => this.noticeIds.has(report.id) && !report.seen)
-        .length,
-      error: this.failure
+        .length
     }
+    return this.failure ? { ok: false, error: this.failure, ...state } : { ok: true, ...state }
   }
 
   report(id: string): DiagnosticReport {
@@ -317,15 +303,14 @@ export class DiagnosticService {
   }
 
   async exportWorkItem(id: string): Promise<DiagnosticReport> {
-    const state = await this.persistence.load()
-    if (!state.ok) throw new UserFacingError(state.error.message)
-    if (!state.value.workItems.some((item) => item.id === id))
+    const state = await new SavedState(this.persistence).state()
+    if (!state.workItems.some((item) => item.id === id))
       throw new UserFacingError('Work Item was not found.')
     return this.makeReport(
       'manual',
       'Manual Work Item export',
       [id],
-      await collectEvidence(state.value, [id], this.directory)
+      await collectEvidence(state, [id], this.directory)
     )
   }
 

@@ -8,8 +8,8 @@ export function useModelTargets(): AvailableModelTarget[] {
     let disposed = false
     const refresh = async (): Promise<void> => {
       try {
-        const { statuses } = await window.api.providers.request({ action: 'status' })
-        if (!disposed) setTargets(availableModelTargets(statuses))
+        const reply = await window.api.providers.request({ action: 'status' })
+        if (!disposed) setTargets(reply.ok ? availableModelTargets(reply.statuses) : [])
       } catch {
         if (!disposed) setTargets([])
       }

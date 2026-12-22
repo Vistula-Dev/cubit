@@ -1,11 +1,11 @@
 import { dialog } from 'electron'
 import { writeFile } from 'node:fs/promises'
-import { diagnosticRequestSchema } from '../../shared/diagnostics.ts'
+import { diagnosticRequestSchema, type DiagnosticReply } from '../../shared/diagnostics.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
 import type { DiagnosticService } from './DiagnosticService.ts'
 
 export function registerDiagnostics(ipc: TrustedIpc, service: DiagnosticService): void {
-  ipc.handle('diagnostics:request', async (input, window) => {
+  ipc.handle('diagnostics:request', async (input, window): Promise<DiagnosticReply> => {
     try {
       const request = diagnosticRequestSchema.parse(input)
       service.rendererResponsive()
@@ -55,6 +55,7 @@ export function registerDiagnostics(ipc: TrustedIpc, service: DiagnosticService)
     } catch {
       return {
         ...service.snapshot(),
+        ok: false,
         error:
           'Diagnostic request could not be completed. Check local storage access and try again.'
       }

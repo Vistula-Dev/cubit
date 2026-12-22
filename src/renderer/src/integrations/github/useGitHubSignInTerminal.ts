@@ -54,8 +54,7 @@ export function useGitHubSignInTerminal(onFinished: () => void): {
     void (async () => {
       try {
         const reply = await request({ action: 'githubSignIn' })
-        if (!reply.ok || !reply.sessionId)
-          throw new Error(reply.ok ? 'Could not start GitHub sign-in.' : reply.error)
+        if (!reply.ok) throw new Error(reply.error)
         sessionId = reply.sessionId
         if (disposed) {
           await request({ action: 'close', sessionId })

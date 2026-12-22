@@ -362,7 +362,7 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
         }
       }
     ])
-    providerReplySchema.parse({ statuses: manager.statuses(), error: null })
+    providerReplySchema.parse({ ok: true, statuses: manager.statuses() })
     await manager.stop('ollama')
     assert.equal((await fetch(`http://127.0.0.1:${address.port}/api/version`)).ok, true)
     invalid = true
@@ -460,7 +460,7 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
         }
       }
     ])
-    providerReplySchema.parse({ statuses: manager.statuses(), error: null })
+    providerReplySchema.parse({ ok: true, statuses: manager.statuses() })
     await manager.stop('lmstudio')
     assert.equal((await fetch(`http://127.0.0.1:${address.port}/api/v1/models`)).ok, true)
   } finally {

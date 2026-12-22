@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 
 export const hostedProviderIds = ['codex', 'claude', 'antigravity'] as const
@@ -132,13 +133,15 @@ export const providerRequestSchema = z.discriminatedUnion('action', [
     .strict()
 ])
 export type ProviderRequest = z.infer<typeof providerRequestSchema>
-export const providerReplySchema = z
-  .object({
-    statuses: z.array(providerStatusSchema).length(providerIds.length),
-    error: z.string().max(300).nullable()
-  })
-  .strict()
-export type ProviderReply = z.infer<typeof providerReplySchema>
+const providerState = { statuses: z.array(providerStatusSchema).length(providerIds.length) }
+const providerReplies = {
+  success: providerState,
+  failure: providerState,
+  actions: {}
+} satisfies ReplyContract
+export const providerReplySchema = replySchemaFor(providerReplies, { action: 'status' })
+/** The current provider statuses, also when a request failed. */
+export type ProviderReply = ActionReply<typeof providerReplies, ProviderRequest['action']>
 export interface ProviderAPI {
   request: (request: ProviderRequest) => Promise<ProviderReply>
 }

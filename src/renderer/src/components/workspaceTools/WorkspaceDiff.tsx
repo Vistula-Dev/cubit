@@ -1,11 +1,9 @@
 import { ActionIcon, Group, Select, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
-import type { WorkspaceToolReply } from '../../../../shared/workspaceTools'
-import type { WorkspaceScope } from './useWorkspaceRead'
+import { useState } from 'react'
+import type { DiffScope } from '../../../../shared/workspaceTools'
+import { useWorkspaceQuery, type WorkspaceScope } from './useWorkspaceQuery'
 import { GitDiff } from '../GitDiff'
-
-type DiffScope = 'unstaged' | 'staged' | 'branch'
 
 function RepositoryDiff({ diff }: { diff: string }): React.JSX.Element {
   if (!diff.trim()) return <Text size="sm">No changes in this scope.</Text>
@@ -69,46 +67,6 @@ function DiffControls({
   )
 }
 
-function useLiveDiff(
-  { projectId, workItemId }: WorkspaceScope,
-  selected: DiffScope,
-  revision: number
-): WorkspaceToolReply | null {
-  const key = JSON.stringify([projectId, workItemId, selected, revision])
-  const [result, setResult] = useState<{ key: string; reply: WorkspaceToolReply } | null>(null)
-  useEffect(() => {
-    let current = true
-    let pending = false
-    const refresh = async (): Promise<void> => {
-      if (pending) return
-      pending = true
-      try {
-        const reply = await window.api.workspaceTools.request({
-          projectId,
-          workItemId,
-          action: 'diff',
-          scope: selected
-        })
-        if (current) setResult({ key, reply })
-      } catch {
-        if (current)
-          setResult({ key, reply: { ok: false, error: 'Could not load repository changes.' } })
-      } finally {
-        pending = false
-      }
-    }
-    void refresh()
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refresh()
-    }, 3000)
-    return () => {
-      current = false
-      window.clearInterval(timer)
-    }
-  }, [projectId, workItemId, selected, revision, key])
-  return result?.key === key ? result.reply : null
-}
-
 export function WorkspaceDiff({
   scope,
   hasBase
@@ -118,7 +76,7 @@ export function WorkspaceDiff({
 }): React.JSX.Element {
   const [selected, setSelected] = useState<DiffScope>('unstaged')
   const [revision, setRevision] = useState(0)
-  const reply = useLiveDiff(scope, selected, revision)
+  const reply = useWorkspaceQuery({ ...scope, action: 'diff', scope: selected }, revision, 3000)
   return (
     <Stack gap="xs">
       <DiffControls
@@ -133,7 +91,7 @@ export function WorkspaceDiff({
           {reply.error}
         </Text>
       )}
-      {reply?.ok && <RepositoryDiff diff={reply.text ?? ''} />}
+      {reply?.ok && <RepositoryDiff diff={reply.text} />}
     </Stack>
   )
 }

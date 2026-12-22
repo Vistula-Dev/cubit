@@ -14,16 +14,20 @@ export const SettingsContext = createContext<SettingsContextValue | null>(null)
 
 export function useSettingsState(): SettingsContextValue {
   const [reply, setReply] = useState<SettingsReply>({
+    ok: true,
     settings: defaultSettings,
     text: '',
-    path: '',
-    error: null
+    path: ''
   })
   const [loaded, setLoaded] = useState(false)
   const request = (input: SettingsRequest): Promise<SettingsReply> =>
     window.api.settings
       .request(input)
-      .catch(() => ({ ...reply, error: 'Settings are unavailable. Retry or restart the app.' }))
+      .catch((): SettingsReply => ({
+        ...reply,
+        ok: false,
+        error: 'Settings are unavailable. Retry or restart the app.'
+      }))
       .then((next) => {
         setReply(next)
         return next
@@ -45,6 +49,7 @@ export function useSettingsState(): SettingsContextValue {
         if (current) {
           setReply((value) => ({
             ...value,
+            ok: false,
             error: 'Settings could not be loaded. Restart the app.'
           }))
           setLoaded(true)

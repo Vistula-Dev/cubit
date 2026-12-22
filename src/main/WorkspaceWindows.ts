@@ -7,9 +7,11 @@ import {
 } from './persistence/schemas.ts'
 import {
   workspaceWindowRequestSchema,
+  type WorkspaceWindowReply,
   type WorkspaceWindowRequest
 } from '../shared/workspaceWindows.ts'
 import type { TrustedIpc } from './TrustedIpc.ts'
+import { UserFacingError, userMessage } from './UserFacingError.ts'
 
 const documentSchema = z.object({
   schemaVersion: persistenceSchemaVersionSchema,
@@ -17,7 +19,22 @@ const documentSchema = z.object({
   windows: z.array(workspaceWindowRequestSchema).max(32)
 })
 
+/** Runs a window request and reports why it failed, if it did. */
+async function reply(
+  failure: string,
+  operation: () => void | Promise<void>
+): Promise<WorkspaceWindowReply> {
+  try {
+    await operation()
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: userMessage(error, failure) }
+  }
+}
+
 export class WorkspaceWindows {
+  private readonly ipc: TrustedIpc
+  private readonly create: (request: WorkspaceWindowRequest) => BrowserWindow
   private readonly file: AtomicJsonFile<z.infer<typeof documentSchema>>
   private windows = new Map<string, WorkspaceWindowRequest>()
   private preserving = false
@@ -26,9 +43,11 @@ export class WorkspaceWindows {
 
   constructor(
     directory: string,
-    private readonly ipc: TrustedIpc,
-    private readonly create: (request: WorkspaceWindowRequest) => BrowserWindow
+    ipc: TrustedIpc,
+    create: (request: WorkspaceWindowRequest) => BrowserWindow
   ) {
+    this.ipc = ipc
+    this.create = create
     this.file = new AtomicJsonFile(
       directory,
       'workspace-windows.json',
@@ -38,24 +57,32 @@ export class WorkspaceWindows {
   }
 
   async initialize(): Promise<void> {
-    this.ipc.handle('workspace:close-window', (_input, window) => {
-      const url = window.webContents.getURL()
-      if (![...this.windows.keys()].some((id) => url.endsWith(`#workspace=${id}`)))
-        throw new Error('Only a floating workspace window can close itself.')
-      this.approved.add(window.id)
-      window.close()
-    })
-    this.ipc.handle('workspace:open-window', async (input) => {
-      const request = workspaceWindowRequestSchema.parse(input)
-      if (this.windows.has(request.id)) return
-      if (this.windows.size >= 32)
-        throw new Error('Close a floating window before opening another.')
-      this.open(request)
-      await this.save()
-    })
+    this.ipc.handle('workspace:close-window', (_input, window) =>
+      reply('Could not close the floating window.', () => this.close(window))
+    )
+    this.ipc.handle('workspace:open-window', (input) =>
+      reply('Could not open a floating window.', () => this.openRequested(input))
+    )
     const result = await this.file.read({ schemaVersion: PERSISTENCE_SCHEMA_VERSION, windows: [] })
-    if (!result.ok) throw new Error(result.error.message)
+    if (!result.ok) throw new UserFacingError(result.error.message)
     for (const request of result.value.windows) this.open(request)
+  }
+
+  private close(window: BrowserWindow): void {
+    const url = window.webContents.getURL()
+    if (![...this.windows.keys()].some((id) => url.endsWith(`#workspace=${id}`)))
+      throw new UserFacingError('Only a floating workspace window can close itself.')
+    this.approved.add(window.id)
+    window.close()
+  }
+
+  private async openRequested(input: unknown): Promise<void> {
+    const request = workspaceWindowRequestSchema.parse(input)
+    if (this.windows.has(request.id)) return
+    if (this.windows.size >= 32)
+      throw new UserFacingError('Close a floating window before opening another.')
+    this.open(request)
+    await this.save()
   }
 
   private open(request: WorkspaceWindowRequest): void {
@@ -106,7 +133,7 @@ export class WorkspaceWindows {
       .catch(() => undefined)
       .then(async () => {
         const result = await this.file.write(document)
-        if (!result.ok) throw new Error(result.error.message)
+        if (!result.ok) throw new UserFacingError(result.error.message)
       })
     this.writes = write
     return write

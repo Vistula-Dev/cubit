@@ -3,7 +3,7 @@ import { WorkspaceBrowser } from '../workspaceTools/WorkspaceBrowser'
 import { AgentsPanel } from './AgentsPanel'
 import { GitHubPullRequestPanel } from '../../integrations/github/GitHubWorkItem'
 import type { SupportingPanelSection } from '../workspace/supportingPanelContext'
-import type { WorkspaceScope } from '../workspaceTools/useWorkspaceRead'
+import type { WorkspaceScope } from '../workspaceTools/useWorkspaceQuery'
 
 export function conversationToolSections({
   scope,

@@ -69,9 +69,9 @@ export function useTerminals(
         if (!current) return
         if (!reply.ok) setError(reply.error)
         else {
-          setShells(reply.shells ?? [])
-          setShellId(reply.shells?.[0]?.id ?? null)
-          if (!reply.shells?.length) setError('No supported shells were found.')
+          setShells(reply.shells)
+          setShellId(reply.shells[0]?.id ?? null)
+          if (!reply.shells.length) setError('No supported shells were found.')
         }
       })
       .catch(() => {

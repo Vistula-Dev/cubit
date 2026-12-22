@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
+import { replyError } from '../../../../shared/actionReply'
 import { Text } from '@mantine/core'
 import { SettingsContext, useSettingsState } from './useSettings'
 import { DismissibleErrorNotice } from '../GlobalNoticeStack'
@@ -15,7 +16,10 @@ export function SettingsProvider({ children }: { children: ReactNode }): React.J
   }, [settings])
   return (
     <SettingsContext.Provider value={value}>
-      <DismissibleErrorNotice message={value.reply.error} dismissLabel="Dismiss settings error" />
+      <DismissibleErrorNotice
+        message={replyError(value.reply)}
+        dismissLabel="Dismiss settings error"
+      />
       {value.loaded ? children : <Text role="status">Loading settings…</Text>}
     </SettingsContext.Provider>
   )

@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import type { Editor } from '@tiptap/react'
-import type { EditAction } from '../../../../shared/editing'
+import type { EditCommand } from '../../../../shared/editing'
 import { workbenchCommands } from './WorkbenchCommands'
 import {
   getCommandDefinition,
@@ -8,7 +8,7 @@ import {
 } from '../../models/workbenchCommandDefinitions'
 
 const richEditors = new WeakMap<HTMLElement, Editor>()
-const terminalEditingCommands: Partial<Record<EditAction, WorkbenchCommandId>> = {
+const terminalEditingCommands: Partial<Record<EditCommand, WorkbenchCommandId>> = {
   copy: 'terminal.copy',
   paste: 'terminal.paste',
   selectAll: 'terminal.selectAll'
@@ -38,7 +38,7 @@ export function useWorkbenchEditing(): void {
       )
       const editor = target ? richEditors.get(target) : undefined
       const terminal = !!target?.closest('[data-terminal-panel]')
-      const execute = (action: EditAction): void => {
+      const execute = (action: EditCommand): void => {
         if (!target?.isConnected) return
         const savedRange = range
         target.focus({ preventScroll: true })
@@ -65,7 +65,7 @@ export function useWorkbenchEditing(): void {
           editor.commands.selectAll()
         } else {
           void window.api.editing
-            .execute(action)
+            .execute({ action: 'command', command: action })
             .catch(() => window.alert('The editing action could not be completed.'))
         }
       }

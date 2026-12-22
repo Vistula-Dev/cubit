@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   projectRequestSchema,
+  type CreateProjectRequest,
   type Project,
   type ProjectReply,
   type ProjectRequest
@@ -17,7 +18,6 @@ import { WorkItemWorkspaces, type WorkspaceHooks } from '../workItems/WorkItemWo
 import { initializeRepository, resolveRepository } from './projectRepository.ts'
 import { discoverProjectStandards, resolveStandardFile } from './projectStandards.ts'
 
-type CreateRequest = Extract<ProjectRequest, { action: 'create' }>
 type EditRequest = Extract<ProjectRequest, { action: 'edit' }>
 
 export interface ProjectHooks extends WorkspaceHooks {
@@ -64,8 +64,10 @@ export class ProjectService {
     try {
       const projectId = await this.execute(request.data)
       const { projects, workItems } = await this.store.state()
+      if (!projectId) return { ok: true, projects, workItems }
       const project = projects.find(({ id }) => id === projectId)
-      return { ok: true, ...(project ? { project } : {}), projects, workItems }
+      if (!project) throw new UserFacingError('Project was not found.')
+      return { ok: true, project, projects, workItems }
     } catch (error) {
       return { ok: false, error: userMessage(error, 'Project operation failed.') }
     }
@@ -117,7 +119,7 @@ export class ProjectService {
     }
   }
 
-  private async create(command: CreateRequest): Promise<string> {
+  private async create(command: CreateProjectRequest): Promise<string> {
     const repositoryLocation = command.newRepositoryName
       ? await initializeRepository(command.repositoryLocation, command.newRepositoryName)
       : await resolveRepository(command.repositoryLocation)

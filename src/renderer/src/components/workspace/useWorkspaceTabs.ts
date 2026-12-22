@@ -186,6 +186,9 @@ export function useWorkspaceTabs(): WorkspaceTabs {
     closingSave.current = true
     void saveWorkspaceSession(workspaceSessionId(), getSession())
       .then(() => window.api.workspace.close())
+      .then((reply) => {
+        if (!reply.ok) setActionError(reply.error)
+      })
       .catch((error: unknown) =>
         setActionError(
           error instanceof Error ? error.message : 'Could not save the floating window.'
@@ -284,8 +287,9 @@ export function useWorkspaceTabs(): WorkspaceTabs {
             : {})
         })
       )
-      .then(() => {
-        if (!copy)
+      .then((reply) => {
+        if (!reply.ok) setActionError(reply.error)
+        else if (!copy)
           setSession((current) =>
             pruneWorkspace({
               ...current,

@@ -61,7 +61,7 @@ test('only a file that holds nothing but an API key is imported', async () => {
 
   await writeFile(path, 'secret-value-1234567890\n')
   const imported = await request({ action: 'importCredential', id: 'codex' })
-  expect(imported.error).toBeNull()
+  expect(imported.ok).toBe(true)
   expect(imported.statuses.find(({ id }) => id === 'codex')?.hasCredential).toBe(true)
   expect(JSON.stringify(imported)).not.toContain('secret-value')
 })

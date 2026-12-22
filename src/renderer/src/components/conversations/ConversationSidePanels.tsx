@@ -10,7 +10,7 @@ import { AttachmentPreview } from './AttachmentPreview'
 import { GitDiff } from '../GitDiff'
 import { FileTypeIcon, FileViewerRow } from '../FileViewerRow'
 import { useSupportingPanel } from '../workspace/supportingPanelContext'
-import type { WorkspaceScope } from '../workspaceTools/useWorkspaceRead'
+import type { WorkspaceScope } from '../workspaceTools/useWorkspaceQuery'
 import { WorkspaceFiles } from '../workspaceTools/WorkspaceFiles'
 import { WorkspaceDiff } from '../workspaceTools/WorkspaceDiff'
 

@@ -48,8 +48,7 @@ test('GitHub sign-in opens the fixed interactive CLI login without a Project and
   )
   assert.equal((await service.request({ action: 'githubSignIn', command: 'other' })).ok, false)
   const reply = await service.request({ action: 'githubSignIn' })
-  assert.ok(reply.ok && reply.sessionId)
-  if (!reply.ok || !reply.sessionId) return
+  assert.ok(reply.ok)
   try {
     output?.('Enter the code in your browser')
     assert.equal(events.length, 0)
@@ -121,8 +120,7 @@ test('interactive terminals pass raw input and output, preserve startup output, 
     const shells = await service.request({ action: 'shells' })
     assert.deepEqual(shells, { ok: true, shells: profiles.map(({ id, name }) => ({ id, name })) })
     const first = await service.request({ action: 'open', scope, columns: 83, rows: 19 })
-    assert.ok(first.ok && first.sessionId)
-    if (!first.ok || !first.sessionId) return
+    assert.ok(first.ok)
     assert.equal(first.workingDirectory, await realpath(directory))
     assert.deepEqual(openedScopes, [scope])
     assert.deepEqual(children[0].writes, [])
@@ -160,8 +158,7 @@ test('interactive terminals pass raw input and output, preserve startup output, 
       columns: 120,
       rows: 35
     })
-    assert.ok(second.ok && second.sessionId)
-    if (!second.ok || !second.sessionId) return
+    assert.ok(second.ok)
     assert.deepEqual(openedScopes.at(-1), secondScope)
     children[1].data('last output')
     children[1].exit({ exitCode: 2 })

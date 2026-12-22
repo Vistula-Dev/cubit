@@ -12,9 +12,14 @@ export const workspaceWindowRequestSchema = z.object({
   bounds: workspaceWindowBoundsSchema.optional()
 })
 export type WorkspaceWindowRequest = z.infer<typeof workspaceWindowRequestSchema>
+export const workspaceWindowReplySchema = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true) }).strict(),
+  z.object({ ok: z.literal(false), error: z.string().min(1).max(500) }).strict()
+])
+export type WorkspaceWindowReply = z.infer<typeof workspaceWindowReplySchema>
 export interface WorkspaceWindowAPI {
-  open: (request: WorkspaceWindowRequest) => Promise<void>
-  close: () => Promise<void>
+  open: (request: WorkspaceWindowRequest) => Promise<WorkspaceWindowReply>
+  close: () => Promise<WorkspaceWindowReply>
   onCloseRequested: (listener: () => void) => () => void
-  onProjectsChanged: (listener: (reply: ProjectReply) => void) => () => void
+  onProjectsChanged: (listener: (reply: ProjectReply<'state'>) => void) => () => void
 }

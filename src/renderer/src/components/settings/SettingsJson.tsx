@@ -93,7 +93,7 @@ export function SettingsJson(): React.JSX.Element {
   const save = async (): Promise<void> => {
     setSaving(true)
     const next = await request({ action: 'write', ...draft })
-    if (!next.error) setEdit(null)
+    if (next.ok) setEdit(null)
     setSaving(false)
   }
   return <JsonEditor draft={draft} setDraft={setEdit} saving={saving} onSave={() => void save()} />

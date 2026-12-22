@@ -39,7 +39,7 @@ export function usePreferenceDraft(): PreferenceDraft {
     setSaving(true)
     try {
       const next = await request({ action: 'patch', patch })
-      if (next.error) return false
+      if (!next.ok) return false
       setEdits({})
       return true
     } finally {

@@ -5,7 +5,6 @@ import {
   hostedHomeDescriptions,
   isHostedProvider,
   providerIds,
-  providerReplySchema,
   providerRequestSchema,
   type ProviderId,
   type ProviderReply,
@@ -38,8 +37,10 @@ export async function registerProviders(
     loadFailure = userMessage(error, 'Provider settings could not be loaded.')
   }
   const active = new Set<ProviderId>()
-  const reply = (error: string | null = null): ProviderReply =>
-    providerReplySchema.parse({ statuses: manager.statuses(), error })
+  const reply = (error?: string): ProviderReply => {
+    const statuses = manager.statuses()
+    return error ? { ok: false, error, statuses } : { ok: true, statuses }
+  }
 
   ipc.handle('providers:request', async (input, window) => {
     const request = providerRequestSchema.safeParse(input)

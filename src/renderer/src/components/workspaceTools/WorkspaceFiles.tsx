@@ -1,12 +1,11 @@
 ﻿import { ActionIcon, Code, Group, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, FolderIcon, FolderOpenIcon, FoldersIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { WorkspaceToolReply } from '../../../../shared/workspaceTools'
+import type { WorkspaceFile } from '../../../../shared/workspaceTools'
 import { FileViewerRow } from '../FileViewerRow'
 import { useSupportingPanel } from '../workspace/supportingPanelContext'
-import { useWorkspaceRead, type WorkspaceScope } from './useWorkspaceRead'
+import { useWorkspaceQuery, type WorkspaceScope } from './useWorkspaceQuery'
 
-type WorkspaceFile = NonNullable<Extract<WorkspaceToolReply, { ok: true }>['files']>[number]
 interface FileTreeProps {
   scope: WorkspaceScope
   path: string
@@ -20,7 +19,7 @@ function WorkspaceFilePreview({
   scope: WorkspaceScope
   path: string
 }): React.JSX.Element {
-  const reply = useWorkspaceRead(scope, 'read', path)
+  const reply = useWorkspaceQuery({ ...scope, action: 'read', path })
   if (!reply) return <Text size="sm">Loading file…</Text>
   if (!reply.ok)
     return (
@@ -81,7 +80,7 @@ function FileEntry({
 }
 
 function FileTree({ scope, path, revision }: FileTreeProps): React.JSX.Element {
-  const reply = useWorkspaceRead(scope, 'files', path, revision)
+  const reply = useWorkspaceQuery({ ...scope, action: 'files', path }, revision)
   if (!reply) return <Text size="sm">Loading files…</Text>
   if (!reply.ok)
     return (
@@ -89,7 +88,7 @@ function FileTree({ scope, path, revision }: FileTreeProps): React.JSX.Element {
         {reply.error}
       </Text>
     )
-  if (!reply.files?.length) return <Text size="sm">This folder is empty.</Text>
+  if (!reply.files.length) return <Text size="sm">This folder is empty.</Text>
   return (
     <Stack gap={0}>
       {reply.files.map((file) => (

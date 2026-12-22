@@ -46,11 +46,11 @@ describe('Conversation preload boundary', () => {
   })
 
   test('validates context-menu action indexes before IPC', async () => {
-    const action = { menuId: crypto.randomUUID(), index: 0 }
-    await editing.execute(action)
-    expect(invoke).toHaveBeenCalledWith('editing:execute', action)
+    const request = { action: 'menu' as const, menuId: crypto.randomUUID(), index: 0 }
+    await editing.execute(request)
+    expect(invoke).toHaveBeenCalledWith('editing:execute', request)
     invoke.mockClear()
-    await expect(editing.execute({ ...action, index: -1 })).rejects.toThrow()
+    await expect(editing.execute({ ...request, index: -1 })).rejects.toThrow()
     expect(invoke).not.toHaveBeenCalled()
   })
 

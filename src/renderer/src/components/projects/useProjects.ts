@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { replyError } from '../../../../shared/actionReply'
 import type {
   CreateWorkItemRequest,
   Project,
@@ -31,10 +32,6 @@ export interface ProjectsState {
   loaded: boolean
 }
 
-function replyError(reply: ProjectReply): string | null {
-  return reply.ok ? null : reply.error
-}
-
 /** The renderer's copy of saved Projects and Work Items, kept current by main-process events. */
 export function useProjects(): ProjectsState {
   const [projects, setProjects] = useState<Project[]>([])
@@ -50,7 +47,9 @@ export function useProjects(): ProjectsState {
   }
 
   /** Failures go back to the form that sent the request. */
-  const submit = async (input: ProjectRequest): Promise<ProjectReply> => {
+  const submit = async <Request extends ProjectRequest>(
+    input: Request
+  ): Promise<ProjectReply<Request['action']>> => {
     try {
       const reply = await window.api.projects.request(input)
       if (reply.ok) applyReply(reply)
@@ -91,7 +90,7 @@ export function useProjects(): ProjectsState {
     loaded,
     createProject: async (request, onCreated) => {
       const reply = await submit(request)
-      if (reply.ok && reply.project) onCreated?.(reply.project.id)
+      if (reply.ok) onCreated?.(reply.project.id)
       return replyError(reply)
     },
     editProject: (project, draft) =>

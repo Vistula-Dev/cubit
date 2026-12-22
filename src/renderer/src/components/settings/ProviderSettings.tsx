@@ -15,6 +15,7 @@ import {
   Title,
   Tooltip
 } from '@mantine/core'
+import { replyError } from '../../../../shared/actionReply'
 import {
   ArrowCircleUpIcon,
   ArrowClockwiseIcon,
@@ -558,7 +559,7 @@ function ProviderSettingsContent({
     try {
       const reply = await window.api.providers.request(request)
       setStatuses(reply.statuses)
-      setError(reply.error)
+      setError(replyError(reply))
     } catch {
       setError('Provider controls are unavailable. Open this application in Electron.')
     }

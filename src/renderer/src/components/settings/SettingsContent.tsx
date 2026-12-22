@@ -1,4 +1,5 @@
 import { DiagnosticsContent } from '../diagnostics/DiagnosticsContent'
+import { replyError } from '../../../../shared/actionReply'
 import { IntegrationSettings } from '../../integrations/IntegrationSettings'
 import { Box, Button, Divider, Group, Modal, Stack, Tabs, Text, TextInput } from '@mantine/core'
 import { ArrowSquareOutIcon, MagnifyingGlassIcon } from '@phosphor-icons/react'
@@ -236,7 +237,7 @@ function SettingsHeader(props: SettingsContentProps): React.JSX.Element {
           Open Settings JSON
         </Button>
       </Group>
-      {reply.error && <Text role="alert">{reply.error}</Text>}
+      {!reply.ok && <Text role="alert">{reply.error}</Text>}
       <TextInput
         aria-label="Search settings"
         classNames={{
@@ -262,7 +263,7 @@ function ResetSavedData(): React.JSX.Element {
     setError(null)
     try {
       const reply = await request({ action: 'resetAll' })
-      setError(reply.error)
+      setError(replyError(reply))
     } catch {
       setError('Could not reset saved data. Please restart Cubit and try again.')
     } finally {
@@ -345,7 +346,7 @@ function UnsavedConfirmation({
     >
       <Stack>
         <Text>Save your changes before closing settings?</Text>
-        {reply.error && <Text role="alert">{reply.error}</Text>}
+        {!reply.ok && <Text role="alert">{reply.error}</Text>}
         <ConfirmationActions draft={draft} onCancel={onCancel} onClose={onClose} />
       </Stack>
     </Modal>

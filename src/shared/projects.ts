@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { repositoryNameSchema } from './repositoryCreation.ts'
 import { executionInputSchema } from './executionInput.ts'
 import { projectCheckSchema } from './checks.ts'
@@ -109,11 +110,6 @@ const workItemFields = workItemSchema.omit({
   clickUpPublication: true,
   githubIssuePublication: true
 })
-const stateReply = {
-  projects: z.array(projectSchema),
-  workItems: z.array(workItemSchema)
-}
-
 export const workItemStartingStates = [
   'draft',
   'planning',
@@ -161,23 +157,27 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('state') }).strict()
 ])
+export type CreateProjectRequest = Extract<ProjectRequest, { action: 'create' }>
 export type CreateWorkItemRequest = Extract<ProjectRequest, { action: 'createWorkItem' }>
 
 export type ProjectRequest = z.infer<typeof projectRequestSchema>
 
-export const projectReplySchema = z.discriminatedUnion('ok', [
-  z
-    .object({
-      ok: z.literal(true),
-      project: projectSchema.nullable().optional(),
-      ...stateReply
-    })
-    .strict(),
-  z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
-])
-export type ProjectReply = z.infer<typeof projectReplySchema>
+const projectReplies = {
+  success: { projects: z.array(projectSchema), workItems: z.array(workItemSchema) },
+  failure: {},
+  actions: { create: { project: projectSchema }, edit: { project: projectSchema } }
+} satisfies ReplyContract
+export type ProjectReply<Action extends ProjectRequest['action'] = ProjectRequest['action']> =
+  ActionReply<typeof projectReplies, Action>
+export function projectReplySchema<Request extends { action: string }>(
+  request: Request
+): z.ZodType<ActionReply<typeof projectReplies, Request['action']>> {
+  return replySchemaFor(projectReplies, request)
+}
 
 export interface ProjectAPI {
-  request: (request: ProjectRequest) => Promise<ProjectReply>
+  request: <Request extends ProjectRequest>(
+    request: Request
+  ) => Promise<ProjectReply<Request['action']>>
   selectRepository: () => Promise<string | null>
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { app, type WebContents } from 'electron'
-import type { ContextMenuAction, TextContextMenu } from '../shared/editing.ts'
+import type { ContextMenuChoice, TextContextMenu } from '../shared/editing.ts'
 
 interface ActiveContextMenu {
   id: string
@@ -13,14 +13,14 @@ const contextMenus = new WeakMap<WebContents, ActiveContextMenu>()
 
 export function executeContextMenu(
   owner: WebContents,
-  action: ContextMenuAction
+  choice: ContextMenuChoice
 ): void | Promise<void> {
   const menu = contextMenus.get(owner)
-  if (!menu || menu.id !== action.menuId) return
+  if (!menu || menu.id !== choice.menuId) return
   contextMenus.delete(owner)
-  if (action.index === undefined || menu.source.isDestroyed() || menu.source.getURL() !== menu.url)
+  if (choice.index === undefined || menu.source.isDestroyed() || menu.source.getURL() !== menu.url)
     return
-  const run = menu.actions.get(action.index)
+  const run = menu.actions.get(choice.index)
   if (run) {
     menu.source.focus()
     return run()

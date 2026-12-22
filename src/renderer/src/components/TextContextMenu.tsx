@@ -61,7 +61,7 @@ function useTextContextMenu(): {
     const restored = restoreFocus.current()
     setMenu(null)
     void window.api.editing
-      .execute({ menuId: menu.data.id, index: restored ? index : undefined })
+      .execute({ action: 'menu', menuId: menu.data.id, index: restored ? index : undefined })
       .catch(() => {
         window.alert('The editing action could not be completed.')
       })

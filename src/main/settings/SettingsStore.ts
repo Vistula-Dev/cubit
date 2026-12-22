@@ -42,12 +42,12 @@ export class SettingsStore {
   }
 
   snapshot(): SettingsReply {
-    return {
+    const state = {
       settings: structuredClone(this.settings),
       text: this.text,
-      path: this.path,
-      error: this.error
+      path: this.path
     }
+    return this.error ? { ok: false, error: this.error, ...state } : { ok: true, ...state }
   }
 
   subscribe(listener: (reply: SettingsReply) => void): () => void {
@@ -120,6 +120,7 @@ export class SettingsStore {
       return error.issues
         .map((issue) => `${issue.path.join('.') || 'settings'}: ${issue.message}`)
         .join('; ')
+        .slice(0, 500)
     if (error instanceof SyntaxError) return 'Invalid settings JSON. Fix the file to apply changes.'
     if (error instanceof Error && !('code' in error)) return error.message
     return 'Could not read or save settings.json. Check file permissions and available disk space.'

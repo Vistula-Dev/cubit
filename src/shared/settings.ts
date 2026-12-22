@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { conversationModelTargetSchema } from './implementationRuns.ts'
 import { providerConfigSchema, providerDefaultsSchema, providerIds } from './providers.ts'
 
@@ -83,16 +84,16 @@ export const settingsRequestSchema = z.discriminatedUnion('action', [
     })
     .strict()
 ])
-export const settingsReplySchema = z
-  .object({
-    settings: settingsSchema,
-    text: z.string(),
-    path: z.string(),
-    error: z.string().nullable()
-  })
-  .strict()
+const settingsState = { settings: settingsSchema, text: z.string(), path: z.string() }
+const settingsReplies = {
+  success: settingsState,
+  failure: settingsState,
+  actions: {}
+} satisfies ReplyContract
+export const settingsReplySchema = replySchemaFor(settingsReplies, { action: 'read' })
 export type SettingsRequest = z.infer<typeof settingsRequestSchema>
-export type SettingsReply = z.infer<typeof settingsReplySchema>
+/** The settings in effect, also when a request failed or the file holds invalid settings. */
+export type SettingsReply = ActionReply<typeof settingsReplies, SettingsRequest['action']>
 export interface SettingsAPI {
   request: (request: SettingsRequest) => Promise<SettingsReply>
   onChanged: (listener: (reply: SettingsReply) => void) => () => void

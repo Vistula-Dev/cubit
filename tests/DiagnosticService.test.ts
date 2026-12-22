@@ -187,7 +187,7 @@ test('corrupt diagnostic storage stays visible without overwriting it or recursi
     const next = f.create()
     await next.initialize()
     await next.capture('app-error', 'unexpected')
-    assert.ok(next.snapshot().error)
+    assert.equal(next.snapshot().ok, false)
     assert.equal(await readFile(join(f.path, 'diagnostics', 'reports.json'), 'utf8'), 'corrupt')
     await next.closeClean()
   } finally {
@@ -220,7 +220,7 @@ test('a failed crash report write does not suppress next-launch recovery', async
   try {
     await mkdir(join(f.path, 'diagnostics', 'reports.json'))
     await f.service.capture('renderer-crash', 'Renderer crashed')
-    assert.ok(f.service.snapshot().error)
+    assert.equal(f.service.snapshot().ok, false)
     const marker = JSON.parse(await readFile(join(f.path, 'diagnostics', 'session.json'), 'utf8'))
     assert.equal(marker.crashCaptured, false)
     await f.service.closeClean()

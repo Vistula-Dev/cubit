@@ -12,7 +12,9 @@ export const appUpdateStateSchema = z
   .strict()
 export type AppUpdateState = z.infer<typeof appUpdateStateSchema>
 
-export const appUpdateRequestSchema = z.enum(['state', 'check', 'install'])
+export const appUpdateRequestSchema = z
+  .object({ action: z.enum(['state', 'check', 'install']) })
+  .strict()
 export type AppUpdateRequest = z.infer<typeof appUpdateRequestSchema>
 
 export interface AppUpdatesAPI {

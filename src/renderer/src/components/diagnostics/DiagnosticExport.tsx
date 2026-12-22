@@ -1,4 +1,5 @@
 import { Stack, Text } from '@mantine/core'
+import { replyError } from '../../../../shared/actionReply'
 import { DownloadSimpleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { FieldAction } from '../FieldHeader'
@@ -11,7 +12,7 @@ export function DiagnosticExport({ workItemId }: { workItemId: string }): React.
     setError(null)
     try {
       const reply = await window.api.diagnostics.request({ action: 'export', workItemId })
-      setError(reply.error)
+      setError(replyError(reply))
     } catch {
       setError('The diagnostic report could not be exported.')
     } finally {

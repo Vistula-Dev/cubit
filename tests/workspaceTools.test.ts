@@ -28,8 +28,8 @@ test('workspace tools browse files, reject escaping paths, and read live Git sco
     await symlink(temporary, join(root, 'escape'), 'junction')
     const listing = await service.request({ ...context, action: 'files', path: '' })
     assert.ok(listing.ok)
-    assert.ok(listing.files?.some((file) => file.name === 'folder' && file.directory))
-    assert.ok(!listing.files?.some((file) => file.name === '.git' || file.name === 'escape'))
+    assert.ok(listing.files.some((file) => file.name === 'folder' && file.directory))
+    assert.ok(!listing.files.some((file) => file.name === '.git' || file.name === 'escape'))
     assert.deepEqual(await service.request({ ...context, action: 'read', path: 'example.txt' }), {
       ok: true,
       text: 'before\n'
@@ -48,13 +48,13 @@ test('workspace tools browse files, reject escaping paths, and read live Git sco
     )
     await writeFile(join(root, 'example.txt'), 'after\n')
     const unstaged = await service.request({ ...context, action: 'diff', scope: 'unstaged' })
-    assert.ok(unstaged.ok && unstaged.text?.includes('+after'))
+    assert.ok(unstaged.ok && unstaged.text.includes('+after'))
     git('add', 'example.txt')
     const staged = await service.request({ ...context, action: 'diff', scope: 'staged' })
-    assert.ok(staged.ok && staged.text?.includes('+after'))
+    assert.ok(staged.ok && staged.text.includes('+after'))
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'change')
     const branch = await service.request({ ...context, action: 'diff', scope: 'branch' })
-    assert.ok(branch.ok && branch.text?.includes('+after'))
+    assert.ok(branch.ok && branch.text.includes('+after'))
     const withoutBase = new WorkspaceToolsService(async () => ({ path: root }))
     assert.equal(
       (await withoutBase.request({ ...context, action: 'diff', scope: 'branch' })).ok,

@@ -1,6 +1,6 @@
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { shell } from 'electron'
-import { settingsRequestSchema } from '../../shared/settings.ts'
+import { settingsRequestSchema, type SettingsReply } from '../../shared/settings.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
 import type { SettingsStore } from './SettingsStore.ts'
 
@@ -10,7 +10,7 @@ export function registerSettings(
   resetAll: () => Promise<void>
 ): void {
   store.subscribe((reply) => ipc.broadcast('settings:changed', reply))
-  ipc.handle('settings:request', async (input) => {
+  ipc.handle('settings:request', async (input): Promise<SettingsReply> => {
     try {
       const request = settingsRequestSchema.parse(input)
       switch (request.action) {
@@ -39,6 +39,7 @@ export function registerSettings(
     } catch (error) {
       return {
         ...store.snapshot(),
+        ok: false,
         error: userMessage(error, 'Settings could not be saved.')
       }
     }
