@@ -37,7 +37,8 @@ export class ClickUpClient implements TaskSourceClient {
   retryAt = 0
   constructor(
     token: () => Promise<string>,
-    fetcher: typeof fetch = fetch,
+    // Reads the global at each call, which is where end-to-end tests stand in for ClickUp.
+    fetcher: typeof fetch = (input, init) => fetch(input, init),
     now: () => number = Date.now
   ) {
     this.token = token

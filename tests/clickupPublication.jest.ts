@@ -11,6 +11,7 @@ import { PersistenceService } from '../src/main/persistence/PersistenceService.t
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
 import type { ExecutionInput } from '../src/shared/executionInput.ts'
 import { emptySkillMethod } from '../src/shared/skillMethods.ts'
+import { refused } from './support/refused.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -229,7 +230,7 @@ test('connection rejects a mismatched or read-only destination without changing 
     projectId: f.projectId,
     binding: f.binding
   })
-  assert.equal(wrong.ok, false)
+  refused(wrong, /ClickUp destination is mismatched or does not allow task editing/)
   f.remote.listId = '100'
   f.remote.permission = 'read'
   const denied = await f.service.request({
@@ -237,7 +238,7 @@ test('connection rejects a mismatched or read-only destination without changing 
     projectId: f.projectId,
     binding: f.binding
   })
-  assert.equal(denied.ok, false)
+  refused(denied, /ClickUp destination is mismatched or does not allow task editing/)
   assert.deepEqual((await f.service.state()).projects[0].taskSource, f.binding)
 })
 
@@ -357,7 +358,7 @@ test('approved offline edits survive restart, preserve unrelated remote edits, a
     name: 'Approved title',
     description: 'Team scope'
   }
-  assert.equal((await f.service.request(command)).ok, false)
+  refused(await f.service.request(command), /ClickUp could not be reached/)
   const pending = (await f.service.state()).workItems[0].externalTask!.pendingEdit!
   assert.equal(pending.state, 'pending')
   assert.equal(pending.command.name, 'Approved title')
@@ -430,7 +431,7 @@ test('publication rejects stale previews, wrong identity, and credentials before
     listId: '100',
     workItemIds: [f.workItemId]
   })
-  assert.equal(secret.ok, false)
+  refused(secret, /Remove the connected credential from Work Item content before publication/)
   assert.doesNotMatch(JSON.stringify(secret), /pk_secret/)
   assert.equal(f.remote.creates, 0)
 })
@@ -587,7 +588,7 @@ test('date-only edits retain offline commands, detect remote conflicts, and veri
     dueDate
   }
   f.remote.offline = true
-  assert.equal((await f.service.request(command)).ok, false)
+  refused(await f.service.request(command), /ClickUp could not be reached/)
   assert.equal(
     (await f.service.state()).workItems[0].externalTask?.pendingEdit?.command.dueDate,
     dueDate
@@ -672,7 +673,7 @@ test('selective priority and assignee edits detect post-write races without over
     baseline: { ...command.baseline, priority: 'high', assigneeIds: [7, 8] },
     priority: 4
   })
-  assert.equal(raced.ok, false)
+  refused(raced, /ClickUp saved different content/)
   const item = (await f.service.state()).workItems[0]
   assert.equal(item.externalTask?.pendingEdit?.state, 'conflict')
   assert.equal(item.externalTask?.priority, 'urgent')
@@ -701,7 +702,10 @@ test('movement, inaccessible tasks, reviewed disconnect and unlink retain local 
   await f.service.request({ action: 'refresh', workItemId: f.workItemId })
   assert.equal((await f.service.state()).workItems[0].externalTask?.availability, 'conflict')
   f.remote.tasks.clear()
-  assert.equal((await f.service.request({ action: 'refresh', workItemId: f.workItemId })).ok, false)
+  refused(
+    await f.service.request({ action: 'refresh', workItemId: f.workItemId }),
+    /ClickUp request failed \(404\)/
+  )
   assert.equal((await f.service.state()).workItems[0].name, 'Incoming')
   assert.equal(
     (await f.service.request({ action: 'bind', projectId: f.projectId, binding: null })).ok,
@@ -761,7 +765,7 @@ test('a stale edit approval cannot target the replacement association after unli
   })
   assert.ok(replacement.ok && replacement.linkPreview)
   await f.service.request({ action: 'link', preview: replacement.linkPreview })
-  assert.equal((await f.service.request(approved)).ok, false)
+  refused(await f.service.request(approved), /The reviewed ClickUp association changed/)
   assert.equal(f.remote.updates.length, 0)
   assert.equal((await f.service.state()).workItems[0].externalTask?.pendingEdit, undefined)
 })
@@ -947,7 +951,7 @@ test('delivery evidence is reviewed, posted once after an uncertain timeout, and
     workItemId: f.workItemId,
     status: 'done'
   })
-  assert.equal(early.ok, false)
+  refused(early, /Accept an implementation before publishing delivery evidence/)
   await f.persistence.update((state) => ({
     ok: true,
     value: {
@@ -985,7 +989,7 @@ test('delivery evidence is reviewed, posted once after an uncertain timeout, and
     action: 'publishDelivery',
     preview: reply.deliveryPreview
   })
-  assert.equal(uncertain.ok, false)
+  refused(uncertain, /ClickUp could not be reached/)
   assert.equal(
     (await f.service.state()).workItems[0].externalTask?.deliveries?.[0].state,
     'uncertain'
@@ -1017,8 +1021,14 @@ test('remote scope changes resolve only through explicit review and never alter 
     resolution: 'dismiss' | 'attachToIdea' | 'followUp'
   ): ReturnType<ClickUpService['request']> =>
     f.service.request({ action: 'resolveScope', workItemId: f.workItemId, detectedAt, resolution })
-  assert.equal((await resolve(new Date(0).toISOString(), 'dismiss')).ok, false)
-  assert.equal((await resolve(detected.detectedAt, 'attachToIdea')).ok, false)
+  refused(
+    await resolve(new Date(0).toISOString(), 'dismiss'),
+    /The ClickUp description changed again/
+  )
+  refused(
+    await resolve(detected.detectedAt, 'attachToIdea'),
+    /Only Work Items created from an Idea can amend its specification/
+  )
   assert.ok((await resolve(detected.detectedAt, 'followUp')).ok)
   let state = await f.service.state()
   assert.equal(state.workItems[0].description, 'Only the accepted scope.')
@@ -1072,7 +1082,7 @@ test('an Idea-backed scope change attaches to its Idea without changing accepted
     detectedAt: detected.detectedAt,
     resolution: 'followUp'
   })
-  assert.equal(followUp.ok, false)
+  refused(followUp, /Attach the change to its Idea/)
   assert.ok(
     (
       await f.service.request({

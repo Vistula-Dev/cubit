@@ -1389,9 +1389,8 @@ test('deleting a Work Item removes its bound conversation and attachments withou
     expect(saved.ok && saved.value.workItems).toEqual([])
     await waitFor(() => !existsSync(join(userData, 'attachments', conversationId)))
     expect(
-      (await conversations.request({ action: 'send', conversationId, prompt: 'Do not resurrect' }))
-        .ok
-    ).toBe(false)
+      await conversations.request({ action: 'send', conversationId, prompt: 'Do not resurrect' })
+    ).toMatchObject({ ok: false, error: 'Conversation was not found.' })
     await persistence.update((state) => ({
       ok: true,
       value: { ...state, conversations: [...state.conversations, orphan] }
@@ -1592,16 +1591,14 @@ describe('conversational planning', () => {
       const first = listed.compatibility![0].skill
       const second = listed.compatibility![1].skill
       expect(
-        (
-          await service.request({
-            action: 'selectPresetSkill',
-            projectId,
-            slot: 'implementation',
-            skillId: first.id,
-            revision: 0
-          })
-        ).ok
-      ).toBe(false)
+        await service.request({
+          action: 'selectPresetSkill',
+          projectId,
+          slot: 'implementation',
+          skillId: first.id,
+          revision: 0
+        })
+      ).toMatchObject({ ok: false, error: 'Selected skill has no compatible slot contract.' })
       const selected = await service.request({
         action: 'selectPresetSkill',
         projectId,
@@ -1630,16 +1627,14 @@ describe('conversational planning', () => {
         ).ok
       ).toBe(true)
       expect(
-        (
-          await service.request({
-            action: 'selectPresetSkill',
-            projectId,
-            slot: 'planning',
-            skillId: first.id,
-            revision: 1
-          })
-        ).ok
-      ).toBe(false)
+        await service.request({
+          action: 'selectPresetSkill',
+          projectId,
+          slot: 'planning',
+          skillId: first.id,
+          revision: 1
+        })
+      ).toMatchObject({ ok: false, error: 'Preset changed. Reload before editing.' })
       releaseEstimate()
       await waitFor(() => events.at(-1)?.conversation.status === 'completed')
       const method = events.at(-1)!.conversation.turns[0].method!
@@ -1776,25 +1771,24 @@ describe('conversational planning', () => {
       expect(estimates).toBe(0)
       if (bound.ok && bound.conversation)
         expect(
-          (
-            await service.request({
-              action: 'send',
-              conversationId: bound.conversation.id,
-              prompt: 'Start implicitly'
-            })
-          ).ok
-        ).toBe(false)
+          await service.request({
+            action: 'send',
+            conversationId: bound.conversation.id,
+            prompt: 'Start implicitly'
+          })
+        ).toMatchObject({
+          ok: false,
+          error: 'Start planning from the Work Item to generate a difficulty estimate.'
+        })
       expect((await readState()).timeline.map(({ type }) => type)).toEqual(['work_item_created'])
       expect(
-        (
-          await service.request({
-            action: 'startPlanning',
-            workItemId,
-            estimateTarget: { ...estimateTarget, effort: 'invalid' },
-            planningTarget: target
-          })
-        ).ok
-      ).toBe(false)
+        await service.request({
+          action: 'startPlanning',
+          workItemId,
+          estimateTarget: { ...estimateTarget, effort: 'invalid' },
+          planningTarget: target
+        })
+      ).toMatchObject({ ok: false, error: 'Choose a supported reasoning effort.' })
       expect(estimates).toBe(0)
       const started = await service.request({
         action: 'startPlanning',
@@ -1808,15 +1802,13 @@ describe('conversational planning', () => {
       expect(isPlanningEstimatePending(await readState())).toBe(true)
       expect(started.conversation.turns).toHaveLength(0)
       expect(
-        (
-          await service.request({
-            action: 'startPlanning',
-            workItemId,
-            estimateTarget,
-            planningTarget: target
-          })
-        ).ok
-      ).toBe(false)
+        await service.request({
+          action: 'startPlanning',
+          workItemId,
+          estimateTarget,
+          planningTarget: target
+        })
+      ).toMatchObject({ ok: false, error: 'Planning is already starting.' })
       releaseEstimate()
       await waitFor(() => events.at(-1)?.conversation.status === 'completed' && claimed === null)
       const initial = events.at(-1)!.conversation
@@ -1876,9 +1868,11 @@ describe('conversational planning', () => {
       const proposalId = await sendPlan(plan, '')
       expect(estimates).toBe(1)
       expect(
-        (await service.request({ action: 'acceptPlanning', conversationId, proposalId: 'stale' }))
-          .ok
-      ).toBe(false)
+        await service.request({ action: 'acceptPlanning', conversationId, proposalId: 'stale' })
+      ).toMatchObject({
+        ok: false,
+        error: 'The plan proposal changed. Review the current proposal.'
+      })
       expect(getPlanningProposal(events.at(-1)!.conversation, await readState())).toMatchObject({
         id: proposalId,
         content: plan

@@ -7,7 +7,12 @@ import type {
   GitHubRequest
 } from '../src/shared/integrations/github/contracts'
 import type { TerminalRequest } from '../src/shared/terminal'
-import { app, page, test } from './support/app'
+import { PersistenceService } from '../src/main/persistence/PersistenceService'
+import { ProjectService } from '../src/main/projects/ProjectService'
+import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
+import { app, closeApp, launchApp, page, test, userData } from './support/app'
+import { changeFakeGitHub, installFakeGitHub } from './support/fakeGitHub'
+import { connectGitHubRemote, createRepository, git, writeFiles } from './support/repository'
 import { createWorkItem } from './support/steps'
 
 test('GitHub summary shows empty branch and PR states and keeps details available', async () => {
@@ -30,121 +35,65 @@ test('GitHub summary shows empty branch and PR states and keeps details availabl
   ).toHaveAttribute('aria-selected', 'true')
 })
 
-test('GitHub integration reuses the CLI account, previews publication, and displays a draft PR', async () => {
-  await app!.evaluate(({ ipcMain }) => {
-    let connected = false
-    let published = false
-    let pullRequest: GitHubPullRequest | null = null
-    const binding = {
-      accountId: 1,
-      repositoryId: 5,
-      owner: 'octocat',
-      repository: 'repo',
-      remote: 'origin',
-      baseBranch: 'dev'
-    }
-    const account = {
-      id: 1,
-      login: 'octocat',
-      avatarUrl: 'https://avatars.githubusercontent.com/u/1'
-    }
-    const approval = { headCommit: 'a'.repeat(40), branch: 'cubit/github-feature', binding }
-    ipcMain.removeHandler('integrations:github')
-    ipcMain.handle('integrations:github', (event, request: GitHubRequest) => {
-      switch (request.action) {
-        case 'account':
-          return { ok: true, account, cliStatus: 'connected' }
-        case 'project':
-          return {
-            ok: true,
-            binding: connected ? binding : null,
-            remotes: [{ name: 'origin', owner: 'octocat', repository: 'repo' }]
-          }
-        case 'branchStatus':
-          return {
-            ok: true,
-            publication: {
-              state: published ? 'published' : 'unpublished',
-              branch: approval.branch,
-              localCommit: 'a'.repeat(40),
-              remoteCommit: published ? 'a'.repeat(40) : null
-            }
-          }
-        case 'syncWorkItem':
-          return { ok: true, connected, branch: approval.branch, pullRequest }
-        case 'pullRequests':
-          return { ok: true, pullRequests: [] }
-        case 'repository':
-          return {
-            ok: true,
-            defaultBranch: 'dev',
-            branches: ['dev', 'main', 'release', approval.branch]
-          }
-        case 'bind':
-          if (request.baseBranch !== 'dev')
-            return { ok: false, error: 'Use the discovered default branch.' }
-          connected = true
-          return { ok: true, binding }
-        case 'preview':
-          return {
-            ok: true,
-            preview: {
-              approval,
-              title: 'GitHub feature',
-              body: 'Implementation and verification',
-              commits: [
-                {
-                  hash: 'a'.repeat(40),
-                  title:
-                    'Implement feature with a very long commit title that must truncate inside the expandable commit card instead of scrolling horizontally',
-                  files: [
-                    { path: 'src/example.ts', added: 12, removed: 3 },
-                    { path: 'README.md', added: 1, removed: 0 }
-                  ]
-                },
-                {
-                  hash: 'b'.repeat(40),
-                  title: 'Prepare publication',
-                  files: [{ path: 'package.json', added: 2, removed: 1 }]
-                }
-              ],
-              defaultTargetBranch: 'main'
-            }
-          }
-        case 'publish':
-          published = true
-          event.sender.send('integrations:github-changed')
-          return { ok: true }
-        case 'createPullRequest':
-          if (!published) return { ok: false, error: 'Publish first' }
-          pullRequest = {
-            number: 42,
-            title: request.title,
-            body: request.body,
-            draft: request.draft,
-            url: 'https://github.com/octocat/repo/pull/42',
-            state: 'open',
-            headBranch: approval.branch,
-            baseBranch: request.baseBranch,
-            headCommit: approval.headCommit,
-            syncedAt: new Date().toISOString()
-          }
-          event.sender.send('integrations:github-changed')
-          return { ok: true, pullRequest }
-        default:
-          return { ok: false, error: 'Unexpected fixture command' }
-      }
-    })
+/** Implements the only Work Item while the app is closed, as an accepted Run leaves it. */
+async function acceptImplementation(files: Record<string, string>, title: string): Promise<string> {
+  const persistence = new PersistenceService(userData)
+  const state = await persistence.load()
+  if (!state.ok) throw new Error(state.error.message)
+  const workspaces = new ProjectService(persistence).workspaces
+  const { id } = state.value.workItems[0]
+  const cwd = await workspaces.prepare(id)
+  await writeFiles(cwd, files)
+  git(cwd, 'add', '.')
+  git(cwd, 'commit', '-m', title)
+  const commit = git(cwd, 'rev-parse', 'HEAD')
+  const accepted = createWorkItemTimelineEntry({
+    type: 'implementation_accepted',
+    description: 'Implementation accepted.',
+    payload: { output: 'Implemented.', commit, message: title }
+  })
+  const saved = await persistence.update(({ workItems: [item], ...rest }) => ({
+    ok: true,
+    value: { ...rest, workItems: [{ ...item, timeline: [...item.timeline, accepted] }] }
+  }))
+  if (!saved.ok) throw new Error(saved.error.message)
+  return commit
+}
+
+test('GitHub integration reuses the CLI account, pushes the branch, and creates a draft PR', async () => {
+  test.setTimeout(60_000)
+  const repository = await createRepository({ 'src/example.ts': 'one\ntwo\nthree\n' })
+  const bare = connectGitHubRemote(repository, 'octocat/repo', ['main', 'dev', 'release'])
+  await createWorkItem('GitHub feature', repository)
+  await closeApp()
+  const commit = await acceptImplementation(
+    {
+      'src/example.ts': Array.from({ length: 12 }, (_, line) => `line ${line}\n`).join(''),
+      'README.md': 'Example\n'
+    },
+    'Implement feature with a very long commit title that must truncate inside the expandable commit card instead of scrolling horizontally'
+  )
+  await launchApp()
+  await installFakeGitHub(app!, {
+    repository: {
+      id: 5,
+      name: 'repo',
+      owner: { login: 'octocat' },
+      default_branch: 'dev',
+      permissions: { push: true }
+    },
+    bare,
+    issues: [],
+    pullRequests: []
   })
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
   await expect(settings.getByRole('textbox', { name: 'GitHub App client ID' })).toHaveCount(0)
   await expect(settings.getByRole('button', { name: 'Connect GitHub', exact: true })).toHaveCount(0)
-  await expect(settings.getByText('@octocat', { exact: true })).toBeVisible()
+  await expect(settings.getByText('@alex', { exact: true })).toBeVisible()
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'github-account.png') })
   await page.keyboard.press('Escape')
-  await createWorkItem('GitHub feature')
   const summary = page
     .getByRole('main')
     .getByRole('region', { name: 'Work Item GitHub', exact: true })
@@ -171,7 +120,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   await expect(github.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
   await github.getByRole('button', { name: 'Set up pull requests', exact: true }).click()
   const setup = page.getByRole('dialog', { name: 'Set up pull requests', exact: true })
-  await expect(setup.getByText('@octocat', { exact: true })).toBeVisible()
+  await expect(setup.getByText('@alex', { exact: true })).toBeVisible()
   await expect(setup.getByRole('combobox', { name: 'Pull request target branch' })).toHaveValue(
     'dev'
   )
@@ -205,7 +154,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   await expect(
     branchModal.getByRole('button', { name: 'Create pull request', exact: true })
   ).toHaveCount(0)
-  await branchModal.getByRole('button', { name: /aaaaaaa/ }).click()
+  await branchModal.getByRole('button', { name: new RegExp(commit.slice(0, 7)) }).click()
   await expect(branchModal.getByText('src/example.ts', { exact: true })).toBeVisible()
   await expect(branchModal.getByText('README.md', { exact: true })).toBeInViewport({ ratio: 1 })
   await expect(branchModal.getByRole('link')).toHaveCount(0)
@@ -216,6 +165,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   })
   await branchModal.getByRole('button', { name: 'Push changes', exact: true }).click()
   await expect(branchModal).not.toBeVisible()
+  expect(git(bare, 'rev-parse', 'refs/heads/cubit/github-feature')).toBe(commit)
   await expect(summary).toContainText('No PR found')
   await expect(
     summary.getByRole('button', { name: 'Open Pull Request', exact: true })
@@ -229,7 +179,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
     name: 'Pull request target branch',
     exact: true
   })
-  await expect(targetBranch).toHaveValue('main')
+  await expect(targetBranch).toHaveValue('dev')
   await targetBranch.click()
   await page.getByRole('option', { name: 'release', exact: true }).click()
   await expect(targetBranch).toHaveValue('release')
@@ -275,30 +225,11 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
     'https://github.com/octocat/repo/pull/42'
   )
   for (const state of ['open', 'closed', 'merged'] as const) {
-    await app!.evaluate(({ ipcMain }, state) => {
-      ipcMain.removeHandler('integrations:github')
-      ipcMain.handle('integrations:github', (_event, request: GitHubRequest) =>
-        request.action === 'syncWorkItem'
-          ? {
-              ok: true,
-              connected: true,
-              branch: 'cubit/github-feature',
-              pullRequest: {
-                number: 42,
-                title: 'Reviewed feature',
-                body: 'Tested changes',
-                draft: false,
-                url: 'https://github.com/octocat/repo/pull/42',
-                state,
-                headBranch: 'cubit/github-feature',
-                baseBranch: 'dev',
-                headCommit: 'a'.repeat(40),
-                syncedAt: new Date().toISOString()
-              }
-            }
-          : { ok: false, error: 'Unexpected fixture command' }
-      )
-    }, state)
+    await changeFakeGitHub(({ pullRequests: [pullRequest] }) => {
+      pullRequest.draft = false
+      pullRequest.state = state === 'open' ? 'open' : 'closed'
+      pullRequest.merged_at = state === 'merged' ? new Date().toISOString() : null
+    })
     await github.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
     await expect(github.getByLabel('PR status', { exact: true })).toHaveText(state)
     await summary.getByRole('button', { name: 'Refresh PR status', exact: true }).click()

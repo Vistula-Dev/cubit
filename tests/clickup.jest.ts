@@ -17,6 +17,7 @@ import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
 import { taskPRReference } from '../src/shared/integrations/taskSources/externalTask.ts'
 import { clickUpRequestSchema } from '../src/shared/integrations/clickup/contracts.ts'
 import { projectRequestSchema } from '../src/shared/projects.ts'
+import { refused } from './support/refused.ts'
 
 const encryption = {
   isEncryptionAvailable: () => true,
@@ -245,7 +246,7 @@ test('content edits detect remote conflicts and update only changed fields', asy
   }
   f.remote.task.name = 'Someone else changed it'
   const conflict = await f.service.request(command)
-  assert.equal(conflict.ok, false)
+  refused(conflict, /This task changed in ClickUp/)
   assert.equal(f.remote.updates.length, 0)
   await f.service.request({ action: 'discardEdit', workItemId: item.id })
   const result = await f.service.request({
@@ -279,7 +280,7 @@ test('one upload validates and saves content and status together, retaining remo
     status: 'building'
   }
   const invalid = await f.service.request({ ...command, status: 'missing' })
-  assert.equal(invalid.ok, false)
+  refused(invalid, /Refresh Project List settings and choose an available status/)
   assert.equal(f.remote.updates.length, 0)
   await f.service.request({ action: 'discardEdit', workItemId: item.id })
   assert.equal((await f.service.request(command)).ok, true)
@@ -292,7 +293,7 @@ test('one upload validates and saves content and status together, retaining remo
     status: 'done'
   }
   f.remote.task.status = { status: 'open' }
-  assert.equal((await f.service.request(statusOnly)).ok, false)
+  refused(await f.service.request(statusOnly), /This task changed in ClickUp/)
   assert.equal(f.remote.updates.length, 1)
   await f.service.request({ action: 'discardEdit', workItemId: item.id })
   assert.equal(
@@ -350,8 +351,7 @@ test('stage mappings block manual status uploads but allow content edits', async
     description: item.description
   }
   const blocked = await f.service.request({ ...command, status: 'done' })
-  assert.equal(blocked.ok, false)
-  if (!blocked.ok) assert.match(blocked.error, /controlled by the mapping/)
+  refused(blocked, /controlled by the mapping/)
   assert.equal(f.remote.updates.length, 0)
   await f.service.request({ action: 'discardEdit', workItemId: item.id })
   assert.equal((await f.service.request(command)).ok, true)
@@ -651,7 +651,7 @@ test('saving a draft after reassignment preserves the Work Item and blocks the e
     name: 'My draft',
     description: item.description
   })
-  assert.equal(result.ok, false)
+  refused(result, /Resolve this task’s ClickUp warning before continuing/)
   assert.equal(f.remote.updates.length, 0)
   assert.equal((await f.service.state()).workItems[0].id, item.id)
   assert.ok((await f.service.state()).workItems[0].externalTask?.notice)
@@ -675,7 +675,7 @@ test('manual status writes revalidate assignment and preserve the user’s task'
     description: item.description,
     status: 'building'
   })
-  assert.equal(result.ok, false)
+  refused(result, /Resolve this task’s ClickUp warning before continuing/)
   assert.equal(f.remote.updates.length, 0)
   assert.equal((await f.service.state()).workItems[0].id, item.id)
   assert.ok((await f.service.state()).workItems[0].externalTask?.notice)
@@ -749,5 +749,8 @@ test('shutdown rejects new synchronization and drains in-flight work before retu
   await failed
   await closing
   assert.equal(closed, true)
-  assert.equal((await f.service.request({ action: 'connect', token: 'other' })).ok, false)
+  refused(
+    await f.service.request({ action: 'connect', token: 'other' }),
+    /ClickUp synchronization is shutting down/
+  )
 })

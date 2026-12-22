@@ -417,15 +417,13 @@ test('a personal Idea and its main Conversation restore without a Git Project', 
     conversation: { projectId: null, title: 'Explore offline planning' }
   })
   expect(
-    (
-      await ideas.request({
-        action: 'create',
-        title: 'Unsafe',
-        objective: 'Escape',
-        directory: 'C:\\'
-      })
-    ).ok
-  ).toBe(false)
+    await ideas.request({
+      action: 'create',
+      title: 'Unsafe',
+      objective: 'Escape',
+      directory: 'C:\\'
+    })
+  ).toMatchObject({ ok: false, error: 'Invalid Idea request.' })
 })
 
 async function prepareDraft(

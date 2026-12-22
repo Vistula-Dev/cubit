@@ -118,6 +118,8 @@ function reply(prompt: string): string {
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
   const generated = ideaReply(prompt)
   if (generated) return generated
+  if (prompt.startsWith('Generate concise pull-request summaries'))
+    return JSON.stringify({ implementation: 'Adds the example.', review: 'No Review ran.' })
   if (!reviewing) return 'Retained response'
   const status = prompt.includes('No implementation changes remain') ? 'none' : 'required'
   return `Retained response\n\n<!-- cubit-review-changes: ${status} -->`

@@ -22,6 +22,7 @@ import type {
   GitHubIssuesRequest
 } from '../src/shared/integrations/github/issues.ts'
 import { waitFor } from './support/waitFor'
+import { refused } from './support/refused.ts'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -381,7 +382,7 @@ test('reviewed edits detect conflicts, retain pending commands and update only s
     labels: ['bug', 'review']
   }
   f.remote.issues.get(1)!.title = 'Someone else edited it'
-  assert.equal((await f.service.request(edit)).ok, false)
+  refused(await f.service.request(edit), /This task changed in GitHub Issues/)
   assert.equal(f.remote.writes.length, 0)
   assert.equal((await f.request({ action: 'state' })).items[0].task.pendingEdit?.state, 'conflict')
   await f.request({ action: 'discardEdit', workItemId: item.id })
@@ -430,7 +431,7 @@ test('import works with read-only access and failed writes retain durable approv
     name: 'Change',
     description: item.description
   })
-  assert.equal(reply.ok, false)
+  refused(reply, /GitHub Issues operation failed/)
   const retained = (await f.request({ action: 'state' })).items[0]
   assert.equal(retained.task.pendingEdit?.state, 'failed')
   f.remote.failWrites = false
@@ -567,7 +568,7 @@ test('label conflicts preserve unrelated remote changes, while Issue state remai
     description: item.description,
     labels: ['bug', 'planning']
   }
-  assert.equal((await f.service.request(command)).ok, false)
+  refused(await f.service.request(command), /This task changed in GitHub Issues/)
   assert.equal(f.remote.writes.length, 0)
   assert.deepEqual(
     f.remote.issues.get(1)!.labels.map(({ name }) => name),
@@ -608,7 +609,10 @@ test('an uncertain publication in another tracker prevents linking or publishing
       )
     }
   }))
-  assert.equal((await f.service.request({ action: 'publish', previews })).ok, false)
+  refused(
+    await f.service.request({ action: 'publish', previews }),
+    /Reconcile the existing publication before changing trackers/
+  )
   assert.equal(
     (
       await f.service.request({
@@ -630,7 +634,7 @@ test('link confirmation detects changed Issue labels after the reviewed preview'
   ).linkPreview!
   assert.deepEqual(preview.labels, ['bug'])
   f.remote.issues.get(1)!.labels.push({ name: 'review' })
-  assert.equal((await f.service.request({ action: 'link', preview })).ok, false)
+  refused(await f.service.request({ action: 'link', preview }), /Remote task changed/)
   assert.equal((await f.request({ action: 'state' })).items.length, 0)
 })
 

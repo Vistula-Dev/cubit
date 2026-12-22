@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
+import { refused } from './support/refused.ts'
 
 const execute = promisify(execFile)
 let directory: string
@@ -75,8 +76,7 @@ test('rejects existing folders, files and concurrent creation without modifying 
   await writeFile(join(directory, 'file'), 'keep')
   for (const name of ['existing', 'file']) {
     const reply = await create(directory, name)
-    assert.equal(reply.ok, false)
-    if (!reply.ok) assert.match(reply.error, /already exists/)
+    refused(reply, /already exists/)
   }
   expect(await readdir(join(directory, 'existing'))).toEqual(['keep.txt'])
   assert.equal(await readFile(join(directory, 'file'), 'utf8'), 'keep')
@@ -86,16 +86,14 @@ test('rejects existing folders, files and concurrent creation without modifying 
 
 test('rejects unsafe names, relative parent paths, and inaccessible parent folders', async () => {
   for (const name of ['..', '../escape', 'folder\\nested', 'NUL', 'trailing.']) {
-    assert.equal((await create(directory, name)).ok, false)
+    refused(await create(directory, name), /Invalid Project request/)
   }
   const relative = await create('relative/path')
-  assert.equal(relative.ok, false)
-  if (!relative.ok) assert.match(relative.error, /absolute/)
+  refused(relative, /absolute/)
   const file = join(directory, 'file')
   await writeFile(file, 'keep')
   const invalidParent = await create(join(file, 'nested'))
-  assert.equal(invalidParent.ok, false)
-  if (!invalidParent.ok) assert.match(invalidParent.error, /could not be created/)
+  refused(invalidParent, /could not be created/)
   assert.equal((await readdir(directory)).includes('python-calculator'), false)
 })
 
@@ -112,8 +110,7 @@ test('reports unavailable Git and preserves the new folder without saving a Proj
     await import('../src/main/projects/ProjectService.ts')
   projects = new UnavailableGitService(persistence)
   const reply = await create(directory)
-  assert.equal(reply.ok, false)
-  if (!reply.ok) assert.match(reply.error, /Git is unavailable.*folder was kept/)
+  refused(reply, /Git is unavailable.*folder was kept/)
   expect(await readdir(join(directory, 'python-calculator'))).toEqual([])
   const state = await projects.request({ action: 'state' })
   assert.equal(state.ok && state.projects.length, 0)
@@ -124,7 +121,6 @@ test('explains how to recover when the repository is created but Project persist
     .spyOn(persistence, 'update')
     .mockResolvedValue({ ok: false, error: { code: 'write_failed', message: 'Save failed.' } })
   const reply = await create(directory)
-  assert.equal(reply.ok, false)
-  if (!reply.ok) assert.match(reply.error, /repository was created.*existing repository/)
+  refused(reply, /repository was created.*existing repository/)
   expect(await readdir(join(directory, 'python-calculator'))).toEqual(['.git'])
 })

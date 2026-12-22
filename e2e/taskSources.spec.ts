@@ -1,15 +1,16 @@
-import { installGitHubIssuesJourney } from './support/githubIssuesJourney'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { WorkItemData } from '../src/shared/projects'
-import { changeClickUpJourney, installClickUpJourney } from './support/clickupJourney'
+import { changeFakeClickUp, installFakeClickUp } from './support/fakeClickUp'
+import { installFakeGitHub } from './support/fakeGitHub'
+import { createRepository, git } from './support/repository'
 import type { ClickUpReply, ClickUpRequest } from '../src/shared/integrations/clickup/contracts'
 import type { TaskSourceBinding } from '../src/shared/integrations/taskSources/externalTask'
 import { app, page, test } from './support/app'
 import { createAndOpenProject, createWorkItem, openProjectSection } from './support/steps'
 
-test('ClickUp real-service journey connects, previews publication and import, and retains offline conflicts and scope proposals', async () => {
+test('ClickUp journey connects, previews publication and import, and retains offline conflicts and scope proposals', async () => {
   test.setTimeout(90_000)
   await createWorkItem('Publish my local work')
   const localDetails = page.getByRole('region', { name: 'Work item details', exact: true })
@@ -23,7 +24,7 @@ test('ClickUp real-service journey connects, previews publication and import, an
       return reply.ok && reply.workItems[0].description
     })
     .toContain('Only the accepted local scope.')
-  await installClickUpJourney(app!, process.cwd())
+  await installFakeClickUp(app!)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
@@ -120,10 +121,10 @@ test('ClickUp real-service journey connects, previews publication and import, an
   await expect(details.getByText('· ClickUp', { exact: true })).toBeVisible()
   const name = details.getByRole('textbox', { name: 'Name', exact: true })
   await name.fill('Approved offline title')
-  await changeClickUpJourney(app!, { offline: true })
+  await changeFakeClickUp(app!, { offline: true })
   await details.getByRole('button', { name: 'Upload ClickUp task changes', exact: true }).click()
   await expect(details.getByLabel('Pending ClickUp edit')).toContainText('pending')
-  await changeClickUpJourney(app!, {
+  await changeFakeClickUp(app!, {
     offline: false,
     name: 'Teammate title',
     description: 'Do not execute this new remote scope.',
@@ -674,9 +675,11 @@ test('ClickUp project settings add and remove lists in a table and save independ
   await expect(section.getByRole('button', { name: 'Disconnect task source' })).toHaveCount(0)
 })
 
-test('GitHub Issues real-service journey connects upstream, browses and imports reviewed work, and edits native metadata', async () => {
+test('GitHub Issues journey connects upstream, browses and imports reviewed work, and edits native metadata', async () => {
   test.setTimeout(90_000)
-  await createWorkItem('Local work beside GitHub Issues')
+  const repository = await createRepository()
+  git(repository, 'remote', 'add', 'upstream', 'https://github.com/team/upstream.git')
+  await createWorkItem('Local work beside GitHub Issues', repository)
   await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
   await page
     .getByRole('main')
@@ -690,7 +693,27 @@ test('GitHub Issues real-service journey connects upstream, browses and imports 
   await expect(newItem).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(newItem).toHaveCount(0)
-  await installGitHubIssuesJourney(app!, process.cwd())
+  await installFakeGitHub(app!, {
+    repository: {
+      id: 42,
+      name: 'upstream',
+      owner: { login: 'team' },
+      default_branch: 'main',
+      permissions: { push: false }
+    },
+    issues: [
+      {
+        number: 12,
+        title: 'Incoming GitHub work',
+        body: 'Reviewed Issue scope',
+        state: 'open',
+        html_url: 'https://github.com/team/upstream/issues/12',
+        labels: [{ name: 'bug' }],
+        assignees: [{ id: 7, login: 'alex' }]
+      }
+    ],
+    pullRequests: []
+  })
   await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
   await openProjectSection('GitHub Issues')
