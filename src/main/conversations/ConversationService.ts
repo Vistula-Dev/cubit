@@ -128,9 +128,9 @@ export class ConversationService {
       await this.restore()
       this.loadFailure = null
       return { ok: true, value: undefined }
-    } catch {
+    } catch (cause) {
       this.loadFailure = 'Could not restore persisted Conversations.'
-      return { ok: false, error: { code: 'write_failed', message: this.loadFailure } }
+      return { ok: false, error: { code: 'invalid', message: this.loadFailure, cause } }
     }
   }
 

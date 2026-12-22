@@ -2,14 +2,44 @@ import { homedir } from 'node:os'
 import { UserFacingError } from '../../UserFacingError.ts'
 import { providerEnvironment } from '../discovery.ts'
 import { OwnedProcess } from '../OwnedProcess.ts'
-import { lmStudioModelsSchema, openAiModelsSchema } from '../runtimeMessages.ts'
 import { requireExecutable, type ProviderRuntime } from '../ProviderRuntime.ts'
+import { z } from 'zod'
 import {
   defaultContextWindow,
+  openAiModelsSchema,
   requestLocalServer,
   waitForLocalServer,
   type LocalModelMetadata
 } from './localServer.ts'
+
+export const lmStudioModelsSchema = z.object({
+  models: z
+    .array(
+      z.object({
+        key: z.string().min(1).max(200),
+        display_name: z.string().min(1).max(200),
+        type: z.string().max(100),
+        max_context_length: z.number().int().positive().max(10_000_000).optional(),
+        loaded_instances: z
+          .array(
+            z.object({
+              config: z.object({
+                context_length: z.number().int().positive().max(10_000_000).optional()
+              })
+            })
+          )
+          .optional(),
+        capabilities: z
+          .object({
+            trained_for_tool_use: z.boolean().optional(),
+            vision: z.boolean().optional(),
+            reasoning: z.unknown().optional()
+          })
+          .optional()
+      })
+    )
+    .max(10000)
+})
 
 const commandTimeoutMs = 15_000
 

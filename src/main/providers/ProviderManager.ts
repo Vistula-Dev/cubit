@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import type { AppSettings } from '../../shared/settings.ts'
+import type { SettingsHooks } from '../settings/SettingsStore.ts'
 import {
   hostedProviderIds,
   hostedHomeDescriptions,
@@ -36,7 +37,7 @@ import {
   expandPath,
   providerEnvironment
 } from './discovery.ts'
-import { findHarnessUpdate, installHarnessUpdate } from './ProviderUpdates.ts'
+import { findProviderUpdate, installProviderUpdate } from './ProviderUpdates.ts'
 import { checkLmStudio, readLmStudioModelMetadata } from './local/lmStudio.ts'
 import { checkOllama, readOllamaModelMetadata } from './local/ollama.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
@@ -56,6 +57,12 @@ const allowanceRefreshMs = 15000
 
 function isLocalProvider(id: ProviderId): id is LocalProviderId {
   return !isHostedProvider(id)
+}
+
+function changedProviders(previous: AppSettings, next: AppSettings): ProviderId[] {
+  return providerIds.filter(
+    (id) => JSON.stringify(previous.providers[id]) !== JSON.stringify(next.providers[id])
+  )
 }
 
 interface ProviderHooks {
@@ -135,19 +142,17 @@ export class ProviderManager {
     runtime.status.lastFailure = { message, at: new Date().toISOString() }
   }
 
-  async configure(id: ProviderId, config: ProviderConfig): Promise<void> {
-    await this.validateConfiguration(id, config)
-    await this.store.configure(id, config)
-    await this.discover(id)
-  }
-
-  async prepareSettings(previous: AppSettings, next: AppSettings): Promise<void> {
-    const changed = providerIds.filter(
-      (id) => JSON.stringify(previous.providers[id]) !== JSON.stringify(next.providers[id])
-    )
-    for (const id of changed) await this.validateConfiguration(id, next.providers[id])
-    for (const id of changed)
-      await this.prepareConfiguration(id, previous.providers[id], next.providers[id])
+  /** Accepts and applies changed settings, however they were changed. */
+  readonly settingsHooks: SettingsHooks = {
+    beforeChange: async (previous, next) => {
+      const changed = changedProviders(previous, next)
+      for (const id of changed) await this.validateConfiguration(id, next.providers[id])
+      for (const id of changed)
+        await this.prepareConfiguration(id, previous.providers[id], next.providers[id])
+    },
+    afterChange: async (previous, next) => {
+      for (const id of changedProviders(previous, next)) await this.discover(id)
+    }
   }
 
   private async validateConfiguration(id: ProviderId, config: ProviderConfig): Promise<void> {
@@ -202,7 +207,7 @@ export class ProviderManager {
     if (!target) throw new UserFacingError('Select an available Model Target.')
     await this.requireModel(target, signal)
     return {
-      process: await this.runtimeProcess(target.providerId, signal),
+      process: await this.ensureRuntimeProcess(target.providerId, signal),
       model: target.modelId,
       ...(target.effort ? { effort: target.effort } : {}),
       ...(target.providerId === 'codex' ? { modelProvider: 'openai' } : {}),
@@ -220,7 +225,7 @@ export class ProviderManager {
     if (!isLocalProvider(provider)) {
       await this.requireModel(target)
       signal.throwIfAborted()
-      return { process: await this.runtimeProcess(provider, signal), close: async () => {} }
+      return { process: await this.ensureRuntimeProcess(provider, signal), close: async () => {} }
     }
     const isDirectory =
       isAbsolute(cwd) &&
@@ -258,7 +263,7 @@ export class ProviderManager {
   }
 
   async login(signal = new AbortController().signal): Promise<string> {
-    const process = await this.codexProcess(this.runtimes.codex, signal)
+    const process = await this.ensureCodexProcess(this.runtimes.codex, signal)
     const login = await process.request(
       'account/login/start',
       { type: 'chatgpt', useHostedLoginSuccessPage: true, appBrand: 'codex' },
@@ -278,10 +283,19 @@ export class ProviderManager {
     } else if (runtime.status.health === 'unavailable') runtime.status.health = 'unchecked'
   }
 
+  /**
+   * Checks a provider, or joins the operation it is busy with. With `start`, a local server that
+   * does not run is started.
+   */
   async check(id: ProviderId, start: boolean, externalSignal?: AbortSignal): Promise<void> {
     const runtime = this.runtimes[id]
+    while (runtime.operation) {
+      const { operation, starting } = runtime
+      await operation
+      externalSignal?.throwIfAborted()
+      if (!start || starting || runtime.status.health === 'healthy') return
+    }
     if (this.shuttingDown) throw new UserFacingError('Application is shutting down.')
-    if (runtime.operation) return runtime.operation
     if (!this.store.config(id).enabled) return
     const controller = new AbortController()
     runtime.controller = controller
@@ -330,10 +344,12 @@ export class ProviderManager {
       }
     })()
     runtime.operation = operation
+    runtime.starting = start
     try {
       await operation
     } finally {
       runtime.operation = undefined
+      runtime.starting = undefined
       runtime.controller = undefined
     }
   }
@@ -369,7 +385,7 @@ export class ProviderManager {
   }
 
   private async checkCodex(runtime: ProviderRuntime, signal: AbortSignal): Promise<void> {
-    const child = await this.codexProcess(runtime, signal)
+    const child = await this.ensureCodexProcess(runtime, signal)
     signal.throwIfAborted()
     const account = await child.request('account/read', {}, accountSchema, 15000, signal)
     runtime.status.authenticated = !!account.account || !account.requiresOpenaiAuth
@@ -409,7 +425,7 @@ export class ProviderManager {
       let allowance: Allowance | null
       if (id === 'codex') {
         const child = runtime.process
-        if (!child?.running) throw new Error()
+        if (!child?.running) throw new UserFacingError('Codex is not running.')
         allowance = await child.request(
           'account/rateLimits/read',
           {},
@@ -445,7 +461,7 @@ export class ProviderManager {
     })
   }
 
-  private async codexProcess(
+  private async ensureCodexProcess(
     runtime: ProviderRuntime,
     signal: AbortSignal
   ): Promise<AgentRuntimeProcess> {
@@ -497,10 +513,13 @@ export class ProviderManager {
   }
 
   /** The runtime a provider's Turns use; local models run through Codex. */
-  private async runtimeProcess(id: ProviderId, signal: AbortSignal): Promise<AgentRuntimeProcess> {
-    if (id === 'claude') return this.claudeProcess()
-    if (id === 'antigravity') return this.antigravityProcess()
-    return this.codexProcess(this.runtimes.codex, signal)
+  private async ensureRuntimeProcess(
+    id: ProviderId,
+    signal: AbortSignal
+  ): Promise<AgentRuntimeProcess> {
+    if (id === 'claude') return this.ensureClaudeProcess()
+    if (id === 'antigravity') return this.ensureAntigravityProcess()
+    return this.ensureCodexProcess(this.runtimes.codex, signal)
   }
 
   private async stopProcess(runtime: ProviderRuntime): Promise<void> {
@@ -509,7 +528,7 @@ export class ProviderManager {
     await process?.stop()
   }
 
-  private claudeProcess(): AgentRuntimeProcess {
+  private ensureClaudeProcess(): AgentRuntimeProcess {
     const runtime = this.runtimes.claude
     if (runtime.process?.running) return runtime.process
     const configDirectory = this.hostedHomeDirectory('claude')
@@ -540,10 +559,10 @@ export class ProviderManager {
     runtime.status.allowance = null
     runtime.status.allowanceCheckedAt = null
     await this.readAllowance('claude', signal)
-    this.claudeProcess()
+    this.ensureClaudeProcess()
   }
 
-  private antigravityProcess(): AntigravityProcess {
+  private ensureAntigravityProcess(): AntigravityProcess {
     const runtime = this.runtimes.antigravity
     if (runtime.process instanceof AntigravityProcess && runtime.process.running)
       return runtime.process
@@ -560,7 +579,7 @@ export class ProviderManager {
   }
 
   private async checkAntigravity(runtime: ProviderRuntime, signal: AbortSignal): Promise<void> {
-    const result = await this.antigravityProcess().probe(signal)
+    const result = await this.ensureAntigravityProcess().probe(signal)
     runtime.status.version = result.version
     runtime.status.authenticated = result.authenticated
     if (!result.authenticated)
@@ -589,7 +608,7 @@ export class ProviderManager {
     const { executable, version } = runtime.status
     runtime.update =
       isHostedProvider(id) && executable && version
-        ? ((await findHarnessUpdate(
+        ? ((await findProviderUpdate(
             id,
             executable,
             version,
@@ -611,7 +630,7 @@ export class ProviderManager {
     // Windows locks a running executable, so the CLI must not be in use while it is replaced.
     await this.stop(id)
     const env = isHostedProvider(id) ? this.hostedEnvironment(id) : providerEnvironment()
-    const operation = installHarnessUpdate(update, env).then(
+    const operation = installProviderUpdate(update, env).then(
       () => {
         runtime.update = undefined
       },

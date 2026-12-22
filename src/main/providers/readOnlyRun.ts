@@ -1,10 +1,9 @@
 import { UserFacingError } from '../UserFacingError.ts'
-import { execFile } from 'node:child_process'
 import { resolve } from 'node:path'
-import { promisify } from 'node:util'
 import { z } from 'zod'
-import { providerNames, type ProviderId } from '../../shared/providers.ts'
+import { isHostedProvider, providerNames, type ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
+import { git } from '../repository/git.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
 import {
   readOnlyRunMessageSchema,
@@ -52,7 +51,6 @@ interface ActiveTurn {
 }
 
 const timeoutMs = 180_000
-const executeFile = promisify(execFile)
 const readOnlyThreadStartSchema = threadStartSchema.extend({
   thread: z.object({
     id: z.string().min(1).max(200),
@@ -62,21 +60,115 @@ const readOnlyThreadStartSchema = threadStartSchema.extend({
   })
 })
 
-export async function runReadOnly(
+/** Whether a command only prints files of the repository, judged by its text alone. */
+function isReadOnlyRepositoryCommand(command: string): boolean {
+  const trimmed = command.trim()
+  return (
+    trimmed === 'git ls-files' ||
+    (/^(?:Get-Content|cat|rg)(?:\s|$)/i.test(trimmed) &&
+      !/[;&|><`$:\r\n]/.test(trimmed) &&
+      !/(?:^|\s)(?:\\\\|\/|~[\\/]|\.\.[\\/])/.test(trimmed))
+  )
+}
+
+function listsFilesOnly(command: string): boolean {
+  return /(?:^|\s)--files(?:\s|$)/i.test(command)
+}
+
+/** Whether a read-only command shows file content rather than file names. */
+function isRepositoryInspectionCommand(command: string): boolean {
+  return (
+    isReadOnlyRepositoryCommand(command) &&
+    command.trim() !== 'git ls-files' &&
+    !(/^rg\s/i.test(command.trim()) && listsFilesOnly(command))
+  )
+}
+
+/** Whether every action of a requested command reads inside the repository. */
+function readsRepositoryOnly(
+  repository: string,
+  {
+    cwd,
+    commandActions
+  }: { cwd?: string | null; commandActions?: RuntimeCommandExecution['commandActions'] | null }
+): boolean {
+  const directory = resolve(cwd ?? repository)
+  return (
+    isInsideWorkspace(repository, directory) &&
+    !!commandActions?.length &&
+    commandActions.every((action) =>
+      action.type === 'unknown'
+        ? isReadOnlyRepositoryCommand(action.command)
+        : !action.path || isInsideWorkspace(repository, resolve(directory, action.path))
+    )
+  )
+}
+
+function showsRepositoryContent(
+  repository: string,
+  { commandActions, cwd }: RuntimeCommandExecution
+): boolean {
+  return commandActions.some((action) => {
+    switch (action.type) {
+      case 'read': {
+        const path = resolve(cwd, action.path)
+        return path !== repository && isInsideWorkspace(repository, path)
+      }
+      case 'search':
+        return (
+          isInsideWorkspace(repository, resolve(cwd, action.path ?? '.')) &&
+          !listsFilesOnly(action.command)
+        )
+      case 'unknown':
+        return isInsideWorkspace(repository, cwd) && isRepositoryInspectionCommand(action.command)
+      default:
+        return false
+    }
+  })
+}
+
+/** Refuses a result that is not based on the files of the repository. */
+async function assertRepositoryInspected(
+  toolCalls: RuntimeCommandExecution[],
+  cwd: string,
+  agent: string,
+  artifactLabel: string
+): Promise<void> {
+  const completed = toolCalls.filter(({ status }) => status === 'completed')
+  const listed = completed.some(({ commandActions }) =>
+    commandActions.some(
+      (action) =>
+        action.type === 'listFiles' ||
+        (action.type === 'unknown' && action.command.trim() === 'git ls-files')
+    )
+  )
+  if (!listed)
+    throw new UserFacingError(`${agent} did not list repository files before ${artifactLabel}.`)
+  if (completed.some((toolCall) => showsRepositoryContent(resolve(cwd), toolCall))) return
+  // A repository without tracked files has nothing to read, so listing it is enough evidence.
+  const hasTrackedFiles = await git(cwd, ['ls-files']).then(
+    (output) => output.trim() !== '',
+    () => true
+  )
+  if (hasTrackedFiles)
+    throw new UserFacingError(
+      `${agent} did not inspect relevant repository files before ${artifactLabel}.`
+    )
+}
+
+async function startReadOnlyThread(
   process: AgentRuntimeProcess,
   input: ReadOnlyRunInput,
-  signal: AbortSignal,
-  onToolCall: (toolCall: RuntimeCommandExecution) => void = () => {}
-): Promise<ReadOnlyRunResult> {
-  // Local models run through Codex, so its name is the one to report for them.
-  const local = input.provider === 'ollama' || input.provider === 'lmstudio'
+  local: boolean,
+  agent: string,
+  signal: AbortSignal
+): Promise<string> {
   if (local && input.port === undefined) throw new UserFacingError('Local model port is required.')
   const modelProvider = local
     ? `cubit_${input.provider}`
     : input.provider === 'claude'
       ? 'anthropic'
       : 'openai'
-  const agent = local ? providerNames.codex : providerNames[input.provider]
   const { thread } = await process.request(
     'thread/start',
     {
@@ -109,46 +201,36 @@ export async function runReadOnly(
     15_000,
     signal
   )
+  const matches = (actual: string | undefined, expected: string): boolean =>
+    actual === expected || (actual === undefined && !local)
   if (
-    (thread.cwd !== undefined && thread.cwd !== input.cwd) ||
-    (thread.model !== undefined && thread.model !== input.model) ||
-    (thread.modelProvider !== undefined && thread.modelProvider !== modelProvider) ||
-    (local &&
-      (thread.cwd === undefined ||
-        thread.model === undefined ||
-        thread.modelProvider === undefined))
+    !matches(thread.cwd, input.cwd) ||
+    !matches(thread.model, input.model) ||
+    !matches(thread.modelProvider, modelProvider)
   )
     throw new UserFacingError(
       `${agent} started the ${input.artifactLabel} with unexpected metadata.`
     )
+  return thread.id
+}
 
-  const repository = resolve(input.cwd)
-  const isRepositoryPath = (path: string, includeRoot: boolean): boolean =>
-    (includeRoot || path !== repository) && isInsideWorkspace(repository, path)
-  const isReadOnlyRepositoryCommand = (command: string): boolean => {
-    const trimmed = command.trim()
-    if (trimmed === 'git ls-files') return true
-    return (
-      /^(?:Get-Content|cat|rg)(?:\s|$)/i.test(trimmed) &&
-      !/[;&|><`$:\r\n]/.test(trimmed) &&
-      !trimmed.includes('$(') &&
-      !/(?:^|\s)(?:[A-Za-z]:[\\/]|\\\\|\/|~[\\/]|\.\.[\\/])/.test(trimmed)
-    )
-  }
-  const isReadOnlyRepositoryInspectionCommand = (command: string): boolean => {
-    const trimmed = command.trim()
-    return (
-      isReadOnlyRepositoryCommand(command) &&
-      (/^(?:Get-Content|cat)(?:\s|$)/i.test(trimmed) ||
-        (/^rg\s+/i.test(trimmed) && !/(?:^|\s)--files(?:\s|$)/i.test(trimmed)))
-    )
-  }
+/** Lets an agent inspect a repository without changing it and then asks it for one result. */
+export async function runReadOnly(
+  process: AgentRuntimeProcess,
+  input: ReadOnlyRunInput,
+  signal: AbortSignal,
+  onToolCall: (toolCall: RuntimeCommandExecution) => void = () => {}
+): Promise<ReadOnlyRunResult> {
+  // Local models run through Codex, so its name is the one to report for them.
+  const local = !isHostedProvider(input.provider)
+  const agent = providerNames[local ? 'codex' : input.provider]
+  const threadId = await startReadOnlyThread(process, input, local, agent, signal)
   const toolCalls: RuntimeCommandExecution[] = []
   let active: ActiveTurn | undefined
   let terminalError: Error | undefined
   const unsubscribe = process.onMessage((value) => {
     const parsed = readOnlyRunMessageSchema.safeParse(value)
-    if (!parsed.success || parsed.data.params.threadId !== thread.id) return false
+    if (!parsed.success || parsed.data.params.threadId !== threadId) return false
     const message = parsed.data
     if (message.method === 'error') {
       if (!active || (active.id && message.params.turnId !== active.id)) return false
@@ -181,18 +263,7 @@ export async function runReadOnly(
       return true
     }
     if (message.method === 'item/commandExecution/requestApproval') {
-      const cwd = resolve(message.params.cwd ?? input.cwd)
-      const actions = message.params.commandActions ?? []
-      if (
-        isRepositoryPath(cwd, true) &&
-        actions.length > 0 &&
-        actions.every((action) =>
-          action.type === 'unknown'
-            ? isReadOnlyRepositoryCommand(action.command)
-            : !action.path || isRepositoryPath(resolve(cwd, action.path), true)
-        )
-      )
-        process.approve(message.id)
+      if (readsRepositoryOnly(resolve(input.cwd), message.params)) process.approve(message.id)
       else process.decline(message.id)
     } else process.decline(message.id)
     return true
@@ -203,12 +274,7 @@ export async function runReadOnly(
     active?.finish(error)
     if (active?.id)
       void process
-        .request(
-          'turn/interrupt',
-          { threadId: thread.id, turnId: active.id },
-          emptyResultSchema,
-          5_000
-        )
+        .request('turn/interrupt', { threadId, turnId: active.id }, emptyResultSchema, 5_000)
         .catch(() => undefined)
   }
   const cancel = (): void =>
@@ -241,7 +307,7 @@ export async function runReadOnly(
       const started = await process.request(
         'turn/start',
         {
-          threadId: thread.id,
+          threadId,
           input: [{ type: 'text', text }],
           responsesapiClientMetadata: {
             agent_run_id: input.runId,
@@ -275,47 +341,7 @@ export async function runReadOnly(
 
   try {
     await runTurn(input.inspectionPrompt)
-    const completedCalls = toolCalls.filter(({ status }) => status === 'completed')
-    if (
-      !completedCalls.some(({ commandActions }) =>
-        commandActions.some(
-          (action) =>
-            action.type === 'listFiles' ||
-            (action.type === 'unknown' && action.command.trim() === 'git ls-files')
-        )
-      )
-    )
-      throw new UserFacingError(
-        `${agent} did not list repository files before ${input.artifactLabel}.`
-      )
-    const inspectedRepository = completedCalls.some(({ commandActions, cwd }) =>
-      commandActions.some((action) => {
-        if (action.type === 'read') return isRepositoryPath(resolve(cwd, action.path), false)
-        if (action.type === 'search')
-          return (
-            isRepositoryPath(resolve(cwd, action.path ?? '.'), true) &&
-            !/(?:^|\s)--files(?:\s|$)/i.test(action.command)
-          )
-        return (
-          action.type === 'unknown' &&
-          isRepositoryPath(cwd, true) &&
-          isReadOnlyRepositoryInspectionCommand(action.command)
-        )
-      })
-    )
-    // A repository without tracked files has nothing to read, so listing it is enough evidence.
-    const hasTrackedFiles = await executeFile('git', ['ls-files'], {
-      cwd: input.cwd,
-      windowsHide: true
-    }).then(
-      ({ stdout }) => stdout.trim() !== '',
-      () => true
-    )
-    if (!inspectedRepository && hasTrackedFiles)
-      throw new UserFacingError(
-        `${agent} did not inspect relevant repository files before ${input.artifactLabel}.`
-      )
-
+    await assertRepositoryInspected(toolCalls, input.cwd, agent, input.artifactLabel)
     const assistantText = await runTurn(input.resultPrompt, input.outputSchema)
     return { assistantText, toolCalls }
   } finally {
@@ -323,7 +349,7 @@ export async function runReadOnly(
     signal.removeEventListener('abort', cancel)
     unsubscribe()
     void process
-      .request('thread/unsubscribe', { threadId: thread.id }, emptyResultSchema, 5_000)
+      .request('thread/unsubscribe', { threadId }, emptyResultSchema, 5_000)
       .catch(() => undefined)
   }
 }

@@ -1,6 +1,6 @@
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
-import { conversationModelTargetSchema } from './conversations.ts'
+import { conversationModelTargetSchema } from './implementationRuns.ts'
 import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
 import { skillMethodSchema } from './skillMethods.ts'
 import { ideaRequirementSchema, ideaSourceSchema, ideaText as text } from './ideaEvidence.ts'

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { conversationModelTargetSchema } from './conversations.ts'
+import { conversationModelTargetSchema } from './implementationRuns.ts'
 import { providerConfigSchema, providerDefaultsSchema, providerIds } from './providers.ts'
 
 export const preferenceSchema = z

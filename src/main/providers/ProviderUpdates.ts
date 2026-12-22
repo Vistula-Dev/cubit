@@ -6,10 +6,8 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { HostedProviderId } from '../../shared/providers.ts'
 
-export type HarnessId = HostedProviderId
-
 /** A newer CLI release and the exact command that installs it over the discovered executable. */
-export interface HarnessUpdate {
+export interface ProviderUpdate {
   latest: string
   /** Shown to the user so they can also run it by hand; runs through the shell unless `file` is set. */
   command: string
@@ -24,7 +22,7 @@ export type InstallMethod =
   | { kind: 'pnpm' }
   | { kind: 'bun' }
 
-const packages: Partial<Record<HarnessId, string>> = {
+const packages: Partial<Record<HostedProviderId, string>> = {
   codex: '@openai/codex',
   claude: '@anthropic-ai/claude-code'
 }
@@ -49,7 +47,7 @@ export function isNewerRelease(current: string, latest: string): boolean {
 
 /** Infers how a CLI was installed from its resolved executable path, like T3 Code does. */
 export function installMethod(
-  id: HarnessId,
+  id: HostedProviderId,
   executable: string,
   platform: NodeJS.Platform = process.platform
 ): InstallMethod | null {
@@ -78,10 +76,10 @@ export function installMethod(
 }
 
 async function updateCommand(
-  id: HarnessId,
+  id: HostedProviderId,
   method: InstallMethod,
   executable: string
-): Promise<Omit<HarnessUpdate, 'latest'>> {
+): Promise<Omit<ProviderUpdate, 'latest'>> {
   if (method.kind === 'claude-native')
     return { command: 'claude update', file: executable, args: ['update'] }
   if (method.kind === 'antigravity-native')
@@ -109,7 +107,7 @@ async function fetchText(url: string, signal: AbortSignal): Promise<string> {
 }
 
 // shortcut: always asks the public npm registry, ignoring a custom .npmrc registry or proxy; read npm config if users hit it.
-async function npmLatest(id: HarnessId, signal: AbortSignal): Promise<string> {
+async function npmLatest(id: HostedProviderId, signal: AbortSignal): Promise<string> {
   const body = await fetchText(`https://registry.npmjs.org/${packages[id]}/latest`, signal)
   return z.object({ version: z.string().max(200) }).parse(JSON.parse(body)).version
 }
@@ -142,13 +140,13 @@ async function antigravityLatest(signal: AbortSignal): Promise<string> {
 }
 
 /** Resolves an offered update, or null when the CLI is current, unknown, or installed some other way. */
-export async function findHarnessUpdate(
-  id: HarnessId,
+export async function findProviderUpdate(
+  id: HostedProviderId,
   executable: string,
   version: string,
   claudeConfigDirectory: string | null,
   signal: AbortSignal
-): Promise<HarnessUpdate | null> {
+): Promise<ProviderUpdate | null> {
   const method = installMethod(id, executable)
   if (!method) return null
   try {
@@ -166,7 +164,10 @@ export async function findHarnessUpdate(
   }
 }
 
-export function installHarnessUpdate(update: HarnessUpdate, env: NodeJS.ProcessEnv): Promise<void> {
+export function installProviderUpdate(
+  update: ProviderUpdate,
+  env: NodeJS.ProcessEnv
+): Promise<void> {
   const options = { env, cwd: homedir(), timeout: installTimeoutMs, windowsHide: true }
   return new Promise((resolve, reject) => {
     const done = (error: Error | null): void => (error ? reject(error) : resolve())

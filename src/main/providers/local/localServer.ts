@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import type { z } from 'zod'
+import { z } from 'zod'
 import { UserFacingError } from '../../UserFacingError.ts'
 
 export interface LocalModelMetadata {
@@ -7,6 +7,10 @@ export interface LocalModelMetadata {
 }
 
 export const defaultContextWindow = 32_768
+/** The models that a local server offers to Codex. */
+export const openAiModelsSchema = z.object({
+  data: z.array(z.object({ id: z.string().min(1).max(200) })).max(10000)
+})
 const responseMaxBytes = 4 * 1024 * 1024
 const startupTimeoutMs = 15_000
 

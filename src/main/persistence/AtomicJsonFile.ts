@@ -1,16 +1,15 @@
 import { errorCode } from '../errorCode.ts'
-import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
-import { basename, join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { ZodType } from 'zod'
 import type { PersistenceSchemaVersion } from './schemas.ts'
+import { writeFileAtomically } from './writeFileAtomically.ts'
 
 export type PersistenceError =
   | { code: 'read_failed'; message: string; cause?: unknown }
   | { code: 'corrupt'; message: string }
   | { code: 'incompatible'; message: string }
-  | { code: 'invalid'; message: string }
+  | { code: 'invalid'; message: string; cause?: unknown }
   | { code: 'write_failed'; message: string; cause?: unknown }
 
 export type PersistenceResult<T> = { ok: true; value: T } | { ok: false; error: PersistenceError }
@@ -98,36 +97,12 @@ export class AtomicJsonFile<T extends VersionedDocument> {
       }
     }
 
-    const temporaryPath = join(this.directory, `.${basename(this.filename)}.${randomUUID()}.tmp`)
     try {
-      await mkdir(this.directory, { recursive: true })
       const existingVersionError = await this.getExistingVersionError()
       if (existingVersionError) return { ok: false, error: existingVersionError }
-      const file = await open(temporaryPath, 'wx')
-      try {
-        await file.writeFile(JSON.stringify(savedDocument))
-        await file.sync()
-      } finally {
-        await file.close()
-      }
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await rename(temporaryPath, this.path)
-          break
-        } catch (error) {
-          if (
-            process.platform !== 'win32' ||
-            attempt >= 5 ||
-            !['EPERM', 'EACCES', 'EBUSY'].includes(String(errorCode(error)))
-          )
-            throw error
-          // Windows can briefly lock the destination while another process reads it.
-          await delay(20 * (attempt + 1))
-        }
-      }
+      await writeFileAtomically(this.path, JSON.stringify(savedDocument))
       return { ok: true, value: undefined }
     } catch (cause) {
-      await rm(temporaryPath, { force: true }).catch(() => undefined)
       return {
         ok: false,
         error: { code: 'write_failed', message: 'Could not save persisted data.', cause }

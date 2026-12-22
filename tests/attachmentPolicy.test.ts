@@ -5,7 +5,8 @@ import {
   getAttachmentPolicy,
   attachmentsIssue
 } from '../src/shared/attachmentPolicy.ts'
-import { modelsPageSchema, lmStudioModelsSchema } from '../src/main/providers/runtimeMessages.ts'
+import { lmStudioModelsSchema } from '../src/main/providers/local/lmStudio.ts'
+import { modelsPageSchema } from '../src/main/providers/runtimeMessages.ts'
 
 test('attachment validation intersects app limits with reported limits and model inputs', () => {
   const image = { name: 'diagram.png', mimeType: 'image/png', size: 5 }
@@ -24,7 +25,10 @@ test('attachment validation intersects app limits with reported limits and model
   assert.equal(attachmentIssue(image, getAttachmentPolicy()), null)
   assert.equal(getAttachmentPolicy().images, null)
   assert.equal(textOnly.maxFiles, vision.maxFiles)
-  assert.match(attachmentsIssue([{ ...image, mimeType: 'audio/wav' }], vision)!, /harness/)
+  assert.match(
+    attachmentsIssue([{ ...image, mimeType: 'audio/wav' }], vision)!,
+    /supported by this provider/
+  )
   assert.equal(attachmentsIssue([{ ...image, mimeType: 'application/pdf' }], textOnly), null)
   assert.equal(
     attachmentsIssue(

@@ -703,7 +703,7 @@ test('listAntigravitySkills applies project and global priority order', async ()
   }
 })
 
-test('HarnessUpdates detects native Antigravity CLI installations', () => {
+test('provider updates detect native Antigravity CLI installations', () => {
   assert.deepEqual(
     installMethod('antigravity', 'C:\\Users\\PC\\AppData\\Local\\agy\\bin\\agy.exe', 'win32'),
     { kind: 'antigravity-native' }

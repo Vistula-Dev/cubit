@@ -861,7 +861,7 @@ test('slash skills stay visible while typing a hyphenated name', async () => {
   await expect(composer.locator('[data-skill="ask-matt"]')).toHaveText('$ask-matt · repo')
 })
 
-test('model harness collapse preferences survive an application restart', async () => {
+test('model provider collapse preferences survive an application restart', async () => {
   await createProject()
   const openModels = async (): Promise<void> => {
     await page

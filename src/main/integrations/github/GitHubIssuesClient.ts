@@ -35,7 +35,7 @@ export class GitHubIssuesClient implements TaskSourceClient {
 
   /** Spends one request of the budget, and reports a GitHub failure as a task source failure. */
   private async spend<T>(request: () => Promise<T>): Promise<T> {
-    this.budget()
+    this.spendRequestBudget()
     try {
       return await request()
     } catch (error) {
@@ -45,7 +45,7 @@ export class GitHubIssuesClient implements TaskSourceClient {
       })
     }
   }
-  private budget(): void {
+  private spendRequestBudget(): void {
     const now = Date.now()
     if (now - this.windowStart >= 60_000) {
       this.windowStart = now

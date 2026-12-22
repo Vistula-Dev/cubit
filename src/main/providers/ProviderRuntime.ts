@@ -1,7 +1,7 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import type { ProviderId, ProviderStatus } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
-import type { HarnessUpdate } from './ProviderUpdates.ts'
+import type { ProviderUpdate } from './ProviderUpdates.ts'
 
 /** What Cubit currently knows about one provider and the process it started for it. */
 export interface ProviderRuntime {
@@ -9,10 +9,13 @@ export interface ProviderRuntime {
     ProviderStatus,
     'config' | 'running' | 'busy' | 'available' | 'update' | 'hasCredential' | 'secureStorage'
   >
-  update?: HarnessUpdate
+  update?: ProviderUpdate
   process?: AgentRuntimeProcess
   controller?: AbortController
+  /** The check or update in progress. */
   operation?: Promise<void>
+  /** Whether the check in progress may start a local server. */
+  starting?: boolean
 }
 
 export function newProviderRuntime(id: ProviderId): ProviderRuntime {

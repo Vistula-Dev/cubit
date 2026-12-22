@@ -1,4 +1,4 @@
-import { UserFacingError } from '../../UserFacingError.ts'
+import { UserFacingError, userMessage } from '../../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -58,7 +58,6 @@ const resumeParamsSchema = runtimeThreadParamsSchema.extend({
 })
 
 const promptTimeoutMs = 30 * 60 * 1000
-const failureMax = 300
 
 interface ActiveTurn {
   id: string
@@ -463,8 +462,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       )
     } catch (error) {
       if (thread.turn !== turn) return
-      const message =
-        error instanceof Error ? error.message.slice(0, failureMax) : 'Antigravity Turn failed.'
+      const message = userMessage(error, 'Antigravity Turn failed.')
       this.finalizeTurn(
         thread,
         turn,

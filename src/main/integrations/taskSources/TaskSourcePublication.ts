@@ -1,3 +1,4 @@
+import { nextOrdering } from '../../workItems/workItemCommands.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import {
@@ -405,13 +406,9 @@ export class TaskSourcePublication {
         projectId: preview.projectId,
         ...taskContent(task),
         assistanceMode: true,
-        ordering:
-          Math.max(
-            -1,
-            ...state.workItems
-              .filter((item) => item.projectId === preview.projectId)
-              .map((item) => item.ordering)
-          ) + 1,
+        ordering: nextOrdering(
+          state.workItems.filter((item) => item.projectId === preview.projectId)
+        ),
         timeline: [
           createWorkItemTimelineEntry({
             type: 'work_item_created',

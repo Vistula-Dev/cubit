@@ -7,8 +7,11 @@ import {
   attachmentMaxImageBytes,
   modelCapabilitiesSchema
 } from './attachmentPolicy.ts'
-import { providerIdSchema } from './providers.ts'
-import { implementationRunSchema } from './implementationRuns.ts'
+import {
+  activityStatusSchema,
+  conversationModelTargetSchema,
+  implementationRunSchema
+} from './implementationRuns.ts'
 import { implementationPlanSchema } from './implementationPlan.ts'
 import {
   installedSkillSchema,
@@ -48,7 +51,7 @@ export const conversationActivitySchema = z
       'failure',
       'reasoning'
     ]),
-    status: z.enum(['inProgress', 'completed', 'failed', 'declined', 'pending']),
+    status: activityStatusSchema,
     title: z.string().min(1).max(conversationActivityTitleMax),
     detail: z.string().max(conversationTextMax),
     exitCode: z.number().int().nullable().optional(),
@@ -146,13 +149,6 @@ export const conversationProviderStateSchema = z
   .strict()
 export type ConversationProviderState = z.infer<typeof conversationProviderStateSchema>
 
-export const conversationModelTargetSchema = z
-  .object({
-    providerId: providerIdSchema,
-    modelId: z.string().min(1).max(200),
-    effort: z.string().min(1).max(100).nullable()
-  })
-  .strict()
 export type ConversationModelTarget = z.infer<typeof conversationModelTargetSchema>
 
 export const availableModelTargetSchema = conversationModelTargetSchema

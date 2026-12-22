@@ -1,19 +1,27 @@
-import { dialog, safeStorage, shell } from 'electron'
+import { dialog, safeStorage, shell, type BrowserWindow } from 'electron'
 import { open } from 'node:fs/promises'
 import { z } from 'zod'
 import {
+  hostedHomeDescriptions,
   isHostedProvider,
+  providerIds,
   providerReplySchema,
   providerRequestSchema,
-  providerIds,
-  hostedHomeDescriptions,
-  type ProviderId
+  type ProviderId,
+  type ProviderReply,
+  type ProviderRequest
 } from '../../shared/providers.ts'
-import type { SettingsStore } from '../settings/SettingsStore.ts'
 import type { AgentRunSlot } from '../AgentRunSlot.ts'
+import type { SettingsStore } from '../settings/SettingsStore.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { ProviderManager } from './ProviderManager.ts'
 import { ProviderStore } from './ProviderStore.ts'
+
+const maxCredentialBytes = 8192
+const credentialSchema = z.string().min(16).max(maxCredentialBytes).regex(/^\S+$/)
+
+type ProviderCommand = Exclude<ProviderRequest, { action: 'status' | 'usage' }>
 
 export async function registerProviders(
   ipc: TrustedIpc,
@@ -26,110 +34,132 @@ export async function registerProviders(
   let loadFailure: string | null = null
   try {
     await store.load()
-  } catch {
-    loadFailure =
-      'Provider settings could not be loaded. Check providers.json in the application data directory.'
+  } catch (error) {
+    loadFailure = userMessage(error, 'Provider settings could not be loaded.')
   }
   const active = new Set<ProviderId>()
+  const reply = (error: string | null = null): ProviderReply =>
+    providerReplySchema.parse({ statuses: manager.statuses(), error })
+
   ipc.handle('providers:request', async (input, window) => {
-    let error: string | null = loadFailure
     const request = providerRequestSchema.safeParse(input)
-    if (!request.success) error = 'Invalid provider request.'
-    else if (!loadFailure && request.data.action === 'usage') await manager.refreshAllowances()
-    else if (!loadFailure && request.data.action !== 'status' && request.data.action !== 'usage') {
-      const command = request.data
-      const id = command.id
-      if (active.has(id) && command.action !== 'stop')
-        error = 'Provider is busy. Wait for it or stop the current operation.'
-      else {
-        const ownsLock = !active.has(id)
-        if (ownsLock) active.add(id)
-        try {
-          switch (command.action) {
-            case 'configure':
-              await manager.configure(id, command.config)
-              break
-            case 'discover':
-              await manager.discover(id)
-              break
-            case 'start':
-              await manager.check(id, true)
-              break
-            case 'refresh':
-              await manager.check(id, false)
-              break
-            case 'login':
-              if (id !== 'codex') throw new Error()
-              await shell.openExternal(await manager.login())
-              break
-            case 'stop':
-              await manager.stop(id)
-              break
-            case 'update':
-              await manager.update(id)
-              break
-            case 'selectExecutable':
-            case 'selectHome': {
-              if (command.action === 'selectHome' && !isHostedProvider(id)) throw new Error()
-              const selected = await dialog.showOpenDialog(window, {
-                title:
-                  command.action === 'selectHome' && isHostedProvider(id)
-                    ? `Choose ${hostedHomeDescriptions[id]}`
-                    : `Choose ${id} executable`,
-                properties: [command.action === 'selectHome' ? 'openDirectory' : 'openFile']
-              })
-              if (!selected.canceled && selected.filePaths[0])
-                await manager.configure(id, {
-                  ...store.config(id),
-                  [command.action === 'selectHome' ? 'home' : 'executable']: selected.filePaths[0]
-                })
-              break
-            }
-            case 'importCredential': {
-              if (id !== 'codex' || !store.secure) throw new Error()
-              const selected = await dialog.showOpenDialog(window, {
-                title: 'Import a text file containing only your Codex API key',
-                properties: ['openFile']
-              })
-              if (selected.canceled || !selected.filePaths[0]) break
-              const file = await open(selected.filePaths[0], 'r')
-              let credential: string
-              const buffer = Buffer.alloc(8193)
-              try {
-                const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
-                credential = z
-                  .string()
-                  .min(16)
-                  .max(8192)
-                  .regex(/^\S+$/)
-                  .parse(buffer.subarray(0, bytesRead).toString('utf8').trim())
-                if (bytesRead > 8192) throw new Error()
-              } finally {
-                buffer.fill(0)
-                await file.close()
-              }
-              await manager.stop(id)
-              await store.setCredential(credential)
-              break
-            }
-            case 'clearCredential':
-              if (id !== 'codex') throw new Error()
-              await manager.stop(id)
-              await store.setCredential(null)
-              break
-          }
-        } catch {
-          // Never serialize provider, filesystem, Zod, or credential exception payloads.
-          error =
-            'Provider operation failed. Check the selected paths, model options, and OS credential storage.'
-        } finally {
-          if (ownsLock) active.delete(id)
-        }
-      }
+    if (!request.success) return reply('Invalid provider request.')
+    if (loadFailure) return reply(loadFailure)
+    const command = request.data
+    if (command.action === 'status') return reply()
+    if (command.action === 'usage') {
+      await manager.refreshAllowances()
+      return reply()
     }
-    return providerReplySchema.parse({ statuses: manager.statuses(), error })
+
+    const ownsLock = !active.has(command.id)
+    if (!ownsLock && command.action !== 'stop')
+      return reply('Provider is busy. Wait for it or stop the current operation.')
+    active.add(command.id)
+    try {
+      await runProviderCommand(command, manager, store, window)
+      return reply()
+    } catch (error) {
+      return reply(
+        userMessage(
+          error,
+          'Provider operation failed. Check the selected paths, model options, and OS credential storage.'
+        )
+      )
+    } finally {
+      if (ownsLock) active.delete(command.id)
+    }
   })
   return manager
+}
+
+async function runProviderCommand(
+  command: ProviderCommand,
+  manager: ProviderManager,
+  store: ProviderStore,
+  window: BrowserWindow
+): Promise<void> {
+  const { id } = command
+  switch (command.action) {
+    case 'configure':
+      return store.configure(id, command.config)
+    case 'discover':
+      return manager.discover(id)
+    case 'start':
+      return manager.check(id, true)
+    case 'refresh':
+      return manager.check(id, false)
+    case 'login':
+      requireCodex(id)
+      return shell.openExternal(await manager.login())
+    case 'stop':
+      return manager.stop(id)
+    case 'update':
+      return manager.update(id)
+    case 'selectExecutable': {
+      const executable = await selectPath(window, `Choose ${id} executable`, 'openFile')
+      if (executable) await store.configure(id, { ...store.config(id), executable })
+      return
+    }
+    case 'selectHome': {
+      if (!isHostedProvider(id))
+        throw new UserFacingError('This provider has no home directory to choose.')
+      const home = await selectPath(window, `Choose ${hostedHomeDescriptions[id]}`, 'openDirectory')
+      if (home) await store.configure(id, { ...store.config(id), home })
+      return
+    }
+    case 'importCredential': {
+      requireCodex(id)
+      if (!store.secure)
+        throw new UserFacingError(
+          'OS credential encryption is unavailable. Unlock your OS keychain and retry.'
+        )
+      const title = 'Import a text file containing only your Codex API key'
+      const path = await selectPath(window, title, 'openFile')
+      if (!path) return
+      const credential = await readCredentialFile(path)
+      await manager.stop(id)
+      return store.setCredential(credential)
+    }
+    case 'clearCredential':
+      requireCodex(id)
+      await manager.stop(id)
+      return store.setCredential(null)
+  }
+}
+
+function requireCodex(id: ProviderId): void {
+  if (id !== 'codex') throw new UserFacingError('Only Codex signs in through Cubit.')
+}
+
+async function selectPath(
+  window: BrowserWindow,
+  title: string,
+  property: 'openFile' | 'openDirectory'
+): Promise<string | undefined> {
+  const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+    title,
+    properties: [property]
+  })
+  return canceled ? undefined : filePaths[0]
+}
+
+/** Reads an API key without keeping the file content in memory. */
+async function readCredentialFile(path: string): Promise<string> {
+  const file = await open(path, 'r')
+  const buffer = Buffer.alloc(maxCredentialBytes + 1)
+  try {
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
+    const credential = credentialSchema.safeParse(
+      buffer.subarray(0, bytesRead).toString('utf8').trim()
+    )
+    if (bytesRead > maxCredentialBytes || !credential.success)
+      throw new UserFacingError('Choose a text file that contains only an API key.')
+    return credential.data
+  } finally {
+    buffer.fill(0)
+    await file.close()
+  }
 }
 
 /** Finds and connects every enabled provider. Windows poll provider status, so none waits for this. */

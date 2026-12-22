@@ -1,14 +1,9 @@
 import { UserFacingError } from '../../UserFacingError.ts'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { encryptsSecurely, type CredentialEncryption } from '../../CredentialEncryption.ts'
 import { AtomicJsonFile } from '../../persistence/AtomicJsonFile.ts'
 
-export interface CredentialEncryption {
-  isEncryptionAvailable: () => boolean
-  getSelectedStorageBackend?: () => string
-  encryptString: (value: string) => Buffer
-  decryptString: (value: Buffer) => string
-}
 const schema = z
   .object({
     schemaVersion: z.object({ major: z.literal(1), minor: z.literal(0) }),
@@ -45,10 +40,7 @@ export class ClickUpCredentials {
     return result.value
   }
   private assertSecure(): void {
-    if (
-      !this.encryption.isEncryptionAvailable() ||
-      this.encryption.getSelectedStorageBackend?.() === 'basic_text'
-    )
+    if (!encryptsSecurely(this.encryption))
       throw new UserFacingError(
         'OS credential encryption is unavailable. Unlock the OS keychain and retry.'
       )

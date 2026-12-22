@@ -69,7 +69,7 @@ function AppUpdateSection(): React.JSX.Element {
   )
 }
 
-function HarnessUpdateRow({
+function ProviderUpdateRow({
   status,
   send
 }: {
@@ -107,17 +107,17 @@ function HarnessUpdateRow({
   )
 }
 
-function HarnessUpdateSection({
+function ProviderUpdateSection({
   statuses,
   send
 }: {
   statuses: ProviderStatus[]
   send: SendRequest
 }): React.JSX.Element {
-  const harnesses = statuses.filter(
+  const installed = statuses.filter(
     (status) => isHostedProvider(status.id) && status.config.enabled
   )
-  const outdated = harnesses.filter((status) => status.update && !status.busy)
+  const outdated = installed.filter((status) => status.update && !status.busy)
   return (
     <Stack
       component="section"
@@ -143,8 +143,8 @@ function HarnessUpdateSection({
         Each CLI is updated the way it was installed. Cubit stops the agent first; updates wait
         until no Run or Conversation Turn is active.
       </Text>
-      {harnesses.map((status) => (
-        <HarnessUpdateRow key={status.id} status={status} send={send} />
+      {installed.map((status) => (
+        <ProviderUpdateRow key={status.id} status={status} send={send} />
       ))}
     </Stack>
   )
@@ -160,7 +160,7 @@ export function UpdatesContent({
   return (
     <Stack gap="lg">
       <AppUpdateSection />
-      <HarnessUpdateSection statuses={statuses} send={send} />
+      <ProviderUpdateSection statuses={statuses} send={send} />
     </Stack>
   )
 }

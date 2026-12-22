@@ -220,7 +220,8 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
       '--include-partial-messages',
       '--permission-prompt-tool',
       'stdio',
-      // Explicit so personal settings such as bypassPermissions never skip Cubit's approvals.
+      // Overrides a personal bypassPermissions mode. Tools that personal or project settings allow
+      // by rule still run without asking Cubit.
       '--permission-mode',
       'default',
       ...(thread.started ? ['--resume', thread.id] : ['--session-id', thread.id]),

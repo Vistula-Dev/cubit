@@ -77,9 +77,11 @@ test('Superpowers captures sibling support within its validated bounded package'
     )
     await assert.rejects(methods.validate(pinned, [skill], ['delegation']), /changed/)
     await writeFile(path, '[Escape](../../../outside.md)')
+    assert.match((await methods.inspect(skill, [skill], ['delegation'])).errors.join(), /boundary/)
+    await writeFile(path, '[Missing](missing.md)')
     assert.match(
       (await methods.inspect(skill, [skill], ['delegation'])).errors.join(),
-      /boundary|ENOENT/
+      /missing file: missing\.md/
     )
     await writeFile(manifest, 'x'.repeat(16_385))
     assert.match((await methods.inspect(skill, [skill], ['delegation'])).errors.join(), /limit/)

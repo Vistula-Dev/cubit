@@ -82,15 +82,25 @@ export function implementationRunDisplayName(id: string): string {
   return `${adjective}_${noun}`
 }
 
+export const conversationModelTargetSchema = z
+  .object({
+    providerId: providerIdSchema,
+    modelId: z.string().min(1).max(200),
+    effort: z.string().min(1).max(100).nullable()
+  })
+  .strict()
+
+export const activityStatusSchema = z.enum([
+  'inProgress',
+  'completed',
+  'failed',
+  'declined',
+  'pending'
+])
+
 export const executionProfileSchema = z
   .object({
-    target: z
-      .object({
-        providerId: providerIdSchema,
-        modelId: z.string().min(1).max(200),
-        effort: z.string().min(1).max(100).nullable()
-      })
-      .strict(),
+    target: conversationModelTargetSchema,
     accessScope: z.enum(['read-only', 'workspace-write']),
     interactionMode: z.enum(['autonomous', 'supervised']),
     executionLimits: executionLimitsSchema.default({ wallClockMinutes: 90 })
@@ -133,7 +143,7 @@ export const implementationRunSchema = z
           .object({
             type: z.enum(['command', 'fileChange', 'tool', 'permission', 'userInput', 'failure']),
             title: z.string().min(1).max(500),
-            status: z.enum(['inProgress', 'completed', 'failed', 'declined', 'pending']),
+            status: activityStatusSchema,
             exitCode: z.number().int().nullable().optional(),
             timestamp: z.iso.datetime()
           })

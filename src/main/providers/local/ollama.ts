@@ -1,18 +1,24 @@
 import { UserFacingError } from '../../UserFacingError.ts'
 import type { ProviderModel } from '../../../shared/providers.ts'
-import {
-  ollamaModelsSchema,
-  ollamaShowSchema,
-  ollamaVersionSchema,
-  openAiModelsSchema
-} from '../runtimeMessages.ts'
 import type { ProviderRuntime } from '../ProviderRuntime.ts'
+import { z } from 'zod'
 import {
   defaultContextWindow,
+  openAiModelsSchema,
   requestLocalServer,
   waitForLocalServer,
   type LocalModelMetadata
 } from './localServer.ts'
+
+const ollamaVersionSchema = z.object({ version: z.string().max(200) })
+const ollamaModelsSchema = z.object({
+  models: z.array(z.object({ name: z.string().min(1).max(200) })).max(1000)
+})
+const ollamaShowSchema = z.object({
+  capabilities: z.array(z.string()).optional(),
+  model_info: z.record(z.string(), z.unknown()).optional(),
+  system: z.string().max(100_000).optional()
+})
 
 function contextLengths(modelInfo: Record<string, unknown> | undefined): number[] {
   return Object.entries(modelInfo ?? {}).flatMap(([key, value]) =>

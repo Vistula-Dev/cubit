@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { checkResultSchema, projectCheckSchema } from './checks.ts'
-import { conversationModelTargetSchema } from './conversations.ts'
+import { conversationModelTargetSchema } from './implementationRuns.ts'
 import { difficultyEstimateSchema } from './difficultyEstimate.ts'
 import { executionLimitsSchema } from './difficultyEstimate.ts'
 import { implementationPlanSchema } from './implementationPlan.ts'

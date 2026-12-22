@@ -1,10 +1,9 @@
 import { errorCode } from '../errorCode.ts'
-import { UserFacingError } from '../UserFacingError.ts'
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { createHash } from 'node:crypto'
 import { open, realpath } from 'node:fs/promises'
-import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
-import { isNativeError } from 'node:util/types'
 import {
   presetSteps,
   skillSlotSchema,
@@ -74,9 +73,10 @@ async function boundedRead(
   remaining: number,
   pluginManifest = false
 ): Promise<string> {
+  const escapes = 'Skill package reference escapes its package boundary.'
+  if (!inside(root, path)) throw new UserFacingError(escapes)
   const canonical = await realpath(path)
-  if (!inside(root, path) || !inside(root, canonical))
-    throw new UserFacingError('Skill package reference escapes its package boundary.')
+  if (!inside(root, canonical)) throw new UserFacingError(escapes)
   if (
     [path, canonical].some(
       (filePath) =>
@@ -148,7 +148,12 @@ async function capture(
     if (visited.has(path)) continue
     if (visited.size === 32) throw new UserFacingError('Skill package exceeds its file limit (32).')
     visited.add(path)
-    const content = await boundedRead(root, path, remaining)
+    const content = await boundedRead(root, path, remaining).catch((error: unknown) => {
+      if (errorCode(error) !== 'ENOENT') throw error
+      throw new UserFacingError(`Skill package references a missing file: ${basename(path)}.`, {
+        cause: error
+      })
+    })
     remaining -= Buffer.byteLength(content)
     files.push({ path, content })
     if (extname(path).toLowerCase() === '.md') {
@@ -182,9 +187,7 @@ export class SkillMethods {
     } catch (error) {
       return {
         slots: [],
-        errors: [
-          (isNativeError(error) ? error.message : 'Skill package is unavailable.').slice(0, 1000)
-        ]
+        errors: [userMessage(error, 'Skill package is unavailable.')]
       }
     }
   }
@@ -206,7 +209,8 @@ export class SkillMethods {
         packageContent = await capture(current)
       } catch (error) {
         throw new UserFacingError(
-          `Skill ${current.name} package is unavailable: ${isNativeError(error) ? error.message : 'could not capture content'}`
+          `Skill ${current.name} package is unavailable: ${userMessage(error, 'could not capture content')}`,
+          { cause: error }
         )
       }
       const { captured, declaration } = packageContent
@@ -304,7 +308,8 @@ export class SkillMethods {
           await this.collect(current, catalog, tools)
         } catch (error) {
           throw new UserFacingError(
-            `Pinned method is unavailable: ${isNativeError(error) ? error.message : 'could not validate skill'}`
+            `Pinned method is unavailable: ${userMessage(error, 'could not validate skill')}`,
+            { cause: error }
           )
         }
       }

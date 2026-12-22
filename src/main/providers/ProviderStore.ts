@@ -1,17 +1,13 @@
+import { encryptsSecurely, type CredentialEncryption } from '../CredentialEncryption.ts'
 import { errorCode } from '../errorCode.ts'
+import { writeFileAtomically } from '../persistence/writeFileAtomically.ts'
 import { UserFacingError } from '../UserFacingError.ts'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { SettingsStore } from '../settings/SettingsStore.ts'
 import type { ProviderConfig, ProviderId } from '../../shared/providers.ts'
 
-interface CredentialStorage {
-  isEncryptionAvailable: () => boolean
-  getSelectedStorageBackend?: () => string
-  encryptString: (value: string) => Buffer
-  decryptString: (value: Buffer) => string
-}
 const savedSchema = z.object({ credential: z.string().max(32768).nullable() }).strict()
 type SavedProviders = z.infer<typeof savedSchema>
 
@@ -20,11 +16,11 @@ export class ProviderStore {
   private data: SavedProviders = { credential: null }
   private writes: Promise<void> = Promise.resolve()
   private directory: string
-  private storage: CredentialStorage
+  private storage: CredentialEncryption
   private secrets = new Set<string>()
   readonly settings: SettingsStore
 
-  constructor(directory: string, storage: CredentialStorage, settings: SettingsStore) {
+  constructor(directory: string, storage: CredentialEncryption, settings: SettingsStore) {
     this.directory = directory
     this.storage = storage
     this.settings = settings
@@ -43,10 +39,7 @@ export class ProviderStore {
   }
 
   get secure(): boolean {
-    return (
-      this.storage.isEncryptionAvailable() &&
-      this.storage.getSelectedStorageBackend?.() !== 'basic_text'
-    )
+    return encryptsSecurely(this.storage)
   }
   get hasCredential(): boolean {
     return this.data.credential !== null
@@ -91,10 +84,10 @@ export class ProviderStore {
 
   private save(next: SavedProviders): Promise<void> {
     const write = this.writes.then(async () => {
-      await mkdir(this.directory, { recursive: true })
-      const file = join(this.directory, 'providers.json')
-      await writeFile(`${file}.tmp`, JSON.stringify(next, null, 2), { mode: 0o600 })
-      await rename(`${file}.tmp`, file)
+      await writeFileAtomically(
+        join(this.directory, 'providers.json'),
+        JSON.stringify(next, null, 2)
+      )
       this.data = next
     })
     this.writes = write.catch(() => {})

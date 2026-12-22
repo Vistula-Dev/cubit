@@ -5,7 +5,6 @@ import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { appUpdateRequestSchema } from '../shared/appUpdates.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
 import { projectReplySchema } from '../shared/projects.ts'
-import { providerIds } from '../shared/providers.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
 import { AppWindows } from './AppWindows.ts'
@@ -142,14 +141,7 @@ async function start(): Promise<void> {
     projectDeleted: (projectId) => conversations.deleteProject(projectId),
     workItemDeleted: (workItemId) => conversations.deleteWorkItem(workItemId)
   })
-  settings.connect({
-    beforeChange: (previous, next) => providers.prepareSettings(previous, next),
-    afterChange: async (previous, next) => {
-      for (const id of providerIds)
-        if (JSON.stringify(previous.providers[id]) !== JSON.stringify(next.providers[id]))
-          await providers.discover(id)
-    }
-  })
+  settings.connect(providers.settingsHooks)
 
   const terminals = new TerminalService(
     ({ projectId, workItemId }) => workspaceDirectory(projectId, workItemId),

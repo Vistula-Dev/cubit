@@ -1,8 +1,9 @@
 import { errorCode } from '../errorCode.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { watch, type FSWatcher } from 'node:fs'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { writeFileAtomically } from '../persistence/writeFileAtomically.ts'
 import { z } from 'zod'
 import {
   defaultSettings,
@@ -12,7 +13,7 @@ import {
   type SettingsReply
 } from '../../shared/settings.ts'
 
-interface SettingsHooks {
+export interface SettingsHooks {
   /** Rejecting keeps the current settings. */
   beforeChange: (previous: AppSettings, next: AppSettings) => Promise<void>
   afterChange: (previous: AppSettings, next: AppSettings) => Promise<void>
@@ -131,12 +132,11 @@ export class SettingsStore {
   ): Promise<void> {
     const next = settingsSchema.parse(document)
     await this.hooks.beforeChange(this.settings, next)
-    await writeFile(`${this.path}.tmp`, text, { mode: 0o600 })
     if (expectedText !== undefined && (await readFile(this.path, 'utf8')) !== expectedText)
       throw new UserFacingError(
         'Settings changed while you were editing. Reload the JSON before saving.'
       )
-    await rename(`${this.path}.tmp`, this.path)
+    await writeFileAtomically(this.path, text)
     const previous = this.settings
     this.settings = next
     this.text = text

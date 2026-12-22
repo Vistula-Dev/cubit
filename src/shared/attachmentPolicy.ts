@@ -80,7 +80,7 @@ export function attachmentIssue(file: AttachmentFile, policy: AttachmentPolicy):
   )
     return `This provider does not support ${file.mimeType} images. Supported types: ${policy.imageMimeTypes.join(', ')}.`
   if (file.mimeType.startsWith('audio/') && !policy.audio)
-    return 'Audio attachments are not supported by this harness. Remove this file or attach a transcript.'
+    return 'Audio attachments are not supported by this provider. Remove this file or attach a transcript.'
   if (
     !file.mimeType.startsWith('image/') &&
     !file.mimeType.startsWith('audio/') &&

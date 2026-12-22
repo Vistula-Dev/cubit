@@ -322,11 +322,9 @@ export class ClaudeCodeTurn {
       if (toolUseId) this.declined.add(toolUseId)
       this.control(line.request_id, { behavior: 'deny', message: declinedMessage })
     }
-    if (this.interruptRequested || isHiddenTool(name)) {
-      if (isHiddenTool(name))
-        return this.control(line.request_id, { behavior: 'allow', updatedInput: input })
-      return deny()
-    }
+    if (isHiddenTool(name))
+      return this.control(line.request_id, { behavior: 'allow', updatedInput: input })
+    if (this.interruptRequested) return deny()
     // Mirrors the Codex sandboxes: read-only never writes, workspace-write only writes inside cwd.
     if (
       kind === 'fileChange' &&

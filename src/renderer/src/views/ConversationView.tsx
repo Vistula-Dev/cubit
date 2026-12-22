@@ -1,5 +1,5 @@
 import { availableModelTargets } from '../../../shared/modelTargets'
-import { conversationModelTargetSchema } from '../../../shared/conversations'
+import { conversationModelTargetSchema } from '../../../shared/implementationRuns'
 import { savedFlag } from '../utils/savedValues'
 import { z } from 'zod'
 import { getReviewMessage } from '../../../shared/review'

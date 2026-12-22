@@ -373,9 +373,11 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
     invalid = false
     hanging = true
     const check = manager.check('ollama', false)
+    const joined = manager.check('ollama', true, AbortSignal.timeout(10))
     await delay(20)
     await manager.stop('ollama')
     await check
+    await assert.rejects(joined, { name: 'TimeoutError' })
     assert.equal(ollamaStatus(manager).busy, false)
     assert.equal(ollamaStatus(manager).running, false)
     await manager.shutdown()
