@@ -11,3 +11,6 @@ out/
 # Generated test artifacts
 /output/playwright/
 .idea/
+
+# Desloppify local state
+.desloppify/
