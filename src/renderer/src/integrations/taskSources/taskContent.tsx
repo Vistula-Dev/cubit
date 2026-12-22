@@ -4,12 +4,12 @@ import rehypeRaw from 'rehype-raw'
 import rehypeSanitize from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 
-export interface ClickUpContent {
+export interface TaskContent {
   name: string
   description: string
 }
 
-export function clickUpDescriptionHtml(markdown: string): string {
+export function taskDescriptionHtml(markdown: string): string {
   return renderToStaticMarkup(
     <ReactMarkdown rehypePlugins={[rehypeRaw, rehypeSanitize]} remarkPlugins={[remarkGfm]}>
       {markdown}
@@ -17,10 +17,10 @@ export function clickUpDescriptionHtml(markdown: string): string {
   )
 }
 
-export function clickUpEditorContent(content: ClickUpContent): ClickUpContent {
-  return { ...content, description: clickUpDescriptionHtml(content.description) }
+export function taskEditorContent(content: TaskContent): TaskContent {
+  return { ...content, description: taskDescriptionHtml(content.description) }
 }
 
-export function sameClickUpContent(left: ClickUpContent, right: ClickUpContent): boolean {
+export function sameTaskContent(left: TaskContent, right: TaskContent): boolean {
   return left.name === right.name && left.description === right.description
 }

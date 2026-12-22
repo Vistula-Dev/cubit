@@ -16,7 +16,7 @@ import {
   type Page
 } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
-import type { ProjectData, WorkItemData } from '../src/shared/projects'
+import type { Project, WorkItemData } from '../src/shared/projects'
 import type { ProviderConfig } from '../src/shared/providers'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { expectTerminalRetained, rememberTerminal } from './terminalRetention'
@@ -27,6 +27,7 @@ import type {
   GitHubPullRequest,
   GitHubBranchPublicationStatus
 } from '../src/shared/integrations/github/contracts'
+import type { ConversationModelTarget } from '../src/shared/conversations'
 import type { TerminalRequest } from '../src/shared/terminal'
 import type { ClickUpReply, ClickUpRequest } from '../src/shared/integrations/clickup/contracts'
 import type { TaskSourceBinding } from '../src/shared/taskSources'
@@ -227,8 +228,8 @@ async function configureFakeCodex(): Promise<void> {
   )
 }
 
-function launchEnvironment(): NodeJS.ProcessEnv {
-  const environment = {
+function launchEnvironment(): Record<string, string> {
+  const environment: Record<string, string | undefined> = {
     ...process.env,
     APPDATA: userData,
     LOCALAPPDATA: userData,
@@ -236,7 +237,9 @@ function launchEnvironment(): NodeJS.ProcessEnv {
     USERPROFILE: userData
   }
   delete environment.ELECTRON_RUN_AS_NODE
-  return environment
+  return Object.fromEntries(
+    Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined)
+  )
 }
 
 async function launchApp(): Promise<void> {
@@ -536,6 +539,7 @@ test('spellchecking covers natural text, excludes constrained inputs and applies
   await expect(editor.locator('pre')).toHaveAttribute('spellcheck', 'false')
   const seeded = await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
     return window.api.conversations.request({
       action: 'send',
       projectId: state.projects[0].id,
@@ -2376,6 +2380,7 @@ test('Idea Project removal is rejected before child runs are discarded', async (
       projectId,
       name: 'Retained child',
       description: '',
+      lifecycleState: 'draft',
       assistanceMode: true
     })
     if (!item.ok) throw new Error(item.error)
@@ -4517,7 +4522,7 @@ test('search fuzzy toggle resets to the saved preference on every opening', asyn
       color: 'var(--color-foreground)',
       repositoryLocation
     })
-    if (reply.error) throw new Error(reply.error)
+    if (!reply.ok) throw new Error(reply.error)
   }, process.cwd())
   await page.reload()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
@@ -5045,16 +5050,21 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
             task: item.externalTask
           }
         ],
+        publications: [],
+        history: [],
+        localItems: [],
         error: null,
         nextRefreshAt: null,
-        taskOptions: {
-          statuses: ['open', 'building', 'done'],
-          members: [
-            { id: 7, name: 'Alex' },
-            { id: 8, name: 'Pat' }
-          ],
-          multipleAssignees: true
-        }
+        ...(request.action === 'taskOptions' && {
+          taskOptions: {
+            statuses: ['open', 'building', 'done'],
+            members: [
+              { id: 7, name: 'Alex' },
+              { id: 8, name: 'Pat' }
+            ],
+            multipleAssignees: true
+          }
+        })
       }
     })
     broadcast()
@@ -5262,12 +5272,12 @@ test('work item timeline filters levels and keeps details collapsed', async () =
     createWorkItemTimelineEntry({
       type: 'implementation_warning',
       description: 'Warning detail',
-      payload: { message: 'Warning' }
+      payload: { message: 'Warning', terminal: false }
     }),
     createWorkItemTimelineEntry({
       type: 'implementation_error',
       description: 'Error detail',
-      payload: { message: 'Error' }
+      payload: { message: 'Error', terminal: false }
     }),
     createWorkItemTimelineEntry({ type: 'moved_to_complete', description: 'Decision detail' })
   )
@@ -5956,7 +5966,8 @@ test('app attachment limits apply without provider limits and accepted files sur
       action: 'list',
       projectId: state.projects[0].id
     })
-    const conversation = listed.conversations?.[0]
+    if (!listed.ok) throw new Error(listed.error)
+    const conversation = listed.conversations[0]
     if (!conversation) throw new Error('Missing conversation')
     return window.api.conversations.request({
       action: 'readAttachment',
@@ -7583,6 +7594,9 @@ test('ClickUp project settings add and remove lists in a table and save independ
           }
         }
       ],
+      publications: [],
+      history: [],
+      localItems: [],
       error: null,
       nextRefreshAt: null
     })
@@ -7810,7 +7824,7 @@ test('project editor opens a tab, autosaves fields and checks, and protects inva
   const details = page.getByRole('region', { name: 'Project details', exact: true })
   const name = details.getByRole('textbox', { name: 'Name', exact: true })
   const description = details.getByRole('textbox', { name: 'Description', exact: true })
-  const persisted = async (): Promise<ProjectData> =>
+  const persisted = async (): Promise<Project> =>
     page.evaluate(async () => {
       const reply = await window.api.projects.request({ action: 'state' })
       if (!reply.ok) throw new Error(reply.error)
@@ -8391,7 +8405,11 @@ test('method restart appears when planning is blocked by a changed skill', async
   app = undefined
   const path = join(userData, 'persistence', 'app-state.json')
   const document = JSON.parse(await readFile(path, 'utf8'))
-  const target = { providerId: 'codex', modelId: 'fake-model', effort: 'low' }
+  const target: ConversationModelTarget = {
+    providerId: 'codex',
+    modelId: 'fake-model',
+    effort: 'low'
+  }
   document.workItems[0].timeline.push(
     createWorkItemTimelineEntry({
       type: 'planning_requested',

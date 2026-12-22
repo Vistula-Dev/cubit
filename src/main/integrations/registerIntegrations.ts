@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { safeStorage } from 'electron'
 import { requestedAction } from '../../shared/actionReply.ts'
+import { clickUpReplySchema } from '../../shared/integrations/clickup/contracts.ts'
+import { githubIssuesReplySchema } from '../../shared/integrations/github/issues.ts'
 import { githubReplySchema } from '../../shared/integrations/github/contracts.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
@@ -102,8 +104,12 @@ export function registerIntegrations(
   )
   const issues = new GitHubIssuesService(persistence, client, trackersChanged)
 
-  ipc.handle('integrations:clickup', (input) => clickup.request(input))
-  ipc.handle('integrations:github-issues', (input) => issues.request(input))
+  ipc.handle('integrations:clickup', async (input) =>
+    clickUpReplySchema(requestedAction(input)).parse(await clickup.request(input))
+  )
+  ipc.handle('integrations:github-issues', async (input) =>
+    githubIssuesReplySchema(requestedAction(input)).parse(await issues.request(input))
+  )
   ipc.handle('integrations:github', async (input) => {
     const request = requestedAction(input)
     const service = ['branchStatus', 'publishBranch'].includes(request.action)

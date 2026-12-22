@@ -1,7 +1,8 @@
 import { Anchor, Button, PasswordInput, Stack, Text } from '@mantine/core'
 import { CheckCircleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { buttonClass, secondaryClass, inputClasses, useClickUp } from './useClickUp'
+import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
+import { useTaskSourceControls } from '../taskSources/useTaskSourceControls'
 import { IntegrationAccountCard } from '../IntegrationAccountCard'
 
 function TokenForm({
@@ -92,7 +93,8 @@ function ClickUpConnectForm({
 }
 
 export function ClickUpAccountSettings(): React.JSX.Element {
-  const { snapshot, busy, error, run } = useClickUp()
+  const { snapshot, busy, error, track } = useTaskSourceControls()
+  const { clickup } = window.api.integrations
   return (
     <Stack component="section" aria-label="ClickUp connection" gap="sm">
       <Text size="sm" fw={600}>
@@ -104,12 +106,14 @@ export function ClickUpAccountSettings(): React.JSX.Element {
         <ClickUpConnectedAccount
           name={snapshot.account.name}
           busy={busy}
-          onDisconnect={() => void run({ action: 'disconnect' })}
+          onDisconnect={() => void track(() => clickup.request({ action: 'disconnect' }))}
         />
       ) : (
         <ClickUpConnectForm
           busy={busy}
-          onConnect={async (token) => (await run({ action: 'connect', token })).ok}
+          onConnect={async (token) =>
+            (await track(() => clickup.request({ action: 'connect', token }))).ok
+          }
         />
       )}
       {error && <Text role="alert">{error}</Text>}

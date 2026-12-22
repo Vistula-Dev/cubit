@@ -2,16 +2,17 @@ import { Button, Checkbox, Group, MultiSelect, Stack, Text } from '@mantine/core
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { TaskSourceBinding } from '../../../../shared/taskSources'
-import type { GitHubIssuesReply } from '../../../../shared/integrations/github/issues'
-import { TaskSourceContext } from '../TaskSourceContext'
-import { ClickUpListSyncCard } from '../clickup/ClickUpListSyncCard'
-import { ClickUpProjectPublication } from '../clickup/ClickUpProjectPublication'
-import { buttonClass, inputClasses, useClickUp } from '../clickup/useClickUp'
+import type { IssueRemote } from '../../../../shared/integrations/github/issues'
+import { TaskSourceContext } from '../taskSources/TaskSourceContext'
+import { ListSyncCard } from '../taskSources/ListSyncCard'
+import { ProjectPublication } from '../taskSources/ProjectPublication'
+import { buttonClass, inputClasses } from '../../components/controlClasses'
+import {
+  useTaskSourceControls,
+  type TaskSourceControls
+} from '../taskSources/useTaskSourceControls'
 import { FieldAction, FieldHeader } from '../../components/FieldHeader'
 import { IssueBrowser } from './IssueBrowser'
-
-type Controls = ReturnType<typeof useClickUp>
-type Remote = NonNullable<Extract<GitHubIssuesReply, { ok: true }>['remotes']>[number]
 
 interface RepositoryControls {
   selected: string[]
@@ -29,10 +30,10 @@ function useRepositorySelection({
   controls
 }: {
   projectId: string
-  controls: Controls
+  controls: TaskSourceControls
 }): RepositoryControls {
   const saved = controls.snapshot?.projects.find(({ id }) => id === projectId)?.binding
-  const [remotes, setRemotes] = useState<Remote[]>([])
+  const [remotes, setRemotes] = useState<IssueRemote[]>([])
   const [selected, setSelected] = useState(saved?.lists.map(({ id }) => id) ?? [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -44,7 +45,7 @@ function useRepositorySelection({
         action: 'remotes',
         projectId
       })
-      if (reply.ok) setRemotes(reply.remotes ?? [])
+      if (reply.ok) setRemotes(reply.remotes)
       else setError(reply.error)
     } catch {
       setError('Could not load GitHub remotes. Check GitHub CLI sign-in and repository access.')
@@ -56,7 +57,7 @@ function useRepositorySelection({
     if (!controls.snapshot?.account) return
     const reply = selected.length ? await controls.run({ action: 'lists', ids: selected }) : null
     if (reply && !reply.ok) return
-    const lists = reply?.ok ? (reply.lists ?? []) : []
+    const lists = reply?.lists ?? []
     const binding: TaskSourceBinding | null = lists.length
       ? {
           vendor: 'github',
@@ -146,7 +147,7 @@ function RepositorySelection({
   controls
 }: {
   projectId: string
-  controls: Controls
+  controls: TaskSourceControls
 }): React.JSX.Element {
   const { selected, setSelected, busy, error, options, load, save, affected } =
     useRepositorySelection({
@@ -192,7 +193,7 @@ function IssueProgressLabels({
   controls
 }: {
   projectId: string
-  controls: Controls
+  controls: TaskSourceControls
 }): React.JSX.Element {
   const snapshot = controls.snapshot
   const binding = snapshot?.projects.find(({ id }) => id === projectId)?.binding
@@ -204,7 +205,7 @@ function IssueProgressLabels({
       />
       {snapshot && binding ? (
         binding.lists.map((list) => (
-          <ClickUpListSyncCard
+          <ListSyncCard
             key={JSON.stringify(list)}
             projectId={projectId}
             snapshot={snapshot}
@@ -237,13 +238,13 @@ function IssueExport({ projectId }: { projectId: string }): React.JSX.Element {
   return (
     <Stack component="section" aria-label="Export Work Items as Issues" gap="sm">
       <FieldHeader label="Export Work Items as Issues" />
-      <ClickUpProjectPublication projectId={projectId} />
+      <ProjectPublication projectId={projectId} />
     </Stack>
   )
 }
 
 function IssueSettings({ projectId }: { projectId: string }): React.JSX.Element {
-  const controls = useClickUp()
+  const controls = useTaskSourceControls()
   const snapshot = controls.snapshot
   const binding = snapshot?.projects.find(({ id }) => id === projectId)?.binding
   return (

@@ -3,12 +3,14 @@ import { PlusIcon, TrashIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { TaskSourceBinding } from '../../../../shared/taskSources'
 import { ClickUpListConnect } from './ClickUpListConnect'
-import { buttonClass, secondaryClass, type ClickUpSnapshot, type useClickUp } from './useClickUp'
+import { buttonClass, secondaryClass } from '../../components/controlClasses'
+import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
+import type { TaskSourceControls } from '../taskSources/useTaskSourceControls'
 
 export interface ClickUpProjectBindingProps {
   projectId: string
-  snapshot: ClickUpSnapshot
-  run: ReturnType<typeof useClickUp>['run']
+  snapshot: TaskSourceSnapshot
+  run: TaskSourceControls['run']
   busy: boolean
 }
 
@@ -22,7 +24,6 @@ async function addLists(
     return 'Connect up to 50 Lists per Project.'
   const loaded = await run({ action: 'lists', ids })
   if (!loaded.ok) return loaded.error
-  if (!loaded.lists) return 'ClickUp did not return the requested Lists. Try again.'
   const lists = new Map(saved?.lists.map((list) => [list.id, list]))
   for (const list of loaded.lists) if (!lists.has(list.id)) lists.set(list.id, list)
   const binding: TaskSourceBinding = {

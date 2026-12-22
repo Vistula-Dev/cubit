@@ -22,8 +22,8 @@ import { WorkspaceNavigation } from './components/WorkspaceNavigation'
 import { workspaceSupportingSections } from './components/workspaceSupportingSections'
 import { WorkspaceTabContent } from './components/WorkspaceTabContent'
 import { UnsavedTabModal } from './components/WorkspaceTabs'
-import { ClickUpNotices } from './integrations/clickup/ClickUpNotices'
-import { TaskSourceContext } from './integrations/TaskSourceContext'
+import { TaskSourceNotices } from './integrations/taskSources/TaskSourceNotices'
+import { TaskSourceContext } from './integrations/taskSources/TaskSourceContext'
 import { activeTabId } from './models/workspaceTabs'
 
 function WorkspaceLayout({
@@ -88,9 +88,9 @@ function WorkspaceNotices({ workspace }: { workspace: Workspace }): React.JSX.El
         message={workspace.projects.error ?? workspace.tabs.error}
         dismissLabel="Dismiss workspace error"
       />
-      <ClickUpNotices />
+      <TaskSourceNotices />
       <TaskSourceContext.Provider value="github">
-        <ClickUpNotices />
+        <TaskSourceNotices />
       </TaskSourceContext.Provider>
       <DiagnosticContext workItemId={activeContext(workspace).workItem?.id} />
     </>

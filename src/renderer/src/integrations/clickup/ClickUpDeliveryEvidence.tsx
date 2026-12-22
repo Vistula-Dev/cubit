@@ -1,20 +1,14 @@
 import { Button, Group, Select, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
-import type { DeliveryPreview } from '../../../../shared/integrations/clickup/publication'
+import type { DeliveryPreview } from '../../../../shared/integrations/taskSources/publication'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
 import { CollapsibleCard } from '../../components/CollapsibleCard'
 import type { WorkItem } from '../../models/WorkItem'
-import {
-  buttonClass,
-  inputClasses,
-  secondaryClass,
-  type ClickUpSnapshot,
-  useClickUp
-} from './useClickUp'
+import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
+import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
+import type { TaskSourceControls } from '../taskSources/useTaskSourceControls'
 
-type TaskItem = ClickUpSnapshot['items'][number]
-type Controls = ReturnType<typeof useClickUp>
-
+type TaskItem = TaskSourceSnapshot['items'][number]
 function BlockerLinks({
   workItem,
   item,
@@ -22,7 +16,7 @@ function BlockerLinks({
 }: {
   workItem: WorkItem
   item: TaskItem
-  controls: Controls
+  controls: TaskSourceControls
 }): React.JSX.Element | null {
   const blockers = workItem.executionInput?.blockerWorkItemIds ?? []
   if (!blockers.length) return null
@@ -54,7 +48,12 @@ function BlockerLinks({
         className={`${secondaryClass} self-start`}
         disabled={controls.busy || rows.every(({ state }) => state === 'linked')}
         onClick={() =>
-          void controls.run({ action: 'publishDependencies', projectId: item.projectId })
+          void controls.track(() =>
+            window.api.integrations.clickup.request({
+              action: 'publishDependencies',
+              projectId: item.projectId
+            })
+          )
         }
       >
         Link missing blockers
@@ -72,11 +71,13 @@ function DeliveryReview({
   onClose
 }: {
   preview: DeliveryPreview
-  controls: Controls
+  controls: TaskSourceControls
   onClose: () => void
 }): React.JSX.Element {
   const post = async (): Promise<void> => {
-    const reply = await controls.run({ action: 'publishDelivery', preview })
+    const reply = await controls.track(() =>
+      window.api.integrations.clickup.request({ action: 'publishDelivery', preview })
+    )
     if (reply.ok) onClose()
   }
   return (
@@ -101,7 +102,7 @@ function DeliveryForm({
   controls
 }: {
   item: TaskItem
-  controls: Controls
+  controls: TaskSourceControls
 }): React.JSX.Element {
   const statuses =
     controls.snapshot?.projects
@@ -111,9 +112,15 @@ function DeliveryForm({
   const [preview, setPreview] = useState<DeliveryPreview | null>(null)
   const [error, setError] = useState('')
   const load = async (): Promise<void> => {
-    const reply = await controls.run({ action: 'previewDelivery', workItemId: item.id, status })
+    const reply = await controls.track(() =>
+      window.api.integrations.clickup.request({
+        action: 'previewDelivery',
+        workItemId: item.id,
+        status
+      })
+    )
     setError(reply.ok ? '' : reply.error)
-    if (reply.ok && reply.deliveryPreview) setPreview(reply.deliveryPreview)
+    if (reply.ok) setPreview(reply.deliveryPreview)
   }
   if (preview)
     return <DeliveryReview preview={preview} controls={controls} onClose={() => setPreview(null)} />
@@ -163,7 +170,7 @@ export function ClickUpDeliveryEvidence({
 }: {
   workItem: WorkItem
   item: TaskItem
-  controls: Controls
+  controls: TaskSourceControls
 }): React.JSX.Element {
   return (
     <CollapsibleCard title="ClickUp delivery">

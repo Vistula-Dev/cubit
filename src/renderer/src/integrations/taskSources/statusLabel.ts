@@ -1,3 +1,3 @@
-export function clickUpLabel(value: string): string {
+export function statusLabel(value: string): string {
   return value.toLowerCase().replace(/(^|[\s_-])\p{L}/gu, (letter) => letter.toUpperCase())
 }

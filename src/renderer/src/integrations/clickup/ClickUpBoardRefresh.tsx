@@ -1,13 +1,14 @@
 import { Button, Group, Text } from '@mantine/core'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
-import { secondaryClass, useClickUp } from './useClickUp'
+import { secondaryClass } from '../../components/controlClasses'
+import { useTaskSourceControls } from '../taskSources/useTaskSourceControls'
 
 export function ClickUpBoardRefresh({
   projectId
 }: {
   projectId: string
 }): React.JSX.Element | null {
-  const { snapshot, busy, error, run } = useClickUp()
+  const { snapshot, busy, error, run } = useTaskSourceControls()
   if (!snapshot?.projects.find(({ id }) => id === projectId)?.binding?.lists.length) return null
   return (
     <Group>

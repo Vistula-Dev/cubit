@@ -1,4 +1,4 @@
-import { useTaskSource } from '../TaskSourceContext'
+import { useTaskSource } from './TaskSourceContext'
 import { ActionIcon, Group, Text, Tooltip } from '@mantine/core'
 import {
   ArrowClockwiseIcon,
@@ -11,25 +11,25 @@ import type { ReactNode } from 'react'
 import { mappedTaskStatus } from '../../../../shared/taskSources'
 import { WorkItemContentFields } from '../../components/WorkItemContentFields'
 import type { WorkItem } from '../../models/WorkItem'
-import { ClickUpTaskNotice } from './ClickUpNotices'
-import { useClickUpWorkItemEditor, type ClickUpWorkItemEditor } from './useClickUpWorkItemEditor'
-import { ClickUpPendingChanges, ClickUpTaskFreshness } from './ClickUpPendingChanges'
-import { secondaryClass, useClickUp, type ClickUpSnapshot } from './useClickUp'
-import { ClickUpTaskMetadata } from './ClickUpTaskMetadata'
-import { ClickUpDeliveryEvidence } from './ClickUpDeliveryEvidence'
-import { ClickUpUnlinkTask } from './ClickUpUnlinkTask'
+import { TaskNotice } from './TaskSourceNotices'
+import { useTaskSourceEditor, type TaskSourceEditor } from './useTaskSourceEditor'
+import { PendingChanges, TaskFreshness } from './PendingChanges'
+import { secondaryClass } from '../../components/controlClasses'
+import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
+import { useTaskSourceControls, type TaskSourceControls } from './useTaskSourceControls'
+import { TaskMetadataFields } from './TaskMetadata'
+import { ClickUpDeliveryEvidence } from '../clickup/ClickUpDeliveryEvidence'
+import { UnlinkTask } from './UnlinkTask'
 
-type TaskItem = ClickUpSnapshot['items'][number]
-type ClickUpControls = ReturnType<typeof useClickUp>
-
-interface ClickUpControlAction {
+type TaskItem = TaskSourceSnapshot['items'][number]
+interface TaskControlAction {
   label: string
   icon: typeof ArrowClockwiseIcon
   disabled: boolean
   onClick: () => void
 }
 
-function ClickUpIconButton({
+function TaskIconButton({
   label,
   children,
   onClick,
@@ -65,12 +65,12 @@ function ClickUpIconButton({
   )
 }
 
-function clickUpControlActions(
+function taskControlActions(
   item: TaskItem,
-  editor: ClickUpWorkItemEditor,
+  editor: TaskSourceEditor,
   busy: boolean,
-  run: ClickUpControls['run']
-): ClickUpControlAction[] {
+  run: TaskSourceControls['run']
+): TaskControlAction[] {
   const disabled = busy || editor.uploading
   return [
     {
@@ -94,7 +94,7 @@ function clickUpControlActions(
   ]
 }
 
-function ClickUpContentWarning(): React.JSX.Element {
+function ContentChangedWarning(): React.JSX.Element {
   const { label } = useTaskSource()
   return (
     <Tooltip
@@ -115,44 +115,44 @@ function ClickUpContentWarning(): React.JSX.Element {
   )
 }
 
-function ClickUpContentControls({
+function TaskContentControls({
   item,
   editor,
   controls
 }: {
   item: TaskItem
-  editor: ClickUpWorkItemEditor
-  controls: ClickUpControls
+  editor: TaskSourceEditor
+  controls: TaskSourceControls
 }): React.JSX.Element {
-  const actions = clickUpControlActions(item, editor, controls.busy, controls.run)
+  const actions = taskControlActions(item, editor, controls.busy, controls.run)
   return (
     <Group
       gap="xs"
       aria-label={item.task.vendor === 'github' ? 'GitHub Issue controls' : 'ClickUp task controls'}
     >
-      <ClickUpIconButton
+      <TaskIconButton
         label={item.task.vendor === 'github' ? 'Open in GitHub' : 'Open in ClickUp'}
         href={item.task.url}
       >
         <ArrowSquareOutIcon size={18} />
-      </ClickUpIconButton>
+      </TaskIconButton>
       {actions.map(({ icon: Icon, ...action }) => (
-        <ClickUpIconButton key={action.label} {...action}>
+        <TaskIconButton key={action.label} {...action}>
           <Icon size={18} />
-        </ClickUpIconButton>
+        </TaskIconButton>
       ))}
-      <ClickUpUnlinkTask
+      <UnlinkTask
         workItemId={item.id}
         controls={controls}
         disabled={controls.busy || editor.uploading || editor.dirty}
       />
-      {editor.changed && editor.dirty && <ClickUpContentWarning />}
-      <ClickUpTaskFreshness item={item} controls={controls} />
+      {editor.changed && editor.dirty && <ContentChangedWarning />}
+      <TaskFreshness item={item} controls={controls} />
     </Group>
   )
 }
 
-function ClickUpEditor({
+function TaskSourceEditorView({
   workItem,
   item,
   controls,
@@ -160,7 +160,7 @@ function ClickUpEditor({
 }: {
   workItem: WorkItem
   item: TaskItem
-  controls: ClickUpControls
+  controls: TaskSourceControls
   children: ReactNode
 }): React.JSX.Element {
   const { snapshot, busy, error, run } = controls
@@ -168,14 +168,14 @@ function ClickUpEditor({
   const statusLocked =
     item.task.vendor === 'clickup' &&
     Boolean(mappedTaskStatus(binding, item.task.listId, workItem.lifecycleState))
-  const editor = useClickUpWorkItemEditor(item, run, statusLocked)
+  const editor = useTaskSourceEditor(item, run, statusLocked)
   return (
     <>
       <WorkItemContentFields
         workItem={workItem}
         editor={editor}
         metadata={
-          <ClickUpTaskMetadata
+          <TaskMetadataFields
             key={`${item.task.id}:${item.task.accountId}:${item.task.listId}`}
             item={item}
             controls={controls}
@@ -186,9 +186,9 @@ function ClickUpEditor({
       >
         {children}
       </WorkItemContentFields>
-      <ClickUpContentControls item={item} editor={editor} controls={controls} />
-      <ClickUpTaskNotice item={item} snapshot={snapshot!} run={run} busy={busy} />
-      <ClickUpPendingChanges
+      <TaskContentControls item={item} editor={editor} controls={controls} />
+      <TaskNotice item={item} snapshot={snapshot!} run={run} busy={busy} />
+      <PendingChanges
         item={item}
         controls={controls}
         acceptedDescription={workItem.description}
@@ -202,19 +202,19 @@ function ClickUpEditor({
   )
 }
 
-export function ClickUpWorkItem({
+export function TaskSourceWorkItem({
   workItem,
   children
 }: {
   workItem: WorkItem
   children: ReactNode
 }): React.JSX.Element {
-  const controls = useClickUp()
+  const controls = useTaskSourceControls()
   const item = controls.snapshot?.items.find(({ id }) => id === workItem.id)
   if (!item) return <Text role="status">{controls.error || 'Loading external task…'}</Text>
   return (
-    <ClickUpEditor workItem={workItem} item={item} controls={controls}>
+    <TaskSourceEditorView workItem={workItem} item={item} controls={controls}>
       {children}
-    </ClickUpEditor>
+    </TaskSourceEditorView>
   )
 }

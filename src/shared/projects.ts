@@ -7,7 +7,7 @@ import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
 import { implementationRunSchema } from './implementationRuns.ts'
 import { skillPresetSchema } from './skillMethods.ts'
 import { externalTaskSchema, taskSourceBindingSchema } from './taskSources.ts'
-import { publicationOutcomeSchema } from './integrations/clickup/publication.ts'
+import { publicationOutcomeSchema } from './integrations/taskSources/publication.ts'
 
 export const projectSchema = z
   .object({

@@ -1,8 +1,3 @@
-import type {
-  TaskSourceClient,
-  TaskSourceCredentials,
-  TaskSourceVendor
-} from './TaskSourceAdapter.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import {
@@ -10,11 +5,17 @@ import {
   type PublicationPreview,
   type PublicationOutcome,
   type LinkPreview
-} from '../../../shared/integrations/clickup/publication.ts'
+} from '../../../shared/integrations/taskSources/publication.ts'
 import type { PersistedAppState, PersistenceService } from '../../persistence/PersistenceService.ts'
 import { createWorkItemTimelineEntry } from '../../../shared/workItemTimeline.ts'
-import { taskContent, type RemoteTask } from './ClickUpClient.ts'
-import { ClickUpError } from './ClickUpError.ts'
+import {
+  taskContent,
+  type RemoteTask,
+  type TaskSourceClient,
+  type TaskSourceCredentials
+} from './TaskSourceAdapter.ts'
+import { publicationKeys, type TaskSourceDescriptor } from './TaskSourceDescriptor.ts'
+import { TaskSourceError } from './TaskSourceError.ts'
 import { externalTask, remoteFields } from './externalTask.ts'
 import type { TaskSourceBinding } from '../../../shared/taskSources.ts'
 import { publicationContent } from './publicationDescription.ts'
@@ -38,29 +39,30 @@ function linkValues(
   }
 }
 
-export class ClickUpPublication {
+export class TaskSourcePublication {
   constructor(
+    private readonly source: TaskSourceDescriptor,
     private readonly persistence: PersistenceService,
     private readonly credentials: TaskSourceCredentials,
-    private readonly client: TaskSourceClient,
-    private readonly vendor: TaskSourceVendor = 'clickup'
+    private readonly client: TaskSourceClient
   ) {}
 
-  private get bindingKey(): 'taskSource' | 'githubIssuesSource' {
-    return this.vendor === 'clickup' ? 'taskSource' : 'githubIssuesSource'
-  }
-  private get publicationKey(): 'clickUpPublication' | 'githubIssuePublication' {
-    return this.vendor === 'clickup' ? 'clickUpPublication' : 'githubIssuePublication'
+  /** Whether another tracker may already hold a task for this Work Item. */
+  private uncertainElsewhere(item: WorkItemData): boolean {
+    return publicationKeys.some(
+      (key) => key !== this.source.publicationKey && item[key]?.state === 'uncertain'
+    )
   }
 
   private async state(): Promise<PersistedAppState> {
     const result = await this.persistence.load()
-    if (!result.ok) throw new ClickUpError('Local state could not be read; publication stopped.')
+    if (!result.ok) throw new TaskSourceError('Local state could not be read; publication stopped.')
     return result.value
   }
   private async change(update: (state: PersistedAppState) => PersistedAppState): Promise<void> {
     const result = await this.persistence.update((state) => ({ ok: true, value: update(state) }))
-    if (!result.ok) throw new ClickUpError('Local state could not be saved; publication stopped.')
+    if (!result.ok)
+      throw new TaskSourceError('Local state could not be saved; publication stopped.')
   }
   async destination(
     projectId: string,
@@ -72,14 +74,19 @@ export class ClickUpPublication {
   }> {
     const account = (await this.credentials.read()).account
     if (!account || (await this.client.account()).id !== account.id)
-      throw new ClickUpError('Reconnect the original ClickUp identity before continuing.')
+      throw new TaskSourceError(
+        `Reconnect the original ${this.source.label} identity before continuing.`
+      )
     const binding = (await this.state()).projects.find(({ id }) => id === projectId)?.[
-      this.bindingKey
+      this.source.bindingKey
     ]
     if (!binding || binding.accountId !== account.id)
-      throw new ClickUpError('Connect this Project to the original ClickUp account first.')
+      throw new TaskSourceError(
+        `Connect this Project to the original ${this.source.label} account first.`
+      )
     const selected = binding.lists.find(({ id }) => id === listId)
-    if (listId && !selected) throw new ClickUpError('Choose a connected ClickUp destination.')
+    if (listId && !selected)
+      throw new TaskSourceError(`Choose a connected ${this.source.label} destination.`)
     const remote = selected ? await this.client.list(selected.id) : null
     return {
       account,
@@ -102,33 +109,32 @@ export class ClickUpPublication {
   ): Promise<PublicationPreview[]> {
     const { account, selected } = await this.destination(projectId, listId)
     if (parentId && (await this.client.task(parentId)).list.id !== listId)
-      throw new ClickUpError('The parent task must belong to the selected List.')
+      throw new TaskSourceError('The parent task must belong to the selected List.')
     const state = await this.state()
     const token = await this.credentials.token()
     return Promise.all(
       [...new Set(workItemIds)].map(async (id) => {
         const item = state.workItems.find((item) => item.id === id && item.projectId === projectId)
-        if (!item) throw new ClickUpError('Work Item was not found in this Project.')
-        if (item.externalTask && item[this.publicationKey]?.state !== 'published')
-          throw new ClickUpError('This Work Item is already linked; use refresh instead.')
-        if (
-          (this.vendor === 'github' ? item.clickUpPublication : item.githubIssuePublication)
-            ?.state === 'uncertain'
-        )
-          throw new ClickUpError('Reconcile the existing publication before changing trackers.')
-        if (item[this.publicationKey]) return item[this.publicationKey]!.preview
+        if (!item) throw new TaskSourceError('Work Item was not found in this Project.')
+        if (item.externalTask && item[this.source.publicationKey]?.state !== 'published')
+          throw new TaskSourceError('This Work Item is already linked; use refresh instead.')
+        if (this.uncertainElsewhere(item))
+          throw new TaskSourceError('Reconcile the existing publication before changing trackers.')
+        if (item[this.source.publicationKey]) return item[this.source.publicationKey]!.preview
         if (token && (item.name.includes(token) || item.description.includes(token)))
-          throw new ClickUpError(
+          throw new TaskSourceError(
             'Remove the connected credential from Work Item content before publication.'
           )
         const contentRevision = revision(item)
         const marker = `Cubit publication: ${item.id}`
         const description = `${await publicationContent(item)}\n\n---\nGenerated by Cubit, Work Item revision ${contentRevision}.\nSpecification revision: ${item.executionInput?.specificationRevisionId ?? 'local Work Item'}.\n${marker}`
         if (token && description.includes(token))
-          throw new ClickUpError('Remove the connected credential from publication content first.')
-        const contentLimit = this.vendor === 'github' ? 65_000 : 100_000
+          throw new TaskSourceError(
+            'Remove the connected credential from publication content first.'
+          )
+        const { contentLimit } = this.source
         if (description.length > contentLimit)
-          throw new ClickUpError(
+          throw new TaskSourceError(
             `Publication content exceeds ${contentLimit} characters. Shorten the reviewed scope before publishing.`
           )
         return publicationPreviewSchema.parse({
@@ -149,11 +155,14 @@ export class ClickUpPublication {
   async publish(previews: PublicationPreview[]): Promise<void> {
     for (const preview of previews) {
       const current = (await this.state()).workItems.find(({ id }) => id === preview.workItemId)
-      if (!current) throw new ClickUpError('Work Item was removed; publication stopped.')
-      if (current[this.publicationKey]) {
-        if (JSON.stringify(current[this.publicationKey]!.preview) !== JSON.stringify(preview))
-          throw new ClickUpError('Publication intent differs from the reviewed preview.')
-        if (current[this.publicationKey]!.state !== 'published') await this.reconcile(current.id)
+      if (!current) throw new TaskSourceError('Work Item was removed; publication stopped.')
+      if (current[this.source.publicationKey]) {
+        if (
+          JSON.stringify(current[this.source.publicationKey]!.preview) !== JSON.stringify(preview)
+        )
+          throw new TaskSourceError('Publication intent differs from the reviewed preview.')
+        if (current[this.source.publicationKey]!.state !== 'published')
+          await this.reconcile(current.id)
         continue
       }
       const fresh = (
@@ -165,10 +174,10 @@ export class ClickUpPublication {
         )
       )[0]
       if (JSON.stringify(fresh) !== JSON.stringify(preview))
-        throw new ClickUpError(
+        throw new TaskSourceError(
           'Work Item or destination changed. Review a new publication preview.'
         )
-      await this.outcome(current.id, {
+      await this.recordOutcome(current.id, {
         operationId: randomUUID(),
         preview,
         state: 'uncertain',
@@ -191,20 +200,15 @@ export class ClickUpPublication {
       }
     }
   }
-  private async outcome(id: string, outcome: PublicationOutcome): Promise<void> {
+  private async recordOutcome(id: string, outcome: PublicationOutcome): Promise<void> {
     await this.change((state) => ({
       ...state,
       workItems: state.workItems.map((item) => {
         if (item.id !== id) return item
-        if (
-          item.externalTask ||
-          item[this.publicationKey] ||
-          item.clickUpPublication?.state === 'uncertain' ||
-          item.githubIssuePublication?.state === 'uncertain'
-        )
-          throw new ClickUpError('Work Item already has a publication or link.')
+        if (item.externalTask || item[this.source.publicationKey] || this.uncertainElsewhere(item))
+          throw new TaskSourceError('Work Item already has a publication or link.')
         const binding = state.projects.find((project) => project.id === item.projectId)?.[
-          this.bindingKey
+          this.source.bindingKey
         ]
         if (
           revision(item) !== outcome.preview.revision ||
@@ -212,10 +216,10 @@ export class ClickUpPublication {
           binding?.accountId !== outcome.preview.accountId ||
           !binding.lists.some((list) => list.id === outcome.preview.listId)
         )
-          throw new ClickUpError(
+          throw new TaskSourceError(
             'Work Item or destination changed before publication. Review again.'
           )
-        return { ...item, [this.publicationKey]: outcome }
+        return { ...item, [this.source.publicationKey]: outcome }
       })
     }))
   }
@@ -223,8 +227,11 @@ export class ClickUpPublication {
     await this.change((state) => ({
       ...state,
       workItems: state.workItems.map((item) =>
-        item.id === id && item[this.publicationKey]
-          ? { ...item, [this.publicationKey]: { ...item[this.publicationKey], error } }
+        item.id === id && item[this.source.publicationKey]
+          ? {
+              ...item,
+              [this.source.publicationKey]: { ...item[this.source.publicationKey], error }
+            }
           : item
       )
     }))
@@ -241,37 +248,39 @@ export class ClickUpPublication {
       if (
         !item ||
         item.externalTask ||
-        (!publication &&
-          (item.clickUpPublication?.state === 'uncertain' ||
-            item.githubIssuePublication?.state === 'uncertain'))
+        (!publication && publicationKeys.some((key) => item[key]?.state === 'uncertain'))
       )
-        throw new ClickUpError('Work Item is missing or already linked.')
-      const binding = state.projects.find((project) => project.id === projectId)?.[this.bindingKey]
+        throw new TaskSourceError('Work Item is missing or already linked.')
+      const binding = state.projects.find((project) => project.id === projectId)?.[
+        this.source.bindingKey
+      ]
       if (
         item.projectId !== projectId ||
         binding?.accountId !== accountId ||
         !binding.lists.some((list) => list.id === task.list.id)
       )
-        throw new ClickUpError(
+        throw new TaskSourceError(
           'Project or destination changed before linking. Local work was preserved.'
         )
       if (
         state.workItems.some(
           (item) =>
-            item.externalTask?.vendor === this.vendor &&
+            item.externalTask?.vendor === this.source.vendor &&
             item.externalTask.id === task.id &&
             item.id !== id
         )
       )
-        throw new ClickUpError('This remote task is already linked to a Work Item.')
+        throw new TaskSourceError('This remote task is already linked to a Work Item.')
       if (
         publication &&
-        (task.list.id !== item[this.publicationKey]?.preview.listId ||
+        (task.list.id !== item[this.source.publicationKey]?.preview.listId ||
           !taskContent(task)
             .description.split('\n')
-            .includes(item[this.publicationKey]!.preview.marker))
+            .includes(item[this.source.publicationKey]!.preview.marker))
       )
-        throw new ClickUpError('Created task identity/content is unsupported; reconcile manually.')
+        throw new TaskSourceError(
+          'Created task identity/content is unsupported; reconcile manually.'
+        )
       return {
         ...state,
         workItems: state.workItems.map((item) =>
@@ -280,11 +289,11 @@ export class ClickUpPublication {
             : {
                 ...item,
                 name: task.name,
-                externalTask: externalTask(task, accountId, this.vendor),
+                externalTask: externalTask(task, accountId, this.source.vendor),
                 ...(publication
                   ? {
-                      [this.publicationKey]: {
-                        ...item[this.publicationKey]!,
+                      [this.source.publicationKey]: {
+                        ...item[this.source.publicationKey]!,
                         state: 'published' as const,
                         taskId: task.id,
                         error: null
@@ -298,8 +307,8 @@ export class ClickUpPublication {
   }
   async reconcile(id: string, taskId?: string): Promise<void> {
     const item = (await this.state()).workItems.find((item) => item.id === id)
-    const intent = item?.[this.publicationKey]
-    if (!intent) throw new ClickUpError('No publication intent exists for this Work Item.')
+    const intent = item?.[this.source.publicationKey]
+    if (!intent) throw new TaskSourceError('No publication intent exists for this Work Item.')
     if (intent.state === 'published') return
     await this.destination(intent.preview.projectId, intent.preview.listId)
     const matches = taskId
@@ -316,15 +325,17 @@ export class ClickUpPublication {
   }
   async previewLink(projectId: string, taskId: string, workItemId?: string): Promise<LinkPreview> {
     const task = await this.client.task(taskId)
-    if (task.id !== taskId) throw new ClickUpError('ClickUp returned another task identity.')
+    if (task.id !== taskId)
+      throw new TaskSourceError(`${this.source.label} returned another task identity.`)
     const { account, selected } = await this.destination(projectId, task.list.id)
     const state = await this.state()
     if (
       state.workItems.some(
-        (item) => item.externalTask?.vendor === this.vendor && item.externalTask.id === taskId
+        (item) =>
+          item.externalTask?.vendor === this.source.vendor && item.externalTask.id === taskId
       )
     )
-      throw new ClickUpError('This ClickUp task is already linked.')
+      throw new TaskSourceError(`This ${this.source.label} task is already linked.`)
     if (
       workItemId &&
       !state.workItems.some(
@@ -332,14 +343,13 @@ export class ClickUpPublication {
           item.id === workItemId &&
           item.projectId === projectId &&
           !item.externalTask &&
-          (this.vendor === 'github' ? item.clickUpPublication : item.githubIssuePublication)
-            ?.state !== 'uncertain' &&
-          (!item[this.publicationKey] ||
-            (item[this.publicationKey]!.state === 'published' &&
-              item[this.publicationKey]!.taskId === taskId))
+          !this.uncertainElsewhere(item) &&
+          (!item[this.source.publicationKey] ||
+            (item[this.source.publicationKey]!.state === 'published' &&
+              item[this.source.publicationKey]!.taskId === taskId))
       )
     )
-      throw new ClickUpError('Choose an unlinked local Work Item without a publication intent.')
+      throw new TaskSourceError('Choose an unlinked local Work Item without a publication intent.')
     return {
       projectId,
       workItemId: workItemId ?? null,
@@ -357,7 +367,7 @@ export class ClickUpPublication {
       preview.workItemId ?? undefined
     )
     if (JSON.stringify(fresh) !== JSON.stringify(preview))
-      throw new ClickUpError('Remote task changed. Review its values again before linking.')
+      throw new TaskSourceError('Remote task changed. Review its values again before linking.')
     const task = await this.client.task(preview.taskId)
     if (
       task.list.id !== preview.listId ||
@@ -371,24 +381,25 @@ export class ClickUpPublication {
           ...(preview.labels ? { labels: preview.labels } : {})
         })
     )
-      throw new ClickUpError('Remote content changed. Review again.')
+      throw new TaskSourceError('Remote content changed. Review again.')
     if (preview.workItemId)
       return this.attach(preview.workItemId, task, preview.accountId, preview.projectId)
     await this.change((state) => {
       const binding = state.projects.find((project) => project.id === preview.projectId)?.[
-        this.bindingKey
+        this.source.bindingKey
       ]
       if (
         binding?.accountId !== preview.accountId ||
         !binding.lists.some((list) => list.id === preview.listId)
       )
-        throw new ClickUpError('Project destination changed before import. Review again.')
+        throw new TaskSourceError('Project destination changed before import. Review again.')
       if (
         state.workItems.some(
-          (item) => item.externalTask?.vendor === this.vendor && item.externalTask.id === task.id
+          (item) =>
+            item.externalTask?.vendor === this.source.vendor && item.externalTask.id === task.id
         )
       )
-        throw new ClickUpError('This task is already linked.')
+        throw new TaskSourceError('This task is already linked.')
       const item: WorkItemData = {
         id: randomUUID(),
         projectId: preview.projectId,
@@ -404,7 +415,7 @@ export class ClickUpPublication {
         timeline: [
           createWorkItemTimelineEntry({
             type: 'work_item_created',
-            description: `Imported after reviewing ${this.vendor === 'github' ? 'GitHub Issues' : 'ClickUp'} values and metadata authority.`
+            description: `Imported after reviewing ${this.source.label} values and metadata authority.`
           })
         ],
         promotion: null,
@@ -412,7 +423,10 @@ export class ClickUpPublication {
         workspace: null,
         implementationRuns: [],
         reviewRuns: [],
-        externalTask: { ...externalTask(task, preview.accountId, this.vendor), touched: false }
+        externalTask: {
+          ...externalTask(task, preview.accountId, this.source.vendor),
+          touched: false
+        }
       }
       return { ...state, workItems: [...state.workItems, item] }
     })
@@ -421,7 +435,7 @@ export class ClickUpPublication {
     await this.change((state) => ({
       ...state,
       workItems: state.workItems.map((item) => {
-        if (item.id !== id || item.externalTask?.vendor !== this.vendor) return item
+        if (item.id !== id || item.externalTask?.vendor !== this.source.vendor) return item
         const { externalTask: task, ...local } = item
         return task
           ? { ...local, taskSourceHistory: [...(item.taskSourceHistory ?? []), task] }

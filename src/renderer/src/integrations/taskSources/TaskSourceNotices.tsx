@@ -1,19 +1,15 @@
-import { useTaskSource } from '../TaskSourceContext'
+import { useTaskSource } from './TaskSourceContext'
 import { Button, Group, Popover, ScrollArea, Select, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
-import {
-  buttonClass,
-  secondaryClass,
-  inputClasses,
-  useClickUp,
-  type ClickUpSnapshot
-} from './useClickUp'
+import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
+import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
+import { useTaskSourceControls, type TaskSourceControls } from './useTaskSourceControls'
 
-type TaskItem = ClickUpSnapshot['items'][number]
+type TaskItem = TaskSourceSnapshot['items'][number]
 interface NoticeProps {
   item: TaskItem
-  snapshot: ClickUpSnapshot
-  run: ReturnType<typeof useClickUp>['run']
+  snapshot: TaskSourceSnapshot
+  run: TaskSourceControls['run']
   busy: boolean
 }
 
@@ -73,12 +69,7 @@ function AssignmentDecision({ item, run, busy }: NoticeProps): React.JSX.Element
   )
 }
 
-export function ClickUpTaskNotice({
-  item,
-  snapshot,
-  run,
-  busy
-}: NoticeProps): React.JSX.Element | null {
+export function TaskNotice({ item, snapshot, run, busy }: NoticeProps): React.JSX.Element | null {
   if (!item.task.notice && !item.task.writeError && !item.task.archived) return null
   return (
     <Stack gap="xs" className="border border-foreground-secondary/30 rounded p-3">
@@ -97,9 +88,9 @@ export function ClickUpTaskNotice({
   )
 }
 
-export function ClickUpNotices(): React.JSX.Element | null {
+export function TaskSourceNotices(): React.JSX.Element | null {
   const { vendor, label } = useTaskSource()
-  const { snapshot, busy, error, run } = useClickUp()
+  const { snapshot, busy, error, run } = useTaskSourceControls()
   const items =
     snapshot?.items.filter(({ task }) => task.notice || task.writeError || task.archived) ?? []
   const message = error || snapshot?.error
@@ -126,7 +117,7 @@ export function ClickUpNotices(): React.JSX.Element | null {
                 </Text>
               )}
               {items.map((item) => (
-                <ClickUpTaskNotice key={item.id} {...{ item, snapshot, run, busy }} />
+                <TaskNotice key={item.id} {...{ item, snapshot, run, busy }} />
               ))}
             </Stack>
           </ScrollArea.Autosize>

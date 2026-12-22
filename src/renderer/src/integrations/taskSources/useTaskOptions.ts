@@ -1,39 +1,34 @@
 import { useEffect, useState } from 'react'
-import type { ClickUpTaskOptions } from '../../../../shared/integrations/clickup/metadata'
-import type { ClickUpTaskItem } from './clickUpMetadata'
+import { taskSourceAPI } from './useTaskSourceControls'
+import type { TaskEditOptions } from '../../../../shared/integrations/taskSources/metadata'
+import type { TaskItem } from './metadataDraft'
 
-export function useClickUpTaskOptions(item: ClickUpTaskItem): {
-  options: ClickUpTaskOptions | null
+export function useTaskOptions(item: TaskItem): {
+  options: TaskEditOptions | null
   error: string
   refresh: () => void
 } {
-  const [options, setOptions] = useState<ClickUpTaskOptions | null>(null)
+  const [options, setOptions] = useState<TaskEditOptions | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     let active = true
-    void (
-      item.task.vendor === 'github'
-        ? window.api.integrations.githubIssues
-        : window.api.integrations.clickup
-    )
+    void taskSourceAPI(item.task.vendor)
       .request({ action: 'taskOptions', workItemId: item.id })
       .then((reply) => {
         if (!active) return
-        if (reply.ok && reply.taskOptions) {
+        if (reply.ok) {
           setOptions(reply.taskOptions)
           setError('')
         } else {
           setOptions(null)
-          setError(
-            reply.ok ? 'ClickUp metadata options are unavailable. Refresh to retry.' : reply.error
-          )
+          setError(reply.error)
         }
       })
       .catch(() => {
         if (!active) return
         setOptions(null)
-        setError('ClickUp metadata options could not be loaded. Refresh to retry.')
+        setError('Task options could not be loaded. Refresh to retry.')
       })
     return () => {
       active = false

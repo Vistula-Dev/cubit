@@ -1,9 +1,14 @@
 import { Button, Menu, Tooltip } from '@mantine/core'
 import { CaretDownIcon, DownloadSimpleIcon, GithubLogoIcon, PlusIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { TaskSourceContext } from '../integrations/TaskSourceContext'
-import { PublicationModal } from '../integrations/clickup/ClickUpProjectPublication'
-import { buttonClass, useClickUp, type ClickUpSnapshot } from '../integrations/clickup/useClickUp'
+import { TaskSourceContext } from '../integrations/taskSources/TaskSourceContext'
+import { PublicationModal } from '../integrations/taskSources/ProjectPublication'
+import { buttonClass } from './controlClasses'
+import type { TaskSourceSnapshot } from '../../../shared/integrations/taskSources/contracts'
+import {
+  useTaskSourceControls,
+  type TaskSourceControls
+} from '../integrations/taskSources/useTaskSourceControls'
 import { IssueBrowserModal } from '../integrations/github/IssueBrowser'
 
 type ImportSource = 'clickup' | 'github'
@@ -13,7 +18,7 @@ interface CreationAction {
   onClick: () => void
 }
 
-function canImport(snapshot: ClickUpSnapshot | null, projectId: string): boolean {
+function canImport(snapshot: TaskSourceSnapshot | null, projectId: string): boolean {
   const binding = snapshot?.projects.find(({ id }) => id === projectId)?.binding
   return Boolean(
     snapshot?.account && binding?.accountId === snapshot.account.id && binding.lists.length
@@ -61,7 +66,7 @@ function WorkItemImportModals({
 }: {
   projectId: string
   source: ImportSource | null
-  clickup: ReturnType<typeof useClickUp>
+  clickup: TaskSourceControls
   onClose: () => void
 }): React.JSX.Element {
   return (
@@ -86,8 +91,8 @@ export function WorkItemCreationMenu({
   projectId: string
   onCreate: () => void
 }): React.JSX.Element {
-  const clickup = useClickUp('clickup')
-  const github = useClickUp('github')
+  const clickup = useTaskSourceControls('clickup')
+  const github = useTaskSourceControls('github')
   const [source, setSource] = useState<ImportSource | null>(null)
   const actions: CreationAction[] = [
     { label: 'New Work Item', icon: PlusIcon, onClick: onCreate },

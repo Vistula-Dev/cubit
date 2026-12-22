@@ -1,9 +1,9 @@
 import { Accordion, Anchor, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
-import { ClickUpListSyncCard } from './ClickUpListSyncCard'
+import { ListSyncCard } from '../taskSources/ListSyncCard'
 import { ClickUpProjectLists, type ClickUpProjectBindingProps } from './ClickUpProjectLists'
-import { useClickUp } from './useClickUp'
-import { ClickUpProjectPublication } from './ClickUpProjectPublication'
+import { useTaskSourceControls } from '../taskSources/useTaskSourceControls'
+import { ProjectPublication } from '../taskSources/ProjectPublication'
 
 function SyncOptions(props: ClickUpProjectBindingProps): React.JSX.Element {
   const saved = props.snapshot.projects.find(({ id }) => id === props.projectId)?.binding
@@ -16,7 +16,7 @@ function SyncOptions(props: ClickUpProjectBindingProps): React.JSX.Element {
         refreshes.
       </Text>
       {lists.map((list) => (
-        <ClickUpListSyncCard
+        <ListSyncCard
           key={JSON.stringify(list)}
           {...props}
           list={list}
@@ -84,13 +84,13 @@ function BindingForm(props: ClickUpProjectBindingProps): React.JSX.Element {
       </Text>
       <ClickUpProjectLists {...props} />
       {saved && <ConnectedOptions {...props} />}
-      {saved && <ClickUpProjectPublication projectId={props.projectId} />}
+      {saved && <ProjectPublication projectId={props.projectId} />}
     </Stack>
   )
 }
 
 export function ClickUpProjectSettings({ projectId }: { projectId: string }): React.JSX.Element {
-  const { snapshot, busy, error, run } = useClickUp()
+  const { snapshot, busy, error, run } = useTaskSourceControls()
   return (
     <Stack component="section" aria-label="Project task source" gap="sm">
       {snapshot?.account ? (

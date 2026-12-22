@@ -1,23 +1,24 @@
-import { useTaskSource } from '../TaskSourceContext'
+import { useTaskSource } from './TaskSourceContext'
 import { Group, MultiSelect, Select, Stack, Text, TextInput, Tooltip } from '@mantine/core'
 import { CalendarBlankIcon, FlagIcon, ListChecksIcon, UserIcon } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
-import { clickUpPriorities } from '../../../../shared/integrations/clickup/metadata'
-import { ClickUpAssigneePicker } from './ClickUpAssigneePicker'
-import type { ClickUpTaskItem } from './clickUpMetadata'
-import { clickUpLabel } from './clickUpLabels'
-import { inputClasses, type useClickUp } from './useClickUp'
-import type { ClickUpWorkItemEditor } from './useClickUpWorkItemEditor'
-import { useClickUpTaskOptions } from './useClickUpTaskOptions'
+import { taskPriorities } from '../../../../shared/integrations/taskSources/metadata'
+import { AssigneePicker } from './AssigneePicker'
+import type { TaskItem } from './metadataDraft'
+import { statusLabel } from './statusLabel'
+import { inputClasses } from '../../components/controlClasses'
+import type { TaskSourceControls } from './useTaskSourceControls'
+import type { TaskSourceEditor } from './useTaskSourceEditor'
+import { useTaskOptions } from './useTaskOptions'
 
 interface MetadataProps {
-  item: ClickUpTaskItem
-  controls: ReturnType<typeof useClickUp>
+  item: TaskItem
+  controls: TaskSourceControls
   statusLocked: boolean
-  editor: ClickUpWorkItemEditor
+  editor: TaskSourceEditor
 }
-type MetadataEditor = ClickUpWorkItemEditor
-type TaskOptions = ReturnType<typeof useClickUpTaskOptions>
+type MetadataEditor = TaskSourceEditor
+type TaskOptions = ReturnType<typeof useTaskOptions>
 
 function MetadataField({
   label,
@@ -83,7 +84,7 @@ function StatusField({
         disabled={disabled || statusLocked || !source.options}
         value={editor.metadata.status}
         data={[...new Set([editor.metadata.status, ...(source.options?.statuses ?? [])])].map(
-          (value) => ({ value, label: clickUpLabel(value) })
+          (value) => ({ value, label: statusLabel(value) })
         )}
         onChange={(status) => {
           if (status) editor.updateMetadata({ status })
@@ -111,7 +112,7 @@ function AssigneeField({
   ]
   return (
     <MetadataField label="Assigned" icon={UserIcon}>
-      <ClickUpAssigneePicker
+      <AssigneePicker
         members={members}
         selected={editor.metadata.assigneeIds}
         multiple={source.options?.multipleAssignees ?? false}
@@ -135,9 +136,9 @@ function PriorityField({ editor, disabled }: MetadataFieldProps): React.JSX.Elem
         value={editor.metadata.priority === null ? 'none' : String(editor.metadata.priority)}
         data={[
           { value: 'none', label: 'None' },
-          ...clickUpPriorities.map((value, index) => ({
+          ...taskPriorities.map((value, index) => ({
             value: String(index + 1),
-            label: clickUpLabel(value)
+            label: statusLabel(value)
           }))
         ]}
         onChange={(priority) => {
@@ -189,10 +190,10 @@ function IssueLabels({
   )
 }
 
-export function ClickUpTaskMetadata(props: MetadataProps): React.JSX.Element {
+export function TaskMetadataFields(props: MetadataProps): React.JSX.Element {
   const { label } = useTaskSource()
   const editor = props.editor
-  const source = useClickUpTaskOptions(props.item)
+  const source = useTaskOptions(props.item)
   const disabled = props.controls.busy || editor.uploading || Boolean(props.item.task.pendingEdit)
   return (
     <Stack gap="xs">

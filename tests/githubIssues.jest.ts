@@ -9,8 +9,8 @@ import { GitHubIssuesService } from '../src/main/integrations/github/GitHubIssue
 import { GitHubWorkspace } from '../src/main/repository/GitHubWorkspace.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
-import { externalTask } from '../src/main/integrations/clickup/externalTask.ts'
-import { clickUpPRReference, externalTaskSchema } from '../src/shared/taskSources.ts'
+import { externalTask } from '../src/main/integrations/taskSources/externalTask.ts'
+import { taskPRReference, externalTaskSchema } from '../src/shared/taskSources.ts'
 import {
   parseIssueReference,
   githubIssuesRequestSchema
@@ -238,7 +238,8 @@ async function fixture(): Promise<IssueFixture> {
                   assignees: [],
                   list: { id: '100' }
                 },
-                7
+                7,
+                'clickup'
               )
             }
           : {})
@@ -545,11 +546,11 @@ test('Issue references validate repository scope and closing text is editable wi
   )
   assert.equal(externalTaskSchema.safeParse({ ...task, url: 'not-a-url' }).success, false)
   assert.equal(
-    clickUpPRReference(task, 'Reviewed PR'),
+    taskPRReference(task, 'Reviewed PR'),
     'Reviewed PR\n\nCloses https://github.com/owner/repo/issues/12'
   )
   assert.equal(
-    clickUpPRReference(task, 'Closes https://github.com/owner/repo/issues/12'),
+    taskPRReference(task, 'Closes https://github.com/owner/repo/issues/12'),
     'Closes https://github.com/owner/repo/issues/12'
   )
 })

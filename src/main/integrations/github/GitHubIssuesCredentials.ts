@@ -1,6 +1,6 @@
-import { UserFacingError } from '../../UserFacingError.ts'
 import type { GitHubIssuesClient } from './GitHubIssuesClient.ts'
-import type { TaskSourceCredentials } from '../clickup/TaskSourceAdapter.ts'
+import type { TaskSourceCredentials } from '../taskSources/TaskSourceAdapter.ts'
+import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
 import { GitHubError } from './GitHubError.ts'
 
 export class GitHubIssuesCredentials implements TaskSourceCredentials {
@@ -16,19 +16,16 @@ export class GitHubIssuesCredentials implements TaskSourceCredentials {
         .then((account) => ({ account }))
         .catch((error: unknown) => {
           this.cached = null
-          if (error instanceof GitHubError && ['missing', 'signed-out'].includes(error.kind))
+          const cause = error instanceof TaskSourceError ? error.cause : null
+          if (cause instanceof GitHubError && ['missing', 'signed-out'].includes(cause.kind))
             return { account: null }
           throw error
         })
     }
     return this.cached
   }
-  async token(): Promise<string> {
-    return ''
-  }
-  async save(): Promise<void> {
-    throw new UserFacingError(
-      'Manage GitHub sign-in through the shared GitHub CLI account controls.'
-    )
+  /** GitHub CLI keeps the token, so Cubit never holds it. */
+  async token(): Promise<null> {
+    return null
   }
 }

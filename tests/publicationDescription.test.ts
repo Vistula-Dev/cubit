@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { publicationContent } from '../src/main/integrations/clickup/publicationDescription.ts'
+import { publicationContent } from '../src/main/integrations/taskSources/publicationDescription.ts'
 import type { ExecutionInput } from '../src/shared/executionInput.ts'
 import { emptySkillMethod } from '../src/shared/skillMethods.ts'
 

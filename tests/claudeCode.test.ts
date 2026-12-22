@@ -156,14 +156,12 @@ test('Claude Code tools map onto Codex Thread items', () => {
   assert.deepEqual(commandActions({ name: 'Glob', input: { pattern: '**/*.ts' } }), [
     { type: 'listFiles', command: 'Glob **/*.ts', path: null }
   ])
-  assert.equal(
-    toolItem(
-      { type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'ls' } },
-      '/w',
-      'inProgress'
-    )?.command,
-    'ls'
+  const command = toolItem(
+    { type: 'tool_use', id: 'b', name: 'Bash', input: { command: 'ls' } },
+    '/w',
+    'inProgress'
   )
+  assert.equal(command?.type === 'commandExecution' && command.command, 'ls')
   assert.deepEqual(
     toolItem(
       { type: 'tool_use', id: 'm', name: 'mcp__docs__search', input: { q: 'x' } },

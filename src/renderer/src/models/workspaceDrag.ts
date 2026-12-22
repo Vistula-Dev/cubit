@@ -29,8 +29,8 @@ export function dropWorkspaceTab(
   beforeId?: string,
   side?: SplitSide,
   copy = false,
-  id = crypto.randomUUID(),
-  newGroupId = crypto.randomUUID()
+  id: string = crypto.randomUUID(),
+  newGroupId: string = crypto.randomUUID()
 ): WorkspaceSession {
   if (!workspaceGroups(session.layout).some(({ id }) => id === groupId)) return session
   if ('groupId' in drag || ('tabId' in drag && drag.tabIds && drag.tabIds.length > 1)) {

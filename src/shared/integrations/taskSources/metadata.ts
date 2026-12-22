@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const clickUpEditSchema = z
+export const taskEditSchema = z
   .object({
     action: z.literal('edit'),
     workItemId: z.uuid(),
@@ -31,21 +31,21 @@ export const clickUpEditSchema = z
     labels: z.array(z.string().min(1).max(100)).max(100).optional()
   })
   .strict()
-export type ClickUpEdit = z.infer<typeof clickUpEditSchema>
+export type TaskEdit = z.infer<typeof taskEditSchema>
 export const pendingEditSchema = z
   .object({
-    command: clickUpEditSchema,
+    command: taskEditSchema,
     mappingEvent: z.string().optional(),
     createdAt: z.iso.datetime(),
     state: z.enum(['pending', 'conflict', 'failed']),
     error: z.string().max(500).nullable()
   })
   .strict()
-export const clickUpPriorities = ['urgent', 'high', 'normal', 'low'] as const
+export const taskPriorities = ['urgent', 'high', 'normal', 'low'] as const
 
-export const clickUpTaskOptionsSchema = z.object({
+export const taskOptionsSchema = z.object({
   statuses: z.array(z.string()),
   members: z.array(z.object({ id: z.number().int().positive(), name: z.string() })),
   multipleAssignees: z.boolean()
 })
-export type ClickUpTaskOptions = z.infer<typeof clickUpTaskOptionsSchema>
+export type TaskEditOptions = z.infer<typeof taskOptionsSchema>

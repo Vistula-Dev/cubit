@@ -1,36 +1,33 @@
-import { clickUpDate } from '../../../../shared/integrations/clickup/date'
-import {
-  clickUpPriorities,
-  type ClickUpEdit
-} from '../../../../shared/integrations/clickup/metadata'
-import type { ClickUpSnapshot } from './useClickUp'
+import { taskDate } from '../../../../shared/integrations/taskSources/date'
+import { taskPriorities, type TaskEdit } from '../../../../shared/integrations/taskSources/metadata'
+import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
 
-export type ClickUpTaskItem = ClickUpSnapshot['items'][number]
-export interface ClickUpMetadata {
+export type TaskItem = TaskSourceSnapshot['items'][number]
+export interface TaskMetadata {
   status: string
   priority: number | null
   assigneeIds: number[]
   dueDate: string
   labels: string[]
 }
-export interface ClickUpMetadataDraft {
-  baseline: ClickUpEdit['baseline']
-  initial: ClickUpMetadata
-  value: ClickUpMetadata
+export interface TaskMetadataDraft {
+  baseline: TaskEdit['baseline']
+  initial: TaskMetadata
+  value: TaskMetadata
 }
 
-export function taskMetadata(item: ClickUpTaskItem): ClickUpMetadata {
-  const index = clickUpPriorities.indexOf(item.task.priority as (typeof clickUpPriorities)[number])
+export function taskMetadata(item: TaskItem): TaskMetadata {
+  const index = taskPriorities.indexOf(item.task.priority as (typeof taskPriorities)[number])
   return {
     status: item.task.status,
     priority: index < 0 ? null : index + 1,
     assigneeIds: item.task.assignees.map(({ id }) => id),
-    dueDate: clickUpDate(item.task.dueDate),
+    dueDate: taskDate(item.task.dueDate),
     labels: item.task.labels ?? []
   }
 }
 
-export function sameMetadata(left: ClickUpMetadata, right: ClickUpMetadata): boolean {
+export function sameMetadata(left: TaskMetadata, right: TaskMetadata): boolean {
   return (
     JSON.stringify([...left.labels].sort()) === JSON.stringify([...right.labels].sort()) &&
     left.status === right.status &&
@@ -41,7 +38,7 @@ export function sameMetadata(left: ClickUpMetadata, right: ClickUpMetadata): boo
   )
 }
 
-export function metadataDraft(item: ClickUpTaskItem): ClickUpMetadataDraft {
+export function metadataDraft(item: TaskItem): TaskMetadataDraft {
   const value = taskMetadata(item)
   return {
     baseline: {

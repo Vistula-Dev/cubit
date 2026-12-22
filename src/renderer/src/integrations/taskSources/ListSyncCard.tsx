@@ -1,5 +1,5 @@
 import { CollapsibleCard } from '../../components/CollapsibleCard'
-import { useTaskSource } from '../TaskSourceContext'
+import { useTaskSource } from './TaskSourceContext'
 import { Button, Checkbox, Group, Select, Stack, Text } from '@mantine/core'
 import { useId, useState } from 'react'
 import {
@@ -7,9 +7,9 @@ import {
   type TaskSourceBinding,
   type TaskSyncEvent
 } from '../../../../shared/taskSources'
-import type { ClickUpProjectBindingProps } from './ClickUpProjectLists'
-import { clickUpLabel } from './clickUpLabels'
-import { buttonClass, inputClasses } from './useClickUp'
+import type { ClickUpProjectBindingProps } from '../clickup/ClickUpProjectLists'
+import { statusLabel } from './statusLabel'
+import { buttonClass, inputClasses } from '../../components/controlClasses'
 
 type ListBinding = TaskSourceBinding['lists'][number]
 interface ListSyncCardProps extends ClickUpProjectBindingProps {
@@ -53,7 +53,7 @@ function StatusMappingRow({
         }}
         disabled={disabled}
         placeholder="No automatic update"
-        data={list.statuses.map((value) => ({ value, label: clickUpLabel(value) }))}
+        data={list.statuses.map((value) => ({ value, label: statusLabel(value) }))}
         value={list.mappings[event] ?? null}
         onChange={(status) => {
           const mappings = { ...list.mappings }
@@ -145,7 +145,7 @@ function ListSyncFields(props: ListSyncCardProps): React.JSX.Element {
   )
 }
 
-export function ClickUpListSyncCard(props: ListSyncCardProps): React.JSX.Element {
+export function ListSyncCard(props: ListSyncCardProps): React.JSX.Element {
   const { vendor } = useTaskSource()
   if (vendor === 'github')
     return (

@@ -1,4 +1,4 @@
-export function clickUpDate(value: string | number | null | undefined): string {
+export function taskDate(value: string | number | null | undefined): string {
   if (value == null) return ''
   const date = new Date(Number(value))
   if (!Number.isFinite(date.getTime())) return ''

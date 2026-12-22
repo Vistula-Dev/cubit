@@ -1,6 +1,9 @@
 import { z } from 'zod'
-import { pendingEditSchema } from './integrations/clickup/metadata.ts'
-import { deliveryOutcomeSchema, dependencyLinkSchema } from './integrations/clickup/publication.ts'
+import { pendingEditSchema } from './integrations/taskSources/metadata.ts'
+import {
+  deliveryOutcomeSchema,
+  dependencyLinkSchema
+} from './integrations/taskSources/publication.ts'
 import type { WorkItemLifecycle } from './workItemLifecycle.ts'
 
 export const taskSyncEvents = ['planning', 'implementing', 'review', 'completed'] as const
@@ -93,7 +96,7 @@ export const externalTaskSchema = z
   }, 'Invalid external task identity or URL.')
 export type ExternalTask = z.infer<typeof externalTaskSchema>
 
-export function clickUpPRReference(task: ExternalTask | undefined, body: string): string {
+export function taskPRReference(task: ExternalTask | undefined, body: string): string {
   if (!task) return body
   if (task.vendor === 'github') {
     const url = task.url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

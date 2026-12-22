@@ -1,5 +1,9 @@
+import type { WorkItemData } from '../../../shared/projects.ts'
 import type { ExternalTask } from '../../../shared/taskSources.ts'
-import { taskContent, type RemoteTask } from './ClickUpClient.ts'
+import { taskContent, type RemoteTask } from './TaskSourceAdapter.ts'
+
+/** A Work Item that is linked to an external task. */
+export type LinkedItem = WorkItemData & { externalTask: ExternalTask }
 
 export function remoteFields(
   task: RemoteTask
@@ -17,7 +21,7 @@ export function remoteFields(
 export function externalTask(
   task: RemoteTask,
   accountId: number,
-  vendor: ExternalTask['vendor'] = 'clickup'
+  vendor: ExternalTask['vendor']
 ): ExternalTask {
   return {
     vendor,

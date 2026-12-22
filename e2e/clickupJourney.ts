@@ -1,5 +1,5 @@
 import type { ElectronApplication } from '@playwright/test'
-import type { RemoteTask } from '../src/main/integrations/clickup/ClickUpClient'
+import type { RemoteTask } from '../src/main/integrations/taskSources/TaskSourceAdapter'
 
 interface JourneyRemote {
   offline: boolean

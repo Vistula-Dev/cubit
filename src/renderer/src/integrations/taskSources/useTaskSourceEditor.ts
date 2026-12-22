@@ -3,21 +3,16 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTabGuard, useTabValue } from '../../components/tabContext'
 import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import type { WorkItemContentEditor } from '../../components/WorkItemContentFields'
-import { clickUpEditSchema } from '../../../../shared/integrations/clickup/metadata'
-import { clickUpPriorities } from '../../../../shared/integrations/clickup/metadata'
-import { clickUpDate } from '../../../../shared/integrations/clickup/date'
-import { clickUpEditorContent, sameClickUpContent } from './clickUpContent'
-import {
-  metadataDraft,
-  sameMetadata,
-  type ClickUpMetadata,
-  type ClickUpTaskItem
-} from './clickUpMetadata'
-import type { useClickUp } from './useClickUp'
+import { taskEditSchema } from '../../../../shared/integrations/taskSources/metadata'
+import { taskPriorities } from '../../../../shared/integrations/taskSources/metadata'
+import { taskDate } from '../../../../shared/integrations/taskSources/date'
+import { taskEditorContent, sameTaskContent } from './taskContent'
+import { metadataDraft, sameMetadata, type TaskMetadata, type TaskItem } from './metadataDraft'
+import type { TaskSourceControls } from './useTaskSourceControls'
 
-export interface ClickUpWorkItemEditor extends WorkItemContentEditor {
-  metadata: ClickUpMetadata
-  updateMetadata: (patch: Partial<ClickUpMetadata>) => void
+export interface TaskSourceEditor extends WorkItemContentEditor {
+  metadata: TaskMetadata
+  updateMetadata: (patch: Partial<TaskMetadata>) => void
   dirty: boolean
   changed: boolean
   uploading: boolean
@@ -34,28 +29,28 @@ const editorMetadataSchema = z.object({
   labels: z.array(z.string())
 })
 const editorDraftSchema = z.object({
-  baseline: clickUpEditSchema.shape.baseline,
+  baseline: taskEditSchema.shape.baseline,
   content: z.object({ name: z.string(), description: z.string() }),
   initialMetadata: editorMetadataSchema,
   metadata: editorMetadataSchema
 })
-type ClickUpEditorDraft = z.infer<typeof editorDraftSchema>
+type TaskEditorDraft = z.infer<typeof editorDraftSchema>
 
-function remoteDraft(item: ClickUpTaskItem): ClickUpEditorDraft {
+function remoteDraft(item: TaskItem): TaskEditorDraft {
   const current = metadataDraft(item)
   return {
     baseline: current.baseline,
-    content: clickUpEditorContent(item),
+    content: taskEditorContent(item),
     initialMetadata: current.value,
     metadata: current.value
   }
 }
 
-function pendingDraft(item: ClickUpTaskItem, current: ClickUpEditorDraft): ClickUpEditorDraft {
+function pendingDraft(item: TaskItem, current: TaskEditorDraft): TaskEditorDraft {
   const command = item.task.pendingEdit?.command
   if (!command) return current
-  const priorityIndex = clickUpPriorities.indexOf(
-    command.baseline.priority as (typeof clickUpPriorities)[number]
+  const priorityIndex = taskPriorities.indexOf(
+    command.baseline.priority as (typeof taskPriorities)[number]
   )
   const initialMetadata = {
     status: command.baseline.status,
@@ -70,28 +65,27 @@ function pendingDraft(item: ClickUpTaskItem, current: ClickUpEditorDraft): Click
     dueDate:
       command.baseline.dueDate === undefined
         ? current.metadata.dueDate
-        : clickUpDate(command.baseline.dueDate)
+        : taskDate(command.baseline.dueDate)
   }
   return {
     baseline: command.baseline,
-    content: clickUpEditorContent(command),
+    content: taskEditorContent(command),
     initialMetadata,
     metadata: {
       status: command.status ?? initialMetadata.status,
       labels: command.labels ?? initialMetadata.labels,
       priority: command.priority === undefined ? initialMetadata.priority : command.priority,
       assigneeIds: command.assigneeIds ?? initialMetadata.assigneeIds,
-      dueDate:
-        command.dueDate === undefined ? initialMetadata.dueDate : clickUpDate(command.dueDate)
+      dueDate: command.dueDate === undefined ? initialMetadata.dueDate : taskDate(command.dueDate)
     }
   }
 }
 
-export function useClickUpWorkItemEditor(
-  item: ClickUpTaskItem,
-  run: ReturnType<typeof useClickUp>['run'],
+export function useTaskSourceEditor(
+  item: TaskItem,
+  run: TaskSourceControls['run'],
   statusLocked: boolean
-): ClickUpWorkItemEditor {
+): TaskSourceEditor {
   const current = useMemo(() => remoteDraft(item), [item])
   const fallback = useMemo(() => pendingDraft(item, current), [item, current])
   const [stored, setStored] = useTabValue(
@@ -107,9 +101,9 @@ export function useClickUpWorkItemEditor(
       }
     : stored
   const dirty =
-    (!sameClickUpContent(normalized.content, clickUpEditorContent(normalized.baseline)) ||
+    (!sameTaskContent(normalized.content, taskEditorContent(normalized.baseline)) ||
       !sameMetadata(normalized.metadata, normalized.initialMetadata)) &&
-    (!sameClickUpContent(normalized.content, current.content) ||
+    (!sameTaskContent(normalized.content, current.content) ||
       !sameMetadata(normalized.metadata, current.metadata))
   const draft = dirty ? normalized : current
   const latest = useRef(draft)
@@ -120,9 +114,9 @@ export function useClickUpWorkItemEditor(
   const [uploading, setUploading] = useState(false)
   const pending = useRef<Promise<string | null> | null>(null)
   const changed =
-    !sameClickUpContent(current.baseline, draft.baseline) ||
+    !sameTaskContent(current.baseline, draft.baseline) ||
     !sameMetadata(current.metadata, draft.initialMetadata)
-  const update = (next: ClickUpEditorDraft): void => {
+  const update = (next: TaskEditorDraft): void => {
     latest.current = next
     setStored(next)
   }
@@ -138,7 +132,7 @@ export function useClickUpWorkItemEditor(
       try {
         if (!submitted.content.name.trim()) throw new Error('Work item name is required')
         const { baseline, metadata, initialMetadata } = submitted
-        const initialContent = clickUpEditorContent(baseline)
+        const initialContent = taskEditorContent(baseline)
         const content = {
           name: submitted.content.name.trim(),
           description:
@@ -186,7 +180,7 @@ export function useClickUpWorkItemEditor(
         if (!saved) throw new Error('Uploaded task was not returned. Refresh before retrying.')
         const next = remoteDraft(saved)
         const unchanged =
-          sameClickUpContent(latest.current.content, submitted.content) &&
+          sameTaskContent(latest.current.content, submitted.content) &&
           sameMetadata(latest.current.metadata, submitted.metadata)
         update(
           unchanged

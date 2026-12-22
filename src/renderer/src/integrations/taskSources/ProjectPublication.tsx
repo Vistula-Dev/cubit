@@ -1,17 +1,18 @@
-import { useTaskSource } from '../TaskSourceContext'
+import { useTaskSource } from './TaskSourceContext'
 import { Button, Group, Modal, Stack, Table, Text, TextInput } from '@mantine/core'
 import { DownloadSimpleIcon, UploadSimpleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { LinkPreview } from '../../../../shared/integrations/clickup/publication'
+import type { LinkPreview } from '../../../../shared/integrations/taskSources/publication'
 import { useTabActive } from '../../components/tabContext'
-import { LinkReview, PublicationOutcomeCard, PublishForm } from './ClickUpPublicationControls'
-import { parseClickUpTask } from './parseClickUpTask'
-import { inputClasses, secondaryClass, useClickUp, type ClickUpSnapshot } from './useClickUp'
+import { LinkReview, PublicationOutcomeCard, PublishForm } from './PublicationControls'
+import { parseClickUpTask } from '../clickup/parseClickUpTask'
+import { inputClasses, secondaryClass } from '../../components/controlClasses'
+import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
+import { useTaskSourceControls, type TaskSourceControls } from './useTaskSourceControls'
 
-type Controls = ReturnType<typeof useClickUp>
 interface ProjectPublicationProps {
   projectId: string
-  controls: Controls
+  controls: TaskSourceControls
 }
 
 function ImportTaskInput({
@@ -31,7 +32,7 @@ function ImportTaskInput({
     }
     onPreview(null)
     const reply = await controls.run({ action: 'previewLink', projectId, taskId })
-    if (reply.ok && reply.linkPreview) onPreview(reply.linkPreview)
+    if (reply.ok) onPreview(reply.linkPreview)
   }
   return (
     <Stack gap="sm">
@@ -77,8 +78,8 @@ function PublishedWorkItems({
   projectId,
   snapshot,
   controls
-}: ProjectPublicationProps & { snapshot: ClickUpSnapshot }): React.JSX.Element {
-  const outcomes = (snapshot.publications ?? []).filter(
+}: ProjectPublicationProps & { snapshot: TaskSourceSnapshot }): React.JSX.Element {
+  const outcomes = snapshot.publications.filter(
     (item) => item.outcome.preview.projectId === projectId
   )
   return (
@@ -188,12 +189,8 @@ function PublicationActions({ projectId, controls }: ProjectPublicationProps): R
   )
 }
 
-export function ClickUpProjectPublication({
-  projectId
-}: {
-  projectId: string
-}): React.JSX.Element | null {
-  const controls = useClickUp()
+export function ProjectPublication({ projectId }: { projectId: string }): React.JSX.Element | null {
+  const controls = useTaskSourceControls()
   const { label } = useTaskSource()
   const snapshot = controls.snapshot
   if (!snapshot) return null

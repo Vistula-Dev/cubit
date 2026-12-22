@@ -1,13 +1,14 @@
-import { useTaskSource } from '../TaskSourceContext'
+import { useTaskSource } from './TaskSourceContext'
 import { ActionIcon, Button, Group, Modal, Stack, Text, Tooltip } from '@mantine/core'
 import { LinkBreakIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { useTabActive } from '../../components/tabContext'
-import { buttonClass, secondaryClass, type useClickUp } from './useClickUp'
+import { buttonClass, secondaryClass } from '../../components/controlClasses'
+import type { TaskSourceControls } from './useTaskSourceControls'
 
 interface UnlinkProps {
   workItemId: string
-  controls: ReturnType<typeof useClickUp>
+  controls: TaskSourceControls
   disabled: boolean
 }
 
@@ -42,11 +43,7 @@ function UnlinkConfirmation({
   )
 }
 
-export function ClickUpUnlinkTask({
-  workItemId,
-  controls,
-  disabled
-}: UnlinkProps): React.JSX.Element {
+export function UnlinkTask({ workItemId, controls, disabled }: UnlinkProps): React.JSX.Element {
   const { vendor } = useTaskSource()
   const unlinkLabel = vendor === 'github' ? 'Unlink GitHub Issue' : 'Unlink ClickUp task'
   const [opened, setOpened] = useState(false)

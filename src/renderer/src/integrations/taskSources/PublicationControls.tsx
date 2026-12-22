@@ -1,19 +1,14 @@
-import { useTaskSource } from '../TaskSourceContext'
+import { useTaskSource } from './TaskSourceContext'
 import { Button, Checkbox, Group, MultiSelect, Select, Stack, Text, TextInput } from '@mantine/core'
 import { useRef, useState, type RefObject } from 'react'
 import type {
   LinkPreview,
   PublicationPreview
-} from '../../../../shared/integrations/clickup/publication'
-import {
-  buttonClass,
-  inputClasses,
-  secondaryClass,
-  useClickUp,
-  type ClickUpSnapshot
-} from './useClickUp'
+} from '../../../../shared/integrations/taskSources/publication'
+import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
+import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
+import { useTaskSourceControls, type TaskSourceControls } from './useTaskSourceControls'
 
-type Controls = ReturnType<typeof useClickUp>
 interface PublicationProps {
   projectId: string
   workItemId?: string
@@ -46,7 +41,7 @@ function PublishReview({
   onClose
 }: {
   previews: PublicationPreview[]
-  controls: Controls
+  controls: TaskSourceControls
   onClose: () => void
 }): React.JSX.Element {
   const { label } = useTaskSource()
@@ -92,7 +87,7 @@ function LocalWorkItemSelection({
   setSelected
 }: {
   projectId: string
-  snapshot: ClickUpSnapshot | null
+  snapshot: TaskSourceSnapshot | null
   selected: string[]
   setSelected: (value: string[]) => void
 }): React.JSX.Element {
@@ -148,7 +143,10 @@ export function PublishForm({
   workItemId,
   controls,
   initialSelection = []
-}: PublicationProps & { controls: Controls; initialSelection?: string[] }): React.JSX.Element {
+}: PublicationProps & {
+  controls: TaskSourceControls
+  initialSelection?: string[]
+}): React.JSX.Element {
   const lists =
     controls.snapshot?.projects.find((project) => project.id === projectId)?.binding?.lists ?? []
   const [listId, setListId] = useState<string | null>(lists[0]?.id ?? null)
@@ -165,7 +163,7 @@ export function PublishForm({
       workItemIds: ids,
       parentId: parentRef.current?.value.trim() || null
     })
-    if (reply.ok && reply.publicationPreviews) setPreviews(reply.publicationPreviews)
+    if (reply.ok) setPreviews(reply.publicationPreviews)
   }
   if (previews.length)
     return <PublishReview previews={previews} controls={controls} onClose={() => setPreviews([])} />
@@ -215,7 +213,7 @@ export function LinkReview({
   onClose
 }: {
   preview: LinkPreview
-  controls: Controls
+  controls: TaskSourceControls
   onClose: () => void
 }): React.JSX.Element {
   const { label } = useTaskSource()
@@ -262,7 +260,7 @@ function LinkForm({
   projectId,
   workItemId,
   controls
-}: PublicationProps & { controls: Controls }): React.JSX.Element {
+}: PublicationProps & { controls: TaskSourceControls }): React.JSX.Element {
   const [taskId, setTaskId] = useState('')
   const [preview, setPreview] = useState<LinkPreview | null>(null)
   const load = async (): Promise<void> => {
@@ -272,7 +270,7 @@ function LinkForm({
       workItemId,
       taskId: taskId.trim()
     })
-    if (reply.ok && reply.linkPreview) setPreview(reply.linkPreview)
+    if (reply.ok) setPreview(reply.linkPreview)
   }
   if (preview)
     return <LinkReview preview={preview} controls={controls} onClose={() => setPreview(null)} />
@@ -301,7 +299,7 @@ function PublicationReconciliation({
   controls
 }: {
   workItemId: string
-  controls: Controls
+  controls: TaskSourceControls
 }): React.JSX.Element {
   const [taskId, setTaskId] = useState('')
   return (
@@ -342,8 +340,8 @@ export function PublicationOutcomeCard({
   outcome,
   controls,
   bordered = true
-}: NonNullable<ClickUpSnapshot['publications']>[number] & {
-  controls: Controls
+}: TaskSourceSnapshot['publications'][number] & {
+  controls: TaskSourceControls
   bordered?: boolean
 }): React.JSX.Element {
   return (
@@ -371,8 +369,11 @@ function PublicationOutcomes({
   workItemId,
   snapshot,
   controls
-}: PublicationProps & { snapshot: ClickUpSnapshot; controls: Controls }): React.JSX.Element {
-  const outcomes = (snapshot.publications ?? []).filter(
+}: PublicationProps & {
+  snapshot: TaskSourceSnapshot
+  controls: TaskSourceControls
+}): React.JSX.Element {
+  const outcomes = snapshot.publications.filter(
     (item) =>
       item.outcome.preview.projectId === projectId &&
       (!workItemId || item.workItemId === workItemId)
@@ -386,8 +387,8 @@ function PublicationOutcomes({
   )
 }
 
-export function ClickUpPublicationControls(props: PublicationProps): React.JSX.Element | null {
-  const controls = useClickUp()
+export function PublicationControls(props: PublicationProps): React.JSX.Element | null {
+  const controls = useTaskSourceControls()
   const { vendor, label } = useTaskSource()
   const snapshot = controls.snapshot
   if (!snapshot) return null
@@ -395,14 +396,14 @@ export function ClickUpPublicationControls(props: PublicationProps): React.JSX.E
     snapshot.account &&
     snapshot.projects.find((project) => project.id === props.projectId)?.binding?.accountId ===
       snapshot.account.id
-  const outcomes = snapshot.publications?.some((item) => item.workItemId === props.workItemId)
-  const uncertain = snapshot.publications?.some(
+  const outcomes = snapshot.publications.some((item) => item.workItemId === props.workItemId)
+  const uncertain = snapshot.publications.some(
     (item) => item.workItemId === props.workItemId && item.outcome.state === 'uncertain'
   )
   return (
     <Stack component="section" aria-label={`${label} publication and linking`} gap="sm">
       <PublicationOutcomes {...props} snapshot={snapshot} controls={controls} />
-      {(snapshot.history ?? [])
+      {snapshot.history
         .filter((item) => item.workItemId === props.workItemId)
         .map((item, index) => (
           <Text key={index} size="xs">

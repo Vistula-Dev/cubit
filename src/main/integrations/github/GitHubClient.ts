@@ -44,7 +44,10 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
             new GitHubError(
               typeof detail === 'string' && detail
                 ? `GitHub CLI request failed: ${detail.slice(0, 2000)}`
-                : 'GitHub CLI request failed. Check network, repository access, and rate limits, then retry.'
+                : 'GitHub CLI request failed. Check network, repository access, and rate limits, then retry.',
+              error.killed || /error connecting to|no such host|dial tcp/i.test(stderr)
+                ? 'offline'
+                : 'failed'
             )
           )
         }
@@ -94,7 +97,7 @@ export class GitHubClient {
       })
       return { cliStatus: 'connected', account: await this.account() }
     } catch (error) {
-      if (error instanceof GitHubError && error.kind !== 'failed')
+      if (error instanceof GitHubError && (error.kind === 'missing' || error.kind === 'signed-out'))
         return { cliStatus: error.kind, account: null }
       throw error
     }

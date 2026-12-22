@@ -228,7 +228,7 @@ export function moveTab(
   groupId: string,
   beforeId?: string,
   side?: SplitSide,
-  newGroupId = crypto.randomUUID()
+  newGroupId: string = crypto.randomUUID()
 ): WorkspaceSession {
   const tab = session.tabs.find((tab) => tab.id === id)
   if (!tab || !workspaceGroups(session.layout).some(({ id }) => id === groupId) || beforeId === id)

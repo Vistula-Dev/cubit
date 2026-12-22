@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { ConversationModelTarget } from '../../../shared/conversations.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import type { WorkItemTimelineEntry } from '../../../shared/workItemTimeline.ts'
-import { clickUpPRReference } from '../../../shared/taskSources.ts'
+import { taskPRReference } from '../../../shared/taskSources.ts'
 import { GitHubError } from './GitHubError.ts'
 
 export const pullRequestSummariesSchema = z
@@ -81,7 +81,7 @@ export function buildPullRequestDescription(
   summaries: PullRequestSummaries,
   runId?: string
 ): string {
-  const body = clickUpPRReference(
+  const body = taskPRReference(
     item.externalTask,
     `## Work Item\n\n${item.description}\n\n## Implementation\n\n${nestSummaryHeadings(summaries.implementation)}\n\n## Review\n\n${nestSummaryHeadings(summaries.review)}\n\n## Verification\n\n${verificationFailures(item.timeline, runId)}`
   )

@@ -1,10 +1,10 @@
-import { TaskSourceContext } from '../integrations/TaskSourceContext'
+import { TaskSourceContext } from '../integrations/taskSources/TaskSourceContext'
 import { IssueBrowser } from '../integrations/github/IssueBrowser'
 import WorkItemSource from '../components/WorkItemSource'
 import { DiagnosticExport } from '../components/DiagnosticExport'
 import { StartPlanningModal } from '../components/StartPlanningModal'
-import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
-import { ClickUpPublicationControls } from '../integrations/clickup/ClickUpPublicationControls'
+import { TaskSourceWorkItem } from '../integrations/taskSources/TaskSourceWorkItem'
+import { PublicationControls } from '../integrations/taskSources/PublicationControls'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
 import { WorkItemContentFields } from '../components/WorkItemContentFields'
 import { Button, Stack, Text, UnstyledButton } from '@mantine/core'
@@ -96,7 +96,7 @@ function WorkItemDetailsFields({
   )
   return workItem.externalTask ? (
     <TaskSourceContext.Provider value={workItem.externalTask.vendor}>
-      <ClickUpWorkItem workItem={workItem}>{assistance}</ClickUpWorkItem>
+      <TaskSourceWorkItem workItem={workItem}>{assistance}</TaskSourceWorkItem>
     </TaskSourceContext.Provider>
   ) : (
     <WorkItemContentFields
@@ -107,9 +107,9 @@ function WorkItemDetailsFields({
       onSave={() => void editor.save()}
     >
       {assistance}
-      <ClickUpPublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
+      <PublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
       <TaskSourceContext.Provider value="github">
-        <ClickUpPublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
+        <PublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
         <IssueBrowser projectId={workItem.projectId} workItemId={workItem.id} />
       </TaskSourceContext.Provider>
     </WorkItemContentFields>

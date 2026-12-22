@@ -1,35 +1,18 @@
 import { z } from 'zod'
-import { ClickUpError } from './ClickUpError.ts'
-import type { ClickUpTaskOptions } from '../../../shared/integrations/clickup/metadata.ts'
+import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
+import {
+  remoteListSchema,
+  remoteTaskSchema,
+  taskContent,
+  type DiscoveredTask,
+  type NewTask,
+  type RemoteList,
+  type RemoteTask,
+  type TaskSourceClient,
+  type TaskUpdate
+} from '../taskSources/TaskSourceAdapter.ts'
+import type { TaskEditOptions } from '../../../shared/integrations/taskSources/metadata.ts'
 
-export const remoteTaskSchema = z.object({
-  id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
-  name: z.string().trim().min(1).max(200),
-  description: z.string().max(100_000).optional(),
-  markdown_description: z.string().max(100_000).optional(),
-  status: z.object({ status: z.string() }),
-  assignees: z.array(z.object({ id: z.number(), username: z.string().nullable().optional() })),
-  priority: z.object({ priority: z.string() }).nullable().optional(),
-  due_date: z.string().nullable().optional(),
-  list: z.object({ id: z.string() }),
-  team_id: z.string().optional(),
-  url: z.url().optional(),
-  labels: z.array(z.string()).optional(),
-  dependencies: z.array(z.object({ task_id: z.string(), depends_on: z.string() })).optional()
-})
-export type RemoteTask = z.infer<typeof remoteTaskSchema>
-export const remoteListSchema = z.object({
-  id: z.string().regex(/^\d+$/),
-  name: z.string(),
-  permission_level: z.string().optional(),
-  statuses: z.array(z.object({ status: z.string() })),
-  space: z.object({ id: z.string() }).optional()
-})
-export type RemoteList = z.infer<typeof remoteListSchema>
-export interface DiscoveredTask {
-  task: RemoteTask
-  listIds: string[]
-}
 interface TaskDiscovery {
   key: string
   listIndex: number
@@ -37,7 +20,7 @@ interface TaskDiscovery {
   tasks: Map<string, DiscoveredTask>
 }
 
-export class ClickUpClient {
+export class ClickUpClient implements TaskSourceClient {
   private discovery: TaskDiscovery | null = null
   private windowStart = 0
   private requests = 0
@@ -64,7 +47,7 @@ export class ClickUpClient {
     }
     if (now < this.retryAt || this.requests >= 60 || this.remaining <= 10) {
       this.retryAt = Math.max(this.retryAt, this.windowStart + 60_000)
-      throw new ClickUpError(
+      throw new TaskSourceError(
         `ClickUp request budget is resting. Retry after ${new Date(this.retryAt).toLocaleTimeString()}.`
       )
     }
@@ -82,7 +65,7 @@ export class ClickUpClient {
         redirect: 'error'
       })
     } catch {
-      throw new ClickUpError(
+      throw new TaskSourceError(
         'ClickUp could not be reached. Local work was preserved; refresh before retrying.',
         'pending'
       )
@@ -97,12 +80,12 @@ export class ClickUpClient {
         Number.isFinite(reset) ? reset : 0,
         now + (Number.isFinite(retry) ? retry : 0)
       )
-      throw new ClickUpError(
+      throw new TaskSourceError(
         'ClickUp rate limit reached. Automatic refresh will slow down; manual refresh uses the same budget.'
       )
     }
     if (!response.ok)
-      throw new ClickUpError(
+      throw new TaskSourceError(
         response.status === 401 || response.status === 403
           ? 'ClickUp access denied. Check the token and task permissions.'
           : `ClickUp request failed (${response.status}). Refresh before retrying.`
@@ -110,7 +93,7 @@ export class ClickUpClient {
     try {
       return schema.parse(await response.json())
     } catch {
-      throw new ClickUpError('ClickUp returned unsupported task data. Local work was preserved.')
+      throw new TaskSourceError('ClickUp returned unsupported task data. Local work was preserved.')
     }
   }
 
@@ -127,9 +110,9 @@ export class ClickUpClient {
   async list(id: string): Promise<RemoteList> {
     const list = await this.api(`list/${id}`, remoteListSchema)
     if (list.id !== id || ['read', 'comment'].includes(list.permission_level ?? ''))
-      throw new ClickUpError('ClickUp destination is mismatched or does not allow task editing.')
+      throw new TaskSourceError('ClickUp destination is mismatched or does not allow task editing.')
     if (!list.statuses.length)
-      throw new ClickUpError('ClickUp destination has no available statuses.')
+      throw new TaskSourceError('ClickUp destination has no available statuses.')
     return list
   }
   async task(id: string): Promise<RemoteTask> {
@@ -137,14 +120,14 @@ export class ClickUpClient {
       `task/${encodeURIComponent(id)}?include_markdown_description=true`,
       remoteTaskSchema
     )
-    if (task.id !== id) throw new ClickUpError('ClickUp returned a mismatched task identity.')
+    if (task.id !== id) throw new TaskSourceError('ClickUp returned a mismatched task identity.')
     return task
   }
-  async taskOptions(taskId: string, listId: string): Promise<ClickUpTaskOptions> {
+  async taskOptions(taskId: string, listId: string): Promise<TaskEditOptions> {
     const task = await this.task(taskId)
     const list = await this.list(listId)
     if (!task.team_id || !list.space)
-      throw new ClickUpError(
+      throw new TaskSourceError(
         'ClickUp did not return the task Workspace and Space. Refresh before editing metadata.'
       )
     const { teams } = await this.api(
@@ -168,7 +151,7 @@ export class ClickUpClient {
     )
     const workspace = teams.find(({ id }) => id === task.team_id)
     if (!workspace)
-      throw new ClickUpError('The task Workspace is unavailable to this ClickUp account.')
+      throw new TaskSourceError('The task Workspace is unavailable to this ClickUp account.')
     const space = await this.api(
       `space/${list.space.id}`,
       z.object({
@@ -184,10 +167,7 @@ export class ClickUpClient {
       multipleAssignees: space.features.multiple_assignees.enabled
     }
   }
-  create(
-    listId: string,
-    input: { name: string; markdown_content: string; parent: string | null }
-  ): Promise<RemoteTask> {
+  create(listId: string, input: NewTask): Promise<RemoteTask> {
     return this.api(`list/${listId}/task`, remoteTaskSchema, { ...input, notify_all: false })
   }
   async markerMatches(listId: string, marker: string): Promise<RemoteTask[]> {
@@ -256,19 +236,7 @@ export class ClickUpClient {
       throw error
     }
   }
-  async update(
-    id: string,
-    body: {
-      name?: string
-      markdown_content?: string
-      status?: string
-      priority?: number | null
-      due_date?: number | null
-      due_date_time?: boolean
-      assignees?: { add: number[]; rem: number[] }
-      labels?: string[]
-    }
-  ): Promise<RemoteTask> {
+  async update(id: string, body: TaskUpdate): Promise<RemoteTask> {
     await this.api(`task/${encodeURIComponent(id)}`, z.unknown(), body, 'PUT')
     return this.task(id)
   }
@@ -298,7 +266,7 @@ export class ClickUpClient {
       if (comments.length < 25) break
       const last = comments.at(-1)!
       if (cursor?.start_id === last.id)
-        throw new ClickUpError(
+        throw new TaskSourceError(
           'ClickUp comment history did not advance. Retry before posting a PR link.'
         )
       cursor = { start: last.date, start_id: last.id }
@@ -308,8 +276,4 @@ export class ClickUpClient {
       notify_all: false
     })
   }
-}
-
-export function taskContent(task: RemoteTask): { name: string; description: string } {
-  return { name: task.name, description: task.markdown_description ?? task.description ?? '' }
 }

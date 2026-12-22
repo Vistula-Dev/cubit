@@ -8,12 +8,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { ClickUpClient, type RemoteTask } from '../src/main/integrations/clickup/ClickUpClient.ts'
+import { ClickUpClient } from '../src/main/integrations/clickup/ClickUpClient.ts'
+import type { RemoteTask } from '../src/main/integrations/taskSources/TaskSourceAdapter.ts'
 import { ClickUpCredentials } from '../src/main/integrations/clickup/ClickUpCredentials.ts'
 import { ClickUpService } from '../src/main/integrations/clickup/ClickUpService.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
-import { clickUpPRReference } from '../src/shared/taskSources.ts'
+import { taskPRReference } from '../src/shared/taskSources.ts'
 import { clickUpRequestSchema } from '../src/shared/integrations/clickup/contracts.ts'
 import { projectRequestSchema } from '../src/shared/projects.ts'
 
@@ -430,10 +431,10 @@ test('native references match exact task IDs and preserve user content', async (
   const f = await fixture()
   await f.service.refresh()
   const external = (await f.service.state()).workItems[0].externalTask
-  assert.equal(clickUpPRReference(undefined, 'Body'), 'Body')
-  assert.equal(clickUpPRReference(external, 'Body'), 'Body\n\nClickUp: CU-abc123')
-  assert.equal(clickUpPRReference(external, 'CU-abc123'), 'CU-abc123')
-  assert.equal(clickUpPRReference(external, 'CU-abc1234'), 'CU-abc1234\n\nClickUp: CU-abc123')
+  assert.equal(taskPRReference(undefined, 'Body'), 'Body')
+  assert.equal(taskPRReference(external, 'Body'), 'Body\n\nClickUp: CU-abc123')
+  assert.equal(taskPRReference(external, 'CU-abc123'), 'CU-abc123')
+  assert.equal(taskPRReference(external, 'CU-abc1234'), 'CU-abc1234\n\nClickUp: CU-abc123')
 })
 
 test('fallback reconciles a comment saved before a timeout without duplicate posting', async () => {

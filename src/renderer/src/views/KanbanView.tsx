@@ -1,5 +1,5 @@
 import { savedFlag } from '../utils/savedValues'
-import { TaskSourceContext } from '../integrations/TaskSourceContext'
+import { TaskSourceContext } from '../integrations/taskSources/TaskSourceContext'
 import { IssueBoardRefresh } from '../integrations/github/IssueBrowser'
 import type { CreateWorkItemRequest } from '../../../shared/projects'
 import { ClickUpBoardRefresh } from '../integrations/clickup/ClickUpBoardRefresh'

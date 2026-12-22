@@ -12,11 +12,11 @@ import {
 } from '@mantine/core'
 import { CaretDownIcon, UserMinusIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { ClickUpTaskOptions } from '../../../../shared/integrations/clickup/metadata'
-import { inputClasses, secondaryClass } from './useClickUp'
+import type { TaskEditOptions } from '../../../../shared/integrations/taskSources/metadata'
+import { inputClasses, secondaryClass } from '../../components/controlClasses'
 
 interface AssigneePickerProps {
-  members: ClickUpTaskOptions['members']
+  members: TaskEditOptions['members']
   selected: number[]
   multiple: boolean
   accountId: number
@@ -147,7 +147,7 @@ function AssigneeTarget({
   )
 }
 
-export function ClickUpAssigneePicker(props: AssigneePickerProps): React.JSX.Element {
+export function AssigneePicker(props: AssigneePickerProps): React.JSX.Element {
   const [opened, setOpened] = useState(false)
   return (
     <Popover

@@ -11,11 +11,18 @@ import {
 import { diagnosticReplySchema, diagnosticRequestSchema } from '../shared/diagnostics'
 import { editingRequestSchema, textContextMenuSchema } from '../shared/editing'
 import { ideaReplySchema, ideaRequestSchema } from '../shared/ideas'
-import { clickUpReplySchema, clickUpRequestSchema } from '../shared/integrations/clickup/contracts'
+import {
+  clickUpReplySchema,
+  clickUpRequestSchema,
+  type ClickUpAPI,
+  type ClickUpRequest
+} from '../shared/integrations/clickup/contracts'
 import { githubReplySchema, githubRequestSchema } from '../shared/integrations/github/contracts'
 import {
   githubIssuesReplySchema,
-  githubIssuesRequestSchema
+  githubIssuesRequestSchema,
+  type GitHubIssuesAPI,
+  type GitHubIssuesRequest
 } from '../shared/integrations/github/issues'
 import { projectReplySchema, projectRequestSchema } from '../shared/projects'
 import { providerReplySchema, providerRequestSchema } from '../shared/providers'
@@ -90,20 +97,26 @@ const api: AppApi = {
   },
   integrations: {
     githubIssues: {
-      request: (request) =>
+      request: ((request: GitHubIssuesRequest) =>
         ask(
           'integrations:github-issues',
           'GitHub Issues',
           githubIssuesRequestSchema,
-          githubIssuesReplySchema,
+          githubIssuesReplySchema(request),
           request
-        ),
+        )) as GitHubIssuesAPI['request'],
       onChanged: (listener) =>
         listen('integrations:github-issues-changed', signalSchema, () => listener())
     },
     clickup: {
-      request: (request) =>
-        ask('integrations:clickup', 'ClickUp', clickUpRequestSchema, clickUpReplySchema, request),
+      request: ((request: ClickUpRequest) =>
+        ask(
+          'integrations:clickup',
+          'ClickUp',
+          clickUpRequestSchema,
+          clickUpReplySchema(request),
+          request
+        )) as ClickUpAPI['request'],
       onChanged: (listener) =>
         listen('integrations:clickup-changed', signalSchema, () => listener())
     },

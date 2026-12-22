@@ -23,7 +23,7 @@ function transfer(data = ''): DataTransfer {
       data = value
     },
     effectAllowed: 'none'
-  } as DataTransfer
+  } as unknown as DataTransfer
 }
 
 test('internal tabs allow copy or move while sidebar drags copy a view', () => {

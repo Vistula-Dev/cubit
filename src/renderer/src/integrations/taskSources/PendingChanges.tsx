@@ -1,17 +1,17 @@
-import { useTaskSource } from '../TaskSourceContext'
+import { useTaskSource } from './TaskSourceContext'
 import { Button, Divider, Group, Stack, Text } from '@mantine/core'
 import { InfoIcon } from '@phosphor-icons/react'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
 import { CollapsibleCard } from '../../components/CollapsibleCard'
 import { useEffect, useState } from 'react'
-import { clickUpPriorities } from '../../../../shared/integrations/clickup/metadata'
-import { clickUpDate } from '../../../../shared/integrations/clickup/date'
-import { ClickUpScopeActions } from './ClickUpScopeActions'
-import { buttonClass, secondaryClass, type ClickUpSnapshot, useClickUp } from './useClickUp'
+import { taskPriorities } from '../../../../shared/integrations/taskSources/metadata'
+import { taskDate } from '../../../../shared/integrations/taskSources/date'
+import { ClickUpScopeActions } from '../clickup/ClickUpScopeActions'
+import { buttonClass, secondaryClass } from '../../components/controlClasses'
+import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
+import type { TaskSourceControls } from './useTaskSourceControls'
 
-type TaskItem = ClickUpSnapshot['items'][number]
-type Controls = ReturnType<typeof useClickUp>
-
+type TaskItem = TaskSourceSnapshot['items'][number]
 function PendingEditPreview({
   pending
 }: {
@@ -30,7 +30,7 @@ function PendingEditPreview({
       ? [
           {
             label: 'Priority',
-            value: command.priority ? clickUpPriorities[command.priority - 1] : 'none'
+            value: command.priority ? taskPriorities[command.priority - 1] : 'none'
           }
         ]
       : []),
@@ -41,7 +41,7 @@ function PendingEditPreview({
       ? [{ label: 'Labels', value: command.labels.join(', ') || 'none' }]
       : []),
     ...(command.dueDate !== undefined
-      ? [{ label: 'Due date', value: clickUpDate(command.dueDate) || 'none' }]
+      ? [{ label: 'Due date', value: taskDate(command.dueDate) || 'none' }]
       : [])
   ]
   return (
@@ -60,7 +60,7 @@ function PendingEdit({
   controls
 }: {
   item: TaskItem
-  controls: Controls
+  controls: TaskSourceControls
 }): React.JSX.Element | null {
   const { label } = useTaskSource()
   const pending = item.task.pendingEdit
@@ -151,7 +151,7 @@ function ScopeProposal({
   fromIdea
 }: {
   item: TaskItem
-  controls: Controls
+  controls: TaskSourceControls
   acceptedDescription: string
   fromIdea: boolean
 }): React.JSX.Element {
@@ -182,12 +182,12 @@ function ScopeProposal({
   )
 }
 
-export function ClickUpTaskFreshness({
+export function TaskFreshness({
   item,
   controls
 }: {
   item: TaskItem
-  controls: Controls
+  controls: TaskSourceControls
 }): React.JSX.Element {
   const { label } = useTaskSource()
   const connected =
@@ -217,14 +217,14 @@ export function ClickUpTaskFreshness({
   )
 }
 
-export function ClickUpPendingChanges({
+export function PendingChanges({
   item,
   controls,
   acceptedDescription,
   fromIdea
 }: {
   item: TaskItem
-  controls: Controls
+  controls: TaskSourceControls
   acceptedDescription: string
   fromIdea: boolean
 }): React.JSX.Element {
