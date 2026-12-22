@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { PersistenceService } from '../../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../../src/main/projects/ProjectService.ts'
 import { emptySkillMethod } from '../../src/shared/skillMethods.ts'
+import type { WorkItemData } from '../../src/shared/projects.ts'
 import type { CodeDependencyEvidence } from '../../src/main/workItems/codeDependencyReadiness.ts'
 import { GitHubStore } from '../../src/main/integrations/github/GitHubStore.ts'
 import { GitHubClient } from '../../src/main/integrations/github/GitHubClient.ts'
@@ -16,308 +17,293 @@ import { createWorkItemTimelineEntry } from '../../src/shared/workItemTimeline.t
 
 const execute = promisify(execFile)
 
-test('code prerequisites require fresh delivery and a containing committed base on creation and resume', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'cubit-dependencies-'))
-  const repository = join(directory, 'repo')
-  const persistence = new PersistenceService(join(directory, 'app'))
-  const projects = new ProjectService(persistence)
-  const git = async (...args: string[]): Promise<string> =>
-    (await execute('git', args, { cwd: repository, windowsHide: true })).stdout.trim()
-  const commit = async (content: string): Promise<string> => {
-    await writeFile(join(repository, 'code.txt'), content)
-    await git('add', '.')
-    await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', content)
-    return git('rev-parse', 'HEAD')
-  }
-  try {
-    await execute('git', ['init', repository])
-    const original = await commit('base')
-    const created = await projects.request({
-      action: 'create',
-      name: 'Project',
-      description: '',
-      color: 'var(--color-project-1)',
-      repositoryLocation: repository
-    })
-    expect(created.ok).toBe(true)
-    const projectId = created.project!.id
-    for (const name of ['Prerequisite', 'Dependent', 'Manual'])
-      expect(
-        (
-          await projects.request({
-            action: 'createWorkItem',
-            projectId,
-            name,
-            description: '',
-            assistanceMode: true
-          })
-        ).ok
-      ).toBe(true)
-    const items = (await projects.request({ action: 'state' })).workItems
-    const blocker = items.find((item) => item.name === 'Prerequisite')!
-    const dependent = items.find((item) => item.name === 'Dependent')!
-    const manual = items.find((item) => item.name === 'Manual')!
-    const requirementId = randomUUID()
-    expect(
-      (
-        await persistence.update((state) => ({
-          ok: true,
-          value: {
-            ...state,
-            workItems: state.workItems.map((item) =>
-              item.id !== dependent.id
-                ? item
-                : {
-                    ...item,
-                    executionInput: {
-                      id: randomUUID(),
-                      ideaId: randomUUID(),
-                      specificationRevisionId: randomUUID(),
-                      breakdownRevisionId: randomUUID(),
-                      ticket: {
-                        id: randomUUID(),
-                        title: 'Dependent',
-                        objective: 'Use prerequisite',
-                        exclusions: '',
-                        acceptanceCriteria: ['Works'],
-                        requirementIds: [requirementId],
-                        decisionIds: [],
-                        blockers: []
-                      },
-                      problem: 'Problem',
-                      intendedBehavior: 'Behavior',
-                      constraints: '',
-                      nonGoals: '',
-                      requirements: [],
-                      decisions: [],
-                      methods: {
-                        planning: emptySkillMethod('planning'),
-                        implementation: emptySkillMethod('implementation')
-                      },
-                      blockerWorkItemIds: [blocker.id],
-                      createdAt: new Date().toISOString()
-                    }
-                  }
-            )
-          }
-        }))
-      ).ok
-    ).toBe(true)
-    await expect(projects.workspaces.prepare(dependent.id)).rejects.toThrow('not completed')
-    expect(await projects.workspaces.prepare(manual.id)).toContain('manual')
-    const prerequisite = await commit('delivered prerequisite')
-    await projects.workspaces.prepare(blocker.id)
-    const storedBlocker = (await projects.request({ action: 'state' })).workItems.find(
-      (item) => item.id === blocker.id
-    )!
-    await git('remote', 'add', 'origin', 'https://github.com/owner/repo.git')
-    await expect(projects.workspaces.prepare(dependent.id)).rejects.toThrow('unavailable')
-    const store = new GitHubStore(join(directory, 'app'))
-    await store.update((state) => ({
+let directory: string
+let repository: string
+let persistence: PersistenceService
+let projects: ProjectService
+let projectId: string
+/** The Work Item whose delivered code the dependent needs. */
+let blockerId: string
+let dependentId: string
+/** The commit before the prerequisite was delivered, and the one that delivers it. */
+let original: string
+let prerequisite: string
+
+async function git(...args: string[]): Promise<string> {
+  return (await execute('git', args, { cwd: repository, windowsHide: true })).stdout.trim()
+}
+
+async function commit(content: string): Promise<string> {
+  await writeFile(join(repository, 'code.txt'), content)
+  await git('add', '.')
+  await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', content)
+  return git('rev-parse', 'HEAD')
+}
+
+async function createWorkItem(name: string): Promise<string> {
+  const reply = await projects.request({
+    action: 'createWorkItem',
+    projectId,
+    name,
+    description: '',
+    assistanceMode: true
+  })
+  expect(reply.ok).toBe(true)
+  return reply.workItems.find((item) => item.name === name)!.id
+}
+
+async function workItem(id: string): Promise<WorkItemData> {
+  return (await projects.request({ action: 'state' })).workItems.find((item) => item.id === id)!
+}
+
+async function changeWorkItem(
+  id: string,
+  change: (item: WorkItemData) => WorkItemData
+): Promise<void> {
+  const saved = await persistence.update((state) => ({
+    ok: true,
+    value: {
       ...state,
-      projects: {
-        [projectId]: {
-          accountId: 1,
-          repositoryId: 2,
-          owner: 'owner',
-          repository: 'repo',
-          remote: 'origin',
-          baseBranch: 'main'
-        }
-      },
-      workItems: { [blocker.id]: { projectId, repositoryId: 2, number: 3, cached: null } }
-    }))
-    const pr = {
-      number: 3,
-      title: 'Prerequisite',
-      body: '',
-      html_url: 'https://github.com/owner/repo/pull/3',
-      state: 'closed',
-      draft: false,
-      merged_at: new Date().toISOString() as string | null,
-      merge_commit_sha: prerequisite as string | null,
-      head: { ref: storedBlocker.workspace!.branch, sha: prerequisite, repo: { id: 2 } },
-      base: { ref: 'main', repo: { id: 2 } }
+      workItems: state.workItems.map((item) => (item.id === id ? change(item) : item))
     }
-    let targetReads = 0
-    let changedTarget = false
-    let offline = false
-    const client = new GitHubClient(async (args) => {
-      if (offline) throw new Error('offline')
-      const path = args.at(-1)!
-      if (path === '/user')
-        return JSON.stringify({ id: 1, login: 'owner', avatar_url: 'https://github.com/avatar' })
-      if (path.endsWith('/pulls/3')) return JSON.stringify(pr)
-      if (path.includes('/git/ref/'))
-        return JSON.stringify({
-          object: { sha: changedTarget && ++targetReads > 1 ? original : prerequisite }
-        })
-      return JSON.stringify({
-        id: 2,
-        name: 'repo',
-        owner: { login: 'owner' },
-        default_branch: 'main'
-      })
-    })
-    const prerequisites = new GitHubPrerequisites(
-      store,
-      client,
-      new GitHubConnection(store, client, projects),
-      persistence
-    )
-    expect(await prerequisites.evidence(projectId, [blocker.id])).toEqual({
-      targetCommit: prerequisite,
-      mergeCommits: { [blocker.id]: prerequisite }
-    })
-    pr.base.ref = 'other'
-    await expect(prerequisites.evidence(projectId, [blocker.id])).rejects.toThrow(
-      'configured GitHub target'
-    )
-    pr.base.ref = 'main'
-    pr.merged_at = null
-    await expect(prerequisites.evidence(projectId, [blocker.id])).rejects.toThrow('must be merged')
-    pr.merged_at = new Date().toISOString()
-    pr.merge_commit_sha = null
-    await expect(prerequisites.evidence(projectId, [blocker.id])).rejects.toThrow('must be merged')
-    pr.merge_commit_sha = prerequisite
-    changedTarget = true
-    await expect(prerequisites.evidence(projectId, [blocker.id])).rejects.toThrow(
-      'changed during verification'
-    )
-    offline = true
-    await expect(prerequisites.evidence(projectId, [blocker.id])).rejects.toThrow(
-      'could not be verified'
-    )
-    const evidence: CodeDependencyEvidence = {
-      targetCommit: prerequisite,
-      mergeCommits: { [blocker.id]: prerequisite }
-    }
-    projects.connect({
-      prepareLinkedTasks: async () => {},
-      codeDependencyEvidence: async () => evidence
-    })
-    await git('checkout', '--detach', original)
-    await expect(projects.workspaces.prepare(dependent.id)).rejects.toThrow('committed base')
-    expect(
-      (await projects.request({ action: 'state' })).workItems.find(
-        (item) => item.id === dependent.id
-      )!.workspace
-    ).toBeNull()
-    await git('checkout', '--detach', prerequisite)
-    const workspace = await projects.workspaces.prepare(dependent.id)
-    expect(await projects.workspaces.directory(dependent.id)).toBe(workspace)
-    const setBase = async (baseCommit: string): Promise<void> => {
-      expect(
-        (
-          await persistence.update((state) => ({
-            ok: true,
-            value: {
-              ...state,
-              workItems: state.workItems.map((item) =>
-                item.id === dependent.id
-                  ? { ...item, workspace: { ...item.workspace!, baseCommit } }
-                  : item
-              )
-            }
-          }))
-        ).ok
-      ).toBe(true)
-    }
-    await setBase(original)
-    await expect(projects.workspaces.prepareForExecution(dependent.id)).rejects.toThrow(
-      'committed base'
-    )
-    await setBase(prerequisite)
-    expect((await projects.request({ action: 'deleteWorkItem', workItemId: blocker.id })).ok).toBe(
-      false
-    )
-    evidence.mergeCommits = {}
-    await expect(projects.workspaces.prepareForExecution(dependent.id)).rejects.toThrow(
-      'evidence is missing'
-    )
-    evidence.mergeCommits = { [blocker.id]: prerequisite }
-    evidence.targetCommit = original
-    await expect(projects.workspaces.prepareForExecution(dependent.id)).rejects.toThrow(
-      'committed base'
-    )
-    evidence.targetCommit = prerequisite
-    await execute('git', ['reset', '--hard', original], { cwd: workspace })
-    await expect(projects.workspaces.prepareForExecution(dependent.id)).rejects.toThrow(
-      'committed base'
-    )
-    await execute('git', ['reset', '--hard', prerequisite], { cwd: workspace })
-    await persistence.update((state) => ({
-      ok: true,
-      value: {
-        ...state,
-        workItems: state.workItems.map((item) =>
-          item.id !== blocker.id
-            ? item
-            : {
-                ...item,
-                timeline: [
-                  ...item.timeline,
-                  createWorkItemTimelineEntry({
-                    type: 'review_prepared',
-                    description: 'Review prepared',
-                    payload: { commit: prerequisite, output: '' }
-                  }),
-                  createWorkItemTimelineEntry({ type: 'task_completed', description: 'Completed' })
-                ]
-              }
-        )
-      }
-    }))
-    projects.connect({
-      codeDependencyEvidence: async () => {
-        throw new Error('Refresh unavailable')
-      }
-    })
-    // With a GitHub remote configured, local ancestry must not bypass GitHub verification.
-    await expect(projects.workspaces.prepareForExecution(dependent.id)).rejects.toThrow(
-      'Refresh unavailable'
-    )
-    await git('remote', 'remove', 'origin')
-    await execute('git', ['reset', '--hard', original], { cwd: workspace })
-    await expect(projects.workspaces.prepareForExecution(dependent.id)).rejects.toThrow(
-      'recorded base commit'
-    )
-    await execute('git', ['reset', '--hard', prerequisite], { cwd: workspace })
-    await projects.workspaces.prepareForExecution(dependent.id)
-    await git('checkout', '--detach', original)
-    const local = await projects.request({
-      action: 'createWorkItem',
-      projectId,
-      name: 'Local dependent',
-      description: '',
-      assistanceMode: true
-    })
-    expect(local.ok).toBe(true)
-    const localItem = local.workItems.find((item) => item.name === 'Local dependent')!
-    await persistence.update((state) => ({
-      ok: true,
-      value: {
-        ...state,
-        workItems: state.workItems.map((item) =>
-          item.id === localItem.id
-            ? {
-                ...item,
-                executionInput: state.workItems.find((candidate) => candidate.id === dependent.id)!
-                  .executionInput
-              }
-            : item
-        )
-      }
-    }))
-    await expect(projects.workspaces.prepare(localItem.id)).rejects.toThrow(
-      "prerequisite's recorded commit"
-    )
-    await git('checkout', '--detach', prerequisite)
-    expect(await projects.workspaces.prepare(localItem.id)).toContain('local-dependent')
-    expect(await git('rev-parse', 'HEAD')).toBe(prerequisite)
-  } finally {
-    expect(resolve(dirname(directory))).toBe(resolve(tmpdir()))
-    expect(directory).toContain('cubit-dependencies-')
-    await rm(directory, { recursive: true, force: true })
+  }))
+  expect(saved.ok).toBe(true)
+}
+
+function inputBlockedBy(blocker: string): NonNullable<WorkItemData['executionInput']> {
+  return {
+    id: randomUUID(),
+    ideaId: randomUUID(),
+    specificationRevisionId: randomUUID(),
+    breakdownRevisionId: randomUUID(),
+    ticket: {
+      id: randomUUID(),
+      title: 'Dependent',
+      objective: 'Use prerequisite',
+      exclusions: '',
+      acceptanceCriteria: ['Works'],
+      requirementIds: [randomUUID()],
+      decisionIds: [],
+      blockers: []
+    },
+    problem: 'Problem',
+    intendedBehavior: 'Behavior',
+    constraints: '',
+    nonGoals: '',
+    requirements: [],
+    decisions: [],
+    methods: {
+      planning: emptySkillMethod('planning'),
+      implementation: emptySkillMethod('implementation')
+    },
+    blockerWorkItemIds: [blocker],
+    createdAt: new Date().toISOString()
   }
+}
+
+const connectRemote = (): Promise<string> =>
+  git('remote', 'add', 'origin', 'https://github.com/owner/repo.git')
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'cubit-dependencies-'))
+  repository = join(directory, 'repo')
+  persistence = new PersistenceService(join(directory, 'app'))
+  projects = new ProjectService(persistence)
+  await execute('git', ['init', repository])
+  original = await commit('base')
+  const created = await projects.request({
+    action: 'create',
+    name: 'Project',
+    description: '',
+    color: 'var(--color-project-1)',
+    repositoryLocation: repository
+  })
+  projectId = created.project!.id
+  blockerId = await createWorkItem('Prerequisite')
+  dependentId = await createWorkItem('Dependent')
+  await changeWorkItem(dependentId, (item) => ({
+    ...item,
+    executionInput: inputBlockedBy(blockerId)
+  }))
+  prerequisite = await commit('delivered prerequisite')
+  await projects.workspaces.prepare(blockerId)
+})
+
+afterEach(async () => {
+  expect(resolve(dirname(directory))).toBe(resolve(tmpdir()))
+  expect(directory).toContain('cubit-dependencies-')
+  await rm(directory, { recursive: true, force: true })
+})
+
+test('only a dependent Work Item waits for its unfinished prerequisite', async () => {
+  await expect(projects.workspaces.prepare(dependentId)).rejects.toThrow('not completed')
+  const manualId = await createWorkItem('Manual')
+  expect(await projects.workspaces.prepare(manualId)).toContain('manual')
+  await connectRemote()
+  await expect(projects.workspaces.prepare(dependentId)).rejects.toThrow('unavailable')
+})
+
+test('GitHub proves delivery only by a merge that is still in the configured target', async () => {
+  await connectRemote()
+  const store = new GitHubStore(join(directory, 'app'))
+  await store.update((state) => ({
+    ...state,
+    projects: {
+      [projectId]: {
+        accountId: 1,
+        repositoryId: 2,
+        owner: 'owner',
+        repository: 'repo',
+        remote: 'origin',
+        baseBranch: 'main'
+      }
+    },
+    workItems: { [blockerId]: { projectId, repositoryId: 2, number: 3, cached: null } }
+  }))
+  const pullRequest = {
+    number: 3,
+    title: 'Prerequisite',
+    body: '',
+    html_url: 'https://github.com/owner/repo/pull/3',
+    state: 'closed',
+    draft: false,
+    merged_at: new Date().toISOString() as string | null,
+    merge_commit_sha: prerequisite as string | null,
+    head: {
+      ref: (await workItem(blockerId)).workspace!.branch,
+      sha: prerequisite,
+      repo: { id: 2 }
+    },
+    base: { ref: 'main', repo: { id: 2 } }
+  }
+  let answer = pullRequest
+  let targetCommits = [prerequisite]
+  let offline = false
+  const client = new GitHubClient(async (args) => {
+    if (offline) throw new Error('offline')
+    const path = args.at(-1)!
+    if (path === '/user')
+      return JSON.stringify({ id: 1, login: 'owner', avatar_url: 'https://github.com/avatar' })
+    if (path.endsWith('/pulls/3')) return JSON.stringify(answer)
+    if (path.includes('/git/ref/')) {
+      const [sha] = targetCommits
+      if (targetCommits.length > 1) targetCommits = targetCommits.slice(1)
+      return JSON.stringify({ object: { sha } })
+    }
+    return JSON.stringify({
+      id: 2,
+      name: 'repo',
+      owner: { login: 'owner' },
+      default_branch: 'main'
+    })
+  })
+  const prerequisites = new GitHubPrerequisites(
+    store,
+    client,
+    new GitHubConnection(store, client, projects),
+    persistence
+  )
+  const evidence = (): Promise<CodeDependencyEvidence> =>
+    prerequisites.evidence(projectId, [blockerId])
+
+  expect(await evidence()).toEqual({
+    targetCommit: prerequisite,
+    mergeCommits: { [blockerId]: prerequisite }
+  })
+  answer = { ...pullRequest, base: { ref: 'other', repo: { id: 2 } } }
+  await expect(evidence()).rejects.toThrow('configured GitHub target')
+  answer = { ...pullRequest, merged_at: null }
+  await expect(evidence()).rejects.toThrow('must be merged')
+  answer = { ...pullRequest, merge_commit_sha: null }
+  await expect(evidence()).rejects.toThrow('must be merged')
+  answer = pullRequest
+  targetCommits = [prerequisite, original]
+  await expect(evidence()).rejects.toThrow('changed during verification')
+  offline = true
+  await expect(evidence()).rejects.toThrow('could not be verified')
+})
+
+test('a dependent starts and resumes only on a base that contains the merged prerequisite', async () => {
+  await connectRemote()
+  const evidence: CodeDependencyEvidence = {
+    targetCommit: prerequisite,
+    mergeCommits: { [blockerId]: prerequisite }
+  }
+  projects.connect({
+    prepareLinkedTasks: async () => {},
+    codeDependencyEvidence: async () => evidence
+  })
+  await git('checkout', '--detach', original)
+  await expect(projects.workspaces.prepare(dependentId)).rejects.toThrow('committed base')
+  expect((await workItem(dependentId)).workspace).toBeNull()
+
+  await git('checkout', '--detach', prerequisite)
+  const workspace = await projects.workspaces.prepare(dependentId)
+  expect(await projects.workspaces.directory(dependentId)).toBe(workspace)
+  expect((await projects.request({ action: 'deleteWorkItem', workItemId: blockerId })).ok).toBe(
+    false
+  )
+
+  const resume = (): Promise<unknown> => projects.workspaces.prepareForExecution(dependentId)
+  const setBase = (baseCommit: string): Promise<void> =>
+    changeWorkItem(dependentId, (item) => ({
+      ...item,
+      workspace: { ...item.workspace!, baseCommit }
+    }))
+  await setBase(original)
+  await expect(resume()).rejects.toThrow('committed base')
+  await setBase(prerequisite)
+
+  evidence.mergeCommits = {}
+  await expect(resume()).rejects.toThrow('evidence is missing')
+  evidence.mergeCommits = { [blockerId]: prerequisite }
+  evidence.targetCommit = original
+  await expect(resume()).rejects.toThrow('committed base')
+  evidence.targetCommit = prerequisite
+
+  await execute('git', ['reset', '--hard', original], { cwd: workspace })
+  await expect(resume()).rejects.toThrow('committed base')
+  await execute('git', ['reset', '--hard', prerequisite], { cwd: workspace })
+  await resume()
+})
+
+test('a prerequisite completed locally counts by its recorded commit unless GitHub must confirm it', async () => {
+  await changeWorkItem(blockerId, (item) => ({
+    ...item,
+    timeline: [
+      ...item.timeline,
+      createWorkItemTimelineEntry({
+        type: 'review_prepared',
+        description: 'Review prepared',
+        payload: { commit: prerequisite, output: '' }
+      }),
+      createWorkItemTimelineEntry({ type: 'task_completed', description: 'Completed' })
+    ]
+  }))
+  await git('checkout', '--detach', original)
+  await expect(projects.workspaces.prepare(dependentId)).rejects.toThrow(
+    "prerequisite's recorded commit"
+  )
+  await git('checkout', '--detach', prerequisite)
+  const workspace = await projects.workspaces.prepare(dependentId)
+  expect(workspace).toContain('dependent')
+  expect(await git('rev-parse', 'HEAD')).toBe(prerequisite)
+  projects.connect({ prepareLinkedTasks: async () => {} })
+
+  await execute('git', ['reset', '--hard', original], { cwd: workspace })
+  await expect(projects.workspaces.prepareForExecution(dependentId)).rejects.toThrow(
+    'recorded base commit'
+  )
+  await execute('git', ['reset', '--hard', prerequisite], { cwd: workspace })
+  await projects.workspaces.prepareForExecution(dependentId)
+
+  await connectRemote()
+  projects.connect({
+    codeDependencyEvidence: async () => {
+      throw new Error('Refresh unavailable')
+    }
+  })
+  await expect(projects.workspaces.prepareForExecution(dependentId)).rejects.toThrow(
+    'Refresh unavailable'
+  )
 })

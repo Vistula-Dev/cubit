@@ -6,12 +6,18 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
-import type { ConversationModelTarget } from '../src/shared/conversations'
+import type {
+  Conversation,
+  ConversationModelTarget,
+  ConversationRecord,
+  ConversationTurnRecord
+} from '../src/shared/conversations'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
+import { createRepository } from './support/repository'
 import {
   createAndOpenProject,
   createProject,
@@ -1091,14 +1097,19 @@ test('Conversation renders safe GFM, activity, and a visible attachment preview'
   )
 })
 
-test('planning proposals, estimate details and saved versions share the conversation sidebar', async () => {
-  test.setTimeout(45000)
-  const repository = join(userData, 'repository')
-  await mkdir(repository)
-  execFileSync('git', ['init', '--initial-branch=main', repository])
-  execFileSync('git', ['config', 'user.name', 'E2E'], { cwd: repository })
-  execFileSync('git', ['config', 'user.email', 'e2e@example.com'], { cwd: repository })
-  execFileSync('git', ['commit', '--allow-empty', '-m', 'Initial commit'], { cwd: repository })
+const planTarget = { providerId: 'codex', modelId: 'fake-model', effort: 'low' } as const
+const planContent = implementationPlanSections
+  .map(
+    (heading) =>
+      `## ${heading}\n\n${heading === 'Implementation steps' ? '1. Implement and verify the scoped change.\n'.repeat(40) : `Concrete ${heading} details.`}`
+  )
+  .join('\n\n')
+
+/** Opens the planning Conversation of a Work Item, saved with this estimate and these Turns. */
+async function restorePlanning(
+  turns: Array<Pick<ConversationTurnRecord, 'status' | 'error' | 'implementationPlan'>>
+): Promise<string> {
+  const repository = await createRepository()
   await createWorkItem('Planning sidebar', repository)
   await expectTabIcon('E2E project')
   await expectTabIcon('Planning sidebar')
@@ -1118,85 +1129,69 @@ test('planning proposals, estimate details and saved versions share the conversa
     })
   })
   if (!bound.ok) throw new Error(bound.error)
-  expect(bound.ok).toBe(true)
   await closeApp()
   const path = join(userData, 'persistence', 'app-state.json')
   const document = JSON.parse(await readFile(path, 'utf8'))
-  const workItem = document.workItems[0]
-  const conversation = document.conversations[0]
-  const target = { providerId: 'codex', modelId: 'fake-model', effort: 'low' } as const
-  const estimate = {
-    difficulty: 'easy',
-    rationale: 'Scoped repository change.',
-    modelCategory: 'balanced',
-    reasoningEffort: 'low',
-    uncertainty: 'low',
-    missingContext: 'Ask about layout.',
-    executionLimits: { wallClockMinutes: 30 }
-  } as const
+  const [workItem] = document.workItems
+  const [conversation] = document.conversations
   const requestedAt = new Date(Date.now() - 2000).toISOString()
   const now = new Date().toISOString()
-  const content = implementationPlanSections
-    .map(
-      (heading) =>
-        `## ${heading}\n\n${heading === 'Implementation steps' ? '1. Implement and verify the scoped change.\n'.repeat(40) : `Concrete ${heading} details.`}`
-    )
-    .join('\n\n')
+  const message = (role: string, content: string): object => ({
+    id: randomUUID(),
+    role,
+    content,
+    createdAt: now
+  })
   workItem.timeline.push(
     createWorkItemTimelineEntry(
       {
         type: 'planning_requested',
         description: 'Planning requested.',
-        payload: { estimateTarget: target, planningTarget: target }
+        payload: { estimateTarget: planTarget, planningTarget: planTarget }
       },
       requestedAt
     ),
     createWorkItemTimelineEntry({
       type: 'planning_started',
       description: 'Planning started.',
-      payload: estimate
+      payload: {
+        difficulty: 'easy',
+        rationale: 'Scoped repository change.',
+        modelCategory: 'balanced',
+        reasoningEffort: 'low',
+        uncertainty: 'low',
+        missingContext: 'Ask about layout.',
+        executionLimits: { wallClockMinutes: 30 }
+      }
     }),
     createWorkItemTimelineEntry({
       type: 'implementation_plan_accepted',
       description: 'Previous plan accepted.',
-      payload: { content: content + '\nPrevious version.', proposalId: randomUUID(), version: 1 }
+      payload: {
+        content: `${planContent}\nPrevious version.`,
+        proposalId: randomUUID(),
+        version: 1
+      }
     })
   )
-  const turnId = randomUUID()
-  conversation.turns = [
-    {
-      id: turnId,
-      messages: [
-        { id: randomUUID(), role: 'user', content: 'Refine this plan.', createdAt: now },
-        {
-          id: randomUUID(),
-          role: 'assistant',
-          content: 'Implementation plan created.',
-          createdAt: now
-        }
-      ],
-      activities: [],
-      status: 'completed',
-      error: null,
-      createdAt: now,
-      updatedAt: now,
-      runId: null,
-      implementationPlan: content
-    }
-  ]
-  conversation.selectedTurnId = turnId
-  conversation.turns.push({
+  conversation.turns = turns.map((turn) => ({
     id: randomUUID(),
-    messages: [{ id: randomUUID(), role: 'user', content: 'Refine this plan.', createdAt: now }],
+    messages: [
+      message('user', 'Refine this plan.'),
+      ...(turn.implementationPlan ? [message('assistant', 'Implementation plan created.')] : [])
+    ],
     activities: [],
-    status: 'interrupted',
-    error: 'Conversation Turn interrupted by application restart.',
     createdAt: now,
     updatedAt: now,
-    runId: null
+    runId: null,
+    ...turn
+  }))
+  const latest = conversation.turns.at(-1)
+  Object.assign(conversation, {
+    selectedTurnId: latest.id,
+    status: latest.status,
+    target: planTarget
   })
-  conversation.status = 'interrupted'
-  conversation.target = target
   document.projects[0].checks = [
     {
       id: randomUUID(),
@@ -1215,6 +1210,52 @@ test('planning proposals, estimate details and saved versions share the conversa
   await page.locator('[data-sidebar-row]').filter({ hasText: 'Planning sidebar' }).click()
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
   await expectTabIcon('Planning sidebar')
+  return conversation.id
+}
+
+const proposedTurn = {
+  status: 'completed',
+  error: null,
+  implementationPlan: planContent
+} as const
+
+const planActions = (): Locator =>
+  page.getByRole('group', { name: 'Implementation plan actions', exact: true })
+const implementationTab = (): Locator =>
+  page.getByRole('tab', { name: 'Planning sidebar - Implementation', exact: true })
+
+async function sendPlanResponse(conversationId: string, content: string): Promise<void> {
+  const sent = await page.evaluate(
+    (request) => window.api.conversations.request({ action: 'send', ...request }),
+    { conversationId, prompt: `PLAN_RESPONSE:${content}` }
+  )
+  expect(sent.ok).toBe(true)
+}
+
+async function readConversation(
+  purpose: ConversationRecord['purpose']
+): Promise<Conversation | undefined> {
+  return page.evaluate(async (purpose) => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const reply = await window.api.conversations.request({
+      action: 'list',
+      projectId: state.projects[0].id
+    })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.conversations.find((conversation) => conversation.purpose === purpose)
+  }, purpose)
+}
+
+test('planning proposals, estimate details and saved versions share the conversation sidebar', async () => {
+  test.setTimeout(45_000)
+  const conversationId = await restorePlanning([
+    proposedTurn,
+    {
+      status: 'interrupted',
+      error: 'Conversation Turn interrupted by application restart.'
+    }
+  ])
   const retry = page.getByRole('button', { name: 'Retry planning', exact: true })
   await expect(retry).toBeEnabled()
   await retry.click()
@@ -1230,8 +1271,7 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(estimateWidget.getByText('Scoped repository change.', { exact: true })).toBeHidden()
   await estimateWidget.locator('summary').click()
   await expect(estimateWidget.getByText('Scoped repository change.', { exact: true })).toBeVisible()
-  const actions = page.getByRole('group', { name: 'Implementation plan actions', exact: true })
-  await expect(actions.getByRole('button')).toHaveCount(2)
+  await expect(planActions().getByRole('button')).toHaveCount(2)
   await expect(
     page.getByRole('main').getByRole('heading', { name: 'Scope', exact: true })
   ).toHaveCount(0)
@@ -1239,17 +1279,7 @@ test('planning proposals, estimate details and saved versions share the conversa
   const supporting = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   const viewer = supporting.getByLabel('Implementation plan viewer', { exact: true })
   await expect(viewer.getByText('Proposal', { exact: true })).toBeVisible()
-  const regenerated = `${content}\n\nRegenerated implementation details.`
-  const sent = await page.evaluate(
-    ({ conversationId, content }) =>
-      window.api.conversations.request({
-        action: 'send',
-        conversationId,
-        prompt: `PLAN_RESPONSE:${content}`
-      }),
-    { conversationId: conversation.id, content: regenerated }
-  )
-  expect(sent.ok).toBe(true)
+  await sendPlanResponse(conversationId, `${planContent}\n\nRegenerated implementation details.`)
   await expect(
     viewer.getByText('Regenerated implementation details.', { exact: true })
   ).toBeVisible()
@@ -1282,11 +1312,7 @@ test('planning proposals, estimate details and saved versions share the conversa
     .getByRole('button', { name: 'Accept plan and implement', exact: true })
     .click()
   await expect(implementationModal).toHaveCount(0)
-  const implementationTab = page.getByRole('tab', {
-    name: 'Planning sidebar - Implementation',
-    exact: true
-  })
-  await expect(implementationTab).toHaveAttribute('aria-selected', 'true')
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
   await expectTabIcon('Planning sidebar - Implementation')
   await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
   await expect(viewer.getByText('Version 2', { exact: true })).toBeVisible()
@@ -1305,18 +1331,30 @@ test('planning proposals, estimate details and saved versions share the conversa
   await expect(supporting.getByText('Version 1', { exact: true })).toBeVisible()
   const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
   expect(state.ok && state.workItems[0].implementationRuns).toHaveLength(1)
-  if (!state.ok) throw new Error(state.error)
-  const implementation = await page.evaluate(async (projectId) => {
-    const reply = await window.api.conversations.request({ action: 'list', projectId })
-    if (!reply.ok) throw new Error(reply.error)
-    return reply.conversations?.find(({ purpose }) => purpose === 'implementation')
-  }, workItem.projectId)
-  expect(implementation).toBeTruthy()
-  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
-  await page
-    .locator('[data-sidebar-row]')
-    .filter({ hasText: 'Planning sidebar - Implementation' })
+  // The app asks before it quits during a Run.
+  await expect
+    .poll(async () => (await readConversation('implementation'))!.status)
+    .toBe('completed')
+})
+
+test('an accepted plan is implemented, reviewed with its checks and corrected in the same Conversations', async () => {
+  test.setTimeout(60_000)
+  const conversationId = await restorePlanning([proposedTurn])
+  const reviewFinished = (turns: number): Promise<void> =>
+    expect
+      .poll(async () => {
+        const review = await readConversation('review')
+        return review?.status === 'completed' && review.turns.length
+      })
+      .toBe(turns)
+  await planActions()
+    .getByRole('button', { name: 'Accept implementation plan', exact: true })
     .click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
   await expect(
     page.getByRole('button', { name: 'Accept implementation', exact: true })
   ).toBeVisible()
@@ -1347,20 +1385,7 @@ test('planning proposals, estimate details and saved versions share the conversa
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Continue the review conversation')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect
-    .poll(async () =>
-      page.evaluate(async () => {
-        const state = await window.api.projects.request({ action: 'state' })
-        if (!state.ok) return false
-        const reply = await window.api.conversations.request({
-          action: 'list',
-          projectId: state.projects[0].id
-        })
-        const review = reply.ok && reply.conversations?.find(({ purpose }) => purpose === 'review')
-        return review && review.turns.length === 2 && review.status === 'completed'
-      })
-    )
-    .toBe(true)
+  await reviewFinished(2)
   await expect(
     page.getByRole('button', { name: 'Accept and merge locally', exact: true })
   ).toBeEnabled()
@@ -1380,21 +1405,7 @@ test('planning proposals, estimate details and saved versions share the conversa
   const updateReview = async (prompt: string, count: number): Promise<void> => {
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(prompt)
     await page.getByRole('button', { name: 'Send', exact: true }).click()
-    await expect
-      .poll(async () =>
-        page.evaluate(async (count) => {
-          const state = await window.api.projects.request({ action: 'state' })
-          if (!state.ok) return false
-          const reply = await window.api.conversations.request({
-            action: 'list',
-            projectId: state.projects[0].id
-          })
-          const review =
-            reply.ok && reply.conversations?.find(({ purpose }) => purpose === 'review')
-          return review && review.turns.length === count && review.status === 'completed'
-        }, count)
-      )
-      .toBe(true)
+    await reviewFinished(count)
   }
   await updateReview('No implementation changes remain', 3)
   await page.getByRole('button', { name: 'Review options', exact: true }).click()
@@ -1415,60 +1426,36 @@ test('planning proposals, estimate details and saved versions share the conversa
   })
   await expect(changeDraft).toBeEnabled()
   await expect(changeDraft).toHaveValue('Retained response')
-  const beforeChanges = await page.evaluate(
-    (id) => window.api.conversations.request({ action: 'read', conversationId: id }),
-    implementation!.id
-  )
-  expect(beforeChanges.ok && beforeChanges.conversation?.turns.length).toBe(1)
+  expect((await readConversation('implementation'))!.turns).toHaveLength(1)
   await changeDraft.fill('Post-review selected corrections: address only the selected finding.')
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'review-change-prompt.png')
   })
   await changeModal.getByRole('button', { name: 'Send to implementation', exact: true }).click()
   await expect(changeModal).toHaveCount(0)
-  await expect(implementationTab).toHaveAttribute('aria-selected', 'true')
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
   await expect
-    .poll(async () => {
-      const reply = await page.evaluate(
-        (id) => window.api.conversations.request({ action: 'read', conversationId: id }),
-        implementation!.id
-      )
-      return (
-        reply.ok &&
-        reply.conversation?.turns.length === 2 &&
-        reply.conversation.turns.at(-1)?.status === 'completed' &&
-        reply.conversation.turns.at(-1)?.prompt ===
-          'Post-review selected corrections: address only the selected finding.'
-      )
+    .poll(async () => (await readConversation('implementation'))!.turns.at(-1))
+    .toMatchObject({
+      status: 'completed',
+      prompt: 'Post-review selected corrections: address only the selected finding.'
     })
-    .toBe(true)
+  expect((await readConversation('implementation'))!.turns).toHaveLength(2)
   await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
-  const followUp = await page.evaluate(
-    ({ conversationId, content }) =>
-      window.api.conversations.request({
-        action: 'send',
-        conversationId,
-        prompt: `PLAN_RESPONSE:${content}\n\nFollow-up changes.`
-      }),
-    { conversationId: conversation.id, content: regenerated }
-  )
-  expect(followUp.ok).toBe(true)
-  const followUpAccept = page
-    .getByRole('group', { name: 'Implementation plan actions', exact: true })
-    .getByRole('button', { name: 'Accept implementation plan', exact: true })
+  await sendPlanResponse(conversationId, `${planContent}\n\nFollow-up changes.`)
+  const followUpAccept = planActions().getByRole('button', {
+    name: 'Accept implementation plan',
+    exact: true
+  })
   await expect(followUpAccept).toBeEnabled()
   await followUpAccept.click()
-  await expect(implementationTab).toHaveAttribute('aria-selected', 'true')
-  await expect(implementationTab).toHaveCount(1)
-  await expect(implementationModal).toHaveCount(0)
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
+  await expect(implementationTab()).toHaveCount(1)
+  await expect(page.getByRole('dialog', { name: 'Start implementation', exact: true })).toHaveCount(
+    0
+  )
   await expect
-    .poll(async () => {
-      const reply = await page.evaluate(
-        (conversationId) => window.api.conversations.request({ action: 'read', conversationId }),
-        implementation!.id
-      )
-      return reply.ok && reply.conversation?.turns.at(-1)?.status
-    })
+    .poll(async () => (await readConversation('implementation'))!.turns.at(-1)?.status)
     .toBe('completed')
 })
 

@@ -13,17 +13,23 @@ import { join } from 'node:path'
 import { SkillMethods, skillIdentity } from '../../src/main/conversations/skills/SkillMethods.ts'
 import { RuntimeConversation } from '../../src/main/conversations/RuntimeConversation.ts'
 import { OwnedProcess } from '../../src/main/providers/OwnedProcess.ts'
-import { emptySkillMethod } from '../../src/shared/skillMethods.ts'
-import { executionInputSchema } from '../../src/shared/executionInput.ts'
+import { emptySkillMethod, type InstalledSkill } from '../../src/shared/skillMethods.ts'
+import { executionInputSchema, type ExecutionInput } from '../../src/shared/executionInput.ts'
 import {
   conversationRecordSchema,
   conversationTurnRecordSchema,
-  type Conversation
+  type Conversation,
+  type ConversationRecord
 } from '../../src/shared/conversations.ts'
+import type { Run } from '../../src/shared/runs.ts'
 import { startFakeCodex } from '../support/startFakeCodex.ts'
 import { waitFor } from '../support/waitFor.ts'
 
-function executionInput(): ReturnType<typeof executionInputSchema.parse> {
+const execute = promisify(execFile)
+
+jest.setTimeout(45_000)
+
+function executionInput(): ExecutionInput {
   return executionInputSchema.parse({
     id: randomUUID(),
     ideaId: randomUUID(),
@@ -98,29 +104,31 @@ test('accepted input survives provider session loss outside history truncation a
   }
 })
 
-test('implementation starts and fresh-session ordinary sends use the Run snapshot and recheck readiness', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'cubit-run-handoff-'))
-  const execute = promisify(execFile)
-  const repository = join(directory, 'repository')
-  const persistence = new PersistenceService(join(directory, 'state'))
-  const projects = new ProjectService(persistence)
+describe('a Work Item from an Idea', () => {
   const target = { providerId: 'codex' as const, modelId: 'test-model', effort: null }
   const children: OwnedProcess[] = []
-  let service: ConversationService | undefined
-  let blocked = false
-  try {
-    await mkdir(repository)
-    await execute('git', ['init', repository])
-    await execute('git', ['-C', repository, 'config', 'user.name', 'Test'])
-    await execute('git', ['-C', repository, 'config', 'user.email', 'test@example.com'])
-    await mkdir(join(repository, 'plan-method'))
-    await writeFile(join(repository, 'plan-method', 'SKILL.md'), '# Plan accepted scope')
-    await writeFile(
-      join(repository, 'plan-method', 'cubit-skill.json'),
-      JSON.stringify({ slots: ['planning', 'implementation'] })
-    )
-    await execute('git', ['-C', repository, 'add', '.'])
-    await execute('git', ['-C', repository, 'commit', '-m', 'Base'])
+  let directory: string
+  let repository: string
+  let persistence: PersistenceService
+  let projects: ProjectService
+  let service: ConversationService
+  let input: ExecutionInput
+  let skill: InstalledSkill
+  let blocked: boolean
+  let estimateDescription: string
+  /** The Work Item whose planning Conversation already proposes a plan. */
+  let plannedItemId: string
+  let proposal: { conversationId: string; proposalId: string }
+  let unplannedItemId: string
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), 'cubit-run-handoff-'))
+    repository = join(directory, 'repository')
+    persistence = new PersistenceService(join(directory, 'state'))
+    projects = new ProjectService(persistence)
+    blocked = false
+    estimateDescription = ''
+    await createRepository()
     const project = await projects.request({
       action: 'create',
       name: 'Repo',
@@ -129,80 +137,29 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
       repositoryLocation: repository
     })
     if (!project.ok || !project.project) throw new Error('Project missing')
-    const item = await projects.request({
-      action: 'createWorkItem',
-      projectId: project.project.id,
-      name: 'Accepted task',
-      description: '',
-      assistanceMode: true
-    })
-    if (!item.ok) throw new Error('Item missing')
-    const workItemId = item.workItems[0].id
-    const input = executionInput()
+    const projectId = project.project.id
+    plannedItemId = await createWorkItem(projectId, 'Accepted task')
+    unplannedItemId = await createWorkItem(projectId, 'Plan with captured scope')
+
     const path = join(repository, 'plan-method', 'SKILL.md')
-    const catalog = [
-      {
-        id: skillIdentity('repo', path),
-        name: 'plan-method',
-        description: 'Planning',
-        scope: 'repo',
-        path
-      }
-    ]
-    input.methods.planning = await new SkillMethods().pin(catalog, catalog, 'planning', 1)
-    input.methods.implementation = await new SkillMethods().pin(
-      catalog,
-      catalog,
-      'implementation',
-      1
-    )
-    const planningItem = await projects.request({
-      action: 'createWorkItem',
-      projectId: project.project.id,
-      name: 'Plan with captured scope',
-      description: 'Short label',
-      assistanceMode: true
-    })
-    if (!planningItem.ok) throw new Error('Planning item missing')
-    let estimateDescription = ''
-    const plan = implementationPlanSections
-      .map((heading) => `## ${heading}\n\nImplement accepted scope.`)
-      .join('\n\n')
-    const now = new Date().toISOString()
-    const proposalId = randomUUID()
-    const record = conversationRecordSchema.parse({
-      id: randomUUID(),
-      projectId: project.project.id,
-      title: 'Planning',
-      titleIsCustom: true,
-      purpose: 'planning',
-      workItemId,
-      turns: [
-        {
-          id: proposalId,
-          messages: [],
-          implementationPlan: plan,
-          executionInput: input,
-          status: 'completed',
-          error: null,
-          createdAt: now,
-          updatedAt: now
-        }
-      ],
-      selectedTurnId: proposalId,
-      status: 'completed',
-      error: null,
-      createdAt: now,
-      updatedAt: now,
-      provider: { threadId: null, turnId: null },
-      target
-    })
+    skill = {
+      id: skillIdentity('repo', path),
+      name: 'plan-method',
+      description: 'Planning',
+      scope: 'repo',
+      path
+    }
+    input = executionInput()
+    for (const slot of ['planning', 'implementation'] as const)
+      input.methods[slot] = await new SkillMethods().pin([skill], [skill], slot, 1)
+    const planning = proposedPlan(projectId)
+    proposal = { conversationId: planning.id, proposalId: planning.turns[0].id }
     await persistence.update((state) => ({
       ok: true,
       value: {
         ...state,
-        conversations: [record],
-        workItems: state.workItems.map((workItem) => ({ ...workItem, executionInput: input }))
+        conversations: [planning],
+        workItems: state.workItems.map((item) => ({ ...item, executionInput: input }))
       }
     }))
     service = createConversationService({
@@ -234,182 +191,235 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
       }
     })
     expect((await service.load()).ok).toBe(true)
-    const planning = await service.request({
+  })
+
+  afterEach(async () => {
+    await service?.flush()
+    await Promise.all(children.splice(0).map((child) => child.stop()))
+    await rm(directory, { recursive: true, force: true })
+  })
+
+  async function createRepository(): Promise<void> {
+    const git = (...args: string[]): Promise<unknown> =>
+      execute('git', ['-C', repository, ...args], { windowsHide: true })
+    await mkdir(join(repository, 'plan-method'), { recursive: true })
+    await git('init')
+    await git('config', 'user.name', 'Test')
+    await git('config', 'user.email', 'test@example.com')
+    await writeFile(join(repository, 'plan-method', 'SKILL.md'), '# Plan accepted scope')
+    await writeFile(
+      join(repository, 'plan-method', 'cubit-skill.json'),
+      JSON.stringify({ slots: ['planning', 'implementation'] })
+    )
+    await git('add', '.')
+    await git('commit', '-m', 'Base')
+  }
+
+  async function createWorkItem(projectId: string, name: string): Promise<string> {
+    const reply = await projects.request({
+      action: 'createWorkItem',
+      projectId,
+      name,
+      description: 'Short label',
+      assistanceMode: true
+    })
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.workItems.find((item) => item.name === name)!.id
+  }
+
+  function proposedPlan(projectId: string): ConversationRecord {
+    const now = new Date().toISOString()
+    const proposalId = randomUUID()
+    return conversationRecordSchema.parse({
+      id: randomUUID(),
+      projectId,
+      title: 'Planning',
+      titleIsCustom: true,
+      purpose: 'planning',
+      workItemId: plannedItemId,
+      turns: [
+        {
+          id: proposalId,
+          messages: [],
+          implementationPlan: implementationPlanSections
+            .map((heading) => `## ${heading}\n\nImplement accepted scope.`)
+            .join('\n\n'),
+          executionInput: input,
+          status: 'completed',
+          error: null,
+          createdAt: now,
+          updatedAt: now
+        }
+      ],
+      selectedTurnId: proposalId,
+      status: 'completed',
+      error: null,
+      createdAt: now,
+      updatedAt: now,
+      provider: { threadId: null, turnId: null },
+      target
+    })
+  }
+
+  /** Waits until a Conversation finished this many Turns and their Run is saved. */
+  async function completed(conversationId: string, turns: number): Promise<Conversation> {
+    const conversation = await waitFor(async () => {
+      const reply = await service.request({ action: 'read', conversationId })
+      const conversation = reply.ok ? reply.conversation : null
+      return conversation?.status === 'completed' && conversation.turns.length >= turns
+        ? conversation
+        : null
+    })
+    await service.flush()
+    return conversation
+  }
+
+  async function startPlanning(): Promise<string> {
+    const reply = await service.request({
       action: 'startPlanning',
-      workItemId: planningItem.workItems.at(-1)!.id,
+      workItemId: unplannedItemId,
       estimateTarget: target,
       planningTarget: target
     })
-    if (!planning.ok || !planning.conversation) throw new Error(JSON.stringify(planning))
-    const completed = (conversationId: string, minimumTurns = 1): Promise<Conversation> =>
-      waitFor(async () => {
-        const reply = await service!.request({ action: 'read', conversationId })
-        const conversation = reply.ok ? reply.conversation : null
-        return conversation?.status === 'completed' && conversation.turns.length >= minimumTurns
-          ? conversation
-          : null
-      })
-    let planningTurn = (await completed(planning.conversation.id)).turns.at(-1)!
-    expect(estimateDescription).toContain(`Immutable accepted Idea input ${input.id}`)
-    expect(planningTurn.executionInput).toEqual(input)
-    expect(planningTurn.method?.dispatched).toEqual(input.methods.planning.inputs)
-    expect(planningTurn.assistantText).toContain('plan-method')
-    await service.flush()
-    expect(
-      await service.request({
-        action: 'send',
-        conversationId: planning.conversation.id,
-        prompt: 'Refine accepted scope'
-      })
-    ).toMatchObject({ ok: true })
-    planningTurn = (await completed(planning.conversation.id, 2)).turns.at(-1)!
-    expect(planningTurn.method?.dispatched).toEqual(input.methods.planning.inputs)
-    expect(planningTurn.executionInput).toEqual(input)
-    const accepted = await service.request({
-      action: 'acceptPlanning',
-      conversationId: record.id,
-      proposalId,
-      target
-    })
-    if (!accepted.ok || !accepted.conversation) throw new Error(JSON.stringify(accepted))
-    const implementationId = accepted.conversation.id
-    await completed(implementationId)
-    await service.flush()
+    if (!reply.ok || !reply.conversation) throw new Error(JSON.stringify(reply))
+    await completed(reply.conversation.id, 1)
+    return reply.conversation.id
+  }
+
+  async function implement(): Promise<string> {
+    const reply = await service.request({ action: 'acceptPlanning', ...proposal, target })
+    if (!reply.ok || !reply.conversation) throw new Error(JSON.stringify(reply))
+    await completed(reply.conversation.id, 1)
+    return reply.conversation.id
+  }
+
+  async function runs(): Promise<Run[]> {
     const saved = await persistence.load()
     if (!saved.ok) throw new Error('State missing')
-    expect(saved.value.workItems[0].implementationRuns[0].executionInput).toEqual(input)
-    const workspace = await projects.workspaces.directory(workItemId)
-    expect(saved.value.workItems[0].implementationRuns[0].method?.selected[0].path).toBe(
-      join(workspace, 'plan-method', 'SKILL.md')
-    )
-    expect(saved.value.workItems[0].implementationRuns[0].method?.selected[0].digest).not.toBe(
-      input.methods.implementation.selected[0].digest
-    )
+    return saved.value.workItems.find(({ id }) => id === plannedItemId)!.implementationRuns
+  }
+
+  async function changeScope(problem: string): Promise<void> {
     await persistence.update((state) => ({
       ok: true,
       value: {
         ...state,
-        workItems: state.workItems.map((workItem) => ({
-          ...workItem,
-          executionInput: { ...input, id: randomUUID(), problem: 'Later unrelated scope' }
+        workItems: state.workItems.map((item) => ({
+          ...item,
+          executionInput: { ...input, id: randomUUID(), problem }
         }))
       }
     }))
-    blocked = true
+  }
+
+  async function selectPreset(...slots: Array<'planning' | 'implementation'>): Promise<void> {
+    await persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        projects: state.projects.map((project) => ({
+          ...project,
+          skillPreset: {
+            name: 'Matt',
+            version: 1,
+            // The methods in the accepted input were captured at revision 1.
+            revision: 2,
+            selections: Object.fromEntries(slots.map((slot) => [slot, skill]))
+          }
+        }))
+      }
+    }))
+  }
+
+  test('is estimated, planned and refined with its accepted input and method', async () => {
+    const id = await startPlanning()
+    expect(estimateDescription).toContain(`Immutable accepted Idea input ${input.id}`)
     expect(
-      await service.request({
-        action: 'send',
-        conversationId: implementationId,
-        prompt: 'Continue'
-      })
-    ).toMatchObject({ ok: false, error: expect.stringContaining('stale') })
-    blocked = false
-    expect(
-      await service.request({
-        action: 'send',
-        conversationId: implementationId,
-        prompt: 'Continue'
-      })
+      await service.request({ action: 'send', conversationId: id, prompt: 'Refine accepted scope' })
     ).toMatchObject({ ok: true })
-    await completed(implementationId)
-    const reply = await service.request({ action: 'read', conversationId: implementationId })
-    if (!reply.ok) throw new Error(reply.error)
-    const turn = reply.conversation!.turns.at(-1)!
+    const { turns } = await completed(id, 2)
+    for (const turn of turns) {
+      expect(turn.executionInput).toEqual(input)
+      expect(turn.method?.dispatched).toEqual(input.methods.planning.inputs)
+    }
+    expect(turns[0].assistantText).toContain('plan-method')
+  })
+
+  test('is implemented from the accepted input with the method of its own workspace', async () => {
+    await implement()
+    const [run] = await runs()
+    expect(run.executionInput).toEqual(input)
+    const workspace = await projects.workspaces.directory(plannedItemId)
+    const method = run.method!.selected[0]
+    expect(method.path).toBe(join(workspace, 'plan-method', 'SKILL.md'))
+    expect(method.digest).not.toBe(input.methods.implementation.selected[0].digest)
+  })
+
+  test('continues in a new provider session from the input of its Run, once it is ready', async () => {
+    const id = await implement()
+    await changeScope('Later unrelated scope')
+    const send = { action: 'send', conversationId: id, prompt: 'Continue' } as const
+    blocked = true
+    expect(await service.request(send)).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('stale')
+    })
+    blocked = false
+    expect(await service.request(send)).toMatchObject({ ok: true })
+    const turn = (await completed(id, 2)).turns.at(-1)!
     expect(turn.executionInput).toEqual(input)
     expect(turn.assistantText).toContain(
       `Current request:\nContinue\n\nImmutable accepted Idea input ${input.id}`
     )
     expect(turn.assistantText).not.toContain('Later unrelated scope')
+    const workspace = await projects.workspaces.directory(plannedItemId)
     expect(turn.assistantText).toContain(
       join(workspace, 'plan-method', 'SKILL.md').replaceAll('\\', '\\\\')
     )
-    await service.flush()
-    await writeFile(
-      join(workspace, 'plan-method', 'SKILL.md'),
-      '# Newly reviewed implementation method'
-    )
+  })
+
+  test('keeps its accepted scope when a changed implementation method restarts it', async () => {
+    const id = await implement()
+    await changeScope('Later unrelated scope')
+    const workspace = await projects.workspaces.directory(plannedItemId)
+    const content = '# Newly reviewed implementation method'
+    await writeFile(join(workspace, 'plan-method', 'SKILL.md'), content)
     expect(
-      await service.request({
-        action: 'send',
-        conversationId: implementationId,
-        prompt: 'Continue'
-      })
+      await service.request({ action: 'send', conversationId: id, prompt: 'Continue' })
     ).toMatchObject({ ok: false, error: expect.stringContaining('changed') })
-    await persistence.update((state) => ({
-      ok: true,
-      value: {
-        ...state,
-        projects: state.projects.map((project) => ({
-          ...project,
-          skillPreset: {
-            name: 'Matt',
-            version: 1,
-            revision: 1,
-            selections: { implementation: catalog[0] }
-          }
-        }))
-      }
-    }))
-    const restarted = await service.request({
-      action: 'restartMethod',
-      conversationId: implementationId
+    await selectPreset('implementation')
+    expect(await service.request({ action: 'restartMethod', conversationId: id })).toMatchObject({
+      ok: true
     })
-    if (!restarted.ok) throw new Error(JSON.stringify(restarted))
-    await completed(implementationId)
-    await service.flush()
-    const changed = await persistence.load()
-    if (!changed.ok) throw new Error('State missing')
-    const runs = changed.value.workItems[0].implementationRuns
-    expect(runs).toHaveLength(2)
-    expect(runs[0].executionInput).toEqual(input)
-    expect(runs[1].executionInput?.id).not.toBe(input.id)
-    expect(runs[1].executionInput?.problem).toBe('Original problem')
-    expect(runs[1].executionInput?.methods.implementation.selected[0].files[0].content).toBe(
-      '# Newly reviewed implementation method'
-    )
-    await writeFile(join(repository, 'plan-method', 'SKILL.md'), '# Newly reviewed planning method')
-    await persistence.update((state) => ({
-      ok: true,
-      value: {
-        ...state,
-        projects: state.projects.map((project) => ({
-          ...project,
-          skillPreset: {
-            name: 'Matt',
-            version: 1,
-            revision: 2,
-            selections: { implementation: catalog[0], planning: catalog[0] }
-          }
-        }))
-      }
-    }))
+    await completed(id, 2)
+    const [first, second, ...others] = await runs()
+    expect(others).toEqual([])
+    expect(first.executionInput).toEqual(input)
+    expect(second.executionInput?.id).not.toBe(input.id)
+    expect(second.executionInput?.problem).toBe('Original problem')
+    expect(second.executionInput?.methods.implementation.selected[0].files[0].content).toBe(content)
+  })
+
+  test('takes its current scope when a changed planning method restarts planning', async () => {
+    await implement()
+    const before = await runs()
+    const id = await startPlanning()
+    await changeScope('Later accepted scope')
+    const content = '# Newly reviewed planning method'
+    await writeFile(join(repository, 'plan-method', 'SKILL.md'), content)
+    await selectPreset('planning')
     expect(
-      await service.request({
-        action: 'send',
-        conversationId: planning.conversation.id,
-        prompt: 'Refine scope'
-      })
+      await service.request({ action: 'send', conversationId: id, prompt: 'Refine scope' })
     ).toMatchObject({ ok: false, error: expect.stringContaining('changed') })
-    const planningRestart = await service.request({
-      action: 'restartMethod',
-      conversationId: planning.conversation.id
+    expect(await service.request({ action: 'restartMethod', conversationId: id })).toMatchObject({
+      ok: true
     })
-    if (!planningRestart.ok) throw new Error(JSON.stringify(planningRestart))
-    const { turns } = await completed(planning.conversation.id, 3)
+    const { turns } = await completed(id, 2)
     expect(turns[0].executionInput).toEqual(input)
-    const nextInput = turns.at(-1)!.executionInput!
-    expect(nextInput.id).not.toBe(input.id)
-    expect(nextInput.problem).toBe('Later unrelated scope')
-    expect(nextInput.methods.planning.selected[0].files[0].content).toBe(
-      '# Newly reviewed planning method'
-    )
-    await service.flush()
-    const final = await persistence.load()
-    if (!final.ok) throw new Error('State missing')
-    expect(final.value.workItems[0].implementationRuns).toEqual(runs)
-  } finally {
-    await service?.flush()
-    await Promise.all(children.map((child) => child.stop()))
-    await rm(directory, { recursive: true, force: true })
-  }
-}, 45_000)
+    const next = turns.at(-1)!.executionInput!
+    expect(next.id).not.toBe(input.id)
+    expect(next.problem).toBe('Later accepted scope')
+    expect(next.methods.planning.selected[0].files[0].content).toBe(content)
+    expect(await runs()).toEqual(before)
+  })
+})

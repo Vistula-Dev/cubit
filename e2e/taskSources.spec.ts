@@ -1,8 +1,14 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { expect } from '@playwright/test'
+import { expect, type Locator } from '@playwright/test'
 import type { WorkItemData } from '../src/shared/projects'
-import { changeFakeClickUp, installFakeClickUp } from './support/fakeClickUp'
+import type { ClickUpTask } from '../src/main/integrations/clickup/clickUpTask'
+import {
+  changeFakeClickUp,
+  importFakeClickUpTask,
+  installFakeClickUp,
+  readFakeClickUp
+} from './support/fakeClickUp'
 import { installFakeGitHub } from './support/fakeGitHub'
 import { createRepository, git } from './support/repository'
 import type { ClickUpReply, ClickUpRequest } from '../src/shared/integrations/clickup/contracts'
@@ -199,156 +205,56 @@ test('ClickUp journey connects, previews publication and import, and retains off
   ).toContain('Only the accepted local scope.')
 })
 
-test('ClickUp editors share local fields and protect explicit uploads, refresh conflicts and closing drafts', async () => {
-  await createWorkItem('Imported task')
+/** Makes the app record the current moment as some minutes ago, until the returned call. */
+async function shiftMainClock(minutes: number): Promise<void> {
+  await app!.evaluate((_electron, offset) => {
+    const real = (Reflect.get(globalThis, '__realDate') ?? Date) as DateConstructor
+    Reflect.set(globalThis, '__realDate', real)
+    globalThis.Date = offset
+      ? new Proxy(real, {
+          construct: (target, args) =>
+            args.length ? Reflect.construct(target, args) : new target(real.now() + offset)
+        })
+      : real
+  }, minutes * 60_000)
+}
+
+const remoteTask = (): Promise<ClickUpTask> => readFakeClickUp(app!, 'incoming1')
+
+async function savedItem(): Promise<WorkItemData> {
+  return page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return state.workItems[0]
+  })
+}
+
+/** Opens a Work Item that was imported from ClickUp six minutes ago. */
+async function openImportedTask(): Promise<
+  Record<'details' | 'name' | 'description' | 'upload' | 'discard' | 'status', Locator>
+> {
+  await createAndOpenProject()
+  await installFakeClickUp(app!, {
+    name: 'Imported task',
+    markdown_description: 'A **formatted** description',
+    priority: { priority: 'high' }
+  })
+  await shiftMainClock(-6)
+  await importFakeClickUpTask(page, 'incoming1', { implementing: 'building' })
+  await shiftMainClock(0)
+  await page.getByRole('main').getByText('Imported task', { exact: true }).click()
   const details = page.getByRole('region', { name: 'Work item details', exact: true })
-  if (!(await details.isVisible()))
-    await page.getByRole('button', { name: 'Imported task draft', exact: true }).press('Enter')
-  await expect(details.getByText('· Local', { exact: true })).toBeVisible()
-  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
-  if (!state.ok) throw new Error(state.error)
-  const item = state.workItems[0]
-  item.description = 'A **formatted** description'
-  state.projects[0].taskSource = {
-    vendor: 'clickup',
-    accountId: 7,
-    commentFallback: false,
-    lists: [
-      {
-        id: '100',
-        name: 'Tasks',
-        statuses: ['open', 'building', 'done'],
-        mappings: { implementing: 'building' }
-      }
-    ]
-  }
-  item.externalTask = {
-    vendor: 'clickup',
-    id: 'abc123',
-    accountId: 7,
-    listId: '100',
-    listIds: ['100'],
-    keptRoute: null,
-    url: 'https://app.clickup.com/t/abc123',
-    status: 'open',
-    assignees: [{ id: 7, name: 'Alex' }],
-    priority: 'high',
-    dueDate: null,
-    syncedAt: new Date(Date.now() - 6 * 60_000).toISOString(),
-    availability: 'assigned',
-    notice: null,
-    keptAssignment: null,
-    touched: false,
-    archived: false,
-    lastEvent: null,
-    postedPRs: [],
-    writeError: null
-  }
-  await app!.evaluate(({ ipcMain, BrowserWindow }, state) => {
-    const item = state.workItems[0]
-    const broadcast = (): void => {
-      for (const window of BrowserWindow.getAllWindows()) {
-        window.webContents.send('projects:changed', state)
-        window.webContents.send('integrations:clickup-changed')
-      }
-    }
-    ipcMain.removeHandler('projects:request')
-    ipcMain.handle('projects:request', (_event, request) => {
-      if (request.action === 'editWorkItem') {
-        if (request.name !== item.name || request.description !== item.description)
-          return { ok: false, error: 'Shared content must be uploaded explicitly.' }
-        item.assistanceMode = request.assistanceMode
-      }
-      if (request.action === 'moveWorkItem') {
-        item.timeline.push({
-          id: crypto.randomUUID(),
-          timestamp: new Date().toISOString(),
-          type: 'moved_to_implementing',
-          description: 'Moved to Implementing.'
-        })
-        broadcast()
-      }
-      return state
-    })
-    ipcMain.removeHandler('integrations:clickup')
-    ipcMain.handle('integrations:clickup', (_event, request: ClickUpRequest) => {
-      if (request.action === 'refresh') {
-        item.name = 'Remote title'
-        item.description = 'Remote **description**'
-        item.externalTask!.syncedAt = new Date().toISOString()
-        broadcast()
-      }
-      if (request.action === 'edit') {
-        if (request.name === 'Rejected title')
-          return { ok: false, error: 'Upload failed. Try again.' }
-        if (
-          request.baseline.name !== item.name ||
-          request.baseline.description !== item.description
-        )
-          return { ok: false, error: 'This task changed in ClickUp. Your draft is retained.' }
-        item.name = request.name
-        item.description = request.description
-        if (request.status !== undefined) item.externalTask!.status = request.status
-        if (request.priority !== undefined)
-          item.externalTask!.priority =
-            request.priority === null
-              ? null
-              : ['urgent', 'high', 'normal', 'low'][request.priority - 1]
-        if (request.dueDate !== undefined)
-          item.externalTask!.dueDate = request.dueDate === null ? null : String(request.dueDate)
-        if (request.assigneeIds !== undefined)
-          item.externalTask!.assignees = request.assigneeIds.map((id) => ({
-            id,
-            name: id === 7 ? 'Alex' : 'Pat'
-          }))
-        broadcast()
-      }
-      return {
-        ok: true,
-        account: { id: 7, name: 'Alex' },
-        projects: state.projects.map(({ id, name, taskSource }) => ({
-          id,
-          name,
-          binding: taskSource
-        })),
-        items: [
-          {
-            id: item.id,
-            projectId: item.projectId,
-            name: item.name,
-            description: item.description,
-            task: item.externalTask
-          }
-        ],
-        publications: [],
-        history: [],
-        localItems: [],
-        refreshError: null,
-        nextRefreshAt: null,
-        ...(request.action === 'taskOptions' && {
-          taskOptions: {
-            statuses: ['open', 'building', 'done'],
-            members: [
-              { id: 7, name: 'Alex' },
-              { id: 8, name: 'Pat' }
-            ],
-            multipleAssignees: true
-          }
-        })
-      }
-    })
-    broadcast()
-  }, state)
   const name = details.getByRole('textbox', { name: 'Name', exact: true })
   const description = details.getByRole('textbox', { name: 'Description', exact: true })
   const upload = details.getByRole('button', { name: 'Upload ClickUp task changes', exact: true })
   const discard = details.getByRole('button', { name: 'Discard ClickUp task changes', exact: true })
-  const savedItem = async (): Promise<WorkItemData> =>
-    page.evaluate(async () => {
-      const state = await window.api.projects.request({ action: 'state' })
-      if (!state.ok) throw new Error(state.error)
-      return state.workItems[0]
-    })
+  const status = details.getByRole('combobox', { name: 'ClickUp status', exact: true })
+  await expect(status).toBeEnabled()
+  return { details, name, description, upload, discard, status }
+}
+
+test('ClickUp editors share local fields and upload only reviewed changes', async () => {
+  const { details, name, description, upload, discard, status } = await openImportedTask()
   await expect(details.getByText('· ClickUp', { exact: true })).toBeVisible()
   await expect(description.locator('strong')).toHaveText('formatted')
   await expect(details.getByRole('img', { name: 'Assigned', exact: true })).toBeVisible()
@@ -358,12 +264,10 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   await expect(details.getByRole('combobox', { name: 'Priority', exact: true })).toHaveValue('High')
   await expect(details.getByRole('link', { name: 'Open in ClickUp' })).toHaveAttribute(
     'href',
-    item.externalTask.url
+    'https://app.clickup.com/t/incoming1'
   )
   await expect(upload).toBeDisabled()
   await expect(discard).toBeDisabled()
-  const status = details.getByRole('combobox', { name: 'ClickUp status', exact: true })
-  await expect(status).toBeEnabled()
   await expect(status).toHaveValue('Open')
   const assignees = details.getByRole('button', { name: 'Assignees', exact: true })
   const priorityField = details.getByRole('combobox', { name: 'Priority', exact: true })
@@ -389,12 +293,19 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   await name.fill('Draft title')
   await description.fill('Draft description')
   await description.blur()
-  expect((await savedItem()).name).toBe('Imported task')
-  expect((await savedItem()).description).toBe('A **formatted** description')
+  expect(await remoteTask()).toMatchObject({
+    name: 'Imported task',
+    markdown_description: 'A **formatted** description'
+  })
   await details.getByRole('switch', { name: 'Assistance mode' }).check()
   await expect.poll(async () => (await savedItem()).assistanceMode).toBe(true)
   await expect(name).toHaveValue('Draft title')
-  expect((await savedItem()).name).toBe('Imported task')
+  expect((await remoteTask()).name).toBe('Imported task')
+  await changeFakeClickUp(
+    app!,
+    { name: 'Remote title', description: 'Remote **description**' },
+    'incoming1'
+  )
   await details.getByRole('button', { name: 'Refresh ClickUp task' }).click()
   await expect(freshness).toHaveText(/^ClickUp: current · Last refreshed: /)
   await expect(name).toHaveValue('Draft title')
@@ -407,6 +318,7 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   expect((await warning.boundingBox())!.x).toBeGreaterThan((await discard.boundingBox())!.x)
   await upload.click()
   await expect(details.getByRole('alert')).toContainText('This task changed in ClickUp')
+  await details.getByRole('button', { name: 'Discard approved edit', exact: true }).click()
   await discard.click()
   await expect(name).toHaveValue('Remote title')
   await expect(description.locator('strong')).toHaveText('description')
@@ -415,13 +327,15 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   await description.fill('Uploaded description')
   await upload.click()
   await expect(upload).toBeDisabled()
-  expect((await savedItem()).name).toBe('Uploaded title')
-  expect((await savedItem()).description.trim()).toBe('Uploaded description')
+  await expect.poll(async () => (await savedItem()).name).toBe('Uploaded title')
+  const uploaded = await remoteTask()
+  expect(uploaded.name).toBe('Uploaded title')
+  expect(uploaded.markdown_description!.trim()).toBe('Uploaded description')
   await status.click()
   await page.getByRole('option', { name: 'Building', exact: true }).click()
   await status.blur()
   await expect(upload).toBeEnabled()
-  expect((await savedItem()).externalTask!.status).toBe('open')
+  expect((await remoteTask()).status.status).toBe('open')
   const dueDate = details.locator('input[type="date"]')
   await dueDate.fill('2026-11-12')
   await dueDate.blur()
@@ -433,18 +347,19 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   await priority.click()
   await page.getByRole('option', { name: 'Low', exact: true }).click()
   await priority.blur()
-  const beforeUpload = (await savedItem()).externalTask!
-  expect(beforeUpload.status).toBe('open')
-  expect(beforeUpload.dueDate).toBeNull()
+  const beforeUpload = await remoteTask()
+  expect(beforeUpload.status.status).toBe('open')
+  expect(beforeUpload.due_date).toBeUndefined()
   expect(beforeUpload.assignees.map(({ id }) => id)).toEqual([7])
-  expect(beforeUpload.priority).toBe('high')
+  expect(beforeUpload.priority?.priority).toBe('high')
   await upload.click()
-  await expect(upload).toBeDisabled()
-  const uploadedMetadata = (await savedItem()).externalTask!
-  expect(uploadedMetadata.status).toBe('building')
-  expect(uploadedMetadata.dueDate).toBe(String(new Date('2026-11-12T04:00:00').getTime()))
+  await expect.poll(async () => (await remoteTask()).status.status).toBe('building')
+  await expect(status).toHaveValue('Building')
+  const uploadedMetadata = await remoteTask()
+  expect(uploadedMetadata.status.status).toBe('building')
+  expect(uploadedMetadata.due_date).toBe(String(new Date('2026-11-12T04:00:00').getTime()))
   expect(uploadedMetadata.assignees.map(({ id }) => id)).toEqual([7, 8])
-  expect(uploadedMetadata.priority).toBe('low')
+  expect(uploadedMetadata.priority?.priority).toBe('low')
   await details.getByRole('button', { name: 'Assignees', exact: true }).click()
   await details.getByRole('button', { name: 'Clear assignees', exact: true }).click()
   await details.getByRole('button', { name: 'Assign me', exact: true }).click()
@@ -460,15 +375,22 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   await expect(upload).toBeDisabled()
   await expect(details.getByRole('button', { name: 'Save metadata', exact: true })).toHaveCount(0)
   await expect(details.getByText(/Last successful refresh:/)).toHaveCount(0)
+})
+
+test('ClickUp drafts survive a failed upload on closing and follow a mapped stage', async () => {
+  const { details, name, upload, status } = await openImportedTask()
   await name.fill('Rejected title')
-  await page.getByRole('button', { name: 'Close Uploaded title', exact: true }).click()
+  await changeFakeClickUp(app!, { offline: true })
+  await page.getByRole('button', { name: 'Close Imported task', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Unuploaded tracker changes', exact: true })
   await dialog.getByRole('button', { name: 'Upload', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('Upload failed')
+  await expect(dialog.getByRole('alert')).toContainText('ClickUp could not be reached')
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(name).toHaveValue('Rejected title')
+  await changeFakeClickUp(app!, { offline: false })
+  await details.getByRole('button', { name: 'Discard approved edit', exact: true }).click()
   await name.fill('Closing title')
-  await page.getByRole('button', { name: 'Close Uploaded title', exact: true }).click()
+  await page.getByRole('button', { name: 'Close Imported task', exact: true }).click()
   await dialog.getByRole('button', { name: 'Upload', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(details).toHaveCount(0)
@@ -492,23 +414,37 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
   await page.evaluate(async () => {
     const state = await window.api.projects.request({ action: 'state' })
     if (!state.ok) throw new Error(state.error)
+    const [{ id }] = state.workItems
+    // An assisted Work Item moves only through its stages.
+    const { name, description } = state.workItems[0]
     await window.api.projects.request({
-      action: 'moveWorkItem',
-      workItemId: state.workItems[0].id,
-      lifecycleState: 'implementing',
-      itemOrder: {}
+      action: 'editWorkItem',
+      workItemId: id,
+      name,
+      description,
+      assistanceMode: false
     })
+    const moved = await window.api.projects.request({
+      action: 'moveWorkItem',
+      workItemId: id,
+      lifecycleState: 'implementing',
+      itemOrder: { implementing: [id] }
+    })
+    if (!moved.ok) throw new Error(moved.error)
   })
   await expect(status).toBeDisabled()
-  await expect(status).toHaveValue('Building')
   await expect(upload).toBeDisabled()
   await details.getByRole('img', { name: 'ClickUp status', exact: true }).hover()
   await expect(page.getByRole('tooltip', { name: /controlled by the mapping/ })).toBeVisible()
   await name.fill('Mapped content edit')
   await upload.click()
   await expect(upload).toBeDisabled()
-  expect((await savedItem()).name).toBe('Mapped content edit')
-  expect((await savedItem()).externalTask!.status).toBe('building')
+  await expect.poll(async () => (await remoteTask()).name).toBe('Mapped content edit')
+  // ClickUp learns the mapped status on the next refresh.
+  expect((await remoteTask()).status.status).toBe('open')
+  await details.getByRole('button', { name: 'Refresh ClickUp task' }).click()
+  await expect.poll(async () => (await remoteTask()).status.status).toBe('building')
+  await expect(status).toHaveValue('Building')
 })
 
 test('ClickUp project settings add and remove lists in a table and save independent mappings with a shared comment toggle', async () => {

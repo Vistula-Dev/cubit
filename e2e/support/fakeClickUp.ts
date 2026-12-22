@@ -1,5 +1,6 @@
-import type { ElectronApplication } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
 import type { ClickUpTask } from '../../src/main/integrations/clickup/clickUpTask'
+import type { TaskSourceList } from '../../src/shared/integrations/taskSources/externalTask'
 
 interface FakeClickUp {
   offline: boolean
@@ -7,9 +8,12 @@ interface FakeClickUp {
   creates: number
 }
 
-/** Answers the ClickUp requests of the running app from memory. */
-export async function installFakeClickUp(app: ElectronApplication): Promise<void> {
-  await app.evaluate(({ safeStorage }) => {
+/** Answers the ClickUp requests of the running app from memory, starting with the task `incoming1`. */
+export async function installFakeClickUp(
+  app: ElectronApplication,
+  incoming: Partial<ClickUpTask> = {}
+): Promise<void> {
+  await app.evaluate(({ safeStorage }, incoming) => {
     // Linux runners have no keychain, so the token is only obscured.
     Object.assign(safeStorage, {
       isEncryptionAvailable: () => true,
@@ -25,7 +29,8 @@ export async function installFakeClickUp(app: ElectronApplication): Promise<void
       list: { id: '100' },
       team_id: 'workspace1',
       assignees: [{ id: 7, username: 'Alex' }],
-      status: { status: 'open' }
+      status: { status: 'open' },
+      ...incoming
     })
     Reflect.set(globalThis, '__fakeClickUp', remote)
     const realFetch = globalThis.fetch
@@ -42,7 +47,7 @@ export async function installFakeClickUp(app: ElectronApplication): Promise<void
           name: 'Team delivery',
           permission_level: 'create',
           space: { id: 'space1' },
-          statuses: [{ status: 'open' }, { status: 'done' }]
+          statuses: [{ status: 'open' }, { status: 'building' }, { status: 'done' }]
         }
       else if (path === 'team')
         body = {
@@ -106,21 +111,70 @@ export async function installFakeClickUp(app: ElectronApplication): Promise<void
       }
       return new Response(JSON.stringify(body))
     }
-  })
+  }, incoming)
+}
+
+/** What ClickUp holds for a task, whatever Cubit shows. */
+export function readFakeClickUp(app: ElectronApplication, taskId: string): Promise<ClickUpTask> {
+  return app.evaluate(
+    (_electron, taskId) =>
+      (Reflect.get(globalThis, '__fakeClickUp') as FakeClickUp).tasks.get(taskId)!,
+    taskId
+  )
+}
+
+/** Connects the account and the List that holds the fake tasks, and imports one of them. */
+export async function importFakeClickUpTask(
+  page: Page,
+  taskId: string,
+  mappings: TaskSourceList['mappings']
+): Promise<void> {
+  await page.evaluate(
+    async ({ taskId, mappings }) => {
+      const { request } = window.api.integrations.clickup
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      const projectId = state.projects[0].id
+      const connected = await request({ action: 'connect', token: 'pk_e2e_token' })
+      if (!connected.ok) throw new Error(connected.error)
+      const found = await request({ action: 'lists', ids: ['100'] })
+      if (!found.ok) throw new Error(found.error)
+      const bound = await request({
+        action: 'bind',
+        projectId,
+        binding: {
+          vendor: 'clickup',
+          accountId: connected.account!.id,
+          lists: found.lists.map((list) => ({ ...list, mappings })),
+          commentFallback: false
+        }
+      })
+      if (!bound.ok) throw new Error(bound.error)
+      const reviewed = await request({ action: 'previewLink', projectId, taskId })
+      if (!reviewed.ok) throw new Error(reviewed.error)
+      const linked = await request({ action: 'link', preview: reviewed.linkPreview })
+      if (!linked.ok) throw new Error(linked.error)
+    },
+    { taskId, mappings }
+  )
 }
 
 export async function changeFakeClickUp(
   app: ElectronApplication,
-  change: { offline?: boolean; name?: string; description?: string; status?: string }
+  change: { offline?: boolean; name?: string; description?: string; status?: string },
+  taskId = 'created1'
 ): Promise<void> {
-  await app.evaluate((_electron, change) => {
-    const remote = Reflect.get(globalThis, '__fakeClickUp') as FakeClickUp
-    if (change.offline !== undefined) remote.offline = change.offline
-    const task = remote.tasks.get('created1')
-    if (task) {
-      if (change.name !== undefined) task.name = change.name
-      if (change.description !== undefined) task.markdown_description = change.description
-      if (change.status !== undefined) task.status.status = change.status
-    }
-  }, change)
+  await app.evaluate(
+    (_electron, { change, taskId }) => {
+      const remote = Reflect.get(globalThis, '__fakeClickUp') as FakeClickUp
+      if (change.offline !== undefined) remote.offline = change.offline
+      const task = remote.tasks.get(taskId)
+      if (task) {
+        if (change.name !== undefined) task.name = change.name
+        if (change.description !== undefined) task.markdown_description = change.description
+        if (change.status !== undefined) task.status.status = change.status
+      }
+    },
+    { change, taskId }
+  )
 }

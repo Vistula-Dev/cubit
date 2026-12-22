@@ -1,5 +1,5 @@
 import { Group, Stack, Text } from '@mantine/core'
-import { useIntersection } from '@mantine/hooks'
+import { useOnScreen } from '../../utils/useOnScreen'
 import { GitBranchIcon } from '@phosphor-icons/react'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
 import type {
@@ -81,8 +81,7 @@ function WorkItemGitHubStatus({
 
 export function GitHubWorkItem(scope: GitHubWorkItemProps): React.JSX.Element {
   const { projectId, workItemId } = scope
-  const { ref, entry } = useIntersection<HTMLDivElement>()
-  const visible = !!entry?.isIntersecting
+  const { ref, onScreen: visible } = useOnScreen()
   const { reply, refresh } = useGitHubResource(
     { action: 'syncWorkItem', projectId, workItemId },
     60000,

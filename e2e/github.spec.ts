@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { expect } from '@playwright/test'
+import { expect, type Locator } from '@playwright/test'
 import type {
   GitHubBranchPublicationStatus,
   GitHubPullRequest,
@@ -11,7 +11,7 @@ import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import { ProjectService } from '../src/main/projects/ProjectService'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
-import { changeFakeGitHub, installFakeGitHub } from './support/fakeGitHub'
+import { changeFakeGitHub, installFakeGitHub, type FakeGitHubState } from './support/fakeGitHub'
 import { connectGitHubRemote, createRepository, git, writeFiles } from './support/repository'
 import { createWorkItem } from './support/steps'
 
@@ -35,14 +35,17 @@ test('GitHub summary shows empty branch and PR states and keeps details availabl
   ).toHaveAttribute('aria-selected', 'true')
 })
 
-/** Implements the only Work Item while the app is closed, as an accepted Run leaves it. */
-async function acceptImplementation(files: Record<string, string>, title: string): Promise<string> {
+/** Creates the branch and worktree of the only Work Item while the app is closed. */
+async function prepareWorkspace(): Promise<string> {
   const persistence = new PersistenceService(userData)
   const state = await persistence.load()
   if (!state.ok) throw new Error(state.error.message)
-  const workspaces = new ProjectService(persistence).workspaces
-  const { id } = state.value.workItems[0]
-  const cwd = await workspaces.prepare(id)
+  return new ProjectService(persistence).workspaces.prepare(state.value.workItems[0].id)
+}
+
+/** Implements the only Work Item while the app is closed, as an accepted Run leaves it. */
+async function acceptImplementation(files: Record<string, string>, title: string): Promise<string> {
+  const cwd = await prepareWorkspace()
   await writeFiles(cwd, files)
   git(cwd, 'add', '.')
   git(cwd, 'commit', '-m', title)
@@ -52,12 +55,24 @@ async function acceptImplementation(files: Record<string, string>, title: string
     description: 'Implementation accepted.',
     payload: { output: 'Implemented.', commit, message: title }
   })
-  const saved = await persistence.update(({ workItems: [item], ...rest }) => ({
+  const saved = await new PersistenceService(userData).update(({ workItems: [item], ...rest }) => ({
     ok: true,
     value: { ...rest, workItems: [{ ...item, timeline: [...item.timeline, accepted] }] }
   }))
   if (!saved.ok) throw new Error(saved.error.message)
   return commit
+}
+
+const emptyGitHub: FakeGitHubState = {
+  repository: {
+    id: 5,
+    name: 'repo',
+    owner: { login: 'octocat' },
+    default_branch: 'dev',
+    permissions: { push: true }
+  },
+  issues: [],
+  pullRequests: []
 }
 
 test('GitHub integration reuses the CLI account, pushes the branch, and creates a draft PR', async () => {
@@ -74,18 +89,7 @@ test('GitHub integration reuses the CLI account, pushes the branch, and creates 
     'Implement feature with a very long commit title that must truncate inside the expandable commit card instead of scrolling horizontally'
   )
   await launchApp()
-  await installFakeGitHub(app!, {
-    repository: {
-      id: 5,
-      name: 'repo',
-      owner: { login: 'octocat' },
-      default_branch: 'dev',
-      permissions: { push: true }
-    },
-    bare,
-    issues: [],
-    pullRequests: []
-  })
+  await installFakeGitHub(app!, { ...emptyGitHub, bare })
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
   await settings.getByRole('tab', { name: 'Integrations', exact: true }).click()
@@ -760,55 +764,9 @@ test('GitHub setup shows sign-in before loading repository branches', async () =
   ).toHaveValue('dev')
 })
 
-test('GitHub branch publication shares all states across the main window and sidebar', async () => {
-  await app!.evaluate(({ ipcMain, BrowserWindow }) => {
-    BrowserWindow.getAllWindows()[0].setSize(1600, 1000)
-    const fixture = {
-      state: 'unpublished' as GitHubBranchPublicationStatus['state'],
-      createdPRs: 0,
-      acceptedPushes: 0
-    }
-    ;(
-      globalThis as unknown as { branchPublicationFixture: typeof fixture }
-    ).branchPublicationFixture = fixture
-    const publication = (): GitHubBranchPublicationStatus => ({
-      state: fixture.state,
-      branch: 'cubit/publication-states',
-      localCommit: (fixture.state === 'unpushed' ? 'b' : 'a').repeat(40),
-      remoteCommit: ['published', 'unpushed'].includes(fixture.state) ? 'a'.repeat(40) : null,
-      ...(fixture.state === 'failed'
-        ? { error: 'Push failed. Your local work is preserved.' }
-        : {}),
-      ...(fixture.state === 'unknown'
-        ? { error: 'Remote status is unavailable. Check your connection.' }
-        : {})
-    })
-    ipcMain.removeHandler('integrations:github')
-    ipcMain.handle('integrations:github', async (_event, request: GitHubRequest) => {
-      switch (request.action) {
-        case 'syncWorkItem':
-          return {
-            ok: true,
-            connected: true,
-            branch: 'cubit/publication-states',
-            pullRequest: null
-          }
-        case 'branchStatus':
-          return { ok: true, publication: publication() }
-        case 'preview':
-          return { ok: false, error: 'Accept the implementation before publishing its changes.' }
-        case 'publish':
-          fixture.acceptedPushes++
-          return { ok: false, error: 'Changes must remain manual.' }
-        case 'createPullRequest':
-          fixture.createdPRs++
-          return { ok: false, error: 'PR creation must remain manual.' }
-        default:
-          return { ok: false, error: 'Unexpected fixture command' }
-      }
-    })
-  })
-  await createWorkItem('Publication states')
+/** The branch publication as the Work Item and the supporting panel show it. */
+async function branchViews(): Promise<{ main: Locator; sidebar: Locator }> {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000))
   const main = page.getByRole('main').getByRole('region', { name: 'Work Item GitHub', exact: true })
   const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   const showRight = page.getByRole('button', {
@@ -817,44 +775,94 @@ test('GitHub branch publication shares all states across the main window and sid
   })
   if (await showRight.count()) await showRight.click()
   await right.getByRole('tab', { name: 'GitHub Pull Request', exact: true }).click()
-  const sidebar = right.getByRole('region', { name: 'Work Item GitHub', exact: true })
-  for (const view of [main, sidebar])
-    await expect(view.getByText('Unpublished', { exact: true })).toBeVisible()
-  await expect(main.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
-  await expect(main).toContainText('Accept the implementation before publishing its changes.')
-  await expect(sidebar.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
-  for (const [state, label] of [
-    ['failed', 'Publish failed'],
-    ['publishing', 'Publishing'],
-    ['published', 'Published'],
-    ['unpushed', 'Published (changes not pushed)'],
-    ['unknown', 'Status unavailable']
-  ] as const) {
-    await app!.evaluate((_electron, state) => {
-      ;(
-        globalThis as unknown as { branchPublicationFixture: { state: string } }
-      ).branchPublicationFixture.state = state
-    }, state)
+  // A view that is scrolled out of sight does not refresh.
+  await main.scrollIntoViewIfNeeded()
+  return { main, sidebar: right.getByRole('region', { name: 'Work Item GitHub', exact: true }) }
+}
+
+test('GitHub branch status follows the remote branch in the main window and sidebar', async () => {
+  test.setTimeout(60_000)
+  const repository = await createRepository({ 'README.md': 'Example\n' })
+  const bare = connectGitHubRemote(repository, 'octocat/repo', ['main', 'dev'])
+  await createWorkItem('Publication states', repository)
+  await closeApp()
+  const workspace = await prepareWorkspace()
+  await launchApp()
+  await installFakeGitHub(app!, { ...emptyGitHub, bare })
+  await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const bound = await window.api.integrations.github.request({
+      action: 'bind',
+      projectId: state.projects[0].id,
+      remote: 'origin',
+      baseBranch: 'dev'
+    })
+    if (!bound.ok) throw new Error(bound.error)
+  })
+  const { main, sidebar } = await branchViews()
+  const expectStatus = async (label: string): Promise<void> => {
     await sidebar.getByRole('button', { name: 'Refresh branch status', exact: true }).click()
     for (const view of [main, sidebar])
       await expect(view.getByText(label, { exact: true })).toBeVisible()
-    if (state === 'failed')
-      for (const view of [main, sidebar])
-        await expect(view).toContainText('Push failed. Your local work is preserved.')
-    if (state === 'published')
-      await page.screenshot({
-        path: join(process.cwd(), 'output', 'playwright', 'github-branch-publication.png')
-      })
   }
-  const counts = await app!.evaluate(
-    () =>
-      (
-        globalThis as unknown as {
-          branchPublicationFixture: { createdPRs: number; acceptedPushes: number }
-        }
-      ).branchPublicationFixture
-  )
-  expect(counts).toMatchObject({ createdPRs: 0, acceptedPushes: 0 })
+  await expectStatus('Unpublished')
+  for (const view of [main, sidebar])
+    await expect(view.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()
+  await expect(main).toContainText('Accept the implementation before publishing its changes.')
+
+  const branch = git(workspace, 'branch', '--show-current')
+  git(workspace, 'push', bare, `HEAD:refs/heads/${branch}`)
+  const published = git(workspace, 'rev-parse', 'HEAD')
+  await expectStatus('Published')
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-branch-publication.png')
+  })
+
+  await writeFiles(workspace, { 'README.md': 'Not accepted yet\n' })
+  await expectStatus('Published (changes not pushed)')
+
+  git(repository, 'config', 'core.sshCommand', 'exit 1 #')
+  await expectStatus('Status unavailable')
+  for (const view of [main, sidebar])
+    await expect(view).toContainText('Could not verify the remote branch.')
+
+  expect(git(bare, 'rev-parse', `refs/heads/${branch}`)).toBe(published)
+})
+
+test('GitHub shows a running and a failed automatic branch publication in both views', async () => {
+  // Automatic publication starts with an implementation, so its two brief states are given here.
+  await app!.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+      if (request.action === 'syncWorkItem')
+        return { ok: true, connected: true, branch: 'cubit/publication-states', pullRequest: null }
+      if (request.action !== 'branchStatus') return { ok: false, error: 'Not part of this test.' }
+      return {
+        ok: true,
+        publication: {
+          state: 'publishing',
+          branch: 'cubit/publication-states',
+          localCommit: 'a'.repeat(40),
+          remoteCommit: null,
+          ...(Reflect.get(globalThis, '__publication') as object | undefined)
+        } satisfies GitHubBranchPublicationStatus
+      }
+    })
+  })
+  await createWorkItem('Publication states')
+  const { main, sidebar } = await branchViews()
+  for (const view of [main, sidebar])
+    await expect(view.getByText('Publishing', { exact: true })).toBeVisible()
+  await app!.evaluate(() => {
+    const error = 'Push failed. Your local work is preserved.'
+    Reflect.set(globalThis, '__publication', { state: 'failed', error })
+  })
+  await sidebar.getByRole('button', { name: 'Refresh branch status', exact: true }).click()
+  for (const view of [main, sidebar]) {
+    await expect(view.getByText('Publish failed', { exact: true })).toBeVisible()
+    await expect(view).toContainText('Push failed. Your local work is preserved.')
+  }
 })
 
 test('GitHub hidden task views stop background requests and visible views poll at most twice a minute', async () => {
