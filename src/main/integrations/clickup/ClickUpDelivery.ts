@@ -26,15 +26,23 @@ import type { ClickUpClient } from './ClickUpClient.ts'
  * accepted execution input.
  */
 export class ClickUpDelivery {
+  private readonly credentials: TaskSourceCredentials
+  private readonly client: ClickUpClient
+  private readonly pullRequest: (item: WorkItemData) => Promise<string | null>
+  private readonly edit: (command: TaskEdit) => Promise<void>
   private readonly saved: SavedState
 
   constructor(
     persistence: PersistenceService,
-    private readonly credentials: TaskSourceCredentials,
-    private readonly client: ClickUpClient,
-    private readonly pullRequest: (item: WorkItemData) => Promise<string | null>,
-    private readonly edit: (command: TaskEdit) => Promise<void>
+    credentials: TaskSourceCredentials,
+    client: ClickUpClient,
+    pullRequest: (item: WorkItemData) => Promise<string | null>,
+    edit: (command: TaskEdit) => Promise<void>
   ) {
+    this.credentials = credentials
+    this.client = client
+    this.pullRequest = pullRequest
+    this.edit = edit
     this.saved = new SavedState(persistence)
   }
 

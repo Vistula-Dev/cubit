@@ -116,8 +116,8 @@ are excluded from both local provider model pickers because Codex needs a comple
 
 ## Difficulty estimate flow
 
-Difficulty estimates route Ollama and LM Studio models through an isolated Codex app-server
-harness. Each run gets a temporary Codex home and an exact model-catalog entry built from the
+Difficulty estimates route Ollama and LM Studio models through an isolated Codex
+app-server. Each run gets a temporary Codex home and an exact model-catalog entry built from the
 provider's context-window metadata. Apps, plugins, skills, web search, image viewing, user-input,
 and multi-agent tools are disabled, leaving only Codex's shell execution pair. Ollama or LM Studio
 still loads and samples the model; it no longer receives a proposal request directly from Cubit.
@@ -145,7 +145,7 @@ with `turn/start`. The main process derives the Project directory and fixes advi
 read-only with no approvals. `turn/interrupt` stops a turn, and app shutdown terminates the
 app-server process tree through `OwnedProcess`.
 
-The provider servers and the Codex harness have different jobs: Ollama or LM Studio loads and
+The provider servers and the Codex app-server have different jobs: Ollama or LM Studio loads and
 samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
 and turn lifecycle. No translation proxy is required for these two built-in providers.
 
@@ -153,7 +153,7 @@ Open a Project to use its Conversation. The Conversation header lists verified h
 Model Targets, retains the selected target and advertised effort per Conversation, and keeps Send
 blocked when that retained target is unavailable.
 
-Model discovery cannot guarantee harness compatibility. A completion model must also accept
+Model discovery cannot guarantee that a model works with Codex. A completion model must also accept
 Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
 completed a read-only smoke turn with Ollama `qwen3:8b` and LM Studio
 `qwen/qwen3-vl-8b`; LM Studio `mistralai/ministral-3-3b` rejected the message sequence in its
@@ -194,7 +194,7 @@ pnpm check
 ```
 
 The provider tests verify that IPC rejects arbitrary commands and secret fields,
-configuration for all three providers persists independently, unsafe credential storage fails closed,
+configuration for each provider persists independently, unsafe credential storage fails closed,
 JSON-lines handles fragmented UTF-8 and invalid or oversized messages, timeouts and
 cancellation work, child processes are terminated, external Ollama servers remain
 running, models stay dynamic, and missing usage is not presented as zero. The difficulty-estimate
@@ -237,8 +237,7 @@ recorded on Work Item timelines.
 
 Conversations are authoritative in the main process and persist their messages, status, partial
 output, timestamps, and provider resume cursors. They are reconstructed on startup and allow one
-active Turn each. Interactive approval decisions belong to a later Conversation slice; until then
-approvals fail closed and only validated agent text reaches the renderer.
+active Turn each. Approval requests appear in the Conversation and are answered there.
 
 The review also found these smaller issues:
 

@@ -36,12 +36,22 @@ function linkValues(
 
 /** Creates remote tasks from Work Items and links existing ones, always from a reviewed preview. */
 export class TaskSourcePublication {
+  private readonly source: TaskSourceDescriptor
+  private readonly saved: SavedState
+  private readonly credentials: TaskSourceCredentials
+  private readonly client: TaskSourceClient
+
   constructor(
-    private readonly source: TaskSourceDescriptor,
-    private readonly saved: SavedState,
-    private readonly credentials: TaskSourceCredentials,
-    private readonly client: TaskSourceClient
-  ) {}
+    source: TaskSourceDescriptor,
+    saved: SavedState,
+    credentials: TaskSourceCredentials,
+    client: TaskSourceClient
+  ) {
+    this.source = source
+    this.saved = saved
+    this.credentials = credentials
+    this.client = client
+  }
 
   /** Whether another tracker may already hold a task for this Work Item. */
   private uncertainElsewhere(item: WorkItemData): boolean {

@@ -449,7 +449,7 @@ export function ConversationComposer({
               disabled={active || disabled || blocked || sending || !attachmentsAvailable}
               accept={
                 attachmentPolicy.fileReferences === false
-                  ? (attachmentPolicy.imageMimeTypes?.join(',') ?? 'image/*')
+                  ? attachmentPolicy.imageMimeTypes.join(',')
                   : undefined
               }
               multiple

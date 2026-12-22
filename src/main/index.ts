@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, nativeTheme, session } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, session, type Session } from 'electron'
 import { release } from 'node:os'
 import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
@@ -15,7 +15,7 @@ import { registerIntegrations } from './integrations/registerIntegrations.ts'
 import { broadcastSavedState } from './persistence/broadcastSavedState.ts'
 import { PersistenceService } from './persistence/PersistenceService.ts'
 import { resetPersistentState } from './persistence/resetPersistentState.ts'
-import { ProjectService } from './projects/ProjectService.ts'
+import { ProjectService, type ProjectHooks } from './projects/ProjectService.ts'
 import { connectProviders, registerProviders } from './providers/registerProviders.ts'
 import { executeContextMenu } from './registerSpellchecking.ts'
 import { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
@@ -24,6 +24,7 @@ import { SettingsStore } from './settings/SettingsStore.ts'
 import { TerminalService } from './terminal/TerminalService.ts'
 import { TrustedIpc } from './TrustedIpc.ts'
 import { AppUpdater } from './updates/AppUpdater.ts'
+import { reportUnexpectedErrors } from './UserFacingError.ts'
 import { WorkspaceWindows } from './WorkspaceWindows.ts'
 
 app.setName('Cubit')
@@ -49,6 +50,20 @@ function confirmStoppingRun(window?: BrowserWindow): boolean {
   )
 }
 
+/** The web permissions the interface uses. Everything else is denied. */
+const allowedPermissions = new Set<string>([
+  'clipboard-sanitized-write',
+  'clipboard-read',
+  'local-fonts'
+])
+
+function restrictPermissions(target: Session): void {
+  target.setPermissionRequestHandler((_contents, permission, callback) =>
+    callback(allowedPermissions.has(permission))
+  )
+  target.setPermissionCheckHandler((_contents, permission) => allowedPermissions.has(permission))
+}
+
 async function startDiagnostics(
   directory: string,
   persistence: PersistenceService,
@@ -61,19 +76,22 @@ async function startDiagnostics(
   })
   await service.initialize()
   process.on('uncaughtExceptionMonitor', (error) => service.captureFatal(error))
-  process.on('unhandledRejection', (error: unknown) => {
+  const capture = (error: unknown): void => {
     void service.capture(
       'app-error',
       error instanceof Error ? (error.stack ?? error.message) : String(error)
     )
-    console.error('Unhandled application error:', error)
-  })
+    console.error('Unexpected application error:', error)
+  }
+  process.on('unhandledRejection', capture)
+  reportUnexpectedErrors(capture)
   return service
 }
 
 async function start(): Promise<void> {
   nativeTheme.themeSource = 'dark'
   electronApp.setAppUserModelId('com.cubit.app')
+  restrictPermissions(session.defaultSession)
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
 
   const directory = app.getPath('userData')
@@ -139,7 +157,7 @@ async function start(): Promise<void> {
     conversationActive: (projectId) => conversations.hasActiveTurn(projectId) || runs.active,
     projectDeleted: (projectId) => conversations.deleteProject(projectId),
     workItemDeleted: (workItemId) => conversations.deleteWorkItem(workItemId)
-  })
+  } satisfies ProjectHooks)
   settings.connect(providers.settingsHooks)
 
   const terminals = new TerminalService(
@@ -240,6 +258,12 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', (event) =>
-  lifecycle?.beforeQuit(event, BrowserWindow.getFocusedWindow() ?? undefined)
-)
+app.on('before-quit', (event) => {
+  if (lifecycle) {
+    lifecycle.beforeQuit(event, BrowserWindow.getFocusedWindow() ?? undefined)
+  } else if (diagnostics) {
+    // Quitting during startup still ends the session cleanly, so it is not reported as a crash.
+    event.preventDefault()
+    void diagnostics.closeClean().finally(() => app.exit(0))
+  }
+})

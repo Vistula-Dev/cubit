@@ -11,6 +11,7 @@
     "composite": false,
     "noEmit": true,
     "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
     "jsx": "react-jsx",
     "types": ["node", "electron-vite/node"]
   }

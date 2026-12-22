@@ -4,9 +4,12 @@ import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
 import { GitHubError } from './GitHubError.ts'
 
 export class GitHubIssuesCredentials implements TaskSourceCredentials {
+  private readonly client: GitHubIssuesClient
   private cached: ReturnType<TaskSourceCredentials['read']> | null = null
   private cachedAt = 0
-  constructor(private readonly client: GitHubIssuesClient) {}
+  constructor(client: GitHubIssuesClient) {
+    this.client = client
+  }
   async read(): ReturnType<TaskSourceCredentials['read']> {
     if (!this.cached || Date.now() - this.cachedAt > 5000) {
       this.cachedAt = Date.now()

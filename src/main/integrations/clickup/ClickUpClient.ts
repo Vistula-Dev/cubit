@@ -27,16 +27,23 @@ interface TaskDiscovery {
 }
 
 export class ClickUpClient implements TaskSourceClient {
+  private readonly token: () => Promise<string>
+  private readonly fetcher: typeof fetch
+  private readonly now: () => number
   private discovery: TaskDiscovery | null = null
   private windowStart = 0
   private requests = 0
   private remaining = 100
   retryAt = 0
   constructor(
-    private readonly token: () => Promise<string>,
-    private readonly fetcher: typeof fetch = fetch,
-    private readonly now: () => number = Date.now
-  ) {}
+    token: () => Promise<string>,
+    fetcher: typeof fetch = fetch,
+    now: () => number = Date.now
+  ) {
+    this.token = token
+    this.fetcher = fetcher
+    this.now = now
+  }
 
   async api<T>(
     path: string,

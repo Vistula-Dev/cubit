@@ -6,6 +6,7 @@
     "noEmit": true,
     "noImplicitAny": true,
     "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
     "types": ["electron-vite/node"]
   }
 }

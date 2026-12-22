@@ -142,6 +142,10 @@ function summaryInput(work: PublishableWork): PullRequestSummaryInput {
 }
 
 export class GitHubService {
+  private readonly store: GitHubStore
+  private readonly client: GitHubClient
+  private readonly projects: ProjectService
+  private readonly options: GitHubServiceOptions
   private readonly publishing = new Set<string>()
   private readonly saved: SavedState
   private changing = false
@@ -150,12 +154,16 @@ export class GitHubService {
     { source: string; summaries: Promise<PullRequestSummaries> }
   >()
   constructor(
-    private readonly store: GitHubStore,
-    private readonly client: GitHubClient,
-    private readonly projects: ProjectService,
+    store: GitHubStore,
+    client: GitHubClient,
+    projects: ProjectService,
     persistence: PersistenceService,
-    private readonly options: GitHubServiceOptions
+    options: GitHubServiceOptions
   ) {
+    this.store = store
+    this.client = client
+    this.projects = projects
+    this.options = options
     this.saved = new SavedState(persistence)
   }
 

@@ -15,11 +15,10 @@ const schema = z
 type CredentialDocument = z.infer<typeof schema>
 
 export class ClickUpCredentials {
+  private readonly encryption: CredentialEncryption
   private readonly file: AtomicJsonFile<CredentialDocument>
-  constructor(
-    directory: string,
-    private readonly encryption: CredentialEncryption
-  ) {
+  constructor(directory: string, encryption: CredentialEncryption) {
+    this.encryption = encryption
     this.file = new AtomicJsonFile(
       join(directory, 'integrations', 'clickup'),
       'credentials.json',

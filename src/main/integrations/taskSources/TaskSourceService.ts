@@ -73,6 +73,11 @@ function acceptsUpdates({ externalTask: task }: LinkedItem, accountId: number): 
  * remote values never change accepted scope.
  */
 export class TaskSourceService {
+  private readonly source: TaskSourceDescriptor
+  private readonly credentials: TaskSourceCredentials
+  private readonly client: TaskSourceClient
+  private readonly changed: () => void
+  private readonly pullRequest: (item: WorkItemData) => Promise<string | null>
   private readonly saved: SavedState
   private readonly publication: TaskSourcePublication
   private queue: Promise<unknown> = Promise.resolve()
@@ -81,13 +86,18 @@ export class TaskSourceService {
   private nextRefreshAt: string | null = null
   private closed = false
   constructor(
-    private readonly source: TaskSourceDescriptor,
+    source: TaskSourceDescriptor,
     persistence: PersistenceService,
-    private readonly credentials: TaskSourceCredentials,
-    private readonly client: TaskSourceClient,
-    private readonly changed: () => void,
-    private readonly pullRequest: (item: WorkItemData) => Promise<string | null>
+    credentials: TaskSourceCredentials,
+    client: TaskSourceClient,
+    changed: () => void,
+    pullRequest: (item: WorkItemData) => Promise<string | null>
   ) {
+    this.source = source
+    this.credentials = credentials
+    this.client = client
+    this.changed = changed
+    this.pullRequest = pullRequest
     this.saved = new SavedState(persistence)
     this.publication = new TaskSourcePublication(source, this.saved, credentials, client)
   }

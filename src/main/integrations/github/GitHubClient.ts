@@ -84,7 +84,11 @@ export const remotePullRequestSchema = z.object({
 export type RemotePullRequest = z.infer<typeof remotePullRequestSchema>
 
 export class GitHubClient {
-  constructor(private readonly execute: GitHubCommand = executeGitHub) {}
+  private readonly execute: GitHubCommand
+
+  constructor(execute: GitHubCommand = executeGitHub) {
+    this.execute = execute
+  }
 
   async status(): Promise<{
     cliStatus: 'missing' | 'signed-out' | 'connected'

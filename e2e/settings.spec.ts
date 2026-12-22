@@ -6,6 +6,18 @@ import { restoreProjectConversation } from './support/restoreProjectConversation
 import { app, closeApp, launchApp, page, test } from './support/app'
 import { createAndOpenProject } from './support/steps'
 
+test('app windows are granted only the web permissions the interface uses', async () => {
+  const outcome = await page.evaluate(async () => ({
+    copied: await navigator.clipboard.writeText('copied').then(
+      () => true,
+      () => false
+    ),
+    geolocation: (await navigator.permissions.query({ name: 'geolocation' })).state,
+    notifications: await Notification.requestPermission()
+  }))
+  expect(outcome).toEqual({ copied: true, geolocation: 'denied', notifications: 'denied' })
+})
+
 test('font selectors group built-ins before system fonts and apply independent preferences', async () => {
   const nativeFonts = await page.evaluate(async () => {
     const source = window as Window & { queryLocalFonts?: () => Promise<{ family: string }[]> }

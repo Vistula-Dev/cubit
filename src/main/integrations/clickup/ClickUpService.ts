@@ -15,16 +15,20 @@ import { ClickUpDelivery } from './ClickUpDelivery.ts'
 
 /** ClickUp as a task source, with its account and the delivery of accepted work to its tasks. */
 export class ClickUpService {
+  private readonly credentials: ClickUpCredentials
+  private readonly client: ClickUpClient
   private readonly tracking: TaskSourceService
   private readonly delivery: ClickUpDelivery
 
   constructor(
     persistence: PersistenceService,
-    private readonly credentials: ClickUpCredentials,
-    private readonly client: ClickUpClient,
+    credentials: ClickUpCredentials,
+    client: ClickUpClient,
     changed: () => void = () => {},
     pullRequest: (item: WorkItemData) => Promise<string | null> = async () => null
   ) {
+    this.credentials = credentials
+    this.client = client
     this.tracking = new TaskSourceService(
       clickUpSource,
       persistence,

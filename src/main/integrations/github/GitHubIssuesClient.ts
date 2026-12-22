@@ -27,10 +27,13 @@ const issueSchema = z.object({
 type RemoteIssue = z.infer<typeof issueSchema>
 
 export class GitHubIssuesClient implements TaskSourceClient {
+  private readonly github: GitHubClient
   retryAt = 0
   private windowStart = 0
   private requests = 0
-  constructor(private readonly github: GitHubClient) {}
+  constructor(github: GitHubClient) {
+    this.github = github
+  }
 
   /** Spends one request of the budget, and reports a GitHub failure as a task source failure. */
   private async spend<T>(request: () => Promise<T>): Promise<T> {

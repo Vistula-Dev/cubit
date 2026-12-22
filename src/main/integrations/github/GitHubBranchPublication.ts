@@ -28,6 +28,12 @@ interface RemoteBranch {
 }
 
 export class GitHubBranchPublication {
+  private readonly store: GitHubStore
+  private readonly client: GitHubClient
+  private readonly projects: ProjectService
+  private readonly workspace: GitHubWorkspace
+  private readonly autoPublishEnabled: () => boolean
+  private readonly changed: () => void
   private readonly operations = new Map<
     string,
     Promise<GitHubReply<GitHubBranchRequest['action']>>
@@ -36,14 +42,20 @@ export class GitHubBranchPublication {
   private readonly saved: SavedState
 
   constructor(
-    private readonly store: GitHubStore,
-    private readonly client: GitHubClient,
-    private readonly projects: ProjectService,
+    store: GitHubStore,
+    client: GitHubClient,
+    projects: ProjectService,
     persistence: PersistenceService,
-    private readonly workspace = new GitHubWorkspace(),
-    private readonly autoPublishEnabled: () => boolean = () => true,
-    private readonly changed: () => void = () => {}
+    workspace = new GitHubWorkspace(),
+    autoPublishEnabled: () => boolean = () => true,
+    changed: () => void = () => {}
   ) {
+    this.store = store
+    this.client = client
+    this.projects = projects
+    this.workspace = workspace
+    this.autoPublishEnabled = autoPublishEnabled
+    this.changed = changed
     this.saved = new SavedState(persistence)
   }
 

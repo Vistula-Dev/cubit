@@ -16,15 +16,19 @@ import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import { mappedTaskStatus } from '../../../shared/integrations/taskSources/externalTask.ts'
 
 export class GitHubIssuesService {
+  private readonly github: GitHubClient
+  private readonly repositoryRemotes: typeof gitHubRemotes
   private readonly tracking: TaskSourceService
   private readonly client: GitHubIssuesClient
   private readonly unsubscribe: () => void
   constructor(
     persistence: PersistenceService,
-    private readonly github: GitHubClient,
+    github: GitHubClient,
     changed: () => void,
-    private readonly repositoryRemotes = gitHubRemotes
+    repositoryRemotes = gitHubRemotes
   ) {
+    this.github = github
+    this.repositoryRemotes = repositoryRemotes
     this.client = new GitHubIssuesClient(github)
     this.tracking = new TaskSourceService(
       githubIssuesSource,

@@ -10,6 +10,8 @@ export interface BranchPublicationSnapshot {
 }
 
 export class GitHubBranchPublicationResource {
+  private readonly projectId: string
+  private readonly workItemId: string
   private snapshot: BranchPublicationSnapshot = { publication: null, error: null, busy: false }
   private readonly listeners = new Set<() => void>()
   private timer?: ReturnType<typeof setInterval>
@@ -17,10 +19,10 @@ export class GitHubBranchPublicationResource {
   private reading?: Promise<void>
   private generation = 0
 
-  constructor(
-    private readonly projectId: string,
-    private readonly workItemId: string
-  ) {}
+  constructor(projectId: string, workItemId: string) {
+    this.projectId = projectId
+    this.workItemId = workItemId
+  }
 
   readonly getSnapshot = (): BranchPublicationSnapshot => this.snapshot
 

@@ -7,9 +7,7 @@ import type { WorkspaceWindowRequest } from '../shared/workspaceWindows.ts'
 import { registerWorkspaceBrowser } from './repository/registerWorkspaceBrowser.ts'
 import { registerSpellchecking } from './registerSpellchecking.ts'
 
-const developmentUrl = is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined
 const rendererFile = join(__dirname, '../renderer/index.html')
-const rendererUrl = new URL(developmentUrl || pathToFileURL(rendererFile).href).href
 
 interface TitleBarColors {
   color: string
@@ -26,9 +24,13 @@ interface AppWindowHooks {
 export class AppWindows {
   private readonly urls = new Map<number, string>()
   private readonly hooks: AppWindowHooks
+  private readonly developmentUrl?: string
+  private readonly rendererUrl: string
 
   constructor(hooks: AppWindowHooks) {
     this.hooks = hooks
+    this.developmentUrl = is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined
+    this.rendererUrl = new URL(this.developmentUrl || pathToFileURL(rendererFile).href).href
   }
 
   trusted = (window: BrowserWindow, url: string): boolean => url === this.urls.get(window.id)
@@ -53,7 +55,7 @@ export class AppWindows {
         webviewTag: true
       }
     })
-    const url = workspace ? `${rendererUrl}#workspace=${workspace.id}` : rendererUrl
+    const url = workspace ? `${this.rendererUrl}#workspace=${workspace.id}` : this.rendererUrl
     this.urls.set(window.id, url)
     window.on('closed', () => this.urls.delete(window.id))
     window.on('ready-to-show', () => window.show())
@@ -67,7 +69,7 @@ export class AppWindows {
     this.restrictNavigation(window, url)
     if (process.platform !== 'darwin') matchTitleBar(window)
 
-    if (developmentUrl) void window.loadURL(url)
+    if (this.developmentUrl) void window.loadURL(url)
     else void window.loadFile(rendererFile, workspace ? { hash: `workspace=${workspace.id}` } : {})
     return window
   }
