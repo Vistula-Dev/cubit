@@ -1,4 +1,4 @@
-import { parseGitNumstat } from '../src/main/integrations/github/parseGitNumstat'
+import { parseGitNumstat } from '../src/main/repository/parseGitNumstat.ts'
 
 test('commit statistics preserve spaces, tabs, newlines, renames, deletions and binary files', () => {
   expect(

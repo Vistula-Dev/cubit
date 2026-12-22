@@ -125,7 +125,7 @@ function PullRequestForm({ preview, ...props }: PullRequestFormProps): React.JSX
   })
   const action = usePullRequestCreation({ ...props, preview })
   const targets = resource.reply?.ok
-    ? (resource.reply.branches ?? []).filter((branch) => branch !== preview.approval.branch)
+    ? resource.reply.branches.filter((branch) => branch !== preview.approval.branch)
     : []
   return (
     <form

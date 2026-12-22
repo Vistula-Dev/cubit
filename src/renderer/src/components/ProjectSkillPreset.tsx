@@ -11,7 +11,7 @@ import {
   type PrescribedStep
 } from '../../../shared/skillMethods'
 
-type PresetReply = Extract<ConversationReply, { ok: true }>
+type PresetReply = Extract<ConversationReply<'readPreset'>, { ok: true }>
 
 interface PresetStepProps {
   step: PrescribedStep
@@ -300,7 +300,7 @@ function useProjectSkillPreset(projectId: string): ProjectPresetEditor {
       const reply = await window.api.conversations.request({
         ...change,
         projectId,
-        revision: data?.presetConfigured ? data.preset!.revision : 0
+        revision: data?.presetConfigured ? data.preset.revision : 0
       } satisfies ConversationRequest)
       if (!reply.ok) throw new Error(reply.error)
       setData(reply)

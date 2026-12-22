@@ -1,7 +1,6 @@
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import {
-  ideaReplySchema,
   type Idea,
   type IdeaReply,
   type IdeaRequest,
@@ -218,7 +217,7 @@ export class IdeaDeliveryService {
       }
       const loaded = await this.persistence.load()
       if (!loaded.ok) throw new UserFacingError(loaded.error.message)
-      return ideaReplySchema.parse({ ok: true, ideas: loaded.value.ideas })
+      return { ok: true, ideas: loaded.value.ideas }
     } catch (error) {
       return {
         ok: false,

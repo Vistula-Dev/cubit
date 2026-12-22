@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { appUpdateRequestSchema } from '../shared/appUpdates.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
+import { projectReplySchema } from '../shared/projects.ts'
 import { providerIds } from '../shared/providers.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
@@ -210,7 +211,9 @@ function registerWorkspaceRequests(
     projects.supportingDirectory(projectId, workItemId)
   )
   ipc.handle('workspace-tools:request', (input) => workspaceTools.request(input))
-  ipc.handle('projects:request', (input) => projects.request(input))
+  ipc.handle('projects:request', async (input) =>
+    projectReplySchema.parse(await projects.request(input))
+  )
   ipc.handle('projects:select-repository', async (_input, window) => {
     const result = await dialog.showOpenDialog(window, {
       properties: ['openDirectory'],

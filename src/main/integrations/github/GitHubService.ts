@@ -35,7 +35,7 @@ import { GitHubStore } from './GitHubStore.ts'
 import type { GitHubDocument } from './GitHubStore.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import type { PersistedAppState } from '../../persistence/PersistenceService.ts'
-import type { GitHubWorkspace } from './GitHubWorkspace.ts'
+import type { GitHubWorkspace } from '../../repository/GitHubWorkspace.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { CodeDependencyEvidence } from '../../projects/codeDependencyReadiness.ts'
 
@@ -59,9 +59,17 @@ interface GitHubServiceOptions {
   summarize: (input: PullRequestSummaryInput) => Promise<PullRequestSummaries>
 }
 
+const exclusiveActions: ReadonlySet<GitHubRequest['action']> = new Set([
+  'bind',
+  'unbind',
+  'linkPullRequest',
+  'publish',
+  'createPullRequest'
+])
+
 export class GitHubService {
   private readonly publishing = new Set<string>()
-  private mutating = false
+  private changing = false
   private readonly summaryCache = new Map<
     string,
     { source: string; summaries: Promise<PullRequestSummaries> }
@@ -138,24 +146,28 @@ export class GitHubService {
     }
   }
 
+  request<Request extends GitHubRequest>(input: Request): Promise<GitHubReply<Request['action']>>
+  request(input: unknown): Promise<GitHubReply>
   async request(input: unknown): Promise<GitHubReply> {
     const parsed = githubRequestSchema.safeParse(input)
     if (!parsed.success) return { ok: false, error: 'Invalid GitHub integration request.' }
     const request = parsed.data
-    const mutation = ![
-      'account',
-      'project',
-      'repository',
-      'workItem',
-      'pullRequests',
-      'preview'
-    ].includes(request.action)
-    if (mutation && this.mutating)
+    // Actions the user starts run one at a time; polling, including its sync, never waits for them.
+    const exclusive = exclusiveActions.has(request.action)
+    if (exclusive && this.changing)
       return {
         ok: false,
         error: 'Another GitHub action is running. Wait for it to finish and retry.'
       }
-    if (mutation) this.mutating = true
+    if (exclusive) this.changing = true
+    try {
+      return await this.answer(request)
+    } finally {
+      if (exclusive) this.changing = false
+    }
+  }
+
+  private async answer(request: GitHubRequest): Promise<GitHubReply> {
     try {
       switch (request.action) {
         case 'account':
@@ -181,8 +193,8 @@ export class GitHubService {
             delete projects[request.projectId]
             return { ...state, projects }
           })
-          return { ok: true, binding: null }
-        case 'workItem':
+          return { ok: true }
+        case 'syncWorkItem':
           return await this.sync(request)
         case 'pullRequests':
           return await this.pullRequests(request)
@@ -193,10 +205,12 @@ export class GitHubService {
         case 'publish':
         case 'createPullRequest':
           return await this.publish(request)
+        case 'branchStatus':
+        case 'publishBranch':
+          return { ok: false, error: 'Unsupported GitHub operation.' }
       }
-      return { ok: false, error: 'Unsupported GitHub operation.' }
     } catch (error) {
-      if (request.action === 'workItem') {
+      if (request.action === 'syncWorkItem') {
         const stored = await this.store.read().catch(() => null)
         const linked = stored?.workItems[request.workItemId]
         const binding = stored?.projects[request.projectId]
@@ -216,8 +230,6 @@ export class GitHubService {
         ...(error instanceof GitHubError && error.reviewRequired ? { reviewRequired: true } : {}),
         error: userMessage(error, 'GitHub integration operation failed. Refresh and retry.')
       }
-    } finally {
-      if (mutation) this.mutating = false
     }
   }
 
@@ -228,7 +240,7 @@ export class GitHubService {
 
   private async repository(
     request: Extract<GitHubRequest, { action: 'repository' }>
-  ): Promise<GitHubReply> {
+  ): Promise<GitHubReply<'repository'>> {
     const cwd = await this.projects.executionDirectory(request.projectId)
     const remotes = await this.options.workspace.remotes(cwd)
     const remote = remotes.find(({ name }) => name === request.remote)
@@ -251,7 +263,9 @@ export class GitHubService {
     return { ok: true, defaultBranch: repository.default_branch, branches }
   }
 
-  private async bind(request: Extract<GitHubRequest, { action: 'bind' }>): Promise<GitHubReply> {
+  private async bind(
+    request: Extract<GitHubRequest, { action: 'bind' }>
+  ): Promise<GitHubReply<'bind'>> {
     this.assertIdle()
     const account = await this.client.account()
     const remotes = await this.options.workspace.remotes(
@@ -281,7 +295,7 @@ export class GitHubService {
       ...state,
       projects: { ...state.projects, [request.projectId]: binding }
     }))
-    return { ok: true, binding, remotes }
+    return { ok: true, binding }
   }
 
   private async context(request: ItemRequest): Promise<WorkItemContext> {
@@ -310,7 +324,7 @@ export class GitHubService {
     return `/repos/${binding.owner}/${binding.repository}`
   }
 
-  private async pullRequests(request: ItemRequest): Promise<GitHubReply> {
+  private async pullRequests(request: ItemRequest): Promise<GitHubReply<'pullRequests'>> {
     const { item, binding } = await this.context(request)
     const pullRequests = await this.client.paginate(
       `${this.path(binding)}/pulls?state=all&sort=updated&direction=desc&per_page=100`,
@@ -466,8 +480,8 @@ export class GitHubService {
   }
 
   private async sync(
-    request: Extract<GitHubRequest, { action: 'workItem' }>
-  ): Promise<GitHubReply> {
+    request: Extract<GitHubRequest, { action: 'syncWorkItem' }>
+  ): Promise<GitHubReply<'syncWorkItem'>> {
     const connection = await this.store.read()
     if (!connection.projects[request.projectId]) {
       const state = await this.persistence.load()
@@ -526,7 +540,7 @@ export class GitHubService {
 
   private async link(
     request: Extract<GitHubRequest, { action: 'linkPullRequest' }>
-  ): Promise<GitHubReply> {
+  ): Promise<GitHubReply<'linkPullRequest'>> {
     const { item, binding } = await this.context(request)
     if (!item.workspace)
       throw new GitHubError('Start implementation to create this Work Item’s branch first.')
@@ -728,14 +742,13 @@ export class GitHubService {
                 }
               ]
         )
-        return { ok: true, message: 'Accepted commits published to GitHub.' }
+        return { ok: true }
       }
       const existing = await this.find(binding, request.approval.branch)
       if (existing)
         return {
           ok: true,
-          pullRequest: await this.save(request, binding, existing),
-          message: 'Existing pull request linked.'
+          pullRequest: await this.save(request, binding, existing)
         }
       const remote = await this.client.api(
         `${this.path(binding)}/git/ref/heads/${encodeURIComponent(request.approval.branch)}`,

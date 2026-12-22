@@ -46,7 +46,7 @@ function useReviewCompletion(
 ): { remote: boolean | null; remoteError: string | null; finish: () => Promise<void> } {
   const { reply } = useGitHubResource({ action: 'project', projectId: workItem.projectId })
   const { show } = useSupportingPanel()
-  const remote = reply?.ok ? Boolean(reply.remotes?.length) : null
+  const remote = reply?.ok ? reply.remotes.length > 0 : null
   const finish = async (): Promise<void> => {
     if ((await controls.run(remote ? 'prepareReview' : 'completeReview')) && remote)
       show({

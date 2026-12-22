@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Conversation } from '../../../shared/conversations'
+import type {
+  Conversation,
+  ConversationReply,
+  ConversationRequest
+} from '../../../shared/conversations'
 import type { ProjectsState } from './useProjects'
-
-type ConversationRequest = Parameters<typeof window.api.conversations.request>[0]
-type ConversationReply = Awaited<ReturnType<typeof window.api.conversations.request>>
 
 export interface ConversationsState {
   conversations: Conversation[]
@@ -47,7 +48,7 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
       .request({ action: 'list' })
       .then((reply) => {
         if (!active || !reply.ok) return
-        const listed = reply.conversations ?? []
+        const listed = reply.conversations
         setConversations((current) =>
           requestedRevision === revision.current
             ? listed

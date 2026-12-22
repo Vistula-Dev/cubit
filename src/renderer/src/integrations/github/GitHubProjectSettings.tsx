@@ -13,7 +13,7 @@ import {
 import { useGitHubRepository } from './useGitHubRepository'
 import { useGitHubProjectForm } from './useGitHubProjectForm'
 
-type ProjectReply = Extract<GitHubReply, { ok: true }>
+type ProjectReply = Extract<GitHubReply<'project'>, { ok: true }>
 type RepositoryForm = ReturnType<typeof useGitHubProjectForm>
 const selectClasses = {
   ...githubInputClasses,
@@ -125,7 +125,7 @@ function RepositoryDropdown({
         searchable
         disabled={form.busy}
         placeholder="Choose a repository"
-        data={(reply.remotes ?? []).map(({ name, owner, repository }) => ({
+        data={reply.remotes.map(({ name, owner, repository }) => ({
           value: name,
           label: `${owner}/${repository} · ${name}`
         }))}
@@ -181,7 +181,7 @@ function RepositoryFormControls({
   return (
     <>
       <RepositorySelect reply={reply} form={form} onRefresh={onRefresh} />
-      {!reply.remotes?.length && (
+      {!reply.remotes.length && (
         <Text size="sm" role="alert">
           No GitHub repository was detected. Add a github.com remote to this Project, then refresh
           repositories.
@@ -224,7 +224,7 @@ function RepositorySettingsForm({
   onRefresh,
   autoSave
 }: RepositorySettingsFormProps): React.JSX.Element {
-  const remotes = reply.remotes ?? []
+  const remotes = reply.remotes
   const form = useGitHubProjectForm({
     projectId,
     binding: reply.binding,
@@ -254,7 +254,7 @@ interface ProjectSettingsProps {
 
 interface ProjectRepositorySettingsProps {
   projectId: string
-  reply: GitHubReply | null
+  reply: GitHubReply<'project'> | null
   refreshVersion: number
   onSaved: (configured: boolean) => void
   onRetry: () => void

@@ -1,4 +1,5 @@
 import type { WorkItemData } from '../../shared/projects.ts'
+import type { PersistenceError } from '../persistence/AtomicJsonFile.ts'
 import type {
   PersistedAppState,
   PersistenceResult,
@@ -16,7 +17,7 @@ export class WorkItemStore {
 
   async state(): Promise<PersistedAppState> {
     const result = await this.persistence.load()
-    if (!result.ok) throw new UserFacingError(result.error.message)
+    if (!result.ok) throw persistenceFailure(result.error)
     return result.value
   }
 
@@ -30,7 +31,7 @@ export class WorkItemStore {
     change: (state: PersistedAppState) => PersistenceResult<PersistedAppState>
   ): Promise<void> {
     const saved = await this.persistence.update(change)
-    if (!saved.ok) throw new UserFacingError(saved.error.message)
+    if (!saved.ok) throw persistenceFailure(saved.error)
   }
 
   /** Replaces one Work Item, or does nothing if it was deleted in the meantime. */
@@ -43,6 +44,10 @@ export class WorkItemStore {
       }
     }))
   }
+}
+
+function persistenceFailure(error: PersistenceError): UserFacingError {
+  return new UserFacingError(error.message, { cause: 'cause' in error ? error.cause : undefined })
 }
 
 /** Rejects a saved-state change with a reason for the user. */

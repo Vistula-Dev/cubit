@@ -25,7 +25,7 @@ function DiagnosticNoticeText({
   error
 }: {
   count: number
-  error?: string
+  error: string | null
 }): React.JSX.Element {
   return (
     <div>

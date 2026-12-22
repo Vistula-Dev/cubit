@@ -12,7 +12,7 @@ import { GitHubClient } from '../src/main/integrations/github/GitHubClient'
 import { GitHubError } from '../src/main/integrations/github/GitHubError'
 import { GitHubService } from '../src/main/integrations/github/GitHubService'
 import { GitHubStore } from '../src/main/integrations/github/GitHubStore'
-import { GitHubWorkspace, parseGitHubRemote } from '../src/main/integrations/github/GitHubWorkspace'
+import { GitHubWorkspace, parseGitHubRemote } from '../src/main/repository/GitHubWorkspace.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import { ProjectService } from '../src/main/projects/ProjectService'
 import type { Preferences } from '../src/shared/settings'
@@ -398,7 +398,7 @@ test('repository setup discovers its actual default branch without saving a bind
   const f = await fixture('dev')
   await f.service.request({ action: 'unbind', projectId: f.projectId })
   const request = { action: 'repository', projectId: f.projectId, remote: 'origin' }
-  expect(githubReplySchema.parse(await f.service.request(request))).toEqual({
+  expect(githubReplySchema(request).parse(await f.service.request(request))).toEqual({
     ok: true,
     defaultBranch: 'dev',
     branches: ['dev', 'release/next']
@@ -503,7 +503,7 @@ test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and 
     draft: true
   }
   const reply = await f.service.request(create)
-  expect(githubReplySchema.parse(reply)).toMatchObject({
+  expect(githubReplySchema(create).parse(reply)).toMatchObject({
     ok: true,
     pullRequest: { number: 42, draft: true }
   })
@@ -511,12 +511,12 @@ test('accepted Work Item publishes, creates a draft PR, recovers a timeout, and 
   expect(summarize).toHaveBeenCalledTimes(1)
   expect(f.postCount()).toBe(1)
   f.setPr({ ...f.remotePr(), state: 'closed', merged_at: new Date().toISOString() })
-  expect(await f.service.request({ action: 'workItem', ...context })).toMatchObject({
+  expect(await f.service.request({ action: 'syncWorkItem', ...context })).toMatchObject({
     ok: true,
     pullRequest: { state: 'merged' }
   })
   f.failRead()
-  expect(await f.service.request({ action: 'workItem', ...context })).toMatchObject({
+  expect(await f.service.request({ action: 'syncWorkItem', ...context })).toMatchObject({
     ok: false,
     pullRequest: { number: 42, state: 'merged' }
   })
@@ -554,12 +554,12 @@ test('publication rejects dirty changes, unaccepted commits, wrong accounts, and
   )
   expect(await f.service.request({ action: 'preview', ...context })).toMatchObject({ ok: false })
   f.switchAccount(2)
-  expect(await f.service.request({ action: 'workItem', ...context })).toMatchObject({
+  expect(await f.service.request({ action: 'syncWorkItem', ...context })).toMatchObject({
     ok: false,
     error: expect.stringContaining('another GitHub account')
   })
   expect(
-    await f.service.request({ action: 'workItem', ...context, projectId: randomUUID() })
+    await f.service.request({ action: 'syncWorkItem', ...context, projectId: randomUUID() })
   ).toMatchObject({ ok: false })
   expect(f.push).not.toHaveBeenCalled()
 })
@@ -646,7 +646,7 @@ test('a disconnected Work Item displays setup guidance while preserving its loca
   await f.service.request({ action: 'unbind', projectId: f.projectId })
   expect(
     await f.service.request({
-      action: 'workItem',
+      action: 'syncWorkItem',
       projectId: f.projectId,
       workItemId: f.workItemId
     })
@@ -781,8 +781,8 @@ test('PR observations record draft, review, closure and merge once across refres
   const service = new GitHubService(f.store, f.client, f.projects, f.persistence, options)
   const refresh = async (): Promise<void> => {
     const replies = await Promise.all([
-      service.request({ action: 'workItem', ...context }),
-      service.request({ action: 'workItem', ...context })
+      service.request({ action: 'syncWorkItem', ...context }),
+      service.request({ action: 'syncWorkItem', ...context })
     ])
     expect(replies.every((reply) => reply.ok)).toBe(true)
   }
@@ -802,7 +802,7 @@ test('PR observations record draft, review, closure and merge once across refres
   expect(getWorkItemLifecycle(state.value.workItems[0].timeline)).toBe('review')
   f.setPr({ ...f.remotePr(), draft: false, state: 'closed', merged_at: new Date().toISOString() })
   await refresh()
-  await f.service.request({ action: 'workItem', ...context })
+  await f.service.request({ action: 'syncWorkItem', ...context })
   state = await f.persistence.load()
   if (!state.ok) throw new Error('Missing state')
   expect(state.value.workItems[0].timeline.slice(-7).map(({ type }) => type)).toEqual([
@@ -821,7 +821,7 @@ test('PR observations record draft, review, closure and merge once across refres
 
 test('discovering an already merged PR completes the task without duplicate events', async () => {
   const f = await fixture()
-  const request = { action: 'workItem', projectId: f.projectId, workItemId: f.workItemId }
+  const request = { action: 'syncWorkItem', projectId: f.projectId, workItemId: f.workItemId }
   f.setPr({ ...f.remotePr(), state: 'closed', merged_at: new Date().toISOString() })
   expect(await f.service.request(request)).toMatchObject({ ok: true })
   expect(await f.service.request(request)).toMatchObject({ ok: true })

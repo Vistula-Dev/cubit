@@ -8,7 +8,7 @@ import { ClickUpService } from '../clickup/ClickUpService.ts'
 import { GitHubIssuesCredentials } from './GitHubIssuesCredentials.ts'
 import { GitHubIssuesClient } from './GitHubIssuesClient.ts'
 import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
-import { GitHubWorkspace } from './GitHubWorkspace.ts'
+import { GitHubWorkspace } from '../../repository/GitHubWorkspace.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import { mappedTaskStatus } from '../../../shared/taskSources.ts'
 

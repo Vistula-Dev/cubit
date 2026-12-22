@@ -2452,7 +2452,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
               remoteCommit: published ? 'a'.repeat(40) : null
             }
           }
-        case 'workItem':
+        case 'syncWorkItem':
           return { ok: true, connected, branch: approval.branch, pullRequest }
         case 'pullRequests':
           return { ok: true, pullRequests: [] }
@@ -2495,7 +2495,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
           }
         case 'publish':
           published = true
-          return { ok: true, message: 'Published' }
+          return { ok: true }
         case 'createPullRequest':
           if (!published) return { ok: false, error: 'Publish first' }
           pullRequest = {
@@ -2657,23 +2657,27 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
   for (const state of ['open', 'closed', 'merged'] as const) {
     await app!.evaluate(({ ipcMain }, state) => {
       ipcMain.removeHandler('integrations:github')
-      ipcMain.handle('integrations:github', () => ({
-        ok: true,
-        connected: true,
-        branch: 'cubit/github-feature',
-        pullRequest: {
-          number: 42,
-          title: 'Reviewed feature',
-          body: 'Tested changes',
-          draft: false,
-          url: 'https://github.com/octocat/repo/pull/42',
-          state,
-          headBranch: 'cubit/github-feature',
-          baseBranch: 'dev',
-          headCommit: 'a'.repeat(40),
-          syncedAt: new Date().toISOString()
-        }
-      }))
+      ipcMain.handle('integrations:github', (_event, request: GitHubRequest) =>
+        request.action === 'syncWorkItem'
+          ? {
+              ok: true,
+              connected: true,
+              branch: 'cubit/github-feature',
+              pullRequest: {
+                number: 42,
+                title: 'Reviewed feature',
+                body: 'Tested changes',
+                draft: false,
+                url: 'https://github.com/octocat/repo/pull/42',
+                state,
+                headBranch: 'cubit/github-feature',
+                baseBranch: 'dev',
+                headCommit: 'a'.repeat(40),
+                syncedAt: new Date().toISOString()
+              }
+            }
+          : { ok: false, error: 'Unexpected fixture command' }
+      )
     }, state)
     await github.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
     await expect(github.getByLabel('PR status', { exact: true })).toHaveText(state)
@@ -2715,7 +2719,7 @@ for (const { needsPush, skipReview } of [
         ipcMain.removeHandler('integrations:github')
         ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
           switch (request.action) {
-            case 'workItem':
+            case 'syncWorkItem':
               return { ok: true, connected: true, branch: approval.branch, pullRequest: null }
             case 'branchStatus':
               return {
@@ -2760,7 +2764,21 @@ for (const { needsPush, skipReview } of [
               if (skipReview && !request.approval.skipReview)
                 throw new Error('Review override approval missing')
               fixture.selectedBase = request.baseBranch
-              return { ok: true }
+              return {
+                ok: true,
+                pullRequest: {
+                  number: 42,
+                  title: request.title,
+                  body: request.body,
+                  draft: request.draft,
+                  url: 'https://github.com/octocat/repo/pull/42',
+                  state: 'open',
+                  headBranch: approval.branch,
+                  baseBranch: request.baseBranch,
+                  headCommit: approval.headCommit,
+                  syncedAt: new Date().toISOString()
+                }
+              }
             case 'publish':
               fixture.pushes++
               return needsPush
@@ -2889,7 +2907,7 @@ test('GitHub PR picker searches repository PRs, explains unrelated branches and 
               remoteCommit: 'a'.repeat(40)
             }
           }
-        case 'workItem':
+        case 'syncWorkItem':
           return {
             ok: true,
             connected: true,
@@ -3015,7 +3033,17 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
           if (++saveAttempts === 1)
             return { ok: false, error: 'Repository access changed. Retry saving.' }
           connected = true
-          return { ok: true }
+          return {
+            ok: true,
+            binding: {
+              accountId: 1,
+              repositoryId: 6,
+              owner: 'octocat',
+              repository: 'other',
+              remote: 'upstream',
+              baseBranch: 'main'
+            }
+          }
         case 'branchStatus':
           return {
             ok: true,
@@ -3026,7 +3054,7 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
               remoteCommit: 'a'.repeat(40)
             }
           }
-        case 'workItem':
+        case 'syncWorkItem':
           return { ok: true, connected, branch: 'cubit/setup-recovery', pullRequest: null }
         case 'preview':
           if (!readiness.accepted)
@@ -3152,7 +3180,7 @@ test('GitHub setup shows sign-in before loading repository branches', async () =
               remoteCommit: 'a'.repeat(40)
             }
           }
-        case 'workItem':
+        case 'syncWorkItem':
           return { ok: true, connected: false, branch: 'cubit/sign-in-first', pullRequest: null }
         default:
           return { ok: false, error: 'Unexpected fixture command' }
@@ -3208,7 +3236,7 @@ test('GitHub branch publication shares all states across the main window and sid
     ipcMain.removeHandler('integrations:github')
     ipcMain.handle('integrations:github', async (_event, request: GitHubRequest) => {
       switch (request.action) {
-        case 'workItem':
+        case 'syncWorkItem':
           return {
             ok: true,
             connected: true,
@@ -3311,9 +3339,9 @@ test('GitHub hidden task views stop background requests and visible views poll a
           }
         }
       }
-      if (request.action === 'workItem') {
+      if (request.action === 'syncWorkItem') {
         counts.workItem++
-        return { ok: true, connected: false, branch: 'cubit/polling' }
+        return { ok: true, connected: false, branch: 'cubit/polling', pullRequest: null }
       }
       return { ok: false, error: 'Unexpected fixture command' }
     })
@@ -7702,7 +7730,7 @@ test('project editor saves GitHub settings on blur, resets the target and discon
       }
       if (request.action === 'unbind') {
         binding = null
-        return { ok: true, binding }
+        return { ok: true }
       }
       return { ok: false, error: 'Unexpected account request' }
     })

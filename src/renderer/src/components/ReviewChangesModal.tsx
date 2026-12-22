@@ -32,7 +32,6 @@ function useReviewChanges(
         conversationId
       })
       if (!reply.ok) throw new Error(reply.error)
-      if (!reply.implementationChangePrompt) throw new Error('No change prompt was generated.')
       setPrompt(reply.implementationChangePrompt)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Prompt generation failed.')

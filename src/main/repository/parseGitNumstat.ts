@@ -1,4 +1,4 @@
-import type { GitHubCommitFile } from '../../../shared/integrations/github/contracts.ts'
+import type { GitHubCommitFile } from '../../shared/integrations/github/contracts.ts'
 
 export function parseGitNumstat(output: string): GitHubCommitFile[] {
   const entries = output.split('\0')

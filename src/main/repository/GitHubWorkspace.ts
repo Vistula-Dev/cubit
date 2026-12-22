@@ -4,9 +4,9 @@ import type {
   GitHubApproval,
   GitHubCommit,
   GitHubBinding
-} from '../../../shared/integrations/github/contracts.ts'
+} from '../../shared/integrations/github/contracts.ts'
 import { parseGitNumstat } from './parseGitNumstat.ts'
-import { GitHubError } from './GitHubError.ts'
+import { GitHubError } from '../integrations/github/GitHubError.ts'
 
 const execute = promisify(execFile)
 export interface GitHubRemote {

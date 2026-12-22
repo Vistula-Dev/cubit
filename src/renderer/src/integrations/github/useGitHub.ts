@@ -10,22 +10,23 @@ export const githubInputClasses = {
   description: '!text-foreground-secondary'
 }
 
-export function useGitHubResource(
-  request: GitHubRequest,
+export function useGitHubResource<Request extends GitHubRequest>(
+  request: Request,
   interval = 0,
   enabled = true
 ): {
-  reply: GitHubReply | null
+  reply: GitHubReply<Request['action']> | null
   refresh: () => Promise<void>
 } {
   const key = JSON.stringify(request)
-  const [result, setResult] = useState<{ key: string; reply: GitHubReply } | null>(null)
+  type Reply = GitHubReply<Request['action']>
+  const [result, setResult] = useState<{ key: string; reply: Reply } | null>(null)
   const sequence = useRef(0)
   const refresh = useCallback(async (): Promise<void> => {
     const current = ++sequence.current
-    let reply: GitHubReply
+    let reply: Reply
     try {
-      reply = await window.api.integrations.github.request(JSON.parse(key))
+      reply = await window.api.integrations.github.request(JSON.parse(key) as Request)
     } catch {
       reply = { ok: false, error: 'GitHub integration is unavailable. Restart Cubit and retry.' }
     }
@@ -56,11 +57,13 @@ export function useGitHubResource(
 export function useGitHubAction(): {
   busy: boolean
   error: string
-  run: (request: GitHubRequest) => Promise<GitHubReply>
+  run: <Request extends GitHubRequest>(request: Request) => Promise<GitHubReply<Request['action']>>
 } {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const run = async (request: GitHubRequest): Promise<GitHubReply> => {
+  const run = async <Request extends GitHubRequest>(
+    request: Request
+  ): Promise<GitHubReply<Request['action']>> => {
     setBusy(true)
     setError('')
     try {

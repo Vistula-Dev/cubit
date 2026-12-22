@@ -52,7 +52,7 @@ export function useConversationSkills({
         if (!cancelled && !refreshed)
           setCatalog(
             reply.ok
-              ? { skills: reply.skills ?? [], loading: false, error: null }
+              ? { skills: reply.skills, loading: false, error: null }
               : { skills: [], loading: false, error: reply.error }
           )
       })

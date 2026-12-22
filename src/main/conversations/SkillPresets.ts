@@ -29,7 +29,7 @@ export class SkillPresets {
     this.store = store
   }
 
-  async request(request: PresetRequest): Promise<ConversationReply> {
+  async request(request: PresetRequest): Promise<ConversationReply<PresetRequest['action']>> {
     const project = (await this.store.state()).projects.find(({ id }) => id === request.projectId)
     if (!project) throw new SkillMethodError('Project was not found.')
     const catalog = await this.catalog.load(project.id, request.target, { reload: true })

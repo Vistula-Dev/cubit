@@ -52,7 +52,6 @@ export function useIdeaDiscussion(
         target
       })
       if (!reply.ok) throw new Error(reply.error)
-      if (!reply.discussionSuggestions) throw new Error('No discussion suggestions were returned.')
       if (requestId.current === id)
         setResult({ key: completed, suggestions: reply.discussionSuggestions })
     } catch (cause) {

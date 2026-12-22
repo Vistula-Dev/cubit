@@ -8,7 +8,11 @@ export interface DiagnosticControls {
 }
 
 export function useDiagnostics(): DiagnosticControls {
-  const [reply, setReply] = useState<DiagnosticReply>({ reports: [], noticeCount: 0 })
+  const [reply, setReply] = useState<DiagnosticReply>({
+    reports: [],
+    noticeCount: 0,
+    error: null
+  })
   const [busy, setBusy] = useState(false)
   const request = useCallback(async (input: DiagnosticRequest): Promise<void> => {
     setBusy(true)

@@ -6,11 +6,7 @@ import {
   type ConversationRequest
 } from '../../../shared/conversations.ts'
 import { executionInputContext } from '../../../shared/executionInput.ts'
-import {
-  extractImplementationPlan,
-  isPlanningAccepted,
-  isPlanningEstimatePending
-} from '../../../shared/planning.ts'
+import { extractImplementationPlan, isPlanningEstimatePending } from '../../../shared/planning.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import { emptySkillMethod, methodInputs } from '../../../shared/skillMethods.ts'
 import {
@@ -69,19 +65,12 @@ export class PlanningWorkflow {
     await Promise.all([...this.tasks.values()].map(({ done }) => done))
   }
 
-  async isAccepted({ workItemId }: Conversation): Promise<boolean | undefined> {
-    if (!workItemId) return undefined
-    const { workItems } = await this.context.store.state()
-    return isPlanningAccepted(workItems.find(({ id }) => id === workItemId))
-  }
-
   /** Opens the Planning Conversation of a Work Item, creating it if there is none. */
   async open(workItemId: string): Promise<ConversationReply> {
-    const { session, item } = await this.bind(workItemId)
+    const { session } = await this.bind(workItemId)
     return {
       ok: true,
-      conversation: await this.context.sessions.describe(session.projection()),
-      planningAccepted: isPlanningAccepted(item)
+      conversation: await this.context.sessions.describe(session.projection())
     }
   }
 
@@ -149,7 +138,7 @@ export class PlanningWorkflow {
     })
     const projection = sessions.add(sessions.create(projectId, promoted)).projection()
     dependencies.emit({ conversation: projection })
-    return { ok: true, conversation: projection, planningAccepted: false }
+    return { ok: true, conversation: projection }
   }
 
   /**

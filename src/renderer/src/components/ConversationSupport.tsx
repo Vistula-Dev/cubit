@@ -23,7 +23,7 @@ export function SavedAttachmentPreview({
   turnId: string
   index: number
 }): React.JSX.Element {
-  const [reply, setReply] = useState<ConversationReply | null>(null)
+  const [reply, setReply] = useState<ConversationReply<'readAttachment'> | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     let cancelled = false
@@ -41,7 +41,7 @@ export function SavedAttachmentPreview({
   }, [conversationId, turnId, index])
   return (
     <AttachmentPreview
-      attachment={reply?.ok ? (reply.attachment ?? null) : null}
+      attachment={reply?.ok ? reply.attachment : null}
       error={error ?? (reply && !reply.ok ? reply.error : undefined)}
       loading={!reply && !error}
     />

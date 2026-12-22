@@ -50,7 +50,7 @@ export function GitHubActionModal({
           </Button>
         </Stack>
       ) : (
-        reply.preview && children(reply.preview)
+        children(reply.preview)
       )}
     </Modal>
   )

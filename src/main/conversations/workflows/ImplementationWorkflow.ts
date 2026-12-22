@@ -37,6 +37,11 @@ const failureFallback = 'The implementation agent could not start. Check its pro
 const retryPrompt =
   'Retry the interrupted turn from the current worktree and conversation state. Preserve completed work and continue the latest user request.'
 
+/** Answers an accepted plan whose implementation has started. */
+function accepted(reply: ConversationReply): ConversationReply<'acceptPlanning'> {
+  return reply.ok ? { ...reply, implementationTargetRequired: false } : reply
+}
+
 /** Turns an accepted plan into committed changes that are ready for Review. */
 export class ImplementationWorkflow {
   private readonly context: WorkflowContext
@@ -54,7 +59,7 @@ export class ImplementationWorkflow {
     conversationId: string,
     proposalId: string,
     requestedTarget?: ConversationModelTarget
-  ): Promise<ConversationReply> {
+  ): Promise<ConversationReply<'acceptPlanning'>> {
     const { sessions } = this.context
     const session = sessions.get(conversationId)
     if (!session?.projection().workItemId)
@@ -70,7 +75,7 @@ export class ImplementationWorkflow {
       const implementation = sessions.forWorkItem(workItemId, 'implementation')
       if (!implementation)
         return requestedTarget
-          ? this.implementFirstPlan(session, proposalId, requestedTarget)
+          ? accepted(await this.implementFirstPlan(session, proposalId, requestedTarget))
           : { ok: true, conversation, implementationTargetRequired: true }
       if (implementation.active)
         throw new UserFacingError(
@@ -83,9 +88,14 @@ export class ImplementationWorkflow {
           const { implementationRun: run, target } = await sessions.describe(
             implementation.projection()
           )
-          if (run) return this.implementRevisedPlan(session, implementation, run, proposalId)
+          if (run)
+            return accepted(
+              await this.implementRevisedPlan(session, implementation, run, proposalId)
+            )
           if (!target) throw new UserFacingError('The implementation Model Target is unavailable.')
-          return this.implementFirstPlan(session, proposalId, target, implementation)
+          return accepted(
+            await this.implementFirstPlan(session, proposalId, target, implementation)
+          )
         }
       )
     })
@@ -109,7 +119,7 @@ export class ImplementationWorkflow {
     )
   }
 
-  async changes(conversationId: string): Promise<ConversationReply> {
+  async changes(conversationId: string): Promise<ConversationReply<'implementationChanges'>> {
     const { sessions, store, dependencies } = this.context
     const session = sessions.get(conversationId)
     const conversation = session?.projection()
@@ -345,8 +355,7 @@ export class ImplementationWorkflow {
       await this.send(session, cwd, run, prompt)
       return {
         ok: true,
-        conversation: await sessions.describe(session.projection()),
-        planningAccepted: true
+        conversation: await sessions.describe(session.projection())
       }
     } catch (error) {
       await runs.abandon(workItemId, run.id, userMessage(error, failureFallback))

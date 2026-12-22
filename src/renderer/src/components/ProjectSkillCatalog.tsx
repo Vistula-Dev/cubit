@@ -6,11 +6,8 @@ import {
   WarningCircleIcon
 } from '@phosphor-icons/react'
 import { useState, type ReactNode } from 'react'
-import type { ConversationReply } from '../../../shared/conversations'
+import type { SkillCompatibility } from '../../../shared/skillMethods'
 
-export type SkillCompatibility = NonNullable<
-  Extract<ConversationReply, { ok: true }>['compatibility']
->[number]
 type SkillAvailability = 'ready' | 'blocked' | 'mention' | 'missing'
 
 const availabilityLabels: Record<SkillAvailability, string> = {

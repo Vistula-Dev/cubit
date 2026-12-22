@@ -33,8 +33,8 @@ export async function installGitHubIssuesJourney(
         join(root, 'src/main/integrations/github/GitHubClient.ts')
       ) as typeof import('../src/main/integrations/github/GitHubClient')
       const { GitHubWorkspace } = req(
-        join(root, 'src/main/integrations/github/GitHubWorkspace.ts')
-      ) as typeof import('../src/main/integrations/github/GitHubWorkspace')
+        join(root, 'src/main/repository/GitHubWorkspace.ts')
+      ) as typeof import('../src/main/repository/GitHubWorkspace')
       const { PersistenceService } = req(
         join(root, 'src/main/persistence/PersistenceService.ts')
       ) as typeof import('../src/main/persistence/PersistenceService')

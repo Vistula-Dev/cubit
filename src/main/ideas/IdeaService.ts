@@ -7,7 +7,6 @@ import { specificationHasChanges } from '../../shared/specificationChanges.ts'
 import { validateDiscussionSources } from './generateIdeaContent.ts'
 import {
   ideaSchema,
-  ideaReplySchema,
   ideaRequestSchema,
   type Idea,
   type IdeaRequest,
@@ -39,6 +38,8 @@ export class IdeaService {
   private queue: Promise<unknown> = Promise.resolve()
   private readonly generations = new Map<string, { cancelled: boolean }>()
 
+  request<Request extends IdeaRequest>(input: Request): Promise<IdeaReply<Request['action']>>
+  request(input: unknown): Promise<IdeaReply>
   request(input: unknown): Promise<IdeaReply> {
     const parsed = ideaRequestSchema.safeParse(input)
     if (parsed.success && parsed.data.action === 'cancelGeneration')
@@ -161,7 +162,7 @@ export class IdeaService {
       }
       const final = await this.persistence.load()
       if (!final.ok) throw new UserFacingError(final.error.message)
-      return ideaReplySchema.parse({ ok: true, ideas: final.value.ideas, ...output })
+      return { ok: true, ideas: final.value.ideas, ...output }
     } catch (error) {
       return {
         ok: false,
@@ -260,7 +261,7 @@ export class IdeaService {
       }
       const state = await this.persistence.load()
       if (!state.ok) throw new UserFacingError(state.error.message)
-      return ideaReplySchema.parse({ ok: true, ideas: state.value.ideas })
+      return { ok: true, ideas: state.value.ideas }
     } catch (error) {
       return {
         ok: false,

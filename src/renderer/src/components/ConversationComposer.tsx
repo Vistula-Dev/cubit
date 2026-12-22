@@ -203,7 +203,7 @@ export function ConversationComposer({
     void window.api.conversations
       .request({ action: 'gitContext', projectId, workItemId })
       .then((reply) => {
-        if (!cancelled && reply.ok && reply.gitContext) {
+        if (!cancelled && reply.ok) {
           setContext(reply.gitContext)
           setBranch(null)
         }

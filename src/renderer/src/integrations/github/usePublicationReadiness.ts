@@ -11,7 +11,7 @@ interface PublicationReadiness {
   reviewRequired: boolean
 }
 
-function publicationBlocker(reply: GitHubReply | null): string | null {
+function publicationBlocker(reply: GitHubReply<'syncWorkItem'> | null): string | null {
   if (!reply) return 'Checking GitHub connection…'
   if (!reply.ok) return reply.error
   if (!reply.connected)
@@ -28,15 +28,20 @@ export function usePublicationReadiness({
   projectId,
   workItemId,
   status
-}: GitHubWorkItemProps & { status: GitHubReply | null }): PublicationReadiness {
-  const [result, setResult] = useState<{ status: GitHubReply; reply: GitHubReply } | null>(null)
+}: GitHubWorkItemProps & {
+  status: GitHubReply<'syncWorkItem'> | null
+}): PublicationReadiness {
+  const [result, setResult] = useState<{
+    status: GitHubReply<'syncWorkItem'>
+    reply: GitHubReply<'preview'>
+  } | null>(null)
   const blocker = publicationBlocker(status)
   useEffect(() => {
     if (blocker || !status) return
     let current = true
     void window.api.integrations.github
       .request({ action: 'preview', projectId, workItemId, metadataOnly: true })
-      .catch((): GitHubReply => ({
+      .catch((): GitHubReply<'preview'> => ({
         ok: false,
         error: 'Could not check accepted changes. Refresh to retry.'
       }))
@@ -58,7 +63,6 @@ export function usePublicationReadiness({
   if (blocker) return ready(blocker)
   if (!result || result.status !== status) return ready('Checking accepted changes…')
   if (!result.reply.ok) return ready(result.reply.error)
-  if (!result.reply.preview) return ready('Could not check accepted changes. Refresh to retry.')
   if (!result.reply.preview.commits.length)
     return ready('There are no accepted changes to publish.')
   return ready(null)

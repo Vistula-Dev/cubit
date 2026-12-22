@@ -8,7 +8,6 @@ import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import {
   projectSchema,
-  projectReplySchema,
   projectRequestSchema,
   type WorkItemData,
   type Project,
@@ -21,7 +20,7 @@ import {
   getCompletedWorkItemCommit,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
-import { GitHubWorkspace } from '../integrations/github/GitHubWorkspace.ts'
+import { GitHubWorkspace } from '../repository/GitHubWorkspace.ts'
 import { isConversationTurnActive } from '../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../shared/planning.ts'
 import {
@@ -73,14 +72,25 @@ export class ProjectService {
     this.hooks = { ...this.hooks, ...hooks }
   }
 
-  beforeWorkItemExecution(workItemId: string): Promise<void> {
-    return this.hooks.beforeWorkItemExecution(workItemId)
+  /** Refuses to continue a Work Item whose task or code prerequisites are not in place. */
+  async beforeWorkItemExecution(workItemId: string): Promise<void> {
+    await this.hooks.beforeWorkItemExecution(workItemId)
+    const state = await this.persistence.load()
+    if (!state.ok) throw new UserFacingError(state.error.message)
+    const workItem = state.value.workItems.find(({ id }) => id === workItemId)
+    if (!workItem?.workspace || !workItem.executionInput?.blockerWorkItemIds.length) return
+    await this.assertCodeDependencies(
+      workItem,
+      state.value,
+      await this.workItemExecutionDirectory(workItemId),
+      workItem.workspace.baseCommit,
+      false
+    )
   }
 
   async request(input: unknown): Promise<ProjectReply> {
     const request = projectRequestSchema.safeParse(input)
-    if (!request.success)
-      return projectReplySchema.parse({ ok: false, error: 'Invalid Project request.' })
+    if (!request.success) return this.failure('Invalid Project request.')
 
     try {
       const command = request.data
@@ -89,7 +99,7 @@ export class ProjectService {
         const repository = command.newRepositoryName
           ? await initializeRepository(command.repositoryLocation, command.newRepositoryName)
           : await resolveRepository(command.repositoryLocation)
-        if (!repository.ok) return projectReplySchema.parse(repository)
+        if (!repository.ok) return repository
         const project: Project = {
           id: randomUUID(),
           name: command.name,
@@ -189,13 +199,6 @@ export class ProjectService {
         'Work Item Workspace no longer matches its recorded branch and base.'
       )
     }
-    await this.assertCodeDependencies(
-      workItem,
-      state.value,
-      path,
-      workItem.workspace.baseCommit,
-      false
-    )
     return repository.path
   }
 
@@ -364,32 +367,7 @@ export class ProjectService {
   }
 
   private async stateReply(projectId?: string): Promise<ProjectReply> {
-    let state = await this.persistence.load()
-    if (state.ok) {
-      for (const project of state.value.projects.filter(
-        ({ standardsFiles }) => standardsFiles === undefined
-      )) {
-        let standardsFiles: string[]
-        try {
-          standardsFiles = await discoverProjectStandards(project.repositoryLocation)
-        } catch {
-          continue
-        }
-        const saved = await this.persistence.update((current) => ({
-          ok: true,
-          value: {
-            ...current,
-            projects: current.projects.map((candidate) =>
-              candidate.id === project.id && candidate.standardsFiles === undefined
-                ? { ...candidate, standardsFiles }
-                : candidate
-            )
-          }
-        }))
-        if (!saved.ok) return this.failure(saved.error.message)
-      }
-      state = await this.persistence.load()
-    }
+    const state = await this.persistence.load()
     return state.ok
       ? this.success(
           state.value,
@@ -710,16 +688,16 @@ export class ProjectService {
   }
 
   private success(state: PersistedAppState, project?: Project): ProjectReply {
-    return projectReplySchema.parse({
+    return {
       ok: true,
       ...(project ? { project } : {}),
       projects: state.projects,
       workItems: state.workItems
-    })
+    }
   }
 
   private failure(error: string): ProjectReply {
-    return projectReplySchema.parse({ ok: false, error })
+    return { ok: false, error }
   }
 }
 

@@ -144,7 +144,7 @@ function PublishedActions({
   blocker,
   onPublish
 }: {
-  reply: GitHubReply | null
+  reply: GitHubReply<'syncWorkItem'> | null
   publication: GitHubBranchPublicationStatus | null
   blocker: string | null
   onPublish: () => void
@@ -175,7 +175,7 @@ type PublicationMode =
 
 interface PublicationProps {
   scope: GitHubWorkItemSummaryProps
-  reply: GitHubReply | null
+  reply: GitHubReply<'syncWorkItem'> | null
   branch: ReturnType<typeof useGitHubBranchPublication>
   refresh: () => Promise<void>
   details?: ReactNode

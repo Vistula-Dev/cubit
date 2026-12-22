@@ -6,10 +6,11 @@ import type { ZodType } from 'zod'
 import type { PersistenceSchemaVersion } from './schemas.ts'
 
 export type PersistenceError =
+  | { code: 'read_failed'; message: string; cause?: unknown }
   | { code: 'corrupt'; message: string }
   | { code: 'incompatible'; message: string }
   | { code: 'invalid'; message: string }
-  | { code: 'write_failed'; message: string }
+  | { code: 'write_failed'; message: string; cause?: unknown }
 
 export type PersistenceResult<T> = { ok: true; value: T } | { ok: false; error: PersistenceError }
 
@@ -42,7 +43,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
       text = await readFile(this.path, 'utf8')
     } catch (error) {
       if (isMissingFile(error)) return { ok: true, value: defaultValue }
-      return { ok: false, error: { code: 'corrupt', message: 'Could not read persisted data.' } }
+      return { ok: false, error: readFailure(error) }
     }
 
     let document: unknown
@@ -125,11 +126,11 @@ export class AtomicJsonFile<T extends VersionedDocument> {
         }
       }
       return { ok: true, value: undefined }
-    } catch {
+    } catch (cause) {
       await rm(temporaryPath, { force: true }).catch(() => undefined)
       return {
         ok: false,
-        error: { code: 'write_failed', message: 'Could not save persisted data.' }
+        error: { code: 'write_failed', message: 'Could not save persisted data.', cause }
       }
     }
   }
@@ -143,9 +144,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     try {
       text = await readFile(this.path, 'utf8')
     } catch (error) {
-      return isMissingFile(error)
-        ? undefined
-        : { code: 'corrupt', message: 'Could not read persisted data.' }
+      return isMissingFile(error) ? undefined : readFailure(error)
     }
 
     try {
@@ -163,6 +162,10 @@ export class AtomicJsonFile<T extends VersionedDocument> {
       return { code: 'corrupt', message: 'Persisted data is not valid JSON.' }
     }
   }
+}
+
+function readFailure(cause: unknown): PersistenceError {
+  return { code: 'read_failed', message: 'Could not read persisted data.', cause }
 }
 
 function isMissingFile(error: unknown): error is NodeJS.ErrnoException {

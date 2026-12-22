@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { safeStorage } from 'electron'
-import { githubRequestSchema } from '../../shared/integrations/github/contracts.ts'
+import { requestedAction } from '../../shared/actionReply.ts'
+import { githubReplySchema } from '../../shared/integrations/github/contracts.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ProjectHooks, ProjectService } from '../projects/ProjectService.ts'
@@ -21,7 +22,7 @@ import { GitHubClient } from './github/GitHubClient.ts'
 import { GitHubIssuesService } from './github/GitHubIssuesService.ts'
 import { GitHubService } from './github/GitHubService.ts'
 import { GitHubStore } from './github/GitHubStore.ts'
-import { GitHubWorkspace } from './github/GitHubWorkspace.ts'
+import { GitHubWorkspace } from '../repository/GitHubWorkspace.ts'
 
 export interface Integrations {
   projectHooks: Pick<
@@ -103,11 +104,12 @@ export function registerIntegrations(
 
   ipc.handle('integrations:clickup', (input) => clickup.request(input))
   ipc.handle('integrations:github-issues', (input) => issues.request(input))
-  ipc.handle('integrations:github', (input) => {
-    const request = githubRequestSchema.safeParse(input)
-    return request.success && ['branchStatus', 'publishBranch'].includes(request.data.action)
-      ? publication.request(request.data)
-      : github.request(input)
+  ipc.handle('integrations:github', async (input) => {
+    const request = requestedAction(input)
+    const service = ['branchStatus', 'publishBranch'].includes(request.action)
+      ? publication
+      : github
+    return githubReplySchema(request).parse(await service.request(input))
   })
   return {
     projectHooks: {

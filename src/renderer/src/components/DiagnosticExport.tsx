@@ -5,10 +5,10 @@ import { FieldAction } from './FieldHeader'
 
 export function DiagnosticExport({ workItemId }: { workItemId: string }): React.JSX.Element {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState<string | null>(null)
   const save = async (): Promise<void> => {
     setBusy(true)
-    setError(undefined)
+    setError(null)
     try {
       const reply = await window.api.diagnostics.request({ action: 'export', workItemId })
       setError(reply.error)

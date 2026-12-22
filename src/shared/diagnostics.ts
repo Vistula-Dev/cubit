@@ -46,7 +46,7 @@ export type DiagnosticRequest = z.infer<typeof diagnosticRequestSchema>
 export const diagnosticReplySchema = z.object({
   reports: z.array(diagnosticSummarySchema),
   noticeCount: z.number().int().nonnegative(),
-  error: z.string().optional()
+  error: z.string().nullable()
 })
 export type DiagnosticReply = z.infer<typeof diagnosticReplySchema>
 export interface DiagnosticAPI {

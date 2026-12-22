@@ -48,7 +48,11 @@ function PullRequestDetails({ pr }: { pr: GitHubPullRequest }): React.JSX.Elemen
   )
 }
 
-function WorkItemGitHubStatus({ reply }: { reply: GitHubReply | null }): React.JSX.Element {
+function WorkItemGitHubStatus({
+  reply
+}: {
+  reply: GitHubReply<'syncWorkItem'> | null
+}): React.JSX.Element {
   const pr = reply?.pullRequest
   const branch = reply?.ok ? reply.branch : pr?.headBranch
   return (
@@ -80,7 +84,7 @@ export function GitHubWorkItem(scope: GitHubWorkItemProps): React.JSX.Element {
   const { ref, entry } = useIntersection<HTMLDivElement>()
   const visible = !!entry?.isIntersecting
   const { reply, refresh } = useGitHubResource(
-    { action: 'workItem', projectId, workItemId },
+    { action: 'syncWorkItem', projectId, workItemId },
     60000,
     visible
   )

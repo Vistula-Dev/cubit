@@ -36,10 +36,8 @@ export function useGitHubRepository(
         remote
       })
       if (current !== sequence.current) return
-      if (!reply.ok || !reply.branches || !reply.defaultBranch) {
-        failure = !reply.ok
-          ? reply.error
-          : 'GitHub did not return the repository branches. Retry to load them.'
+      if (!reply.ok) {
+        failure = reply.error
         throw new Error(failure)
       }
       setResult({

@@ -21,7 +21,7 @@ import {
   reviewConversationInstructions
 } from '../../agents/reviewConversationPrompt.ts'
 import { CheckRunner } from '../../checks/CheckRunner.ts'
-import { GitHubWorkspace } from '../../integrations/github/GitHubWorkspace.ts'
+import { GitHubWorkspace } from '../../repository/GitHubWorkspace.ts'
 import { discoverProjectStandards, resolveStandardFile } from '../../projects/projectStandards.ts'
 import { currentBranch, headCommit } from '../../repository/git.ts'
 import {
@@ -198,7 +198,9 @@ export class ReviewWorkflow {
   }
 
   /** Writes a prompt that asks the implementation for the unresolved changes. */
-  async generateChanges(conversationId: string): Promise<ConversationReply> {
+  async generateChanges(
+    conversationId: string
+  ): Promise<ConversationReply<'generateReviewChanges'>> {
     const { models, dependencies } = this.context
     const { review, implementation } = await this.unresolved(conversationId)
     const { conversation, run, item, project } = review

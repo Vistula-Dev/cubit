@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
-import { GitHubWorkspace } from '../src/main/integrations/github/GitHubWorkspace.ts'
+import { GitHubWorkspace } from '../src/main/repository/GitHubWorkspace.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
 import { emptySkillMethod } from '../src/shared/skillMethods.ts'
 import type { CodeDependencyEvidence } from '../src/main/projects/codeDependencyReadiness.ts'
@@ -202,7 +202,10 @@ test('code prerequisites require fresh delivery and a containing committed base 
       targetCommit: prerequisite,
       mergeCommits: { [blocker.id]: prerequisite }
     }
-    projects.connect({ codeDependencyEvidence: async () => evidence })
+    projects.connect({
+      beforeWorkItemExecution: async () => {},
+      codeDependencyEvidence: async () => evidence
+    })
     await git('checkout', '--detach', original)
     await expect(projects.prepareWorkItemExecutionDirectory(dependent.id)).rejects.toThrow(
       'committed base'
@@ -233,27 +236,21 @@ test('code prerequisites require fresh delivery and a containing committed base 
       ).toBe(true)
     }
     await setBase(original)
-    await expect(projects.workItemExecutionDirectory(dependent.id)).rejects.toThrow(
-      'committed base'
-    )
+    await expect(projects.beforeWorkItemExecution(dependent.id)).rejects.toThrow('committed base')
     await setBase(prerequisite)
     expect((await projects.request({ action: 'deleteWorkItem', workItemId: blocker.id })).ok).toBe(
       false
     )
     evidence.mergeCommits = {}
-    await expect(projects.workItemExecutionDirectory(dependent.id)).rejects.toThrow(
+    await expect(projects.beforeWorkItemExecution(dependent.id)).rejects.toThrow(
       'evidence is missing'
     )
     evidence.mergeCommits = { [blocker.id]: prerequisite }
     evidence.targetCommit = original
-    await expect(projects.workItemExecutionDirectory(dependent.id)).rejects.toThrow(
-      'committed base'
-    )
+    await expect(projects.beforeWorkItemExecution(dependent.id)).rejects.toThrow('committed base')
     evidence.targetCommit = prerequisite
     await execute('git', ['reset', '--hard', original], { cwd: workspace })
-    await expect(projects.workItemExecutionDirectory(dependent.id)).rejects.toThrow(
-      'committed base'
-    )
+    await expect(projects.beforeWorkItemExecution(dependent.id)).rejects.toThrow('committed base')
     await execute('git', ['reset', '--hard', prerequisite], { cwd: workspace })
     await persistence.update((state) => ({
       ok: true,
@@ -283,16 +280,16 @@ test('code prerequisites require fresh delivery and a containing committed base 
       }
     })
     // With a GitHub remote configured, local ancestry must not bypass GitHub verification.
-    await expect(projects.workItemExecutionDirectory(dependent.id)).rejects.toThrow(
+    await expect(projects.beforeWorkItemExecution(dependent.id)).rejects.toThrow(
       'Refresh unavailable'
     )
     await git('remote', 'remove', 'origin')
     await execute('git', ['reset', '--hard', original], { cwd: workspace })
-    await expect(projects.workItemExecutionDirectory(dependent.id)).rejects.toThrow(
+    await expect(projects.beforeWorkItemExecution(dependent.id)).rejects.toThrow(
       'recorded base commit'
     )
     await execute('git', ['reset', '--hard', prerequisite], { cwd: workspace })
-    expect(await projects.workItemExecutionDirectory(dependent.id)).toBe(workspace)
+    await projects.beforeWorkItemExecution(dependent.id)
     await git('checkout', '--detach', original)
     const local = await projects.request({
       action: 'createWorkItem',

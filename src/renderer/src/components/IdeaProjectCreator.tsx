@@ -58,7 +58,6 @@ function useIdeaProjectCreator(props: IdeaSidebarContext): ProjectCreatorState {
         target: props.discovery.stage.target ?? undefined
       })
       if (!result.ok) throw new Error(result.error)
-      if (!result.projectDefaults) throw new Error('No Project defaults were returned. Try again.')
       const colors = getProjectColorSwatches()
       const next: IdeaProjectDraft = {
         ...result.projectDefaults,

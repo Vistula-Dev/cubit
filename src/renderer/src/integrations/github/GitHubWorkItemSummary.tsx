@@ -24,7 +24,7 @@ function SummaryStatus({
   refresh,
   refreshBranch
 }: {
-  reply: GitHubReply | null
+  reply: GitHubReply<'syncWorkItem'> | null
   publication: ReturnType<typeof useGitHubBranchPublication>['snapshot']['publication']
   refresh: () => Promise<void>
   refreshBranch: () => Promise<void>
@@ -68,7 +68,7 @@ export function GitHubWorkItemSummary(scope: GitHubWorkItemSummaryProps): React.
   const { ref, entry } = useIntersection<HTMLDivElement>()
   const visible = !!entry?.isIntersecting
   const { reply, refresh } = useGitHubResource(
-    { action: 'workItem', projectId, workItemId },
+    { action: 'syncWorkItem', projectId, workItemId },
     60000,
     visible
   )

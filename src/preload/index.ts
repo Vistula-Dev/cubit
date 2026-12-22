@@ -1,208 +1,172 @@
-import {
-  githubIssuesRequestSchema,
-  githubIssuesReplySchema
-} from '../shared/integrations/github/issues'
-import { ideaRequestSchema, ideaReplySchema } from '../shared/ideas'
 import { contextBridge, ipcRenderer } from 'electron'
-import { appUpdateRequestSchema, appUpdateStateSchema } from '../shared/appUpdates'
-import { diagnosticRequestSchema, diagnosticReplySchema } from '../shared/diagnostics'
-import { editingRequestSchema, textContextMenuSchema } from '../shared/editing'
-import { githubRequestSchema, githubReplySchema } from '../shared/integrations/github/contracts'
+import { z } from 'zod'
 import type { AppApi } from '../shared/appApi'
-import { clickUpReplySchema, clickUpRequestSchema } from '../shared/integrations/clickup/contracts'
-import { settingsRequestSchema, settingsReplySchema } from '../shared/settings'
-import { workspaceWindowRequestSchema } from '../shared/workspaceWindows'
-import { workspaceToolRequestSchema, workspaceToolReplySchema } from '../shared/workspaceTools'
-import { providerReplySchema, providerRequestSchema } from '../shared/providers'
+import { appUpdateRequestSchema, appUpdateStateSchema } from '../shared/appUpdates'
 import {
   conversationEventSchema,
   conversationReplySchema,
   conversationRequestSchema,
   conversationSkillsEventSchema
 } from '../shared/conversations'
+import { diagnosticReplySchema, diagnosticRequestSchema } from '../shared/diagnostics'
+import { editingRequestSchema, textContextMenuSchema } from '../shared/editing'
+import { ideaReplySchema, ideaRequestSchema } from '../shared/ideas'
+import { clickUpReplySchema, clickUpRequestSchema } from '../shared/integrations/clickup/contracts'
+import { githubReplySchema, githubRequestSchema } from '../shared/integrations/github/contracts'
+import {
+  githubIssuesReplySchema,
+  githubIssuesRequestSchema
+} from '../shared/integrations/github/issues'
 import { projectReplySchema, projectRequestSchema } from '../shared/projects'
+import { providerReplySchema, providerRequestSchema } from '../shared/providers'
+import { settingsReplySchema, settingsRequestSchema } from '../shared/settings'
 import { terminalEventSchema, terminalReplySchema, terminalRequestSchema } from '../shared/terminal'
+import { workspaceWindowRequestSchema } from '../shared/workspaceWindows'
+import { workspaceToolReplySchema, workspaceToolRequestSchema } from '../shared/workspaceTools'
+
+/** Calls a channel that answers with its current state even when the request failed. */
+async function invoke<Reply>(
+  channel: string,
+  request: z.ZodType,
+  reply: z.ZodType<Reply>,
+  input: unknown
+): Promise<Reply> {
+  return reply.parse(await ipcRenderer.invoke(channel, request.parse(input)))
+}
+
+/** Calls a channel that reports failures in its reply, so an invalid request does too. */
+async function ask<Reply>(
+  channel: string,
+  subject: string,
+  request: z.ZodType,
+  reply: z.ZodType<Reply>,
+  input: unknown
+): Promise<Reply> {
+  const parsed = request.safeParse(input)
+  if (!parsed.success)
+    return reply.parse({
+      ok: false,
+      error: `Invalid ${subject} request. Fully restart Cubit to reload its controls, then retry.`
+    })
+  return reply.parse(await ipcRenderer.invoke(channel, parsed.data))
+}
+
+/** Passes each valid event of a channel to the listener until the returned function is called. */
+function listen<Event>(
+  channel: string,
+  schema: z.ZodType<Event>,
+  listener: (event: Event) => void
+): () => void {
+  const receive = (_event: Electron.IpcRendererEvent, input: unknown): void => {
+    const result = schema.safeParse(input)
+    if (result.success) listener(result.data)
+  }
+  ipcRenderer.on(channel, receive)
+  return () => ipcRenderer.removeListener(channel, receive)
+}
+
+const signalSchema = z.unknown()
 
 const api: AppApi = {
   appUpdates: {
-    request: async (request) =>
-      appUpdateStateSchema.parse(
-        await ipcRenderer.invoke('app-updates:request', appUpdateRequestSchema.parse(request))
-      ),
-    onState: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, input: unknown): void => {
-        const result = appUpdateStateSchema.safeParse(input)
-        if (result.success) listener(result.data)
-      }
-      ipcRenderer.on('app-updates:state', receive)
-      return () => ipcRenderer.removeListener('app-updates:state', receive)
-    }
+    request: (request) =>
+      invoke('app-updates:request', appUpdateRequestSchema, appUpdateStateSchema, request),
+    onState: (listener) => listen('app-updates:state', appUpdateStateSchema, listener)
   },
   diagnostics: {
-    request: async (request) =>
-      diagnosticReplySchema.parse(
-        await ipcRenderer.invoke('diagnostics:request', diagnosticRequestSchema.parse(request))
-      )
+    request: (request) =>
+      invoke('diagnostics:request', diagnosticRequestSchema, diagnosticReplySchema, request)
   },
   editing: {
     execute: async (action) =>
       ipcRenderer.invoke('editing:execute', editingRequestSchema.parse(action)),
-    onContextMenu: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, input: unknown): void => {
-        const result = textContextMenuSchema.nullable().safeParse(input)
-        if (result.success) listener(result.data)
-      }
-      ipcRenderer.on('editing:context-menu', receive)
-      return () => ipcRenderer.removeListener('editing:context-menu', receive)
-    }
+    onContextMenu: (listener) =>
+      listen('editing:context-menu', textContextMenuSchema.nullable(), listener)
   },
   ideas: {
-    request: async (input) =>
-      ideaReplySchema.parse(
-        await ipcRenderer.invoke('ideas:request', ideaRequestSchema.parse(input))
-      ),
-    onChanged: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, input: unknown): void => {
-        const result = ideaReplySchema.safeParse(input)
-        if (result.success) listener(result.data)
-      }
-      ipcRenderer.on('ideas:changed', receive)
-      return () => ipcRenderer.removeListener('ideas:changed', receive)
-    }
+    request: (request) =>
+      ask('ideas:request', 'Idea', ideaRequestSchema, ideaReplySchema(request), request),
+    onChanged: (listener) => listen('ideas:changed', ideaReplySchema({ action: 'state' }), listener)
   },
   integrations: {
     githubIssues: {
-      request: async (request) =>
-        githubIssuesReplySchema.parse(
-          await ipcRenderer.invoke(
-            'integrations:github-issues',
-            githubIssuesRequestSchema.parse(request)
-          )
+      request: (request) =>
+        ask(
+          'integrations:github-issues',
+          'GitHub Issues',
+          githubIssuesRequestSchema,
+          githubIssuesReplySchema,
+          request
         ),
-      onChanged: (listener) => {
-        ipcRenderer.on('integrations:github-issues-changed', listener)
-        return () => ipcRenderer.removeListener('integrations:github-issues-changed', listener)
-      }
+      onChanged: (listener) =>
+        listen('integrations:github-issues-changed', signalSchema, () => listener())
     },
     clickup: {
-      request: async (request) =>
-        clickUpReplySchema.parse(
-          await ipcRenderer.invoke('integrations:clickup', clickUpRequestSchema.parse(request))
-        ),
-      onChanged: (listener) => {
-        ipcRenderer.on('integrations:clickup-changed', listener)
-        return () => ipcRenderer.removeListener('integrations:clickup-changed', listener)
-      }
+      request: (request) =>
+        ask('integrations:clickup', 'ClickUp', clickUpRequestSchema, clickUpReplySchema, request),
+      onChanged: (listener) =>
+        listen('integrations:clickup-changed', signalSchema, () => listener())
     },
     github: {
-      request: async (request) => {
-        const input = githubRequestSchema.safeParse(request)
-        if (!input.success)
-          return {
-            ok: false,
-            error: 'Invalid GitHub request. Fully restart Cubit to reload its controls, then retry.'
-          }
-        return githubReplySchema.parse(await ipcRenderer.invoke('integrations:github', input.data))
-      }
+      request: (request) =>
+        ask(
+          'integrations:github',
+          'GitHub',
+          githubRequestSchema,
+          githubReplySchema(request),
+          request
+        )
     }
   },
   settings: {
-    request: async (request) =>
-      settingsReplySchema.parse(
-        await ipcRenderer.invoke('settings:request', settingsRequestSchema.parse(request))
-      ),
-    onChanged: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, input: unknown): void => {
-        const result = settingsReplySchema.safeParse(input)
-        if (result.success) listener(result.data)
-      }
-      ipcRenderer.on('settings:changed', receive)
-      return () => ipcRenderer.removeListener('settings:changed', receive)
-    }
+    request: (request) =>
+      invoke('settings:request', settingsRequestSchema, settingsReplySchema, request),
+    onChanged: (listener) => listen('settings:changed', settingsReplySchema, listener)
   },
   workspaceTools: {
-    request: async (request) =>
-      workspaceToolReplySchema.parse(
-        await ipcRenderer.invoke(
-          'workspace-tools:request',
-          workspaceToolRequestSchema.parse(request)
-        )
+    request: (request) =>
+      ask(
+        'workspace-tools:request',
+        'Workspace',
+        workspaceToolRequestSchema,
+        workspaceToolReplySchema,
+        request
       )
   },
   workspace: {
     open: (request) =>
       ipcRenderer.invoke('workspace:open-window', workspaceWindowRequestSchema.parse(request)),
     close: () => ipcRenderer.invoke('workspace:close-window'),
-    onCloseRequested: (listener) => {
-      const receive = (): void => listener()
-      ipcRenderer.on('workspace:close-requested', receive)
-      return () => ipcRenderer.removeListener('workspace:close-requested', receive)
-    },
-    onProjectsChanged: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
-        const result = projectReplySchema.safeParse(value)
-        if (result.success) listener(result.data)
-      }
-      ipcRenderer.on('workspace:projects-changed', receive)
-      return () => ipcRenderer.removeListener('workspace:projects-changed', receive)
-    }
+    onCloseRequested: (listener) =>
+      listen('workspace:close-requested', signalSchema, () => listener()),
+    onProjectsChanged: (listener) =>
+      listen('workspace:projects-changed', projectReplySchema, listener)
   },
   projects: {
-    request: async (request) => {
-      const input = projectRequestSchema.parse(request)
-      return projectReplySchema.parse(await ipcRenderer.invoke('projects:request', input))
-    },
+    request: (request) =>
+      ask('projects:request', 'Project', projectRequestSchema, projectReplySchema, request),
     selectRepository: () => ipcRenderer.invoke('projects:select-repository')
   },
   providers: {
-    request: async (request) => {
-      const input = providerRequestSchema.parse(request)
-      return providerReplySchema.parse(await ipcRenderer.invoke('providers:request', input))
-    }
+    request: (request) =>
+      invoke('providers:request', providerRequestSchema, providerReplySchema, request)
   },
   conversations: {
-    request: async (request) => {
-      const input = conversationRequestSchema.safeParse(request)
-      if (!input.success)
-        return {
-          ok: false,
-          error:
-            'Invalid Conversation request. Fully restart Cubit to reload its controls, then retry.'
-        }
-      return conversationReplySchema.parse(
-        await ipcRenderer.invoke('conversations:request', input.data)
-      )
-    },
-    onEvent: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
-        const result = conversationEventSchema.safeParse(value)
-        if (result.success) listener(result.data)
-      }
-      ipcRenderer.on('conversations:event', receive)
-      return () => ipcRenderer.removeListener('conversations:event', receive)
-    },
-    onSkills: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
-        const result = conversationSkillsEventSchema.safeParse(value)
-        if (result.success) listener(result.data)
-      }
-      ipcRenderer.on('conversations:skills', receive)
-      return () => ipcRenderer.removeListener('conversations:skills', receive)
-    }
+    request: (request) =>
+      ask(
+        'conversations:request',
+        'Conversation',
+        conversationRequestSchema,
+        conversationReplySchema(request),
+        request
+      ),
+    onEvent: (listener) => listen('conversations:event', conversationEventSchema, listener),
+    onSkills: (listener) => listen('conversations:skills', conversationSkillsEventSchema, listener)
   },
   terminal: {
-    request: async (request) => {
-      const input = terminalRequestSchema.parse(request)
-      return terminalReplySchema.parse(await ipcRenderer.invoke('terminal:request', input))
-    },
-    onEvent: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
-        const result = terminalEventSchema.safeParse(value)
-        if (result.success) listener(result.data)
-      }
-      ipcRenderer.on('terminal:event', receive)
-      return () => ipcRenderer.removeListener('terminal:event', receive)
-    }
+    request: (request) =>
+      ask('terminal:request', 'Terminal', terminalRequestSchema, terminalReplySchema, request),
+    onEvent: (listener) => listen('terminal:event', terminalEventSchema, listener)
   }
 }
 

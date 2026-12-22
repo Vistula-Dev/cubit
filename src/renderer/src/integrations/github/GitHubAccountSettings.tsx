@@ -19,7 +19,7 @@ function GitHubCliStatus({
   reply,
   onCheck
 }: {
-  reply: Extract<GitHubReply, { ok: true }>
+  reply: Extract<GitHubReply<'account'>, { ok: true }>
   onCheck: () => void
 }): React.JSX.Element {
   if (reply.cliStatus === 'missing')
@@ -60,7 +60,7 @@ export function GitHubAccountDetails({
   refresh,
   onRefresh
 }: {
-  reply: GitHubReply | null
+  reply: GitHubReply<'account'> | null
   refresh: () => Promise<void>
   onRefresh?: () => void
 }): React.JSX.Element {

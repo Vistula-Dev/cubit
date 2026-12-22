@@ -46,7 +46,7 @@ function useImplementationActions(conversation: Conversation): {
       })
       if (!disposed && list.ok) {
         setReview(
-          list.conversations?.find(
+          list.conversations.find(
             (candidate) =>
               candidate.purpose === 'review' && candidate.workItemId === conversation.workItemId
           ) ?? null
@@ -59,7 +59,7 @@ function useImplementationActions(conversation: Conversation): {
       })
       if (disposed) return
       if (reply.ok) {
-        setChanges({ diff: reply.diff ?? '', hasChanges: reply.hasChanges ?? false })
+        setChanges({ diff: reply.diff, hasChanges: reply.hasChanges })
         setChangesError(null)
       } else {
         setChanges(null)

@@ -6,17 +6,18 @@ import {
   type GitHubReply,
   type GitHubRequest
 } from '../../../shared/integrations/github/contracts.ts'
-import type { WorkItemData } from '../../../shared/projects.ts'
+import type { WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
 import type { PersistenceService } from '../../persistence/PersistenceService.ts'
 import type { ProjectService } from '../../projects/ProjectService.ts'
 import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubStore } from './GitHubStore.ts'
-import { GitHubWorkspace } from './GitHubWorkspace.ts'
+import { GitHubWorkspace } from '../../repository/GitHubWorkspace.ts'
 
 type BranchRequest = Extract<GitHubRequest, { action: 'branchStatus' | 'publishBranch' }>
 interface LocalBranch {
   item: WorkItemData
+  workspace: WorkItemWorkspace
   cwd: string
   headCommit: string
   clean: boolean
@@ -27,7 +28,7 @@ interface RemoteBranch {
 }
 
 export class GitHubBranchPublication {
-  private readonly operations = new Map<string, Promise<GitHubReply>>()
+  private readonly operations = new Map<string, Promise<GitHubReply<BranchRequest['action']>>>()
   private readonly failures = new Map<string, string>()
 
   constructor(
@@ -39,7 +40,7 @@ export class GitHubBranchPublication {
     private readonly autoPublishEnabled: () => boolean = () => true
   ) {}
 
-  async request(input: unknown): Promise<GitHubReply> {
+  async request(input: unknown): Promise<GitHubReply<BranchRequest['action']>> {
     const parsed = githubRequestSchema.safeParse(input)
     if (!parsed.success || !['branchStatus', 'publishBranch'].includes(parsed.data.action))
       return { ok: false, error: 'Invalid branch publication request.' }
@@ -83,7 +84,13 @@ export class GitHubBranchPublication {
     const inspected = await this.workspace.inspectBranch(cwd, item.workspace.baseCommit)
     if (inspected.branch !== item.workspace.branch)
       throw new GitHubError('Switch back to this Work Item’s recorded branch before publishing.')
-    return { item, cwd, headCommit: inspected.headCommit, clean: inspected.clean }
+    return {
+      item,
+      workspace: item.workspace,
+      cwd,
+      headCommit: inspected.headCommit,
+      clean: inspected.clean
+    }
   }
 
   private async remote(local: LocalBranch): Promise<RemoteBranch> {
@@ -123,7 +130,7 @@ export class GitHubBranchPublication {
           state: 'unpublished',
           message: 'A branch is created when implementation starts.'
         }
-      publication.branch = local.item.workspace!.branch
+      publication.branch = local.workspace.branch
       publication.localCommit = local.headCommit
       if (!ignorePublishing && this.operations.has(this.key(request)))
         return {
@@ -170,14 +177,14 @@ export class GitHubBranchPublication {
     }
   }
 
-  private async publish(request: BranchRequest): Promise<GitHubReply> {
+  private async publish(request: BranchRequest): Promise<GitHubReply<BranchRequest['action']>> {
     const key = this.key(request)
     try {
       const local = await this.local(request)
       if (!local)
         throw new GitHubError('Start implementation to create this Work Item’s branch first.')
       const remote = await this.remote(local)
-      const branch = local.item.workspace!.branch
+      const branch = local.workspace.branch
       const existing = await this.workspace.remoteHead(local.cwd, remote.target, branch)
       if (existing) return { ok: true, publication: await this.status(request, true) }
       const currentBinding = (await this.store.read()).projects[request.projectId]
@@ -192,7 +199,7 @@ export class GitHubBranchPublication {
         local.cwd,
         remote.target,
         branch,
-        local.item.workspace!.baseCommit
+        local.workspace.baseCommit
       )
       this.failures.delete(key)
       return { ok: true, publication: await this.status(request, true) }

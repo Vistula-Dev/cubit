@@ -7,7 +7,7 @@ import { GitHubBranchPublication } from '../src/main/integrations/github/GitHubB
 import { GitHubClient } from '../src/main/integrations/github/GitHubClient'
 import { GitHubError } from '../src/main/integrations/github/GitHubError'
 import { GitHubStore } from '../src/main/integrations/github/GitHubStore'
-import { GitHubWorkspace } from '../src/main/integrations/github/GitHubWorkspace'
+import { GitHubWorkspace } from '../src/main/repository/GitHubWorkspace.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import { ProjectService } from '../src/main/projects/ProjectService'
 import {
@@ -174,7 +174,7 @@ test('initial publication sends only the starting commit, preserves implementati
   )
   const implementation = await git(f.cwd, 'rev-parse', 'HEAD')
   await writeFile(join(f.cwd, 'dirty.txt'), 'still working')
-  expect(githubReplySchema.parse(await f.publish())).toMatchObject({
+  expect(githubReplySchema({ action: 'publishBranch' }).parse(await f.publish())).toMatchObject({
     ok: true,
     publication: { state: 'unpushed', localCommit: implementation, remoteCommit: f.base }
   })

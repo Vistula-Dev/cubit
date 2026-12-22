@@ -50,7 +50,7 @@ export class GitHubBranchPublicationResource {
     for (const listener of this.listeners) listener()
   }
 
-  private receive(reply: GitHubReply): void {
+  private receive(reply: GitHubReply<'branchStatus' | 'publishBranch'>): void {
     this.update({
       publication: reply.publication ?? {
         state: 'unknown',

@@ -1,7 +1,7 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { GitHubWorkspace } from '../integrations/github/GitHubWorkspace.ts'
+import { GitHubWorkspace } from '../repository/GitHubWorkspace.ts'
 
 const execute = promisify(execFile)
 

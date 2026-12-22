@@ -48,7 +48,7 @@ export class DiagnosticService {
   private failedRuns = new Set<string>()
   private noticeIds = new Set<string>()
   private writable = true
-  private failure?: string
+  private failure: string | null = null
   private closing = false
   private pending = 0
   private rendererGeneration = 0
@@ -304,7 +304,7 @@ export class DiagnosticService {
       ),
       noticeCount: this.reports.filter((report) => this.noticeIds.has(report.id) && !report.seen)
         .length,
-      ...(this.failure ? { error: this.failure } : {})
+      error: this.failure
     }
   }
 

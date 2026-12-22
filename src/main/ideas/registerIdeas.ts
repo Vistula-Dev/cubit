@@ -1,3 +1,4 @@
+import { requestedAction } from '../../shared/actionReply.ts'
 import { ideaReplySchema } from '../../shared/ideas.ts'
 import type { ConversationService } from '../conversations/ConversationService.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
@@ -12,6 +13,8 @@ export function registerIdeas(
   conversations: ConversationService
 ): IdeaService {
   const ideas = new IdeaService(persistence, projects, conversations)
-  ipc.handle('ideas:request', async (input) => ideaReplySchema.parse(await ideas.request(input)))
+  ipc.handle('ideas:request', async (input) =>
+    ideaReplySchema(requestedAction(input)).parse(await ideas.request(input))
+  )
   return ideas
 }

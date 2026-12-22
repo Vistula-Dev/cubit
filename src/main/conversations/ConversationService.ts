@@ -20,7 +20,7 @@ import { ModelTargets } from './ModelTargets.ts'
 import type { RuntimeConversation } from '../providers/RuntimeConversation.ts'
 import { publicSkills, SkillCatalog } from './SkillCatalog.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
-import { SkillPresets } from './SkillPresets.ts'
+import { SkillPresets, type PresetRequest } from './SkillPresets.ts'
 import { describeBranches } from './turnBranch.ts'
 import { TurnDiffs } from './TurnDiffs.ts'
 import { ImplementationWorkflow } from './workflows/ImplementationWorkflow.ts'
@@ -135,6 +135,10 @@ export class ConversationService {
     }
   }
 
+  request<Request extends ConversationRequest>(
+    input: Request
+  ): Promise<ConversationReply<Request['action']>>
+  request(input: unknown): Promise<ConversationReply>
   async request(input: unknown): Promise<ConversationReply> {
     const parsed = conversationRequestSchema.safeParse(input)
     if (!parsed.success) return { ok: false, error: 'Invalid Conversation request.' }
@@ -369,14 +373,16 @@ export class ConversationService {
   }
 
   private async changePreset(
-    request: RequestFor<'readPreset' | 'selectPreset' | 'selectPresetSkill'>
-  ): Promise<ConversationReply> {
+    request: PresetRequest
+  ): Promise<ConversationReply<PresetRequest['action']>> {
     const reply = await this.presets.request(request)
     if (request.action !== 'readPreset') await this.announceMethods(request.projectId)
     return reply
   }
 
-  private async listSkills(request: RequestFor<'listSkills'>): Promise<ConversationReply> {
+  private async listSkills(
+    request: RequestFor<'listSkills'>
+  ): Promise<ConversationReply<'listSkills'>> {
     const [scopeId, target] =
       'conversationId' in request
         ? [
@@ -398,8 +404,7 @@ export class ConversationService {
     void this.citations.recover(conversation)
     return {
       ok: true,
-      conversation: await sessions.describe(conversation),
-      planningAccepted: await this.planning.isAccepted(conversation)
+      conversation: await sessions.describe(conversation)
     }
   }
 
@@ -407,7 +412,7 @@ export class ConversationService {
     conversationId,
     turnId,
     index
-  }: RequestFor<'readAttachment'>): Promise<ConversationReply> {
+  }: RequestFor<'readAttachment'>): Promise<ConversationReply<'readAttachment'>> {
     const { sessions, dependencies } = this.context
     const turn = sessions
       .get(conversationId)
@@ -426,7 +431,7 @@ export class ConversationService {
   private async gitContext({
     projectId,
     workItemId
-  }: RequestFor<'gitContext'>): Promise<ConversationReply> {
+  }: RequestFor<'gitContext'>): Promise<ConversationReply<'gitContext'>> {
     const { store, dependencies } = this.context
     const item = workItemId ? await store.item(workItemId) : undefined
     if (item && item.projectId !== projectId) throw new UserFacingError('Work Item was not found.')

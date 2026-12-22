@@ -390,7 +390,6 @@ function useSpecificationDraft({
         target
       })
       if (!reply.ok) throw new Error(reply.error)
-      if (!reply.generatedContent) throw new Error('The agent returned no specification draft.')
       setGenerated({ id: crypto.randomUUID(), content: reply.generatedContent, discussionKey })
       setDirty(true)
     } catch (cause) {

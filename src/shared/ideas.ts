@@ -1,3 +1,4 @@
+import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
 import { conversationModelTargetSchema } from './conversations.ts'
 import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
@@ -235,20 +236,25 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('review'), ideaId: id, revisionId: id }).strict()
 ])
 export type IdeaRequest = z.infer<typeof ideaRequestSchema>
-export const ideaReplySchema = z.discriminatedUnion('ok', [
-  z
-    .object({
-      ok: z.literal(true),
-      ideas: z.array(ideaSchema),
-      generatedContent: specificationContentSchema.optional(),
-      discussionSuggestions: ideaDiscussionSuggestionsSchema.optional(),
-      projectDefaults: ideaProjectDefaultsSchema.optional()
-    })
-    .strict(),
-  z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
-])
-export type IdeaReply = z.infer<typeof ideaReplySchema>
+const ideaReplies = {
+  success: { ideas: z.array(ideaSchema) },
+  failure: {},
+  actions: {
+    generate: { generatedContent: specificationContentSchema },
+    extract: { discussionSuggestions: ideaDiscussionSuggestionsSchema },
+    projectDefaults: { projectDefaults: ideaProjectDefaultsSchema }
+  }
+} satisfies ReplyContract
+export type IdeaReply<Action extends IdeaRequest['action'] = IdeaRequest['action']> = ActionReply<
+  typeof ideaReplies,
+  Action
+>
+export function ideaReplySchema<Request extends { action: string }>(
+  request: Request
+): z.ZodType<ActionReply<typeof ideaReplies, Request['action']>> {
+  return replySchemaFor(ideaReplies, request)
+}
 export interface IdeaAPI {
-  request: (input: IdeaRequest) => Promise<IdeaReply>
-  onChanged: (listener: (reply: IdeaReply) => void) => () => void
+  request: <Request extends IdeaRequest>(input: Request) => Promise<IdeaReply<Request['action']>>
+  onChanged: (listener: (reply: IdeaReply<'state'>) => void) => () => void
 }

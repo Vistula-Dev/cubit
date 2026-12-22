@@ -1,3 +1,4 @@
+import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
 import { executionInputSchema } from './executionInput.ts'
 import {
@@ -364,28 +365,38 @@ export const conversationGitContextSchema = z.object({
 })
 export type ConversationGitContext = z.infer<typeof conversationGitContextSchema>
 
-export const conversationReplySchema = z.discriminatedUnion('ok', [
-  z
-    .object({
-      ok: z.literal(true),
-      conversation: conversationSchema.nullable(),
-      conversations: z.array(conversationSchema).optional(),
-      planningAccepted: z.boolean().optional(),
-      implementationTargetRequired: z.boolean().optional(),
-      implementationChangePrompt: prompt.optional(),
-      diff: z.string().max(10_000_000).optional(),
-      hasChanges: z.boolean().optional(),
-      skills: z.array(conversationSkillSchema).optional(),
-      preset: skillPresetSchema.optional(),
-      presetConfigured: z.boolean().optional(),
-      compatibility: z.array(skillCompatibilitySchema).optional(),
-      attachment: conversationAttachmentSchema.optional(),
-      gitContext: conversationGitContextSchema.optional()
-    })
-    .strict(),
-  z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
-])
-export type ConversationReply = z.infer<typeof conversationReplySchema>
+const skillPresetReply = {
+  preset: skillPresetSchema,
+  /** Whether the Project saved this preset, rather than being offered the default one. */
+  presetConfigured: z.boolean(),
+  compatibility: z.array(skillCompatibilitySchema)
+}
+const conversationReplies = {
+  success: { conversation: conversationSchema.nullable() },
+  failure: {},
+  actions: {
+    list: { conversations: z.array(conversationSchema) },
+    listSkills: { skills: z.array(conversationSkillSchema) },
+    readPreset: skillPresetReply,
+    selectPreset: skillPresetReply,
+    selectPresetSkill: skillPresetReply,
+    readAttachment: { attachment: conversationAttachmentSchema },
+    gitContext: { gitContext: conversationGitContextSchema },
+    acceptPlanning: { implementationTargetRequired: z.boolean() },
+    implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
+    generateReviewChanges: { implementationChangePrompt: prompt }
+  }
+} satisfies ReplyContract
+export type ConversationAction = ConversationRequest['action']
+export type ConversationReply<Action extends ConversationAction = ConversationAction> = ActionReply<
+  typeof conversationReplies,
+  Action
+>
+export function conversationReplySchema<Request extends { action: string }>(
+  request: Request
+): z.ZodType<ActionReply<typeof conversationReplies, Request['action']>> {
+  return replySchemaFor(conversationReplies, request)
+}
 
 export const conversationEventSchema = z.object({ conversation: conversationSchema }).strict()
 export type ConversationEvent = z.infer<typeof conversationEventSchema>
@@ -401,7 +412,9 @@ export const conversationSkillsEventSchema = z
 export type ConversationSkillsEvent = z.infer<typeof conversationSkillsEventSchema>
 
 export interface ConversationAPI {
-  request: (request: ConversationRequest) => Promise<ConversationReply>
+  request: <Request extends ConversationRequest>(
+    request: Request
+  ) => Promise<ConversationReply<Request['action']>>
   onEvent: (listener: (event: ConversationEvent) => void) => () => void
   onSkills: (listener: (event: ConversationSkillsEvent) => void) => () => void
 }
