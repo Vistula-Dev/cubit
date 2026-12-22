@@ -1,0 +1,548 @@
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { app, page, test, userData } from './support/app'
+import { createAndOpenProject, openProjectCreation, topMenuAction } from './support/steps'
+
+async function compactMenuAction(menu: string, action: string): Promise<void> {
+  await page.getByRole('button', { name: 'Application menu', exact: true }).click()
+  await page.getByRole('menuitem', { name: menu, exact: true }).hover()
+  await page.getByRole('menuitem', { name: action, exact: true }).click()
+}
+
+test('Cubit branding is visible and the explicit data directory is preserved', async () => {
+  await expect(page).toHaveTitle('Cubit')
+  const logo = page.locator('img[alt="Cubit"]')
+  await expect(logo).toBeVisible()
+  expect(await logo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+  await expect(page.getByRole('banner', { name: 'Window title bar' })).toContainText('Cubit')
+  expect(await app!.evaluate(({ app }) => app.getName())).toBe('Cubit')
+  expect(await app!.evaluate(({ app }) => app.getPath('userData'))).toBe(userData)
+})
+
+test('spellchecking covers natural text, excludes constrained inputs and applies themed corrections', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await app!.evaluate(({ session }) => {
+    if (process.platform !== 'darwin') session.defaultSession.setSpellCheckerLanguages(['en-US'])
+  })
+  const menu = page.getByRole('menu', { name: 'Text editing', exact: true })
+  const correction = menu.getByRole('menuitem', { name: 'spelling', exact: true })
+  await openProjectCreation()
+  const dialog = page.getByRole('dialog', { name: 'New Project', exact: true })
+  const name = dialog.getByRole('textbox', { name: 'Name', exact: true })
+  const description = dialog.getByRole('textbox', { name: 'Description', exact: true })
+  await expect(name).toHaveAttribute('spellcheck', 'true')
+  await expect(description).toHaveAttribute('spellcheck', 'true')
+  await expect(name).toHaveAttribute('autocorrect', 'off')
+  await expect(dialog.getByRole('textbox', { name: 'Local repository folder' })).toHaveAttribute(
+    'spellcheck',
+    'false'
+  )
+  await name.fill('')
+  await name.pressSequentially('speling ')
+  await expect
+    .poll(
+      async () => {
+        await name.click({ button: 'right', position: { x: 20, y: 15 } })
+        return correction.isVisible()
+      },
+      { timeout: 20_000 }
+    )
+    .toBe(true)
+  await expect(menu.getByRole('menuitem', { name: 'Add to dictionary', exact: true })).toBeEnabled()
+  const menuColors = await menu.evaluate((element) => {
+    const root = getComputedStyle(document.documentElement)
+    const style = getComputedStyle(element)
+    const resolve = (color: string): string => {
+      const probe = document.createElement('span')
+      probe.style.color = color
+      document.body.append(probe)
+      const resolved = getComputedStyle(probe).color
+      probe.remove()
+      return resolved
+    }
+    return {
+      background: style.backgroundColor,
+      foreground: style.color,
+      expectedBackground: resolve(root.getPropertyValue('--color-background-secondary')),
+      expectedForeground: resolve(root.getPropertyValue('--color-foreground'))
+    }
+  })
+  expect(menuColors.background).toBe(menuColors.expectedBackground)
+  expect(menuColors.foreground).toBe(menuColors.expectedForeground)
+  await menu.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'spelling-context-menu.png')
+  })
+  await menu.press('ArrowDown')
+  // Native dictionaries rank suggestions differently across platforms.
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await correction.focus()
+  await page.keyboard.press('Enter')
+  await expect(name).toHaveValue('spelling ')
+  await name.fill('')
+  await name.pressSequentially('speling ')
+  await name.click({ button: 'right', position: { x: 20, y: 15 } })
+  await expect(correction).toBeVisible()
+  await name.fill('Changed while the menu was open')
+  await correction.click()
+  await expect(name).toHaveValue('Changed while the menu was open')
+  const repository = dialog.getByRole('textbox', { name: 'Local repository folder' })
+  await repository.fill('')
+  await repository.pressSequentially('speling ')
+  await repository.click({ button: 'right', position: { x: 20, y: 15 } })
+  await expect(menu).toBeVisible()
+  await expect(correction).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await createAndOpenProject()
+  await topMenuAction('File', 'New Conversation')
+  const editor = page.getByRole('textbox', { name: 'Message Codex', exact: true })
+  await expect(editor).toHaveAttribute('spellcheck', 'true')
+  await editor.fill('`code`')
+  await editor.press('Space')
+  await expect(editor.locator('code')).toHaveAttribute('spellcheck', 'false')
+  await editor.press('Control+Alt+c')
+  await expect(editor.locator('pre')).toHaveAttribute('spellcheck', 'false')
+  const seeded = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return window.api.conversations.request({
+      action: 'send',
+      projectId: state.projects[0].id,
+      prompt: 'Spellchecking conversation'
+    })
+  })
+  expect(seeded.ok).toBe(true)
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await page
+    .getByRole('region', { name: 'Conversations', exact: true })
+    .getByRole('button', { name: /^Manage / })
+    .first()
+    .click()
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+  const rename = page.getByRole('dialog', { name: 'Rename Conversation', exact: true })
+  const title = rename.getByRole('textbox', { name: 'Conversation title', exact: true })
+  await expect(title).toHaveAttribute('spellcheck', 'true')
+  await title.fill('Spelling review')
+  await rename.getByRole('button', { name: 'Rename', exact: true }).click()
+  await expect(rename).toHaveCount(0)
+  await expect(
+    page
+      .getByRole('region', { name: 'Conversations', exact: true })
+      .getByRole('button', { name: 'Manage Spelling review', exact: true })
+  ).toBeAttached()
+
+  const server = createServer((_request, response) => {
+    response.setHeader('Content-Type', 'text/html')
+    response.end('<input spellcheck="true" autofocus>')
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  try {
+    const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+    await right.getByRole('button', { name: 'Add supporting tab' }).click()
+    await page.getByRole('menuitem', { name: 'Browser', exact: true }).click()
+    const address = right.getByRole('textbox', { name: 'Browser address' })
+    await expect(address).toHaveAttribute('spellcheck', 'false')
+    await address.fill(origin)
+    await right.getByRole('button', { name: 'Go', exact: true }).click()
+    await expect
+      .poll(() =>
+        app!.evaluate(
+          ({ webContents }, url) =>
+            webContents
+              .getAllWebContents()
+              .some(
+                (contents) => contents.getType() === 'webview' && contents.getURL().startsWith(url)
+              ),
+          origin
+        )
+      )
+      .toBe(true)
+    const guest = await app!.evaluateHandle(
+      ({ webContents }, url) =>
+        webContents
+          .getAllWebContents()
+          .find(
+            (contents) => contents.getType() === 'webview' && contents.getURL().startsWith(url)
+          )!,
+      origin
+    )
+    await guest.evaluate(async (contents) => {
+      if (process.platform !== 'darwin') contents.session.setSpellCheckerLanguages(['en-US'])
+      await contents.executeJavaScript('document.querySelector("input").focus()')
+      await contents.insertText('speling ')
+    })
+    await expect(async () => {
+      await guest.evaluate((contents) => {
+        contents.focus()
+        contents.sendInputEvent({
+          type: 'mouseDown',
+          button: 'right',
+          x: 20,
+          y: 15,
+          clickCount: 1
+        })
+        contents.sendInputEvent({ type: 'mouseUp', button: 'right', x: 20, y: 15, clickCount: 1 })
+      })
+      await expect(correction).toBeVisible()
+    }).toPass({ timeout: 20_000 })
+    await expect(
+      menu.getByRole('menuitem', { name: 'Add to dictionary', exact: true })
+    ).toBeDisabled()
+    await correction.click()
+    expect(
+      await guest.evaluate((contents) =>
+        contents.executeJavaScript('document.querySelector("input").value')
+      )
+    ).toBe('spelling ')
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
+test('top menus expose existing actions, keyboard navigation and hidden-sidebar controls', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await expect(page.getByRole('navigation', { name: 'Application menus' })).toBeVisible()
+  const labels = await page
+    .getByRole('navigation', { name: 'Application menus' })
+    .getByRole('button')
+    .evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const range = document.createRange()
+        range.selectNodeContents(button)
+        const bounds = range.getBoundingClientRect()
+        return { left: bounds.left, right: bounds.right }
+      })
+    )
+  for (let index = 1; index < labels.length; index++) {
+    expect(labels[index].left - labels[index - 1].right).toBeGreaterThanOrEqual(15.5)
+  }
+  await page
+    .getByRole('navigation', { name: 'Application menus' })
+    .screenshot({ path: test.info().outputPath('top-menus.png') })
+  const menu = (name: string): ReturnType<Page['getByRole']> =>
+    page.getByRole('button', { name, exact: true })
+  const item = (name: string): ReturnType<Page['getByRole']> =>
+    page.getByRole('menuitem', { name, exact: true })
+  await menu('File').click()
+  await expect(item('New Work Item…')).toBeDisabled()
+  await item('New Project…').click()
+  await expect(page.getByRole('dialog', { name: 'New Project' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await menu('View').click()
+  await item('Left Sidebar').click()
+  await expect(page.getByRole('complementary', { name: 'Main navigation' })).toBeHidden()
+  await menu('File').click()
+  await item('Settings…').click()
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+,')
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await menu('Go').click()
+  await item('Search…').click()
+  await expect(
+    page.getByRole('textbox', { name: 'Search projects, work items, and conversations' })
+  ).toBeVisible()
+  await page.keyboard.press('Escape')
+  await menu('File').focus()
+  await page.keyboard.press('ArrowRight')
+  await expect(menu('Edit')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(item('Undo')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await menu('Go').click()
+  await item('Ideas').click()
+  await expect(page.getByRole('heading', { name: 'Ideas', exact: true })).toBeVisible()
+  await menu('File').click()
+  await item('Close Tab').click()
+  await expect(page.getByRole('heading', { name: 'Ideas', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Control+Shift+T')
+  await expect(page.getByRole('heading', { name: 'Ideas', exact: true })).toBeVisible()
+  await menu('Run').click()
+  await expect(item('Stop')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await menu('Terminal').click()
+  await expect(item('New Terminal')).toBeDisabled()
+})
+
+test('top menus remain accessible in narrow windows', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(600, 670))
+  await page.getByRole('button', { name: 'Application menu', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Go', exact: true }).hover()
+  await page.getByRole('menuitem', { name: 'Ideas', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Ideas', exact: true })).toBeAttached()
+  await compactMenuAction('View', 'Left Sidebar')
+  await compactMenuAction('View', 'Right Sidebar')
+  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
+  await title.fill('Narrow title')
+  await compactMenuAction('Edit', 'Select All')
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+  await expect(title).toBeFocused()
+  await page.keyboard.type('Replacement')
+  await expect(title).toHaveValue('Replacement')
+  await page.getByRole('button', { name: 'Application menu', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'File', exact: true }).hover()
+  await page.getByRole('menuitem', { name: 'New Project…', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'New Project' })).toBeVisible()
+})
+
+test('top menus preserve focused text selection and rich editor history', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 800))
+  await topMenuAction('File', 'New Idea…')
+  const title = page.getByRole('textbox', { name: 'Idea title', exact: true })
+  await title.fill('Original title')
+  await topMenuAction('Edit', 'Select All')
+  await page.keyboard.type('Replacement title')
+  await expect(title).toHaveValue('Replacement title')
+  await createAndOpenProject()
+  await topMenuAction('File', 'New Work Item…')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Menu work item')
+  await dialog.getByRole('button', { name: 'Create Work Item', exact: true }).click()
+  await expect(page.getByRole('main').getByText('Menu work item', { exact: true })).toBeVisible()
+  await topMenuAction('File', 'New Conversation')
+  const editor = page.getByRole('textbox', { name: 'Message Codex', exact: true })
+  await editor.fill('Original message')
+  await editor.press('End')
+  await editor.pressSequentially(' addition')
+  await topMenuAction('Edit', 'Undo')
+  await expect(editor).not.toContainText('addition')
+  await editor.press('Control+Shift+z')
+  await expect(editor).toContainText('addition')
+  await topMenuAction('View', 'Split Editor Right')
+  await expect(page.getByRole('textbox', { name: 'Message Codex', exact: true })).toHaveCount(2)
+  await topMenuAction('View', 'Editor Layout')
+  await page.getByRole('menuitem', { name: 'Single Group', exact: true }).click()
+})
+
+test('top menus run controls follow the focused pane and terminal actions use existing sessions', async () => {
+  test.setTimeout(60_000)
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 900))
+  await createAndOpenProject()
+  await topMenuAction('Terminal', 'New Terminal')
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await topMenuAction('Terminal', 'Clear Terminal')
+  await expect(panel.locator('.xterm:visible .xterm-helper-textarea')).toBeFocused()
+  await topMenuAction('Terminal', 'Split Terminal')
+  await expect(panel.locator('.xterm:visible')).toHaveCount(2)
+  await topMenuAction('Terminal', 'Close Active Terminal')
+  await expect(panel.locator('.xterm:visible')).toHaveCount(1)
+  await topMenuAction('Terminal', 'Select Shell…')
+  await expect(page.getByRole('menu')).toContainText(/PowerShell|Command Prompt|bash|zsh/)
+  await page.keyboard.press('Escape')
+  await topMenuAction('View', 'Terminal Panel')
+  await topMenuAction('File', 'New Conversation')
+  await page.getByRole('combobox', { name: 'Model Target' }).click()
+  await page.getByRole('option', { name: /Fake Model/ }).click()
+  await page.getByRole('textbox', { name: 'Message Codex', exact: true }).fill('MENU_WAIT')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await topMenuAction('View', 'Split Editor Right')
+  await topMenuAction('Go', 'Current Project')
+  await page.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Stop', exact: true })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await page.getByRole('textbox', { name: 'Message Codex', exact: true }).click()
+  await topMenuAction('Run', 'Stop')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+})
+
+test('workbench panels toggle with VS Code shortcuts and resize by dragging', async () => {
+  await createAndOpenProject()
+  await expect(page.getByRole('banner', { name: 'Window title bar' })).toBeVisible()
+  const left = page.getByRole('complementary', { name: 'Main navigation' })
+  const right = page.getByRole('complementary', { name: 'Supporting panel' })
+  const terminal = page.getByRole('region', { name: 'Terminal panel' })
+  await expect(left).toBeVisible()
+  await expect(right).toBeVisible()
+
+  await page.keyboard.press('Control+b')
+  await expect(left).toHaveCount(0)
+  await page.getByRole('button', { name: 'Show left side bar (Ctrl+B)' }).click()
+  await expect(left).toBeVisible()
+
+  await page.keyboard.press('Control+Alt+b')
+  await expect(right).toBeHidden()
+  await page.getByRole('button', { name: 'Show right side bar (Ctrl+Alt+B)' }).click()
+  await expect(right).toBeVisible()
+
+  await page.keyboard.press('Control+Backquote')
+  await expect(terminal).toBeVisible()
+  await page.keyboard.press('Control+j')
+  await expect(terminal).toHaveCount(0)
+  await page.getByRole('button', { name: 'Show terminal panel (Ctrl+`)' }).click()
+
+  for (const [name, axis, distance] of [
+    ['Resize left side bar', 'x', 50],
+    ['Resize right side bar', 'x', -50],
+    ['Resize terminal panel', 'y', -50]
+  ] as const) {
+    const handle = page.getByRole('separator', { name })
+    const before = Number(await handle.getAttribute('aria-valuenow'))
+    const box = (await handle.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + (axis === 'x' ? distance : 0), y + (axis === 'y' ? distance : 0))
+    await page.mouse.up()
+    expect(Number(await handle.getAttribute('aria-valuenow'))).toBeGreaterThan(before)
+  }
+
+  const bottomHandle = page.getByRole('separator', { name: 'Resize terminal panel' })
+  const restoredHeight = await bottomHandle.getAttribute('aria-valuenow')
+  const topSnap = (await bottomHandle.boundingBox())!
+  await page.mouse.move(topSnap.x + topSnap.width / 2, topSnap.y + topSnap.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(topSnap.x + topSnap.width / 2, 38)
+  await page.mouse.up()
+  await expect(terminal.getByRole('button', { name: 'Restore panel (Ctrl+Shift+J)' })).toBeVisible()
+  expect((await terminal.boundingBox())!.y).toBeLessThan(55)
+  await terminal.getByRole('button', { name: 'Restore panel (Ctrl+Shift+J)' }).click()
+  await expect(bottomHandle).toHaveAttribute('aria-valuenow', restoredHeight!)
+
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  for (const [name, panel, restore, edge] of [
+    ['Resize left side bar', left, 'Show left side bar (Ctrl+B)', 'left'],
+    ['Resize right side bar', right, 'Show right side bar (Ctrl+Alt+B)', 'right'],
+    ['Resize terminal panel', terminal, 'Show terminal panel (Ctrl+`)', 'bottom']
+  ] as const) {
+    const handle = page.getByRole('separator', { name })
+    const previousSize = await handle.getAttribute('aria-valuenow')
+    const box = (await handle.boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(
+      edge === 'left' ? 0 : edge === 'right' ? viewport.width : x,
+      edge === 'bottom' ? viewport.height : y
+    )
+    await page.mouse.up()
+    await expect(panel).toHaveCount(0)
+    await page.getByRole('button', { name: restore }).click()
+    await expect(handle).toHaveAttribute('aria-valuenow', previousSize!)
+  }
+})
+
+test('left sidebar keeps its controls visible at its minimum width', async () => {
+  const sidebar = page.getByRole('complementary', { name: 'Main navigation' })
+  const handle = page.getByRole('separator', { name: 'Resize left side bar' })
+  const box = (await handle.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 32, y)
+  await page.mouse.move(x - 2, y)
+  await page.mouse.up()
+  await expect(handle).toHaveAttribute('aria-valuenow', '224')
+  for (const name of ['Conversations', 'Projects']) {
+    await expect(sidebar.getByRole('region', { name })).toHaveCSS('overflow-x', 'hidden')
+  }
+  const sidebarBox = (await sidebar.boundingBox())!
+  for (const name of [
+    'Recent conversations',
+    'Grouped conversations',
+    'Recent Ideas',
+    'Ideas by project',
+    'New Idea',
+    'Inbox'
+  ]) {
+    const controlBox = (await sidebar.getByRole('button', { name, exact: true }).boundingBox())!
+    expect(controlBox.x).toBeGreaterThanOrEqual(sidebarBox.x)
+    expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(sidebarBox.x + sidebarBox.width)
+  }
+})
+
+test('search shortcut and sidebar control focus the search input', async () => {
+  const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
+  const sidebarSearch = page.getByRole('textbox', { name: 'Search', exact: true })
+  await expect(sidebarSearch).toHaveAttribute(
+    'aria-keyshortcuts',
+    process.platform === 'darwin' ? 'Meta+P' : 'Control+P'
+  )
+
+  await page.evaluate(() => {
+    document.addEventListener('keydown', (event) => event.stopPropagation(), { once: true })
+  })
+  await page.keyboard.press(shortcut)
+  const searchInput = page.getByRole('dialog', { name: 'Search' }).getByRole('textbox')
+  await expect(searchInput).toBeFocused()
+  const searchDialog = page.getByRole('dialog', { name: 'Search' })
+  await expect(searchDialog.getByRole('heading')).toHaveCount(0)
+  await expect(searchDialog.getByRole('button', { name: 'Close' })).toHaveCount(0)
+  await expect(searchDialog.getByRole('button', { name: 'Search all types' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  for (const name of ['Search projects', 'Search work items', 'Search conversations']) {
+    await searchDialog.getByRole('button', { name, exact: true }).click()
+    await expect(searchDialog.getByRole('button', { name, exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+  }
+  await searchDialog.getByRole('button', { name: 'Search all types' }).click()
+  await page.keyboard.press('Escape')
+
+  await sidebarSearch.click()
+  await expect(searchInput).toBeFocused()
+})
+
+test('search fuzzy toggle resets to the saved preference on every opening', async () => {
+  await page.evaluate(async (repositoryLocation) => {
+    const reply = await window.api.projects.request({
+      action: 'create',
+      name: 'Hello world',
+      description: '',
+      color: 'var(--color-foreground)',
+      repositoryLocation
+    })
+    if (!reply.ok) throw new Error(reply.error)
+  }, process.cwd())
+  await page.reload()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const section = settings.getByRole('region', { name: 'Search', exact: true })
+  const preference = section.getByRole('switch', { name: 'Fuzzy search by default' })
+  await expect(preference).toBeChecked()
+  await preference.uncheck()
+  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).not.toHaveAttribute(
+    'data-loading'
+  )
+  await page.keyboard.press('Escape')
+
+  const shortcut = process.platform === 'darwin' ? 'Meta+k' : 'Control+k'
+  const fuzzy = page
+    .getByRole('dialog', { name: 'Search', exact: true })
+    .getByRole('button', { name: 'Fuzzy search', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Search', exact: true })
+  const result = dialog.getByRole('button', { name: 'Hello world' })
+  for (const preferred of [false, true]) {
+    await page.evaluate(async (value) => {
+      await window.api.settings.request({ action: 'patch', patch: { 'search.fuzzy': value } })
+    }, preferred)
+    await page.keyboard.press(shortcut)
+    await expect(fuzzy).toHaveAttribute('aria-pressed', String(preferred))
+    await dialog.getByRole('textbox').fill('hell wld')
+    await expect(result).toHaveCount(preferred ? 1 : 0)
+    await fuzzy.click()
+    await expect(fuzzy).toHaveAttribute('aria-pressed', String(!preferred))
+    await expect(result).toHaveCount(preferred ? 0 : 1)
+    await page.keyboard.press('Escape')
+    await page.keyboard.press(shortcut)
+    await expect(fuzzy).toHaveAttribute('aria-pressed', String(preferred))
+    await expect(result).toHaveCount(preferred ? 1 : 0)
+    await page.keyboard.press('Escape')
+  }
+})

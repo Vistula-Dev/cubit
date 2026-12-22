@@ -8,6 +8,7 @@ import {
   validateDiscussionSources,
   type IdeaGenerationInput
 } from './generateIdeaContent.ts'
+import { promptTasks } from '../agents/promptTasks.ts'
 
 export async function extractDiscussion(
   input: IdeaGenerationInput
@@ -15,7 +16,7 @@ export async function extractDiscussion(
   const suggestions = await generateIdeaContent(
     input,
     ideaDiscussionSuggestionsSchema,
-    'Extract Idea discoveries',
+    promptTasks.discoveries,
     'Suggest a concise title and objective, useful findings, genuinely unresolved questions, and answers the human already supplied to existing unanswered question IDs. Cite source messages for every finding/question/answer. Answers must cite human messages only; never infer an answer from agent suggestions. Omit findings already retained and questions already tracked or answered in the discussion. Do not adopt decisions or overwrite human answers. Use the latest human corrections across all chats. Return empty arrays when nothing new is supported.'
   )
   for (const finding of [...suggestions.findings, ...suggestions.questions])

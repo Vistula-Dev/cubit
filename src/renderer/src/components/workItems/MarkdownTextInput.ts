@@ -1,5 +1,8 @@
-import type { EditorProps } from '@tiptap/pm/view'
-import type { Mark, Schema } from '@tiptap/pm/model'
+import type { Editor } from '@tiptap/react'
+
+type Schema = Editor['schema']
+type Mark = ReturnType<Schema['mark']>
+type EditorProps = Editor['options']['editorProps']
 
 const markdownMarks = [
   { delimiter: '***', marks: ['bold', 'italic'], pattern: /(?:^|\s)(\*\*\*([^*]+)\*\*\*)$/ },

@@ -32,6 +32,7 @@ import { commitWorkspace } from './commitWorkspace.ts'
 import type { PlanningWorkflow } from './PlanningWorkflow.ts'
 import type { ReviewWorkflow } from './ReviewWorkflow.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
+import { promptTasks } from '../../agents/promptTasks.ts'
 
 const failureFallback = 'The implementation agent could not start. Check its provider.'
 const retryPrompt =
@@ -253,7 +254,7 @@ export class ImplementationWorkflow {
       session,
       workItemId!,
       run,
-      `Implement the approved Implementation Plan in the current Work Item Workspace. Never create commits or interact with remotes.\n\n${approvedImplementationPlan(await store.item(workItemId!))}`
+      `${promptTasks.implementation} in the current Work Item Workspace. Never create commits or interact with remotes.\n\n${approvedImplementationPlan(await store.item(workItemId!))}`
     )
   }
 

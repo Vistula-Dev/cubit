@@ -23,7 +23,7 @@ New PR description previews include an editable `Closes <full Issue URL>`. Exist
 ## Verification and limits
 
 - Focused service coverage: `pnpm exec jest --runInBand tests/githubIssues.jest.ts tests/clickup.jest.ts tests/clickupPublication.jest.ts tests/pullRequestDescription.jest.ts`.
-- UI journey: build, then `pnpm exec playwright test e2e/electron.spec.ts --grep "GitHub Issues real-service"`. It uses the real service and persistence with a fake GitHub CLI transport.
+- UI journey: build, then `pnpm exec playwright test e2e/taskSources.spec.ts --grep "GitHub Issues real-service"`. It uses the real service and persistence with a fake GitHub CLI transport.
 - Live account permissions, notifications, Markdown round trips, and merge-triggered Issue closure require acceptance testing with a disposable repository.
 - GitHub search is eventually consistent and exposes at most 1,000 results per query; narrow the query for larger repositories.
 - Edits use a fresh read, compare their reviewed baseline, and write only changed fields. GitHub does not provide an atomic Issue-edit precondition, so a remote change between the final read and write can still race.

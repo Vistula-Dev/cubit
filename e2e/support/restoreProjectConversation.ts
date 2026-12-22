@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page } from '@playwright/test'
-import { activeTabId, openTab, restoreWorkspace } from '../src/renderer/src/models/workspaceTabs'
+import { activeTabId, openTab, restoreWorkspace } from '../../src/renderer/src/models/workspaceTabs'
 
 export async function restoreProjectConversation(page: Page): Promise<void> {
   const saved = await page.evaluate(async () => {

@@ -3,6 +3,7 @@
   "include": [
     "e2e/**/*",
     "tests/**/*.test.ts",
+    "tests/support/**/*.ts",
     "src/renderer/src/env.d.ts",
     "src/preload/*.d.ts"
   ],

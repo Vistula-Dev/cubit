@@ -2,6 +2,7 @@ import { UserFacingError } from '../UserFacingError.ts'
 import { RuntimeConversation } from '../providers/RuntimeConversation.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import type { ConversationModelTarget } from '../../shared/conversations.ts'
+import { promptTasks } from '../agents/promptTasks.ts'
 
 export async function generateCommitMessage(
   projectId: string,
@@ -22,7 +23,7 @@ export async function generateCommitMessage(
   timer.unref()
   try {
     await generator.send(
-      `Generate a Git commit message for the supplied changes. Read repository instructions about commit message format, including applicable AGENTS.md and CONTRIBUTING files. Project preferences take priority over repository format instructions. If neither specifies a format, use a short imperative title and add one terse body paragraph only if needed. Return ONLY the commit message, without Markdown fences. Do not change files, create commits, invoke external tools with side effects, or interact with remotes.\n\nProject commit instructions:\n${instructions || '(none)'}\n\nChanges:\n${diff}`,
+      `${promptTasks.commitMessage} for the supplied changes. Read repository instructions about commit message format, including applicable AGENTS.md and CONTRIBUTING files. Project preferences take priority over repository format instructions. If neither specifies a format, use a short imperative title and add one terse body paragraph only if needed. Return ONLY the commit message, without Markdown fences. Do not change files, create commits, invoke external tools with side effects, or interact with remotes.\n\nProject commit instructions:\n${instructions || '(none)'}\n\nChanges:\n${diff}`,
       cwd,
       connect,
       undefined,

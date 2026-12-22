@@ -31,6 +31,7 @@ import {
   runDirectPrompt,
   specificationBudget
 } from './specificationEvidence.ts'
+import { promptTasks } from '../agents/promptTasks.ts'
 
 const generatedContentSchema = specificationContentSchema.omit({ decisionIds: true }).extend({
   requirements: z
@@ -202,7 +203,7 @@ export async function generateSpecification(
   input: IdeaGenerationInput
 ): Promise<SpecificationContent> {
   const { idea, conversations } = input
-  const task = 'Draft an Idea specification'
+  const task = promptTasks.specification
   const instructions =
     "Use the human's requests, corrections, adopted decisions, and answered questions. Do not turn unaccepted agent suggestions or rejected findings into agreed requirements. Do not invent answers to unresolved questions; keep them as open constraints. Every requirement must cite supplied sources. Preserve an existing requirement ID as existingId when updating it; use null for new requirements."
   const context = ideaContext(input)

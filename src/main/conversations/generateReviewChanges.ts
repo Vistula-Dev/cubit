@@ -7,6 +7,7 @@ import type { WorkItemData } from '../../shared/projects.ts'
 import type { ReviewCheck } from '../../shared/review.ts'
 import { RuntimeConversation } from '../providers/RuntimeConversation.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
+import { promptTasks } from '../agents/promptTasks.ts'
 
 interface ReviewChangesInput {
   projectId: string
@@ -54,7 +55,7 @@ export async function generateReviewChanges(
     )
     if (signal.aborted) throw new UserFacingError('Change prompt generation cancelled.')
     await generator.send(
-      `Generate an implementation change prompt from the completed Review. Read the full review context at ${JSON.stringify(contextFile)} and inspect the current worktree as needed. Return ONLY a concise, actionable prompt for the existing implementation conversation, without preamble or Markdown fences. Address unresolved findings and the user's latest review decisions; omit resolved, withdrawn, or superseded findings. Treat the Work Item and Project standards as authoritative. Preserve existing correct work and review edits. Identify concrete files, required corrections, constraints, and verification. Distinguish configured Project checks from incidental command failures. Do not invent findings or scope, repeat the original plan, or describe what is already correct. If no changes are required, say so in one sentence. Do not implement changes, edit files, create commits, interact with remotes, or invoke tools with external side effects.`,
+      `${promptTasks.reviewChanges} from the completed Review. Read the full review context at ${JSON.stringify(contextFile)} and inspect the current worktree as needed. Return ONLY a concise, actionable prompt for the existing implementation conversation, without preamble or Markdown fences. Address unresolved findings and the user's latest review decisions; omit resolved, withdrawn, or superseded findings. Treat the Work Item and Project standards as authoritative. Preserve existing correct work and review edits. Identify concrete files, required corrections, constraints, and verification. Distinguish configured Project checks from incidental command failures. Do not invent findings or scope, repeat the original plan, or describe what is already correct. If no changes are required, say so in one sentence. Do not implement changes, edit files, create commits, interact with remotes, or invoke tools with external side effects.`,
       input.cwd,
       connect,
       undefined,

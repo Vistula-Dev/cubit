@@ -28,16 +28,16 @@ export async function installGitHubIssuesJourney(
     try {
       const { GitHubIssuesService } = req(
         join(root, 'src/main/integrations/github/GitHubIssuesService.ts')
-      ) as typeof import('../src/main/integrations/github/GitHubIssuesService')
+      ) as typeof import('../../src/main/integrations/github/GitHubIssuesService')
       const { GitHubClient } = req(
         join(root, 'src/main/integrations/github/GitHubClient.ts')
-      ) as typeof import('../src/main/integrations/github/GitHubClient')
+      ) as typeof import('../../src/main/integrations/github/GitHubClient')
       const { GitHubWorkspace } = req(
         join(root, 'src/main/repository/GitHubWorkspace.ts')
-      ) as typeof import('../src/main/repository/GitHubWorkspace')
+      ) as typeof import('../../src/main/repository/GitHubWorkspace')
       const { PersistenceService } = req(
         join(root, 'src/main/persistence/PersistenceService.ts')
-      ) as typeof import('../src/main/persistence/PersistenceService')
+      ) as typeof import('../../src/main/persistence/PersistenceService')
       const persistence = new PersistenceService(app.getPath('userData'))
       const issue = {
         number: 12,

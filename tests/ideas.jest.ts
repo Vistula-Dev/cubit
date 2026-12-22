@@ -1,7 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { setTimeout as delay } from 'node:timers/promises'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import type { Idea, IdeaReply, IdeaRequest, SpecificationContent } from '../src/shared/ideas.ts'
 import { randomUUID } from 'node:crypto'
@@ -14,6 +13,8 @@ import type { ConversationService } from '../src/main/conversations/Conversation
 import { createConversationService } from './support/conversationService.ts'
 import { IdeaService } from '../src/main/ideas/IdeaService.ts'
 import type { ConversationSkillsEvent } from '../src/shared/conversations.ts'
+import { startFakeCodex } from './support/startFakeCodex.ts'
+import { waitFor } from './support/waitFor.ts'
 
 let directory: string
 let persistence: PersistenceService
@@ -51,102 +52,15 @@ async function command(input: IdeaRequest): Promise<Idea> {
 }
 
 async function waitForTurn(id: string): Promise<string> {
-  for (let attempt = 0; attempt < 300; attempt++) {
+  const conversation = await waitFor(async () => {
     const reply = await conversations.request({ action: 'read', conversationId: id })
-    if (reply.ok && reply.conversation?.status === 'completed')
-      return reply.conversation.turns.at(-1)!.assistantText
-    await delay(10)
-  }
-  throw new Error('Turn did not complete.')
+    return reply.ok && reply.conversation?.status === 'completed' && reply.conversation
+  })
+  return conversation.turns.at(-1)!.assistantText
 }
 
-const fakeRuntime = String.raw`
-const send = value => process.stdout.write(JSON.stringify(value) + '\n');
-let thread = 0, turn = 0, context = '';
-const waiting = new Map();
-const contexts = new Map();
-require('node:readline').createInterface({input: process.stdin}).on('line', line => {
-  const m = JSON.parse(line), p = m.params;
-  if (!m.method && waiting.has(m.id)) {
-    const pending = waiting.get(m.id);
-    waiting.delete(m.id);
-    return send({method:'turn/completed',params:{threadId:pending.threadId,turn:{id:pending.turnId,status:'completed'}}});
-  }
-  if (m.method === 'thread/resume') {
-    if (contexts.get(p.threadId)?.cwd !== p.cwd) throw new Error('Must replace directory-bound thread');
-    context = JSON.stringify({cwd:p.cwd, instructions:p.developerInstructions});
-    return send({id:m.id,result:{thread:{id:p.threadId}}});
-  }
-  if (m.method === 'plugin/read') return send({id:m.id,error:{code:-32601,message:'Not installed'}});
-  if (m.method === 'experimentalFeature/list') return send({id:m.id,result:{data:[],nextCursor:null}});
-  if (m.method === 'skills/list') return send({id:m.id,result:{data:[{cwd:p.cwds[0],skills:require('node:fs').existsSync(require('node:path').join(process.cwd(),'method','SKILL.md')) ? [{name:'spec-method',description:'Draft specification',scope:'repo',path:require('node:path').join(p.cwds[0],'method','SKILL.md'),enabled:true}] : [],errors:[]}]}});
-  if (m.method === 'thread/start') {
-    if (p.sandbox !== 'read-only' || p.approvalPolicy !== 'never') throw new Error('Unsafe thread');
-    context = JSON.stringify({cwd:p.cwd, instructions:p.developerInstructions});
-    const id = 'thread-'+(++thread);
-    contexts.set(id, {cwd:p.cwd});
-    return send({id:m.id,result:{thread:{id}}});
-  }
-  if (m.method === 'turn/start') {
-    if (p.sandboxPolicy.type !== 'readOnly' || p.sandboxPolicy.networkAccess || p.approvalPolicy !== 'never') throw new Error('Unsafe Turn');
-    const id='turn-'+(++turn), params={threadId:p.threadId,turnId:id};
-    send({id:m.id,result:{turn:{id,status:'inProgress'}}});
-    let answer = context;
-    const prompt = p.input.find(item => item.type === 'text')?.text ?? '';
-    if (prompt.startsWith('Suggest Project creation defaults')) {
-      const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
-      if (!prompt.includes('noun phrase') || !prompt.includes('human chose a Project name')) throw Error('Missing naming instructions');
-      answer = evidence.title === 'Bad project defaults' ? JSON.stringify({name:'',description:123}) : JSON.stringify({name:'Action Tracker',description:'A TypeScript desktop application for tracking actions.'});
-    }
-    if (prompt.startsWith('Draft an Idea specification')) {
-      const methodPath = require('node:path').join(process.cwd(),'method','SKILL.md');
-      if (require('node:fs').existsSync(methodPath) && !p.input.some(item => item.type === 'skill' && item.path === methodPath)) throw Error('Missing selected specification method');
-      const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
-      if (evidence.title === 'Cancelled generation') return;
-      const latest = evidence.messages.filter(message => message.role === 'user').at(-1);
-      const result = {
-        problem: evidence.objective, intendedBehavior: latest.text,
-        requirements: [{existingId:evidence.currentSpecification?.requirements[0]?.id ?? null,
-          text: latest.text, acceptanceCriteria:['Verify '+latest.text], sources:[latest.source]}],
-        constraints: evidence.questions.filter(question => !question.answer).map(question => question.text).join('\n'),
-        nonGoals: '', sources:[latest.source]
-      };
-      if (evidence.title === 'Bad source') result.requirements[0].sources[0] = {...latest.source, messageId:require('node:crypto').randomUUID()};
-      if (evidence.title === 'Bad requirement') result.requirements[0].existingId = require('node:crypto').randomUUID();
-      if (evidence.title === 'Missing evidence') result.requirements[0].sources = [];
-      answer = evidence.title === 'Bad JSON' ? 'invalid' : JSON.stringify(result);
-    }
-    if (prompt.startsWith('Draft an end-to-end Idea task breakdown')) {
-      const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
-      const requirementId = evidence.currentSpecification.requirements[0].id;
-      const id = evidence.currentBreakdown?.tickets[0]?.id ?? require('node:crypto').randomUUID();
-      answer = JSON.stringify({tickets:[{id,title:'Deliver action colors',objective:'Implement accepted action colors',exclusions:'No layout changes',acceptanceCriteria:['Actions use accepted colors'],requirementIds:[requirementId],decisionIds:[],blockers:evidence.title === 'Cyclic breakdown' ? [{ticketId:id,kind:'code'}] : []}],deferrals:[]});
-    }
-    if (prompt.startsWith('Extract Idea discoveries')) {
-      const evidence = JSON.parse(prompt.split('\nContext:\n')[1]);
-      const latest = evidence.messages.filter(message => message.role === 'user').at(-1);
-      const assistant = evidence.messages.find(message => message.role === 'assistant');
-      answer = JSON.stringify({title:'Extracted title',objective:'Extracted objective',
-        findings:[{text:latest.text,sources:[latest.source]}],
-        questions:[{text:'What should be verified?',blocking:true,sources:[latest.source]}],
-        answers:evidence.questions.filter(question => !question.answer).map(question => ({questionId:question.id,answer:'JSON',sources:[evidence.title === 'Agent answer' ? assistant.source : latest.source]}))});
-    }
-    waiting.set('external-'+turn, params);
-    // Establish the streamed Turn so the request exercises a known-Turn denial.
-    send({method:'item/agentMessage/delta',params:{...params,itemId:'answer',delta:answer}});
-    send({id:'external-'+turn,method:'item/tool/requestUserInput',params:{...params,itemId:'external',questions:[]}});
-  }
-});`
-
 test('personal Turns stay read-only and Project attachment replaces sessions with retained source context', async () => {
-  runtime = new OwnedProcess(
-    process.execPath,
-    ['-e', fakeRuntime],
-    process.env,
-    directory,
-    true,
-    () => {}
-  )
+  runtime = startFakeCodex('ideas', directory)
   const projects = new ProjectService(persistence)
   conversations = createConversationService({
     executionDirectory: (id) => projects.executionDirectory(id),
@@ -299,14 +213,7 @@ test('discarded question suggestions persist without creating tracked questions'
 })
 
 test('focused findings retain evidence and conflicting proposals require explicit human adoption', async () => {
-  runtime = new OwnedProcess(
-    process.execPath,
-    ['-e', fakeRuntime],
-    process.env,
-    directory,
-    true,
-    () => {}
-  )
+  runtime = startFakeCodex('ideas', directory)
   const projects = new ProjectService(persistence)
   conversations = createConversationService({
     executionDirectory: (id) => projects.executionDirectory(id),
@@ -525,14 +432,7 @@ async function prepareDraft(
   title = 'Draft from discussion',
   skillEvents?: ConversationSkillsEvent[]
 ): Promise<Idea> {
-  runtime = new OwnedProcess(
-    process.execPath,
-    ['-e', fakeRuntime],
-    process.env,
-    directory,
-    true,
-    () => {}
-  )
+  runtime = startFakeCodex('ideas', directory)
   const projects = new ProjectService(persistence)
   conversations = createConversationService({
     executionDirectory: (id) => projects.executionDirectory(id),
@@ -645,7 +545,7 @@ test('attaching an Idea refreshes its catalog in the new main-owned Project dire
   })
   if (!project.ok) throw new Error(project.error)
   await command({ action: 'attach', ideaId: idea.id, projectId: project.project!.id })
-  for (let attempt = 0; attempt < 100 && !skillEvents.length; attempt++) await delay(10)
+  await waitFor(() => skillEvents.length)
   expect(skillEvents.at(-1)?.scopeId).toBe(idea.conversationIds[0])
   expect(skillEvents.at(-1)?.skills[0].path).toBe(join(directory, 'method/SKILL.md'))
   const secondDirectory = join(directory, 'second-project')
@@ -661,7 +561,7 @@ test('attaching an Idea refreshes its catalog in the new main-owned Project dire
   if (!secondProject.ok) throw new Error(secondProject.error)
   skillEvents.length = 0
   await command({ action: 'attach', ideaId: idea.id, projectId: secondProject.project!.id })
-  for (let attempt = 0; attempt < 100 && !skillEvents.length; attempt++) await delay(10)
+  await waitFor(() => skillEvents.length)
   expect(skillEvents.at(-1)?.skills[0].path).toBe(join(secondDirectory, 'method/SKILL.md'))
 })
 

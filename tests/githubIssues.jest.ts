@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { GitHubClient } from '../src/main/integrations/github/GitHubClient.ts'
 import { GitHubIssuesService } from '../src/main/integrations/github/GitHubIssuesService.ts'
 import { GitHubWorkspace } from '../src/main/repository/GitHubWorkspace.ts'
@@ -19,6 +18,7 @@ import type {
   GitHubIssuesReply,
   GitHubIssuesRequest
 } from '../src/shared/integrations/github/issues.ts'
+import { waitFor } from './support/waitFor'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -28,19 +28,6 @@ type Snapshot = Extract<GitHubIssuesReply, { ok: true }>
 function success(reply: GitHubIssuesReply): Snapshot {
   assert.ok(reply.ok, reply.ok ? '' : reply.error)
   return reply
-}
-
-async function waitFor(assertion: () => void | Promise<void>): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await assertion()
-      return
-    } catch (error) {
-      // Background sync after a restart can take over a second on loaded CI runners.
-      if (attempt >= 1000) throw error
-      await delay(10)
-    }
-  }
 }
 
 interface IssueFixture {
@@ -359,9 +346,8 @@ test('stage changes automatically replace progress labels, preserve unrelated la
       )
     }
   }))
-  await waitFor(() =>
-    assert.deepEqual(f.remote.issues.get(1)!.labels, [{ name: 'bug' }, { name: 'planning' }])
-  )
+  await waitFor(() => f.remote.issues.get(1)!.labels.some(({ name }) => name === 'planning'))
+  assert.deepEqual(f.remote.issues.get(1)!.labels, [{ name: 'bug' }, { name: 'planning' }])
   assert.equal(f.remote.issues.get(1)!.state, 'open')
   assert.equal(f.remote.writes.length, 1)
   await f.request({ action: 'refresh', workItemId: f.localId })

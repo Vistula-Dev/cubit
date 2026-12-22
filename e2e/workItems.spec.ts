@@ -1,0 +1,324 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import type { WorkItemData } from '../src/shared/projects'
+import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
+import { closeAndCheckProcesses, closeApp, launchApp, page, test, userData } from './support/app'
+import { createWorkItem, openProjectCreation } from './support/steps'
+
+test('built Electron app keeps the renderer sandboxed and opens the Work Item timeline', async () => {
+  expect(
+    await page.evaluate(() => ({
+      conversations: typeof window.api.conversations.request,
+      electron: typeof (window as unknown as { electron?: unknown }).electron,
+      process: typeof (window as unknown as { process?: unknown }).process,
+      require: typeof (window as unknown as { require?: unknown }).require
+    }))
+  ).toEqual({
+    conversations: 'function',
+    electron: 'undefined',
+    process: 'undefined',
+    require: 'undefined'
+  })
+
+  await createWorkItem('Open the timeline')
+  await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Open the timeline'
+  )
+  await expect(page.getByRole('dialog', { name: 'Edit Work Item' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible()
+  await expect(page.getByText('Work Item Created', { exact: true })).toBeVisible()
+  await page.getByRole('switch', { name: 'Assistance mode' }).check()
+  await expect
+    .poll(async () => {
+      const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+      return state.ok && state.workItems[0].assistanceMode
+    })
+    .toBe(true)
+  await page
+    .getByRole('region', { name: 'Work item details', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await expect(page.getByRole('region', { name: 'Backlog column', exact: true })).toContainText(
+    'Open the timeline'
+  )
+  await expect(page.getByRole('radio', { name: 'Automation', exact: true })).toHaveCount(0)
+  await closeAndCheckProcesses()
+})
+
+test('work item edits autosave, reserve controls, stack in narrow panes and confirm deletion in a modal', async () => {
+  await createWorkItem('Editable item')
+  const details = page.getByRole('region', { name: 'Work item details', exact: true })
+  const timeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  const description = details.getByRole('textbox', { name: 'Description', exact: true })
+  const persisted = async (): Promise<WorkItemData> =>
+    page.evaluate(async () => {
+      const reply = await window.api.projects.request({ action: 'state' })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.workItems[0]
+    })
+  await expect(details.getByRole('button', { name: 'Bold', exact: true })).toBeHidden()
+  await name.fill('  Saved item  ')
+  await description.focus()
+  await expect.poll(async () => (await persisted()).name).toBe('Saved item')
+  await expect(name).toHaveValue('Saved item')
+  await expect(details.getByRole('button', { name: 'Bold', exact: true })).toBeVisible()
+  const before = await description.boundingBox()
+  await description.fill('A saved description')
+  await name.focus()
+  await expect.poll(async () => (await persisted()).description).toContain('A saved description')
+  await expect(details.getByRole('button', { name: 'Copy as Markdown' })).toBeHidden()
+  expect((await description.boundingBox())!.y).toBe(before!.y)
+  await name.fill('')
+  await description.focus()
+  await expect(details.getByRole('alert')).toHaveText('Work item name is required')
+  expect((await persisted()).name).toBe('Saved item')
+  await name.fill('Saved item')
+  await name.blur()
+  await expect(details.getByRole('alert')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings
+    .getByRole('textbox', { name: 'Search settings' })
+    .fill('Work item rich text controls')
+  await settings
+    .getByRole('switch', { name: 'Work item rich text controls', exact: true })
+    .uncheck()
+  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).not.toHaveAttribute(
+    'data-loading',
+    'true'
+  )
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+  await details.getByRole('button', { name: 'E2E project', exact: true }).click()
+  await page.getByRole('button', { name: 'New Work Item', exact: true }).click()
+  const creation = page.getByRole('dialog', { name: 'New Work Item', exact: true })
+  await expect(creation.getByRole('button', { name: 'Bold', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('tab', { name: 'Saved item', exact: true }).click()
+  await description.focus()
+  await expect(details.getByRole('button', { name: 'Bold', exact: true })).toHaveCount(0)
+  await description.press('ControlOrMeta+a')
+  await description.press('Backspace')
+  await expect(description).toHaveText('')
+  await description.pressSequentially('**Markdown** ')
+  await expect(description.locator('strong')).toHaveText('Markdown')
+  await name.focus()
+  await expect
+    .poll(async () => (await persisted()).description)
+    .toMatch(/<strong>Markdown\s*<\/strong>/)
+  await page.evaluate(() =>
+    window.api.settings.request({ action: 'patch', patch: { 'workItem.richTextControls': true } })
+  )
+  await name.blur()
+  await page.setViewportSize({ width: 2200, height: 1000 })
+  await expect
+    .poll(async () => (await timeline.boundingBox())!.x > (await details.boundingBox())!.x)
+    .toBe(true)
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'work-item-wide.png') })
+  await page.setViewportSize({ width: 800, height: 1000 })
+  await expect
+    .poll(async () => (await timeline.boundingBox())!.y > (await details.boundingBox())!.y)
+    .toBe(true)
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'work-item-narrow.png')
+  })
+  await details.getByRole('button', { name: 'Delete Work Item', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Delete Work Item', exact: true })
+  await expect(modal).toContainText('Delete this work item permanently?')
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect((await persisted()).name).toBe('Saved item')
+  await expect(details.getByRole('button', { name: 'Start planning', exact: true })).toHaveCount(0)
+  const conversations = details.getByRole('region', { name: 'Conversations', exact: true })
+  const planningCard = conversations.getByRole('button', { name: 'Open planning conversation' })
+  await expect(conversations).toHaveCount(0)
+  await details.getByRole('switch', { name: 'Assistance mode' }).check()
+  await expect.poll(async () => (await persisted()).assistanceMode).toBe(true)
+  await expect(conversations).toHaveCount(0)
+  const beforePlanning = (await persisted()).timeline
+  await details.getByRole('button', { name: 'Start planning', exact: true }).click()
+  const planningModal = page.getByRole('dialog', { name: 'Start planning', exact: true })
+  await expect(planningModal.getByText('Difficulty estimate', { exact: true })).toBeVisible()
+  await expect(planningModal.getByText('Planning', { exact: true })).toBeVisible()
+  await planningModal.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect((await persisted()).timeline).toEqual(beforePlanning)
+  await expect(details).toBeVisible()
+  const bound = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return window.api.conversations.request({
+      action: 'bindWorkItem',
+      workItemId: state.workItems[0].id
+    })
+  })
+  expect(bound.ok && bound.conversation?.turns).toEqual([])
+  await expect(planningCard).toBeEnabled()
+  await details.getByRole('switch', { name: 'Assistance mode' }).uncheck()
+  await expect(conversations).toHaveCount(0)
+  await details.getByRole('switch', { name: 'Assistance mode' }).check()
+  await expect(planningCard).toBeEnabled()
+  await planningCard.click()
+  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+})
+
+test('work item timeline filters levels and keeps details collapsed', async () => {
+  await createWorkItem('Timeline levels')
+  await closeApp()
+  const path = join(userData, 'persistence', 'app-state.json')
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  document.workItems[0].timeline.push(
+    createWorkItemTimelineEntry({
+      type: 'check_successful',
+      description: 'Debug detail',
+      payload: {
+        checkId: randomUUID(),
+        name: 'Test',
+        command: 'test',
+        workingDirectory: '.',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        exitCode: 0,
+        stdout: '',
+        stderr: '',
+        outcome: 'pass'
+      }
+    }),
+    createWorkItemTimelineEntry({ type: 'checks_started', description: 'Info detail' }),
+    createWorkItemTimelineEntry({
+      type: 'implementation_warning',
+      description: 'Warning detail',
+      payload: { message: 'Warning', terminal: false }
+    }),
+    createWorkItemTimelineEntry({
+      type: 'implementation_error',
+      description: 'Error detail',
+      payload: { message: 'Error', terminal: false }
+    }),
+    createWorkItemTimelineEntry({ type: 'moved_to_complete', description: 'Decision detail' })
+  )
+  await writeFile(path, JSON.stringify(document))
+  await launchApp()
+  const timeline = page.getByRole('region', { name: 'Work item timeline', exact: true })
+  await expect(timeline.locator('li')).toHaveCount(5)
+  await expect(timeline.getByText('Check Successful', { exact: true })).toHaveCount(0)
+  await expect(timeline.getByText('Info detail', { exact: true })).toBeHidden()
+  await timeline.locator('li').filter({ hasText: 'Checks Started' }).locator('summary').click()
+  await expect(timeline.getByText('Info detail', { exact: true })).toBeVisible()
+  await timeline.getByRole('combobox', { name: 'Minimum event level' }).click()
+  await page.getByRole('option', { name: 'Debug', exact: true }).click()
+  await expect(timeline.locator('li')).toHaveCount(6)
+  await timeline.getByRole('combobox', { name: 'Minimum event level' }).click()
+  await page.getByRole('option', { name: 'Error', exact: true }).click()
+  await expect(timeline.locator('li')).toHaveCount(3)
+  await expect(page.getByRole('button', { name: 'Start planning', exact: true })).toHaveCount(0)
+})
+
+test('work item creator selects project and status, and assistance resets status to Draft', async () => {
+  await createWorkItem('Existing item')
+  await openProjectCreation()
+  const projectModal = page.getByRole('dialog')
+  await projectModal.getByRole('textbox', { name: 'Name', exact: true }).fill('Other project')
+  await projectModal.getByRole('textbox', { name: 'Local repository folder' }).fill(process.cwd())
+  await projectModal.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(projectModal).toHaveCount(0)
+  const otherProjectId = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    return state.ok ? state.projects.find(({ name }) => name === 'Other project')?.id : undefined
+  })
+  expect(otherProjectId).toBeTruthy()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await page.getByRole('button', { name: 'New Work Item', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'New Work Item', exact: true })
+  await expect(modal.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(
+    'E2E project'
+  )
+  const status = modal.getByRole('button', { name: 'Starting status', exact: true })
+  await expect(status).toHaveText('Draft')
+  await status.click()
+  await page.getByRole('menuitem', { name: 'Completed', exact: true }).click()
+  await expect(status).toHaveText('Completed')
+  const assistance = modal.getByRole('switch', { name: 'Assistance mode', exact: true })
+  await assistance.check()
+  await expect(status).toHaveText('Draft')
+  await expect(status).toBeDisabled()
+  await assistance.uncheck()
+  await expect(status).toHaveText('Draft')
+  await expect(status).toBeEnabled()
+  await status.click()
+  await page.getByRole('menuitem', { name: 'Review', exact: true }).click()
+  await modal.getByRole('combobox', { name: 'Project', exact: true }).click()
+  await page.getByRole('option', { name: 'Other project', exact: true }).click()
+  await modal.getByRole('textbox', { name: 'Name', exact: true }).fill('Selected project item')
+  await modal.getByRole('button', { name: 'Create Work Item', exact: true }).click()
+  await expect(modal).toHaveCount(0)
+  const persisted = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(persisted.ok).toBe(true)
+  if (persisted.ok) {
+    const item = persisted.workItems.find(({ name }) => name === 'Selected project item')!
+    expect(item.projectId).toBe(otherProjectId)
+    expect(item.timeline.at(-1)?.type).toBe('moved_to_review')
+  }
+  await page.getByRole('button', { name: 'New Work Item', exact: true }).click()
+  await expect(modal.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue(
+    'E2E project'
+  )
+  await expect(status).toHaveText('Draft')
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    animations: 'disabled',
+    path: join(process.cwd(), 'output', 'playwright', 'work-item-creator.png')
+  })
+})
+
+test('project Kanban counts and collapses columns without widening their neighbors', async () => {
+  await createWorkItem('Counted work item')
+  await page
+    .getByRole('region', { name: 'Work item details', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await page.setViewportSize({ width: 2200, height: 1000 })
+  const backlog = page.getByRole('region', { name: 'Backlog column', exact: true })
+  const planning = page.getByRole('region', { name: 'Planning column', exact: true })
+  const running = page.getByRole('region', { name: 'In progress column', exact: true })
+  await expect(backlog).toContainText('Backlog1')
+  await expect(planning).toContainText('Planning0')
+  await expect(page.getByRole('button', { name: 'Open Conversation', exact: true })).toHaveCount(0)
+  const create = await page
+    .getByRole('button', { name: 'New Work Item', exact: true })
+    .boundingBox()
+  const before = (await planning.boundingBox())!
+  const neighbor = (await running.boundingBox())!
+  const board = (await page.locator('.kanban-columns').boundingBox())!
+  const done = (await page.getByRole('region', { name: 'Done column', exact: true }).boundingBox())!
+  expect(done.x + done.width).toBeCloseTo(board.x + board.width, 0)
+  expect(create!.y + create!.height).toBeLessThanOrEqual(before.y)
+  await planning.hover()
+  await planning.getByRole('button', { name: 'Collapse Planning column' }).click()
+  await expect(planning.getByRole('button', { name: 'Expand Planning column' })).toBeVisible()
+  expect((await planning.boundingBox())!.width).toBeLessThan(before.width)
+  expect((await running.boundingBox())!.width).toBeCloseTo(neighbor.width, 0)
+  expect((await running.boundingBox())!.x).toBeLessThan(neighbor.x)
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'kanban-wide-collapsed.png')
+  })
+  await page.reload()
+  await expect(planning.getByRole('button', { name: 'Expand Planning column' })).toBeVisible()
+  await planning.getByRole('button', { name: 'Expand Planning column' }).click()
+  await page.setViewportSize({ width: 900, height: 1000 })
+  const runningBefore = (await running.boundingBox())!.y
+  await planning.hover()
+  await planning.getByRole('button', { name: 'Collapse Planning column' }).click()
+  expect((await running.boundingBox())!.y).toBeLessThan(runningBefore)
+  expect((await planning.boundingBox())!.height).toBeLessThan(50)
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'kanban-narrow-collapsed.png')
+  })
+  await planning.getByRole('button', { name: 'Expand Planning column' }).click()
+  await expect(planning.getByRole('button', { name: 'Collapse Planning column' })).toBeVisible()
+})

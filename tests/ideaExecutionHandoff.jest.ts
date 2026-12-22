@@ -2,7 +2,6 @@ import { UserFacingError } from '../src/main/UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { createConversationService } from './support/conversationService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
@@ -18,26 +17,11 @@ import { emptySkillMethod } from '../src/shared/skillMethods.ts'
 import { executionInputSchema } from '../src/shared/executionInput.ts'
 import {
   conversationRecordSchema,
-  conversationTurnRecordSchema
+  conversationTurnRecordSchema,
+  type Conversation
 } from '../src/shared/conversations.ts'
-
-const runtimeScript = String.raw`
-const send = value => process.stdout.write(JSON.stringify(value)+'\n');
-require('node:readline').createInterface({input:process.stdin}).on('line', line => {
-  const m=JSON.parse(line);
-  if(m.method==='plugin/read') return send({id:m.id,error:{code:-32601,message:'Not installed'}});
-  if(m.method==='experimentalFeature/list') return send({id:m.id,result:{data:[],nextCursor:null}});
-  if(m.method==='skills/list') return send({id:m.id,result:{data:[{cwd:m.params.cwds[0],errors:[],skills:[{name:'plan-method',description:'Planning',scope:'repo',path:require('node:path').join(m.params.cwds[0],'plan-method','SKILL.md'),enabled:true}]}]}});
-  if(m.method==='thread/resume') return send({id:m.id,error:{code:-1,message:'Session lost'}});
-  if(m.method==='thread/start') return send({id:m.id,result:{thread:{id:'fresh'}}});
-  if(m.method==='turn/start') {
-    send({id:m.id,result:{turn:{id:'turn',status:'inProgress'}}});
-    const params={threadId:'fresh',turnId:'turn'};
-    send({method:'item/completed',params:{...params,item:{type:'agentMessage',id:'answer',phase:'final_answer',text:m.params.input.find(i=>i.type==='text').text+'\nNative skills: '+JSON.stringify(m.params.input.filter(i=>i.type==='skill'))}}});
-    send({method:'turn/completed',params:{threadId:'fresh',turn:{id:'turn',status:'completed'}}});
-  }
-});
-`
+import { startFakeCodex } from './support/startFakeCodex.ts'
+import { waitFor } from './support/waitFor.ts'
 
 function executionInput(): ReturnType<typeof executionInputSchema.parse> {
   return executionInputSchema.parse({
@@ -73,14 +57,7 @@ function executionInput(): ReturnType<typeof executionInputSchema.parse> {
 test('accepted input survives provider session loss outside history truncation and retains an immutable Turn snapshot', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-input-handoff-'))
   const input = executionInput()
-  const child = new OwnedProcess(
-    process.execPath,
-    ['-e', runtimeScript],
-    process.env,
-    directory,
-    true,
-    () => {}
-  )
+  const child = startFakeCodex('ideaHandoff', directory)
   const conversation = new RuntimeConversation(null, () => {})
   try {
     const connect = async (): Promise<{ process: OwnedProcess }> => ({ process: child })
@@ -223,14 +200,7 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
     service = createConversationService({
       executionDirectory: (id) => projects.executionDirectory(id),
       connect: async () => {
-        const child = new OwnedProcess(
-          process.execPath,
-          ['-e', runtimeScript],
-          process.env,
-          directory,
-          true,
-          () => {}
-        )
+        const child = startFakeCodex('ideaHandoff', directory)
         children.push(child)
         return { process: child }
       },
@@ -263,26 +233,19 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
       planningTarget: target
     })
     if (!planning.ok || !planning.conversation) throw new Error(JSON.stringify(planning))
-    let planningTurn: ReturnType<RuntimeConversation['projection']>['turns'][number] | undefined
-    for (let attempt = 0; attempt < 200; attempt++) {
-      const reply = await service.request({
-        action: 'read',
-        conversationId: planning.conversation.id
+    const completed = (conversationId: string, minimumTurns = 1): Promise<Conversation> =>
+      waitFor(async () => {
+        const reply = await service!.request({ action: 'read', conversationId })
+        const conversation = reply.ok ? reply.conversation : null
+        return conversation?.status === 'completed' && conversation.turns.length >= minimumTurns
+          ? conversation
+          : null
       })
-      if (
-        reply.ok &&
-        reply.conversation?.status === 'completed' &&
-        reply.conversation.turns.length === 1
-      ) {
-        planningTurn = reply.conversation.turns.at(-1)
-        break
-      }
-      await delay(10)
-    }
+    let planningTurn = (await completed(planning.conversation.id)).turns.at(-1)!
     expect(estimateDescription).toContain(`Immutable accepted Idea input ${input.id}`)
-    expect(planningTurn?.executionInput).toEqual(input)
-    expect(planningTurn?.method?.dispatched).toEqual(input.methods.planning.inputs)
-    expect(planningTurn?.assistantText).toContain('plan-method')
+    expect(planningTurn.executionInput).toEqual(input)
+    expect(planningTurn.method?.dispatched).toEqual(input.methods.planning.inputs)
+    expect(planningTurn.assistantText).toContain('plan-method')
     await service.flush()
     expect(
       await service.request({
@@ -291,19 +254,9 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
         prompt: 'Refine accepted scope'
       })
     ).toMatchObject({ ok: true })
-    for (let attempt = 0; attempt < 200; attempt++) {
-      const reply = await service.request({
-        action: 'read',
-        conversationId: planning.conversation.id
-      })
-      if (reply.ok && reply.conversation?.status === 'completed') {
-        planningTurn = reply.conversation.turns.at(-1)
-        break
-      }
-      await delay(10)
-    }
-    expect(planningTurn?.method?.dispatched).toEqual(input.methods.planning.inputs)
-    expect(planningTurn?.executionInput).toEqual(input)
+    planningTurn = (await completed(planning.conversation.id, 2)).turns.at(-1)!
+    expect(planningTurn.method?.dispatched).toEqual(input.methods.planning.inputs)
+    expect(planningTurn.executionInput).toEqual(input)
     const accepted = await service.request({
       action: 'acceptPlanning',
       conversationId: record.id,
@@ -312,15 +265,7 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
     })
     if (!accepted.ok || !accepted.conversation) throw new Error(JSON.stringify(accepted))
     const implementationId = accepted.conversation.id
-    const finished = async (): Promise<void> => {
-      for (let attempt = 0; attempt < 200; attempt++) {
-        const reply = await service!.request({ action: 'read', conversationId: implementationId })
-        if (reply.ok && reply.conversation?.status === 'completed') return
-        await delay(10)
-      }
-      throw new Error('Implementation did not finish')
-    }
-    await finished()
+    await completed(implementationId)
     await service.flush()
     const saved = await persistence.load()
     if (!saved.ok) throw new Error('State missing')
@@ -358,7 +303,7 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
         prompt: 'Continue'
       })
     ).toMatchObject({ ok: true })
-    await finished()
+    await completed(implementationId)
     const reply = await service.request({ action: 'read', conversationId: implementationId })
     if (!reply.ok) throw new Error(reply.error)
     const turn = reply.conversation!.turns.at(-1)!
@@ -402,7 +347,7 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
       conversationId: implementationId
     })
     if (!restarted.ok) throw new Error(JSON.stringify(restarted))
-    await finished()
+    await completed(implementationId)
     await service.flush()
     const changed = await persistence.load()
     if (!changed.ok) throw new Error('State missing')
@@ -442,29 +387,14 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
       conversationId: planning.conversation.id
     })
     if (!planningRestart.ok) throw new Error(JSON.stringify(planningRestart))
-    for (let attempt = 0; attempt < 200; attempt++) {
-      const reply = await service.request({
-        action: 'read',
-        conversationId: planning.conversation.id
-      })
-      if (
-        reply.ok &&
-        reply.conversation?.status === 'completed' &&
-        reply.conversation.turns.length > 2
-      ) {
-        const turns = reply.conversation.turns
-        expect(turns[0].executionInput).toEqual(input)
-        const nextInput = turns.at(-1)!.executionInput!
-        expect(nextInput.id).not.toBe(input.id)
-        expect(nextInput.problem).toBe('Later unrelated scope')
-        expect(nextInput.methods.planning.selected[0].files[0].content).toBe(
-          '# Newly reviewed planning method'
-        )
-        break
-      }
-      if (attempt === 199) throw new Error('Restarted planning did not finish')
-      await delay(10)
-    }
+    const { turns } = await completed(planning.conversation.id, 3)
+    expect(turns[0].executionInput).toEqual(input)
+    const nextInput = turns.at(-1)!.executionInput!
+    expect(nextInput.id).not.toBe(input.id)
+    expect(nextInput.problem).toBe('Later unrelated scope')
+    expect(nextInput.methods.planning.selected[0].files[0].content).toBe(
+      '# Newly reviewed planning method'
+    )
     await service.flush()
     const final = await persistence.load()
     if (!final.ok) throw new Error('State missing')

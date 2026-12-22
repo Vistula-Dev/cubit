@@ -22,8 +22,9 @@ import {
   runDirectPrompt,
   specificationBudget
 } from './specificationEvidence.ts'
+import { promptTasks } from '../agents/promptTasks.ts'
 
-const task = 'Suggest Project creation defaults'
+const task = promptTasks.projectDefaults
 const stage = 'Project defaults'
 const instructions =
   'Use the latest human decisions and adopted findings. If the human chose a Project name, use it; otherwise choose a short, descriptive noun phrase, never an imperative. The name need not match the Idea title. Write a terse, human-readable description, ideally one paragraph, covering the core product type, main programming language, key frameworks, and relevant platform characteristics. Skip secondary frameworks when unnecessary. Do not copy the Idea objective verbatim. Do not invent technical decisions that have not been made.'

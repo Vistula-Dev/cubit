@@ -372,6 +372,10 @@ test('diagnostic reports survive renderer crashes and unexpected application exi
   )
   expect(rendererPid).toBeGreaterThan(0)
   expect(rendererPid).not.toBe(app!.process().pid)
+  // The report covers the Work Item that the renderer last said it was showing.
+  await expect
+    .poll(() => readFile(join(userData, 'diagnostics', 'session.json'), 'utf8').catch(() => ''))
+    .toMatch(/"lastWorkItemId":\s*"/)
   // Abruptly terminate the renderer without waiting for a native crash dump.
   process.kill(rendererPid, 'SIGKILL')
   const reportsPath = join(userData, 'diagnostics', 'reports.json')

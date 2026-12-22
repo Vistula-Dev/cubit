@@ -19,203 +19,12 @@ import { PersistenceService } from '../src/main/persistence/PersistenceService.t
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
 import { conversationRequestSchema, type ConversationEvent } from '../src/shared/conversations.ts'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
+import { startFakeCodex } from './support/startFakeCodex.ts'
+import { waitFor } from './support/waitFor.ts'
 
 const executeFile = promisify(execFile)
 
-const fakeServer = String.raw`
-  const rl = require('node:readline').createInterface({ input: process.stdin });
-  const send = value => process.stdout.write(JSON.stringify(value) + '\n');
-  let thread = 0;
-  let turn = 0;
-  let skillVersion = 1;
-  let externalResponses = 0;
-  let lastThreadId = '';
-  let pluginHydrated = false;
-  const threads = new Set();
-  rl.on('line', line => {
-    const message = JSON.parse(line);
-    if (message.method === 'plugin/read') {
-      pluginHydrated = true;
-      return send(process.env.SUPERPOWERS ? { id:message.id,result:{plugin:{summary:{installed:true,enabled:true}}} } : { id: message.id, error: { code: -32601, message: 'Not installed' } });
-    }
-    if (message.method === 'experimentalFeature/list') return send({ id: message.id, result: { data: [{name:'multi_agent',enabled:process.env.DELEGATION_ENABLED === '1',stage:'stable'}], nextCursor:null } });
-    if (message.method === 'skills/list') {
-      const cwd = message.params.cwds[0];
-      send({ id: message.id, result: { data: [{ cwd, skills: [
-        ...(process.env.SUPERPOWERS && pluginHydrated ? ['brainstorming','writing-plans','executing-plans','requesting-code-review','test-driven-development','verification-before-completion'].map(name => ({name:'superpowers:'+name,description:name,path:cwd+'/'+name+'/SKILL.md',scope:'user',enabled:true})) : []),
-        { name: 'review', description: 'Review the current change ' + skillVersion, path: cwd + '/review/SKILL.md', scope: 'repo', enabled: true },
-        ...(process.env.DUPLICATE_SKILLS ? [{ name: 'review', description: 'Personal review', path: cwd + '/personal-review/SKILL.md', scope: 'user', enabled: true }] : []),
-        { name: 'disabled', description: 'Disabled skill', path: cwd + '/disabled/SKILL.md', scope: 'repo', enabled: false },
-        { name: 'model-only', description: 'Model-only skill', path: cwd + '/model-only/SKILL.md', scope: 'repo', enabled: true, userInvocable: false }
-      ], errors: [] }] } });
-      if (!message.params.forceReload) setTimeout(() => { skillVersion = 2; send({ method: 'skills/changed', params: {} }); }, 5);
-      return;
-    }
-    const policyIsSafe = (message.params?.cwd === process.cwd() ||
-      message.params?.cwd === process.env.GOVERNED_WORKSPACE) &&
-      (message.params?.sandbox === 'read-only' ||
-        (message.params?.cwd === process.env.GOVERNED_WORKSPACE && message.params?.sandbox === 'workspace-write')) &&
-      (message.params?.approvalPolicy === 'never' ||
-        (message.params?.cwd === process.env.GOVERNED_WORKSPACE && message.params?.approvalPolicy === 'on-request')) &&
-      message.params?.serviceName === 'cubit';
-    if (message.method === 'thread/start') {
-      const id = ++thread === 1 ? 'provider-thread' : 'provider-thread-' + thread;
-      const valid = policyIsSafe;
-      threads.add(id);
-      return send(valid
-        ? { id: message.id, result: { thread: { id } } }
-        : { id: message.id, error: { code: -1, message: 'unsafe' } });
-    }
-    if (message.method === 'thread/resume') return send(policyIsSafe && threads.has(message.params.threadId)
-      ? { id: message.id, result: { thread: { id: message.params.threadId } } }
-      : { id: message.id, error: { code: -2, message: 'wrong thread' } });
-    if (message.method === 'turn/start') {
-      turn += 1;
-      const id = 'provider-turn-' + turn;
-      lastThreadId = message.params.threadId;
-      const prompt = message.params.input.find(item => item.type === 'text').text;
-      if (turn === 1 && process.env.EXPECTED_PLANNING_CONTENT &&
-          (!prompt.includes(process.env.EXPECTED_PLANNING_CONTENT) || prompt.includes('CHANGED_DESCRIPTION')))
-        return send({ id: message.id, error: { code: -5, message: 'wrong planning content' } });
-      if (prompt === '$review selected' && JSON.stringify(message.params.input) !== JSON.stringify([
-        { type: 'skill', name: 'review', path: process.cwd() + '/review/SKILL.md' },
-        { type: 'text', text: '$review selected' }
-      ])) return send({ id: message.id, error: { code: -4, message: 'wrong skill input' } });
-      if (prompt === 'stale callback')
-        send({ id: 'stale-approval', method: 'item/commandExecution/requestApproval', params: {
-          threadId: message.params.threadId, turnId: 'provider-turn-previous', itemId: 'old-command',
-          cwd: process.cwd(), commandActions: []
-        } });
-      if (prompt === 'selected' && (message.params.model !== 'configured-model' || message.params.effort !== 'high'))
-        return send({ id: message.id, error: { code: -3, message: 'wrong target' } });
-      if (prompt.startsWith('NATIVE_PLAN:') || prompt.startsWith('FINAL_RESPONSE:')) {
-        send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
-        const params = { threadId: message.params.threadId, turnId: id };
-        send({ method: 'item/started', params: { ...params, item: { type: 'agentMessage', id: 'answer', text: '' } } });
-        send({ method: 'item/completed', params: { ...params, turnId: 'stale-turn', item: { type: 'agentMessage', id: 'stale', text: 'Ignored stale reply' } } });
-        send({ method: 'item/completed', params: { ...params, turnId: 'stale-turn', item: { type: 'plan', id: 'stale-plan', text: 'Ignored stale plan' } } });
-        if (prompt.startsWith('NATIVE_PLAN:')) {
-          const text = prompt.endsWith(':OVERSIZED') ? 'x'.repeat(100001) : prompt.slice('NATIVE_PLAN:'.length);
-          send({ method: 'item/started', params: { ...params, item: { type: 'plan', id: 'plan', text: '' } } });
-          send({ method: 'item/plan/delta', params: { ...params, itemId: 'plan', delta: 'Incomplete streamed plan' } });
-          send({ method: 'item/completed', params: { ...params, item: { type: 'plan', id: 'plan', text } } });
-          if (!text.startsWith('# Native')) send({ method: 'item/completed', params: { ...params, item: { type: 'agentMessage', id: 'answer', text: 'Implementation plan created.' } } });
-        } else {
-          const text = prompt.slice('FINAL_RESPONSE:'.length);
-          send({ method: 'item/agentMessage/delta', params: { ...params, itemId: 'answer', delta: 'Partial reply that will be corrected' } });
-          send({ method: 'item/completed', params: { ...params, item: { type: 'agentMessage', id: 'answer', text } } });
-          send({ method: 'item/completed', params: { ...params, item: { type: 'agentMessage', id: 'second', text: 'Final-only message.' } } });
-        }
-        send({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id, status: 'completed' } } });
-        return;
-      }
-      if (prompt.startsWith('PLAN_RESPONSE:') || prompt.startsWith('FINAL_PLAN_RESPONSE:')) {
-        if (message.params.sandboxPolicy.type !== 'readOnly')
-          return send({ id: message.id, error: { code: -6, message: 'planning must be read only' } });
-        send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
-        const text = prompt.slice(prompt.indexOf(':') + 1);
-        const finalized = prompt.startsWith('FINAL_PLAN_RESPONSE:');
-        send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'plan', delta: finalized ? text.slice(0, 20) : text } });
-        if (finalized) send({ method: 'item/completed', params: { threadId: message.params.threadId, turnId: id, item: { type: 'agentMessage', id: 'plan', text } } });
-        send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } });
-        return;
-      }
-      if (prompt.startsWith('long command')) {
-        send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
-        const params = { threadId: message.params.threadId, turnId: id };
-        send({ method: 'item/commandExecution/outputDelta', params: { ...params, itemId: 'long-command', delta: 'Repository files read.' } });
-        send({ method: 'item/completed', params: { ...params, item: { type: 'commandExecution', id: 'long-command', command: 'Read files '.repeat(100), status: 'completed', aggregatedOutput: 'Repository files read.', exitCode: 0 } } });
-        if (prompt.endsWith('HOLD')) return;
-        send({ method: 'item/agentMessage/delta', params: { ...params, itemId: 'answer', delta: 'What should the initial tab be called?' } });
-        send({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id, status: 'completed' } } });
-        return;
-      }
-      if (prompt === 'paragraphs') {
-        send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
-        for (const [itemId, delta] of [['first', 'Hello '], ['first', 'world'], ['second', 'Another '], ['second', 'message.']])
-          send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId, delta } });
-        send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } });
-        return;
-      }
-      if (prompt === 'immediate') {
-        return process.stdout.write([
-          { id: message.id, result: { turn: { id, status: 'inProgress' } } },
-          { method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'Hello ' } },
-          { method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'world' } },
-          { method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } }
-        ].map(JSON.stringify).join('\n') + '\n');
-      }
-      send({ id: message.id, result: { turn: { id, status: 'inProgress' } } });
-      setTimeout(() => {
-        if (prompt === 'malformed')
-          return send({ method: 'item/agentMessage/delta', params: { threadId: 'provider-thread', turnId: id, itemId: 'item', delta: 42 } });
-        if (prompt === 'oversized') {
-          for (let index = 0; index < 10; index++)
-            send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'x'.repeat(100000) } });
-          send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'x' } });
-          return;
-        }
-        send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: prompt === 'stop' ? 'Partial' : 'Hello ' } });
-        if (prompt === 'activity') {
-          send({ method: 'item/commandExecution/outputDelta', params: { threadId: message.params.threadId, turnId: id, itemId: 'command', delta: 'passing\n' } });
-          send({ method: 'item/started', params: { threadId: message.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'command', command: 'pnpm test', cwd: process.cwd(), status: 'inProgress', commandActions: [] } } });
-          send({ method: 'item/completed', params: { threadId: message.params.threadId, turnId: id, item: { type: 'commandExecution', id: 'command', command: 'pnpm test', cwd: process.cwd(), status: 'completed', commandActions: [], aggregatedOutput: 'passing\n', exitCode: 0, durationMs: 12 } } });
-          send({ method: 'item/completed', params: { threadId: message.params.threadId, turnId: id, item: { type: 'fileChange', id: 'change', changes: [{ path: 'src/a.ts', kind: 'update', diff: '+safe' }], status: 'declined' } } });
-          send({ method: 'item/reasoning/summaryTextDelta', params: { threadId: message.params.threadId, turnId: id, itemId: 'reasoning', delta: 'Checked the public seam.', summaryIndex: 0 } });
-          send({ method: 'item/completed', params: { threadId: message.params.threadId, turnId: id, item: { type: 'reasoning', id: 'reasoning', summary: ['Checked the public seam.'], content: ['hidden'] } } });
-          send({ method: 'item/reasoning/textDelta', params: { threadId: message.params.threadId, turnId: id, itemId: 'reasoning', delta: 'hidden', contentIndex: 0 } });
-          send({ method: 'item/started', params: { threadId: message.params.threadId, turnId: id, item: { type: 'mcpToolCall', id: 'orphan', server: 'docs', tool: 'search', status: 'inProgress', arguments: {} } } });
-          send({ method: 'error', params: { threadId: message.params.threadId, turnId: id, error: { message: 'Retrying connection' }, willRetry: true } });
-          send({ method: 'error', params: { threadId: message.params.threadId, turnId: id, error: { message: 'Tool warning' }, willRetry: false } });
-        }
-        if (prompt.endsWith('external tools')) {
-          send({ method: 'item/started', params: { threadId: message.params.threadId, turnId: id, item: { type: 'mcpToolCall', id: 'read-call', server: 'docs', tool: 'search', status: 'inProgress', arguments: { query: 'policy' } } } });
-          send({ method: 'item/mcpToolCall/progress', params: { threadId: message.params.threadId, turnId: id, itemId: 'read-call', message: 'Searching' } });
-          send({ method: 'item/completed', params: { threadId: message.params.threadId, turnId: id, item: { type: 'mcpToolCall', id: 'read-call', server: 'docs', tool: 'search', status: 'completed', arguments: { query: 'policy' }, result: { content: 'Found' } } } });
-          send({ id: 'app-approval', method: 'item/tool/requestUserInput', params: { threadId: message.params.threadId, turnId: id, itemId: 'write-call', questions: [{ id: 'approval', header: 'Approve', question: 'Create item?', options: [{ label: 'Accept' }, { label: 'Decline' }] }] } });
-          send({ id: 'mcp-approval', method: 'mcpServer/elicitation/request', params: { threadId: message.params.threadId, turnId: id, serverName: 'docs', request: { mode: 'form', message: 'Approve mutation', requestedSchema: { type: 'object' }, meta: { codex_approval_kind: 'mcp_tool_call' } } } });
-          send({ id: 'mcp-elicitation', method: 'mcpServer/elicitation/request', params: { threadId: message.params.threadId, turnId: id, serverName: 'docs', request: { mode: 'form', message: 'Choose topic', requestedSchema: { type: 'object', properties: { topic: { type: 'string', enum: ['policy'] } }, required: ['topic'] } } } });
-          return;
-        }
-        if (prompt.includes('SUPERVISED')) {
-          send({ id: 'supervised-approval', method: 'item/commandExecution/requestApproval', params: {
-            threadId: message.params.threadId, turnId: id, itemId: 'read-command',
-            cwd: process.env.GOVERNED_WORKSPACE,
-            commandActions: [{ type: 'read', command: 'git status', name: 'Git status', path: process.env.GOVERNED_WORKSPACE }]
-          } });
-          return;
-        }
-        if (prompt.includes('HOLD')) return;
-        if (prompt !== 'stop') {
-          send({ method: 'item/agentMessage/delta', params: { threadId: message.params.threadId, turnId: id, itemId: 'item', delta: 'world' } });
-          send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id, status: 'completed' } } });
-        }
-      }, 5);
-      return;
-    }
-    if (message.id === 'app-approval' && message.result?.decision === 'decline') externalResponses++;
-    if (message.id === 'mcp-approval' && message.result?.action === 'decline' && message.result?.content === null) externalResponses++;
-    if (message.id === 'mcp-elicitation' && message.result?.action === 'accept' && message.result?.content?.topic === 'policy') externalResponses++;
-    if (externalResponses === 3) {
-      externalResponses = 0;
-      send({ method: 'turn/completed', params: { threadId: 'provider-thread', turn: { id: 'provider-turn-' + turn, status: 'completed' } } });
-    }
-    if (message.id === 'supervised-approval' && ['accept', 'decline'].includes(message.result?.decision))
-      send({ method: 'turn/completed', params: { threadId: lastThreadId, turn: { id: 'provider-turn-' + turn, status: 'completed' } } });
-    if (message.method === 'turn/interrupt') {
-      send({ id: message.id, result: {} });
-      setTimeout(() => send({ method: 'turn/completed', params: { threadId: message.params.threadId, turn: { id: message.params.turnId, status: 'interrupted' } } }), 5);
-    }
-  });
-`
-
 afterAll(removeTemporaryPersistence)
-
-async function waitFor(check: () => boolean, timeout = 7_000): Promise<void> {
-  const expires = Date.now() + timeout
-  while (!check() && Date.now() < expires) await delay(10)
-  expect(check()).toBe(true)
-}
 
 interface ConversationFixture {
   child: OwnedProcess
@@ -236,9 +45,10 @@ function createFixture(
   const events: ConversationEvent[] = []
   const skillEvents: ConversationFixture['skillEvents'] = []
   let processStopped = (): void => {}
-  const child = new OwnedProcess(process.execPath, ['-e', fakeServer], env, repository, true, () =>
-    processStopped()
-  )
+  const child = startFakeCodex('conversations', repository, {
+    env,
+    stopped: () => processStopped()
+  })
   const service = createConversationService({
     persistence: temporaryPersistence(),
     executionDirectory: async (requestedProjectId) => {
@@ -457,14 +267,9 @@ describe('public Conversation contract', () => {
   })
   test('routes safe and unsafe command approvals by permission level', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-permissions-'))
-    const child = new OwnedProcess(
-      process.execPath,
-      ['-e', fakeServer],
-      { ...process.env, GOVERNED_WORKSPACE: repository },
-      repository,
-      true,
-      () => {}
-    )
+    const child = startFakeCodex('conversations', repository, {
+      env: { ...process.env, GOVERNED_WORKSPACE: repository }
+    })
     const events: ReturnType<RuntimeConversation['projection']>[] = []
     const conversation = new RuntimeConversation(crypto.randomUUID(), (next) => {
       events.push(next)

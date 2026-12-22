@@ -1,5 +1,5 @@
 import type { ElectronApplication } from '@playwright/test'
-import type { RemoteTask } from '../src/main/integrations/taskSources/TaskSourceAdapter'
+import type { RemoteTask } from '../../src/main/integrations/taskSources/TaskSourceAdapter'
 
 interface JourneyRemote {
   offline: boolean
@@ -33,16 +33,16 @@ export async function installClickUpJourney(app: ElectronApplication, root: stri
     try {
       const { ClickUpService } = req(
         join(root, 'src/main/integrations/clickup/ClickUpService.ts')
-      ) as typeof import('../src/main/integrations/clickup/ClickUpService')
+      ) as typeof import('../../src/main/integrations/clickup/ClickUpService')
       const { ClickUpClient } = req(
         join(root, 'src/main/integrations/clickup/ClickUpClient.ts')
-      ) as typeof import('../src/main/integrations/clickup/ClickUpClient')
+      ) as typeof import('../../src/main/integrations/clickup/ClickUpClient')
       const { ClickUpCredentials } = req(
         join(root, 'src/main/integrations/clickup/ClickUpCredentials.ts')
-      ) as typeof import('../src/main/integrations/clickup/ClickUpCredentials')
+      ) as typeof import('../../src/main/integrations/clickup/ClickUpCredentials')
       const { PersistenceService } = req(
         join(root, 'src/main/persistence/PersistenceService.ts')
-      ) as typeof import('../src/main/persistence/PersistenceService')
+      ) as typeof import('../../src/main/persistence/PersistenceService')
       const persistence = new PersistenceService(app.getPath('userData'))
       const credentials = new ClickUpCredentials(app.getPath('userData'), {
         isEncryptionAvailable: () => true,

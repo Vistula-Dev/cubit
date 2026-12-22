@@ -3,11 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import { SettingsStore } from '../src/main/settings/SettingsStore.ts'
 import { ProviderStore } from '../src/main/providers/ProviderStore.ts'
 import { defaultSettings, settingsRequestSchema, settingsSchema } from '../src/shared/settings.ts'
 import { defaultProviderConfig } from '../src/shared/providers.ts'
+import { waitFor } from './support/waitFor.ts'
 
 test('font preferences have independent defaults and persist selected families and manual fallbacks', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
@@ -127,10 +127,6 @@ test('external edits notify subscribers, keep last valid settings on errors, and
     let notifications = 0
     store.subscribe(() => notifications++)
     store.watch()
-    const waitFor = async (condition: () => boolean): Promise<void> => {
-      for (let attempt = 0; attempt < 50 && !condition(); attempt++) await delay(50)
-      assert.ok(condition(), 'file watcher delivered the expected state')
-    }
     await writeFile(store.path, '{"appearance.fontSize":21}')
     await waitFor(() => store.snapshot().settings['appearance.fontSize'] === 21)
     await writeFile(store.path, '{')

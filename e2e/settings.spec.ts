@@ -1,0 +1,269 @@
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import { restoreProjectConversation } from './support/restoreProjectConversation'
+import { app, closeApp, launchApp, page, test } from './support/app'
+import { createAndOpenProject } from './support/steps'
+
+test('font selectors group built-ins before system fonts and apply independent preferences', async () => {
+  const nativeFonts = await page.evaluate(async () => {
+    const source = window as Window & { queryLocalFonts?: () => Promise<{ family: string }[]> }
+    try {
+      return (await source.queryLocalFonts?.())?.length ?? 0
+    } catch {
+      return 0
+    }
+  })
+  expect(nativeFonts).toBeGreaterThan(0)
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'queryLocalFonts', {
+      configurable: true,
+      value: async () => [
+        { family: 'Zed Test Font' },
+        { family: 'Arial' },
+        { family: 'Arial' },
+        { family: 'Inter' }
+      ]
+    })
+  })
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('tab', { name: 'Appearance', exact: true }).click()
+  const section = modal.getByRole('region', { name: 'Fonts', exact: true })
+  const interfaceFont = section.getByRole('combobox', { name: 'Interface font', exact: true })
+  await interfaceFont.click()
+  await expect(page.getByRole('option')).toHaveText([
+    'JetBrains Mono',
+    'Inter',
+    'Joan',
+    'Atkinson Hyperlegible',
+    'Arial',
+    'Zed Test Font'
+  ])
+  await page.getByRole('option', { name: 'Joan', exact: true }).click()
+  const chatFont = section.getByRole('combobox', { name: 'Chat font', exact: true })
+  await chatFont.fill('Atkinson')
+  await page.getByRole('option', { name: 'Atkinson Hyperlegible', exact: true }).click()
+  await section
+    .getByRole('combobox', { name: 'Code font', exact: true })
+    .fill("'Custom Code', monospace")
+  await section
+    .getByRole('combobox', { name: 'Terminal font family', exact: true })
+    .fill('Consolas')
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const style = document.documentElement.style
+        return ['--font-sans', '--font-chat', '--font-mono'].map((key) =>
+          style.getPropertyValue(key)
+        )
+      })
+    )
+    .toEqual(['Joan', 'Atkinson Hyperlegible', "'Custom Code', monospace"])
+  const settings = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).settings
+  )
+  expect(settings['terminal.fontFamily']).toBe('Consolas')
+  await page.keyboard.press('Escape')
+  await createAndOpenProject()
+  await restoreProjectConversation(page)
+  const editor = page.locator('.conversation-composer .tiptap').first()
+  await expect(editor).toHaveCSS('font-family', '"Atkinson Hyperlegible"')
+  await editor.fill('Text')
+  await editor.press('End')
+  await editor.press('Control+e')
+  await editor.pressSequentially('code')
+  await expect(editor.locator('code')).toHaveCSS('font-family', '"Custom Code", monospace')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  await expect(messages.locator('.chat-content').first()).toHaveCSS(
+    'font-family',
+    '"Atkinson Hyperlegible"'
+  )
+  await expect(messages.locator('code').first()).toHaveCSS(
+    'font-family',
+    '"Custom Code", monospace'
+  )
+})
+
+test('font selectors retain built-in choices and manual entry when discovery fails', async () => {
+  await page.evaluate(() =>
+    Object.defineProperty(window, 'queryLocalFonts', {
+      value: async () => {
+        throw new Error('Unavailable')
+      }
+    })
+  )
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('tab', { name: 'Appearance', exact: true }).click()
+  const input = modal.getByRole('combobox', { name: 'Interface font', exact: true })
+  await input.click()
+  await expect(page.getByRole('option')).toHaveText([
+    'JetBrains Mono',
+    'Inter',
+    'Joan',
+    'Atkinson Hyperlegible'
+  ])
+  await input.fill('My Font, sans-serif')
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--font-sans')))
+    .toBe('My Font, sans-serif')
+})
+
+test('settings UI and JSON share a local file, recover from invalid external edits, and persist after restart', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('textbox', { name: 'Search settings' }).fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('18')
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('18px')
+  const settingsPath = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).path
+  )
+  const document = JSON.parse(await readFile(settingsPath, 'utf8'))
+  expect(document['appearance.fontSize']).toBe(18)
+  expect(document.providers.codex.model).toBe('fake-model')
+  expect(document.credential).toBeUndefined()
+  const floatingId = randomUUID()
+  await page.evaluate((id) => window.api.workspace.open({ id }), floatingId)
+  await expect
+    .poll(() => app!.windows().some((window) => window.url().endsWith(`#workspace=${floatingId}`)))
+    .toBe(true)
+  const floating = app!
+    .windows()
+    .find((window) => window.url().endsWith(`#workspace=${floatingId}`))!
+  await expect
+    .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
+    .toBe('18px')
+  await modal.getByRole('tab', { name: 'JSON', exact: true }).click()
+  const json = modal.getByRole('textbox', { name: 'Settings JSON' })
+  document['appearance.fontSize'] = 20
+  document['sidebar.groupByProject'] = false
+  await json.fill(JSON.stringify(document, null, 2))
+  await modal.getByRole('button', { name: 'Save JSON', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('20px')
+  await expect
+    .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
+    .toBe('20px')
+  const unsavedJson = JSON.stringify({ ...document, 'terminal.fontSize': 22 })
+  await json.fill(unsavedJson)
+  await modal.getByRole('tab', { name: 'General', exact: true }).click()
+  await modal.getByRole('tab', { name: 'JSON', exact: true }).click()
+  await expect(json).toHaveValue(unsavedJson)
+  await writeFile(settingsPath, '{broken')
+  await expect(modal.getByRole('alert').first()).toContainText('Invalid settings JSON')
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('20px')
+  document['appearance.fontSize'] = 19
+  await writeFile(settingsPath, JSON.stringify(document))
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('19px')
+  await expect
+    .poll(() => floating.evaluate(() => document.documentElement.style.fontSize))
+    .toBe('19px')
+  await expect(modal.getByRole('button', { name: 'Save JSON', exact: true })).toBeDisabled()
+  await modal.getByRole('button', { name: 'Reload JSON', exact: true }).click()
+  await expect(json).toHaveValue(JSON.stringify(document))
+  await modal.getByRole('tab', { name: 'General', exact: true }).click()
+  await modal.getByRole('button', { name: 'Reset to default', exact: true }).click()
+  await modal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
+  await closeApp()
+  await launchApp()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
+  const restored = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).settings
+  )
+  expect(restored['sidebar.groupByProject']).toBe(false)
+})
+
+test('preferences share a save button and confirm unsaved changes on close', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const search = modal.getByRole('textbox', { name: 'Search settings' })
+  await search.fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('18')
+  await search.fill('Terminal font size')
+  await modal.getByRole('textbox', { name: 'Terminal font size', exact: true }).fill('20')
+  await search.fill('UI font size')
+  await expect(modal.getByRole('textbox', { name: 'UI font size', exact: true })).toHaveValue('18')
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
+  await expect(modal.getByRole('button', { name: 'Save', exact: true })).toHaveCount(1)
+  await page.keyboard.press('Escape')
+  const confirmation = page.getByRole('dialog', { name: 'Unsaved settings', exact: true })
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(modal).toBeVisible()
+  await expect(modal.getByRole('textbox', { name: 'UI font size', exact: true })).toHaveValue('18')
+  await page.keyboard.press('Escape')
+  await confirmation.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(modal).not.toBeVisible()
+  const saved = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).settings
+  )
+  expect(saved['appearance.fontSize']).toBe(18)
+  expect(saved['terminal.fontSize']).toBe(20)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await search.fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('19')
+  await page.keyboard.press('Escape')
+  await confirmation.getByRole('button', { name: 'Discard', exact: true }).click()
+  await expect(modal).not.toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('18px')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await search.fill('UI font size')
+  await modal.getByRole('textbox', { name: 'UI font size', exact: true }).fill('21')
+  const path = await page.evaluate(
+    async () => (await window.api.settings.request({ action: 'read' })).path
+  )
+  await writeFile(path, '{broken')
+  await expect(modal.getByRole('alert').first()).toContainText('Invalid settings JSON')
+  await page.keyboard.press('Escape')
+  await confirmation.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(confirmation.getByRole('alert')).toBeVisible()
+  await expect(confirmation.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
+  await expect(modal).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('18px')
+})
+
+test('provider settings show remaining quota, keep drafts between providers, and expose readable controls', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 1050))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
+  await expect(
+    modal.getByRole('progressbar', { name: '5h limit remaining allowance' })
+  ).toHaveAttribute('aria-valuenow', '86')
+  await expect(
+    modal.getByRole('progressbar', { name: 'Weekly limit remaining allowance' })
+  ).toHaveAttribute('aria-valuenow', '98')
+  await expect(modal.getByRole('button', { name: 'Save settings', exact: true })).toBeDisabled()
+  await modal
+    .getByRole('tabpanel', { name: 'Codex', exact: true })
+    .getByText('Connection settings', { exact: true })
+    .click()
+  const home = modal.getByRole('textbox', { name: 'Codex home', exact: true })
+  await home.fill('unsaved-home')
+  await modal.getByRole('tab', { name: 'Ollama', exact: true }).click()
+  await expect(modal.getByRole('progressbar')).toHaveCount(0)
+  await expect(modal.getByRole('button', { name: 'Start / connect', exact: true })).toBeDisabled()
+  await modal.getByRole('tab', { name: 'Codex', exact: true }).click()
+  await expect(home).toHaveValue('unsaved-home')
+  await home.fill('')
+  const colors = await home.evaluate((node) => ({
+    input: getComputedStyle(node).backgroundColor,
+    card: getComputedStyle(node.closest('.provider-settings')!).backgroundColor,
+    border: getComputedStyle(node).borderTopWidth
+  }))
+  expect(colors.input).not.toBe(colors.card)
+  expect(parseFloat(colors.border)).toBeGreaterThan(0)
+  await modal
+    .getByRole('tabpanel', { name: 'Codex', exact: true })
+    .getByText('Connection settings', { exact: true })
+    .click()
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'provider-settings.png')
+  })
+})

@@ -30,7 +30,7 @@ directory. Settings are local to this installation, with no account synchronizat
 | `terminal.scrollback`                | Retained terminal history in lines                                 |
 | `conversation.defaultProvider`       | Provider for new conversations                                     |
 | `projects.defaultRepositoryLocation` | Parent folder for new Git repositories (default `~/CubitProjects`) |
-| `providers`                          | Codex, Ollama, and LM Studio configuration                         |
+| `providers`                          | Configuration of each provider                                     |
 
 Provider configuration contains `enabled`, `executable`, `home`, `port`, `model`,
 and `effort`. The home directory applies to Codex; local server ports apply to

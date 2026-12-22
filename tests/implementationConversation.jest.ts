@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { createConversationService } from './support/conversationService.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
@@ -17,79 +16,14 @@ import {
 import { implementationPlanSections } from '../src/shared/implementationPlan.ts'
 import { getWorkItemLifecycle } from '../src/shared/workItemLifecycle.ts'
 import { getSavedPlans } from '../src/shared/planning.ts'
+import { startFakeCodex } from './support/startFakeCodex.ts'
+import { waitFor } from './support/waitFor.ts'
 
 const execute = promisify(execFile)
 const target = { providerId: 'codex' as const, modelId: 'test-model', effort: null }
 const plan = implementationPlanSections
   .map((heading) => `## ${heading}\n\nImplement yellow interface.`)
   .join('\n\n')
-const fakeRuntime = String.raw`
-const rl = require('node:readline').createInterface({ input: process.stdin });
-const fs = require('node:fs');
-const path = require('node:path');
-const send = value => process.stdout.write(JSON.stringify(value) + '\n');
-let sequence = 0;
-let cwd;
-let developer;
-rl.on('line', request => {
-  const m = JSON.parse(request);
-  if (m.method === 'plugin/read') return send({id:m.id,error:{code:-32601,message:'Not installed'}});
-  if (m.method === 'experimentalFeature/list') return send({id:m.id,result:{data:[],nextCursor:null}});
-  if (m.method === 'skills/list') return send({ id: m.id, result: { data: [{ cwd: m.params.cwds[0], errors: [], skills: ['method', 'alternative'].map(name => ({ name, description: name, path: path.join(m.params.cwds[0], name, 'SKILL.md'), scope: 'repo', enabled: true })) }] } });
-  if (m.method === 'thread/resume') return send({ id: m.id, error: { code: -1, message: 'Session lost' } });
-  if (m.method === 'thread/start') {
-    cwd = m.params.cwd;
-    developer = m.params.developerInstructions;
-    send({ id: m.id, result: { thread: { id: 'thread-' + (++sequence) } } });
-  }
-  if (m.method === 'turn/start') {
-    const turnId = 'turn-' + (++sequence);
-    const threadId = m.params.threadId;
-    const input = m.params.input.find(item => item.type === 'text').text;
-    const text = input.includes('Current request:\n') ? input.split('Current request:\n').at(-1) : input;
-    send({ id: m.id, result: { turn: { id: turnId, status: 'inProgress' } } });
-    let response = 'Implemented changes.';
-    if (text.startsWith('Generate a Git commit message')) {
-      if (!text.includes('Project format: feat:') || m.params.sandboxPolicy.type !== 'readOnly') throw Error('Missing commit format or unsafe generator');
-      send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'progress', phase: 'commentary', text: "I'll check the repository's commit-message guidance." } } });
-      response = 'feat: Make the interface yellow';
-    } else if (text.startsWith('Generate an implementation change prompt')) {
-      if (m.params.sandboxPolicy.type !== 'readOnly') throw Error('Prompt generation must be read-only');
-      const contextPath = JSON.parse(text.match(/full review context at (".*?")/)[1]);
-      const context = JSON.parse(fs.readFileSync(contextPath, 'utf8'));
-      if (!context.review.some(turn => turn.messages.some(message => message.content.includes('Fulfillment')))) throw Error('Missing review findings');
-      response = 'Resolve the outstanding review findings and verify the configured checks.';
-    } else if (developer.includes('Review the correctness')) {
-      if (m.params.sandboxPolicy.type !== 'workspaceWrite') throw Error('Review must permit workspace writes');
-      if (text.startsWith('Perform the compliance')) {
-        const contextPath = JSON.parse(text.match(/complete review context at (".*?")/)[1]);
-        const context = JSON.parse(fs.readFileSync(contextPath, 'utf8'));
-        if (!context.conversations.some(c => c.purpose === 'planning') || !context.conversations.some(c => c.purpose === 'implementation')) throw Error('Missing full conversation context');
-        if (!context.results.some(c => c.outcome === 'fail') || !context.standards.some(s => s.path === 'AGENTS.md')) throw Error('Missing check/standards evidence');
-      }
-      if (text.startsWith('Fix review finding')) fs.writeFileSync(path.join(cwd, 'review-fix.txt'), 'fixed during review');
-      response = '## Automated checks\n\nFailing check reported.\n\n## Compliance\n\nStandards checked.\n\n## Fulfillment\n\nRequirements checked.\n\n<!-- cubit-review-changes: required -->';
-      if (text.startsWith('Fix review finding')) response = response.replace('<!-- cubit-review-changes: required -->', '') + '\n\n## Must fix\n\n1. Correct the remaining date-boundary issue.';
-      if (text.startsWith('All findings resolved')) response = response.replace('cubit-review-changes: required', 'cubit-review-changes: none');
-    } else {
-      if (!m.params.input.some(item => item.type === 'skill' && item.path === path.join(cwd, 'method', 'SKILL.md'))) throw Error('Missing pinned native method');
-      if (!developer.includes('Never create commits') || !developer.includes('external side effects')) throw Error('Missing implementation boundaries');
-      if (m.params.sandboxPolicy.type !== 'workspaceWrite') throw Error('Missing workspace writes');
-      fs.writeFileSync(path.join(cwd, 'implementation.txt'), text.startsWith('Edited post-review prompt') ? 'post-review yellow' : text.includes('follow-up') ? 'revised yellow' : text.startsWith('Retry') ? 'recovered yellow' : 'yellow');
-    }
-    send({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'answer', delta: response } });
-    send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', id: 'answer', phase: 'final_answer', text: response } } });
-    send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: text === 'fail turn' ? 'failed' : 'completed' } } });
-  }
-});
-`
-
-async function waitFor(check: () => boolean): Promise<void> {
-  const deadline = Date.now() + 7000
-  while (!check() && Date.now() < deadline) await delay(20)
-  expect(check()).toBe(true)
-}
-
 test('accepting plans starts a separate iterative implementation, commits only on acceptance, and retries invisibly', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-implementation-conversation-'))
   const repository = join(directory, 'repository')
@@ -191,14 +125,7 @@ test('accepting plans starts a separate iterative implementation, commits only o
       ).ok
     ).toBe(true)
     const connector = async (): Promise<{ process: OwnedProcess }> => {
-      const child = new OwnedProcess(
-        process.execPath,
-        ['-e', fakeRuntime],
-        process.env,
-        repository,
-        true,
-        () => {}
-      )
+      const child = startFakeCodex('implementation', repository)
       children.push(child)
       return { process: child }
     }

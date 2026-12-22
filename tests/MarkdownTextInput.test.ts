@@ -1,22 +1,21 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { getSchema } from '@tiptap/core'
-import { EditorState } from '@tiptap/pm/state'
-import type { EditorView } from '@tiptap/pm/view'
+import { Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { handleMarkdownTextInput } from '../src/renderer/src/components/workItems/MarkdownTextInput.ts'
 
-function insertText(view: EditorView, from: number, to: number, text: string): boolean | void {
+function insertText(view: Editor['view'], from: number, to: number, text: string): boolean | void {
   return handleMarkdownTextInput.call(undefined!, view, from, to, text, () =>
     view.state.tr.insertText(text, from, to)
   )
 }
 
-function createView(content: string): { state: EditorState; view: EditorView } {
-  const schema = getSchema([StarterKit])
-  let state = EditorState.create({
-    doc: schema.node('doc', undefined, [schema.node('paragraph', undefined, schema.text(content))]),
-    schema
+function createView(content: string): Pick<Editor, 'state' | 'view'> {
+  const paragraph = { type: 'paragraph', content: [{ type: 'text', text: content }] }
+  let { state } = new Editor({
+    element: null,
+    extensions: [StarterKit],
+    content: { type: 'doc', content: [paragraph] }
   })
   return {
     get state() {
@@ -29,7 +28,7 @@ function createView(content: string): { state: EditorState; view: EditorView } {
       dispatch(transaction) {
         state = state.apply(transaction)
       }
-    } as EditorView
+    } as Editor['view']
   }
 }
 

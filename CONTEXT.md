@@ -24,6 +24,22 @@ plan or design, binding the Conversation to that Work Item and proposing the sel
 Planning Stage Result without starting a Run.
 _Avoid_: Automatic implementation, implicit Run start
 
+**Idea**:
+A human's early objective, explored in one or more Conversations before any Work Item exists. It
+collects findings, questions, and decisions, and may be personal or attached to a Project.
+_Avoid_: Work Item, draft ticket, backlog entry
+
+**Specification**:
+The problem, intended behavior, and testable requirements of an Idea, saved as numbered revisions.
+Only a revision that a human reviewed can be broken down into work.
+_Avoid_: Implementation Plan, prompt, Conversation summary
+
+**Breakdown**:
+The proposed tickets that together cover a reviewed Specification, with their scope exclusions,
+acceptance criteria, and blockers. Approved tickets become Work Items that keep an immutable copy of
+the accepted scope.
+_Avoid_: Implementation Plan, automatic Work Item creation
+
 **Work Item**:
 A unit of project work that owns its Runs and moves through a human-guided lifecycle.
 _Avoid_: Detached prompt, card-only task

@@ -295,9 +295,10 @@ test('automatic publication is optional, runs in the background, and does not pu
   const f = await fixture()
   const create = jest.spyOn(f.workspace, 'createBranch')
   f.setEnabled(false)
+  const load = jest.spyOn(f.persistence, 'load')
   f.service.workspaceCreated(f.workItemId)
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  expect(create).not.toHaveBeenCalled()
+  // Every background publication starts by reading the saved state.
+  expect(load).not.toHaveBeenCalled()
   f.setEnabled(true)
   let began!: () => void
   const started = new Promise<void>((resolve) => {
