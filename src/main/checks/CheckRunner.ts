@@ -1,7 +1,7 @@
 import { errorCode } from '../errorCode.ts'
 import { join } from 'node:path'
 import { execFile, spawn } from 'node:child_process'
-import type { CheckResult, ProjectCheck } from '../../shared/checks.ts'
+import type { CheckResult, ProjectCheck } from '../../shared/workItems/checks.ts'
 
 const timeoutMilliseconds = 10 * 60 * 1000
 const outputLimit = 1_000_000

@@ -11,7 +11,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
-import { useSettings } from '../settings/useSettings'
+import { useSettings } from '../workbench/useSettings'
 import type { WorkItem } from '../../models/WorkItem'
 import { matchSearchContent, type SearchFragment } from './search'
 

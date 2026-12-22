@@ -3,7 +3,7 @@ import {
   workItemTimelineEntryCatalog,
   type WorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
-} from '../../../shared/workItemTimeline.ts'
+} from '../../../shared/workItems/workItemTimeline.ts'
 
 type PullRequestTimelineEntry = Extract<
   WorkItemTimelineEntry,

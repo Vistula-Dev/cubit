@@ -4,7 +4,7 @@ import {
   ideaDiscussionBytes,
   ideaDiscussionMaxBytes,
   ideaDiscussionWarningBytes
-} from '../../src/shared/ideaDiscussionSize.ts'
+} from '../../src/shared/ideas/ideaDiscussionSize.ts'
 import type { ConversationRecord } from '../../src/shared/conversations.ts'
 
 test('counts UTF-8 bytes across completed turns only', () => {

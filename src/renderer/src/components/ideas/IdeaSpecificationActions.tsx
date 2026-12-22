@@ -1,7 +1,7 @@
 import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, FileTextIcon } from '@phosphor-icons/react'
 import type { IdeaWorkspaceProps } from './ideaViewProps'
-import { exceedsIdeaDiscussionLimit } from '../../../../shared/ideaDiscussionSize'
+import { exceedsIdeaDiscussionLimit } from '../../../../shared/ideas/ideaDiscussionSize'
 import { ConversationActionGroup } from '../conversations/stages/ConversationActionGroup'
 import { buttonClass } from '../controlClasses'
 

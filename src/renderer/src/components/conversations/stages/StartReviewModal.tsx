@@ -1,10 +1,10 @@
+import type { ConversationModelTarget } from '../../../../../shared/modelTargets'
 import { StartStageActions } from './StartStageActions'
 import { Modal, Stack, Text } from '@mantine/core'
 import { useId, useState } from 'react'
-import type { ConversationModelTarget } from '../../../../../shared/conversations'
-import { isPlanningTargetAvailable } from '../../../../../shared/planning'
+import { isPlanningTargetAvailable } from '../../../../../shared/workItems/planning'
 import { useModelTargets } from '../../modelTargets/useModelTargets'
-import { useSettings } from '../../settings/useSettings'
+import { useSettings } from '../../workbench/useSettings'
 import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
 
 interface StartReviewModalProps {

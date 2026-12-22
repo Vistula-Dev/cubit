@@ -3,7 +3,7 @@ import { Badge, Group, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
 import { getKanbanColumn } from '../../models/kanban'
-import { useSettings } from '../settings/useSettings'
+import { useSettings } from '../workbench/useSettings'
 import { WorkItemNameInput } from './WorkItemNameInput'
 import { RichTextEditor } from '../richTextEditor/RichTextEditor'
 

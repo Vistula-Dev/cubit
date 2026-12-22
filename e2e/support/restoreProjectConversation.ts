@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page } from '@playwright/test'
-import { activeTabId, openTab, restoreWorkspace } from '../../src/renderer/src/models/workspaceTabs'
+import { activeTabId, openTab, restoreWorkbench } from '../../src/renderer/src/models/workbenchTabs'
 
 export async function restoreProjectConversation(page: Page): Promise<void> {
   const saved = await page.evaluate(async () => {
@@ -19,7 +19,7 @@ export async function restoreProjectConversation(page: Page): Promise<void> {
       database.close()
     }
   })
-  const session = restoreWorkspace(saved)
+  const session = restoreWorkbench(saved)
   const source = session.tabs.find(({ id }) => id === activeTabId(session))
   if (source?.content.kind !== 'project')
     throw new Error('Open a project before restoring its Conversation')

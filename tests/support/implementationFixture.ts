@@ -9,16 +9,16 @@ import type { PersistedAppState } from '../../src/main/persistence/PersistenceSe
 import { ProjectService } from '../../src/main/projects/ProjectService.ts'
 import type { OwnedProcess } from '../../src/main/providers/OwnedProcess.ts'
 import { UserFacingError } from '../../src/main/UserFacingError.ts'
-import type { ProjectCheck } from '../../src/shared/checks.ts'
+import type { ProjectCheck } from '../../src/shared/workItems/checks.ts'
 import {
   conversationRecordSchema,
   type Conversation,
   type ConversationReply,
   type ConversationRequest
 } from '../../src/shared/conversations.ts'
-import { implementationPlanSections } from '../../src/shared/implementationPlan.ts'
+import { implementationPlanSections } from '../../src/shared/workItems/implementationPlan.ts'
 import type { WorkItemData } from '../../src/shared/projects.ts'
-import { getWorkItemLifecycle } from '../../src/shared/workItemLifecycle.ts'
+import { getWorkItemLifecycle } from '../../src/shared/workItems/workItemLifecycle.ts'
 import { createConversationService } from './conversationService.ts'
 import { startFakeCodex } from './startFakeCodex.ts'
 import { waitFor } from './waitFor.ts'

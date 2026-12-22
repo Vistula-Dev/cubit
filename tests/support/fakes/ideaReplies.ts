@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { IdeaSource } from '../../../src/shared/ideas.ts'
+import type { IdeaSource } from '../../../src/shared/ideas/ideas.ts'
 
 interface EvidenceQuestion {
   id: string

@@ -1,4 +1,4 @@
-import type { Idea, SpecificationRevision } from '../../shared/ideas.ts'
+import type { Idea, SpecificationRevision } from '../../shared/ideas/ideas.ts'
 
 /** Whether questions or adopted decisions changed after a revision was saved. */
 export function specificationIsStale(revision: SpecificationRevision, idea: Idea): boolean {

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import type { BreakdownContent, TicketProposal } from '../../src/shared/ideaDelivery.ts'
+import type { BreakdownContent, TicketProposal } from '../../src/shared/ideas/ideaDelivery.ts'
 import { mergeTickets } from '../../src/renderer/src/components/ideas/breakdownForms.ts'
 
 function ticket(id: string, blockers: string[] = []): TicketProposal {

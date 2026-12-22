@@ -10,39 +10,39 @@ import {
   activeContext,
   tabTitle,
   useIdeaSections,
-  useWorkspace,
-  type Workspace
-} from './app/useWorkspace'
+  useWorkbench,
+  type Workbench
+} from './app/useWorkbench'
 import { useEntityCommands } from './app/useEntityCommands'
-import { useTabCommands } from './components/workspace/useTabCommands'
-import { useWorkspaceTabKeyboard } from './components/workspace/useWorkspaceTabKeyboard'
-import { WorkbenchLayout } from './components/workspace/WorkbenchLayout'
-import { WorkspaceEditors } from './components/workspace/WorkspaceEditors'
-import { WorkspaceNavigation } from './app/WorkspaceNavigation'
-import { WorkspaceRecordsContext } from './components/workbench/workspaceRecordsContext'
-import { workspaceSupportingSections } from './app/workspaceSupportingSections'
-import { WorkspaceTabContent } from './app/WorkspaceTabContent'
-import { UnsavedTabModal } from './components/workspace/UnsavedTabModal'
+import { useTabCommands } from './components/workbench/useTabCommands'
+import { useWorkbenchTabKeyboard } from './components/workbench/useWorkbenchTabKeyboard'
+import { WorkbenchLayout } from './app/WorkbenchLayout'
+import { WorkbenchEditors } from './components/workbench/WorkbenchEditors'
+import { WorkbenchNavigation } from './app/WorkbenchNavigation'
+import { WorkbenchRecordsContext } from './components/workbench/workbenchRecordsContext'
+import { workbenchSupportingSections } from './app/workbenchSupportingSections'
+import { WorkbenchTabContent } from './app/WorkbenchTabContent'
+import { UnsavedTabModal } from './components/workbench/UnsavedTabModal'
 import { TaskSourceNotices } from './integrations/taskSources/TaskSourceNotices'
 import { TaskSourceContext } from './integrations/taskSources/taskSourceContext'
-import { activeTabId } from './models/workspaceTabs'
+import { activeTabId } from './models/workbenchTabs'
 
-function WorkspaceLayout({
-  workspace,
+function TabLayout({
+  workbench,
   newProjectOpen,
   onNewProject
 }: {
-  workspace: Workspace
+  workbench: Workbench
   newProjectOpen: boolean
   onNewProject: () => void
 }): React.JSX.Element {
   const [ideaSections, registerIdeaSections] = useIdeaSections()
-  const { projects, conversations, tabs, ready } = workspace
-  const { tab, viewId, project, workItem } = activeContext(workspace)
+  const { projects, conversations, tabs, ready } = workbench
+  const { tab, viewId, project, workItem } = activeContext(workbench)
   const sections: SupportingPanelSection[] =
     tab?.content.kind === 'idea'
       ? (ideaSections[viewId!] ?? [])
-      : workspaceSupportingSections({
+      : workbenchSupportingSections({
           tab,
           projects: projects.projects,
           workItems: projects.workItems,
@@ -51,7 +51,7 @@ function WorkspaceLayout({
         })
   return (
     <WorkbenchLayout
-      context={tab ? tabTitle(tab, workspace) : 'Workspace'}
+      context={tab ? tabTitle(tab, workbench) : 'Workspace'}
       terminalScope={
         project ? { projectId: project.id, workItemId: workItem?.id ?? null } : undefined
       }
@@ -59,36 +59,36 @@ function WorkspaceLayout({
       supportingSections={sections}
       hasContent={ready && !!tabs.session.tabs.length}
       navigation={
-        <WorkspaceNavigation
-          workspace={workspace}
+        <WorkbenchNavigation
+          workbench={workbench}
           newProjectOpen={newProjectOpen}
           onNewProject={onNewProject}
         />
       }
     >
       {ready && (
-        <WorkspaceEditors tabs={tabs} title={(entry) => tabTitle(entry, workspace)}>
+        <WorkbenchEditors tabs={tabs} title={(entry) => tabTitle(entry, workbench)}>
           {(entry, inner) => (
-            <WorkspaceTabContent
+            <WorkbenchTabContent
               tab={entry}
               inner={inner}
-              workspace={workspace}
+              workbench={workbench}
               onIdeaSections={registerIdeaSections}
             />
           )}
-        </WorkspaceEditors>
+        </WorkbenchEditors>
       )}
     </WorkbenchLayout>
   )
 }
 
-function WorkspaceNotices({ workspace }: { workspace: Workspace }): React.JSX.Element {
-  useReportDiagnosticContext(activeContext(workspace).workItem?.id)
+function WorkbenchNotices({ workbench }: { workbench: Workbench }): React.JSX.Element {
+  useReportDiagnosticContext(activeContext(workbench).workItem?.id)
   return (
     <>
       <DismissibleErrorNotice
-        message={workspace.projects.error ?? workspace.conversations.error ?? workspace.tabs.error}
-        dismissLabel="Dismiss workspace error"
+        message={workbench.projects.error ?? workbench.conversations.error ?? workbench.tabs.error}
+        dismissLabel="Dismiss workbench error"
       />
       <TaskSourceContext.Provider value="clickup">
         <TaskSourceNotices />
@@ -101,13 +101,13 @@ function WorkspaceNotices({ workspace }: { workspace: Workspace }): React.JSX.El
 }
 
 export default function App(): React.JSX.Element {
-  const workspace = useWorkspace()
+  const workbench = useWorkbench()
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const openNewProject = (): void => setNewProjectOpen(true)
-  const { tabs, conversations, projects } = workspace
-  useWorkspaceTabKeyboard(tabs)
+  const { tabs, conversations, projects } = workbench
+  useWorkbenchTabKeyboard(tabs)
   useTabCommands(tabs)
-  useEntityCommands(workspace, openNewProject)
+  useEntityCommands(workbench, openNewProject)
   const openConversation = (conversation: Conversation): void => {
     // The tab closes itself unless its Conversation is already listed.
     flushSync(() => conversations.remember(conversation))
@@ -122,10 +122,10 @@ export default function App(): React.JSX.Element {
     [conversations.conversations, projects.workItems]
   )
   return (
-    <WorkspaceRecordsContext.Provider value={records}>
+    <WorkbenchRecordsContext.Provider value={records}>
       <ConversationNavigationContext.Provider value={openConversation}>
-        <WorkspaceLayout
-          workspace={workspace}
+        <TabLayout
+          workbench={workbench}
           newProjectOpen={newProjectOpen}
           onNewProject={openNewProject}
         />
@@ -136,7 +136,7 @@ export default function App(): React.JSX.Element {
         onCreateProject={projects.createProject}
       />
       <UnsavedTabModal tabs={tabs} />
-      <WorkspaceNotices workspace={workspace} />
-    </WorkspaceRecordsContext.Provider>
+      <WorkbenchNotices workbench={workbench} />
+    </WorkbenchRecordsContext.Provider>
   )
 }

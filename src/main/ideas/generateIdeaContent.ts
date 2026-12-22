@@ -1,10 +1,11 @@
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { z } from 'zod'
 import { RuntimeConversation } from '../conversations/RuntimeConversation.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 import type { ActiveGeneration } from './ActiveGeneration.ts'
-import type { ConversationModelTarget, ConversationRecord } from '../../shared/conversations.ts'
-import type { Idea, IdeaSource } from '../../shared/ideas.ts'
+import type { ConversationRecord } from '../../shared/conversations.ts'
+import type { Idea, IdeaSource } from '../../shared/ideas/ideas.ts'
 import type { SkillMethod } from '../../shared/skillMethods.ts'
 
 export interface IdeaGenerationInput {

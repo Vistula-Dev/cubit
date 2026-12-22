@@ -1,7 +1,7 @@
 import { ActionIcon, Group, MultiSelect, Tooltip } from '@mantine/core'
 import { ChatCircleTextIcon } from '@phosphor-icons/react'
 import type { Conversation } from '../../../../shared/conversations'
-import type { IdeaSource } from '../../../../shared/ideas'
+import type { IdeaSource } from '../../../../shared/ideas/ideas'
 import { sourceKey } from './ideaForms'
 import { inputClasses } from '../controlClasses'
 

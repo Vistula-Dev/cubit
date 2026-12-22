@@ -1,22 +1,25 @@
+import type { ConversationModelTarget } from '../../../shared/modelTargets.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getAttachmentPolicy } from '../../../shared/attachmentPolicy.ts'
-import type { ProjectCheck } from '../../../shared/checks.ts'
+import type { ProjectCheck } from '../../../shared/workItems/checks.ts'
 import type {
   Conversation,
-  ConversationModelTarget,
   ConversationReply,
   OpenConversationReply,
   ConversationRequest
 } from '../../../shared/conversations.ts'
-import type { Run } from '../../../shared/runs.ts'
-import { getCurrentAcceptedPlan } from '../../../shared/planning.ts'
+import type { Run } from '../../../shared/workItems/runs.ts'
+import { getCurrentAcceptedPlan } from '../../../shared/workItems/planning.ts'
 import type { Project, WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
-import { getReviewChecks, reviewNeedsImplementationChanges } from '../../../shared/review.ts'
-import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
-import type { WorkItemTimelineEntryInput } from '../../../shared/workItemTimeline.ts'
+import {
+  getReviewChecks,
+  reviewNeedsImplementationChanges
+} from '../../../shared/workItems/review.ts'
+import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
+import type { WorkItemTimelineEntryInput } from '../../../shared/workItems/workItemTimeline.ts'
 import {
   buildReviewPrompt,
   reviewConversationInstructions

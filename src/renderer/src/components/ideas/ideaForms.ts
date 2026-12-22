@@ -1,4 +1,4 @@
-import type { Idea, IdeaSource, SpecificationContent } from '../../../../shared/ideas'
+import type { Idea, IdeaSource, SpecificationContent } from '../../../../shared/ideas/ideas'
 
 export function sourceKey(source: IdeaSource): string {
   return `${source.conversationId}/${source.turnId}/${source.messageId}`

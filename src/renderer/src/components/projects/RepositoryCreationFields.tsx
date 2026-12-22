@@ -3,7 +3,7 @@ import { Checkbox, TextInput } from '@mantine/core'
 import { FolderOpenIcon } from '@phosphor-icons/react'
 import { memo, useState } from 'react'
 import { defaultRepositoryName, repositoryNameSchema } from '../../../../shared/repositoryCreation'
-import { useSettings } from '../settings/useSettings'
+import { useSettings } from '../workbench/useSettings'
 
 export interface RepositoryCreationDraft {
   createNew: boolean

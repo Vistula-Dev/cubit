@@ -1,4 +1,4 @@
-import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/conversations.ts'
+import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 

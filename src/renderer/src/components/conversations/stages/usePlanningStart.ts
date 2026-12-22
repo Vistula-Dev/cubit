@@ -1,4 +1,4 @@
-import type { ConversationModelTarget } from '../../../../../shared/conversations'
+import type { ConversationModelTarget } from '../../../../../shared/modelTargets'
 import { useConversationAction } from '../useConversationAction'
 
 export interface PlanningStartControls {

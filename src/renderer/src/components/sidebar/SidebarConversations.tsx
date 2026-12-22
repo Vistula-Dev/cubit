@@ -16,7 +16,7 @@ import type { Conversation } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
 import { useSavedState } from '../../utils/useSavedState'
-import { useSettings } from '../settings/useSettings'
+import { useSettings } from '../workbench/useSettings'
 import { NavigationRow } from './SidebarNavigationRow'
 import {
   avatarTextColor,

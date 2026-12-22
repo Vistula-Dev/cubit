@@ -1,11 +1,11 @@
 import { mkdir, realpath } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import type { WorkItemData, WorkItemWorkspace } from '../../shared/projects.ts'
-import { getWorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
+import { getWorkItemLifecycle } from '../../shared/workItems/workItemLifecycle.ts'
 import {
   createWorkItemTimelineEntry,
   getCompletedWorkItemCommit
-} from '../../shared/workItemTimeline.ts'
+} from '../../shared/workItems/workItemTimeline.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { rejectChange, SavedState } from '../persistence/SavedState.ts'
 import {

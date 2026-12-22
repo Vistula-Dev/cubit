@@ -1,6 +1,6 @@
 import type { Conversation } from '../../../shared/conversations.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
-import type { ReviewCheck } from '../../../shared/review.ts'
+import type { ReviewCheck } from '../../../shared/workItems/review.ts'
 import { UserFacingError } from '../../UserFacingError.ts'
 import { promptTasks } from '../prompts/promptTasks.ts'
 import {

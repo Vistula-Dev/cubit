@@ -1,5 +1,6 @@
+import type { ConversationModelTarget } from '../../../../shared/modelTargets'
 import { useEffect, useState } from 'react'
-import type { ConversationModelTarget, ConversationSkill } from '../../../../shared/conversations'
+import type { ConversationSkill } from '../../../../shared/conversations'
 
 export interface SkillContext {
   projectId?: string

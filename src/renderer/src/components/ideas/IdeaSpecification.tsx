@@ -1,13 +1,17 @@
 import { DotsThreeIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { ConversationActionGroup } from '../conversations/stages/ConversationActionGroup'
-import { ideaDiscussionBytes } from '../../../../shared/ideaDiscussionSize'
+import { ideaDiscussionBytes } from '../../../../shared/ideas/ideaDiscussionSize'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
 import { SpecificationDocument } from './SpecificationDocument'
 import { SpecificationComparison } from './SpecificationComparison'
 import { ActionIcon, Badge, Button, Group, Menu, Stack, Text, Textarea, Title } from '@mantine/core'
 import { useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
-import type { Idea, SpecificationContent, SpecificationRevision } from '../../../../shared/ideas'
+import type {
+  Idea,
+  SpecificationContent,
+  SpecificationRevision
+} from '../../../../shared/ideas/ideas'
 import {
   useSpecificationDraft,
   type SpecificationDraftControls,
@@ -16,7 +20,7 @@ import {
 } from './useSpecificationDraft'
 import type { SpecificationProposal } from './useSpecificationGeneration'
 import { SourceSelect } from './IdeaSources'
-import { StageModelSelect } from '../modelTargets/StageModelSelect'
+import { StageModelSelect } from './StageModelSelect'
 import { buttonClass, inputClasses } from '../controlClasses'
 
 function SpecificationTextField({

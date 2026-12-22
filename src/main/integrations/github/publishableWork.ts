@@ -1,11 +1,11 @@
 import type { ConversationRecord } from '../../../shared/conversations.ts'
 import type { GitHubBinding } from '../../../shared/integrations/github/contracts.ts'
 import type { WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
-import type { Run } from '../../../shared/runs.ts'
+import type { Run } from '../../../shared/workItems/runs.ts'
 import {
   latestTimelineEntry,
   type WorkItemTimelineEntry
-} from '../../../shared/workItemTimeline.ts'
+} from '../../../shared/workItems/workItemTimeline.ts'
 import type { GitHubWorkspace } from './GitHubWorkspace.ts'
 import type { PullRequestSummaryInput } from './pullRequestDescription.ts'
 

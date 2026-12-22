@@ -2,7 +2,7 @@ import { Badge, Menu, UnstyledButton } from '@mantine/core'
 import { CaretDownIcon } from '@phosphor-icons/react'
 import { getKanbanColumn } from '../../models/kanban'
 import type { CreateWorkItemRequest } from '../../../../shared/projects'
-import { workItemLifecycleStates } from '../../../../shared/workItemLifecycle'
+import { workItemLifecycleStates } from '../../../../shared/workItems/workItemLifecycle'
 
 type StartingStatus = CreateWorkItemRequest['lifecycleState']
 

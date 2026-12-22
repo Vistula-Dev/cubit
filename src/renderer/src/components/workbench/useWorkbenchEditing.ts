@@ -3,10 +3,7 @@ import type { Editor } from '@tiptap/react'
 import type { EditCommand } from '../../../../shared/editing'
 import { useEditingRequest } from './useEditingRequest'
 import { workbenchCommands } from './WorkbenchCommands'
-import {
-  getCommandDefinition,
-  type WorkbenchCommandId
-} from '../../models/workbenchCommandDefinitions'
+import { getCommandDefinition, type WorkbenchCommandId } from './workbenchCommandDefinitions'
 
 const richEditors = new WeakMap<HTMLElement, Editor>()
 const terminalEditingCommands: Partial<Record<EditCommand, WorkbenchCommandId>> = {

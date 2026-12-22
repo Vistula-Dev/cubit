@@ -1,5 +1,5 @@
 import type { Conversation } from '../../../../shared/conversations'
-import type { Idea, IdeaSource } from '../../../../shared/ideas'
+import type { Idea, IdeaSource } from '../../../../shared/ideas/ideas'
 import type { Project } from '../../../../shared/projects'
 import type { IdeaState } from './useIdeas'
 import type { IdeaDiscussionState } from './useIdeaDiscussion'

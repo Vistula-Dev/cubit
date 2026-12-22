@@ -1,7 +1,7 @@
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ConversationModelTarget } from '../../shared/conversations.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { RuntimeConversation } from './RuntimeConversation.ts'

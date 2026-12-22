@@ -11,7 +11,7 @@ import {
 } from '@phosphor-icons/react'
 import { useMemo } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
-import type { Idea } from '../../../../shared/ideas'
+import type { Idea } from '../../../../shared/ideas/ideas'
 import type { Project } from '../../../../shared/projects'
 import { useSavedState } from '../../utils/useSavedState'
 import { NavigationRow } from './SidebarNavigationRow'
@@ -20,7 +20,7 @@ import {
   sidebarIdeaGroups,
   type SidebarIdeaEntry,
   type SidebarIdeaGroup
-} from '../ideas/ideaNavigation'
+} from './sidebarIdeaGroups'
 
 export interface SidebarIdeasProps {
   ideas: Idea[]

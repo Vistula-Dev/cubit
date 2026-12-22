@@ -5,7 +5,7 @@ import {
   type PreferenceKey,
   type Preferences
 } from '../../../../shared/settings'
-import { useSettings } from './useSettings'
+import { useSettings } from '../workbench/useSettings'
 
 export interface PreferenceDraft {
   values: Preferences

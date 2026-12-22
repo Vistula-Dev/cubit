@@ -7,7 +7,7 @@ import {
   type ProjectCreationDraft,
   type ProjectDraftChange
 } from '../projects/NewProjectModal'
-import { useSettings } from '../settings/useSettings'
+import { useSettings } from '../workbench/useSettings'
 import { getProjectColorSwatches } from '../projects/getProjectColorSwatches'
 import type { IdeaSidebarProps } from './ideaViewProps'
 import { buttonClass } from '../controlClasses'

@@ -2,7 +2,7 @@ import type {
   WorkbenchCommand,
   WorkbenchCommandId,
   WorkbenchCommandState
-} from '../../models/workbenchCommandDefinitions.ts'
+} from './workbenchCommandDefinitions.ts'
 
 export class WorkbenchCommands {
   private owners = new Map<symbol, readonly WorkbenchCommand[]>()

@@ -9,7 +9,7 @@ import type {
 import type { TerminalRequest } from '../src/shared/terminal'
 import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import { ProjectService } from '../src/main/projects/ProjectService'
-import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
+import { createWorkItemTimelineEntry } from '../src/shared/workItems/workItemTimeline'
 import { app, closeApp, launchApp, page, test, userData } from './support/app'
 import { changeFakeGitHub, installFakeGitHub, type FakeGitHubState } from './support/fakeGitHub'
 import { connectGitHubRemote, createRepository, git, writeFiles } from './support/repository'

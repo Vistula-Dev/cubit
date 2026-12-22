@@ -1,7 +1,7 @@
 import { Accordion, Group, Loader, Stack, Text } from '@mantine/core'
 import { CircleIcon, SpinnerGapIcon } from '@phosphor-icons/react'
-import { getReviewChecks, type ReviewCheck } from '../../../../../shared/review'
-import type { WorkItemTimelineEntry } from '../../../../../shared/workItemTimeline'
+import { getReviewChecks, type ReviewCheck } from '../../../../../shared/workItems/review'
+import type { WorkItemTimelineEntry } from '../../../../../shared/workItems/workItemTimeline'
 
 function CheckStatus({
   status,

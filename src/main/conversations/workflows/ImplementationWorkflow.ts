@@ -1,18 +1,18 @@
+import type { ConversationModelTarget } from '../../../shared/modelTargets.ts'
 import { randomUUID } from 'node:crypto'
 import {
   isConversationTurnActive,
   type Conversation,
-  type ConversationModelTarget,
   type ConversationReply,
   type OpenConversationReply
 } from '../../../shared/conversations.ts'
-import type { Run } from '../../../shared/runs.ts'
+import type { Run } from '../../../shared/workItems/runs.ts'
 import {
   getCurrentAcceptedPlan,
   getPlanningProposal,
   getAcceptedPlans,
   type PlanProposal
-} from '../../../shared/planning.ts'
+} from '../../../shared/workItems/planning.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import { emptySkillMethod } from '../../../shared/skillMethods.ts'
 import { currentBranch, headCommit } from '../../repository/git.ts'

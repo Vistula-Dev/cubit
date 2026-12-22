@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { terminalOptions } from '../../models/terminalOptions'
-import { useSettings } from '../../components/settings/useSettings'
+import { useSettings } from '../../components/workbench/useSettings'
 
 export function useGitHubSignInTerminal(onFinished: () => void): {
   host: React.RefObject<HTMLDivElement | null>

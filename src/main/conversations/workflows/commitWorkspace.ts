@@ -1,5 +1,5 @@
+import type { ConversationModelTarget } from '../../../shared/modelTargets.ts'
 import type { Project } from '../../../shared/projects.ts'
-import type { ConversationModelTarget } from '../../../shared/conversations.ts'
 import { git } from '../../repository/git.ts'
 import { repositoryChanges, snapshotTree } from '../../repository/workspaceChanges.ts'
 import { WorkspaceGitError } from '../../repository/WorkspaceGitError.ts'

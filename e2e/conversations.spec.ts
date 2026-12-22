@@ -1,4 +1,5 @@
-import { implementationPlanSections } from '../src/shared/implementationPlan'
+import type { ConversationModelTarget } from '../src/shared/modelTargets'
+import { implementationPlanSections } from '../src/shared/workItems/implementationPlan'
 import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -8,11 +9,10 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Locator, Page } from '@playwright/test'
 import { PERSISTENCE_SCHEMA_VERSION } from '../src/main/persistence/schemas'
-import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
+import { createWorkItemTimelineEntry } from '../src/shared/workItems/workItemTimeline'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import type {
   Conversation,
-  ConversationModelTarget,
   ConversationRecord,
   ConversationTurnRecord
 } from '../src/shared/conversations'

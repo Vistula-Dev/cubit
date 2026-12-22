@@ -16,16 +16,16 @@ import {
   breakdownContentSchema,
   breakdownIssues,
   type BreakdownContent
-} from '../../../../shared/ideaDelivery'
-import type { Idea, IdeaRequest, SpecificationRevision } from '../../../../shared/ideas'
+} from '../../../../shared/ideas/ideaDelivery'
+import type { Idea, IdeaRequest, SpecificationRevision } from '../../../../shared/ideas/ideas'
 import { mergeTickets, readBreakdown } from './breakdownForms'
 import { useTabGuard } from '../workbench/tabContext'
 import type { IdeaState } from './useIdeas'
 import { BreakdownCoverage, TicketFields } from './BreakdownFields'
 import { IconButton } from '../IconButton'
 import type { Conversation } from '../../../../shared/conversations'
-import { useStageTarget } from '../modelTargets/useStageTarget'
-import { StageModelSelect } from '../modelTargets/StageModelSelect'
+import { useStageTarget } from './useStageTarget'
+import { StageModelSelect } from './StageModelSelect'
 
 interface BreakdownProps {
   idea: Idea

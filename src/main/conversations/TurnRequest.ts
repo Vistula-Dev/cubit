@@ -1,11 +1,11 @@
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import type { AttachmentPolicy } from '../../shared/attachmentPolicy.ts'
 import type {
   ConversationAttachment,
-  ConversationModelTarget,
   ConversationPermission,
   ConversationSkill
 } from '../../shared/conversations.ts'
-import type { ExecutionInput } from '../../shared/executionInput.ts'
+import type { ExecutionInput } from '../../shared/ideas/executionInput.ts'
 import type { SkillMethod } from '../../shared/skillMethods.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 

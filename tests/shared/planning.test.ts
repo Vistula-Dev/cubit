@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { conversationSchema } from '../../src/shared/conversations.ts'
-import { implementationPlanSections } from '../../src/shared/implementationPlan.ts'
+import { implementationPlanSections } from '../../src/shared/workItems/implementationPlan.ts'
 import { workItemSchema } from '../../src/shared/projects.ts'
 import {
   canContinuePlanning,
@@ -10,10 +10,10 @@ import {
   getPlanningProposal,
   getAcceptedPlans,
   isPlanningEstimatePending
-} from '../../src/shared/planning.ts'
-import { createWorkItemTimelineEntry } from '../../src/shared/workItemTimeline.ts'
-import { getWorkItemLifecycle } from '../../src/shared/workItemLifecycle.ts'
-import { executionInputSchema } from '../../src/shared/executionInput.ts'
+} from '../../src/shared/workItems/planning.ts'
+import { createWorkItemTimelineEntry } from '../../src/shared/workItems/workItemTimeline.ts'
+import { getWorkItemLifecycle } from '../../src/shared/workItems/workItemLifecycle.ts'
+import { executionInputSchema } from '../../src/shared/ideas/executionInput.ts'
 import { emptySkillMethod } from '../../src/shared/skillMethods.ts'
 
 const target = { providerId: 'codex', modelId: 'model', effort: null } as const

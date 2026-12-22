@@ -1,15 +1,15 @@
-import type { Run } from '../../shared/runs.ts'
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
+import type { Run } from '../../shared/workItems/runs.ts'
 import {
   isConversationTurnActive,
   type Conversation,
-  type ConversationModelTarget,
   type ConversationTurn
 } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import {
   createWorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
-} from '../../shared/workItemTimeline.ts'
+} from '../../shared/workItems/workItemTimeline.ts'
 import { reportUnexpectedError } from '../UserFacingError.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
 

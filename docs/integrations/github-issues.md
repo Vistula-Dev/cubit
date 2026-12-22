@@ -22,7 +22,7 @@ New PR description previews include an editable `Closes <full Issue URL>`. Exist
 
 ## Verification and limits
 
-- Focused service coverage: `node --test tests/main/githubIssues.test.ts tests/main/clickup.test.ts tests/main/clickupPublication.test.ts tests/main/pullRequestDescription.test.ts`.
+- Focused service coverage: `node --test tests/main/integrations/github/githubIssues.test.ts tests/main/integrations/clickup/clickup.test.ts tests/main/integrations/clickup/clickupPublication.test.ts tests/main/integrations/github/pullRequestDescription.test.ts`.
 - UI journey: build, then `pnpm exec playwright test e2e/taskSources.spec.ts --grep "GitHub Issues real-service"`. It uses the real service and persistence with a fake GitHub CLI transport.
 - Live account permissions, notifications, Markdown round trips, and merge-triggered Issue closure require acceptance testing with a disposable repository.
 - GitHub search is eventually consistent and exposes at most 1,000 results per query; narrow the query for larger repositories.

@@ -141,8 +141,9 @@ codex --oss --local-provider lmstudio -m qwen/qwen3-vl-8b -s read-only -a never 
 
 For the Electron integration, one Codex app-server subprocess lives in the main process.
 Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts
-with `turn/start`. The main process derives the Project directory and fixes advisory authority to
-read-only with no approvals. `turn/interrupt` stops a turn, and app shutdown terminates the
+with `turn/start`. The main process derives the Project directory. It fixes Idea and
+Planning Turns to read-only with no approvals; other Project Conversations use the permission chosen
+for each Turn, in the Project checkout. `turn/interrupt` stops a turn, and app shutdown terminates the
 app-server process tree through `OwnedProcess`.
 
 The provider servers and the Codex app-server have different jobs: Ollama or LM Studio loads and
@@ -162,28 +163,15 @@ provider connection.
 
 ## Where the code lives
 
-| File                                                             | Responsibility                                                     |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `src/shared/providers.ts`                                        | Zod-validated IPC contracts and renderer-safe provider state       |
-| `src/preload/index.ts`                                           | The narrow, validated renderer bridge                              |
-| `src/main/providers/registerProviders.ts`                        | Trusted-frame checks and allowed action routing                    |
-| `src/main/providers/ProviderStore.ts`                            | Independent settings and encrypted credential persistence          |
-| `src/main/providers/ProviderManager.ts`                          | Discovery, health, model, allowance, and provider coordination     |
-| `src/main/providers/OwnedProcess.ts`                             | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
-| `src/main/providers/processTree.ts`                              | Shared detached process spawning and process-tree termination      |
-| `src/main/providers/runtimeRequests.ts`                          | Shared Agent Runtime request schemas                               |
-| `src/main/providers/skillFiles.ts`                               | Shared `SKILL.md` frontmatter and directory discovery              |
-| `src/main/providers/ProviderUpdates.ts`                          | CLI install-method detection, latest-version lookup, and updating  |
-| `src/main/providers/antigravity/*`                               | Antigravity ACP transport, adapter, items, skills, and usage       |
-| `src/main/conversations/RuntimeConversation.ts`                  | Validated resumable provider thread and Turn lifecycle             |
-| `src/main/conversations/ConversationService.ts`                  | Main-owned public Conversation command and projection boundary     |
-| `src/main/providers/runtimeMessages.ts`                          | Codex, Ollama, and LM Studio message schemas                       |
-| `src/main/conversations/difficultyEstimate.ts`                   | Ephemeral estimate Turn, tool tracking, and inspection gate        |
-| `src/main/conversations/prompts/difficultyEstimatePrompt.ts`     | Difficulty-estimate prompt, schema, and result finalization        |
-| `src/renderer/src/components/conversations/PlanningEstimate.tsx` | Difficulty estimate details and failed-estimate retry controls     |
-| `src/renderer/src/components/settings/ProviderSettings.tsx`      | Settings and diagnostics UI                                        |
-| `src/renderer/src/views/ConversationView.tsx`                    | Project Conversation timeline, composer, Send, and Stop            |
-| `tests/main/providers.test.ts`                                   | Security-boundary and process-lifecycle tests                      |
+| Path                                                                 | Responsibility                                               |
+| -------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `src/shared/providers.ts`, `src/preload/index.ts`                    | Validated IPC contract and the narrow renderer bridge        |
+| `src/main/providers/`                                                | Provider settings, discovery, health, updates, and processes |
+| `src/main/providers/codex/`, `claudeCode/`, `antigravity/`, `local/` | What is specific to one provider                             |
+| `src/main/conversations/`                                            | Conversations, Turns, permissions, and difficulty estimates  |
+| `src/renderer/src/components/settings/ProviderSettings.tsx`          | Provider settings and diagnostics                            |
+| `src/renderer/src/components/conversations/`                         | Timeline, composer, and the actions of each stage            |
+| `tests/main/providers/`                                              | Security-boundary, protocol, and process-lifecycle tests     |
 
 ## How to test it
 

@@ -1,7 +1,7 @@
 import { Button, Divider, Group, Modal, Stack, Text, Title, UnstyledButton } from '@mantine/core'
 import { ArrowRightIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { Idea } from '../../../shared/ideas'
+import type { Idea } from '../../../shared/ideas/ideas'
 import type { Project } from '../../../shared/projects'
 import type { IdeaState } from '../components/ideas/useIdeas'
 import { IdeaForm } from '../components/ideas/IdeaForm'

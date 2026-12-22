@@ -1,9 +1,6 @@
+import type { AvailableModelTarget, ConversationModelTarget } from '../../../../shared/modelTargets'
 import { Divider, Group, Select } from '@mantine/core'
 import { ModelPicker } from './ModelPicker'
-import type {
-  AvailableModelTarget,
-  ConversationModelTarget
-} from '../../../../shared/conversations'
 import { isHostedProvider } from '../../../../shared/providers'
 import {
   conversationSelectAppearance,

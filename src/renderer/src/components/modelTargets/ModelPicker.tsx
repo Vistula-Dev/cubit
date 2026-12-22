@@ -1,3 +1,4 @@
+import type { AvailableModelTarget, ConversationModelTarget } from '../../../../shared/modelTargets'
 import { providerIdSchema } from '../../../../shared/providers'
 import { z } from 'zod'
 import {
@@ -22,10 +23,6 @@ import {
   type Icon
 } from '@phosphor-icons/react'
 import { memo, useCallback, useState } from 'react'
-import type {
-  AvailableModelTarget,
-  ConversationModelTarget
-} from '../../../../shared/conversations'
 import {
   isHostedProvider,
   providerIds,

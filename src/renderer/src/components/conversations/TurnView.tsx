@@ -8,8 +8,8 @@ import {
   type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
-import { getPlanningMessage } from '../../../../shared/planning'
-import { getReviewMessage } from '../../../../shared/review'
+import { getPlanningMessage } from '../../../../shared/workItems/planning'
+import { getReviewMessage } from '../../../../shared/workItems/review'
 import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
 import { parseGitDiff } from '../../utils/parseGitDiff'
 import { AssistantMarkdown } from '../AssistantMarkdown'

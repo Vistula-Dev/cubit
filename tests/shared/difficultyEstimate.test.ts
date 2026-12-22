@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { difficultyEstimateSchema } from '../../src/shared/difficultyEstimate.ts'
+import { difficultyEstimateSchema } from '../../src/shared/workItems/difficultyEstimate.ts'
 
 test('validates the complete difficulty estimate contract', () => {
   const proposal = {

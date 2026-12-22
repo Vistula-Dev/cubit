@@ -10,12 +10,12 @@ import type {
 } from '../../../shared/integrations/github/contracts.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import type { Preferences } from '../../../shared/settings.ts'
-import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
+import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import {
   createWorkItemTimelineEntry,
   latestTimelineEntry,
   type WorkItemTimelineEntryInput
-} from '../../../shared/workItemTimeline.ts'
+} from '../../../shared/workItems/workItemTimeline.ts'
 import type { PersistedAppState, PersistenceService } from '../../persistence/PersistenceService.ts'
 import { SavedState } from '../../persistence/SavedState.ts'
 import type { ProjectService } from '../../projects/ProjectService.ts'

@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { repositoryNameSchema } from './repositoryCreation.ts'
-import { executionInputSchema } from './executionInput.ts'
-import { projectCheckSchema } from './checks.ts'
-import { workItemLifecycleStates } from './workItemLifecycle.ts'
-import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
-import { runSchema } from './runs.ts'
+import { executionInputSchema } from './ideas/executionInput.ts'
+import { projectCheckSchema } from './workItems/checks.ts'
+import { workItemLifecycleStates } from './workItems/workItemLifecycle.ts'
+import { workItemTimelineEntrySchema } from './workItems/workItemTimeline.ts'
+import { runSchema } from './workItems/runs.ts'
 import { skillPresetSchema } from './skillMethods.ts'
 import {
   externalTaskSchema,

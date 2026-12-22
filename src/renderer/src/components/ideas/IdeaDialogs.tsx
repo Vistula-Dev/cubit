@@ -1,7 +1,7 @@
 import { Button, Modal, Select, Stack, Text, Textarea } from '@mantine/core'
 import { useState } from 'react'
 import type { IdeaDiscussionState } from './useIdeaDiscussion'
-import type { IdeaSource } from '../../../../shared/ideas'
+import type { IdeaSource } from '../../../../shared/ideas/ideas'
 import { readSources, sourceKey } from './ideaForms'
 import type { IdeaDialogKind, IdeaWorkspaceProps } from './ideaViewProps'
 import { IdeaForm, QuestionForm } from './IdeaForm'

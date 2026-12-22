@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { WorkItemData } from '../src/shared/projects'
-import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline'
+import { createWorkItemTimelineEntry } from '../src/shared/workItems/workItemTimeline'
 import { closeAndCheckProcesses, closeApp, launchApp, page, test, userData } from './support/app'
 import { createWorkItem, openProjectCreation } from './support/steps'
 

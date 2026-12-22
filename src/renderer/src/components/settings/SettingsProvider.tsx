@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { replyError } from '../../../../shared/actionReply'
 import { Text } from '@mantine/core'
-import { SettingsContext, useSettingsState } from './useSettings'
+import { SettingsContext, useSettingsState } from '../workbench/useSettings'
 import { DismissibleErrorNotice } from '../GlobalNoticeStack'
 
 export function SettingsProvider({ children }: { children: ReactNode }): React.JSX.Element {

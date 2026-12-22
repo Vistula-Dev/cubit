@@ -1,7 +1,7 @@
 import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useCallback, useEffect, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
-import type { Idea, IdeaReply, IdeaRequest } from '../../../../shared/ideas'
+import type { Idea, IdeaReply, IdeaRequest } from '../../../../shared/ideas/ideas'
 
 type SuccessfulReply<Request extends IdeaRequest> = Extract<
   IdeaReply<Request['action']>,

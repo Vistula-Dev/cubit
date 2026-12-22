@@ -1,9 +1,9 @@
+import type { ConversationModelTarget } from '../../../../../shared/modelTargets'
 import { replyError } from '../../../../../shared/actionReply'
-import { useWorkspaceRecords } from '../../workbench/workspaceRecordsContext'
+import { useWorkbenchRecords } from '../../workbench/workbenchRecordsContext'
 import { useConversationAction } from '../useConversationAction'
 import { StartReviewModal } from './StartReviewModal'
 import { useOpenConversation } from '../conversationNavigationContext'
-import type { ConversationModelTarget } from '../../../../../shared/conversations'
 import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, GitDiffIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
@@ -62,7 +62,7 @@ function useImplementationActions(conversation: Conversation): {
   review: Conversation | undefined
 } {
   const openConversation = useOpenConversation()
-  const { conversations } = useWorkspaceRecords()
+  const { conversations } = useWorkbenchRecords()
   const { changes, error: changesError, clear } = useImplementationChanges(conversation)
   const { busy, error, run } = useConversationAction()
   const conversationId = conversation.id

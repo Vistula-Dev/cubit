@@ -1,7 +1,7 @@
 import { ActionIcon, Group, Popover, Tooltip } from '@mantine/core'
 import { BellIcon, CoinsIcon, UserCircleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { startWorkspaceDrag } from '../../models/workspaceDrag'
+import { startWorkbenchDrag } from '../../models/workbenchDrag'
 import { AppUpdateButton } from '../settings/AppUpdateButton'
 import { SettingsDialog } from '../settings/SettingsDialog'
 import { UsagePanel } from '../settings/UsagePanel'
@@ -43,7 +43,7 @@ function InboxButton({ inboxSelected, onOpenInbox }: SidebarFooterProps): React.
         aria-label="Inbox"
         draggable
         onDragStart={(event) =>
-          startWorkspaceDrag(event.dataTransfer, { content: { kind: 'inbox' } })
+          startWorkbenchDrag(event.dataTransfer, { content: { kind: 'inbox' } })
         }
         aria-pressed={inboxSelected}
         className="sidebar-button"

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { terminalOptions } from '../../models/terminalOptions'
 import type { TerminalScope, TerminalShell } from '../../../../shared/terminal'
 import { TerminalInstance } from './TerminalInstance'
-import { useSettings } from '../settings/useSettings'
+import { useSettings } from '../workbench/useSettings'
 
 export interface TerminalGroup {
   id: string

@@ -1,4 +1,4 @@
-import type { ConversationModelTarget } from '../../shared/conversations.ts'
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 
 /** A running Agent Runtime and the model choices to send with each request. */

@@ -9,7 +9,7 @@ import {
   extractImplementationPlan,
   getPlanningProposal,
   getAcceptedPlans
-} from '../../../../../shared/planning'
+} from '../../../../../shared/workItems/planning'
 import { useConversationAction } from '../useConversationAction'
 import { useLiveConversation } from '../useLiveConversation'
 import { AssistantMarkdown } from '../../AssistantMarkdown'

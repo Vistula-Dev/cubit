@@ -1,6 +1,6 @@
+import { conversationModelTargetSchema } from './modelTargets.ts'
 import { z } from 'zod'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
-import { conversationModelTargetSchema } from './runs.ts'
 import { providerConfigSchema, providerDefaultsSchema, providerIds } from './providers.ts'
 
 export const preferenceSchema = z

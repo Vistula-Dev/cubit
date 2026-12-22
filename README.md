@@ -19,8 +19,11 @@ The source follows Electron's processes:
 - `src/main` owns all authoritative state, Agent Runtimes, Git, and integrations, with one folder
   per domain.
 - `src/preload` exposes the narrow `window.api` bridge.
-- `src/renderer` shows projections of that state. Each feature has a folder under `components`,
-  integrations have their own under `integrations`, and `views` holds the tab contents.
+- `src/renderer` shows projections of that state. `app` composes the window: its frame, navigation,
+  and the content of each tab. Each feature has a folder under `components`, and `views` holds what a
+  tab shows. `components/workbench` holds the tabs and what features may use from the window, such as
+  commands and settings. `models` holds rules without interface code, and `integrations` one folder
+  per external service. "Workspace" always means the Git worktree of a Work Item.
 - `src/shared` holds the schemas and types that cross the process boundary.
 
 ## Providers
@@ -193,7 +196,7 @@ $ pnpm test:e2e
 ```
 
 Tests sit in the folder of the process they cover (`tests/main`, `tests/renderer`, `tests/preload`,
-`tests/shared`). A new test uses `node:test` (`*.test.ts`) unless it needs Jest's module mocks or
+`tests/shared`), and `tests/main` repeats the folders of `src/main`. A new test uses `node:test` (`*.test.ts`) unless it needs Jest's module mocks or
 spies, or extends an existing `*.jest.ts` suite.
 
 Jest tests the public Conversation contract and lifecycle: strict IPC payloads, exact Codex

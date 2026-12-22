@@ -1,7 +1,7 @@
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import {
   conversationRequestSchema,
   isConversationTurnActive,
-  type ConversationModelTarget,
   type ConversationRecord,
   type ConversationReply,
   type ConversationRequest,

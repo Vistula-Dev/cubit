@@ -1,6 +1,6 @@
 import { Button, Group, Stack, Text, Textarea } from '@mantine/core'
 import { useState } from 'react'
-import { useSettings } from './useSettings'
+import { useSettings } from '../workbench/useSettings'
 
 export const settingsButtonClass =
   '!bg-background-secondary !text-foreground !border-foreground-secondary/30'

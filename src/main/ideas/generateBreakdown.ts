@@ -3,7 +3,7 @@ import {
   breakdownContentSchema,
   breakdownIssues,
   type BreakdownContent
-} from '../../shared/ideaDelivery.ts'
+} from '../../shared/ideas/ideaDelivery.ts'
 import { generateIdeaContent, type IdeaGenerationInput } from './generateIdeaContent.ts'
 import { promptTasks } from '../conversations/prompts/promptTasks.ts'
 

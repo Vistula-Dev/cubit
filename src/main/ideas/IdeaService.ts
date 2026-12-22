@@ -14,7 +14,7 @@ import {
   type Idea,
   type IdeaRequest,
   type IdeaReply
-} from '../../shared/ideas.ts'
+} from '../../shared/ideas/ideas.ts'
 import { conversationTitleFromPrompt } from '../../shared/conversations.ts'
 import type { ConversationRecord } from '../../shared/conversations.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'

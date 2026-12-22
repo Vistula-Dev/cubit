@@ -1,7 +1,7 @@
 import { Anchor, Button, Group, Stack, Text, Title } from '@mantine/core'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { Idea } from '../../../../shared/ideas'
+import type { Idea } from '../../../../shared/ideas/ideas'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
 import type { IdeaState } from '../../components/ideas/useIdeas'
 import { PublicationModal } from '../taskSources/ProjectPublication'

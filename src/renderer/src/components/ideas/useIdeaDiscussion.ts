@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
-import type { Idea, IdeaDiscussionSuggestions } from '../../../../shared/ideas'
-import { useStageTarget, type StageTarget } from '../modelTargets/useStageTarget'
+import type { Idea, IdeaDiscussionSuggestions } from '../../../../shared/ideas/ideas'
+import { useStageTarget, type StageTarget } from './useStageTarget'
 
 export interface IdeaDiscussionState {
   suggestions: IdeaDiscussionSuggestions | null

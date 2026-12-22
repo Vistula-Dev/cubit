@@ -1,4 +1,4 @@
-import type { DifficultyEstimate } from '../../../src/shared/difficultyEstimate.ts'
+import type { DifficultyEstimate } from '../../../src/shared/workItems/difficultyEstimate.ts'
 
 export const difficultyProposal: DifficultyEstimate = {
   difficulty: 'medium',

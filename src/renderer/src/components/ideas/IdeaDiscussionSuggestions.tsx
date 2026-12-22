@@ -1,11 +1,11 @@
 import { ArrowClockwiseIcon, LockSimpleIcon, PlusIcon, XIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { Button, Group, Stack, Text, Tooltip } from '@mantine/core'
-import type { IdeaDiscussionSuggestions } from '../../../../shared/ideas'
+import type { IdeaDiscussionSuggestions } from '../../../../shared/ideas/ideas'
 import type { IdeaSidebarProps } from './ideaViewProps'
 import { SourceLinks } from './IdeaSources'
 import { IconButton } from '../IconButton'
-import { StageModelSelect } from '../modelTargets/StageModelSelect'
+import { StageModelSelect } from './StageModelSelect'
 import { buttonClass } from '../controlClasses'
 
 type SourceProps = Pick<IdeaSidebarProps, 'conversations' | 'onSource'>

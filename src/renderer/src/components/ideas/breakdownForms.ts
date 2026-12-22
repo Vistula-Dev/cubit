@@ -1,5 +1,5 @@
-import type { BreakdownContent, TicketProposal } from '../../../../shared/ideaDelivery'
-import type { SpecificationRevision } from '../../../../shared/ideas'
+import type { BreakdownContent, TicketProposal } from '../../../../shared/ideas/ideaDelivery'
+import type { SpecificationRevision } from '../../../../shared/ideas/ideas'
 
 export function readBreakdown(
   form: HTMLFormElement,

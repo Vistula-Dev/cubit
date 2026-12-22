@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
-import { exceedsIdeaDiscussionLimit } from '../../../../shared/ideaDiscussionSize'
-import type { Idea, SpecificationContent, SpecificationRevision } from '../../../../shared/ideas'
-import { useStageTarget, type StageTarget } from '../modelTargets/useStageTarget'
+import { exceedsIdeaDiscussionLimit } from '../../../../shared/ideas/ideaDiscussionSize'
+import type {
+  Idea,
+  SpecificationContent,
+  SpecificationRevision
+} from '../../../../shared/ideas/ideas'
+import { useStageTarget, type StageTarget } from './useStageTarget'
 
 export interface SpecificationProposal {
   id: string

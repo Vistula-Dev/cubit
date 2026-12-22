@@ -1,5 +1,5 @@
 import { Paper, Stack, Text } from '@mantine/core'
-import type { DifficultyEstimate } from '../../../../../shared/difficultyEstimate'
+import type { DifficultyEstimate } from '../../../../../shared/workItems/difficultyEstimate'
 
 interface EstimateMetricProps {
   label: string

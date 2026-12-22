@@ -3,7 +3,7 @@ import { workItemSchema } from '../../src/shared/projects.ts'
 import {
   createWorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
-} from '../../src/shared/workItemTimeline.ts'
+} from '../../src/shared/workItems/workItemTimeline.ts'
 
 /** A Work Item as the renderer receives it, with these entries after its creation. */
 export function workItem(

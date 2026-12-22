@@ -1,12 +1,14 @@
+import type {
+  AvailableModelTarget,
+  ConversationModelTarget
+} from '../../../../../shared/modelTargets'
 import type { ConversationStage } from '../ConversationHeader'
 import { Divider, Group, Stack, Text } from '@mantine/core'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
 import { useLayoutEffect, useRef } from 'react'
 import {
   conversationPermissionSchema,
-  type AvailableModelTarget,
   type ConversationAttachment,
-  type ConversationModelTarget,
   type ConversationPermission
 } from '../../../../../shared/conversations'
 import { hasText } from '../../../utils/hasText'

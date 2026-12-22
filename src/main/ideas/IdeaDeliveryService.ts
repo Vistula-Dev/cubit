@@ -5,16 +5,19 @@ import {
   type IdeaReply,
   type IdeaRequest,
   type SpecificationRevision
-} from '../../shared/ideas.ts'
+} from '../../shared/ideas/ideas.ts'
 import {
   breakdownIssues,
   type BreakdownRevision,
   type ExecutionMethods,
   type TicketProposal
-} from '../../shared/ideaDelivery.ts'
-import { executionInputExceedsLimit, type ExecutionInput } from '../../shared/executionInput.ts'
-import { specificationImpact } from '../../shared/specificationImpact.ts'
-import { isPlanningEstimatePending } from '../../shared/planning.ts'
+} from '../../shared/ideas/ideaDelivery.ts'
+import {
+  executionInputExceedsLimit,
+  type ExecutionInput
+} from '../../shared/ideas/executionInput.ts'
+import { specificationImpact } from '../../shared/ideas/specificationImpact.ts'
+import { isPlanningEstimatePending } from '../../shared/workItems/planning.ts'
 import { isConversationTurnActive } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { ConversationService } from '../conversations/ConversationService.ts'

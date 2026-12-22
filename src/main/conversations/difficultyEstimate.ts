@@ -1,10 +1,10 @@
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { z } from 'zod'
 import {
   difficultyEstimateSchema,
   type DifficultyEstimate
-} from '../../shared/difficultyEstimate.ts'
-import type { ConversationModelTarget } from '../../shared/conversations.ts'
+} from '../../shared/workItems/difficultyEstimate.ts'
 import type { ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
 import { runReadOnly, type ReadOnlyConnection } from '../providers/readOnlyRun.ts'

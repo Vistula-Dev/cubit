@@ -4,7 +4,7 @@ import {
   implementationPlanMaxLength,
   implementationPlanSchema,
   implementationPlanSections
-} from '../../src/shared/implementationPlan.ts'
+} from '../../src/shared/workItems/implementationPlan.ts'
 
 test('stores an Implementation Plan as bounded free Markdown', () => {
   assert.equal(

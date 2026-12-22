@@ -3,9 +3,9 @@ import test from 'node:test'
 import {
   getCurrentWorkItemTimeline,
   type WorkItemTimelineEntryInput
-} from '../../src/shared/workItemTimeline.ts'
+} from '../../src/shared/workItems/workItemTimeline.ts'
 import { newRun } from '../../src/main/workItems/WorkItemRuns.ts'
-import { getWorkItemLifecycle } from '../../src/shared/workItemLifecycle.ts'
+import { getWorkItemLifecycle } from '../../src/shared/workItems/workItemLifecycle.ts'
 import { workItem } from '../support/workItem.ts'
 
 /** The lifecycle state after creation and after each following entry. */

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { pendingEditSchema } from './metadata.ts'
 import { deliveryOutcomeSchema, dependencyLinkSchema } from './publication.ts'
-import type { WorkItemLifecycle } from '../../workItemLifecycle.ts'
+import type { WorkItemLifecycle } from '../../workItems/workItemLifecycle.ts'
 
 const vendorSchema = z.enum(['clickup', 'github'])
 export type TaskSourceVendor = z.infer<typeof vendorSchema>

@@ -1,4 +1,4 @@
-import { workItemLifecycleStates } from '../../../../shared/workItemLifecycle'
+import { workItemLifecycleStates } from '../../../../shared/workItems/workItemLifecycle'
 import { savedFlag, savedText } from '../../utils/savedValues'
 import { z } from 'zod'
 import type { CreateWorkItemRequest, Project } from '../../../../shared/projects'

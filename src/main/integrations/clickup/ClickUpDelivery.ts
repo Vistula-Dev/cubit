@@ -8,7 +8,7 @@ import {
   type DependencyLink
 } from '../../../shared/integrations/taskSources/publication.ts'
 import type { TaskEdit } from '../../../shared/integrations/taskSources/metadata.ts'
-import { latestTimelineEntry } from '../../../shared/workItemTimeline.ts'
+import { latestTimelineEntry } from '../../../shared/workItems/workItemTimeline.ts'
 import { SavedState } from '../../persistence/SavedState.ts'
 import type { PersistenceService } from '../../persistence/PersistenceService.ts'
 import { newWorkItem, nextOrdering } from '../../workItems/workItemCommands.ts'

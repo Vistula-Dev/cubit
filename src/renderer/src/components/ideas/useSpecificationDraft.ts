@@ -5,8 +5,8 @@ import type {
   IdeaSource,
   SpecificationContent,
   SpecificationRevision
-} from '../../../../shared/ideas'
-import { specificationHasChanges } from '../../../../shared/specificationChanges'
+} from '../../../../shared/ideas/ideas'
+import { specificationHasChanges } from '../../../../shared/ideas/specificationChanges'
 import { useTabGuard } from '../workbench/tabContext'
 import { readSpecification } from './ideaForms'
 import type { IdeaState } from './useIdeas'

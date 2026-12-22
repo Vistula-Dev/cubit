@@ -1,6 +1,6 @@
 import { Tooltip } from '@mantine/core'
-import type { TabContent } from '../../models/workspaceTabs'
-import { startWorkspaceDrag } from '../../models/workspaceDrag'
+import type { TabContent } from '../../models/workbenchTabs'
+import { startWorkbenchDrag } from '../../models/workbenchDrag'
 
 interface NavigationRowProps {
   children?: React.ReactNode
@@ -23,7 +23,7 @@ function navigationEvents({
 }: NavigationRowProps): React.ButtonHTMLAttributes<HTMLButtonElement> {
   return {
     onDragStart: (event) => {
-      if (content) startWorkspaceDrag(event.dataTransfer, { content })
+      if (content) startWorkbenchDrag(event.dataTransfer, { content })
     },
     onClick: () => onClick(false),
     onDoubleClick: () => onClick(true),

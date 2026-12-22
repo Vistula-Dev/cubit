@@ -11,7 +11,7 @@ import type {
   WorkbenchCommand,
   WorkbenchCommandId,
   WorkbenchCommandState
-} from '../../models/workbenchCommandDefinitions'
+} from './workbenchCommandDefinitions'
 import { TabContext } from './tabContext'
 
 export function useWorkbenchCommands(commands: WorkbenchCommand[], available = true): void {

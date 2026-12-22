@@ -1,5 +1,8 @@
 import type { WorkItemData } from '../../../shared/projects.ts'
-import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
+import {
+  getWorkItemLifecycle,
+  type WorkItemLifecycle
+} from '../../../shared/workItems/workItemLifecycle.ts'
 
 /** A saved Work Item with the state the interface derives from its history. */
 export interface WorkItem extends WorkItemData {

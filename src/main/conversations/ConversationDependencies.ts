@@ -1,11 +1,10 @@
+import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/modelTargets.ts'
 import type {
-  AvailableModelTarget,
   Conversation,
   ConversationEvent,
-  ConversationModelTarget,
   ConversationSkillsEvent
 } from '../../shared/conversations.ts'
-import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
+import type { DifficultyEstimate } from '../../shared/workItems/difficultyEstimate.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 

@@ -1,8 +1,8 @@
-import { Stack, Text } from '@mantine/core'
 import type {
   AvailableModelTarget,
   ConversationModelTarget
-} from '../../../../../shared/conversations'
+} from '../../../../../shared/modelTargets'
+import { Stack, Text } from '@mantine/core'
 import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
 
 export interface PlanningTargets {

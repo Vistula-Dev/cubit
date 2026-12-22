@@ -1,9 +1,9 @@
 import { StartStageActions } from './StartStageActions'
-import { isPlanningTargetAvailable } from '../../../../../shared/planning'
+import { isPlanningTargetAvailable } from '../../../../../shared/workItems/planning'
 import { Modal, Stack } from '@mantine/core'
 import { useState } from 'react'
 import { usePlanningStart, type PlanningStartControls } from './usePlanningStart'
-import { useSettings } from '../../settings/useSettings'
+import { useSettings } from '../../workbench/useSettings'
 import { useModelTargets } from '../../modelTargets/useModelTargets'
 import { PlanningModelFields, type PlanningTargets } from './PlanningModelFields'
 

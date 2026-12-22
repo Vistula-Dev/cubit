@@ -1,5 +1,5 @@
 import type { ConversationRecord } from '../../shared/conversations.ts'
-import type { Idea } from '../../shared/ideas.ts'
+import type { Idea } from '../../shared/ideas/ideas.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 
 export const discussionBusyMessage = 'Wait for the Idea discussion to finish before drafting.'

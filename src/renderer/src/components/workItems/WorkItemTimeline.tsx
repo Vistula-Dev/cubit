@@ -6,7 +6,7 @@ import {
   workItemTimelineEntryCatalog,
   type TimelineEntryLevel,
   type WorkItemTimelineEntry
-} from '../../../../shared/workItemTimeline.ts'
+} from '../../../../shared/workItems/workItemTimeline.ts'
 
 const stationColors: Record<TimelineEntryLevel, string> = {
   debug: 'color-mix(in srgb, var(--color-foreground-secondary) 55%, var(--color-background))',

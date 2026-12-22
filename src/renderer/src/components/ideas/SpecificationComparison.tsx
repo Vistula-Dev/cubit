@@ -1,7 +1,7 @@
 import { Group, Select, Stack, Text, Title } from '@mantine/core'
 import { useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
-import type { Idea, IdeaSource, SpecificationRevision } from '../../../../shared/ideas'
+import type { Idea, IdeaSource, SpecificationRevision } from '../../../../shared/ideas/ideas'
 import { specificationDiff, type SpecificationChange } from './specificationDiff'
 import { SourceLinks } from './IdeaSources'
 import { inputClasses } from '../controlClasses'

@@ -14,9 +14,12 @@ import {
   type TaskSourceBinding,
   type TaskSourceList
 } from '../../../shared/integrations/taskSources/externalTask.ts'
-import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
+import {
+  getWorkItemLifecycle,
+  type WorkItemLifecycle
+} from '../../../shared/workItems/workItemLifecycle.ts'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
-import { isPlanningEstimatePending } from '../../../shared/planning.ts'
+import { isPlanningEstimatePending } from '../../../shared/workItems/planning.ts'
 import type { PersistenceService, PersistedAppState } from '../../persistence/PersistenceService.ts'
 import { SavedState } from '../../persistence/SavedState.ts'
 import { assignment, bindingCovers, isLinkedTo, type LinkedItem } from './externalTask.ts'

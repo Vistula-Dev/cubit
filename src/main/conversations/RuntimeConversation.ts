@@ -1,5 +1,6 @@
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
-import { executionInputContext } from '../../shared/executionInput.ts'
+import { executionInputContext } from '../../shared/ideas/executionInput.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -12,7 +13,6 @@ import {
   isConversationTurnActive,
   type ConversationActivity,
   type Conversation,
-  type ConversationModelTarget,
   type ConversationRecord,
   type ConversationTurnRecord,
   type ConversationPermission,

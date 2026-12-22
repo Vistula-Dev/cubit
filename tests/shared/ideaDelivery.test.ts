@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { breakdownContentSchema, breakdownIssues } from '../../src/shared/ideaDelivery.ts'
+import { breakdownContentSchema, breakdownIssues } from '../../src/shared/ideas/ideaDelivery.ts'
 
 test('reviewed scope requires covered or explicitly deferred requirements and an acyclic code graph', () => {
   const requirementId = randomUUID()
   const first = randomUUID()
   const second = randomUUID()
-  const ticket = (id: string): import('../../src/shared/ideaDelivery.ts').TicketProposal => ({
+  const ticket = (id: string): import('../../src/shared/ideas/ideaDelivery.ts').TicketProposal => ({
     id,
     title: 'Deliver a slice',
     objective: 'Observable behavior',

@@ -3,11 +3,11 @@ import {
   ideaProjectDefaultsSchema,
   type IdeaProjectDefaults,
   type SpecificationRevision
-} from '../../shared/ideas.ts'
+} from '../../shared/ideas/ideas.ts'
 import {
   exceedsIdeaDiscussionLimit,
   ideaDiscussionLimitLabel
-} from '../../shared/ideaDiscussionSize.ts'
+} from '../../shared/ideas/ideaDiscussionSize.ts'
 import {
   ideaContext,
   ideaPrompt,

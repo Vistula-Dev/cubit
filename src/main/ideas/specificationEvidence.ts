@@ -10,7 +10,7 @@ import {
   type IdeaGenerationInput,
   type IdeaPrompt
 } from './generateIdeaContent.ts'
-import type { IdeaSource } from '../../shared/ideas.ts'
+import type { IdeaSource } from '../../shared/ideas/ideas.ts'
 
 export const evidenceLabelSchema = z.string().regex(/^S[1-9]\d*$/)
 

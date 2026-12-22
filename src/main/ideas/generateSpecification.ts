@@ -14,12 +14,12 @@ import {
   type SpecificationContent,
   type Idea,
   type IdeaSource
-} from '../../shared/ideas.ts'
-import { ideaRequirementSchema } from '../../shared/ideaEvidence.ts'
+} from '../../shared/ideas/ideas.ts'
+import { ideaRequirementSchema } from '../../shared/ideas/ideaEvidence.ts'
 import {
   exceedsIdeaDiscussionLimit,
   ideaDiscussionLimitLabel
-} from '../../shared/ideaDiscussionSize.ts'
+} from '../../shared/ideas/ideaDiscussionSize.ts'
 import {
   evidenceLabelIndex,
   evidenceLabelSchema,

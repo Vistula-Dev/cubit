@@ -1,3 +1,4 @@
+import type { AvailableModelTarget } from '../../../../../shared/modelTargets'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { z } from 'zod'
 import {
@@ -7,7 +8,6 @@ import {
 } from '../../../../../shared/attachmentPolicy'
 import {
   conversationAttachmentSchema,
-  type AvailableModelTarget,
   type ConversationAttachment
 } from '../../../../../shared/conversations'
 import { useTabValue } from '../../workbench/tabContext'

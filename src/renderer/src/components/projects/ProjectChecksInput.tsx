@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ActionIcon, Button, Group, Modal, Stack, Table, TextInput, Textarea } from '@mantine/core'
 import { PencilIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react'
-import { projectCheckSchema, type ProjectCheck } from '../../../../shared/checks'
+import { projectCheckSchema, type ProjectCheck } from '../../../../shared/workItems/checks'
 import { FieldHeader } from '../FieldHeader'
 import { buttonClass } from '../controlClasses'
 

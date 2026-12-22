@@ -11,8 +11,8 @@ import {
 import {
   implementationPlanSchema,
   implementationPlanSections
-} from '../../shared/implementationPlan.ts'
-import { extractImplementationPlan } from '../../shared/planning.ts'
+} from '../../shared/workItems/implementationPlan.ts'
+import { extractImplementationPlan } from '../../shared/workItems/planning.ts'
 import type {
   FinishedTurnStatus,
   RuntimeActivityItem,

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ideaSchema } from '../../shared/ideas.ts'
+import { ideaSchema } from '../../shared/ideas/ideas.ts'
 import { conversationRecordSchema } from '../../shared/conversations.ts'
 import { projectSchema, workItemSchema } from '../../shared/projects.ts'
 

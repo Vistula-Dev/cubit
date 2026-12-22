@@ -1,6 +1,6 @@
 import { Stack, Text } from '@mantine/core'
 import type { Conversation } from '../../../../shared/conversations'
-import type { Idea, IdeaSource, SpecificationContent } from '../../../../shared/ideas'
+import type { Idea, IdeaSource, SpecificationContent } from '../../../../shared/ideas/ideas'
 import { AssistantMarkdown } from '../AssistantMarkdown'
 import { SourceLinks } from './IdeaSources'
 import { sourceKey } from './ideaForms'

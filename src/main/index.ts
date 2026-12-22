@@ -6,7 +6,7 @@ import { appUpdateRequestSchema } from '../shared/appUpdates.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
 import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
-import { AppWindows } from './AppWindows.ts'
+import { AppWindows } from './windows/AppWindows.ts'
 import { registerConversations } from './conversations/registerConversations.ts'
 import { DiagnosticService } from './diagnostics/DiagnosticService.ts'
 import { registerDiagnostics } from './diagnostics/registerDiagnostics.ts'
@@ -17,7 +17,7 @@ import { PersistenceService } from './persistence/PersistenceService.ts'
 import { resetPersistentState } from './persistence/resetPersistentState.ts'
 import { ProjectService, type ProjectHooks } from './projects/ProjectService.ts'
 import { connectProviders, registerProviders } from './providers/registerProviders.ts'
-import { executeContextMenu } from './registerSpellchecking.ts'
+import { executeContextMenu } from './windows/registerSpellchecking.ts'
 import { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
 import { registerSettings } from './settings/registerSettings.ts'
 import { SettingsStore } from './settings/SettingsStore.ts'
@@ -25,7 +25,7 @@ import { TerminalService } from './terminal/TerminalService.ts'
 import { TrustedIpc } from './TrustedIpc.ts'
 import { AppUpdater } from './updates/AppUpdater.ts'
 import { reportUnexpectedErrors, userMessage } from './UserFacingError.ts'
-import { WorkspaceWindows } from './WorkspaceWindows.ts'
+import { WorkbenchWindows } from './windows/WorkbenchWindows.ts'
 
 app.setName('Cubit')
 app.setPath(
@@ -161,7 +161,7 @@ async function start(): Promise<void> {
     (event) => ipc.broadcast('terminal:event', event)
   )
   const updater = new AppUpdater((state) => ipc.broadcast('app-updates:state', state))
-  const workspaceWindows = new WorkspaceWindows(directory, ipc, windows.create)
+  const workbenchWindows = new WorkbenchWindows(directory, ipc, windows.create)
   lifecycle = new AppLifecycle({
     runActive: () => runs.active,
     confirmStoppingRun,
@@ -173,7 +173,7 @@ async function start(): Promise<void> {
       await ideas.generation.cancelAll()
       await conversations.flush()
     },
-    preserveWindows: () => workspaceWindows.preserveForQuit(),
+    preserveWindows: () => workbenchWindows.preserveForQuit(),
     closeSettings: () => settings.close(),
     closeDiagnostics: async () => diagnostics?.closeClean(),
     resetSavedData: async () => {
@@ -199,7 +199,7 @@ async function start(): Promise<void> {
   windows.create()
   windows.reopenOnActivate()
   void connectProviders(providers).catch(() => undefined)
-  await workspaceWindows.initialize().catch((error: unknown) => {
+  await workbenchWindows.initialize().catch((error: unknown) => {
     dialog.showErrorBox(
       'Workspace windows could not be restored',
       userMessage(error, 'Could not restore floating windows.')

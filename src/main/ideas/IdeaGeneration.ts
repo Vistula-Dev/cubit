@@ -1,11 +1,12 @@
-import type { ConversationModelTarget, ConversationRecord } from '../../shared/conversations.ts'
-import type { BreakdownContent } from '../../shared/ideaDelivery.ts'
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
+import type { ConversationRecord } from '../../shared/conversations.ts'
+import type { BreakdownContent } from '../../shared/ideas/ideaDelivery.ts'
 import type {
   Idea,
   IdeaDiscussionSuggestions,
   IdeaProjectDefaults,
   SpecificationContent
-} from '../../shared/ideas.ts'
+} from '../../shared/ideas/ideas.ts'
 import type { SkillMethod } from '../../shared/skillMethods.ts'
 import type { IdeaAgents } from '../conversations/IdeaAgents.ts'
 import { UserFacingError } from '../UserFacingError.ts'

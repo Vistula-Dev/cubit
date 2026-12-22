@@ -1,3 +1,7 @@
+import {
+  type ConversationModelTarget,
+  conversationModelTargetSchema
+} from '../../../../shared/modelTargets'
 import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
@@ -5,12 +9,10 @@ import {
   isConversationTurnActive,
   type Conversation,
   type ConversationAttachment,
-  type ConversationModelTarget,
   type ConversationPermission,
   type ConversationRequest,
   type PermissionDecision
 } from '../../../../shared/conversations'
-import { conversationModelTargetSchema } from '../../../../shared/runs'
 import { useTabValue } from '../workbench/tabContext'
 
 type OpenConversationRequest = Extract<

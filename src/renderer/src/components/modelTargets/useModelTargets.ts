@@ -1,5 +1,5 @@
+import type { AvailableModelTarget } from '../../../../shared/modelTargets'
 import { useMemo } from 'react'
-import type { AvailableModelTarget } from '../../../../shared/conversations'
 import { availableModelTargets } from '../../../../shared/modelTargets'
 import { useProviderStatuses } from './useProviderStatuses'
 

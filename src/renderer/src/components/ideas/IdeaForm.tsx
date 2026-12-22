@@ -1,5 +1,5 @@
 import { Button, Checkbox, Select, Stack, Textarea, TextInput } from '@mantine/core'
-import type { Idea } from '../../../../shared/ideas'
+import type { Idea } from '../../../../shared/ideas/ideas'
 import type { Project } from '../../../../shared/projects'
 import type { IdeaState } from './useIdeas'
 import { buttonClass, inputClasses } from '../controlClasses'

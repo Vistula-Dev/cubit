@@ -1,7 +1,7 @@
+import type { ConversationModelTarget } from '../../../shared/modelTargets.ts'
 import { z } from 'zod'
-import type { ConversationModelTarget } from '../../../shared/conversations.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
-import type { WorkItemTimelineEntry } from '../../../shared/workItemTimeline.ts'
+import type { WorkItemTimelineEntry } from '../../../shared/workItems/workItemTimeline.ts'
 import { taskPRReference } from '../../../shared/integrations/taskSources/externalTask.ts'
 import { GitHubError } from './GitHubError.ts'
 

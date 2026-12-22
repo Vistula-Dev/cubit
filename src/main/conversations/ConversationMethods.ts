@@ -1,14 +1,14 @@
 import { resolve } from 'node:path'
 import type { Conversation } from '../../shared/conversations.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
-import { getCurrentAcceptedPlan } from '../../shared/planning.ts'
+import { getCurrentAcceptedPlan } from '../../shared/workItems/planning.ts'
 import {
   emptySkillMethod,
   type InstalledSkill,
   type SkillMethod,
   type SkillSlot
 } from '../../shared/skillMethods.ts'
-import { getWorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
+import { getWorkItemLifecycle } from '../../shared/workItems/workItemLifecycle.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'

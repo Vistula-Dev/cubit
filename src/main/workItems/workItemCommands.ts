@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { isConversationTurnActive } from '../../shared/conversations.ts'
-import { isPlanningEstimatePending } from '../../shared/planning.ts'
+import { isPlanningEstimatePending } from '../../shared/workItems/planning.ts'
 import type { ProjectRequest, WorkItemData } from '../../shared/projects.ts'
-import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
+import {
+  getWorkItemLifecycle,
+  type WorkItemLifecycle
+} from '../../shared/workItems/workItemLifecycle.ts'
 import {
   createWorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
-} from '../../shared/workItemTimeline.ts'
+} from '../../shared/workItems/workItemTimeline.ts'
 import type { PersistedAppState, PersistenceResult } from '../persistence/PersistenceService.ts'
 import { rejectChange } from '../persistence/SavedState.ts'
 

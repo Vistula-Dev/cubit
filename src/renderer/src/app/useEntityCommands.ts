@@ -1,11 +1,11 @@
-import { activeTabId } from '../models/workspaceTabs'
+import { activeTabId } from '../models/workbenchTabs'
 import { useWorkbenchCommands } from '../components/workbench/useWorkbenchCommands'
-import { activeContext, type Workspace } from './useWorkspace'
+import { activeContext, type Workbench } from './useWorkbench'
 
 /** Menu commands that create or open the entities of the focused Project. */
-export function useEntityCommands(workspace: Workspace, onNewProject: () => void): void {
-  const { tabs, ready } = workspace
-  const projectId = activeContext(workspace).project?.id
+export function useEntityCommands(workbench: Workbench, onNewProject: () => void): void {
+  const { tabs, ready } = workbench
+  const projectId = activeContext(workbench).project?.id
   const openIdeas = (): void => tabs.open({ kind: 'ideas', entityId: 'all' }, true)
   const openProject = (): void => {
     if (projectId) tabs.open({ kind: 'project', entityId: projectId }, true)

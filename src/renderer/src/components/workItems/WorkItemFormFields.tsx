@@ -1,4 +1,4 @@
-import { useSettings } from '../settings/useSettings'
+import { useSettings } from '../workbench/useSettings'
 import { WorkItemNameInput } from './WorkItemNameInput'
 import { WorkItemAssistanceToggle } from './WorkItemAssistanceToggle'
 import { RichTextEditor } from '../richTextEditor/RichTextEditor'

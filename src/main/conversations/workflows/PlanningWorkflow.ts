@@ -1,4 +1,4 @@
-import { latestTimelineEntry } from '../../../shared/workItemTimeline.ts'
+import { latestTimelineEntry } from '../../../shared/workItems/workItemTimeline.ts'
 import { randomUUID } from 'node:crypto'
 import {
   conversationTitleFromPrompt,
@@ -6,12 +6,15 @@ import {
   type OpenConversationReply,
   type ConversationRequest
 } from '../../../shared/conversations.ts'
-import { executionInputContext, type ExecutionInput } from '../../../shared/executionInput.ts'
-import { extractImplementationPlan, isPlanningEstimatePending } from '../../../shared/planning.ts'
+import { executionInputContext, type ExecutionInput } from '../../../shared/ideas/executionInput.ts'
+import {
+  extractImplementationPlan,
+  isPlanningEstimatePending
+} from '../../../shared/workItems/planning.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import type { ProviderId } from '../../../shared/providers.ts'
 import { emptySkillMethod } from '../../../shared/skillMethods.ts'
-import type { WorkItemTimelineEntryInput } from '../../../shared/workItemTimeline.ts'
+import type { WorkItemTimelineEntryInput } from '../../../shared/workItems/workItemTimeline.ts'
 import {
   buildPlanningConversationPrompt,
   planningConversationInstructions

@@ -16,7 +16,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useIdeaDiscussion } from '../components/ideas/useIdeaDiscussion'
-import type { IdeaSource } from '../../../shared/ideas'
+import type { IdeaSource } from '../../../shared/ideas/ideas'
 import type { Conversation, ConversationTurn } from '../../../shared/conversations'
 import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
 import { useSupportingPanel } from '../components/workbench/supportingPanelContext'

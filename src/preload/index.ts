@@ -10,7 +10,7 @@ import {
 } from '../shared/conversations'
 import { diagnosticReplySchema } from '../shared/diagnostics'
 import { editingRequestSchema, textContextMenuSchema } from '../shared/editing'
-import { ideaReplySchema, ideaRequestSchema } from '../shared/ideas'
+import { ideaReplySchema, ideaRequestSchema } from '../shared/ideas/ideas'
 import {
   clickUpReplySchema,
   clickUpRequestSchema,
@@ -29,9 +29,9 @@ import { providerReplySchema } from '../shared/providers'
 import { settingsReplySchema } from '../shared/settings'
 import { terminalEventSchema, terminalReplySchema, terminalRequestSchema } from '../shared/terminal'
 import {
-  workspaceWindowReplySchema,
-  workspaceWindowRequestSchema
-} from '../shared/workspaceWindows'
+  workbenchWindowReplySchema,
+  workbenchWindowRequestSchema
+} from '../shared/workbenchWindows'
 import { workspaceToolReplySchema, workspaceToolRequestSchema } from '../shared/workspaceTools'
 
 /** Calls a channel that answers every request, even an invalid one, with its current state. */
@@ -152,12 +152,12 @@ const api: AppApi = {
       ask(
         'workspace:open-window',
         'Workspace window',
-        workspaceWindowRequestSchema,
-        workspaceWindowReplySchema,
+        workbenchWindowRequestSchema,
+        workbenchWindowReplySchema,
         request
       ),
     close: async () =>
-      workspaceWindowReplySchema.parse(await ipcRenderer.invoke('workspace:close-window')),
+      workbenchWindowReplySchema.parse(await ipcRenderer.invoke('workspace:close-window')),
     onCloseRequested: (listener) =>
       listen('workspace:close-requested', signalSchema, () => listener())
   },

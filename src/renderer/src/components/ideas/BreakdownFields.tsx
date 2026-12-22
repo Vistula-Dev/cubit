@@ -17,8 +17,8 @@ import {
   TrashIcon
 } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { BreakdownContent, TicketProposal } from '../../../../shared/ideaDelivery'
-import type { SpecificationRevision } from '../../../../shared/ideas'
+import type { BreakdownContent, TicketProposal } from '../../../../shared/ideas/ideaDelivery'
+import type { SpecificationRevision } from '../../../../shared/ideas/ideas'
 import { IconButton } from '../IconButton'
 import { buttonClass, inputClasses } from '../controlClasses'
 

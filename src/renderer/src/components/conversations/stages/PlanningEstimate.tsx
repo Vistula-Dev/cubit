@@ -6,7 +6,7 @@ import {
   getCurrentWorkItemTimeline,
   latestTimelineEntry,
   type WorkItemTimelineEntry
-} from '../../../../../shared/workItemTimeline'
+} from '../../../../../shared/workItems/workItemTimeline'
 import { usePlanningStart } from './usePlanningStart'
 import { EstimateDetails, EstimateMetrics } from './DifficultyEstimateView'
 

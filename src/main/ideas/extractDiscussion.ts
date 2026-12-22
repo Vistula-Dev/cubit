@@ -2,7 +2,7 @@ import { UserFacingError } from '../UserFacingError.ts'
 import {
   ideaDiscussionSuggestionsSchema,
   type IdeaDiscussionSuggestions
-} from '../../shared/ideas.ts'
+} from '../../shared/ideas/ideas.ts'
 import {
   generateIdeaContent,
   validateDiscussionSources,

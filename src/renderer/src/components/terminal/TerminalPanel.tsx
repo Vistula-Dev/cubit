@@ -20,7 +20,7 @@ import { useTerminalMenuCommands } from './useTerminalMenuCommands'
 import {
   getCommandDefinition,
   type WorkbenchCommandId
-} from '../../models/workbenchCommandDefinitions'
+} from '../workbench/workbenchCommandDefinitions'
 
 function terminalControlLabel(label: string, id: WorkbenchCommandId): string {
   const shortcut = getCommandDefinition(id).shortcut

@@ -3,7 +3,7 @@ import {
   ideaDiscussionLimitLabel,
   ideaDiscussionMaxBytes,
   ideaDiscussionWarningBytes
-} from '../../../../shared/ideaDiscussionSize'
+} from '../../../../shared/ideas/ideaDiscussionSize'
 
 /** Warns when a discussion approaches or exceeds the specification drafting limit. */
 export function IdeaDiscussionLimitNotice({ bytes }: { bytes: number }): React.JSX.Element | null {

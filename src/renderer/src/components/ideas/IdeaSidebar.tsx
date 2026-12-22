@@ -11,7 +11,7 @@ import {
   XIcon
 } from '@phosphor-icons/react'
 import type { IdeaSidebarProps } from './ideaViewProps'
-import type { Idea } from '../../../../shared/ideas'
+import type { Idea } from '../../../../shared/ideas/ideas'
 import {
   DiscussionRefresh,
   SuggestedFindings,
@@ -21,7 +21,10 @@ import {
 import { SourceLinks } from './IdeaSources'
 import { IconButton } from '../IconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
-import { ideaDiscussionBytes, ideaDiscussionMaxBytes } from '../../../../shared/ideaDiscussionSize'
+import {
+  ideaDiscussionBytes,
+  ideaDiscussionMaxBytes
+} from '../../../../shared/ideas/ideaDiscussionSize'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
 import { buttonClass, inputClasses } from '../controlClasses'
 

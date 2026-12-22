@@ -1,3 +1,4 @@
+import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { availableModelTargets } from '../../shared/modelTargets.ts'
 import { stat } from 'node:fs/promises'
@@ -19,7 +20,6 @@ import {
   type ProviderId,
   type ProviderStatus
 } from '../../shared/providers.ts'
-import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/conversations.ts'
 import type { AgentRunSlot } from '../AgentRunSlot.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { AntigravityProcess } from './antigravity/AntigravityProcess.ts'

@@ -12,7 +12,7 @@ import { GitHubIssuesCredentials } from './GitHubIssuesCredentials.ts'
 import { GitHubIssuesClient } from './GitHubIssuesClient.ts'
 import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
 import { gitHubRemotes } from '../../repository/git.ts'
-import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
+import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import { mappedTaskStatus } from '../../../shared/integrations/taskSources/externalTask.ts'
 
 export class GitHubIssuesService {

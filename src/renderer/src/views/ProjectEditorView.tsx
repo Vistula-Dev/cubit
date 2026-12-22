@@ -13,7 +13,7 @@ import { ProjectChecksInput } from '../components/projects/ProjectChecksInput'
 import { ProjectColorInput } from '../components/projects/ProjectColorInput'
 import { RichTextEditor } from '../components/richTextEditor/RichTextEditor'
 import type { Project } from '../../../shared/projects'
-import { useSettings } from '../components/settings/useSettings'
+import { useSettings } from '../components/workbench/useSettings'
 import {
   useProjectEditor,
   type EditProject,

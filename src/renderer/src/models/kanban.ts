@@ -1,4 +1,4 @@
-import type { WorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
+import type { WorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import type { WorkItem } from './WorkItem'
 
 export const kanbanColumnIds = ['backlog', 'planning', 'running', 'review', 'done'] as const

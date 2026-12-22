@@ -30,8 +30,8 @@ Baseline: `pnpm exec jest --runInBand tests/main/clickup.jest.ts` — 25/25 pass
 Final checks on 28 October 2026:
 
 - `pnpm test`: 142 Node tests passed, one existing test skipped; all 19 Jest suites / 173 tests passed. No failures.
-- `pnpm exec jest --runInBand tests/main/clickup.jest.ts tests/main/clickupPublication.test.ts`: 37 passed, including the two review regressions.
-- `node --test tests/main/publicationDescription.test.ts`: passed (also included in the complete suite).
+- `pnpm exec jest --runInBand tests/main/clickup.jest.ts tests/main/integrations/clickup/clickupPublication.test.ts`: 37 passed, including the two review regressions.
+- `node --test tests/main/integrations/taskSources/publicationDescription.test.ts`: passed (also included in the complete suite).
 - `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, and `pnpm build`: passed.
 - `pnpm exec playwright test e2e/electron.spec.ts --grep ClickUp`: all three journeys passed, including the real-service/fake-HTTP publication/import/offline-conflict journey and rich-description conversion.
 - Changed React component lengths checked against the 50-line limit. Generated journey screenshot inspected.

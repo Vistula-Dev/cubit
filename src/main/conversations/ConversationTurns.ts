@@ -1,4 +1,4 @@
-import { latestTimelineEntry } from '../../shared/workItemTimeline.ts'
+import { latestTimelineEntry } from '../../shared/workItems/workItemTimeline.ts'
 import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
 import type {
   Conversation,
@@ -6,9 +6,9 @@ import type {
   OpenConversationReply,
   ConversationRequest
 } from '../../shared/conversations.ts'
-import type { Idea } from '../../shared/ideas.ts'
-import type { Run } from '../../shared/runs.ts'
-import { canContinuePlanning } from '../../shared/planning.ts'
+import type { Idea } from '../../shared/ideas/ideas.ts'
+import type { Run } from '../../shared/workItems/runs.ts'
+import { canContinuePlanning } from '../../shared/workItems/planning.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
 import { ideaConversationInstructions } from './prompts/ideaConversationPrompt.ts'

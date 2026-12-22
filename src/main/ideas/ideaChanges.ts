@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { ConversationRecord } from '../../shared/conversations.ts'
-import { ideaSchema, type Idea, type IdeaRequest, type IdeaSource } from '../../shared/ideas.ts'
-import { specificationHasChanges } from '../../shared/specificationChanges.ts'
+import {
+  ideaSchema,
+  type Idea,
+  type IdeaRequest,
+  type IdeaSource
+} from '../../shared/ideas/ideas.ts'
+import { specificationHasChanges } from '../../shared/ideas/specificationChanges.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { discussionRecords } from './ideaDiscussion.ts'

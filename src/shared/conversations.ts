@@ -1,14 +1,14 @@
+import { conversationModelTargetSchema } from './modelTargets.ts'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { z } from 'zod'
-import { executionInputSchema } from './executionInput.ts'
+import { executionInputSchema } from './ideas/executionInput.ts'
 import {
   attachmentMaxFileBytes,
   attachmentMaxFiles,
-  attachmentMaxImageBytes,
-  modelCapabilitiesSchema
+  attachmentMaxImageBytes
 } from './attachmentPolicy.ts'
-import { activityStatusSchema, conversationModelTargetSchema, runSchema } from './runs.ts'
-import { implementationPlanSchema } from './implementationPlan.ts'
+import { activityStatusSchema, runSchema } from './workItems/runs.ts'
+import { implementationPlanSchema } from './workItems/implementationPlan.ts'
 import {
   installedSkillSchema,
   skillMethodSchema,
@@ -143,19 +143,6 @@ export const conversationProviderStateSchema = z
   .object({ threadId: z.string().max(200).nullable(), turnId: z.string().max(200).nullable() })
   .strict()
 export type ConversationProviderState = z.infer<typeof conversationProviderStateSchema>
-
-export type ConversationModelTarget = z.infer<typeof conversationModelTargetSchema>
-
-export const availableModelTargetSchema = conversationModelTargetSchema
-  .omit({ effort: true })
-  .extend({
-    name: z.string().min(1).max(200),
-    efforts: z.array(z.string().min(1).max(100)).max(100).nullable(),
-    defaultEffort: z.string().min(1).max(100).nullable(),
-    capabilities: modelCapabilitiesSchema.optional()
-  })
-  .strict()
-export type AvailableModelTarget = z.infer<typeof availableModelTargetSchema>
 
 export const conversationSkillSchema = installedSkillSchema
 export type ConversationSkill = z.infer<typeof conversationSkillSchema>

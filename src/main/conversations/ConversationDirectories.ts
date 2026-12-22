@@ -1,5 +1,5 @@
 import type { Conversation } from '../../shared/conversations.ts'
-import type { Idea } from '../../shared/ideas.ts'
+import type { Idea } from '../../shared/ideas/ideas.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
