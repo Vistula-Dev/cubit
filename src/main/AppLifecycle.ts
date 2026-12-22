@@ -1,3 +1,4 @@
+import { UserFacingError } from './UserFacingError.ts'
 import type { BrowserWindow } from 'electron'
 
 /** What the application must stop, save, or ask before it closes. */
@@ -54,9 +55,9 @@ export class AppLifecycle {
   }
 
   async reset(): Promise<void> {
-    if (this.closing) throw new Error('The application is already shutting down.')
+    if (this.closing) throw new UserFacingError('The application is already shutting down.')
     if (this.services.runActive())
-      throw new Error('Stop the active Implementation Run before resetting saved data.')
+      throw new UserFacingError('Stop the active Implementation Run before resetting saved data.')
     this.phase = 'closing'
     try {
       this.services.closeTerminals()

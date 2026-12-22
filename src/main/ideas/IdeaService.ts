@@ -1,4 +1,7 @@
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
+import { IdeaConversations } from './IdeaConversations.ts'
+import { IdeaGeneration } from './IdeaGeneration.ts'
 import { IdeaDeliveryService, isDeliveryRequest } from './IdeaDeliveryService.ts'
 import { specificationHasChanges } from '../../shared/specificationChanges.ts'
 import { validateDiscussionSources } from './generateIdeaContent.ts'
@@ -22,11 +25,15 @@ export class IdeaService {
   constructor(
     private readonly persistence: PersistenceService,
     private readonly projects: ProjectService,
-    private readonly conversations: ConversationService
+    conversations: ConversationService
   ) {
-    this.delivery = new IdeaDeliveryService(persistence, conversations)
+    this.conversations = new IdeaConversations(conversations)
+    this.generation = new IdeaGeneration(conversations.context)
+    this.delivery = new IdeaDeliveryService(persistence, this.conversations, this.generation)
   }
 
+  readonly generation: IdeaGeneration
+  private readonly conversations: IdeaConversations
   private readonly delivery: IdeaDeliveryService
 
   private queue: Promise<unknown> = Promise.resolve()
@@ -51,7 +58,7 @@ export class IdeaService {
       const generation = { cancelled: false }
       this.generations.set(key, generation)
       const assertActive = (): void => {
-        if (generation.cancelled) throw new Error('Idea generation was cancelled.')
+        if (generation.cancelled) throw new UserFacingError('Idea generation was cancelled.')
       }
       const result =
         command.action === 'generateBreakdown'
@@ -71,33 +78,36 @@ export class IdeaService {
   ): Promise<IdeaReply> {
     try {
       const initial = await this.persistence.load()
-      if (!initial.ok) throw new Error(initial.error.message)
+      if (!initial.ok) throw new UserFacingError(initial.error.message)
       const owner = initial.value.ideas.find(({ id }) => id === command.ideaId)
-      if (!owner) throw new Error('Idea was not found.')
-      await this.conversations.flushIdeaConversations(owner.conversationIds)
+      if (!owner) throw new UserFacingError('Idea was not found.')
+      await this.conversations.flush(owner.conversationIds)
       const loaded = await this.persistence.load()
-      if (!loaded.ok) throw new Error(loaded.error.message)
+      if (!loaded.ok) throw new UserFacingError(loaded.error.message)
       const idea = loaded.value.ideas.find(({ id }) => id === command.ideaId)
-      if (!idea || idea.archived) throw new Error('Open an active Idea before drafting.')
+      if (!idea || idea.archived) throw new UserFacingError('Open an active Idea before drafting.')
       if (command.action === 'projectDefaults' && idea.projectId)
-        throw new Error('This Idea already has a Project.')
+        throw new UserFacingError('This Idea already has a Project.')
       if (
         command.action === 'generate' &&
         (idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId
       )
-        throw new Error('The specification changed. Reload before drafting from discussion.')
+        throw new UserFacingError(
+          'The specification changed. Reload before drafting from discussion.'
+        )
       const records = loaded.value.conversations.filter(({ id }) =>
         idea.conversationIds.includes(id)
       )
       assertActive()
+      const request = {
+        idea,
+        records,
+        conversationId: command.conversationId,
+        target: command.target
+      }
       const generated =
         command.action === 'generate'
-          ? await this.conversations.draftIdeaSpecification(
-              idea,
-              records,
-              command.conversationId,
-              command.target
-            )
+          ? await this.generation.draftSpecification(request)
           : undefined
       const output =
         command.action === 'generate'
@@ -106,25 +116,15 @@ export class IdeaService {
             }
           : command.action === 'projectDefaults'
             ? {
-                projectDefaults: await this.conversations.suggestIdeaProject(
-                  idea,
-                  records,
-                  command.conversationId,
-                  command.target
-                )
+                projectDefaults: await this.generation.suggestProject(request)
               }
             : {
-                discussionSuggestions: await this.conversations.extractIdeaDiscussion(
-                  idea,
-                  records,
-                  command.conversationId,
-                  command.target
-                )
+                discussionSuggestions: await this.generation.extractDiscussion(request)
               }
-      await this.conversations.flushIdeaConversations(idea.conversationIds)
+      await this.conversations.flush(idea.conversationIds)
       assertActive()
       const current = await this.persistence.load()
-      if (!current.ok) throw new Error(current.error.message)
+      if (!current.ok) throw new UserFacingError(current.error.message)
       if (
         JSON.stringify(current.value.ideas.find(({ id }) => id === idea.id)) !==
           JSON.stringify(idea) ||
@@ -132,7 +132,7 @@ export class IdeaService {
           current.value.conversations.filter(({ id }) => idea.conversationIds.includes(id))
         ) !== JSON.stringify(records)
       )
-        throw new Error(
+        throw new UserFacingError(
           'The Idea discussion changed while drafting. Retry using the latest discussion.'
         )
       if (generated) {
@@ -144,7 +144,7 @@ export class IdeaService {
               state.conversations.filter(({ id }) => idea.conversationIds.includes(id))
             ) !== JSON.stringify(records)
           )
-            throw new Error(
+            throw new UserFacingError(
               'The Idea discussion changed while drafting. Retry using the latest discussion.'
             )
           return {
@@ -157,18 +157,15 @@ export class IdeaService {
             }
           }
         })
-        if (!saved.ok) throw new Error(saved.error.message)
+        if (!saved.ok) throw new UserFacingError(saved.error.message)
       }
       const final = await this.persistence.load()
-      if (!final.ok) throw new Error(final.error.message)
+      if (!final.ok) throw new UserFacingError(final.error.message)
       return ideaReplySchema.parse({ ok: true, ideas: final.value.ideas, ...output })
     } catch (error) {
       return {
         ok: false,
-        error: (error instanceof Error ? error.message : 'Specification generation failed.').slice(
-          0,
-          300
-        )
+        error: userMessage(error, 'Specification generation failed.')
       }
     }
   }
@@ -182,7 +179,7 @@ export class IdeaService {
       if (command.action === 'create') {
         if (command.projectId) await this.projects.executionDirectory(command.projectId)
         const title = command.title ?? conversationTitleFromPrompt(command.objective)
-        const record = this.conversations.newAdvisoryRecord(title)
+        const record = this.conversations.newRecord(title)
         const now = new Date().toISOString()
         const idea: Idea = {
           id: randomUUID(),
@@ -205,8 +202,8 @@ export class IdeaService {
             conversations: [...state.conversations, record]
           }
         }))
-        if (!saved.ok) throw new Error(saved.error.message)
-        this.conversations.restoreAdvisory(record)
+        if (!saved.ok) throw new UserFacingError(saved.error.message)
+        this.conversations.open(record)
       } else if (
         command.action !== 'state' &&
         command.action !== 'generate' &&
@@ -215,14 +212,14 @@ export class IdeaService {
       ) {
         if (command.action === 'attach') await this.projects.executionDirectory(command.projectId)
         const state = await this.persistence.load()
-        if (!state.ok) throw new Error(state.error.message)
+        if (!state.ok) throw new UserFacingError(state.error.message)
         const idea = state.value.ideas.find(({ id }) => id === command.ideaId)
-        if (!idea) throw new Error('Idea was not found.')
+        if (!idea) throw new UserFacingError('Idea was not found.')
         const change = async (): Promise<void> => {
           const focused =
             command.action === 'focus'
               ? {
-                  ...this.conversations.newAdvisoryRecord(
+                  ...this.conversations.newRecord(
                     this.researchTitle(idea, state.value, command.title)
                   )
                 }
@@ -230,7 +227,7 @@ export class IdeaService {
           let refreshed: ConversationRecord[] = []
           const saved = await this.persistence.update((current) => {
             const record = current.ideas.find(({ id }) => id === command.ideaId)
-            if (!record) throw new Error('Idea was not found.')
+            if (!record) throw new UserFacingError('Idea was not found.')
             const next = structuredClone(record)
             this.apply(command, next, current, focused)
             next.updatedAt = new Date().toISOString()
@@ -254,20 +251,20 @@ export class IdeaService {
               }
             }
           })
-          if (!saved.ok) throw new Error(saved.error.message)
-          refreshed.forEach((record) => this.conversations.restoreAdvisory(record))
+          if (!saved.ok) throw new UserFacingError(saved.error.message)
+          refreshed.forEach((record) => this.conversations.open(record))
         }
         if (command.action === 'attach' || command.action === 'archive')
-          await this.conversations.withAdvisoryTransition(idea.conversationIds, change)
+          await this.conversations.whileIdle(idea.conversationIds, change)
         else await change()
       }
       const state = await this.persistence.load()
-      if (!state.ok) throw new Error(state.error.message)
+      if (!state.ok) throw new UserFacingError(state.error.message)
       return ideaReplySchema.parse({ ok: true, ideas: state.value.ideas })
     } catch (error) {
       return {
         ok: false,
-        error: (error instanceof Error ? error.message : 'Idea operation failed.').slice(0, 300)
+        error: userMessage(error, 'Idea operation failed.')
       }
     }
   }
@@ -299,7 +296,7 @@ export class IdeaService {
     focused?: ConversationRecord
   ): void {
     if (idea.archived && command.action !== 'archive')
-      throw new Error('Reopen the Idea before editing it.')
+      throw new UserFacingError('Reopen the Idea before editing it.')
     switch (command.action) {
       case 'edit':
         idea.title = command.title
@@ -310,7 +307,7 @@ export class IdeaService {
         break
       case 'attach':
         if (!state.projects.some(({ id }) => id === command.projectId))
-          throw new Error('Project was not found.')
+          throw new UserFacingError('Project was not found.')
         if (idea.projectId === command.projectId) break
         if (
           state.workItems.some(
@@ -320,7 +317,7 @@ export class IdeaService {
               (item.promotion && idea.conversationIds.includes(item.promotion.sourceConversationId))
           )
         )
-          throw new Error(
+          throw new UserFacingError(
             'This Idea has derived Work Items and cannot be reassociated with another Project.'
           )
         idea.projectId = command.projectId
@@ -339,7 +336,7 @@ export class IdeaService {
         break
       case 'decide': {
         const finding = idea.findings.find(({ id }) => id === command.findingId)
-        if (!finding) throw new Error('Finding was not found.')
+        if (!finding) throw new UserFacingError('Finding was not found.')
         finding.status = command.status
         break
       }
@@ -360,10 +357,10 @@ export class IdeaService {
       case 'confirmAnswer':
       case 'answer': {
         const question = idea.questions.find(({ id }) => id === command.questionId)
-        if (!question) throw new Error('Question was not found.')
+        if (!question) throw new UserFacingError('Question was not found.')
         if (command.action === 'confirmAnswer') {
           if (question.answer)
-            throw new Error(
+            throw new UserFacingError(
               'This question was already answered. Refresh the discussion suggestions.'
             )
           validateDiscussionSources(
@@ -377,16 +374,16 @@ export class IdeaService {
       }
       case 'draft': {
         if ((idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId)
-          throw new Error('The specification changed. Reload before saving your draft.')
+          throw new UserFacingError('The specification changed. Reload before saving your draft.')
         const ids = command.content.requirements.map(({ id }) => id)
         if (new Set(ids).size !== ids.length)
-          throw new Error('Requirement identities must be unique.')
+          throw new UserFacingError('Requirement identities must be unique.')
         const decisions = command.content.decisionIds.map((id) => {
           const finding = idea.findings.find(
             (finding) => finding.id === id && finding.status === 'adopted'
           )
           if (!finding)
-            throw new Error('Specifications may reference only human-adopted decisions.')
+            throw new UserFacingError('Specifications may reference only human-adopted decisions.')
           return { id: finding.id, text: finding.text, sources: finding.sources }
         })
         this.validateSources(
@@ -398,7 +395,7 @@ export class IdeaService {
           state
         )
         if (!specificationHasChanges(command.content, idea, idea.revisions.at(-1)))
-          throw new Error('No specification changes to save.')
+          throw new UserFacingError('No specification changes to save.')
         idea.revisions.push({
           id: randomUUID(),
           number: idea.revisions.length + 1,
@@ -417,7 +414,7 @@ export class IdeaService {
       case 'review': {
         const revision = idea.revisions.at(-1)
         if (!revision || revision.id !== command.revisionId)
-          throw new Error('The specification changed. Review the current revision.')
+          throw new UserFacingError('The specification changed. Review the current revision.')
         if (
           JSON.stringify(revision.questions) !== JSON.stringify(idea.questions) ||
           revision.decisions.some(
@@ -427,11 +424,13 @@ export class IdeaService {
               )
           )
         )
-          throw new Error(
+          throw new UserFacingError(
             'Questions or decisions changed. Save a new specification revision before reviewing.'
           )
         if (revision.questions.some((question) => question.blocking && !question.answer))
-          throw new Error('Answer all blocking questions before reviewing the specification.')
+          throw new UserFacingError(
+            'Answer all blocking questions before reviewing the specification.'
+          )
         revision.reviewedAt ??= new Date().toISOString()
         break
       }
@@ -449,7 +448,7 @@ export class IdeaService {
         !message ||
         turn?.status !== 'completed'
       )
-        throw new Error('Evidence must reference a completed message in this Idea.')
+        throw new UserFacingError('Evidence must reference a completed message in this Idea.')
     }
   }
 }

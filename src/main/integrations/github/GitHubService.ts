@@ -1,3 +1,4 @@
+import { userMessage } from '../../UserFacingError.ts'
 import {
   buildPullRequestDescription,
   type PullRequestSummaries,
@@ -132,9 +133,7 @@ export class GitHubService {
       return { targetCommit: target.object.sha, mergeCommits }
     } catch (error) {
       throw new GitHubError(
-        error instanceof GitHubError
-          ? error.message
-          : 'Prerequisite delivery could not be verified. Refresh GitHub and retry.'
+        userMessage(error, 'Prerequisite delivery could not be verified. Refresh GitHub and retry.')
       )
     }
   }
@@ -208,17 +207,14 @@ export class GitHubService {
         )
           return {
             ok: false,
-            error: error instanceof GitHubError ? error.message : 'GitHub synchronization failed.',
+            error: userMessage(error, 'GitHub synchronization failed.'),
             pullRequest: linked.cached
           }
       }
       return {
         ok: false,
         ...(error instanceof GitHubError && error.reviewRequired ? { reviewRequired: true } : {}),
-        error:
-          error instanceof GitHubError
-            ? error.message
-            : 'GitHub integration operation failed. Refresh and retry.'
+        error: userMessage(error, 'GitHub integration operation failed. Refresh and retry.')
       }
     } finally {
       if (mutation) this.mutating = false
@@ -511,7 +507,7 @@ export class GitHubService {
     } catch (error) {
       return {
         ok: false,
-        error: error instanceof GitHubError ? error.message : 'Could not synchronize pull request.',
+        error: userMessage(error, 'Could not synchronize pull request.'),
         pullRequest: linked?.cached ?? null
       }
     }

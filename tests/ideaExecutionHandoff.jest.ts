@@ -1,3 +1,4 @@
+import { UserFacingError } from '../src/main/UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -11,7 +12,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SkillMethods, skillIdentity } from '../src/main/conversations/SkillMethods.ts'
-import { CodexConversation } from '../src/main/conversations/CodexConversation.ts'
+import { RuntimeConversation } from '../src/main/conversations/RuntimeConversation.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { emptySkillMethod } from '../src/shared/skillMethods.ts'
 import { executionInputSchema } from '../src/shared/executionInput.ts'
@@ -80,7 +81,7 @@ test('accepted input survives provider session loss outside history truncation a
     true,
     () => {}
   )
-  const conversation = new CodexConversation(null, () => {})
+  const conversation = new RuntimeConversation(null, () => {})
   try {
     const connect = async (): Promise<{ process: OwnedProcess }> => ({ process: child })
     await conversation.send('Start planning', directory, connect, [], undefined, {
@@ -237,7 +238,7 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
       targets: () => [{ ...target, name: 'Test', efforts: null, defaultEffort: null }],
       defaultTarget: () => target,
       workItemDirectory: async (id) => {
-        if (blocked) throw new Error('Prerequisite base is stale.')
+        if (blocked) throw new UserFacingError('Prerequisite base is stale.')
         return projects.workItemExecutionDirectory(id)
       },
       prepareWorkItemDirectory: (id) => projects.prepareWorkItemExecutionDirectory(id),
@@ -262,7 +263,7 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
       planningTarget: target
     })
     if (!planning.ok || !planning.conversation) throw new Error(JSON.stringify(planning))
-    let planningTurn: ReturnType<CodexConversation['projection']>['turns'][number] | undefined
+    let planningTurn: ReturnType<RuntimeConversation['projection']>['turns'][number] | undefined
     for (let attempt = 0; attempt < 200; attempt++) {
       const reply = await service.request({
         action: 'read',

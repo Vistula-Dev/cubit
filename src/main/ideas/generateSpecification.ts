@@ -1,3 +1,4 @@
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
@@ -86,7 +87,7 @@ function stagedState(idea: Idea, availableBytes: number, stage: string): StagedS
   const currentRequirements = current?.requirements.map(({ id, text }) => ({ id, text })) ?? []
   const remaining = availableBytes - Buffer.byteLength(JSON.stringify(currentRequirements))
   if (remaining < 0)
-    throw new Error(
+    throw new UserFacingError(
       `${stage}: The current specification has too many requirements to redraft within the model's request size. Select a model with a larger context.`
     )
   const objective = idea.objective
@@ -166,7 +167,7 @@ async function draftFromEvidence(
   )
   const ledger = [...accepted, ...unresolved]
   if (!ledger.length)
-    throw new Error(
+    throw new UserFacingError(
       `${stage}: The discussion contains no human decisions to specify yet. Confirm what should be built, then draft again.`
     )
   const prompt = buildPrompt(state, ledger)
@@ -206,9 +207,9 @@ export async function generateSpecification(
     "Use the human's requests, corrections, adopted decisions, and answered questions. Do not turn unaccepted agent suggestions or rejected findings into agreed requirements. Do not invent answers to unresolved questions; keep them as open constraints. Every requirement must cite supplied sources. Preserve an existing requirement ID as existingId when updating it; use null for new requirements."
   const context = ideaContext(input)
   if (!context.messages.length)
-    throw new Error('Discuss your Idea before drafting a specification.')
+    throw new UserFacingError('Discuss your Idea before drafting a specification.')
   if (exceedsIdeaDiscussionLimit(conversations))
-    throw new Error(
+    throw new UserFacingError(
       `The discussion exceeds the ${ideaDiscussionLimitLabel} specification generation limit.`
     )
   const budget = specificationBudget(input)
@@ -226,9 +227,7 @@ export async function generateSpecification(
       try {
         validateDiscussionSources(cited(content), conversations)
       } catch (error) {
-        throw new InvalidIdeaResponse(
-          error instanceof Error ? error.message : 'Invalid discussion sources.'
-        )
+        throw new InvalidIdeaResponse(userMessage(error, 'Invalid discussion sources.'))
       }
     }
   )
@@ -241,7 +240,9 @@ export async function generateSpecification(
   const usedIds = new Set<string>()
   const requirements = generated.requirements.map(({ existingId, ...requirement }) => {
     if (existingId && (!existingIds.has(existingId) || usedIds.has(existingId)))
-      throw new Error('The generated specification contains an invalid requirement reference.')
+      throw new UserFacingError(
+        'The generated specification contains an invalid requirement reference.'
+      )
     const id = existingId ?? randomUUID()
     usedIds.add(id)
     return { ...requirement, id }

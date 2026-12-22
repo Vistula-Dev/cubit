@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -34,7 +35,7 @@ export class ProviderStore {
       this.data = savedSchema.parse(document)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
-        throw new Error(
+        throw new UserFacingError(
           'Provider settings could not be loaded. Check providers.json in the application data directory.'
         )
     }
@@ -56,13 +57,15 @@ export class ProviderStore {
   credential(): string | null {
     if (!this.data.credential) return null
     if (!this.secure)
-      throw new Error('OS credential encryption is unavailable. Unlock your OS keychain and retry.')
+      throw new UserFacingError(
+        'OS credential encryption is unavailable. Unlock your OS keychain and retry.'
+      )
     try {
       const credential = this.storage.decryptString(Buffer.from(this.data.credential, 'base64'))
       this.secrets.add(credential)
       return credential
     } catch {
-      throw new Error('Saved credential could not be decrypted. Import it again.')
+      throw new UserFacingError('Saved credential could not be decrypted. Import it again.')
     }
   }
 
@@ -72,7 +75,7 @@ export class ProviderStore {
 
   async setCredential(value: string | null): Promise<void> {
     if (value !== null && !this.secure)
-      throw new Error('OS credential encryption is unavailable; no credential was saved.')
+      throw new UserFacingError('OS credential encryption is unavailable; no credential was saved.')
     if (value) this.secrets.add(value)
     const credential = value === null ? null : this.storage.encryptString(value).toString('base64')
     await this.save({ credential })

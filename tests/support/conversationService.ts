@@ -1,7 +1,5 @@
-import {
-  ConversationService,
-  type ConversationDependencies
-} from '../../src/main/conversations/ConversationService.ts'
+import type { ConversationDependencies } from '../../src/main/conversations/ConversationDependencies.ts'
+import { ConversationService } from '../../src/main/conversations/ConversationService.ts'
 
 type RequiredDependencies = 'persistence' | 'executionDirectory' | 'connect'
 

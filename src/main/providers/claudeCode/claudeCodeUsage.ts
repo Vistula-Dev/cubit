@@ -1,3 +1,4 @@
+import { UserFacingError } from '../../UserFacingError.ts'
 import { homedir } from 'node:os'
 import { z } from 'zod'
 import type { Allowance } from '../../../shared/providers.ts'
@@ -78,7 +79,8 @@ export function claudeCodeUsageReply(value: unknown): Allowance | null | Error |
   const line = usageResponseSchema.safeParse(value)
   if (!line.success) return undefined
   const reply = line.data.response
-  if (reply.subtype === 'error') return new Error('Claude Code could not read usage limits.')
+  if (reply.subtype === 'error')
+    return new UserFacingError('Claude Code could not read usage limits.')
   const limits = reply.response.rate_limits
   if (!reply.response.rate_limits_available || !limits) return null
   const main: RateLimits = {
@@ -154,7 +156,7 @@ export function readClaudeCodeUsage(
       void child.stop()
       finish()
     }
-    const fail = (message: string): void => settle(() => reject(new Error(message)))
+    const fail = (message: string): void => settle(() => reject(new UserFacingError(message)))
     const abort = (): void => fail('Usage request cancelled.')
     const child = new OwnedProcess(
       executable,

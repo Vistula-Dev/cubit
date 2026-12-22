@@ -1,3 +1,4 @@
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -55,11 +56,12 @@ export class TerminalService {
             : request.shellId
               ? profiles.find(({ id }) => id === request.shellId)
               : profiles[0]
-        if (!shell) throw new Error('The selected shell is unavailable.')
+        if (!shell) throw new UserFacingError('The selected shell is unavailable.')
         const workingDirectory = await realpath(
           request.action === 'githubSignIn' ? homedir() : await this.openDirectory(request.scope)
         )
-        if (generation !== this.generation) throw new Error('Terminal startup was cancelled.')
+        if (generation !== this.generation)
+          throw new UserFacingError('Terminal startup was cancelled.')
         const sessionId = randomUUID()
         const child = this.spawnTerminal(shell.executable, shell.args, {
           cwd: workingDirectory,
@@ -90,7 +92,7 @@ export class TerminalService {
         return { ok: true, sessionId, workingDirectory, shell: { id: shell.id, name: shell.name } }
       }
       const session = this.sessions.get(request.sessionId)
-      if (!session) throw new Error('Terminal is closed.')
+      if (!session) throw new UserFacingError('Terminal is closed.')
       if (request.action === 'close') {
         this.sessions.delete(request.sessionId)
         if (!session.exited) session.process.kill()
@@ -101,7 +103,7 @@ export class TerminalService {
           session.pending = ''
         }
       } else {
-        if (session.exited) throw new Error('Terminal process has exited.')
+        if (session.exited) throw new UserFacingError('Terminal process has exited.')
         if (request.action === 'clear') session.process.clear()
         else if (request.action === 'input') session.process.write(request.data)
         else session.process.resize(request.columns, request.rows)
@@ -110,7 +112,7 @@ export class TerminalService {
     } catch (error) {
       return {
         ok: false,
-        error: error instanceof Error ? error.message.slice(0, 300) : 'Terminal request failed.'
+        error: userMessage(error, 'Terminal request failed.')
       }
     }
   }

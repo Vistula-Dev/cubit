@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { z } from 'zod'
@@ -82,13 +83,13 @@ export class OwnedProcess implements AgentRuntimeProcess {
 
   async wait(): Promise<void> {
     await this.closed
-    if (this.exitCode !== 0) throw new Error('Provider command failed.')
+    if (this.exitCode !== 0) throw new UserFacingError('Provider command failed.')
   }
 
   private fail(message: string): void {
     for (const pending of this.pending.values()) {
       pending.cleanup()
-      pending.reject(new Error(message))
+      pending.reject(new UserFacingError(message))
     }
     this.pending.clear()
   }
@@ -109,12 +110,12 @@ export class OwnedProcess implements AgentRuntimeProcess {
     pending.cleanup()
     this.pending.delete(message.id)
     if ('error' in message)
-      pending.reject(new Error(`Provider request failed (RPC ${message.error.code}).`))
+      pending.reject(new UserFacingError(`Provider request failed (RPC ${message.error.code}).`))
     else pending.resolve(message.result)
   }
 
   private write(value: unknown): void {
-    if (!this.running || this.stopping) throw new Error('Provider is stopped.')
+    if (!this.running || this.stopping) throw new UserFacingError('Provider is stopped.')
     this.child.stdin.write(JSON.stringify(value) + '\n')
   }
 
@@ -163,12 +164,12 @@ export class OwnedProcess implements AgentRuntimeProcess {
       const timer = setTimeout(() => {
         this.pending.delete(id)
         cleanup()
-        reject(new Error('Provider request timed out.'))
+        reject(new UserFacingError('Provider request timed out.'))
       }, timeout)
       const abort = (): void => {
         this.pending.delete(id)
         cleanup()
-        reject(new Error('Provider operation cancelled.'))
+        reject(new UserFacingError('Provider operation cancelled.'))
       }
       const cleanup = (): void => {
         clearTimeout(timer)
@@ -182,11 +183,12 @@ export class OwnedProcess implements AgentRuntimeProcess {
       } catch {
         cleanup()
         this.pending.delete(id)
-        reject(new Error('Provider is stopped.'))
+        reject(new UserFacingError('Provider is stopped.'))
       }
     })
     const result = schema.safeParse(value)
-    if (!result.success) throw new Error('Provider response did not match the expected protocol.')
+    if (!result.success)
+      throw new UserFacingError('Provider response did not match the expected protocol.')
     return result.data
   }
 

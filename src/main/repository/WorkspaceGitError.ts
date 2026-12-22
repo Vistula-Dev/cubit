@@ -1,4 +1,5 @@
-export class WorkspaceGitError extends Error {
+import { UserFacingError } from '../UserFacingError.ts'
+export class WorkspaceGitError extends UserFacingError {
   constructor(operation: string, cause: unknown) {
     const error = typeof cause === 'object' && cause !== null ? cause : {}
     const code = 'code' in error ? error.code : undefined

@@ -1,7 +1,10 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CodexConversation, type CodexConnection } from '../../conversations/CodexConversation.ts'
+import {
+  RuntimeConversation,
+  type RuntimeConnection
+} from '../../conversations/RuntimeConversation.ts'
 import type { ConversationModelTarget } from '../../../shared/conversations.ts'
 import {
   pullRequestSummariesSchema,
@@ -13,10 +16,13 @@ import { GitHubError } from './GitHubError.ts'
 export async function generatePullRequestSummaries(
   input: PullRequestSummaryInput,
   cwd: string,
-  connect: (signal: AbortSignal, target: ConversationModelTarget | null) => Promise<CodexConnection>
+  connect: (
+    signal: AbortSignal,
+    target: ConversationModelTarget | null
+  ) => Promise<RuntimeConnection>
 ): Promise<PullRequestSummaries> {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-pr-summary-'))
-  const generator = new CodexConversation(input.projectId, () => {}, undefined, input.target)
+  const generator = new RuntimeConversation(input.projectId, () => {}, undefined, input.target)
   const timer = setTimeout(() => void generator.stop('PR summary generation timed out.'), 90_000)
   timer.unref()
   try {

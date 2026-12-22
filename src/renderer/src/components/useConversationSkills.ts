@@ -33,7 +33,7 @@ export function useConversationSkills({
       providerId && modelId ? { providerId, modelId, effort: effort ?? '' } : undefined
     const unsubscribe = window.api.conversations.onSkills((event) => {
       if (
-        event.projectId === (conversationId ?? projectId) &&
+        event.scopeId === (conversationId ?? projectId) &&
         event.target?.providerId === providerId &&
         event.target?.modelId === modelId &&
         event.target?.effort === effort

@@ -1,5 +1,6 @@
+import { UserFacingError } from '../../UserFacingError.ts'
 /** JSON-RPC 2.0 error returned by an Antigravity ACP server. */
-export class AcpRequestError extends Error {
+export class AcpRequestError extends UserFacingError {
   readonly code: number
   readonly method: string
   readonly rpcMessage: string

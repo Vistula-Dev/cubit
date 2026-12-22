@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { z } from 'zod'
 import {
   difficultyEstimateSchema,
@@ -6,7 +7,7 @@ import {
 import type { ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
 import type { CodexCommandExecution } from '../providers/protocol.ts'
-import { runCodexReadOnly } from './CodexReadOnlyRun.ts'
+import { runReadOnly } from './readOnlyRun.ts'
 import {
   buildDifficultyEstimateResultPrompt,
   buildDifficultyEstimateInspectionPrompt,
@@ -36,7 +37,7 @@ export async function runCodexDifficultyEstimate(
   signal: AbortSignal,
   onToolCall: (toolCall: CodexCommandExecution) => void = () => {}
 ): Promise<CodexDifficultyEstimateResult> {
-  const result = await runCodexReadOnly(
+  const result = await runReadOnly(
     process,
     {
       artifactLabel: 'difficulty estimate',
@@ -65,6 +66,6 @@ export async function runCodexDifficultyEstimate(
       toolCalls: result.toolCalls
     }
   } catch {
-    throw new Error('Codex did not return a valid difficulty estimate.')
+    throw new UserFacingError('Codex did not return a valid difficulty estimate.')
   }
 }

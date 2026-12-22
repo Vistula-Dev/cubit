@@ -1,3 +1,4 @@
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { availableModelTargets } from '../../shared/modelTargets.ts'
 import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
@@ -20,13 +21,13 @@ import {
   type ProviderId,
   type ProviderStatus
 } from '../../shared/providers.ts'
-import { runCodexDifficultyEstimate } from '../agents/CodexDifficultyEstimate.ts'
+import { runCodexDifficultyEstimate } from '../agents/difficultyEstimate.ts'
 import {
   startCodexReadOnlyProcess,
   type LocalModelMetadata
 } from '../agents/CodexReadOnlyProcess.ts'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/conversations.ts'
-import type { CodexConnection } from '../conversations/CodexConversation.ts'
+import type { RuntimeConnection } from '../conversations/RuntimeConversation.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { AntigravityProcess } from './antigravity/AntigravityProcess.ts'
 import { readAntigravityUsage } from './antigravity/antigravityUsage.ts'
@@ -108,7 +109,7 @@ export class ProviderManager {
   private store: ProviderStore
   private hooks: ProviderHooks = {
     conversationActive: () => {
-      throw new Error('Conversations are not connected to the providers.')
+      throw new UserFacingError('Conversations are not connected to the providers.')
     },
     codexExited: () => {},
     beforeShutdown: async () => {}
@@ -197,27 +198,27 @@ export class ProviderManager {
   private async validateConfiguration(id: ProviderId, config: ProviderConfig): Promise<void> {
     const runtime = this.runtimes[id]
     if (this.shuttingDown || runtime.operation || this.implementationRunActive)
-      throw new Error('Provider is busy. Stop it before changing settings.')
+      throw new UserFacingError('Provider is busy. Stop it before changing settings.')
     if (
       isHostedProvider(id) &&
       config.home &&
       (!isAbsolute(expandPath(config.home)) || !(await stat(expandPath(config.home))).isDirectory())
     )
-      throw new Error(`Choose an existing absolute ${hostedHomeDescriptions[id]}.`)
+      throw new UserFacingError(`Choose an existing absolute ${hostedHomeDescriptions[id]}.`)
     if (config.executable && !(await discoverExecutable(id, config.executable)))
-      throw new Error(
+      throw new UserFacingError(
         'Executable was not found. Choose a native executable or the Codex npm launcher.'
       )
     const model = runtime.status.models.find((model) => model.id === config.model)
     if (config.model && !model && config.model !== this.store.config(id).model)
-      throw new Error('Refresh models before selecting one.')
+      throw new UserFacingError('Refresh models before selecting one.')
     if (
       config.effort &&
       !model?.efforts?.includes(config.effort) &&
       (config.effort !== this.store.config(id).effort ||
         config.model !== this.store.config(id).model)
     )
-      throw new Error('Choose a reasoning effort supported by the selected model.')
+      throw new UserFacingError('Choose a reasoning effort supported by the selected model.')
   }
 
   private async prepareConfiguration(
@@ -232,7 +233,7 @@ export class ProviderManager {
       config.home !== previous.home ||
       config.port !== previous.port
     if (reconnect && this.hooks.conversationActive())
-      throw new Error('Provider is busy while a Conversation Turn is active.')
+      throw new UserFacingError('Provider is busy while a Conversation Turn is active.')
     if (reconnect) await this.stop(id)
     // Local models run through Codex, so Codex reconnects to their new location.
     if (reconnect && isLocalProvider(id)) await this.stop('codex')
@@ -241,7 +242,7 @@ export class ProviderManager {
 
   claimImplementationRun(runId: string): void {
     if (this.shuttingDown || this.implementationRunId)
-      throw new Error('An Agent Run is already active.')
+      throw new UserFacingError('An Agent Run is already active.')
     this.implementationRunId = runId
   }
 
@@ -256,14 +257,15 @@ export class ProviderManager {
   async connectConversation(
     signal: AbortSignal,
     target: ConversationModelTarget | null
-  ): Promise<CodexConnection> {
-    if (!target) throw new Error('Select an available Model Target.')
+  ): Promise<RuntimeConnection> {
+    if (!target) throw new UserFacingError('Select an available Model Target.')
     await this.check(target.providerId, true, signal)
     const status = this.statuses().find(({ id }) => id === target.providerId)
     const model = status?.models.find(({ id }) => id === target.modelId)
-    if (!status?.available || !model) throw new Error('The selected Model Target is unavailable.')
+    if (!status?.available || !model)
+      throw new UserFacingError('The selected Model Target is unavailable.')
     if (target.effort && !model.efforts?.includes(target.effort))
-      throw new Error('The selected reasoning effort is unavailable.')
+      throw new UserFacingError('The selected reasoning effort is unavailable.')
     if (target.providerId === 'claude' || target.providerId === 'antigravity')
       return {
         process: await this.hostedRuntimeProcess(target.providerId, signal),
@@ -302,7 +304,7 @@ export class ProviderManager {
 
   async check(id: ProviderId, start: boolean, externalSignal?: AbortSignal): Promise<void> {
     const runtime = this.runtimes[id]
-    if (this.shuttingDown) throw new Error('Application is shutting down.')
+    if (this.shuttingDown) throw new UserFacingError('Application is shutting down.')
     if (runtime.operation) return runtime.operation
     if (!this.store.config(id).enabled) return
     const controller = new AbortController()
@@ -326,12 +328,12 @@ export class ProviderManager {
           runtime.status.health = 'unavailable'
           runtime.status.allowance = null
           runtime.status.allowanceCheckedAt = null
-          // All messages created here or in OwnedProcess are fixed, never provider output.
           this.failure(
             runtime,
-            error instanceof Error && error.name === 'Error'
-              ? error.message
-              : 'Provider check failed. Verify its executable and local configuration.'
+            userMessage(
+              error,
+              'Provider check failed. Verify its executable and local configuration.'
+            )
           )
           await this.stopRuntimeProcess(id, runtime)
           runtime.status.connection = 'stopped'
@@ -361,7 +363,9 @@ export class ProviderManager {
     env: NodeJS.ProcessEnv
   ): OwnedProcess {
     if (!runtime.status.executable)
-      throw new Error('Executable not found. Install the provider or select its executable.')
+      throw new UserFacingError(
+        'Executable not found. Install the provider or select its executable.'
+      )
     const child = new OwnedProcess(
       runtime.status.executable,
       args,
@@ -389,7 +393,7 @@ export class ProviderManager {
     const account = await child.request('account/read', {}, accountSchema, 15000, signal)
     runtime.status.authenticated = !!account.account || !account.requiresOpenaiAuth
     if (!runtime.status.authenticated)
-      throw new Error(
+      throw new UserFacingError(
         'Codex is not signed in. Run codex login for this Codex home, then refresh, or import an API key.'
       )
     const models: ProviderStatus['models'] = []
@@ -423,7 +427,7 @@ export class ProviderManager {
       )
       cursor = page.nextCursor
       if (models.length > 10000 || (cursor && cursors.has(cursor)))
-        throw new Error('Provider model pagination exceeded its limit.')
+        throw new UserFacingError('Provider model pagination exceeded its limit.')
       if (cursor) cursors.add(cursor)
     } while (cursor)
     runtime.status.models = [...new Map(models.map((model) => [model.id, model])).values()]
@@ -580,7 +584,9 @@ export class ProviderManager {
     if (this.claudeCode?.running) return this.claudeCode
     const executable = this.runtimes.claude.status.executable
     if (!executable)
-      throw new Error('Executable not found. Install the provider or select its executable.')
+      throw new UserFacingError(
+        'Executable not found. Install the provider or select its executable.'
+      )
     const configDirectory = this.hostedHomeDirectory('claude')
     this.claudeCode = new ClaudeCodeProcess({
       executable,
@@ -596,7 +602,7 @@ export class ProviderManager {
     const executable = this.runtimes.claude.status.executable
     if (!executable)
       return Promise.reject(
-        new Error('Executable not found. Install the provider or select its executable.')
+        new UserFacingError('Executable not found. Install the provider or select its executable.')
       )
     return new Promise((resolve, reject) => {
       execFile(
@@ -625,12 +631,16 @@ export class ProviderManager {
       ).loggedIn
     } catch {
       signal.throwIfAborted()
-      throw new Error('Claude Code did not respond. Check the selected claude executable.')
+      throw new UserFacingError(
+        'Claude Code did not respond. Check the selected claude executable.'
+      )
     }
     runtime.status.version = version.trim().split(/\s/)[0]?.slice(0, 200) || null
     runtime.status.authenticated = authenticated
     if (!authenticated)
-      throw new Error('Claude Code is not signed in. Run claude auth login, then refresh.')
+      throw new UserFacingError(
+        'Claude Code is not signed in. Run claude auth login, then refresh.'
+      )
     runtime.status.models = claudeCodeModels
     runtime.status.allowance = null
     runtime.status.allowanceCheckedAt = null
@@ -642,7 +652,9 @@ export class ProviderManager {
     if (this.antigravityRuntime?.running) return this.antigravityRuntime
     const executable = this.runtimes.antigravity.status.executable
     if (!executable)
-      throw new Error('Executable not found. Install the provider or select its executable.')
+      throw new UserFacingError(
+        'Executable not found. Install the provider or select its executable.'
+      )
     const homeDirectory = this.hostedHomeDirectory('antigravity')
     const runtime = this.runtimes.antigravity
     const process = new AntigravityProcess({
@@ -669,7 +681,9 @@ export class ProviderManager {
     runtime.status.version = result.version
     runtime.status.authenticated = result.authenticated
     if (!result.authenticated)
-      throw new Error('Antigravity is not signed in. Run agy login in a terminal, then refresh.')
+      throw new UserFacingError(
+        'Antigravity is not signed in. Run agy login in a terminal, then refresh.'
+      )
     runtime.status.models = result.models
     runtime.status.allowance = null
     runtime.status.allowanceCheckedAt = null
@@ -714,7 +728,9 @@ export class ProviderManager {
       }
       return schema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
     } catch {
-      throw new Error('Provider did not return a valid local response. Check its port and version.')
+      throw new UserFacingError(
+        'Provider did not return a valid local response. Check its port and version.'
+      )
     }
   }
 
@@ -730,11 +746,12 @@ export class ProviderManager {
         () => false
       ))
     )
-      throw new Error('Choose an existing absolute project directory.')
+      throw new UserFacingError('Choose an existing absolute project directory.')
     await this.check(selection.provider, true)
     const provider = this.statuses().find(({ id }) => id === selection.provider)
     const model = provider?.models.find(({ id }) => id === selection.model)
-    if (!provider?.available || !model) throw new Error('The selected local model is unavailable.')
+    if (!provider?.available || !model)
+      throw new UserFacingError('The selected local model is unavailable.')
     const port = this.store.config(selection.provider).port
     if (selection.provider === 'ollama') {
       const details = await this.fetch(
@@ -747,7 +764,7 @@ export class ProviderManager {
         }
       )
       if (details.capabilities && !details.capabilities.includes('tools'))
-        throw new Error('The selected local model does not support tool calling.')
+        throw new UserFacingError('The selected local model does not support tool calling.')
       const contextWindows = Object.entries(details.model_info ?? {})
         .filter(
           ([key, value]) =>
@@ -767,9 +784,9 @@ export class ProviderManager {
       new AbortController().signal
     )
     const selected = details.models.find(({ key }) => key === selection.model)
-    if (!selected) throw new Error('The selected local model is unavailable.')
+    if (!selected) throw new UserFacingError('The selected local model is unavailable.')
     if (selected.capabilities?.trained_for_tool_use === false)
-      throw new Error('The selected local model does not support tool calling.')
+      throw new UserFacingError('The selected local model does not support tool calling.')
     const loadedContextWindows = (selected.loaded_instances ?? []).flatMap(({ config }) =>
       config.context_length ? [config.context_length] : []
     )
@@ -795,15 +812,16 @@ export class ProviderManager {
         .find(({ id }) => id === selection.target.providerId)
         ?.models.find(({ id }) => id === selection.target.modelId)
       if (selection.target.effort && !model?.efforts?.includes(selection.target.effort))
-        throw new Error('The selected reasoning effort is unavailable.')
+        throw new UserFacingError('The selected reasoning effort is unavailable.')
       return metadata
     }
     await this.check(provider, true)
     const status = this.statuses().find(({ id }) => id === provider)
     const model = status?.models.find(({ id }) => id === selection.target.modelId)
-    if (!status?.available || !model) throw new Error('The selected online model is unavailable.')
+    if (!status?.available || !model)
+      throw new UserFacingError('The selected online model is unavailable.')
     if (selection.target.effort && !model.efforts?.includes(selection.target.effort))
-      throw new Error('The selected reasoning effort is unavailable.')
+      throw new UserFacingError('The selected reasoning effort is unavailable.')
     return null
   }
 
@@ -837,10 +855,10 @@ export class ProviderManager {
       ).estimate
     if (isHostedProvider(provider)) return run(await this.hostedRuntimeProcess(provider, signal))
     if (!metadata || !this.store.config('codex').enabled)
-      throw new Error('Enable Codex before planning.')
+      throw new UserFacingError('Enable Codex before planning.')
     await this.discover('codex')
     const executable = this.runtimes.codex.status.executable
-    if (!executable) throw new Error('Codex is unavailable.')
+    if (!executable) throw new UserFacingError('Codex is unavailable.')
     const session = await startCodexReadOnlyProcess(
       executable,
       input.target.modelId,
@@ -862,7 +880,7 @@ export class ProviderManager {
     } catch {
       signal.throwIfAborted()
       if (!start)
-        throw new Error(
+        throw new UserFacingError(
           'Ollama is not responding. Start its local server or check the configured port.'
         )
       if (!runtime.process?.running)
@@ -875,13 +893,13 @@ export class ProviderManager {
       for (;;) {
         signal.throwIfAborted()
         if (!runtime.process?.running)
-          throw new Error('Ollama exited during startup. Check that its port is free.')
+          throw new UserFacingError('Ollama exited during startup. Check that its port is free.')
         try {
           version = await this.fetch(port, 'version', ollamaVersionSchema, signal)
           break
         } catch {
           if (Date.now() >= deadline)
-            throw new Error('Ollama startup timed out. Check that its port is free.')
+            throw new UserFacingError('Ollama startup timed out. Check that its port is free.')
         }
         await delay(250, undefined, { signal })
       }
@@ -932,7 +950,9 @@ export class ProviderManager {
 
   private async command(runtime: Runtime, args: string[], signal: AbortSignal): Promise<void> {
     if (!runtime.status.executable)
-      throw new Error('Executable not found. Install the provider or select its executable.')
+      throw new UserFacingError(
+        'Executable not found. Install the provider or select its executable.'
+      )
     const child = new OwnedProcess(
       runtime.status.executable,
       args,
@@ -948,14 +968,17 @@ export class ProviderManager {
       await Promise.race([
         child.wait(),
         new Promise<void>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('LM Studio command timed out.')), 15000)
+          timer = setTimeout(
+            () => reject(new UserFacingError('LM Studio command timed out.')),
+            15000
+          )
         })
       ])
       signal.throwIfAborted()
     } catch {
       await child.stop()
       signal.throwIfAborted()
-      throw new Error('LM Studio command failed. Check the selected lms executable.')
+      throw new UserFacingError('LM Studio command failed. Check the selected lms executable.')
     } finally {
       if (timer) clearTimeout(timer)
       signal.removeEventListener('abort', cancel)
@@ -971,7 +994,7 @@ export class ProviderManager {
     } catch {
       signal.throwIfAborted()
       if (!start)
-        throw new Error(
+        throw new UserFacingError(
           'LM Studio is not responding. Start its local server or check the configured port.'
         )
       await this.command(
@@ -987,7 +1010,7 @@ export class ProviderManager {
           break
         } catch {
           if (Date.now() >= deadline)
-            throw new Error('LM Studio startup timed out. Check that its port is free.')
+            throw new UserFacingError('LM Studio startup timed out. Check that its port is free.')
         }
         await delay(250, undefined, { signal })
       }

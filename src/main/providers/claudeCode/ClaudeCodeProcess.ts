@@ -1,3 +1,4 @@
+import { UserFacingError } from '../../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { ProviderModel } from '../../../shared/providers.ts'
@@ -103,10 +104,11 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
     _timeout?: number,
     signal?: AbortSignal
   ): Promise<T> {
-    if (signal?.aborted) throw new Error('Provider operation cancelled.')
-    if (this.stopped) throw new Error('Provider is stopped.')
+    if (signal?.aborted) throw new UserFacingError('Provider operation cancelled.')
+    if (this.stopped) throw new UserFacingError('Provider is stopped.')
     const result = schema.safeParse(await this.handle(method, params))
-    if (!result.success) throw new Error('Provider response did not match the expected protocol.')
+    if (!result.success)
+      throw new UserFacingError('Provider response did not match the expected protocol.')
     return result.data
   }
 
@@ -176,7 +178,7 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
         // Claude Code delegates natively through its Task tool.
         return { data: [{ name: 'multi_agent', enabled: true, stage: 'stable' }], nextCursor: null }
       default:
-        throw new Error('Claude Code does not support this request.')
+        throw new UserFacingError('Claude Code does not support this request.')
     }
   }
 
@@ -186,7 +188,8 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
     resumed: boolean
   ): { thread: { id: string; cwd: string } } {
     const existing = this.threads.get(id)
-    if (existing?.turn?.active) throw new Error('Claude Code Thread already has an active Turn.')
+    if (existing?.turn?.active)
+      throw new UserFacingError('Claude Code Thread already has an active Turn.')
     this.threads.set(id, {
       id,
       cwd: params.cwd,
@@ -201,8 +204,9 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
     turn: { id: string; status: 'inProgress'; error: null }
   } {
     const thread = this.threads.get(params.threadId)
-    if (!thread) throw new Error('Claude Code Thread is not open.')
-    if (thread.turn?.active) throw new Error('Claude Code Thread already has an active Turn.')
+    if (!thread) throw new UserFacingError('Claude Code Thread is not open.')
+    if (thread.turn?.active)
+      throw new UserFacingError('Claude Code Thread already has an active Turn.')
     const sandbox: ClaudeSandbox = resolveRuntimeSandbox(params.sandboxPolicy, thread.sandbox)
     const args = [
       '--print',

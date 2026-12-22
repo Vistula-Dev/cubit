@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { WorkspaceGitError } from '../src/main/conversations/WorkspaceGitError.ts'
+import { WorkspaceGitError } from '../src/main/repository/WorkspaceGitError.ts'
 
 test('workspace Git errors provide actionable guidance without exposing command output', () => {
   const overflow = new WorkspaceGitError('collect workspace changes', {

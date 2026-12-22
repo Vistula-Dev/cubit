@@ -149,3 +149,21 @@ export function canContinuePlanning(
   )
   return event?.type === 'planning_started' || (!event && Boolean(workItem.promotion))
 }
+
+export function approvedImplementationPlan(
+  workItem?: Pick<WorkItemData, 'timeline'>
+): string | null {
+  if (!workItem) return null
+  return (
+    getSavedPlans({ timeline: getCurrentWorkItemTimeline(workItem.timeline) }).at(-1)?.content ??
+    null
+  )
+}
+
+export function isPlanningAccepted(workItem?: WorkItemData): boolean {
+  return Boolean(
+    approvedImplementationPlan(workItem) ??
+    workItem?.promotion?.planningResult.acceptedAt ??
+    workItem?.manualPlanningResult?.acceptedAt
+  )
+}

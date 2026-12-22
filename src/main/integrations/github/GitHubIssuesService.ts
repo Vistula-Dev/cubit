@@ -1,3 +1,4 @@
+import { UserFacingError, userMessage } from '../../UserFacingError.ts'
 import {
   githubIssuesRequestSchema,
   type GitHubIssuesReply
@@ -58,7 +59,7 @@ export class GitHubIssuesService {
   ): Promise<{ id: string; name: string; remote: string }[]> {
     const state = await this.tracking.state()
     const project = state.projects.find(({ id }) => id === projectId)
-    if (!project) throw new Error('Project was not found.')
+    if (!project) throw new UserFacingError('Project was not found.')
     const remotes = await this.workspace.remotes(project.repositoryLocation, false)
     const repositories: { id: string; name: string; remote: string }[] = []
     for (const remote of remotes) {
@@ -90,9 +91,9 @@ export class GitHubIssuesService {
           ({ id }) => id === command.projectId
         )?.githubIssuesSource
         if (!binding?.lists.some(({ id }) => id === command.repositoryId))
-          throw new Error('Select a connected Issue repository first.')
+          throw new UserFacingError('Select a connected Issue repository first.')
         if (binding.accountId !== (await this.client.account()).id)
-          throw new Error('Reconnect the original GitHub account.')
+          throw new UserFacingError('Reconnect the original GitHub account.')
         const browser = await this.client.browse(command)
         const snapshot = await this.tracking.request({ action: 'state' })
         return snapshot.ok ? { ...snapshot, browser } : snapshot
@@ -104,7 +105,7 @@ export class GitHubIssuesService {
           command.binding.vendor !== 'github' ||
           command.binding.lists.some((list) => !remotes.some(({ id }) => id === list.id))
         )
-          throw new Error(
+          throw new UserFacingError(
             'Select Issue repositories from this Project’s GitHub remotes. PR-comment fallback is unavailable.'
           )
       }
@@ -112,8 +113,7 @@ export class GitHubIssuesService {
     } catch (error) {
       return {
         ok: false,
-        error:
-          error instanceof Error ? error.message.slice(0, 500) : 'GitHub Issues operation failed.'
+        error: userMessage(error, 'GitHub Issues operation failed.')
       }
     }
   }

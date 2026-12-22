@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
@@ -26,7 +27,9 @@ export async function assertCodeDependencyBase(
     !/^[a-f0-9]{40,64}$/i.test(evidence.targetCommit) ||
     commits.some((commit) => !/^[a-f0-9]{40,64}$/i.test(commit ?? ''))
   )
-    throw new Error('Prerequisite delivery evidence is missing. Refresh GitHub and retry.')
+    throw new UserFacingError(
+      'Prerequisite delivery evidence is missing. Refresh GitHub and retry.'
+    )
   try {
     await execute('git', ['merge-base', '--is-ancestor', baseCommit, 'HEAD'], {
       cwd,
@@ -43,7 +46,7 @@ export async function assertCodeDependencyBase(
       })
     }
   } catch {
-    throw new Error(
+    throw new UserFacingError(
       'The committed base does not contain the required prerequisite delivery or current target. Update the repository explicitly, then retry; an existing Workspace may need a new attempt.'
     )
   }

@@ -1,3 +1,4 @@
+import { userMessage } from '../../UserFacingError.ts'
 import type {
   TaskSourceClient,
   TaskSourceCredentials,
@@ -559,7 +560,7 @@ export class ClickUpService {
             mappingEvent,
             createdAt: item.externalTask.pendingEdit!.createdAt,
             state: error instanceof ClickUpError ? error.code : 'failed',
-            error: error instanceof Error ? error.message.slice(0, 500) : 'ClickUp edit failed.'
+            error: userMessage(error, 'ClickUp edit failed.')
           }
         }
       }))
@@ -806,8 +807,7 @@ export class ClickUpService {
         await this.outbound(scope, state)
         this.error = null
       } catch (error) {
-        this.error =
-          error instanceof Error ? error.message.slice(0, 500) : 'ClickUp refresh failed.'
+        this.error = userMessage(error, 'ClickUp refresh failed.')
         throw error
       } finally {
         this.nextRefreshAt =
@@ -1048,8 +1048,7 @@ export class ClickUpService {
           ...current,
           externalTask: {
             ...current.externalTask,
-            writeError:
-              error instanceof Error ? error.message.slice(0, 500) : 'ClickUp update failed.'
+            writeError: userMessage(error, 'ClickUp update failed.')
           }
         }))
         throw error

@@ -355,6 +355,15 @@ export const conversationRequestSchema = z.union([
 ])
 export type ConversationRequest = z.infer<typeof conversationRequestSchema>
 
+export const conversationGitContextSchema = z.object({
+  worktree: z.string(),
+  worktreeLabel: z.string(),
+  currentBranch: z.string(),
+  primaryBranch: z.string(),
+  branches: z.array(z.object({ name: z.string(), owned: z.boolean() }))
+})
+export type ConversationGitContext = z.infer<typeof conversationGitContextSchema>
+
 export const conversationReplySchema = z.discriminatedUnion('ok', [
   z
     .object({
@@ -371,15 +380,7 @@ export const conversationReplySchema = z.discriminatedUnion('ok', [
       presetConfigured: z.boolean().optional(),
       compatibility: z.array(skillCompatibilitySchema).optional(),
       attachment: conversationAttachmentSchema.optional(),
-      gitContext: z
-        .object({
-          worktree: z.string(),
-          worktreeLabel: z.string(),
-          currentBranch: z.string(),
-          primaryBranch: z.string(),
-          branches: z.array(z.object({ name: z.string(), owned: z.boolean() }))
-        })
-        .optional()
+      gitContext: conversationGitContextSchema.optional()
     })
     .strict(),
   z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
@@ -391,7 +392,8 @@ export type ConversationEvent = z.infer<typeof conversationEventSchema>
 
 export const conversationSkillsEventSchema = z
   .object({
-    projectId: id,
+    /** The Project or Conversation that uses these skills. */
+    scopeId: id,
     skills: z.array(conversationSkillSchema),
     target: conversationModelTargetSchema.nullable()
   })

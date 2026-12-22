@@ -1,0 +1,93 @@
+import { randomUUID } from 'node:crypto'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { git } from './git.ts'
+import { WorkspaceGitError } from './WorkspaceGitError.ts'
+
+const maxBuffer = 10_000_000
+
+export interface WorkspaceChanges {
+  changedFiles: string[]
+  committedDiff: string
+  workingTreeDiff: string
+}
+
+/** Writes the working tree, including untracked files, to a Git tree without touching the index. */
+export async function snapshotTree(cwd: string): Promise<string> {
+  const index = join(tmpdir(), `cubit-index-${randomUUID()}`)
+  const options = { env: { ...process.env, GIT_INDEX_FILE: index } }
+  try {
+    await git(cwd, ['read-tree', 'HEAD'], options)
+    await git(cwd, ['add', '-A', '--', '.'], options)
+    return (await git(cwd, ['write-tree'], options)).trim()
+  } catch (error) {
+    throw new WorkspaceGitError('prepare the Work Item Workspace', error)
+  } finally {
+    await rm(index, { force: true })
+  }
+}
+
+/** The changes made to the working tree since a snapshot. */
+export async function changesSince(cwd: string, tree: string): Promise<string> {
+  return git(cwd, ['diff', '--no-ext-diff', tree, await snapshotTree(cwd)], { maxBuffer })
+}
+
+export async function repositoryStatus(cwd: string): Promise<string[]> {
+  try {
+    return (await git(cwd, ['status', '--short']))
+      .split(/\r?\n/)
+      .map((line) => line.trimEnd())
+      .filter(Boolean)
+  } catch (error) {
+    throw new WorkspaceGitError('inspect repository status', error)
+  }
+}
+
+export async function repositoryChanges(
+  cwd: string,
+  baseCommit: string
+): Promise<WorkspaceChanges> {
+  try {
+    const [changed, untracked, committedDiff, unstagedDiff, stagedDiff] = await Promise.all([
+      git(cwd, ['diff', '--name-only', '-z', baseCommit]),
+      git(cwd, ['ls-files', '--others', '--exclude-standard', '-z']),
+      git(cwd, ['diff', '--no-ext-diff', `${baseCommit}..HEAD`], { maxBuffer }),
+      git(cwd, ['diff', '--no-ext-diff'], { maxBuffer }),
+      git(cwd, ['diff', '--no-ext-diff', '--cached', 'HEAD'], { maxBuffer })
+    ])
+    const untrackedFiles = untracked.split('\0').filter(Boolean)
+    const untrackedDiffs = await Promise.all(untrackedFiles.map((file) => newFileDiff(cwd, file)))
+    return {
+      changedFiles: [...new Set([...changed.split('\0').filter(Boolean), ...untrackedFiles])],
+      committedDiff,
+      workingTreeDiff: [stagedDiff, unstagedDiff, ...untrackedDiffs].filter(Boolean).join('\n')
+    }
+  } catch (error) {
+    throw new WorkspaceGitError('collect workspace changes', error)
+  }
+}
+
+export async function hasUncommittedChanges(cwd: string): Promise<boolean> {
+  return (await repositoryChanges(cwd, 'HEAD')).changedFiles.length > 0
+}
+
+async function newFileDiff(cwd: string, file: string): Promise<string> {
+  try {
+    return await git(cwd, ['diff', '--no-index', '--no-ext-diff', '--', '/dev/null', file], {
+      maxBuffer
+    })
+  } catch (error) {
+    // Exit code 1 only means that the files differ.
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 1 &&
+      'stdout' in error &&
+      typeof error.stdout === 'string'
+    )
+      return error.stdout
+    throw error
+  }
+}

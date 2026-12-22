@@ -1,3 +1,4 @@
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import {
   ideaReplySchema,
@@ -19,7 +20,8 @@ import { isPlanningEstimatePending } from '../../shared/planning.ts'
 import { isConversationTurnActive } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { PersistedAppState, PersistenceService } from '../persistence/PersistenceService.ts'
-import type { ConversationService } from '../conversations/ConversationService.ts'
+import type { IdeaConversations } from './IdeaConversations.ts'
+import type { IdeaGeneration } from './IdeaGeneration.ts'
 
 export type DeliveryRequest = Extract<
   IdeaRequest,
@@ -47,13 +49,13 @@ export function isDeliveryRequest(input: IdeaRequest): input is DeliveryRequest 
 function activeIdea(state: PersistedAppState, ideaId: string): Idea {
   const idea = state.ideas.find(({ id }) => id === ideaId)
   if (!idea || idea.archived)
-    throw new Error('Open an active Idea before changing its delivery work.')
+    throw new UserFacingError('Open an active Idea before changing its delivery work.')
   return idea
 }
 function reviewedSpecification(idea: Idea, revisionId: string): SpecificationRevision {
   const revision = idea.revisions.at(-1)
   if (!revision || revision.id !== revisionId || !revision.reviewedAt)
-    throw new Error('Review the current specification revision first.')
+    throw new UserFacingError('Review the current specification revision first.')
   if (
     JSON.stringify(revision.questions) !== JSON.stringify(idea.questions) ||
     revision.decisions.some(
@@ -61,7 +63,9 @@ function reviewedSpecification(idea: Idea, revisionId: string): SpecificationRev
         !idea.findings.some((finding) => finding.id === decision.id && finding.status === 'adopted')
     )
   )
-    throw new Error('Decisions or questions changed. Save and review an updated specification.')
+    throw new UserFacingError(
+      'Decisions or questions changed. Save and review an updated specification.'
+    )
   return revision
 }
 function validateProposal(
@@ -75,7 +79,7 @@ function validateProposal(
     revision.decisions.map(({ id }) => id),
     ready
   )
-  if (errors.length) throw new Error(errors.join(' '))
+  if (errors.length) throw new UserFacingError(errors.join(' '))
 }
 function acceptedInput(
   idea: Idea,
@@ -104,7 +108,7 @@ function acceptedInput(
     methods: structuredClone(methods),
     blockerWorkItemIds: ticket.blockers.map((edge) => {
       const id = workItemIds.get(edge.ticketId)
-      if (!id) throw new Error('A code blocker no longer has a Work Item.')
+      if (!id) throw new UserFacingError('A code blocker no longer has a Work Item.')
       return id
     }),
     createdAt: new Date().toISOString()
@@ -154,13 +158,14 @@ function workItemFromInput(
 export class IdeaDeliveryService {
   constructor(
     private readonly persistence: PersistenceService,
-    private readonly conversations: ConversationService
+    private readonly conversations: IdeaConversations,
+    private readonly generation: IdeaGeneration
   ) {}
 
   async request(command: DeliveryRequest, assertActive: () => void = () => {}): Promise<IdeaReply> {
     try {
       if (command.action === 'cancelGeneration') {
-        await this.conversations.cancelIdeaGeneration(command.ideaId)
+        await this.generation.cancel(command.ideaId)
       } else if (command.action === 'generateBreakdown') {
         await this.generate(command, assertActive)
       } else if (command.action === 'createBatch') {
@@ -176,9 +181,9 @@ export class IdeaDeliveryService {
               (proposal) => proposal.specificationRevisionId === revision.id
             )
             if ((previous?.id ?? null) !== command.baseBreakdownId)
-              throw new Error('The breakdown changed. Reload before saving.')
+              throw new UserFacingError('The breakdown changed. Reload before saving.')
             if (previous?.batch)
-              throw new Error(
+              throw new UserFacingError(
                 'This batch was already created. Review specification impact to change derived work.'
               )
             const proposal: BreakdownRevision = {
@@ -195,7 +200,7 @@ export class IdeaDeliveryService {
           } else {
             const proposal = idea.breakdowns?.at(-1)
             if (!proposal || proposal.id !== command.breakdownId)
-              throw new Error('The breakdown changed. Review the current revision.')
+              throw new UserFacingError('The breakdown changed. Review the current revision.')
             validateProposal(
               proposal,
               reviewedSpecification(idea, proposal.specificationRevisionId),
@@ -209,18 +214,15 @@ export class IdeaDeliveryService {
             value: { ...state, ideas: state.ideas.map((i) => (i.id === idea.id ? idea : i)) }
           }
         })
-        if (!saved.ok) throw new Error(saved.error.message)
+        if (!saved.ok) throw new UserFacingError(saved.error.message)
       }
       const loaded = await this.persistence.load()
-      if (!loaded.ok) throw new Error(loaded.error.message)
+      if (!loaded.ok) throw new UserFacingError(loaded.error.message)
       return ideaReplySchema.parse({ ok: true, ideas: loaded.value.ideas })
     } catch (error) {
       return {
         ok: false,
-        error: (error instanceof Error ? error.message : 'Idea delivery operation failed.').slice(
-          0,
-          300
-        )
+        error: userMessage(error, 'Idea delivery operation failed.')
       }
     }
   }
@@ -230,30 +232,30 @@ export class IdeaDeliveryService {
     assertActive: () => void
   ): Promise<void> {
     const initial = await this.persistence.load()
-    if (!initial.ok) throw new Error(initial.error.message)
+    if (!initial.ok) throw new UserFacingError(initial.error.message)
     const owner = activeIdea(initial.value, command.ideaId)
-    await this.conversations.flushIdeaConversations(owner.conversationIds)
+    await this.conversations.flush(owner.conversationIds)
     const loaded = await this.persistence.load()
-    if (!loaded.ok) throw new Error(loaded.error.message)
+    if (!loaded.ok) throw new UserFacingError(loaded.error.message)
     const idea = activeIdea(loaded.value, command.ideaId)
     const revision = reviewedSpecification(idea, command.revisionId)
     const previous = idea.breakdowns?.findLast(
       (proposal) => proposal.specificationRevisionId === revision.id
     )
     if ((previous?.id ?? null) !== command.baseBreakdownId)
-      throw new Error('The breakdown changed. Reload before generation.')
+      throw new UserFacingError('The breakdown changed. Reload before generation.')
     if (previous?.batch)
-      throw new Error(
+      throw new UserFacingError(
         'This batch was already created. Review specification impact to change derived work.'
       )
     const records = loaded.value.conversations.filter(({ id }) => idea.conversationIds.includes(id))
     assertActive()
-    const result = await this.conversations.draftIdeaBreakdown(
+    const result = await this.generation.draftBreakdown({
       idea,
       records,
-      command.conversationId,
-      command.target
-    )
+      conversationId: command.conversationId,
+      target: command.target
+    })
     assertActive()
     const proposal: BreakdownRevision = {
       id: randomUUID(),
@@ -265,7 +267,7 @@ export class IdeaDeliveryService {
       reviewedAt: null
     }
     validateProposal(proposal, revision, false)
-    await this.conversations.flushIdeaConversations(idea.conversationIds)
+    await this.conversations.flush(idea.conversationIds)
     const saved = await this.persistence.update((state) => {
       assertActive()
       const current = activeIdea(state, idea.id)
@@ -275,7 +277,7 @@ export class IdeaDeliveryService {
           state.conversations.filter(({ id }) => idea.conversationIds.includes(id))
         ) !== JSON.stringify(records)
       )
-        throw new Error(
+        throw new UserFacingError(
           'The Idea changed while generating tickets. Retry using its current revision.'
         )
       return {
@@ -294,37 +296,34 @@ export class IdeaDeliveryService {
         }
       }
     })
-    if (!saved.ok) throw new Error(saved.error.message)
+    if (!saved.ok) throw new UserFacingError(saved.error.message)
   }
 
   private async createBatch(
     command: Extract<DeliveryRequest, { action: 'createBatch' }>
   ): Promise<void> {
     const initial = await this.persistence.load()
-    if (!initial.ok) throw new Error(initial.error.message)
+    if (!initial.ok) throw new UserFacingError(initial.error.message)
     const idea = activeIdea(initial.value, command.ideaId)
     const proposal = idea.breakdowns?.find(({ id }) => id === command.breakdownId)
     if (proposal?.batch) return
     if (!proposal || proposal.id !== idea.breakdowns?.at(-1)?.id || !proposal.reviewedAt)
-      throw new Error('Review the current breakdown before creating Work Items.')
-    if (!idea.projectId) throw new Error('Attach one Project before creating Work Items.')
+      throw new UserFacingError('Review the current breakdown before creating Work Items.')
+    if (!idea.projectId) throw new UserFacingError('Attach one Project before creating Work Items.')
     validateProposal(proposal, reviewedSpecification(idea, proposal.specificationRevisionId), true)
-    const methods = await this.conversations.captureIdeaExecutionMethods(
-      idea,
-      command.conversationId
-    )
+    const methods = await this.generation.captureExecutionMethods(idea, command.conversationId)
     const saved = await this.persistence.update((state) => {
       const current = structuredClone(activeIdea(state, idea.id))
       const latest = current.breakdowns?.find(({ id }) => id === command.breakdownId)
       if (latest?.batch) return { ok: true, value: state }
       if (JSON.stringify(current) !== JSON.stringify(idea))
-        throw new Error('The Idea changed. Review the current breakdown before creation.')
+        throw new UserFacingError('The Idea changed. Review the current breakdown before creation.')
       if (
         !latest ||
         !current.projectId ||
         !state.projects.some(({ id }) => id === current.projectId)
       )
-        throw new Error('Attach an available Project before creating Work Items.')
+        throw new UserFacingError('Attach an available Project before creating Work Items.')
       const revision = reviewedSpecification(current, latest.specificationRevisionId)
       validateProposal(latest, revision, true)
       const mapping = new Map(latest.content.tickets.map((ticket) => [ticket.id, randomUUID()]))
@@ -357,33 +356,32 @@ export class IdeaDeliveryService {
         }
       }
     })
-    if (!saved.ok) throw new Error(saved.error.message)
+    if (!saved.ok) throw new UserFacingError(saved.error.message)
   }
 
   private async adopt(
     command: Extract<DeliveryRequest, { action: 'adoptSpecification' }>
   ): Promise<void> {
     const initial = await this.persistence.load()
-    if (!initial.ok) throw new Error(initial.error.message)
+    if (!initial.ok) throw new UserFacingError(initial.error.message)
     const owner = activeIdea(initial.value, command.ideaId)
     reviewedSpecification(owner, command.revisionId)
-    const methods = await this.conversations.captureIdeaExecutionMethods(
-      owner,
-      command.conversationId
-    )
+    const methods = await this.generation.captureExecutionMethods(owner, command.conversationId)
     const ids = initial.value.conversations
       .filter((c) => c.workItemId === command.workItemId)
       .map((c) => c.id)
-    await this.conversations.withAdvisoryTransition(ids, async () => {
+    await this.conversations.whileIdle(ids, async () => {
       const saved = await this.persistence.update((state) => {
         const idea = activeIdea(state, command.ideaId)
         const revision = reviewedSpecification(idea, command.revisionId)
         const item = state.workItems.find(({ id }) => id === command.workItemId)
         const previous = item?.executionInput
         if (!item || !previous || previous.ideaId !== idea.id || item.projectId !== idea.projectId)
-          throw new Error('This Work Item does not belong to the attached Idea and Project.')
+          throw new UserFacingError(
+            'This Work Item does not belong to the attached Idea and Project.'
+          )
         if (previous.id !== command.inputId)
-          throw new Error('The accepted input changed. Reload the impact review.')
+          throw new UserFacingError('The accepted input changed. Reload the impact review.')
         const existing = state.workItems.find(
           (candidate) =>
             candidate.executionInput?.supersedesWorkItemId === item.id &&
@@ -391,14 +389,14 @@ export class IdeaDeliveryService {
         )
         if (command.mode === 'followUp' && existing) return { ok: true, value: state }
         if (!specificationImpact(previous, revision))
-          throw new Error('This Work Item has no changed scope to adopt.')
+          throw new UserFacingError('This Work Item has no changed scope to adopt.')
         const started = !!item.workspace || item.implementationRuns.length > 0
         if (command.mode === 'adopt' && started)
-          throw new Error(
+          throw new UserFacingError(
             'Started work retains its accepted scope. Create a separate follow-up attempt.'
           )
         if (command.mode === 'followUp' && !started)
-          throw new Error('Adopt the new inputs into this unstarted Work Item.')
+          throw new UserFacingError('Adopt the new inputs into this unstarted Work Item.')
         if (
           command.mode === 'adopt' &&
           (isPlanningEstimatePending(item) ||
@@ -406,18 +404,18 @@ export class IdeaDeliveryService {
               (c) => c.workItemId === item.id && isConversationTurnActive(c.turns.at(-1))
             ))
         )
-          throw new Error('Stop active Planning before adopting changed inputs.')
+          throw new UserFacingError('Stop active Planning before adopting changed inputs.')
         if (
           previous.ticket.requirementIds.some(
             (id) => !revision.content.requirements.some((r) => r.id === id)
           ) ||
           previous.ticket.decisionIds.some((id) => !revision.decisions.some((d) => d.id === id))
         )
-          throw new Error(
+          throw new UserFacingError(
             'A referenced requirement or decision was removed. Review a new breakdown for the changed scope.'
           )
         const proposal = idea.breakdowns?.find(({ id }) => id === previous.breakdownRevisionId)
-        if (!proposal?.batch) throw new Error('The original batch is unavailable.')
+        if (!proposal?.batch) throw new UserFacingError('The original batch is unavailable.')
         const mapping = new Map(
           proposal.batch.map(({ ticketId, workItemId }) => [ticketId, workItemId])
         )
@@ -467,13 +465,13 @@ export class IdeaDeliveryService {
           }
         }
       })
-      if (!saved.ok) throw new Error(saved.error.message)
+      if (!saved.ok) throw new UserFacingError(saved.error.message)
       if (command.mode === 'adopt') {
         const loaded = await this.persistence.load()
-        if (!loaded.ok) throw new Error(loaded.error.message)
+        if (!loaded.ok) throw new UserFacingError(loaded.error.message)
         loaded.value.conversations
           .filter((c) => ids.includes(c.id))
-          .forEach((c) => this.conversations.restoreAdvisory(c))
+          .forEach((c) => this.conversations.open(c))
       }
     })
   }

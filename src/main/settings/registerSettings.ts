@@ -1,3 +1,4 @@
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { shell } from 'electron'
 import { settingsRequestSchema } from '../../shared/settings.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
@@ -28,7 +29,7 @@ export function registerSettings(
         case 'openFile': {
           const error = await shell.openPath(store.path)
           if (error)
-            throw new Error(
+            throw new UserFacingError(
               'Could not open settings.json. Use the JSON editor in Settings instead.'
             )
           break
@@ -38,7 +39,7 @@ export function registerSettings(
     } catch (error) {
       return {
         ...store.snapshot(),
-        error: error instanceof Error ? error.message : 'Settings could not be saved.'
+        error: userMessage(error, 'Settings could not be saved.')
       }
     }
   })

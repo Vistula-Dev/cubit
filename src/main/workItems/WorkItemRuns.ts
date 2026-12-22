@@ -1,0 +1,259 @@
+import type { ImplementationRun } from '../../shared/implementationRuns.ts'
+import {
+  isConversationTurnActive,
+  type Conversation,
+  type ConversationModelTarget,
+  type ConversationTurn
+} from '../../shared/conversations.ts'
+import type { WorkItemData } from '../../shared/projects.ts'
+import {
+  createWorkItemTimelineEntry,
+  type WorkItemTimelineEntryInput
+} from '../../shared/workItemTimeline.ts'
+import type { WorkItemStore } from './WorkItemStore.ts'
+
+type RunCollection = 'implementationRuns' | 'reviewRuns'
+
+interface RunHooks {
+  /** Reserves the application-wide Run slot, or throws if another Run holds it. */
+  claim: (runId: string) => void
+  release: (runId: string) => void
+  /** Announces the Conversations of a Work Item after its Run changed outside a Turn. */
+  changed: (workItemId: string) => Promise<void>
+}
+
+/** The part of a Conversation that a Run needs in order to stop its Turn. */
+interface RunSession {
+  readonly active: boolean
+  stop: (error?: unknown) => Promise<void>
+}
+
+/** Owns the lifecycle of Implementation and Review Runs, including their slot and deadline. */
+export class WorkItemRuns {
+  private readonly deadlines = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly settledTurns = new Set<string>()
+  private readonly recordedFailures = new Set<string>()
+  private readonly store: WorkItemStore
+  private readonly hooks: RunHooks
+
+  constructor(store: WorkItemStore, hooks: RunHooks) {
+    this.store = store
+    this.hooks = hooks
+  }
+
+  claim(runId: string): void {
+    this.hooks.claim(runId)
+  }
+
+  /** Gives up the Run slot and its deadline. Releasing a Run twice is harmless. */
+  release(runId: string): void {
+    clearTimeout(this.deadlines.get(runId))
+    this.deadlines.delete(runId)
+    this.hooks.release(runId)
+  }
+
+  /** Stops a Turn that is still running when the wall-clock limit of its Run passes. */
+  startDeadline(session: RunSession, workItemId: string, run: ImplementationRun): void {
+    clearTimeout(this.deadlines.get(run.id))
+    const timer = setTimeout(
+      () => void this.expire(session, workItemId, run.id).catch(() => undefined),
+      run.profile.executionLimits.wallClockMinutes * 60_000
+    )
+    timer.unref()
+    this.deadlines.set(run.id, timer)
+  }
+
+  /** Continues an earlier Run, whose slot the caller holds, with a new deadline. */
+  async reopen(session: RunSession, workItemId: string, run: ImplementationRun): Promise<void> {
+    await this.store.change(workItemId, (item) =>
+      changeRun(item, run.id, (saved) => ({
+        ...saved,
+        profile: run.profile,
+        status: 'active',
+        startedAt: new Date().toISOString(),
+        finishedAt: null
+      }))
+    )
+    this.startDeadline(session, workItemId, run)
+  }
+
+  /** Ends a Run that could not start its Turn. The caller reports the original error. */
+  async abandon(workItemId: string, runId: string, message: string): Promise<void> {
+    try {
+      await this.fail(workItemId, runId, message)
+    } catch {
+      // Saving failed as well; the next start of the application marks the Run as interrupted.
+    } finally {
+      this.release(runId)
+    }
+  }
+
+  /** Copies the state of a Turn to its Run. */
+  async update(conversation: Conversation): Promise<void> {
+    const turn = conversation.turns.at(-1)
+    const { workItemId } = conversation
+    if (!workItemId || !turn?.runId) return
+    const runId = turn.runId
+    const item = (await this.store.state()).workItems.find(({ id }) => id === workItemId)
+    const run = item?.[runCollection(item, runId)].find(({ id }) => id === runId)
+    if (!run || run.finishedAt) return
+    const failed = turn.status === 'failed'
+    const status = failed ? 'failed' : turn.status === 'interrupted' ? 'paused' : 'active'
+    const events = this.takeUnrecordedFailures(conversation, runId)
+    if (failed) events.push(runFailure(runId, turn.error ?? 'Agent Runtime Turn failed.'))
+    if (!isConversationTurnActive(turn)) this.settle(turn, runId)
+    if (!events.length && run.status === status && run.turnId === turn.id) return
+    await this.store.change(workItemId, (item) =>
+      changeRun(appendToTimeline(item, ...events), runId, (saved) => ({
+        ...saved,
+        turnId: turn.id,
+        status,
+        finishedAt: failed ? (saved.finishedAt ?? new Date().toISOString()) : null
+      }))
+    )
+  }
+
+  /** Fails the Runs that were working when the application closed. */
+  async recoverInterrupted(interruptedRunIds: ReadonlySet<string>): Promise<void> {
+    const wasInterrupted = (run: ImplementationRun): boolean =>
+      run.status === 'starting' || (run.status === 'active' && interruptedRunIds.has(run.id))
+    const finishedAt = new Date().toISOString()
+    const recover = (run: ImplementationRun): ImplementationRun =>
+      wasInterrupted(run) ? { ...run, status: 'failed', finishedAt } : run
+    await this.store.save((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) => {
+          const interrupted = item.implementationRuns.find(wasInterrupted)
+          const recovered = {
+            ...item,
+            reviewRuns: item.reviewRuns.map(recover),
+            implementationRuns: item.implementationRuns.map(recover)
+          }
+          return interrupted
+            ? appendToTimeline(recovered, {
+                agentRunId: interrupted.id,
+                type: 'implementation_error',
+                description: 'Implementation Run failed after application restart.',
+                payload: {
+                  message: 'Implementation Run interrupted by application restart.',
+                  terminal: true
+                }
+              })
+            : recovered
+        })
+      }
+    }))
+  }
+
+  private async fail(workItemId: string, runId: string, message: string): Promise<void> {
+    await this.store.change(workItemId, (item) => {
+      const run = item[runCollection(item, runId)].find(({ id }) => id === runId)
+      if (!run || run.finishedAt) return item
+      return changeRun(appendToTimeline(item, runFailure(runId, message)), runId, (saved) => ({
+        ...saved,
+        status: 'failed',
+        finishedAt: new Date().toISOString()
+      }))
+    })
+  }
+
+  private async expire(session: RunSession, workItemId: string, runId: string): Promise<void> {
+    const message = 'Implementation Run exceeded its wall-clock limit.'
+    try {
+      if (session.active) await session.stop(message)
+      else {
+        await this.fail(workItemId, runId, message)
+        await this.hooks.changed(workItemId)
+      }
+    } finally {
+      this.release(runId)
+    }
+  }
+
+  private settle(turn: ConversationTurn, runId: string): void {
+    if (this.settledTurns.has(turn.id)) return
+    this.settledTurns.add(turn.id)
+    this.release(runId)
+  }
+
+  /** Returns each problem reported by the agent once. */
+  private takeUnrecordedFailures(
+    conversation: Conversation,
+    runId: string
+  ): WorkItemTimelineEntryInput[] {
+    return conversation.turns
+      .filter((turn) => turn.runId === runId)
+      .flatMap(({ activities }) => activities)
+      .filter(({ type, id }) => type === 'failure' && !this.recordedFailures.has(id))
+      .map((activity) => {
+        this.recordedFailures.add(activity.id)
+        return {
+          agentRunId: runId,
+          type: activity.status === 'failed' ? 'implementation_error' : 'implementation_warning',
+          description: 'Implementation agent reported a problem.',
+          payload: { message: activity.detail || activity.title, terminal: false }
+        }
+      })
+  }
+}
+
+/** A Run that may write to the Work Item Workspace without asking. */
+export function newRun(
+  id: string,
+  target: ConversationModelTarget,
+  details: Pick<ImplementationRun, 'executionInput' | 'method'> = {}
+): ImplementationRun {
+  return {
+    id,
+    ...details,
+    profile: {
+      target,
+      accessScope: 'workspace-write',
+      interactionMode: 'autonomous',
+      executionLimits: { wallClockMinutes: 90 }
+    },
+    status: 'starting',
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    turnId: null,
+    actionLedger: [],
+    stageResult: null
+  }
+}
+
+export function appendToTimeline(
+  item: WorkItemData,
+  ...entries: WorkItemTimelineEntryInput[]
+): WorkItemData {
+  return {
+    ...item,
+    timeline: [...item.timeline, ...entries.map((entry) => createWorkItemTimelineEntry(entry))]
+  }
+}
+
+export function changeRun(
+  item: WorkItemData,
+  runId: string,
+  change: (run: ImplementationRun) => ImplementationRun
+): WorkItemData {
+  const collection = runCollection(item, runId)
+  return {
+    ...item,
+    [collection]: item[collection].map((run) => (run.id === runId ? change(run) : run))
+  }
+}
+
+function runCollection(item: WorkItemData, runId: string): RunCollection {
+  return item.reviewRuns.some(({ id }) => id === runId) ? 'reviewRuns' : 'implementationRuns'
+}
+
+function runFailure(runId: string, message: string): WorkItemTimelineEntryInput {
+  return {
+    agentRunId: runId,
+    type: 'implementation_error',
+    description: 'Implementation Run failed.',
+    payload: { message, terminal: true }
+  }
+}

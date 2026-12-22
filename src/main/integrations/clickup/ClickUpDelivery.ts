@@ -1,3 +1,4 @@
+import { userMessage } from '../../UserFacingError.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import type { ExternalTask } from '../../../shared/taskSources.ts'
@@ -106,7 +107,7 @@ export class ClickUpDelivery {
           outcomes.push({
             ...edge,
             state: 'failed',
-            error: error instanceof Error ? error.message.slice(0, 500) : 'Dependency failed.'
+            error: userMessage(error, 'Dependency failed.')
           })
         }
       }
@@ -197,10 +198,7 @@ export class ClickUpDelivery {
         // Scans existing comments for the marker, so an uncertain retry cannot duplicate it.
         await postOnce.call(this.client, preview.taskId, preview.text, preview.marker)
       } catch (error) {
-        await record(
-          'uncertain',
-          error instanceof Error ? error.message.slice(0, 500) : 'Delivery comment failed.'
-        )
+        await record('uncertain', userMessage(error, 'Delivery comment failed.'))
         throw error
       }
       await record('posted', null)

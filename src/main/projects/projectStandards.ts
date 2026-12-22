@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { execFile } from 'node:child_process'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
@@ -36,7 +37,7 @@ export async function discoverProjectStandards(cwd: string): Promise<string[]> {
 
 export async function resolveStandardFile(cwd: string, path: string): Promise<string> {
   if (isAbsolute(path) || /^[a-z]:/i.test(path))
-    throw new Error('Standards must be repository-relative files.')
+    throw new UserFacingError('Standards must be repository-relative files.')
   const root = await realpath(cwd)
   const target = await realpath(resolve(root, path))
   const local = relative(root, target)
@@ -47,9 +48,9 @@ export async function resolveStandardFile(cwd: string, path: string): Promise<st
     local.startsWith('..\\') ||
     isAbsolute(local)
   )
-    throw new Error('Standards files must stay inside the repository.')
+    throw new UserFacingError('Standards files must stay inside the repository.')
   const info = await stat(target)
   if (!info.isFile() || info.size > 2_000_000)
-    throw new Error('Standards must be text files smaller than 2 MB.')
+    throw new UserFacingError('Standards must be text files smaller than 2 MB.')
   return target
 }

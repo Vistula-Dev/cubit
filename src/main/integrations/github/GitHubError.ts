@@ -1,4 +1,5 @@
-export class GitHubError extends Error {
+import { UserFacingError } from '../../UserFacingError.ts'
+export class GitHubError extends UserFacingError {
   constructor(
     message: string,
     readonly kind: 'missing' | 'signed-out' | 'failed' = 'failed',

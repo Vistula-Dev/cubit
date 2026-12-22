@@ -1,3 +1,4 @@
+import { UserFacingError } from '../../UserFacingError.ts'
 import type { GitHubIssuesClient } from './GitHubIssuesClient.ts'
 import type { TaskSourceCredentials } from '../clickup/TaskSourceAdapter.ts'
 import { GitHubError } from './GitHubError.ts'
@@ -26,6 +27,8 @@ export class GitHubIssuesCredentials implements TaskSourceCredentials {
     return ''
   }
   async save(): Promise<void> {
-    throw new Error('Manage GitHub sign-in through the shared GitHub CLI account controls.')
+    throw new UserFacingError(
+      'Manage GitHub sign-in through the shared GitHub CLI account controls.'
+    )
   }
 }

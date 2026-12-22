@@ -7,7 +7,7 @@ import { generateSpecification } from '../src/main/ideas/generateSpecification.t
 import * as generation from '../src/main/ideas/generateIdeaContent.ts'
 import type { IdeaGenerationInput } from '../src/main/ideas/generateIdeaContent.ts'
 import type { ConversationRecord } from '../src/shared/conversations.ts'
-import type { CodexConversation } from '../src/main/conversations/CodexConversation.ts'
+import type { RuntimeConversation } from '../src/main/conversations/RuntimeConversation.ts'
 import { z } from 'zod'
 
 afterEach(() => jest.restoreAllMocks())
@@ -31,7 +31,7 @@ test('retries when the provider returns the schema rather than evidence data', a
       return current
     },
     dispose: () => {}
-  } as unknown as CodexConversation
+  } as unknown as RuntimeConversation
   const input = {
     generator,
     cwd: '',
@@ -56,7 +56,7 @@ test('reserves room for citation feedback in a full prompt', async () => {
     projection: () => ({ turns: [{ status: 'completed' }] }),
     finalAssistantText: '{"source":"S1"}',
     dispose: () => {}
-  } as unknown as CodexConversation
+  } as unknown as RuntimeConversation
   const input = { generator, cwd: '', contextTokens: 8192 } as IdeaGenerationInput
   const build = (text: string): string => generation.ideaPrompt(schema, 'Extract', '', { text })
   const prompt = build('x'.repeat(specificationBudget(input) - Buffer.byteLength(build(''))))
@@ -311,7 +311,7 @@ test('inserts retry feedback literally even when it contains replacement pattern
       return current
     },
     dispose: () => {}
-  } as unknown as CodexConversation
+  } as unknown as RuntimeConversation
   const input = { generator, cwd: '' } as unknown as IdeaGenerationInput
   const prompt = generation.ideaPrompt(schema, 'Extract', '', { text: 'context marker' })
   await generation.runIdeaPrompt(input, schema, prompt, 'Extraction', true)

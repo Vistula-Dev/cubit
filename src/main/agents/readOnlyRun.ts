@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { execFile } from 'node:child_process'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -12,7 +13,7 @@ import {
   type CodexCommandExecution
 } from '../providers/protocol.ts'
 
-export interface CodexReadOnlyRunInput {
+export interface ReadOnlyRunInput {
   artifactLabel: string
   cwd: string
   developerInstructions: string
@@ -30,7 +31,7 @@ export interface CodexReadOnlyRunInput {
   workItemId: string
 }
 
-export interface CodexReadOnlyRunResult {
+export interface ReadOnlyRunResult {
   assistantText: string
   toolCalls: CodexCommandExecution[]
 }
@@ -54,14 +55,14 @@ const readOnlyThreadStartSchema = threadStartSchema.extend({
   })
 })
 
-export async function runCodexReadOnly(
+export async function runReadOnly(
   process: AgentRuntimeProcess,
-  input: CodexReadOnlyRunInput,
+  input: ReadOnlyRunInput,
   signal: AbortSignal,
   onToolCall: (toolCall: CodexCommandExecution) => void = () => {}
-): Promise<CodexReadOnlyRunResult> {
+): Promise<ReadOnlyRunResult> {
   const local = input.provider === 'ollama' || input.provider === 'lmstudio'
-  if (local && input.port === undefined) throw new Error('Local model port is required.')
+  if (local && input.port === undefined) throw new UserFacingError('Local model port is required.')
   const modelProvider = local
     ? `cubit_${input.provider}`
     : input.provider === 'claude'
@@ -108,7 +109,7 @@ export async function runCodexReadOnly(
         thread.model === undefined ||
         thread.modelProvider === undefined))
   )
-    throw new Error(`Codex started the ${input.artifactLabel} with unexpected metadata.`)
+    throw new UserFacingError(`Codex started the ${input.artifactLabel} with unexpected metadata.`)
 
   const repository = resolve(input.cwd)
   const isRepositoryPath = (path: string, includeRoot: boolean): boolean => {
@@ -206,9 +207,9 @@ export async function runCodexReadOnly(
         .catch(() => undefined)
   }
   const cancel = (): void =>
-    interrupt(new Error(`Codex ${input.artifactLabel} generation was cancelled.`))
+    interrupt(new UserFacingError(`Codex ${input.artifactLabel} generation was cancelled.`))
   const timer = setTimeout(
-    () => interrupt(new Error(`Codex ${input.artifactLabel} generation timed out.`)),
+    () => interrupt(new UserFacingError(`Codex ${input.artifactLabel} generation timed out.`)),
     timeoutMs
   )
   signal.addEventListener('abort', cancel, { once: true })
@@ -250,7 +251,7 @@ export async function runCodexReadOnly(
         signal
       )
       if (current.id && current.id !== started.turn.id)
-        throw new Error(`Codex returned mismatched ${input.artifactLabel} Turn events.`)
+        throw new UserFacingError(`Codex returned mismatched ${input.artifactLabel} Turn events.`)
       current.id = started.turn.id
       if (started.turn.status !== 'inProgress')
         current.finish(
@@ -277,7 +278,9 @@ export async function runCodexReadOnly(
         )
       )
     )
-      throw new Error(`Codex did not list repository files before ${input.artifactLabel}.`)
+      throw new UserFacingError(
+        `Codex did not list repository files before ${input.artifactLabel}.`
+      )
     const inspectedRepository = completedCalls.some(({ commandActions, cwd }) =>
       commandActions.some((action) => {
         if (action.type === 'read') return isRepositoryPath(resolve(cwd, action.path), false)
@@ -302,7 +305,7 @@ export async function runCodexReadOnly(
       () => true
     )
     if (!inspectedRepository && hasTrackedFiles)
-      throw new Error(
+      throw new UserFacingError(
         `Codex did not inspect relevant repository files before ${input.artifactLabel}.`
       )
 
@@ -322,7 +325,7 @@ export async function runCodexReadOnly(
 
 function turnFailure(artifactLabel: string, detail: string | undefined, phase: string): Error {
   const message = detail?.replace(/\s+/g, ' ').trim().slice(0, 220)
-  return new Error(
+  return new UserFacingError(
     message
       ? `Codex could not ${phase} the ${artifactLabel}: ${message}`
       : `Codex did not ${phase} the ${artifactLabel} Turn.`

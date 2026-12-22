@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { z } from 'zod'
 import {
   discussionMessages,
@@ -70,7 +71,7 @@ export function specificationBudget(input: IdeaGenerationInput): number {
 
 export function requireBudget(prompt: string, budget: number, stage: string): void {
   if (Buffer.byteLength(prompt) > budget)
-    throw new Error(
+    throw new UserFacingError(
       `${stage}: The input exceeds the safe request size. Reduce the specification or select a model with a larger context.`
     )
 }
@@ -183,7 +184,8 @@ export async function extractSpecificationEvidence(
   budget: number
 ): Promise<SpecificationEvidence> {
   const originals = discussionMessages(input.conversations)
-  if (!originals.length) throw new Error('Discuss your Idea before drafting a specification.')
+  if (!originals.length)
+    throw new UserFacingError('Discuss your Idea before drafting a specification.')
   const labels = new Map(
     originals.map((message, index) => [JSON.stringify(message.source), `S${index + 1}`])
   )

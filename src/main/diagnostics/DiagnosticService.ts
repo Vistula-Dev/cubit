@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -309,15 +310,15 @@ export class DiagnosticService {
 
   report(id: string): DiagnosticReport {
     const report = this.reports.find((report) => report.id === id)
-    if (!report) throw new Error('Diagnostic report was not found.')
+    if (!report) throw new UserFacingError('Diagnostic report was not found.')
     return report
   }
 
   async exportWorkItem(id: string): Promise<DiagnosticReport> {
     const state = await this.persistence.load()
-    if (!state.ok) throw new Error(state.error.message)
+    if (!state.ok) throw new UserFacingError(state.error.message)
     if (!state.value.workItems.some((item) => item.id === id))
-      throw new Error('Work Item was not found.')
+      throw new UserFacingError('Work Item was not found.')
     return this.makeReport(
       'manual',
       'Manual Work Item export',

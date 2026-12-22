@@ -162,3 +162,4 @@ export const skillCompatibilitySchema = z
     errors: z.array(z.string().max(1000))
   })
   .strict()
+export type SkillCompatibility = z.infer<typeof skillCompatibilitySchema>

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
-import { runCodexDifficultyEstimate } from '../src/main/agents/CodexDifficultyEstimate.ts'
+import { runCodexDifficultyEstimate } from '../src/main/agents/difficultyEstimate.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 
 const proposal = {

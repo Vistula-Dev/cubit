@@ -1,3 +1,4 @@
+import { UserFacingError } from '../src/main/UserFacingError.ts'
 import { implementationPlanSections } from '../src/shared/implementationPlan.ts'
 import { workItemSchema } from '../src/shared/projects.ts'
 import { getPlanningProposal, isPlanningEstimatePending } from '../src/shared/planning.ts'
@@ -12,7 +13,7 @@ import { promisify } from 'node:util'
 import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { createConversationService } from './support/conversationService.ts'
 import { removeTemporaryPersistence, temporaryPersistence } from './support/persistence.ts'
-import { CodexConversation } from '../src/main/conversations/CodexConversation.ts'
+import { RuntimeConversation } from '../src/main/conversations/RuntimeConversation.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
@@ -464,8 +465,8 @@ describe('public Conversation contract', () => {
       true,
       () => {}
     )
-    const events: ReturnType<CodexConversation['projection']>[] = []
-    const conversation = new CodexConversation(crypto.randomUUID(), (next) => {
+    const events: ReturnType<RuntimeConversation['projection']>[] = []
+    const conversation = new RuntimeConversation(crypto.randomUUID(), (next) => {
       events.push(next)
     })
     try {
@@ -1444,7 +1445,7 @@ test('long command titles cannot poison conversation state, stopping or shutdown
 test('a failed terminal save still releases completion waiters', async () => {
   const repository = await mkdtemp(join(tmpdir(), 'cubit-terminal-save-'))
   const { child } = createFixture(repository)
-  const conversation = new CodexConversation(crypto.randomUUID(), (state) => {
+  const conversation = new RuntimeConversation(crypto.randomUUID(), (state) => {
     if (state.status === 'completed') throw new Error('Disk unavailable.')
   })
   try {
@@ -2207,7 +2208,7 @@ test('planning cancellation, estimate errors and restart recovery never start th
           missingContext: '',
           executionLimits: { wallClockMinutes: 30 }
         }
-      if (estimates > 1) throw new Error('Estimate provider unavailable.')
+      if (estimates > 1) throw new UserFacingError('Estimate provider unavailable.')
       await new Promise<void>((_resolve, reject) =>
         signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true })
       )

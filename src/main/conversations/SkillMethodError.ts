@@ -1,1 +1,2 @@
-export class SkillMethodError extends Error {}
+import { UserFacingError } from '../UserFacingError.ts'
+export class SkillMethodError extends UserFacingError {}

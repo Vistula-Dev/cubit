@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { executionInputContext, type ExecutionInput } from '../../shared/executionInput.ts'
 import { randomUUID } from 'node:crypto'
 import {
@@ -42,7 +43,7 @@ import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
 import type { ExecutionProfile } from '../../shared/implementationRuns.ts'
 import { cubitMethodInstructions, type SkillMethod } from '../../shared/skillMethods.ts'
 
-export interface CodexConnection {
+export interface RuntimeConnection {
   process: AgentRuntimeProcess
   model?: string
   effort?: string
@@ -53,11 +54,11 @@ type ChangeListener = (conversation: Conversation) => Promise<void> | void
 type ConversationConnector = (
   signal: AbortSignal,
   target: ConversationModelTarget | null
-) => Promise<CodexConnection>
+) => Promise<RuntimeConnection>
 
 const implementationInstructions = `Implement through an iterative conversation. Work only inside the current Git worktree. Stay on its primary branch; temporary branches are allowed for complex work, but return to the primary branch with one HEAD before presenting changes. Never create commits: the application commits only when the user accepts the implementation. Never modify, merge, rebase, or check out a branch used by another worktree. Never interact with Git remotes, publish, deploy, or cause external side effects through tools or MCPs. You may read files outside the repository, but never create, edit, or remove them. Follow repository instructions unless they conflict with these boundaries. For turns lasting longer than two minutes, provide brief progress updates at least once a minute explaining actual work and any blockers. Stop cleanly when interrupted.`
 
-export class CodexConversation {
+export class RuntimeConversation {
   readonly id: string
   readonly projectId: string | null
   private readonly record: ConversationRecord
@@ -181,7 +182,7 @@ export class CodexConversation {
       saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>
     } = {}
   ): Promise<void> {
-    if (this.active) throw new Error('A Conversation Turn is already active.')
+    if (this.active) throw new UserFacingError('A Conversation Turn is already active.')
     await this.finishing?.catch(() => undefined)
     this.finishing = undefined
     await this.pendingProcessStop
@@ -246,7 +247,7 @@ export class CodexConversation {
           })),
           options.attachmentPolicy ?? getAttachmentPolicy()
         )
-        if (issue) throw new Error(issue)
+        if (issue) throw new UserFacingError(issue)
         await options.saveAttachments?.(turn.id, options.attachments)
         this.attachmentDirectory = await mkdtemp(join(tmpdir(), 'cubit-attachment-'))
         for (const [index, attachment] of options.attachments.entries()) {
@@ -397,7 +398,7 @@ export class CodexConversation {
   }
 
   async selectTarget(target: ConversationModelTarget): Promise<void> {
-    if (this.active) throw new Error('Model Target cannot change during an active Turn.')
+    if (this.active) throw new UserFacingError('Model Target cannot change during an active Turn.')
     if (this.record.target?.providerId !== target.providerId)
       this.record.provider = { threadId: null, turnId: null }
     this.record.target = target
@@ -447,9 +448,9 @@ export class CodexConversation {
     const pending = this.pendingElicitations.get(activityId)
     const activity = this.record.turns.at(-1)?.activities.find(({ id }) => id === activityId)
     if (!pending || !activity || !this.process || !this.active)
-      throw new Error('Elicitation is no longer active.')
+      throw new UserFacingError('Elicitation is no longer active.')
     if (response.action === 'accept' && !matchesSchema(response.content, pending.schema))
-      throw new Error('Elicitation response is invalid.')
+      throw new UserFacingError('Elicitation response is invalid.')
     if (response.action === 'accept')
       this.process.acceptElicitation(pending.requestId, response.content)
     else this.process.declineElicitation(pending.requestId)
@@ -464,9 +465,9 @@ export class CodexConversation {
     const pending = this.pendingPermissions.get(activityId)
     const activity = this.record.turns.at(-1)?.activities.find(({ id }) => id === activityId)
     if (!pending || !activity || activity.status !== 'pending' || !this.process || !this.active)
-      throw new Error('Permission request is no longer active.')
+      throw new UserFacingError('Permission request is no longer active.')
     if (decision === 'allowForRun' && !this.permissionRunId)
-      throw new Error('Permission request is no longer active.')
+      throw new UserFacingError('Permission request is no longer active.')
     if (decision === 'deny') this.process.decline(pending.requestId)
     else this.process.approve(pending.requestId)
     if (decision === 'allowForRun') this.runPermissions.add(pending.key)

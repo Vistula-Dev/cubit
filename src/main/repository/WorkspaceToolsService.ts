@@ -1,3 +1,4 @@
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { execFile } from 'node:child_process'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
@@ -47,16 +48,17 @@ export class WorkspaceToolsService {
         }
         const info = await stat(path)
         if (!info.isFile() || info.size > maximumFileSize)
-          throw new Error('Preview supports text files up to 2 MB.')
+          throw new UserFacingError('Preview supports text files up to 2 MB.')
         const buffer = await readFile(path)
-        if (buffer.includes(0)) throw new Error('Binary files cannot be previewed as text.')
+        if (buffer.includes(0))
+          throw new UserFacingError('Binary files cannot be previewed as text.')
         return { ok: true, text: buffer.toString('utf8') }
       }
       const args = ['-c', 'core.quotePath=false', 'diff', '--no-ext-diff', '--no-textconv']
       if (request.scope === 'staged') args.push('--cached')
       if (request.scope === 'branch') {
         if (!location.baseCommit)
-          throw new Error(
+          throw new UserFacingError(
             'Branch comparison needs a Work Item Workspace with a recorded base commit.'
           )
         args.push(`${location.baseCommit}...HEAD`)
@@ -70,18 +72,18 @@ export class WorkspaceToolsService {
       })
       return { ok: true, text: stdout }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Workspace operation failed.'
+      const message = userMessage(error, 'Workspace operation failed.')
       return { ok: false, error: message.slice(0, 500) }
     }
   }
 
   private async containedPath(root: string, input: string): Promise<string> {
     if (isAbsolute(input) || input.split(/[\\/]/).includes('.git'))
-      throw new Error('Choose a workspace file.')
+      throw new UserFacingError('Choose a workspace file.')
     const path = await realpath(resolve(root, input))
     const inside = relative(root, path)
     if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside))
-      throw new Error('Path is outside the workspace.')
+      throw new UserFacingError('Path is outside the workspace.')
     return path
   }
 }

@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import {
   ideaDiscussionSuggestionsSchema,
   type IdeaDiscussionSuggestions
@@ -27,7 +28,9 @@ export async function extractDiscussion(
       ) ||
       questionIds.has(answer.questionId)
     )
-      throw new Error('A suggested answer must refer to one existing unanswered question.')
+      throw new UserFacingError(
+        'A suggested answer must refer to one existing unanswered question.'
+      )
     questionIds.add(answer.questionId)
     validateDiscussionSources(answer.sources, input.conversations, 'user')
   }

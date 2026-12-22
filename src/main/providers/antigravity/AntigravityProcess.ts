@@ -1,3 +1,4 @@
+import { UserFacingError } from '../../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -175,7 +176,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
   }
 
   async ensureConnected(signal?: AbortSignal): Promise<AcpClient> {
-    if (this.stopped) throw new Error('Provider is stopped.')
+    if (this.stopped) throw new UserFacingError('Provider is stopped.')
     if (this.client?.running && this.initializeResult) return this.client
     await this.client?.stop()
     this.initializeResult = undefined
@@ -210,7 +211,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     )
     const version = parseAntigravityVersion(initialized.agentInfo?.version)
     if (!isAntigravitySupportedVersion(version)) {
-      throw new Error(
+      throw new UserFacingError(
         `Antigravity ${antigravityMinVersion.join('.')} or newer is required. Update the Antigravity CLI, then refresh.`
       )
     }
@@ -241,10 +242,11 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     _timeout?: number,
     signal?: AbortSignal
   ): Promise<T> {
-    if (signal?.aborted) throw new Error('Provider operation cancelled.')
-    if (this.stopped) throw new Error('Provider is stopped.')
+    if (signal?.aborted) throw new UserFacingError('Provider operation cancelled.')
+    if (this.stopped) throw new UserFacingError('Provider is stopped.')
     const result = schema.safeParse(await this.handleRequest(method, params, signal))
-    if (!result.success) throw new Error('Provider response did not match the expected protocol.')
+    if (!result.success)
+      throw new UserFacingError('Provider response did not match the expected protocol.')
     return result.data
   }
 
@@ -326,7 +328,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       case 'experimentalFeature/list':
         return { data: [{ name: 'multi_agent', enabled: true, stage: 'stable' }], nextCursor: null }
       default:
-        throw new Error('Antigravity does not support this request.')
+        throw new UserFacingError('Antigravity does not support this request.')
     }
   }
 
@@ -337,10 +339,10 @@ export class AntigravityProcess implements AgentRuntimeProcess {
   ): Promise<{ thread: { id: string; cwd: string } }> {
     const client = await this.ensureConnected(signal)
     if (!(await this.ensureAuthenticated(client, signal))) {
-      throw new Error('Sign in to Antigravity before starting a Turn.')
+      throw new UserFacingError('Sign in to Antigravity before starting a Turn.')
     }
     if (resumeId && this.threads.get(resumeId)?.turn) {
-      throw new Error('Antigravity Thread already has an active Turn.')
+      throw new UserFacingError('Antigravity Thread already has an active Turn.')
     }
     const meta = antigravitySessionMeta(this.initializeResult, params.developerInstructions)
     const payload = {
@@ -402,10 +404,10 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     turn: { id: string; status: 'inProgress'; error: null }
   } {
     const thread = this.threads.get(params.threadId)
-    if (!thread) throw new Error('Antigravity Thread is not open.')
-    if (thread.turn) throw new Error('Antigravity Thread already has an active Turn.')
+    if (!thread) throw new UserFacingError('Antigravity Thread is not open.')
+    if (thread.turn) throw new UserFacingError('Antigravity Thread already has an active Turn.')
     const client = this.client
-    if (!client?.running) throw new Error('Antigravity is stopped.')
+    if (!client?.running) throw new UserFacingError('Antigravity is stopped.')
 
     const sandbox: AntigravitySandbox = resolveRuntimeSandbox(params.sandboxPolicy, thread.sandbox)
 
@@ -458,9 +460,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     } catch (error) {
       if (thread.turn !== turn) return
       const message =
-        error instanceof AcpRequestError || error instanceof Error
-          ? error.message.slice(0, failureMax)
-          : 'Antigravity Turn failed.'
+        error instanceof Error ? error.message.slice(0, failureMax) : 'Antigravity Turn failed.'
       this.finalizeTurn(
         thread,
         turn,

@@ -1,4 +1,5 @@
-import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
+import { UserFacingError } from '../UserFacingError.ts'
+import { RuntimeConversation, type RuntimeConnection } from './RuntimeConversation.ts'
 import type { ConversationModelTarget } from '../../shared/conversations.ts'
 
 export async function generateCommitMessage(
@@ -7,9 +8,12 @@ export async function generateCommitMessage(
   target: ConversationModelTarget,
   instructions: string,
   diff: string,
-  connect: (signal: AbortSignal, target: ConversationModelTarget | null) => Promise<CodexConnection>
+  connect: (
+    signal: AbortSignal,
+    target: ConversationModelTarget | null
+  ) => Promise<RuntimeConnection>
 ): Promise<string> {
-  const generator = new CodexConversation(projectId, () => {}, undefined, target)
+  const generator = new RuntimeConversation(projectId, () => {}, undefined, target)
   const timer = setTimeout(
     () => void generator.stop('Commit message generation timed out.'),
     90_000
@@ -27,10 +31,10 @@ export async function generateCommitMessage(
     await generator.whenFinished()
     const turn = generator.projection().turns.at(-1)
     if (turn?.status !== 'completed')
-      throw new Error(turn?.error ?? 'Commit message generation failed.')
+      throw new UserFacingError(turn?.error ?? 'Commit message generation failed.')
     const message = generator.finalAssistantText.trim()
     if (!message || message.length > 10_000 || message.includes('\0'))
-      throw new Error('The generated commit message is invalid.')
+      throw new UserFacingError('The generated commit message is invalid.')
     return message
   } finally {
     clearTimeout(timer)

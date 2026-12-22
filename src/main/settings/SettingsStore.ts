@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -131,7 +132,9 @@ export class SettingsStore {
     await this.hooks.beforeChange(this.settings, next)
     await writeFile(`${this.path}.tmp`, text, { mode: 0o600 })
     if (expectedText !== undefined && (await readFile(this.path, 'utf8')) !== expectedText)
-      throw new Error('Settings changed while you were editing. Reload the JSON before saving.')
+      throw new UserFacingError(
+        'Settings changed while you were editing. Reload the JSON before saving.'
+      )
     await rename(`${this.path}.tmp`, this.path)
     const previous = this.settings
     this.settings = next
@@ -162,7 +165,9 @@ export class SettingsStore {
   async write(text: string, expectedText: string): Promise<void> {
     await this.enqueue(async () => {
       if ((await readFile(this.path, 'utf8')) !== expectedText)
-        throw new Error('Settings changed while you were editing. Reload the JSON before saving.')
+        throw new UserFacingError(
+          'Settings changed while you were editing. Reload the JSON before saving.'
+        )
       await this.save(JSON.parse(text), text, expectedText)
     })
   }

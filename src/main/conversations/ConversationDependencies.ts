@@ -1,0 +1,40 @@
+import type {
+  AvailableModelTarget,
+  Conversation,
+  ConversationEvent,
+  ConversationModelTarget,
+  ConversationSkillsEvent
+} from '../../shared/conversations.ts'
+import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
+import type { PersistenceService } from '../persistence/PersistenceService.ts'
+import type { RuntimeConnection } from './RuntimeConversation.ts'
+
+/** Everything a Conversation needs from the rest of the application. */
+export interface ConversationDependencies {
+  persistence: PersistenceService
+  executionDirectory: (projectId: string) => Promise<string>
+  workItemDirectory: (workItemId: string) => Promise<string>
+  prepareWorkItemDirectory: (workItemId: string) => Promise<string>
+  beforeWorkItemExecution: (workItemId: string) => Promise<void>
+  connect: (signal: AbortSignal, target: Conversation['target']) => Promise<RuntimeConnection>
+  targets: () => AvailableModelTarget[]
+  defaultTarget: () => Conversation['target']
+  preferredTarget: (
+    key: 'git.commitMessageTarget' | 'ideas.discussionTarget'
+  ) => Conversation['target']
+  estimateDifficulty: (
+    input: {
+      cwd: string
+      workItemName: string
+      workItemDescription: string
+      workItemId: string
+      runId: string
+      target: ConversationModelTarget
+    },
+    signal: AbortSignal
+  ) => Promise<DifficultyEstimate>
+  claimRun: (runId: string) => void
+  releaseRun: (runId: string) => void
+  emit: (event: ConversationEvent) => void
+  emitSkills: (event: ConversationSkillsEvent) => void
+}

@@ -1,3 +1,4 @@
+import { UserFacingError } from '../src/main/UserFacingError.ts'
 import { strict as assert } from 'node:assert'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
@@ -194,7 +195,7 @@ test('terminal boundaries reject malformed requests and unavailable shells, and 
   const service = new TerminalService(
     async () => {
       resolved = true
-      throw new Error('Repository missing.')
+      throw new UserFacingError('Repository missing.')
     },
     () => undefined,
     undefined,

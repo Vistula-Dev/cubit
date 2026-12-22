@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import {
   ideaProjectDefaultsSchema,
   type IdeaProjectDefaults,
@@ -98,7 +99,7 @@ export async function generateProjectDefaults(
     )
   }
   if (!context.messages.length)
-    throw new Error('Discuss your Idea before suggesting Project defaults.')
+    throw new UserFacingError('Discuss your Idea before suggesting Project defaults.')
   const direct = await runDirectPrompt(
     input,
     ideaProjectDefaultsSchema,
@@ -109,7 +110,7 @@ export async function generateProjectDefaults(
   if ('result' in direct) return direct.result
   const stagedBudget = direct.stagedBudget
   if (exceedsIdeaDiscussionLimit(input.conversations))
-    throw new Error(
+    throw new UserFacingError(
       `The discussion exceeds the ${ideaDiscussionLimitLabel} limit for suggesting Project defaults.`
     )
   const build = (objective: string, findings: string[], ledger: string[]): string =>

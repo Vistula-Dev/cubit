@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import {
   breakdownContentSchema,
   validateBreakdown,
@@ -8,7 +9,7 @@ import { generateIdeaContent, type IdeaGenerationInput } from './generateIdeaCon
 export async function generateBreakdown(input: IdeaGenerationInput): Promise<BreakdownContent> {
   const specification = input.idea.revisions.at(-1)
   if (!specification?.reviewedAt)
-    throw new Error('Review the current specification before drafting tasks.')
+    throw new UserFacingError('Review the current specification before drafting tasks.')
   const content = await generateIdeaContent(
     input,
     breakdownContentSchema,
@@ -21,12 +22,14 @@ export async function generateBreakdown(input: IdeaGenerationInput): Promise<Bre
     specification.content.decisionIds,
     false
   )
-  if (errors.length) throw new Error(`Invalid task breakdown: ${errors.join(' ')}`)
+  if (errors.length) throw new UserFacingError(`Invalid task breakdown: ${errors.join(' ')}`)
   const covered = new Set([
     ...content.tickets.flatMap(({ requirementIds }) => requirementIds),
     ...content.deferrals.map(({ requirementId }) => requirementId)
   ])
   if (specification.content.requirements.some(({ id }) => !covered.has(id)))
-    throw new Error('Generated task breakdown must explicitly cover or defer every requirement.')
+    throw new UserFacingError(
+      'Generated task breakdown must explicitly cover or defer every requirement.'
+    )
   return content
 }

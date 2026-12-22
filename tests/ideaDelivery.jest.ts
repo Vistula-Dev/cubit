@@ -145,7 +145,7 @@ test('separate exact revision reviews precede one atomic repeat-safe batch and r
     ideaId: idea.id,
     breakdownId: idea.breakdowns![0].id
   })
-  jest.spyOn(conversations, 'captureIdeaExecutionMethods').mockResolvedValue(methods)
+  jest.spyOn(ideas.generation, 'captureExecutionMethods').mockResolvedValue(methods)
   const replies = await Promise.all([createBatch(idea), createBatch(idea), createBatch(idea)])
   expect(replies.every((r) => r.ok)).toBe(true)
   const persisted = await state()
@@ -282,7 +282,7 @@ test('generated invalid or stale proposals preserve the previous durable artifac
   const previous = structuredClone(idea)
   const generated = breakdown(idea)
   generated.tickets[0].requirementIds = [randomUUID()]
-  jest.spyOn(conversations, 'draftIdeaBreakdown').mockResolvedValue({ content: generated })
+  jest.spyOn(ideas.generation, 'draftBreakdown').mockResolvedValue({ content: generated })
   const command = {
     action: 'generateBreakdown' as const,
     ideaId: idea.id,
@@ -297,7 +297,7 @@ test('generated invalid or stale proposals preserve the previous durable artifac
   const ready = new Promise<void>((r) => {
     started = r
   })
-  jest.spyOn(conversations, 'draftIdeaBreakdown').mockImplementation(() => {
+  jest.spyOn(ideas.generation, 'draftBreakdown').mockImplementation(() => {
     started()
     return new Promise((r) => {
       resolve = r
@@ -319,7 +319,7 @@ test('generated invalid or stale proposals preserve the previous durable artifac
 test('cancelling immediately before generation startup preserves the prior draft', async () => {
   const idea = await savedBreakdown(await reviewedIdea())
   const generate = jest
-    .spyOn(conversations, 'draftIdeaBreakdown')
+    .spyOn(ideas.generation, 'draftBreakdown')
     .mockResolvedValue({ content: breakdown(idea) })
   const pending = ideas.request({
     action: 'generateBreakdown',
@@ -343,7 +343,7 @@ async function deliveredBatch(): Promise<Idea> {
     ideaId: idea.id,
     breakdownId: idea.breakdowns![0].id
   })
-  jest.spyOn(conversations, 'captureIdeaExecutionMethods').mockResolvedValue(methods)
+  jest.spyOn(ideas.generation, 'captureExecutionMethods').mockResolvedValue(methods)
   const result = await createBatch(idea)
   if (!result.ok) throw Error(result.error)
   return result.ideas[0]

@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import type { PersistedAppState } from '../persistence/schemas.ts'
@@ -98,7 +99,10 @@ export async function collectEvidence(
             currentGit = await Promise.race([
               changes,
               new Promise<never>((_resolve, reject) => {
-                timer = setTimeout(() => reject(new Error('Git snapshot timed out.')), 3500)
+                timer = setTimeout(
+                  () => reject(new UserFacingError('Git snapshot timed out.')),
+                  3500
+                )
               })
             ])
           } catch {

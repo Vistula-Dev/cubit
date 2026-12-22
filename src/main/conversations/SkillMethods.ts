@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { createHash } from 'node:crypto'
 import { open, realpath } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
@@ -74,7 +75,7 @@ async function boundedRead(
 ): Promise<string> {
   const canonical = await realpath(path)
   if (!inside(root, path) || !inside(root, canonical))
-    throw new Error('Skill package reference escapes its package boundary.')
+    throw new UserFacingError('Skill package reference escapes its package boundary.')
   if (
     [path, canonical].some(
       (filePath) =>
@@ -90,17 +91,18 @@ async function boundedRead(
         )
     )
   )
-    throw new Error('Skill package references unsupported or sensitive content.')
+    throw new UserFacingError('Skill package references unsupported or sensitive content.')
   const file = await open(path, 'r')
   try {
     const info = await file.stat()
     if (!info.isFile() || info.size > remaining)
-      throw new Error('Skill package exceeds its content limit (256 KiB).')
+      throw new UserFacingError('Skill package exceeds its content limit (256 KiB).')
     const buffer = Buffer.alloc(remaining + 1)
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0)
-    if (bytesRead > remaining) throw new Error('Skill package exceeds its content limit (256 KiB).')
+    if (bytesRead > remaining)
+      throw new UserFacingError('Skill package exceeds its content limit (256 KiB).')
     const content = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, bytesRead))
-    if (content.includes('\0')) throw new Error('Skill package contains binary content.')
+    if (content.includes('\0')) throw new UserFacingError('Skill package contains binary content.')
     return content
   } finally {
     await file.close()
@@ -143,7 +145,7 @@ async function capture(
   while (queue.length) {
     const path = queue.shift()!
     if (visited.has(path)) continue
-    if (visited.size === 32) throw new Error('Skill package exceeds its file limit (32).')
+    if (visited.size === 32) throw new UserFacingError('Skill package exceeds its file limit (32).')
     visited.add(path)
     const content = await boundedRead(root, path, remaining)
     remaining -= Buffer.byteLength(content)
@@ -196,13 +198,13 @@ export class SkillMethods {
     let slots: SkillSlot[] = []
     const visit = async (current: InstalledSkill): Promise<void> => {
       if (visited.has(current.id)) return
-      if (visited.size === 32) throw new Error('Method exceeds its helper limit (32).')
+      if (visited.size === 32) throw new UserFacingError('Method exceeds its helper limit (32).')
       visited.add(current.id)
       let packageContent: Awaited<ReturnType<typeof capture>>
       try {
         packageContent = await capture(current)
       } catch (error) {
-        throw new Error(
+        throw new UserFacingError(
           `Skill ${current.name} package is unavailable: ${isNativeError(error) ? error.message : 'could not capture content'}`
         )
       }
@@ -217,7 +219,7 @@ export class SkillMethods {
             .map(({ slot }) => slot)
       const missing = contract?.tools.filter((tool) => !tools.includes(tool)) ?? []
       if (missing.length)
-        throw new Error(
+        throw new UserFacingError(
           `Skill ${current.name} requires unsupported runtime tools: ${missing.join(', ')}. Enable the required capability in the Codex runtime and refresh skills.`
         )
       for (const helper of contract?.helpers ?? []) {
@@ -225,7 +227,7 @@ export class SkillMethods {
         const scoped = candidates.filter(({ scope }) => scope === current.scope)
         const matching = scoped.length ? scoped : candidates
         if (matching.length !== 1)
-          throw new Error(
+          throw new UserFacingError(
             `Skill ${current.name} requires ${helper}: ${matching.length ? 'ambiguous helper' : 'missing helper'}.`
           )
         await visit(matching[0])
@@ -239,7 +241,7 @@ export class SkillMethods {
         0
       ) > 1_048_576
     )
-      throw new Error('Method exceeds its total content limit (1 MiB).')
+      throw new UserFacingError('Method exceeds its total content limit (1 MiB).')
     return { selected, slots }
   }
 
@@ -254,7 +256,7 @@ export class SkillMethods {
     for (const skill of skills) {
       const captured = await this.collect(skill, catalog, tools)
       if (slot && !captured.slots.includes(slot))
-        throw new Error(`Skill ${skill.name} has no declared ${slot} contract.`)
+        throw new UserFacingError(`Skill ${skill.name} has no declared ${slot} contract.`)
       selected.push(
         ...captured.selected.filter(({ id }) => !selected.some((item) => item.id === id))
       )
@@ -267,7 +269,7 @@ export class SkillMethods {
         0
       ) > 1_048_576
     )
-      throw new Error('Method exceeds its total capture limit (32 skills / 1 MiB).')
+      throw new UserFacingError('Method exceeds its total capture limit (32 skills / 1 MiB).')
     return {
       slot,
       presetRevision,
@@ -300,7 +302,7 @@ export class SkillMethods {
         try {
           await this.collect(current, catalog, tools)
         } catch (error) {
-          throw new Error(
+          throw new UserFacingError(
             `Pinned method is unavailable: ${isNativeError(error) ? error.message : 'could not validate skill'}`
           )
         }
@@ -309,18 +311,18 @@ export class SkillMethods {
     for (const pinned of method.selected) {
       const current = catalog.find(({ id }) => id === pinned.id)
       if (!current || (method.inputs.includes(pinned.id) && current.userInvocable === false))
-        throw new Error(
+        throw new UserFacingError(
           `Selected skill ${pinned.name} is missing. Review the method and start a new attempt.`
         )
       try {
         const { captured } = await capture(current)
         if (captured.digest === pinned.digest) continue
       } catch {
-        throw new Error(
+        throw new UserFacingError(
           `Selected skill ${pinned.name} is unavailable. Review the method and start a new attempt.`
         )
       }
-      throw new Error(
+      throw new UserFacingError(
         `Selected skill ${pinned.name} changed. Review the method and start a new attempt.`
       )
     }

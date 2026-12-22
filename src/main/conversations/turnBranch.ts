@@ -1,0 +1,108 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { ConversationGitContext } from '../../shared/conversations.ts'
+import type { WorkItemData } from '../../shared/projects.ts'
+import { branchDescendsFrom, currentBranch, git, localBranches } from '../repository/git.ts'
+import { UserFacingError } from '../UserFacingError.ts'
+import type { WorkItemStore } from '../workItems/WorkItemStore.ts'
+
+interface BranchRequest {
+  branch: string
+  cwd: string
+  readOnly: boolean
+  /** The user agreed to change a branch that does not belong to this Work Item. */
+  confirmed: boolean
+  item: WorkItemData | undefined
+}
+
+interface TurnDirectory {
+  cwd: string
+  /** Removes the directory if it was only created for this Turn. */
+  discard: () => Promise<void>
+}
+
+/** Lists the branches a Turn can use and which of them belong to the current work. */
+export async function describeBranches(
+  cwd: string,
+  item: WorkItemData | undefined
+): Promise<ConversationGitContext> {
+  const branch = await currentBranch(cwd)
+  const primaryBranch = item?.workspace?.branch ?? branch
+  return {
+    worktree: cwd,
+    worktreeLabel: item?.workspace ? item.name : 'Current checkout',
+    currentBranch: branch,
+    primaryBranch,
+    branches: await Promise.all(
+      (await localBranches(cwd)).map(async (name) => ({
+        name,
+        owned: await isOwned(cwd, name, primaryBranch, item)
+      }))
+    )
+  }
+}
+
+/**
+ * Makes a branch available to a Turn. A Turn that writes switches the checkout, while a read-only
+ * Turn gets a temporary worktree and leaves the checkout alone.
+ */
+export async function enterBranch(
+  store: WorkItemStore,
+  { branch, cwd, readOnly, confirmed, item }: BranchRequest
+): Promise<TurnDirectory> {
+  const previous = await currentBranch(cwd)
+  // The current branch may be unborn in a repository without commits, so only others are verified.
+  if (branch === previous) return { cwd, discard: async () => {} }
+  await git(cwd, ['show-ref', '--verify', `refs/heads/${branch}`])
+  if (readOnly) return checkOutTemporarily(cwd, branch)
+  const owned = await isOwned(cwd, branch, item?.workspace?.branch ?? previous, item)
+  if (!owned && !confirmed)
+    throw new UserFacingError('Switching to an unowned branch requires confirmation.')
+  await git(cwd, ['switch', branch])
+  if (!owned && item?.workspace)
+    try {
+      await store.change(item.id, (current) =>
+        current.workspace
+          ? {
+              ...current,
+              workspace: {
+                ...current.workspace,
+                approvedBranches: [
+                  ...new Set([...(current.workspace.approvedBranches ?? []), branch])
+                ]
+              }
+            }
+          : current
+      )
+    } catch (error) {
+      await git(cwd, ['switch', previous])
+      throw error
+    }
+  return { cwd, discard: async () => {} }
+}
+
+async function isOwned(
+  cwd: string,
+  branch: string,
+  primaryBranch: string,
+  item: WorkItemData | undefined
+): Promise<boolean> {
+  return (
+    branch === primaryBranch ||
+    branchDescendsFrom(cwd, item?.workspace?.baseCommit ?? primaryBranch, branch)
+  )
+}
+
+async function checkOutTemporarily(repository: string, branch: string): Promise<TurnDirectory> {
+  const cwd = await mkdtemp(join(tmpdir(), 'cubit-branch-'))
+  // Git only creates a worktree in a directory that does not exist.
+  await rm(cwd, { recursive: true })
+  await git(repository, ['worktree', 'add', '--detach', cwd, branch])
+  return {
+    cwd,
+    discard: async () => {
+      await git(repository, ['worktree', 'remove', '--force', cwd])
+    }
+  }
+}

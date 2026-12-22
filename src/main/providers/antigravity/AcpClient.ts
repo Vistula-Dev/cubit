@@ -1,3 +1,4 @@
+import { UserFacingError } from '../../UserFacingError.ts'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { z } from 'zod'
@@ -149,13 +150,13 @@ export class AcpClient {
   private fail(message: string): void {
     for (const pending of this.pending.values()) {
       pending.cleanup()
-      pending.reject(new Error(message))
+      pending.reject(new UserFacingError(message))
     }
     this.pending.clear()
   }
 
   private write(value: unknown): void {
-    if (!this.running || this.stopping) throw new Error('Antigravity is stopped.')
+    if (!this.running || this.stopping) throw new UserFacingError('Antigravity is stopped.')
     this.child.stdin.write(JSON.stringify(value) + '\n')
   }
 
@@ -191,12 +192,12 @@ export class AcpClient {
       const timer = setTimeout(() => {
         this.pending.delete(id)
         cleanup()
-        reject(new Error('Antigravity request timed out.'))
+        reject(new UserFacingError('Antigravity request timed out.'))
       }, timeout)
       const abort = (): void => {
         this.pending.delete(id)
         cleanup()
-        reject(new Error('Provider operation cancelled.'))
+        reject(new UserFacingError('Provider operation cancelled.'))
       }
       const cleanup = (): void => {
         clearTimeout(timer)
@@ -210,11 +211,12 @@ export class AcpClient {
       } catch {
         cleanup()
         this.pending.delete(id)
-        reject(new Error('Antigravity is stopped.'))
+        reject(new UserFacingError('Antigravity is stopped.'))
       }
     })
     const result = schema.safeParse(value)
-    if (!result.success) throw new Error('Provider response did not match the expected protocol.')
+    if (!result.success)
+      throw new UserFacingError('Provider response did not match the expected protocol.')
     return result.data
   }
 

@@ -1,3 +1,4 @@
+import { userMessage } from '../../UserFacingError.ts'
 import {
   githubRequestSchema,
   type GitHubBinding,
@@ -205,8 +206,9 @@ export class GitHubBranchPublication {
   }
 
   private error(error: unknown): string {
-    return error instanceof GitHubError
-      ? error.message
-      : 'Branch publication could not be verified. Refresh and retry. Local work is preserved.'
+    return userMessage(
+      error,
+      'Branch publication could not be verified. Refresh and retry. Local work is preserved.'
+    )
   }
 }

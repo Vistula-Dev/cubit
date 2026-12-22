@@ -1,3 +1,4 @@
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { discoverProjectStandards, resolveStandardFile } from './projectStandards.ts'
 import { execFile } from 'node:child_process'
 import { access, mkdir, realpath, stat } from 'node:fs/promises'
@@ -47,7 +48,7 @@ export interface ProjectHooks {
 }
 
 function notConnected(): never {
-  throw new Error('Project services are not connected.')
+  throw new UserFacingError('Project services are not connected.')
 }
 
 export class ProjectService {
@@ -59,7 +60,7 @@ export class ProjectService {
     workspaceCreated: () => {},
     beforeWorkItemExecution: notConnected,
     codeDependencyEvidence: async () => {
-      throw new Error('Prerequisite delivery is unavailable. Connect GitHub and retry.')
+      throw new UserFacingError('Prerequisite delivery is unavailable. Connect GitHub and retry.')
     }
   }
 
@@ -133,33 +134,34 @@ export class ProjectService {
       return saved.ok
         ? this.stateReply(command.action === 'edit' ? command.projectId : undefined)
         : this.failure(saved.error.message)
-    } catch {
-      return this.failure('Project operation failed.')
+    } catch (error) {
+      return this.failure(userMessage(error, 'Project operation failed.'))
     }
   }
 
   async executionDirectory(projectId: string): Promise<string> {
     const state = await this.persistence.load()
-    if (!state.ok) throw new Error(state.error.message)
+    if (!state.ok) throw new UserFacingError(state.error.message)
     const project = state.value.projects.find(({ id }) => id === projectId)
-    if (!project) throw new Error('Project was not found.')
+    if (!project) throw new UserFacingError('Project was not found.')
     const repository = await resolveRepository(project.repositoryLocation)
-    if (!repository.ok) throw new Error(repository.error)
+    if (!repository.ok) throw new UserFacingError(repository.error)
     return repository.path
   }
 
   async workItemExecutionDirectory(workItemId: string): Promise<string> {
     const state = await this.persistence.load()
-    if (!state.ok) throw new Error(state.error.message)
+    if (!state.ok) throw new UserFacingError(state.error.message)
     const workItem = state.value.workItems.find(({ id }) => id === workItemId)
-    if (!workItem?.workspace) throw new Error('Create a Work Item Workspace before execution.')
+    if (!workItem?.workspace)
+      throw new UserFacingError('Create a Work Item Workspace before execution.')
     const path = this.persistence.workspaceDirectory(
       workItemId,
       workItem.workspace.branch.split('/').at(-1)!
     )
     const repository = await resolveRepository(path)
     if (!repository.ok || repository.path !== (await realpath(path)))
-      throw new Error('Work Item Workspace is unavailable.')
+      throw new UserFacingError('Work Item Workspace is unavailable.')
     const main = await this.executionDirectory(workItem.projectId)
     try {
       const [worktreeGit, mainGit, branch] = await Promise.all([
@@ -172,7 +174,7 @@ export class ProjectService {
         (await realpath(resolve(path, worktreeGit.stdout.trim()))) !==
           (await realpath(resolve(main, mainGit.stdout.trim())))
       )
-        throw new Error('Wrong Work Item Workspace.')
+        throw new UserFacingError('Wrong Work Item Workspace.')
       if (
         branch.stdout.trim() !== workItem.workspace.branch &&
         !workItem.workspace.approvedBranches?.includes(branch.stdout.trim())
@@ -183,7 +185,9 @@ export class ProjectService {
           { cwd: path, windowsHide: true }
         )
     } catch {
-      throw new Error('Work Item Workspace no longer matches its recorded branch and base.')
+      throw new UserFacingError(
+        'Work Item Workspace no longer matches its recorded branch and base.'
+      )
     }
     await this.assertCodeDependencies(
       workItem,
@@ -211,7 +215,7 @@ export class ProjectService {
           !state.workItems.some((item) => item.id === id && item.projectId === workItem.projectId)
       )
     )
-      throw new Error(
+      throw new UserFacingError(
         'A code prerequisite is missing or belongs to another Project. Review the breakdown.'
       )
     if ((await new GitHubWorkspace().remotes(cwd)).length) {
@@ -225,15 +229,19 @@ export class ProjectService {
         windowsHide: true
       })
     } catch {
-      throw new Error('The Work Item Workspace no longer contains its recorded base commit.')
+      throw new UserFacingError(
+        'The Work Item Workspace no longer contains its recorded base commit.'
+      )
     }
     for (const id of blockers) {
       const blocker = state.workItems.find((item) => item.id === id)!
       if (getWorkItemLifecycle(blocker.timeline, blocker.implementationRuns) !== 'completed')
-        throw new Error('A code prerequisite is not completed. Complete it before implementation.')
+        throw new UserFacingError(
+          'A code prerequisite is not completed. Complete it before implementation.'
+        )
       const commit = getCompletedWorkItemCommit(blocker.timeline)
       if (!commit)
-        throw new Error(
+        throw new UserFacingError(
           'A code prerequisite has no recorded delivery commit. Complete its Review locally or connect GitHub in Project settings.'
         )
       try {
@@ -242,7 +250,7 @@ export class ProjectService {
           windowsHide: true
         })
       } catch {
-        throw new Error(
+        throw new UserFacingError(
           "The committed base does not contain a prerequisite's recorded commit. Merge or update the Project repository, then retry."
         )
       }
@@ -251,9 +259,9 @@ export class ProjectService {
 
   async prepareWorkItemExecutionDirectory(workItemId: string): Promise<string> {
     const state = await this.persistence.load()
-    if (!state.ok) throw new Error(state.error.message)
+    if (!state.ok) throw new UserFacingError(state.error.message)
     const workItem = state.value.workItems.find(({ id }) => id === workItemId)
-    if (!workItem) throw new Error('Work Item was not found.')
+    if (!workItem) throw new UserFacingError('Work Item was not found.')
     const cwd = await this.executionDirectory(workItem.projectId)
     const { stdout: status } = await executeFile(
       'git',
@@ -262,7 +270,7 @@ export class ProjectService {
     )
     if (workItem.workspace) return this.workItemExecutionDirectory(workItemId)
     if (status)
-      throw new Error(
+      throw new UserFacingError(
         'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.'
       )
 
@@ -329,7 +337,9 @@ export class ProjectService {
       }
     })
     if (!saved.ok)
-      throw new Error(`Workspace was created but could not be recorded: ${saved.error.message}`)
+      throw new UserFacingError(
+        `Workspace was created but could not be recorded: ${saved.error.message}`
+      )
     this.hooks.workspaceCreated(workItemId)
     return this.workItemExecutionDirectory(workItemId)
   }
@@ -339,11 +349,12 @@ export class ProjectService {
     workItemId: string | null
   ): Promise<{ path: string; baseCommit?: string }> {
     const state = await this.persistence.load()
-    if (!state.ok) throw new Error(state.error.message)
+    if (!state.ok) throw new UserFacingError(state.error.message)
     const workItem = state.value.workItems.find(
       (item) => item.id === workItemId && item.projectId === projectId
     )
-    if (workItemId && !workItem) throw new Error('Work Item was not found in this Project.')
+    if (workItemId && !workItem)
+      throw new UserFacingError('Work Item was not found in this Project.')
     return workItem?.workspace
       ? {
           path: await this.workItemExecutionDirectory(workItem.id),

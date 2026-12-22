@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { exec, execFile } from 'node:child_process'
 import { access, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -103,7 +104,7 @@ async function fetchText(url: string, signal: AbortSignal): Promise<string> {
   const response = await fetch(url, {
     signal: AbortSignal.any([signal, AbortSignal.timeout(lookupTimeoutMs)])
   })
-  if (!response.ok) throw new Error(`Release lookup failed with ${response.status}.`)
+  if (!response.ok) throw new UserFacingError(`Release lookup failed with ${response.status}.`)
   return (await response.text()).slice(0, 1024 * 1024)
 }
 
@@ -130,8 +131,10 @@ async function claudeLatest(configDirectory: string | null, signal: AbortSignal)
 }
 
 async function antigravityLatest(signal: AbortSignal): Promise<string> {
-  if (!['darwin', 'linux', 'win32'].includes(process.platform)) throw new Error('Unsupported OS.')
-  if (!['x64', 'arm64'].includes(process.arch)) throw new Error('Unsupported architecture.')
+  if (!['darwin', 'linux', 'win32'].includes(process.platform))
+    throw new UserFacingError('Unsupported OS.')
+  if (!['x64', 'arm64'].includes(process.arch))
+    throw new UserFacingError('Unsupported architecture.')
   const os = process.platform === 'win32' ? 'windows' : process.platform
   const arch = process.arch === 'x64' ? 'amd64' : process.arch
   const body = await fetchText(`${antigravityManifestBase}/${os}_${arch}.json`, signal)

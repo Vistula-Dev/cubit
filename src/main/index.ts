@@ -105,6 +105,7 @@ async function start(): Promise<void> {
   await settings.load()
   const providers = await registerProviders(ipc, directory, settings)
   const conversations = await registerConversations(ipc, persistence, projects, providers, settings)
+  const ideas = registerIdeas(ipc, persistence, projects, conversations)
   const integrations = registerIntegrations(
     ipc,
     directory,
@@ -115,8 +116,14 @@ async function start(): Promise<void> {
   )
   providers.connect({
     conversationActive: () => conversations.hasActiveTurn(),
-    codexExited: () => void conversations.processStopped(),
-    beforeShutdown: () => conversations.flush()
+    codexExited: () => {
+      void ideas.generation.processStopped()
+      void conversations.processStopped()
+    },
+    beforeShutdown: async () => {
+      await ideas.generation.cancelAll()
+      await conversations.flush()
+    }
   })
   projects.connect({
     ...integrations.projectHooks,
@@ -133,7 +140,6 @@ async function start(): Promise<void> {
           await providers.discover(id)
     }
   })
-  registerIdeas(ipc, persistence, projects, conversations)
 
   const terminals = new TerminalService(
     ({ projectId, workItemId }) => workspaceDirectory(projectId, workItemId),

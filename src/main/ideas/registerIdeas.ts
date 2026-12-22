@@ -10,7 +10,8 @@ export function registerIdeas(
   persistence: PersistenceService,
   projects: ProjectService,
   conversations: ConversationService
-): void {
+): IdeaService {
   const ideas = new IdeaService(persistence, projects, conversations)
   ipc.handle('ideas:request', async (input) => ideaReplySchema.parse(await ideas.request(input)))
+  return ideas
 }

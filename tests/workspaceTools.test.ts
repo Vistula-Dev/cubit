@@ -1,3 +1,4 @@
+import { UserFacingError } from '../src/main/UserFacingError.ts'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -60,7 +61,7 @@ test('workspace tools browse files, reject escaping paths, and read live Git sco
       false
     )
     const missing = new WorkspaceToolsService(async () => {
-      throw new Error('Project was deleted.')
+      throw new UserFacingError('Project was deleted.')
     })
     assert.deepEqual(await missing.request({ ...context, action: 'files', path: '' }), {
       ok: false,

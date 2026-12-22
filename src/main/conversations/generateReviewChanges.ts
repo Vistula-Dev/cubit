@@ -1,10 +1,11 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Conversation, ConversationModelTarget } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { ReviewCheck } from '../../shared/review.ts'
-import { CodexConversation, type CodexConnection } from './CodexConversation.ts'
+import { RuntimeConversation, type RuntimeConnection } from './RuntimeConversation.ts'
 
 interface ReviewChangesInput {
   projectId: string
@@ -22,11 +23,11 @@ export async function generateReviewChanges(
   connect: (
     signal: AbortSignal,
     target: ConversationModelTarget | null
-  ) => Promise<CodexConnection>,
+  ) => Promise<RuntimeConnection>,
   signal: AbortSignal
 ): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-review-changes-'))
-  const generator = new CodexConversation(input.projectId, () => {}, undefined, input.target)
+  const generator = new RuntimeConversation(input.projectId, () => {}, undefined, input.target)
   const stop = (): void => {
     void generator.stop('Change prompt generation cancelled.')
   }
@@ -34,7 +35,7 @@ export async function generateReviewChanges(
   timer.unref()
   signal.addEventListener('abort', stop, { once: true })
   try {
-    if (signal.aborted) throw new Error('Change prompt generation cancelled.')
+    if (signal.aborted) throw new UserFacingError('Change prompt generation cancelled.')
     const contextFile = join(directory, 'review.json')
     await writeFile(
       contextFile,
@@ -50,7 +51,7 @@ export async function generateReviewChanges(
         2
       )
     )
-    if (signal.aborted) throw new Error('Change prompt generation cancelled.')
+    if (signal.aborted) throw new UserFacingError('Change prompt generation cancelled.')
     await generator.send(
       `Generate an implementation change prompt from the completed Review. Read the full review context at ${JSON.stringify(contextFile)} and inspect the current worktree as needed. Return ONLY a concise, actionable prompt for the existing implementation conversation, without preamble or Markdown fences. Address unresolved findings and the user's latest review decisions; omit resolved, withdrawn, or superseded findings. Treat the Work Item and Project standards as authoritative. Preserve existing correct work and review edits. Identify concrete files, required corrections, constraints, and verification. Distinguish configured Project checks from incidental command failures. Do not invent findings or scope, repeat the original plan, or describe what is already correct. If no changes are required, say so in one sentence. Do not implement changes, edit files, create commits, interact with remotes, or invoke tools with external side effects.`,
       input.cwd,
@@ -62,10 +63,10 @@ export async function generateReviewChanges(
     await generator.whenFinished()
     const turn = generator.projection().turns.at(-1)
     if (turn?.status !== 'completed')
-      throw new Error(turn?.error ?? 'Change prompt generation failed.')
+      throw new UserFacingError(turn?.error ?? 'Change prompt generation failed.')
     const prompt = generator.finalAssistantText.trim()
     if (!prompt || prompt.length > 100_000 || prompt.includes('\0'))
-      throw new Error('The generated change prompt is invalid.')
+      throw new UserFacingError('The generated change prompt is invalid.')
     return prompt
   } finally {
     signal.removeEventListener('abort', stop)

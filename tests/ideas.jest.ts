@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
-import { CodexConversation } from '../src/main/conversations/CodexConversation.ts'
+import { RuntimeConversation } from '../src/main/conversations/RuntimeConversation.ts'
 import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { createConversationService } from './support/conversationService.ts'
 import { IdeaService } from '../src/main/ideas/IdeaService.ts'
@@ -37,6 +37,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   jest.restoreAllMocks()
+  await ideas.generation.cancelAll()
   await conversations.flush()
   await runtime?.stop()
   runtime = undefined
@@ -562,7 +563,7 @@ async function prepareDraft(
 
 test('Project defaults require discussion and only suggest values without creating or attaching a Project', async () => {
   const idea = await prepareDraft()
-  await conversations.flushIdeaConversations(idea.conversationIds)
+  await conversations.context.sessions.get(idea.conversationIds[0])?.flush()
   const before = await persistence.load()
   const result = await ideas.request({
     action: 'projectDefaults',
@@ -591,7 +592,7 @@ test('Project defaults require discussion and only suggest values without creati
 
 test('Idea generation validates an explicitly selected Model Target', async () => {
   const idea = await prepareDraft()
-  await conversations.flushIdeaConversations(idea.conversationIds)
+  await conversations.context.sessions.get(idea.conversationIds[0])?.flush()
   expect(
     await ideas.request({
       action: 'projectDefaults',
@@ -645,7 +646,7 @@ test('attaching an Idea refreshes its catalog in the new main-owned Project dire
   if (!project.ok) throw new Error(project.error)
   await command({ action: 'attach', ideaId: idea.id, projectId: project.project!.id })
   for (let attempt = 0; attempt < 100 && !skillEvents.length; attempt++) await delay(10)
-  expect(skillEvents.at(-1)?.projectId).toBe(idea.conversationIds[0])
+  expect(skillEvents.at(-1)?.scopeId).toBe(idea.conversationIds[0])
   expect(skillEvents.at(-1)?.skills[0].path).toBe(join(directory, 'method/SKILL.md'))
   const secondDirectory = join(directory, 'second-project')
   await mkdir(secondDirectory)
@@ -829,7 +830,7 @@ test('generating from discussion returns an editable sourced draft without savin
     text: 'Which dark theme?',
     blocking: true
   })
-  await conversations.flushIdeaConversations(idea.conversationIds)
+  await conversations.context.sessions.get(idea.conversationIds[0])?.flush()
   const before = await persistence.load()
   const reply = await ideas.request({
     action: 'generate',
@@ -925,7 +926,7 @@ test('generation does not block Idea commands and rejects a result when its inpu
   const generated = new Promise<SpecificationContent>((resolve) => {
     release = resolve
   })
-  jest.spyOn(conversations, 'draftIdeaSpecification').mockImplementation(() => {
+  jest.spyOn(ideas.generation, 'draftSpecification').mockImplementation(() => {
     started()
     return generated.then((content) => ({ content }))
   })
@@ -964,7 +965,7 @@ test('discussion extraction prepares sourced content and human answers without a
     prompt: 'Use JSON'
   })
   await waitForTurn(idea.conversationIds[0])
-  await conversations.flushIdeaConversations(idea.conversationIds)
+  await conversations.context.sessions.get(idea.conversationIds[0])?.flush()
   const before = await persistence.load()
   const reply = await ideas.request({
     action: 'extract',
@@ -1059,13 +1060,13 @@ test('fallback generation is cancellable, rejects concurrent generation, and pre
     baseRevisionId: null,
     content: specification()
   })
-  await conversations.flushIdeaConversations(idea.conversationIds)
+  await conversations.context.sessions.get(idea.conversationIds[0])?.flush()
   let ready!: () => void
   const started = new Promise<void>((resolve) => {
     ready = resolve
   })
-  const send = CodexConversation.prototype.send
-  jest.spyOn(CodexConversation.prototype, 'send').mockImplementation(async function (...args) {
+  const send = RuntimeConversation.prototype.send
+  jest.spyOn(RuntimeConversation.prototype, 'send').mockImplementation(async function (...args) {
     await send.apply(this, args)
     if (args[0].startsWith('Draft an Idea specification')) ready()
   })
