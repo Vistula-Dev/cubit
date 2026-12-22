@@ -34,7 +34,8 @@ export class ClickUpCredentials {
     })
     if (!result.ok)
       throw new UserFacingError(
-        'ClickUp credentials could not be read. Restore the credential file before retrying.'
+        'ClickUp credentials could not be read. Restore the credential file before retrying.',
+        { cause: result.error }
       )
     return result.value
   }
@@ -50,8 +51,10 @@ export class ClickUpCredentials {
     if (!token) throw new UserFacingError('Connect ClickUp in Settings → Integrations first.')
     try {
       return this.encryption.decryptString(Buffer.from(token, 'base64'))
-    } catch {
-      throw new UserFacingError('ClickUp token could not be decrypted. Enter it again.')
+    } catch (error) {
+      throw new UserFacingError('ClickUp token could not be decrypted. Enter it again.', {
+        cause: error
+      })
     }
   }
   async save(token: string | null, account: CredentialDocument['account']): Promise<void> {
@@ -62,6 +65,8 @@ export class ClickUpCredentials {
       token: token ? this.encryption.encryptString(token).toString('base64') : null
     })
     if (!result.ok)
-      throw new UserFacingError(`ClickUp credentials could not be saved: ${result.error.message}`)
+      throw new UserFacingError(`ClickUp credentials could not be saved: ${result.error.message}`, {
+        cause: result.error
+      })
   }
 }

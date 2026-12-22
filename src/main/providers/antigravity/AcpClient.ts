@@ -99,23 +99,15 @@ export class AcpClient {
   }
 
   notify(method: string, params: object): void {
-    this.child.write({ jsonrpc: '2.0', method, params })
+    this.child.writeIfRunning({ jsonrpc: '2.0', method, params })
   }
 
   respondResult(id: number | string, result: unknown): void {
-    try {
-      this.child.write({ jsonrpc: '2.0', id, result })
-    } catch {
-      /* Process already exited. */
-    }
+    this.child.writeIfRunning({ jsonrpc: '2.0', id, result })
   }
 
   respondError(id: number | string, code: number, message: string): void {
-    try {
-      this.child.write({ jsonrpc: '2.0', id, error: { code, message } })
-    } catch {
-      /* Process already exited. */
-    }
+    this.child.writeIfRunning({ jsonrpc: '2.0', id, error: { code, message } })
   }
 
   request<T>(

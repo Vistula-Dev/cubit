@@ -555,11 +555,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     if (!thread?.turn || thread.turn.id !== turnId || thread.turn.interruptRequested) return
     thread.turn.interruptRequested = true
     this.clearSessionPermissions(threadId)
-    try {
-      this.client?.notify('session/cancel', { sessionId: threadId })
-    } catch {
-      /* Process already exited. */
-    }
+    this.client?.notify('session/cancel', { sessionId: threadId })
   }
 
   private failActiveTurns(message: string): void {
@@ -667,13 +663,11 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     }
     const kind = request.toolCall.kind
     const isReadOnly = isReadOnlyAcpKind(kind)
-    const outsideWorkspace =
-      turn.sandbox !== 'danger-full-access' &&
-      permissionPathsOutsideWorkspace(
-        request,
-        thread.cwd,
-        turn.tools.get(request.toolCall.toolCallId)
-      )
+    const outsideWorkspace = permissionPathsOutsideWorkspace(
+      request,
+      thread.cwd,
+      turn.tools.get(request.toolCall.toolCallId)
+    )
     if (outsideWorkspace) {
       turn.declinedTools.add(request.toolCall.toolCallId)
       this.client?.respondResult(rpcId, acpPermissionOutcome(request, false))
@@ -684,7 +678,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       this.client?.respondResult(rpcId, acpPermissionOutcome(request, false))
       return
     }
-    if (isReadOnly || turn.sandbox === 'danger-full-access') {
+    if (isReadOnly) {
       this.client?.respondResult(rpcId, acpPermissionOutcome(request, true))
       return
     }

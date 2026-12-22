@@ -17,27 +17,17 @@ const input = {
   workItemId: 'work-item-1'
 }
 
-test('runs inspect and estimate turns through Codex and records relevant repository tool calls', async () => {
+test('runs inspect and estimate turns through Codex and accepts an estimate based on repository files', async () => {
   const repository = await mkdtemp(join(tmpdir(), 'cubit-codex-proposal-'))
   const child = startFakeCodex('difficultyEstimate', repository)
   try {
-    const result = await runDifficultyEstimate(
+    const estimate = await runDifficultyEstimate(
       child,
       { ...input, cwd: repository, workItemName: 'Change the proposal generator' },
       new AbortController().signal
     )
 
-    assert.equal(result.estimate.difficulty, 'medium')
-    assert.deepEqual(
-      result.toolCalls.flatMap(({ commandActions }) => commandActions.map(({ type }) => type)),
-      ['unknown', 'unknown']
-    )
-    assert.equal(
-      result.toolCalls[1].commandActions.some(
-        (action) => action.type === 'unknown' && action.command === 'cat README.md'
-      ),
-      true
-    )
+    assert.equal(estimate.difficulty, 'medium')
   } finally {
     await child.stop()
     await rm(repository, { recursive: true, force: true })
@@ -67,12 +57,12 @@ test('estimates after only listing files when the repository has no tracked file
   await promisify(execFile)('git', ['init', '--quiet'], { cwd: repository })
   const child = startFakeCodex('difficultyEstimate', repository)
   try {
-    const result = await runDifficultyEstimate(
+    const estimate = await runDifficultyEstimate(
       child,
       { ...input, cwd: repository, workItemName: 'Empty repository' },
       new AbortController().signal
     )
-    assert.equal(result.estimate.difficulty, 'medium')
+    assert.equal(estimate.difficulty, 'medium')
   } finally {
     await child.stop()
     await rm(repository, { recursive: true, force: true })

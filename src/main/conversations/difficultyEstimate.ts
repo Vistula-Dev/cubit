@@ -7,7 +7,6 @@ import {
 import type { ConversationModelTarget } from '../../shared/conversations.ts'
 import type { ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
-import type { RuntimeCommandExecution } from '../providers/runtimeMessages.ts'
 import { runReadOnly, type ReadOnlyConnection } from '../providers/readOnlyRun.ts'
 import {
   buildDifficultyEstimateResultPrompt,
@@ -27,21 +26,14 @@ export interface DifficultyEstimateInput {
   workItemName: string
 }
 
-export interface DifficultyEstimateResult {
-  estimate: DifficultyEstimate
-  toolCalls: RuntimeCommandExecution[]
-}
-
 export async function runDifficultyEstimate(
   process: AgentRuntimeProcess,
   input: DifficultyEstimateInput,
-  signal: AbortSignal,
-  onToolCall: (toolCall: RuntimeCommandExecution) => void = () => {}
-): Promise<DifficultyEstimateResult> {
-  const result = await runReadOnly(
+  signal: AbortSignal
+): Promise<DifficultyEstimate> {
+  const text = await runReadOnly(
     process,
     {
-      artifactLabel: 'difficulty estimate',
       cwd: input.cwd,
       developerInstructions: difficultyEstimateInstructions,
       inspectionPrompt: buildDifficultyEstimateInspectionPrompt(input),
@@ -50,24 +42,20 @@ export async function runDifficultyEstimate(
       outputSchema: z.toJSONSchema(difficultyEstimateSchema),
       port: input.port,
       provider: input.provider,
-      purpose: 'difficulty_estimate',
       resultPrompt: buildDifficultyEstimateResultPrompt(input),
       runId: input.runId,
-      threadSource: 'cubit-difficulty-estimate',
       workItemId: input.workItemId
     },
-    signal,
-    onToolCall
+    signal
   )
-  const trimmed = result.assistantText.trim()
+  const trimmed = text.trim()
   const json = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1] ?? trimmed
   try {
-    return {
-      estimate: difficultyEstimateSchema.parse(JSON.parse(json)),
-      toolCalls: result.toolCalls
-    }
-  } catch {
-    throw new UserFacingError('The agent did not return a valid difficulty estimate.')
+    return difficultyEstimateSchema.parse(JSON.parse(json))
+  } catch (error) {
+    throw new UserFacingError('The agent did not return a valid difficulty estimate.', {
+      cause: error
+    })
   }
 }
 
@@ -89,7 +77,7 @@ export async function estimateDifficulty(
 ): Promise<DifficultyEstimate> {
   const connection = await connect(target, input.cwd, signal)
   try {
-    const { estimate } = await runDifficultyEstimate(
+    return await runDifficultyEstimate(
       connection.process,
       {
         ...input,
@@ -100,7 +88,6 @@ export async function estimateDifficulty(
       },
       signal
     )
-    return estimate
   } finally {
     await connection.close()
   }

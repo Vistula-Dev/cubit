@@ -65,23 +65,25 @@ export class ClickUpClient implements TaskSourceClient {
         `ClickUp request budget is resting. Retry after ${new Date(this.retryAt).toLocaleTimeString()}.`
       )
     }
+    const token = suppliedToken ?? (await this.token())
     this.requests++
     let response: Response
     try {
       response = await this.fetcher(`https://api.clickup.com/api/v2/${path}`, {
         method,
         headers: {
-          Authorization: suppliedToken ?? (await this.token()),
+          Authorization: token,
           'Content-Type': 'application/json'
         },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(20_000),
         redirect: 'error'
       })
-    } catch {
+    } catch (error) {
       throw new TaskSourceError(
         'ClickUp could not be reached. Local work was preserved; refresh before retrying.',
-        'pending'
+        'pending',
+        { cause: error }
       )
     }
     const remaining = response.headers.get('X-RateLimit-Remaining')
@@ -106,8 +108,12 @@ export class ClickUpClient implements TaskSourceClient {
       )
     try {
       return schema.parse(await response.json())
-    } catch {
-      throw new TaskSourceError('ClickUp returned unsupported task data. Local work was preserved.')
+    } catch (error) {
+      throw new TaskSourceError(
+        'ClickUp returned unsupported task data. Local work was preserved.',
+        'failed',
+        { cause: error }
+      )
     }
   }
 

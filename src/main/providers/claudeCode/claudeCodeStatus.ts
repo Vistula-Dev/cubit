@@ -32,8 +32,13 @@ export async function readClaudeCodeStatus(
       version: version.trim().split(/\s/)[0]?.slice(0, 200) || null,
       authenticated: loggedIn
     }
-  } catch {
+  } catch (error) {
     signal.throwIfAborted()
-    throw new UserFacingError('Claude Code did not respond. Check the selected claude executable.')
+    throw new UserFacingError(
+      'Claude Code did not respond. Check the selected claude executable.',
+      {
+        cause: error
+      }
+    )
   }
 }

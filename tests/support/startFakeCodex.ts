@@ -21,5 +21,12 @@ export function startFakeCodex(
   { env = process.env, stopped = () => {} }: FakeOptions = {}
 ): OwnedProcess {
   const script = join(process.cwd(), 'tests', 'support', 'fakes', `${scenario}.ts`)
-  return new OwnedProcess(process.execPath, [script], env, directory, true, stopped)
+  return new OwnedProcess({
+    executable: process.execPath,
+    args: [script],
+    env,
+    cwd: directory,
+    output: 'rpc',
+    onExit: stopped
+  })
 }

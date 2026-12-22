@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { errorCode } from '../errorCode.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 
 const executeFile = promisify(execFile)
@@ -38,8 +39,11 @@ export async function descendsFrom(cwd: string, base: string, branch: string): P
   try {
     await git(cwd, ['merge-base', '--is-ancestor', base, branch])
     return true
-  } catch {
-    return false
+  } catch (error) {
+    // Git exits with 1 for "no" and with 128 when a commit is missing, which is not contained either.
+    const code = errorCode(error)
+    if (code === 1 || code === 128) return false
+    throw error
   }
 }
 
@@ -70,7 +74,12 @@ export async function gitHubRemotes(cwd: string, push = true): Promise<GitHubRem
       if (repository) remotes.push({ name, ...repository })
     }
     return remotes
-  } catch {
-    throw new UserFacingError('Git remotes could not be read. Check the repository configuration.')
+  } catch (error) {
+    throw new UserFacingError(
+      'Git remotes could not be read. Check the repository configuration.',
+      {
+        cause: error
+      }
+    )
   }
 }

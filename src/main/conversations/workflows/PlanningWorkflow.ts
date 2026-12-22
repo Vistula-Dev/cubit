@@ -18,7 +18,7 @@ import {
   planningConversationInstructions
 } from '../prompts/planningConversationPrompt.ts'
 import { repositoryStatus } from '../../repository/workspaceChanges.ts'
-import { UserFacingError, userMessage } from '../../UserFacingError.ts'
+import { UserFacingError, reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
 import { appendToTimeline } from '../../workItems/WorkItemRuns.ts'
 import { nextOrdering } from '../../workItems/workItemCommands.ts'
 import { rejectChange } from '../../persistence/SavedState.ts'
@@ -157,20 +157,16 @@ export class PlanningWorkflow {
     )
       throw new UserFacingError('Planning is already starting.')
     const runId = randomUUID()
-    runs.claim(runId)
-    try {
+    await runs.claimFor(runId, async () => {
       await session.selectTarget(request.planningTarget)
       await this.record(request.workItemId, {
         type: 'planning_requested',
         description: 'Planning requested.',
         payload: { estimateTarget: request.estimateTarget, planningTarget: request.planningTarget }
       })
-    } catch (error) {
-      runs.release(runId)
-      throw error
-    }
+    })
     const controller = new AbortController()
-    const done = this.run(session, request, runId, controller.signal).catch(() => undefined)
+    const done = this.run(session, request, runId, controller.signal).catch(reportUnexpectedError)
     this.tasks.set(session.id, { controller, done })
     const conversation = session.projection()
     dependencies.emit({ conversation })

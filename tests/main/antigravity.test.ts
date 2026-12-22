@@ -6,6 +6,7 @@ import test from 'node:test'
 import { z } from 'zod'
 import { AntigravityProcess } from '../../src/main/providers/antigravity/AntigravityProcess.ts'
 import {
+  acpPermissionOutcome,
   extractCommandActions,
   type TrackedAcpToolCall
 } from '../../src/main/providers/antigravity/antigravityItems.ts'
@@ -911,4 +912,21 @@ test('extractCommandActions classifies directory listing tools as listFiles', ()
   assert.deepEqual(extractCommandActions(searchTool), [
     { type: 'search', command: 'grep_search src', path: 'src', query: 'Antigravity' }
   ])
+})
+
+test('allowing a request once never picks a lasting permission or a rejection', () => {
+  const request = (...kinds: string[]): Parameters<typeof acpPermissionOutcome>[0] => ({
+    sessionId: 'session',
+    toolCall: { toolCallId: 'tool' },
+    options: kinds.map((kind) => ({ optionId: kind, name: kind, kind }))
+  })
+  const cancelled = { outcome: { outcome: 'cancelled' } }
+  assert.deepEqual(
+    acpPermissionOutcome(request('reject_once', 'allow_always', 'allow_once'), true),
+    {
+      outcome: { outcome: 'selected', optionId: 'allow_once' }
+    }
+  )
+  assert.deepEqual(acpPermissionOutcome(request('reject_once', 'allow_always'), true), cancelled)
+  assert.deepEqual(acpPermissionOutcome(request('allow_once'), false), cancelled)
 })

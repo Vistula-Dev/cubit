@@ -71,18 +71,19 @@ export class ClaudeCodeTurn {
   constructor(options: ClaudeCodeTurnOptions) {
     this.id = options.turnId
     this.options = options
-    this.child = new OwnedProcess(
-      options.executable,
-      options.args,
-      options.env,
-      options.cwd,
-      (value) => this.receive(value),
-      () =>
+    const { executable, args, env, cwd } = options
+    this.child = new OwnedProcess({
+      executable,
+      args,
+      env,
+      cwd,
+      output: (value) => this.receive(value),
+      onExit: () =>
         this.finish(
           this.interruptRequested ? 'interrupted' : 'failed',
           this.interruptRequested ? undefined : 'Claude Code exited before completing the Turn.'
         )
-    )
+    })
     try {
       this.child.send({ type: 'user', message: { role: 'user', content: options.content } })
     } catch (error) {
@@ -100,15 +101,11 @@ export class ClaudeCodeTurn {
     if (this.finished || this.interruptRequested) return
     this.interruptRequested = true
     for (const id of [...this.permissions.keys()]) this.respond(id, false)
-    try {
-      this.child.send({
-        type: 'control_request',
-        request_id: `interrupt-${this.id}`,
-        request: { subtype: 'interrupt' }
-      })
-    } catch {
-      void this.child.stop()
-    }
+    this.child.reply({
+      type: 'control_request',
+      request_id: `interrupt-${this.id}`,
+      request: { subtype: 'interrupt' }
+    })
     this.interruptTimer = setTimeout(() => void this.child.stop(), 5000)
   }
 
@@ -133,14 +130,10 @@ export class ClaudeCodeTurn {
   }
 
   private control(requestId: string, response: object): void {
-    try {
-      this.child.send({
-        type: 'control_response',
-        response: { subtype: 'success', request_id: requestId, response }
-      })
-    } catch {
-      /* The process already exited; its exit finishes the Turn. */
-    }
+    this.child.reply({
+      type: 'control_response',
+      response: { subtype: 'success', request_id: requestId, response }
+    })
   }
 
   private ids(): { threadId: string; turnId: string } {
@@ -301,18 +294,10 @@ export class ClaudeCodeTurn {
   private controlRequest(line: Extract<ClaudeStreamLine, { type: 'control_request' }>): void {
     const request = claudeCanUseToolSchema.safeParse(line.request)
     if (!request.success) {
-      try {
-        this.child.send({
-          type: 'control_response',
-          response: {
-            subtype: 'error',
-            request_id: line.request_id,
-            error: 'Unsupported request'
-          }
-        })
-      } catch {
-        /* The process already exited. */
-      }
+      this.child.reply({
+        type: 'control_response',
+        response: { subtype: 'error', request_id: line.request_id, error: 'Unsupported request' }
+      })
       return
     }
     const { tool_name: name, input, tool_use_id: toolUseId, description } = request.data
@@ -329,8 +314,7 @@ export class ClaudeCodeTurn {
     if (
       kind === 'fileChange' &&
       (this.options.sandbox === 'read-only' ||
-        (this.options.sandbox === 'workspace-write' &&
-          !isInsideWorkspace(this.options.cwd, toolFilePath(block))))
+        !isInsideWorkspace(this.options.cwd, toolFilePath(block)))
     )
       return deny()
     const id = `claude:${this.id}:${++this.permissionSequence}`

@@ -33,14 +33,14 @@ export function getReviewChecks(timeline: readonly WorkItemTimelineEntry[]): Rev
   })
 }
 
+const reviewMarker = /<!--\s*cubit-review-changes:\s*(required|none)\s*-->/gi
+
 export function reviewNeedsImplementationChanges(
   conversation: Pick<Conversation, 'purpose' | 'turns'>
 ): boolean {
   const turn = conversation.turns.at(-1)
   if (conversation.purpose !== 'review' || turn?.status !== 'completed') return false
-  const status = Array.from(
-    turn.assistantText.matchAll(/<!--\s*cubit-review-changes:\s*(required|none)\s*-->/gi)
-  ).at(-1)?.[1]
+  const status = [...turn.assistantText.matchAll(reviewMarker)].at(-1)?.[1]
   if (status) return status.toLowerCase() === 'required'
   return turn.assistantText
     .split(/^#{1,6}[ \t]+/m)
@@ -70,5 +70,5 @@ export function reviewNeedsImplementationChanges(
 }
 
 export function getReviewMessage(text: string): string {
-  return text.replace(/<!--\s*cubit-review-changes:\s*(?:required|none)\s*-->/g, '').trimEnd()
+  return text.replace(reviewMarker, '').trimEnd()
 }

@@ -16,7 +16,7 @@ export interface ProviderChildOptions {
   maxLineLength?: number
   /** Receives every line of output that is not empty. Throwing stops the process. */
   onLine?: (line: string) => void
-  onExit: () => void
+  onExit?: () => void
 }
 
 /** One provider child process: its lines of output, its pending requests and its termination. */
@@ -43,7 +43,7 @@ export class ProviderChild {
         this.ended = true
         this.exitCode = code
         this.pending.rejectAll(`${name} process exited. Refresh to reconnect.`)
-        options.onExit()
+        options.onExit?.()
         resolve()
       })
     })
@@ -68,6 +68,11 @@ export class ProviderChild {
     if (!this.running || this.stopping)
       throw new UserFacingError(`${this.options.name} is stopped.`)
     this.child.stdin.write(JSON.stringify(value) + '\n')
+  }
+
+  /** Writes a message that no longer matters once the process has stopped, such as an answer. */
+  writeIfRunning(value: unknown): void {
+    if (this.running && !this.stopping) this.write(value)
   }
 
   endInput(): void {

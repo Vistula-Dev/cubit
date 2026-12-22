@@ -6,6 +6,7 @@ import {
   PersistenceService,
   type PersistedAppState
 } from '../../src/main/persistence/PersistenceService.ts'
+import { projectSchema } from '../../src/shared/projects.ts'
 
 const directories: string[] = []
 
@@ -14,6 +15,26 @@ export function temporaryPersistence(): PersistenceService {
   const directory = mkdtempSync(join(tmpdir(), 'cubit-test-state-'))
   directories.push(directory)
   return new PersistenceService(directory)
+}
+
+/** Saves a Project, which its Conversations need in order to be saved. */
+export async function saveProject(
+  persistence: PersistenceService,
+  id: string,
+  repositoryLocation: string
+): Promise<void> {
+  const project = projectSchema.parse({
+    id,
+    name: 'Project',
+    description: '',
+    color: 'var(--color-project-1)',
+    repositoryLocation
+  })
+  const saved = await persistence.update((state) => ({
+    ok: true,
+    value: { ...state, projects: [...state.projects, project] }
+  }))
+  if (!saved.ok) throw new Error(saved.error.message)
 }
 
 /** What a service has saved, or an error if it cannot be read. */

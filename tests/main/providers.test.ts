@@ -175,14 +175,13 @@ test('JSON-lines subprocess validates fragmented UTF-8, discards secret diagnost
       for (const byte of result) process.stdout.write(Buffer.from([byte]));
     });
   `
-  const child = new OwnedProcess(
-    process.execPath,
-    ['-e', script],
-    process.env,
-    tmpdir(),
-    true,
-    () => {}
-  )
+  const child = new OwnedProcess({
+    executable: process.execPath,
+    args: ['-e', script],
+    env: process.env,
+    cwd: tmpdir(),
+    output: 'rpc'
+  })
   try {
     assert.deepEqual(await child.request('echo', {}, z.object({ name: z.string() })), {
       name: '模型'
@@ -204,17 +203,16 @@ test('JSON-lines subprocess validates fragmented UTF-8, discards secret diagnost
 
 test('invalid and oversized JSON-lines terminate the subprocess and reject pending work', async () => {
   for (const output of ["'not-json\\n'", "'x'.repeat(5 * 1024 * 1024)"]) {
-    const child = new OwnedProcess(
-      process.execPath,
-      [
+    const child = new OwnedProcess({
+      executable: process.execPath,
+      args: [
         '-e',
         `process.stdin.once('data',()=>process.stdout.write(${output})); setInterval(()=>{},1000)`
       ],
-      process.env,
-      tmpdir(),
-      true,
-      () => {}
-    )
+      env: process.env,
+      cwd: tmpdir(),
+      output: 'rpc'
+    })
     try {
       await assert.rejects(child.request('read', {}, z.object({})), /invalid or oversized/)
       await child.stop()
@@ -226,14 +224,13 @@ test('invalid and oversized JSON-lines terminate the subprocess and reject pendi
 })
 
 test('spawn failure is bounded and safe', async () => {
-  const child = new OwnedProcess(
-    join(tmpdir(), 'missing-cubit-executable'),
-    [],
-    process.env,
-    tmpdir(),
-    true,
-    () => {}
-  )
+  const child = new OwnedProcess({
+    executable: join(tmpdir(), 'missing-cubit-executable'),
+    args: [],
+    env: process.env,
+    cwd: tmpdir(),
+    output: 'rpc'
+  })
   await assert.rejects(child.request('read', {}, z.object({})), /stopped|launch|exited/)
   await child.stop()
 })
@@ -246,14 +243,13 @@ test('stopping a runtime also terminates its child processes', async () => {
       process.stdout.write(JSON.stringify({id,result:{pid:child.pid}})+'\\n');
     });
   `
-  const runtime = new OwnedProcess(
-    process.execPath,
-    ['-e', script],
-    process.env,
-    tmpdir(),
-    true,
-    () => {}
-  )
+  const runtime = new OwnedProcess({
+    executable: process.execPath,
+    args: ['-e', script],
+    env: process.env,
+    cwd: tmpdir(),
+    output: 'rpc'
+  })
   let pid: number | undefined
   try {
     pid = (await runtime.request('child', {}, z.object({ pid: z.number() }))).pid

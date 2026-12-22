@@ -1,5 +1,5 @@
 import type { Run } from './runs.ts'
-import type { WorkItemTimelineEntry } from './workItemTimeline.ts'
+import { getCurrentWorkItemTimeline, type WorkItemTimelineEntry } from './workItemTimeline.ts'
 
 export const workItemLifecycleStates = [
   'draft',
@@ -51,7 +51,12 @@ export function getWorkItemLifecycle(
     }
   }
   const run = runs.at(-1)
-  if (run && state !== 'completed' && state !== 'draft' && run.status !== 'completed')
-    return 'implementing'
-  return state
+  // An unfinished Run from before the Work Item returned to Draft no longer counts.
+  const isRunning =
+    !!run &&
+    run.status !== 'completed' &&
+    getCurrentWorkItemTimeline(timeline).some(
+      ({ type, agentRunId }) => type === 'implementation_started' && agentRunId === run.id
+    )
+  return isRunning && state !== 'completed' ? 'implementing' : state
 }

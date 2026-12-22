@@ -33,7 +33,8 @@ export class ProviderStore {
     } catch (error) {
       if (errorCode(error) !== 'ENOENT')
         throw new UserFacingError(
-          'Provider settings could not be loaded. Check providers.json in the application data directory.'
+          'Provider settings could not be loaded. Check providers.json in the application data directory.',
+          { cause: error }
         )
     }
   }
@@ -58,8 +59,10 @@ export class ProviderStore {
       const credential = this.storage.decryptString(Buffer.from(this.data.credential, 'base64'))
       this.secrets.add(credential)
       return credential
-    } catch {
-      throw new UserFacingError('Saved credential could not be decrypted. Import it again.')
+    } catch (error) {
+      throw new UserFacingError('Saved credential could not be decrypted. Import it again.', {
+        cause: error
+      })
     }
   }
 

@@ -195,8 +195,7 @@ export class ImplementationWorkflow {
           }
         : {})
     }
-    runs.claim(run.id)
-    try {
+    return runs.claimFor(run.id, async () => {
       await store.updateItem(item.id, (current) =>
         changeRun(current, prior.id, (saved) =>
           saved.finishedAt
@@ -204,17 +203,14 @@ export class ImplementationWorkflow {
             : { ...saved, status: 'cancelled', finishedAt: new Date().toISOString() }
         )
       )
-    } catch (error) {
-      runs.release(run.id)
-      throw error
-    }
-    methods.unblock(session.id)
-    return this.startRun(
-      session,
-      item.id,
-      run,
-      `Continue the accepted Implementation Plan using this newly reviewed method. Preserve all existing workspace work. Never create commits or interact with remotes.\n\n${approvedImplementationPlan(item)}`
-    )
+      methods.unblock(session.id)
+      return this.startRun(
+        session,
+        item.id,
+        run,
+        `Continue the accepted Implementation Plan using this newly reviewed method. Preserve all existing workspace work. Never create commits or interact with remotes.\n\n${approvedImplementationPlan(item)}`
+      )
+    })
   }
 
   private async implementFirstPlan(
@@ -229,11 +225,7 @@ export class ImplementationWorkflow {
     models.require(target)
     const { projectId, title } = planning.projection()
     const runId = randomUUID()
-    runs.claim(runId)
-    let run: Run
-    let session: RuntimeConversation
-    let plan: string | null
-    try {
+    return runs.claimFor(runId, async () => {
       const cwd = await dependencies.prepareWorkItemDirectory(workItemId)
       const { executionInput } = await store.item(workItemId)
       const method = await methods.prepare(planning, {
@@ -243,25 +235,22 @@ export class ImplementationWorkflow {
         target
       })
       await this.savePlan(planning, proposalId)
-      run = newRun(runId, target, { method, executionInput: structuredClone(executionInput) })
-      session =
+      const run = newRun(runId, target, { method, executionInput: structuredClone(executionInput) })
+      const session =
         existing ??
         (await sessions.addForWorkItem(projectId, target, {
           workItemId,
           purpose: 'implementation',
           title: `${title} - Implementation`
         }))
-      plan = approvedImplementationPlan(await store.item(workItemId))
-    } catch (error) {
-      runs.release(runId)
-      throw error
-    }
-    return this.startRun(
-      session,
-      workItemId,
-      run,
-      `${promptTasks.implementation} in the current Work Item Workspace. Never create commits or interact with remotes.\n\n${plan}`
-    )
+      const plan = approvedImplementationPlan(await store.item(workItemId))
+      return this.startRun(
+        session,
+        workItemId,
+        run,
+        `${promptTasks.implementation} in the current Work Item Workspace. Never create commits or interact with remotes.\n\n${plan}`
+      )
+    })
   }
 
   private async implementRevisedPlan(
@@ -275,9 +264,7 @@ export class ImplementationWorkflow {
     const { target } = run.profile
     models.require(target)
     await diffs.settled(implementation.id)
-    runs.claim(run.id)
-    let plans: PlanProposal[]
-    try {
+    return runs.claimFor(run.id, async () => {
       await methods.prepare(planning, {
         cwd: await dependencies.prepareWorkItemDirectory(workItemId),
         slot: 'implementation',
@@ -285,18 +272,14 @@ export class ImplementationWorkflow {
         target
       })
       await this.savePlan(planning, proposalId)
-      plans = getSavedPlans(await store.item(workItemId)).slice(-2)
-    } catch (error) {
-      runs.release(run.id)
-      throw error
-    }
-    const [previous, revised] = plans
-    return this.continueRun(
-      implementation,
-      workItemId,
-      run,
-      `The user accepted a revised Implementation Plan. Treat it as a request for follow-up changes. Compare it with the previously accepted plan and focus on the differences, preserving existing work.\n\nPrevious plan:\n${revised ? previous.content : '(none)'}\n\nRevised plan:\n${(revised ?? previous).content}`
-    )
+      const [previous, revised] = getSavedPlans(await store.item(workItemId)).slice(-2)
+      return this.continueRun(
+        implementation,
+        workItemId,
+        run,
+        `The user accepted a revised Implementation Plan. Treat it as a request for follow-up changes. Compare it with the previously accepted plan and focus on the differences, preserving existing work.\n\nPrevious plan:\n${revised ? previous.content : '(none)'}\n\nRevised plan:\n${(revised ?? previous).content}`
+      )
+    })
   }
 
   /** Saves the acceptance of a proposal after checking that it is still the current one. */
@@ -569,7 +552,8 @@ async function acceptedChanges(
     return await repositoryChanges(cwd, baseCommit)
   } catch (error) {
     throw new UserFacingError(
-      `Implementation commit ${commit} was created, but Cubit could not finish acceptance. Do not retry acceptance until the commit and workspace have been inspected. ${error instanceof WorkspaceGitError ? error.message : 'Check the repository.'}`
+      `Implementation commit ${commit} was created, but Cubit could not finish acceptance. Do not retry acceptance until the commit and workspace have been inspected. ${error instanceof WorkspaceGitError ? error.message : 'Check the repository.'}`,
+      { cause: error }
     )
   }
 }

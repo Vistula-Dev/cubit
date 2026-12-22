@@ -118,6 +118,23 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
       'cubit/work-item-2'
     )
     assert.equal(secondWorkspace, persistence.workspaceDirectory(secondId, 'work-item-2'))
+
+    // Only a branch that contains the recorded base may stand in for the recorded one.
+    const inSecond = (...args: string[]): Promise<unknown> =>
+      execute('git', args, { cwd: secondWorkspace, windowsHide: true })
+    await inSecond('checkout', '-b', 'continued')
+    assert.equal(await projects.workspaces.directory(secondId), secondWorkspace)
+    await inSecond('checkout', '--orphan', 'unrelated')
+    await inSecond(
+      ...['-c', 'user.name=Test', '-c', 'user.email=test@example.com'],
+      ...['commit', '-m', 'unrelated']
+    )
+    await assert.rejects(
+      projects.workspaces.directory(secondId),
+      /no longer matches its recorded branch and base/
+    )
+    await rm(secondWorkspace, { recursive: true, force: true, maxRetries: 3 })
+    await assert.rejects(projects.workspaces.directory(secondId), /Workspace is unavailable/)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

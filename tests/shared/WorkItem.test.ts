@@ -4,6 +4,8 @@ import {
   getCurrentWorkItemTimeline,
   type WorkItemTimelineEntryInput
 } from '../../src/shared/workItemTimeline.ts'
+import { newRun } from '../../src/main/workItems/WorkItemRuns.ts'
+import { getWorkItemLifecycle } from '../../src/shared/workItemLifecycle.ts'
 import { workItem } from '../support/workItem.ts'
 
 /** The lifecycle state after creation and after each following entry. */
@@ -127,4 +129,28 @@ test('keeps pre-reset events only as historical records', () => {
     ['moved_to_draft']
   )
   assert.equal(item.lifecycleState, 'draft')
+})
+
+test('an unfinished Run counts only until the Work Item returns to Draft', () => {
+  const run = newRun(crypto.randomUUID(), { providerId: 'codex', modelId: 'gpt-5', effort: null })
+  const failed = { ...run, status: 'failed' as const }
+  const started = {
+    type: 'implementation_started' as const,
+    agentRunId: run.id,
+    description: 'Implementation Run started.',
+    payload: { target: run.profile.target, executionLimits: run.profile.executionLimits }
+  }
+  const target = run.profile.target
+  const replanned = {
+    type: 'planning_requested' as const,
+    description: 'Planning requested.',
+    payload: { estimateTarget: target, planningTarget: target }
+  }
+  const lifecycle = (...entries: WorkItemTimelineEntryInput[]): string =>
+    getWorkItemLifecycle(workItem({ assistanceMode: true }, ...entries).timeline, [failed])
+  assert.equal(lifecycle(started, replanned), 'implementing')
+  assert.equal(
+    lifecycle(started, { type: 'moved_to_draft', description: 'Reset to Draft.' }, replanned),
+    'planning'
+  )
 })

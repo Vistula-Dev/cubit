@@ -21,7 +21,6 @@ export interface ReadOnlyConnection {
 }
 
 export interface ReadOnlyRunInput {
-  artifactLabel: string
   cwd: string
   developerInstructions: string
   effort?: string
@@ -30,26 +29,20 @@ export interface ReadOnlyRunInput {
   outputSchema?: object
   port?: number
   provider: ProviderId
-  purpose: 'difficulty_estimate'
   resultPrompt: string
   runId: string
-  threadSource: string
   workItemId: string
-}
-
-export interface ReadOnlyRunResult {
-  assistantText: string
-  toolCalls: RuntimeCommandExecution[]
 }
 
 interface ActiveTurn {
   assistantText: string
-  completed: Promise<void>
   failure?: string
   finish: (error?: Error) => void
   id?: string
 }
 
+/** What the one kind of read-only run produces, as named in messages. */
+const artifact = 'difficulty estimate'
 const timeoutMs = 180_000
 const readOnlyThreadStartSchema = threadStartSchema.extend({
   thread: z.object({
@@ -131,8 +124,7 @@ function showsRepositoryContent(
 async function assertRepositoryInspected(
   toolCalls: RuntimeCommandExecution[],
   cwd: string,
-  agent: string,
-  artifactLabel: string
+  agent: string
 ): Promise<void> {
   const completed = toolCalls.filter(({ status }) => status === 'completed')
   const listed = completed.some(({ commandActions }) =>
@@ -143,7 +135,7 @@ async function assertRepositoryInspected(
     )
   )
   if (!listed)
-    throw new UserFacingError(`${agent} did not list repository files before ${artifactLabel}.`)
+    throw new UserFacingError(`${agent} did not list repository files before ${artifact}.`)
   if (completed.some((toolCall) => showsRepositoryContent(resolve(cwd), toolCall))) return
   // A repository without tracked files has nothing to read, so listing it is enough evidence.
   const hasTrackedFiles = await git(cwd, ['ls-files']).then(
@@ -152,7 +144,7 @@ async function assertRepositoryInspected(
   )
   if (hasTrackedFiles)
     throw new UserFacingError(
-      `${agent} did not inspect relevant repository files before ${artifactLabel}.`
+      `${agent} did not inspect relevant repository files before ${artifact}.`
     )
 }
 
@@ -195,7 +187,7 @@ async function startReadOnlyThread(
       personality: 'none',
       sandbox: 'read-only',
       serviceName: 'cubit',
-      threadSource: input.threadSource
+      threadSource: 'cubit-difficulty-estimate'
     },
     readOnlyThreadStartSchema,
     15_000,
@@ -208,19 +200,16 @@ async function startReadOnlyThread(
     !matches(thread.model, input.model) ||
     !matches(thread.modelProvider, modelProvider)
   )
-    throw new UserFacingError(
-      `${agent} started the ${input.artifactLabel} with unexpected metadata.`
-    )
+    throw new UserFacingError(`${agent} started the ${artifact} with unexpected metadata.`)
   return thread.id
 }
 
-/** Lets an agent inspect a repository without changing it and then asks it for one result. */
+/** Lets an agent inspect a repository without changing it and returns its answer as text. */
 export async function runReadOnly(
   process: AgentRuntimeProcess,
   input: ReadOnlyRunInput,
-  signal: AbortSignal,
-  onToolCall: (toolCall: RuntimeCommandExecution) => void = () => {}
-): Promise<ReadOnlyRunResult> {
+  signal: AbortSignal
+): Promise<string> {
   // Local models run through Codex, so its name is the one to report for them.
   const local = !isHostedProvider(input.provider)
   const agent = providerNames[local ? 'codex' : input.provider]
@@ -244,22 +233,15 @@ export async function runReadOnly(
       active.finish(
         message.params.turn.status === 'completed'
           ? undefined
-          : turnFailure(
-              agent,
-              input.artifactLabel,
-              message.params.turn.error?.message ?? active.failure,
-              'complete'
-            )
+          : turnFailure(agent, message.params.turn.error?.message ?? active.failure, 'complete')
       )
       return true
     }
     if (!active || (active.id && message.params.turnId !== active.id)) return false
     active.id = message.params.turnId
     if (message.method === 'item/completed') {
-      if (message.params.item.type === 'commandExecution') {
-        toolCalls.push(message.params.item)
-        onToolCall(message.params.item)
-      } else active.assistantText = message.params.item.text
+      if (message.params.item.type === 'commandExecution') toolCalls.push(message.params.item)
+      else active.assistantText = message.params.item.text
       return true
     }
     if (message.method === 'item/commandExecution/requestApproval') {
@@ -278,30 +260,21 @@ export async function runReadOnly(
         .catch(() => undefined)
   }
   const cancel = (): void =>
-    interrupt(new UserFacingError(`${agent} ${input.artifactLabel} generation was cancelled.`))
+    interrupt(new UserFacingError(`${agent} ${artifact} generation was cancelled.`))
   const timer = setTimeout(
-    () => interrupt(new UserFacingError(`${agent} ${input.artifactLabel} generation timed out.`)),
+    () => interrupt(new UserFacingError(`${agent} ${artifact} generation timed out.`)),
     timeoutMs
   )
   signal.addEventListener('abort', cancel, { once: true })
 
   const runTurn = async (text: string, outputSchema?: object): Promise<string> => {
     if (terminalError) throw terminalError
-    let settled = false
-    let settle!: (error?: Error) => void
+    let finish!: ActiveTurn['finish']
     const completed = new Promise<void>((resolve, reject) => {
-      settle = (error) => (error ? reject(error) : resolve())
+      finish = (error) => (error ? reject(error) : resolve())
     })
     void completed.catch(() => undefined)
-    const current: ActiveTurn = {
-      assistantText: '',
-      completed,
-      finish: (error) => {
-        if (settled) return
-        settled = true
-        settle(error)
-      }
-    }
+    const current: ActiveTurn = { assistantText: '', finish }
     active = current
     try {
       const started = await process.request(
@@ -311,7 +284,7 @@ export async function runReadOnly(
           input: [{ type: 'text', text }],
           responsesapiClientMetadata: {
             agent_run_id: input.runId,
-            purpose: input.purpose,
+            purpose: 'difficulty_estimate',
             work_item_id: input.workItemId
           },
           ...(input.effort ? { effort: input.effort } : {}),
@@ -322,15 +295,13 @@ export async function runReadOnly(
         signal
       )
       if (current.id && current.id !== started.turn.id)
-        throw new UserFacingError(
-          `${agent} returned mismatched ${input.artifactLabel} Turn events.`
-        )
+        throw new UserFacingError(`${agent} returned mismatched ${artifact} Turn events.`)
       current.id = started.turn.id
       if (started.turn.status !== 'inProgress')
         current.finish(
           started.turn.status === 'completed'
             ? undefined
-            : turnFailure(agent, input.artifactLabel, started.turn.error?.message, 'start')
+            : turnFailure(agent, started.turn.error?.message, 'start')
         )
       await completed
       return current.assistantText
@@ -341,9 +312,8 @@ export async function runReadOnly(
 
   try {
     await runTurn(input.inspectionPrompt)
-    await assertRepositoryInspected(toolCalls, input.cwd, agent, input.artifactLabel)
-    const assistantText = await runTurn(input.resultPrompt, input.outputSchema)
-    return { assistantText, toolCalls }
+    await assertRepositoryInspected(toolCalls, input.cwd, agent)
+    return await runTurn(input.resultPrompt, input.outputSchema)
   } finally {
     clearTimeout(timer)
     signal.removeEventListener('abort', cancel)
@@ -354,16 +324,11 @@ export async function runReadOnly(
   }
 }
 
-function turnFailure(
-  agent: string,
-  artifactLabel: string,
-  detail: string | undefined,
-  phase: string
-): Error {
+function turnFailure(agent: string, detail: string | undefined, phase: string): Error {
   const message = detail?.replace(/\s+/g, ' ').trim().slice(0, 220)
   return new UserFacingError(
     message
-      ? `${agent} could not ${phase} the ${artifactLabel}: ${message}`
-      : `${agent} did not ${phase} the ${artifactLabel} Turn.`
+      ? `${agent} could not ${phase} the ${artifact}: ${message}`
+      : `${agent} did not ${phase} the ${artifact} Turn.`
   )
 }

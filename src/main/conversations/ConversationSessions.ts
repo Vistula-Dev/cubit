@@ -4,7 +4,7 @@ import type {
   ConversationReply
 } from '../../shared/conversations.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
-import { UserFacingError } from '../UserFacingError.ts'
+import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
 import { rejectChange, type SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { replaceRecord, toRecord } from './conversationRecords.ts'
@@ -114,7 +114,7 @@ export class ConversationSessions {
   close(id: string): void {
     this.sessions.get(id)?.dispose()
     this.sessions.delete(id)
-    void this.dependencies.persistence.deleteAttachments(id).catch(() => undefined)
+    void this.dependencies.persistence.deleteAttachments(id).catch(reportUnexpectedError)
   }
 
   closeWhere(matches: (conversation: Conversation) => boolean): void {
@@ -137,11 +137,7 @@ export class ConversationSessions {
         this.sessions.delete(id)
         return rejectChange('The Work Item was deleted.')
       }
-      if (
-        projectId &&
-        state.projects.length > 0 &&
-        !state.projects.some((project) => project.id === projectId)
-      ) {
+      if (projectId && !state.projects.some((project) => project.id === projectId)) {
         this.sessions.delete(id)
         return rejectChange('The Project was deleted.')
       }

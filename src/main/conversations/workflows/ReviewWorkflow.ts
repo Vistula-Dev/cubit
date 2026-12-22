@@ -28,7 +28,7 @@ import {
   repositoryChanges,
   snapshotTree
 } from '../../repository/workspaceChanges.ts'
-import { UserFacingError, userMessage } from '../../UserFacingError.ts'
+import { UserFacingError, reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
 import { appendToTimeline, changeRun, newRun } from '../../workItems/WorkItemRuns.ts'
 import { generateReviewChanges } from './generateReviewChanges.ts'
 import { mergeLocalReview } from './mergeLocalReview.ts'
@@ -74,8 +74,7 @@ export class ReviewWorkflow {
     const { workItemId } = source
     if (!workItemId) throw new UserFacingError('Conversation is not bound to a Work Item.')
     const run = newRun(randomUUID(), target)
-    runs.claim(run.id)
-    try {
+    return runs.claimFor(run.id, async () => {
       const session =
         sessions.forWorkItem(workItemId, 'review') ??
         (await sessions.addForWorkItem(source.projectId, target, {
@@ -100,11 +99,10 @@ export class ReviewWorkflow {
         )
       )
       sessions.beginChange(session.id)
-      await sessions.announce(session)
       const controller = new AbortController()
       this.controllers.set(session.id, controller)
       const task = this.checkAndReport(session, workItemId, run, controller.signal)
-        .catch(() => undefined)
+        .catch(reportUnexpectedError)
         .finally(() => {
           sessions.endChange(session.id)
           this.controllers.delete(session.id)
@@ -112,10 +110,7 @@ export class ReviewWorkflow {
         })
       this.tasks.set(session.id, task)
       return session
-    } catch (error) {
-      runs.release(run.id)
-      throw error
-    }
+    })
   }
 
   /** Continues the Review Conversation with a message from the user. */
@@ -327,6 +322,7 @@ export class ReviewWorkflow {
   ): Promise<void> {
     const { sessions, store, runs, dependencies } = this.context
     try {
+      await sessions.announce(session)
       const { checks } = await store.project(session.projectId)
       const cwd = await dependencies.workItemDirectory(workItemId)
       await this.runChecks(workItemId, run.id, checks, cwd, signal)
@@ -418,10 +414,7 @@ export class ReviewWorkflow {
         saveAttachments: (turnId, attachments) =>
           dependencies.persistence.saveAttachments(session.id, turnId, attachments)
       })
-      void session
-        .whenFinished()
-        .finally(discard)
-        .catch(() => undefined)
+      void session.whenFinished().finally(discard).catch(reportUnexpectedError)
     } catch (error) {
       await discard()
       throw error

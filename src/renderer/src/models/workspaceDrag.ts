@@ -59,7 +59,6 @@ export function dropWorkspaceTab(
     return current
   }
   const source = 'tabId' in drag ? session.tabs.find(({ id }) => id === drag.tabId) : undefined
-  if ('groupId' in drag) return session
   if ('tabId' in drag && !source) return session
   if (source && !copy) return moveTab(session, source.id, groupId, beforeId, side, newGroupId)
   const content = 'content' in drag ? drag.content : source!.content

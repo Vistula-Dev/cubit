@@ -94,7 +94,7 @@ export async function runIdeaPrompt<T extends z.ZodType>(
   validate?: (result: z.output<T>) => void
 ): Promise<z.output<T>> {
   let feedback = ''
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     try {
       const request = feedback
         ? prompt.replace('\nContext:\n', () => `${feedback}\nContext:\n`)
@@ -104,12 +104,11 @@ export async function runIdeaPrompt<T extends z.ZodType>(
       return result
     } catch (error) {
       if (!(error instanceof InvalidIdeaResponse)) throw error
-      if (attempt === 2)
+      if (attempt === 3)
         throw new UserFacingError(`${stage}: Invalid response after 3 attempts. ${error.message}`)
       feedback = `\nThe previous response was invalid: ${error.message.slice(0, 120)} Return a complete JSON object matching the schema exactly.`
     }
   }
-  throw new UserFacingError(`${stage}: Could not generate a valid response.`)
 }
 
 async function runIdeaPromptOnce<T extends z.ZodType>(

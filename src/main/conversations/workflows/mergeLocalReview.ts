@@ -48,18 +48,21 @@ export async function mergeLocalReview(
   } catch (error) {
     if (errorCode(error) !== 1)
       throw new UserFacingError(
-        'Could not check the local merge. Check the Git installation and repository, then retry.'
+        'Could not check the local merge. Check the Git installation and repository, then retry.',
+        { cause: error }
       )
     throw new UserFacingError(
-      'The Work Item cannot be merged cleanly into its source branch. Resolve the merge manually, then retry Review completion.'
+      'The Work Item cannot be merged cleanly into its source branch. Resolve the merge manually, then retry Review completion.',
+      { cause: error }
     )
   }
   await verifyLocalCheckout(repository, sourceBranch, head)
   try {
     await git(repository, ['merge', '--no-edit', '--', commit])
-  } catch {
+  } catch (error) {
     throw new UserFacingError(
-      'The local merge failed. Inspect the Project repository and resolve any merge before retrying.'
+      'The local merge failed. Inspect the Project repository and resolve any merge before retrying.',
+      { cause: error }
     )
   }
 }

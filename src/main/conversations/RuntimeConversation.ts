@@ -772,13 +772,7 @@ export class RuntimeConversation {
     if (!turn || !this.active) return
     try {
       this.declinePendingElicitations()
-      for (const { requestId } of this.pendingPermissions.values()) {
-        try {
-          this.process?.decline(requestId)
-        } catch {
-          /* The provider may have exited before cancellation finished. */
-        }
-      }
+      for (const { requestId } of this.pendingPermissions.values()) this.process?.decline(requestId)
       this.pendingPermissions.clear()
       for (const activity of turn.activities)
         if (activity.status === 'pending') {
@@ -845,11 +839,7 @@ export class RuntimeConversation {
     const activities = this.record.turns.at(-1)?.activities
     const now = new Date().toISOString()
     for (const [activityId, { requestId }] of this.pendingElicitations) {
-      try {
-        this.process?.declineElicitation(requestId)
-      } catch {
-        /* The provider already stopped; retained state still fails closed. */
-      }
+      this.process?.declineElicitation(requestId)
       const activity = activities?.find(({ id }) => id === activityId)
       if (activity?.status === 'pending') {
         activity.status = 'declined'
@@ -1072,10 +1062,5 @@ function promptWithHistory(turns: ConversationTurnRecord[], request: string): st
 }
 
 function stringifyDetail(value: unknown): string {
-  if (value === undefined) return ''
-  try {
-    return JSON.stringify(value, null, 2).slice(0, conversationTextMax)
-  } catch {
-    return ''
-  }
+  return value === undefined ? '' : JSON.stringify(value, null, 2).slice(0, conversationTextMax)
 }

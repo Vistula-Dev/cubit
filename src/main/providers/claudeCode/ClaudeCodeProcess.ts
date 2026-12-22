@@ -68,6 +68,8 @@ interface ClaudeThread {
 
 export interface ClaudeCodeProcessOptions {
   executable: string
+  /** Arguments that come before those of every Turn. */
+  args?: string[]
   env: NodeJS.ProcessEnv
   configDirectory: string
 }
@@ -211,6 +213,7 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
       throw new UserFacingError('Claude Code Thread already has an active Turn.')
     const sandbox: RuntimeSandbox = resolveRuntimeSandbox(params.sandboxPolicy, thread.sandbox)
     const args = [
+      ...(this.options.args ?? []),
       '--print',
       '--verbose',
       '--input-format',

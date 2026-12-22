@@ -35,7 +35,7 @@ export async function requestLocalServer<T>(
           }
         : {})
     })
-    if (!response.ok || !response.body) throw new Error()
+    if (!response.ok || !response.body) throw new Error(`HTTP status ${response.status}`)
     const reader = response.body.getReader()
     const chunks: Uint8Array[] = []
     let size = 0
@@ -44,16 +44,17 @@ export async function requestLocalServer<T>(
         const { done, value } = await reader.read()
         if (done) break
         size += value.byteLength
-        if (size > responseMaxBytes) throw new Error()
+        if (size > responseMaxBytes) throw new Error('Oversized response')
         chunks.push(value)
       }
     } finally {
       await reader.cancel()
     }
     return schema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-  } catch {
+  } catch (error) {
     throw new UserFacingError(
-      'Provider did not return a valid local response. Check its port and version.'
+      'Provider did not return a valid local response. Check its port and version.',
+      { cause: error }
     )
   }
 }
@@ -71,9 +72,11 @@ export async function waitForLocalServer<T>(
     assertStarting()
     try {
       return await read()
-    } catch {
+    } catch (error) {
       if (Date.now() >= deadline)
-        throw new UserFacingError(`${name} startup timed out. Check that its port is free.`)
+        throw new UserFacingError(`${name} startup timed out. Check that its port is free.`, {
+          cause: error
+        })
     }
     await delay(250, undefined, { signal })
   }

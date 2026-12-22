@@ -215,18 +215,15 @@ export class ProviderManager {
     }
   }
 
-  /** Connects a runtime that may only read `cwd`. The caller closes the connection. */
+  /**
+   * Connects the runtime of a read-only run, which the caller closes. The restriction itself comes
+   * from `runReadOnly`: hosted providers share the process that also serves writing Turns.
+   */
   async connectReadOnly(
     target: ConversationModelTarget,
     cwd: string,
     signal: AbortSignal
   ): Promise<ReadOnlyConnection> {
-    const provider = target.providerId
-    if (!isLocalProvider(provider)) {
-      await this.requireModel(target)
-      signal.throwIfAborted()
-      return { process: await this.ensureRuntimeProcess(provider, signal), close: async () => {} }
-    }
     const isDirectory =
       isAbsolute(cwd) &&
       (await stat(cwd).then(
@@ -235,6 +232,11 @@ export class ProviderManager {
       ))
     if (!isDirectory) throw new UserFacingError('Choose an existing absolute project directory.')
     await this.requireModel(target)
+    const provider = target.providerId
+    if (!isLocalProvider(provider)) {
+      signal.throwIfAborted()
+      return { process: await this.ensureRuntimeProcess(provider, signal), close: async () => {} }
+    }
     const { port } = this.store.config(provider)
     const metadata = await (
       provider === 'ollama' ? readOllamaModelMetadata : readLmStudioModelMetadata
@@ -285,7 +287,7 @@ export class ProviderManager {
 
   /**
    * Checks a provider, or joins the operation it is busy with. With `start`, a local server that
-   * does not run is started.
+   * does not run is started. Rejects when `externalSignal` aborts before the check is complete.
    */
   async check(id: ProviderId, start: boolean, externalSignal?: AbortSignal): Promise<void> {
     const runtime = this.runtimes[id]
@@ -347,6 +349,7 @@ export class ProviderManager {
     runtime.starting = start
     try {
       await operation
+      externalSignal?.throwIfAborted()
     } finally {
       runtime.operation = undefined
       runtime.starting = undefined
@@ -368,17 +371,17 @@ export class ProviderManager {
     args: string[],
     env: NodeJS.ProcessEnv
   ): OwnedProcess {
-    const child = new OwnedProcess(
-      requireExecutable(runtime),
+    const child = new OwnedProcess({
+      executable: requireExecutable(runtime),
       args,
       env,
-      homedir(),
-      id === 'codex',
-      () => {
+      cwd: homedir(),
+      output: id === 'codex' ? 'rpc' : 'ignore',
+      onExit: () => {
         if (id === 'codex') this.hooks.codexExited()
         this.processExited(runtime, child)
       }
-    )
+    })
     runtime.process = child
     runtime.status.connection = 'owned'
     return child

@@ -364,10 +364,8 @@ function EditorPlaceholder({
   const visible = useEditorState({
     editor,
     selector: ({ editor }) =>
-      Boolean(
-        editor?.isEmpty &&
-        editor.state.doc.content.content.every((node) => node.type.name === 'paragraph')
-      )
+      editor.isEmpty &&
+      editor.state.doc.content.content.every((node) => node.type.name === 'paragraph')
   })
   return visible ? (
     <span

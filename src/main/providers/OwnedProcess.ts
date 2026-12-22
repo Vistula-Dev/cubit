@@ -1,35 +1,28 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import type { z } from 'zod'
 import type { AgentRuntimeProcess, RuntimeMessageListener } from './AgentRuntimeProcess.ts'
-import { ProviderChild } from './ProviderChild.ts'
+import { ProviderChild, type ProviderChildOptions } from './ProviderChild.ts'
 import { rpcMessageSchema } from './runtimeMessages.ts'
 
-/** Receives every parsed JSON line instead of the built-in JSON-RPC handling. */
-export type JsonLineReader = (value: unknown) => void
+interface OwnedProcessOptions extends Pick<
+  ProviderChildOptions,
+  'executable' | 'args' | 'env' | 'cwd' | 'onExit'
+> {
+  /** What happens to the JSON lines the process prints: a function receives each parsed line. */
+  output: 'rpc' | 'ignore' | ((value: unknown) => void)
+}
 
 /** A provider that speaks JSON lines. Its raw output is never logged or persisted. */
 export class OwnedProcess implements AgentRuntimeProcess {
   private readonly child: ProviderChild
   private readonly listeners = new Set<RuntimeMessageListener>()
 
-  constructor(
-    executable: string,
-    args: string[],
-    env: NodeJS.ProcessEnv,
-    cwd: string,
-    jsonLines: boolean | JsonLineReader,
-    onExit: () => void
-  ) {
-    const read =
-      typeof jsonLines === 'function' ? jsonLines : (value: unknown) => this.receive(value)
+  constructor({ output, ...launch }: OwnedProcessOptions) {
+    const read = output === 'rpc' ? (value: unknown) => this.receive(value) : output
     this.child = new ProviderChild({
+      ...launch,
       name: 'Provider',
-      executable,
-      args,
-      env,
-      cwd,
-      onLine: jsonLines ? (line) => read(JSON.parse(line)) : undefined,
-      onExit
+      onLine: read === 'ignore' ? undefined : (line) => read(JSON.parse(line))
     })
   }
 
@@ -48,7 +41,7 @@ export class OwnedProcess implements AgentRuntimeProcess {
       for (const listener of this.listeners) handled = listener(message) === true || handled
       // Settings never authorizes provider-initiated tools or arbitrary requests.
       if (message.id !== undefined && !handled)
-        this.child.write({
+        this.reply({
           id: message.id,
           error: { code: -32601, message: 'Unsupported request' }
         })
@@ -66,6 +59,11 @@ export class OwnedProcess implements AgentRuntimeProcess {
     this.child.write(value)
   }
 
+  /** Answers the process. An answer that comes after it stopped is dropped. */
+  reply(value: unknown): void {
+    this.child.writeIfRunning(value)
+  }
+
   endInput(): void {
     this.child.endInput()
   }
@@ -80,19 +78,19 @@ export class OwnedProcess implements AgentRuntimeProcess {
   }
 
   decline(id: number | string): void {
-    this.child.write({ id, result: { decision: 'decline' } })
+    this.reply({ id, result: { decision: 'decline' } })
   }
 
   declineElicitation(id: number | string): void {
-    this.child.write({ id, result: { action: 'decline', content: null } })
+    this.reply({ id, result: { action: 'decline', content: null } })
   }
 
   acceptElicitation(id: number | string, content: Record<string, unknown>): void {
-    this.child.write({ id, result: { action: 'accept', content } })
+    this.reply({ id, result: { action: 'accept', content } })
   }
 
   approve(id: number | string): void {
-    this.child.write({ id, result: { decision: 'accept' } })
+    this.reply({ id, result: { decision: 'accept' } })
   }
 
   request<T>(

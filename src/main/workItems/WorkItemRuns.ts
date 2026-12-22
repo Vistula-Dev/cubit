@@ -10,6 +10,7 @@ import {
   createWorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
+import { reportUnexpectedError } from '../UserFacingError.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
 
 type RunCollection = 'implementationRuns' | 'reviewRuns'
@@ -45,6 +46,17 @@ export class WorkItemRuns {
     this.hooks.claim(runId)
   }
 
+  /** Claims the slot for work that starts a Turn, and gives it up again if that work fails. */
+  async claimFor<T>(runId: string, start: () => Promise<T>): Promise<T> {
+    this.claim(runId)
+    try {
+      return await start()
+    } catch (error) {
+      this.release(runId)
+      throw error
+    }
+  }
+
   /** Gives up the Run slot and its deadline. Releasing a Run twice is harmless. */
   release(runId: string): void {
     clearTimeout(this.deadlines.get(runId))
@@ -56,7 +68,7 @@ export class WorkItemRuns {
   startDeadline(session: RunSession, workItemId: string, run: Run): void {
     clearTimeout(this.deadlines.get(run.id))
     const timer = setTimeout(
-      () => void this.expire(session, workItemId, run.id).catch(() => undefined),
+      () => void this.expire(session, workItemId, run.id).catch(reportUnexpectedError),
       run.profile.executionLimits.wallClockMinutes * 60_000
     )
     timer.unref()
@@ -81,8 +93,9 @@ export class WorkItemRuns {
   async abandon(workItemId: string, runId: string, message: string): Promise<void> {
     try {
       await this.fail(workItemId, runId, message)
-    } catch {
-      // Saving failed as well; the next start of the application marks the Run as interrupted.
+    } catch (error) {
+      // The next start of the application marks the Run as interrupted.
+      reportUnexpectedError(error)
     } finally {
       this.release(runId)
     }

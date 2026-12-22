@@ -7,7 +7,7 @@ import {
   type ConversationRequest
 } from '../../shared/conversations.ts'
 import type { PersistenceResult } from '../persistence/PersistenceService.ts'
-import { UserFacingError, userMessage } from '../UserFacingError.ts'
+import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { WorkItemRuns } from '../workItems/WorkItemRuns.ts'
 import { SavedState } from '../persistence/SavedState.ts'
 import { CitationRecovery } from './CitationRecovery.ts'
@@ -129,6 +129,7 @@ export class ConversationService {
       this.loadFailure = null
       return { ok: true, value: undefined }
     } catch (cause) {
+      reportUnexpectedError(cause)
       this.loadFailure = 'Could not restore persisted Conversations.'
       return { ok: false, error: { code: 'invalid', message: this.loadFailure, cause } }
     }
@@ -327,10 +328,10 @@ export class ConversationService {
         }
       }))
     for (const { id } of orphans)
-      void dependencies.persistence.deleteAttachments(id).catch(() => undefined)
+      void dependencies.persistence.deleteAttachments(id).catch(reportUnexpectedError)
     for (const record of state.conversations) {
       if (isOrphan(record)) continue
-      if (record.projectId && projectIds.size > 0 && !projectIds.has(record.projectId)) continue
+      if (record.projectId && !projectIds.has(record.projectId)) continue
       const recovered = recoverRecord(record)
       const session = sessions.add(sessions.create(recovered.projectId, recovered))
       if (recovered !== record) await sessions.save(session.projection())
@@ -361,7 +362,7 @@ export class ConversationService {
     const { methods, sessions } = this.context
     methods.block(conversationId)
     const session = sessions.get(conversationId)
-    if (session) void sessions.announce(session).catch(() => undefined)
+    if (session) void sessions.announce(session).catch(reportUnexpectedError)
   }
 
   private isBusy(session: RuntimeConversation): boolean {

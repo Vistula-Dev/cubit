@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const runtimeSandboxSchema = z.enum(['read-only', 'workspace-write', 'danger-full-access'])
+export const runtimeSandboxSchema = z.enum(['read-only', 'workspace-write'])
 export type RuntimeSandbox = z.infer<typeof runtimeSandboxSchema>
 
 export const runtimeThreadParamsSchema = z.object({
@@ -26,9 +26,7 @@ export const runtimeTurnParamsSchema = z.object({
   input: z.array(runtimeInputSchema).max(1000),
   model: z.string().min(1).max(200).optional(),
   effort: z.string().min(1).max(100).optional(),
-  sandboxPolicy: z
-    .object({ type: z.enum(['readOnly', 'workspaceWrite', 'dangerFullAccess']) })
-    .optional(),
+  sandboxPolicy: z.object({ type: z.enum(['readOnly', 'workspaceWrite']) }).optional(),
   outputSchema: z.record(z.string(), z.unknown()).optional()
 })
 
@@ -46,6 +44,5 @@ export function resolveRuntimeSandbox(
 ): RuntimeSandbox {
   if (policy?.type === 'readOnly') return 'read-only'
   if (policy?.type === 'workspaceWrite') return 'workspace-write'
-  if (policy?.type === 'dangerFullAccess') return 'danger-full-access'
   return fallback
 }

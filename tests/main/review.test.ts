@@ -191,4 +191,5 @@ test('implementation handoff is offered only for unresolved actionable changes i
       false
     )
   assert.equal(getReviewMessage(required.assistantText), 'A correction is needed.')
+  assert.equal(getReviewMessage('Done.\n<!-- Cubit-Review-Changes: None -->'), 'Done.')
 })

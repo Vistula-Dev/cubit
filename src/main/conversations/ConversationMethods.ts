@@ -157,6 +157,7 @@ export class ConversationMethods {
         relocateMethod(pinned, project?.repositoryLocation, cwd)
       )
     } catch {
+      // A package that cannot be read counts as changed.
       return true
     }
   }

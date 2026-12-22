@@ -48,24 +48,25 @@ async function runLmStudioCommand(
   args: string[],
   signal: AbortSignal
 ): Promise<void> {
-  const child = new OwnedProcess(
+  const child = new OwnedProcess({
     executable,
     args,
-    providerEnvironment(),
-    homedir(),
-    false,
-    () => {}
-  )
+    env: providerEnvironment(),
+    cwd: homedir(),
+    output: 'ignore'
+  })
   const cancel = (): void => void child.stop()
   signal.addEventListener('abort', cancel, { once: true })
   const timer = setTimeout(cancel, commandTimeoutMs)
   try {
     await child.wait()
     signal.throwIfAborted()
-  } catch {
+  } catch (error) {
     await child.stop()
     signal.throwIfAborted()
-    throw new UserFacingError('LM Studio command failed. Check the selected lms executable.')
+    throw new UserFacingError('LM Studio command failed. Check the selected lms executable.', {
+      cause: error
+    })
   } finally {
     clearTimeout(timer)
     signal.removeEventListener('abort', cancel)

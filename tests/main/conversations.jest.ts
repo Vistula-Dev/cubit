@@ -12,7 +12,11 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { ConversationService } from '../../src/main/conversations/ConversationService.ts'
 import { createConversationService } from '../support/conversationService.ts'
-import { removeTemporaryPersistence, temporaryPersistence } from '../support/persistence.ts'
+import {
+  removeTemporaryPersistence,
+  saveProject,
+  temporaryPersistence
+} from '../support/persistence.ts'
 import { RuntimeConversation } from '../../src/main/conversations/RuntimeConversation.ts'
 import { OwnedProcess } from '../../src/main/providers/OwnedProcess.ts'
 import { PersistenceService } from '../../src/main/persistence/PersistenceService.ts'
@@ -40,11 +44,11 @@ interface ConversationFixture {
   }>
 }
 
-function createFixture(
+async function createFixture(
   repository: string,
   projectId?: string,
   env = process.env
-): ConversationFixture {
+): Promise<ConversationFixture> {
   const events: ConversationEvent[] = []
   const skillEvents: ConversationFixture['skillEvents'] = []
   let processStopped = (): void => {}
@@ -52,8 +56,10 @@ function createFixture(
     env,
     stopped: () => processStopped()
   })
+  const persistence = temporaryPersistence()
+  if (projectId) await saveProject(persistence, projectId, repository)
   const service = createConversationService({
-    persistence: temporaryPersistence(),
+    persistence,
     executionDirectory: async (requestedProjectId) => {
       if (projectId) expect(requestedProjectId).toBe(projectId)
       return repository
@@ -78,7 +84,7 @@ describe('public Conversation contract', () => {
       join(repository, 'review/cubit-skill.json'),
       JSON.stringify({ slots: ['review'], helpers: ['model-only'] })
     )
-    const { service, child, events } = createFixture(repository, projectId)
+    const { service, child, events } = await createFixture(repository, projectId)
     try {
       const catalog = await service.request({ action: 'listSkills', projectId })
       expect(catalog.ok && catalog.skills?.map(({ name }) => name)).toEqual(['review'])
@@ -104,7 +110,7 @@ describe('public Conversation contract', () => {
       '# Personal review\nRead [contract](contract.md).'
     )
     await writeFile(join(repository, 'personal-review/contract.md'), 'Return proposed findings.')
-    const { child, service, events } = createFixture(repository, projectId, {
+    const { child, service, events } = await createFixture(repository, projectId, {
       ...process.env,
       DUPLICATE_SKILLS: '1'
     })
@@ -155,14 +161,15 @@ describe('public Conversation contract', () => {
       join(repository, 'review/cubit-skill.json'),
       JSON.stringify({ slots: ['review'], tools: ['delegation'] })
     )
-    const { child, service, events } = createFixture(repository, undefined, {
+    const projectId = crypto.randomUUID()
+    const { child, service, events } = await createFixture(repository, projectId, {
       ...process.env,
       DELEGATION_ENABLED: '1'
     })
     try {
       const reply = await service.request({
         action: 'send',
-        projectId: crypto.randomUUID(),
+        projectId,
         prompt: '$review selected'
       })
       expect(reply.ok).toBe(true)
@@ -219,7 +226,7 @@ describe('public Conversation contract', () => {
       await symlink(join(repository, 'review/secrets'), join(repository, 'review/safe'), 'junction')
       await writeFile(join(repository, 'review/SKILL.md'), '[support](safe/method.md)')
     }
-    const { child, service, events } = createFixture(repository, projectId)
+    const { child, service, events } = await createFixture(repository, projectId)
     try {
       const reply = await service.request({
         action: 'send',
@@ -241,7 +248,7 @@ describe('public Conversation contract', () => {
   test('distinguishes duplicate skill names and refuses ambiguous direct mentions', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-duplicate-skills-'))
     const projectId = crypto.randomUUID()
-    const { child, service } = createFixture(repository, projectId, {
+    const { child, service } = await createFixture(repository, projectId, {
       ...process.env,
       DUPLICATE_SKILLS: '1'
     })
@@ -411,7 +418,7 @@ describe('public Conversation contract', () => {
         ]
       }
     }))
-    const { child, events } = createFixture(repository, projectId)
+    const { child, events } = await createFixture(repository, projectId)
     const service = createConversationService({
       executionDirectory: async () => repository,
       connect: async () => ({ process: child }),
@@ -477,7 +484,7 @@ describe('public Conversation contract', () => {
   test('discovers enabled skills by Project repository, refreshes invalidation, and invokes natively', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-skills-'))
     const projectId = crypto.randomUUID()
-    const { child, events, service, skillEvents } = createFixture(repository, projectId)
+    const { child, events, service, skillEvents } = await createFixture(repository, projectId)
     await mkdir(join(repository, 'review'))
     await writeFile(join(repository, 'review/SKILL.md'), '# Review')
 
@@ -525,7 +532,8 @@ describe('public Conversation contract', () => {
     const userData = await mkdtemp(join(tmpdir(), 'cubit-conversation-target-state-'))
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
-    const { child, events } = createFixture(repository, projectId)
+    await saveProject(persistence, projectId, repository)
+    const { child, events } = await createFixture(repository, projectId)
     const targets = [
       {
         providerId: 'codex' as const,
@@ -603,7 +611,7 @@ describe('public Conversation contract', () => {
   test('blocks Send before creating a Turn when the retained target is unavailable', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-unavailable-target-'))
     const projectId = crypto.randomUUID()
-    const { child, events } = createFixture(repository, projectId)
+    const { child, events } = await createFixture(repository, projectId)
     let available = true
     let connections = 0
     const target = {
@@ -613,8 +621,10 @@ describe('public Conversation contract', () => {
       efforts: null,
       defaultEffort: null
     }
+    const persistence = temporaryPersistence()
+    await saveProject(persistence, projectId, repository)
     const service = createConversationService({
-      persistence: temporaryPersistence(),
+      persistence,
       executionDirectory: async () => repository,
       connect: async () => {
         connections++
@@ -660,11 +670,12 @@ describe('public Conversation contract', () => {
 
   test('separates agent messages into paragraphs while keeping their streamed chunks together', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-paragraphs-'))
-    const { child, events, service } = createFixture(repository)
+    const projectId = crypto.randomUUID()
+    const { child, events, service } = await createFixture(repository, projectId)
     try {
       const reply = await service.request({
         action: 'send',
-        projectId: crypto.randomUUID(),
+        projectId,
         prompt: 'paragraphs'
       })
       expect(reply.ok).toBe(true)
@@ -694,11 +705,12 @@ describe('public Conversation contract', () => {
 
   test('uses finalized replies to correct partial streams without duplication', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-final-response-'))
-    const { child, events, service } = createFixture(repository)
+    const projectId = crypto.randomUUID()
+    const { child, events, service } = await createFixture(repository, projectId)
     try {
       await service.request({
         action: 'send',
-        projectId: crypto.randomUUID(),
+        projectId,
         prompt: 'FINAL_RESPONSE:Correct reply.'
       })
       await waitFor(() => events.at(-1)?.conversation.status === 'completed')
@@ -714,7 +726,7 @@ describe('public Conversation contract', () => {
   test('starts, resumes, streams, rejects overlap, and interrupts with partial output', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-'))
     const projectId = crypto.randomUUID()
-    const { child, events, service } = createFixture(repository, projectId)
+    const { child, events, service } = await createFixture(repository, projectId)
 
     try {
       const first = await service.request({ action: 'send', projectId, prompt: 'immediate' })
@@ -755,7 +767,7 @@ describe('public Conversation contract', () => {
   test('streams different Conversations concurrently and interrupts both on Agent Runtime loss', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-concurrent-'))
     const projectId = crypto.randomUUID()
-    const { child, events, service } = createFixture(repository, projectId)
+    const { child, events, service } = await createFixture(repository, projectId)
 
     try {
       const first = await service.request({ action: 'send', projectId, prompt: 'stop' })
@@ -797,7 +809,7 @@ describe('public Conversation contract', () => {
   test('rejects a stale approval callback without adding it to a new Turn', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-stale-callback-'))
     const projectId = crypto.randomUUID()
-    const { child, events, service } = createFixture(repository, projectId)
+    const { child, events, service } = await createFixture(repository, projectId)
 
     try {
       const created = await service.request({ action: 'send', projectId, prompt: 'immediate' })
@@ -821,10 +833,12 @@ describe('public Conversation contract', () => {
   test('retries connection setup once before execution without creating another Turn', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-safe-retry-'))
     const projectId = crypto.randomUUID()
-    const { child, events } = createFixture(repository, projectId)
+    const { child, events } = await createFixture(repository, projectId)
     let connections = 0
+    const persistence = temporaryPersistence()
+    await saveProject(persistence, projectId, repository)
     const service = createConversationService({
-      persistence: temporaryPersistence(),
+      persistence,
       executionDirectory: async () => repository,
       connect: async () => {
         connections++
@@ -850,7 +864,7 @@ describe('public Conversation contract', () => {
   test('retains validated activity and runtime reasoning summaries', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-activity-'))
     const projectId = crypto.randomUUID()
-    const { child, events, service } = createFixture(repository, projectId)
+    const { child, events, service } = await createFixture(repository, projectId)
 
     try {
       await service.request({ action: 'send', projectId, prompt: 'activity' })
@@ -906,7 +920,7 @@ describe('public Conversation contract', () => {
   test('allows read-only external calls and declines side effects even when invoked by a skill', async () => {
     const repository = await mkdtemp(join(tmpdir(), 'cubit-conversation-external-tools-'))
     const projectId = crypto.randomUUID()
-    const { child, events, service } = createFixture(repository, projectId)
+    const { child, events, service } = await createFixture(repository, projectId)
     await mkdir(join(repository, 'review'))
     await writeFile(join(repository, 'review/SKILL.md'), '# Review')
 
@@ -991,7 +1005,8 @@ describe('public Conversation contract', () => {
     const userData = await mkdtemp(join(tmpdir(), 'cubit-conversation-state-'))
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
-    const { child, events } = createFixture(repository, projectId)
+    await saveProject(persistence, projectId, repository)
+    const { child, events } = await createFixture(repository, projectId)
     const savedService = createConversationService({
       executionDirectory: async () => repository,
       connect: async () => ({ process: child }),
@@ -1098,7 +1113,8 @@ describe('public Conversation contract', () => {
     const userData = await mkdtemp(join(tmpdir(), 'cubit-conversation-recovery-state-'))
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
-    const { child, events } = createFixture(repository, projectId)
+    await saveProject(persistence, projectId, repository)
+    const { child, events } = await createFixture(repository, projectId)
     const savedService = createConversationService({
       executionDirectory: async () => repository,
       connect: async () => ({ process: child }),
@@ -1144,7 +1160,8 @@ describe('public Conversation contract', () => {
     const userData = await mkdtemp(join(tmpdir(), 'cubit-conversation-shutdown-state-'))
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
-    const { child, events } = createFixture(repository, projectId)
+    await saveProject(persistence, projectId, repository)
+    const { child, events } = await createFixture(repository, projectId)
     const service = createConversationService({
       executionDirectory: async () => repository,
       connect: async () => ({ process: child }),
@@ -1204,7 +1221,7 @@ describe('public Conversation contract', () => {
     expect(conversationRequestSchema.safeParse({ action: 'new', projectId }).success).toBe(false)
 
     const repository = await mkdtemp(join(tmpdir(), 'cubit-malformed-'))
-    const { child, events, service } = createFixture(repository)
+    const { child, events, service } = await createFixture(repository, projectId)
     try {
       await service.request({ action: 'send', projectId, prompt: 'malformed' })
       await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.status === 'interrupted')
@@ -1218,11 +1235,12 @@ describe('public Conversation contract', () => {
 
 test('long command titles cannot poison conversation state, stopping or shutdown', async () => {
   const repository = await mkdtemp(join(tmpdir(), 'cubit-long-command-'))
-  const { child, service, events } = createFixture(repository)
+  const projectId = crypto.randomUUID()
+  const { child, service, events } = await createFixture(repository, projectId)
   try {
     const started = await service.request({
       action: 'send',
-      projectId: crypto.randomUUID(),
+      projectId,
       prompt: 'long command HOLD'
     })
     if (!started.ok || !started.conversation) throw new Error('Conversation did not start.')
@@ -1248,7 +1266,7 @@ test('long command titles cannot poison conversation state, stopping or shutdown
 
 test('a failed terminal save still releases completion waiters', async () => {
   const repository = await mkdtemp(join(tmpdir(), 'cubit-terminal-save-'))
-  const { child } = createFixture(repository)
+  const { child } = await createFixture(repository)
   const conversation = new RuntimeConversation(crypto.randomUUID(), (state) => {
     if (state.status === 'completed') throw new Error('Disk unavailable.')
   })
@@ -1278,7 +1296,7 @@ test('deleting a Work Item removes its bound conversation and attachments withou
   const userData = await mkdtemp(join(tmpdir(), 'cubit-delete-bound-state-'))
   const persistence = new PersistenceService(userData)
   const projects = new ProjectService(persistence)
-  const { child, events } = createFixture(repository)
+  const { child, events } = await createFixture(repository)
   const projectId = crypto.randomUUID()
   const workItemId = crypto.randomUUID()
   const target = { providerId: 'codex', modelId: 'test-model', effort: null } as const
@@ -1436,7 +1454,7 @@ describe('conversational planning', () => {
         await writeFile(join(repository, name, 'visual-companion.md'), '# Visual companion')
       }
     }
-    const { child } = createFixture(repository, undefined, {
+    const { child } = await createFixture(repository, undefined, {
       ...process.env,
       SUPERPOWERS: '1',
       DELEGATION_ENABLED: '1'
@@ -1517,7 +1535,7 @@ describe('conversational planning', () => {
         JSON.stringify({ slots: ['planning'] })
       )
     }
-    const { child } = createFixture(repository, undefined, {
+    const { child } = await createFixture(repository, undefined, {
       ...process.env,
       DUPLICATE_SKILLS: '1'
     })
@@ -1688,7 +1706,7 @@ describe('conversational planning', () => {
     const target = { providerId: 'codex', modelId: 'planning-model', effort: 'high' } as const
     const estimateTarget = { ...target, modelId: 'estimate-model', effort: 'low' }
     const persistence = new PersistenceService(userData)
-    const { child, events } = createFixture(repository)
+    const { child, events } = await createFixture(repository)
     let releaseEstimate!: () => void
     const estimateGate = new Promise<void>((resolve) => {
       releaseEstimate = resolve
@@ -2076,7 +2094,7 @@ test('planning cancellation, estimate errors and restart recovery never start th
     expect(estimates).toBe(2)
     expect(connections).toBe(0)
     expect(getWorkItemLifecycle((await item()).timeline)).toBe('planning')
-    retryChild = createFixture(process.cwd()).child
+    retryChild = (await createFixture(process.cwd())).child
     const previous = (await item()).timeline.findLast(
       (entry) => entry.type === 'planning_requested'
     )!

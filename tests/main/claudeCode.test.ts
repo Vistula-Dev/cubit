@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import type { RuntimeSandbox } from '../../src/main/providers/runtimeRequests.ts'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { z } from 'zod'
+import { ClaudeCodeProcess } from '../../src/main/providers/claudeCode/ClaudeCodeProcess.ts'
 import { ClaudeCodeTurn } from '../../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
 import { commandActions, toolItem } from '../../src/main/providers/claudeCode/claudeCodeItems.ts'
 import { listClaudeSkills } from '../../src/main/providers/claudeCode/claudeCodeSkills.ts'
@@ -306,4 +308,73 @@ test('Live rate-limit updates replace only the windows they carry', () => {
       .rateLimitsByLimitId,
     { codex: { primary }, other: { primary, secondary: undefined } }
   )
+})
+
+test('Claude Code Threads restrict read-only Turns, resume their session and refuse overlap', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-claude-process-'))
+  const script = join(directory, 'claude.cjs')
+  const log = join(directory, 'arguments.jsonl')
+  // Finishes every Turn once the test has seen that a second one is refused.
+  await writeFile(
+    script,
+    `require('node:fs').appendFileSync(process.env.ARGUMENTS_LOG, JSON.stringify(process.argv.slice(2)) + '\\n')
+const write = (value) => process.stdout.write(JSON.stringify(value) + '\\n')
+const lines = require('node:readline').createInterface({ input: process.stdin })
+lines.on('line', () => {
+  write({ type: 'system', subtype: 'init', session_id: 'session' })
+  setTimeout(() => write({ type: 'result', subtype: 'success', is_error: false, result: 'Done' }), 50)
+})
+lines.on('close', () => process.exit(0))`
+  )
+  const runtime = new ClaudeCodeProcess({
+    executable: process.execPath,
+    args: [script],
+    env: { ...process.env, ARGUMENTS_LOG: log },
+    configDirectory: directory
+  })
+  try {
+    const { thread } = await runtime.request(
+      'thread/start',
+      { cwd: directory, sandbox: 'workspace-write' },
+      z.object({ thread: z.object({ id: z.string() }) })
+    )
+    const runToEnd = async (sandbox: 'readOnly' | 'workspaceWrite'): Promise<void> => {
+      const params = {
+        threadId: thread.id,
+        input: [{ type: 'text', text: 'Go' }],
+        sandboxPolicy: { type: sandbox }
+      }
+      const finished = new Promise<void>((resolve) => {
+        const unsubscribe = runtime.onMessage((message) => {
+          if ((message as Recorded).method !== 'turn/completed') return
+          unsubscribe()
+          resolve()
+        })
+      })
+      await runtime.request('turn/start', params, z.object({}))
+      await assert.rejects(
+        runtime.request('turn/start', params, z.object({})),
+        /already has an active Turn/
+      )
+      await finished
+    }
+    await runToEnd('readOnly')
+    await runToEnd('workspaceWrite')
+    const [first, second] = (await readFile(log, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as string[])
+    const option = (args: string[], name: string): string | undefined =>
+      args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+    assert.equal(option(first, '--tools'), 'Read,Glob,Grep,Skill,Task')
+    assert.equal(option(first, '--permission-mode'), 'default')
+    assert.equal(option(first, '--session-id'), thread.id)
+    assert.equal(option(second, '--tools'), undefined)
+    assert.equal(option(second, '--permission-mode'), 'default')
+    assert.equal(option(second, '--resume'), thread.id)
+    assert.ok(option(second, '--disallowedTools')?.includes('AskUserQuestion'))
+  } finally {
+    await runtime.stop()
+    await rm(directory, { recursive: true, force: true })
+  }
 })

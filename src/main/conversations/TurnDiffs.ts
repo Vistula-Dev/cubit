@@ -1,3 +1,4 @@
+import { reportUnexpectedError } from '../UserFacingError.ts'
 import { changesSince } from '../repository/workspaceChanges.ts'
 import type { ConversationSessions } from './ConversationSessions.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
@@ -24,7 +25,7 @@ export class TurnDiffs {
     const turnId = session.projection().turns.at(-1)!.id
     const task = this.record(session, turnId, cwd, before)
       .finally(cleanup)
-      .catch(() => undefined)
+      .catch(reportUnexpectedError)
     this.tasks.set(session.id, task)
     void task.then(() => {
       if (this.tasks.get(session.id) === task) this.tasks.delete(session.id)

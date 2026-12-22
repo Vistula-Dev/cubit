@@ -53,9 +53,9 @@ export async function startCodexReadOnlyProcess(
       ]
     })
   )
-  const child = new OwnedProcess(
+  const child = new OwnedProcess({
     executable,
-    [
+    args: [
       'app-server',
       '--listen',
       'stdio://',
@@ -86,17 +86,16 @@ export async function startCodexReadOnlyProcess(
       '-c',
       'web_search="disabled"'
     ],
-    {
+    env: {
       ...providerEnvironment(),
       CODEX_HOME: home,
       GIT_CONFIG_COUNT: '1',
       GIT_CONFIG_KEY_0: 'safe.directory',
       GIT_CONFIG_VALUE_0: '*'
     },
-    tmpdir(),
-    true,
-    () => {}
-  )
+    cwd: tmpdir(),
+    output: 'rpc'
+  })
   try {
     await child.request('initialize', codexInitializeParams, initializeSchema, 15_000, signal)
     child.initialized()

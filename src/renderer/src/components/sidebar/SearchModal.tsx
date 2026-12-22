@@ -8,7 +8,6 @@ import {
   SquaresFourIcon
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
-import { defaultSettings } from '../../../../shared/settings'
 import type { Conversation } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
 import { useSettings } from '../settings/useSettings'
@@ -227,8 +226,7 @@ export function SearchModal(props: SearchModalProps): React.JSX.Element {
   if (matching.opened !== props.opened) {
     setMatching({ opened: props.opened, override: null })
   }
-  const fuzzy =
-    matching.override ?? reply.settings['search.fuzzy'] ?? defaultSettings['search.fuzzy']
+  const fuzzy = matching.override ?? reply.settings['search.fuzzy']
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<SearchScope>('All')
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)

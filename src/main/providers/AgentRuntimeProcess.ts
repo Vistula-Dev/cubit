@@ -11,6 +11,10 @@ export interface AgentRuntimeProcess {
   /** Whether a Turn is running, where the runtime can tell. */
   readonly busy?: boolean
   onMessage: (listener: RuntimeMessageListener) => () => void
+  /**
+   * `timeout` limits the wait for a Codex reply only; the adapters of other runtimes set their own
+   * limits. `signal` may be checked only before the request starts.
+   */
   request: <T>(
     method: string,
     params: object,
@@ -18,6 +22,7 @@ export interface AgentRuntimeProcess {
     timeout?: number,
     signal?: AbortSignal
   ) => Promise<T>
+  /** Answers to a request. They do nothing once the process has stopped. */
   approve: (id: number | string) => void
   decline: (id: number | string) => void
   acceptElicitation: (id: number | string, content: Record<string, unknown>) => void
