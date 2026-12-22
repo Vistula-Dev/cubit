@@ -1,3 +1,4 @@
+import { IconButton } from '../../components/IconButton'
 import {
   ActionIcon,
   Button,
@@ -7,8 +8,7 @@ import {
   Select,
   Stack,
   Text,
-  TextInput,
-  Tooltip
+  TextInput
 } from '@mantine/core'
 import {
   ArrowClockwiseIcon,
@@ -148,16 +148,13 @@ function BrowserIssueRow({
       <Text size="sm">
         #{issue.number} · {issue.title} · {issue.state}
       </Text>
-      <Tooltip label={`Preview Issue #${issue.number}`}>
-        <ActionIcon
-          aria-label={`Preview Issue #${issue.number}`}
-          className={secondaryClass}
-          disabled={busy}
-          onClick={() => onSelect(issue.id)}
-        >
-          <DownloadSimpleIcon size={16} />
-        </ActionIcon>
-      </Tooltip>
+      <IconButton
+        label={`Preview Issue #${issue.number}`}
+        icon={<DownloadSimpleIcon size={16} />}
+        className={secondaryClass}
+        disabled={busy}
+        onClick={() => onSelect(issue.id)}
+      />
     </Group>
   )
 }

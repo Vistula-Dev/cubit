@@ -1,5 +1,5 @@
+import { IconButton } from '../../components/IconButton'
 import {
-  ActionIcon,
   Button,
   Checkbox,
   Group,
@@ -7,8 +7,7 @@ import {
   Popover,
   ScrollArea,
   Stack,
-  TextInput,
-  Tooltip
+  TextInput
 } from '@mantine/core'
 import { CaretDownIcon, UserMinusIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
@@ -97,19 +96,13 @@ function AssigneeActions({
       >
         Assign me
       </Button>
-      <Tooltip
+      <IconButton
         label="Clear assignees"
-        classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
-      >
-        <ActionIcon
-          aria-label="Clear assignees"
-          className={secondaryClass}
-          disabled={!selected.length}
-          onClick={() => onChange([])}
-        >
-          <UserMinusIcon size={18} />
-        </ActionIcon>
-      </Tooltip>
+        icon={<UserMinusIcon size={18} />}
+        className={secondaryClass}
+        disabled={!selected.length}
+        onClick={() => onChange([])}
+      />
     </Group>
   )
 }

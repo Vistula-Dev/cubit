@@ -3,7 +3,7 @@ import { BellIcon, CoinsIcon, UserCircleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { startWorkspaceDrag } from '../../models/workspaceDrag'
 import { AppUpdateButton } from '../settings/AppUpdateButton'
-import { ProviderSettings } from '../settings/ProviderSettings'
+import { SettingsDialog } from '../settings/SettingsDialog'
 import { UsagePanel } from '../settings/UsagePanel'
 
 export interface SidebarFooterProps {
@@ -72,7 +72,7 @@ export function SidebarFooter(props: SidebarFooterProps): React.JSX.Element {
       wrap="nowrap"
     >
       <Group gap={2} wrap="nowrap">
-        <ProviderSettings compact />
+        <SettingsDialog />
         <UsageButton />
         <AppUpdateButton />
       </Group>

@@ -1,38 +1,23 @@
 import { DotsThreeIcon, PencilSimpleIcon } from '@phosphor-icons/react'
 import { ConversationActionGroup } from '../conversations/stages/ConversationActionGroup'
-import {
-  exceedsIdeaDiscussionLimit,
-  ideaDiscussionBytes
-} from '../../../../shared/ideaDiscussionSize'
+import { ideaDiscussionBytes } from '../../../../shared/ideaDiscussionSize'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
-import { specificationHasChanges } from '../../../../shared/specificationChanges'
 import { SpecificationDocument } from './SpecificationDocument'
 import { SpecificationComparison } from './SpecificationComparison'
 import { ActionIcon, Badge, Button, Group, Menu, Stack, Text, Textarea, Title } from '@mantine/core'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { Conversation } from '../../../../shared/conversations'
-import type {
-  Idea,
-  IdeaSource,
-  SpecificationContent,
-  SpecificationRevision
-} from '../../../../shared/ideas'
-import type { IdeaState } from './useIdeas'
-import { useTabGuard } from '../workbench/tabContext'
-import { readSources } from './ideaForms'
+import type { Idea, SpecificationContent, SpecificationRevision } from '../../../../shared/ideas'
+import {
+  useSpecificationDraft,
+  type SpecificationDraftControls,
+  type SpecificationDraftProps,
+  type SpecificationProps
+} from './useSpecificationDraft'
+import type { SpecificationProposal } from './useSpecificationGeneration'
 import { SourceSelect } from './IdeaSources'
-import { useStageTarget, type StageTarget } from '../modelTargets/useStageTarget'
 import { StageModelSelect } from '../modelTargets/StageModelSelect'
 import { buttonClass, inputClasses } from '../controlClasses'
-
-interface SpecificationProps {
-  active: boolean
-  conversationId: string
-  idea: Idea
-  state: IdeaState
-  conversations: Conversation[]
-  onSource: (source: IdeaSource) => void
-}
 
 function SpecificationTextField({
   label,
@@ -185,31 +170,6 @@ function SpecificationFields({
   )
 }
 
-function readSpecification(form: HTMLFormElement, idea: Idea): SpecificationContent {
-  const data = new FormData(form)
-  return {
-    problem: String(data.get('problem')),
-    intendedBehavior: String(data.get('intendedBehavior')),
-    constraints: String(data.get('constraints')),
-    nonGoals: String(data.get('nonGoals')),
-    sources: readSources(data, 'sources'),
-    decisionIds: idea.findings
-      .filter((finding) => finding.status === 'adopted')
-      .map((finding) => finding.id),
-    requirements: String(data.get('requirementIds'))
-      .split(',')
-      .map((id) => ({
-        id,
-        text: String(data.get(`${id}:text`)),
-        acceptanceCriteria: String(data.get(`${id}:criteria`))
-          .split('\n')
-          .map((text) => text.trim())
-          .filter(Boolean),
-        sources: readSources(data, `${id}:sources`)
-      }))
-  }
-}
-
 function DraftFields({
   revision,
   conversations,
@@ -237,239 +197,6 @@ function DraftFields({
     </Stack>
   )
 }
-
-interface SpecificationProposal {
-  id: string
-  content: SpecificationContent
-  discussionKey: string
-}
-
-interface SpecificationDraftProps extends SpecificationProps {
-  onDirty: (dirty: boolean) => void
-  onRevision: (id: string | null) => void
-}
-
-function useSpecificationDraft({
-  idea,
-  state,
-  onDirty,
-  onRevision,
-  active,
-  conversationId,
-  conversations
-}: SpecificationDraftProps): {
-  stage: StageTarget
-  revision?: SpecificationRevision
-  generated: SpecificationProposal | null
-  resetKey: number
-  pending: boolean
-  dirty: boolean
-  error: string | null
-  generate: () => Promise<void>
-  form: React.RefObject<HTMLFormElement | null>
-  save: () => Promise<string | null>
-  markDirty: () => void
-  editing: boolean
-  content?: SpecificationContent
-  toggleEdit: () => void
-  reload: () => void
-  discussionChanged: boolean
-  discussionTooLong: boolean
-} {
-  const [revision, setRevision] = useState(() => idea.revisions.at(-1))
-  useEffect(() => onRevision(revision?.id ?? null), [revision?.id, onRevision])
-  const form = useRef<HTMLFormElement>(null)
-  const changeFrame = useRef(0)
-  useEffect(() => () => cancelAnimationFrame(changeFrame.current), [])
-  const [generated, setGenerated] = useState<SpecificationProposal | null>(null)
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [resetKey, setResetKey] = useState(0)
-  const [editing, setEditing] = useState(false)
-  const [preview, setPreview] = useState<{ key: string; content: SpecificationContent } | null>(
-    null
-  )
-  const key = `${generated?.id ?? revision?.id ?? 'new'}:${resetKey}`
-  const content = preview?.key === key ? preview.content : (generated?.content ?? revision?.content)
-  const attempted = useRef('')
-  const [manuallyEdited, setManuallyEdited] = useState(false)
-  const [dirty, setDirty] = useState(false)
-  const clearDirty = (): void => {
-    setDirty(false)
-    setManuallyEdited(false)
-    onDirty(false)
-  }
-  const save = async (): Promise<string | null> => {
-    if (pending) return 'Wait for the specification draft to finish.'
-    if (!form.current?.reportValidity()) return 'Complete the required specification fields.'
-    const updated = readSpecification(form.current, idea)
-    if (!specificationHasChanges(updated, idea, revision)) {
-      clearDirty()
-      return null
-    }
-    const reply = await state.request({
-      action: 'draft',
-      ideaId: idea.id,
-      baseRevisionId: revision?.id ?? null,
-      content: updated
-    })
-    if (!reply)
-      return 'The specification could not be saved. Reload and compare the current revision.'
-    clearDirty()
-    setEditing(false)
-    setGenerated(null)
-    setRevision(reply.ideas.find((record) => record.id === idea.id)?.revisions.at(-1))
-    return null
-  }
-  useTabGuard(`specification:${idea.id}`, {
-    dirty: dirty || pending,
-    transferError: pending
-      ? 'Wait for specification generation before opening a floating window.'
-      : dirty
-        ? 'Save or discard the specification draft before opening a floating window.'
-        : undefined,
-    save,
-    discard: clearDirty
-  })
-  const toggleEdit = (): void => {
-    if (editing && form.current) {
-      if (!form.current.reportValidity()) return
-      setPreview({ key, content: readSpecification(form.current, idea) })
-    }
-    setEditing(!editing)
-  }
-  const markDirty = (): void => {
-    setManuallyEdited(true)
-    cancelAnimationFrame(changeFrame.current)
-    // Child controls must commit their hidden fields before comparing the form.
-    changeFrame.current = requestAnimationFrame(() => {
-      if (!form.current) return
-      const changed = specificationHasChanges(readSpecification(form.current, idea), idea, revision)
-      setManuallyEdited(changed)
-      setDirty(changed)
-      onDirty(changed)
-    })
-  }
-  useEffect(() => {
-    cancelAnimationFrame(changeFrame.current)
-    if (pending || idea.archived || !content || !form.current) return
-    const changed = specificationHasChanges(readSpecification(form.current, idea), idea, revision)
-    setDirty(changed)
-    onDirty(changed)
-  }, [content, idea, revision, pending, onDirty])
-  const reload = (): void => {
-    setResetKey((current) => current + 1)
-    setRevision(idea.revisions.at(-1))
-    setGenerated(null)
-    setError(null)
-    clearDirty()
-  }
-  const discussionKey = conversations
-    .flatMap((conversation) =>
-      conversation.turns.filter((turn) => turn.status === 'completed').map((turn) => turn.id)
-    )
-    .sort()
-    .join(':')
-  const discussing = conversations.some(
-    (conversation) => conversation.status === 'starting' || conversation.status === 'active'
-  )
-  const stage = useStageTarget(
-    'ideas.specificationTarget',
-    conversations.find(({ id }) => id === conversationId)?.target
-  )
-  const target = stage.target ?? undefined
-  const discussionTooLong = exceedsIdeaDiscussionLimit(conversations)
-  const generate = useCallback(async (): Promise<void> => {
-    if ((dirty && manuallyEdited) || pending || idea.archived || discussionTooLong) return
-    attempted.current = discussionKey
-    setPending(true)
-    setError(null)
-    onDirty(true)
-    try {
-      const reply = await window.api.ideas.request({
-        action: 'generate',
-        ideaId: idea.id,
-        conversationId,
-        baseRevisionId: revision?.id ?? null,
-        target
-      })
-      if (!reply.ok) {
-        setError(reply.error)
-        onDirty(dirty)
-        return
-      }
-      setGenerated({ id: crypto.randomUUID(), content: reply.generatedContent, discussionKey })
-      setDirty(true)
-    } catch {
-      setError('Specification generation failed.')
-      onDirty(dirty)
-    } finally {
-      setPending(false)
-    }
-  }, [
-    dirty,
-    manuallyEdited,
-    pending,
-    idea.archived,
-    idea.id,
-    conversationId,
-    revision,
-    onDirty,
-    discussionKey,
-    discussionTooLong,
-    target
-  ])
-  useEffect(() => {
-    if (
-      !active ||
-      (revision && !generated) ||
-      !discussionKey ||
-      discussionTooLong ||
-      discussing ||
-      manuallyEdited ||
-      pending ||
-      idea.archived ||
-      attempted.current === discussionKey
-    )
-      return
-    const timer = setTimeout(() => {
-      void generate()
-    }, 0)
-    return () => clearTimeout(timer)
-  }, [
-    active,
-    revision,
-    generated,
-    discussionKey,
-    discussionTooLong,
-    discussing,
-    manuallyEdited,
-    pending,
-    idea.archived,
-    generate
-  ])
-  return {
-    stage,
-    revision,
-    generated,
-    resetKey,
-    pending,
-    dirty,
-    error,
-    generate,
-    form,
-    save,
-    markDirty,
-    editing,
-    content,
-    toggleEdit,
-    reload,
-    discussionTooLong,
-    discussionChanged: Boolean(generated && generated.discussionKey !== discussionKey)
-  }
-}
-
-type SpecificationDraftControls = Omit<ReturnType<typeof useSpecificationDraft>, 'form'>
 
 function SpecificationDraftMenu({
   draft,
@@ -664,7 +391,7 @@ function SpecificationDraftBody({
 }
 
 function SpecificationDraft(props: SpecificationDraftProps): React.JSX.Element {
-  const { form, ...draft } = useSpecificationDraft(props)
+  const { form, draft } = useSpecificationDraft(props)
   return (
     <form
       ref={form}

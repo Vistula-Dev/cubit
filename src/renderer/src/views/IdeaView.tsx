@@ -213,7 +213,13 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
           onConversationChange={() => {}}
           onOpenWorkItem={() => {}}
           onSaveFinding={props.onFinding}
-          resultActions={<IdeaSpecificationActions {...props} onOpen={props.onSpecification} />}
+          resultActions={
+            <IdeaSpecificationActions
+              idea={props.idea}
+              conversations={props.conversations}
+              onOpen={props.onSpecification}
+            />
+          }
           source={props.source?.conversationId === props.selectedId ? props.source : undefined}
         />
       </div>
@@ -224,17 +230,15 @@ function Discussion(props: DiscussionProps): React.JSX.Element {
 function IdeaEditor({
   mode,
   onDiscussion,
-  sidebar,
+  specification,
   discussion,
-  conversationId,
   delivery
 }: {
   delivery: React.ReactNode
   mode: IdeaViewMode
   onDiscussion: () => void
-  sidebar: IdeaSidebarProps
+  specification: React.ReactNode
   discussion: React.ReactNode
-  conversationId: string
 }): React.JSX.Element {
   return (
     <>
@@ -256,11 +260,7 @@ function IdeaEditor({
         className="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1.5 [overflow-wrap:anywhere]"
         hidden={mode !== 'specification'}
       >
-        <IdeaSpecification
-          {...sidebar}
-          active={mode === 'specification'}
-          conversationId={conversationId}
-        />
+        {specification}
         {delivery}
       </section>
     </>
@@ -402,35 +402,37 @@ function useIdeaWorkspace(props: IdeaViewProps): {
 export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
   const panels = useIdeaPanels(props.onSections)
   const workspace = useIdeaWorkspace(props)
+  const { idea, state } = props
+  const { conversations, conversationId, discovery, onSource, onDialog } = workspace.sidebar
   return (
     <main className="flex h-full min-h-0 flex-col gap-3">
-      <IdeaHeader
-        {...props}
-        onDialog={workspace.sidebar.onDialog}
-        onOverview={workspace.onOverview}
-      />
+      <IdeaHeader {...props} onDialog={onDialog} onOverview={workspace.onOverview} />
       {props.state.error && !workspace.dialog && <Text role="alert">{props.state.error}</Text>}
       {workspace.researchError && <Text role="alert">{workspace.researchError}</Text>}
       <IdeaEditor
-        delivery={<IdeaDelivery {...props} conversationId={workspace.discussion.selectedId} />}
+        delivery={<IdeaDelivery {...props} conversationId={conversationId} />}
         mode={workspace.mode}
-        conversationId={workspace.discussion.selectedId}
         onDiscussion={() => workspace.setMode('discussion')}
-        sidebar={workspace.sidebar}
+        specification={
+          <IdeaSpecification
+            {...{ idea, state, conversations, conversationId, onSource }}
+            active={workspace.mode === 'specification'}
+          />
+        }
         discussion={<Discussion {...workspace.discussion} />}
       />
       {createPortal(<IdeaOverview {...workspace.sidebar} />, panels[0])}
-      {createPortal(<IdeaDecisions {...workspace.sidebar} />, panels[1])}
+      {createPortal(
+        <IdeaDecisions {...{ idea, state, conversations, discovery, onSource, onDialog }} />,
+        panels[1]
+      )}
       <IdeaDialogs
-        {...props}
-        conversations={workspace.sidebar.conversations}
+        {...{ idea, state, conversations, discovery, onSource }}
+        projects={props.projects}
         dialog={workspace.dialog}
         source={workspace.findingSource}
-        onSource={workspace.sidebar.onSource}
-        discovery={workspace.sidebar.discovery}
         onFindingSaved={workspace.sidebar.onDecisions}
         onClose={workspace.onClose}
-        onConversation={workspace.discussion.onSelect}
       />
     </main>
   )

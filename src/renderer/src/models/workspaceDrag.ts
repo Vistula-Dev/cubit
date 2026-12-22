@@ -22,16 +22,23 @@ export function startWorkspaceDrag(
   transfer.setData(type, JSON.stringify(value))
 }
 
+export interface DropDestination {
+  groupId: string
+  /** The tab before which the dropped one is placed, instead of last. */
+  beforeId?: string
+  /** Splits the group and drops into the new half. */
+  side?: SplitSide
+  copy?: boolean
+}
+
 export function dropWorkspaceTab(
   session: WorkspaceSession,
   drag: WorkspaceDrag,
-  groupId: string,
-  beforeId?: string,
-  side?: SplitSide,
-  copy = false,
+  destination: DropDestination,
   id: string = crypto.randomUUID(),
   newGroupId: string = crypto.randomUUID()
 ): WorkspaceSession {
+  const { groupId, beforeId, side, copy } = destination
   if (!workspaceGroups(session.layout).some(({ id }) => id === groupId)) return session
   if ('groupId' in drag || ('tabId' in drag && drag.tabIds && drag.tabIds.length > 1)) {
     const ids =
@@ -41,19 +48,16 @@ export function dropWorkspaceTab(
     if (!copy && !side && 'groupId' in drag && drag.groupId === groupId) return session
     if (!copy && beforeId && ids.includes(beforeId)) return session
     let current = session
-    let destination = groupId
+    let targetId = groupId
     ids.forEach((tabId, index) => {
       const next = dropWorkspaceTab(
         current,
         { tabId },
-        destination,
-        beforeId,
-        index === 0 ? side : undefined,
-        copy,
+        { ...destination, groupId: targetId, side: index === 0 ? side : undefined },
         crypto.randomUUID(),
         newGroupId
       )
-      if (next !== current && index === 0 && side) destination = newGroupId
+      if (next !== current && index === 0 && side) targetId = newGroupId
       current = next
     })
     return current

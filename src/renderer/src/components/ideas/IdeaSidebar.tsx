@@ -477,8 +477,14 @@ function FindingGroup({
   ) : null
 }
 
-export function IdeaDecisions(props: IdeaSidebarProps): React.JSX.Element {
-  const { idea, state, conversations, discovery, onSource } = props
+export function IdeaDecisions({
+  idea,
+  state,
+  conversations,
+  discovery,
+  onSource,
+  onDialog
+}: FindingProps & Pick<IdeaSidebarProps, 'discovery' | 'onDialog'>): React.JSX.Element {
   const finding = { idea, state, conversations, onSource }
   return (
     <Stack gap="lg" aria-label="Idea decisions">
@@ -514,7 +520,7 @@ export function IdeaDecisions(props: IdeaSidebarProps): React.JSX.Element {
             )
           )
         }
-        onClick={() => props.onDialog('finding')}
+        onClick={() => onDialog('finding')}
         leftSection={<PlusIcon aria-hidden size={16} />}
       >
         Save a reply

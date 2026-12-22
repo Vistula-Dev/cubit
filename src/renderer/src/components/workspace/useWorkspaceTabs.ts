@@ -9,7 +9,11 @@ import {
   type WorkspaceSession
 } from '../../models/workspaceTabs'
 import type { SplitSide } from '../../models/workspaceTabs'
-import { dropWorkspaceTab, type WorkspaceDrag } from '../../models/workspaceDrag'
+import {
+  dropWorkspaceTab,
+  type DropDestination,
+  type WorkspaceDrag
+} from '../../models/workspaceDrag'
 import { useTabDetach, type TabDetach } from './useTabDetach'
 import { useTabGuards, type TabGuards } from './useTabGuards'
 import { useWindowClose } from './useWindowClose'
@@ -50,13 +54,7 @@ export interface WorkspaceTabs
   lock: (id: string) => void
   maximize: (id: string) => void
   splitInside: (id: string, direction?: 'horizontal' | 'vertical') => void
-  drop: (
-    drag: WorkspaceDrag,
-    groupId: string,
-    beforeId?: string,
-    side?: SplitSide,
-    copy?: boolean
-  ) => void
+  drop: (drag: WorkspaceDrag, destination: DropDestination) => void
   promote: (id: string) => void
   adoptConversation: (id: string, entityId: string, projectId: string | null) => void
 }
@@ -152,15 +150,9 @@ export function useWorkspaceTabs(): WorkspaceTabs {
     if (tab?.innerView && !direction) protect([tab], proceed, { innerOnly: true })
     else proceed()
   }
-  const drop = (
-    drag: WorkspaceDrag,
-    groupId: string,
-    beforeId?: string,
-    side?: SplitSide,
-    copy = false
-  ): void => {
+  const drop = (drag: WorkspaceDrag, destination: DropDestination): void => {
     if (guards.isWaiting()) return
-    setSession((current) => dropWorkspaceTab(current, drag, groupId, beforeId, side, copy))
+    setSession((current) => dropWorkspaceTab(current, drag, destination))
   }
   const promote = (id: string): void =>
     setSession((current) => ({

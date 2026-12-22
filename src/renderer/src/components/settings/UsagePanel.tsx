@@ -1,4 +1,5 @@
-import { ActionIcon, Group, ScrollArea, Stack, Text, Tooltip } from '@mantine/core'
+import { IconButton } from '../IconButton'
+import { Group, ScrollArea, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import { providerNames, type ProviderStatus } from '../../../../shared/providers'
@@ -63,19 +64,12 @@ export function UsagePanel({ opened }: { opened: boolean }): React.JSX.Element {
     <Stack gap="md" w={280}>
       <Group justify="space-between">
         <Text fw={600}>Usage</Text>
-        <Tooltip label="Refresh usage">
-          <ActionIcon
-            aria-label="Refresh usage"
-            className="sidebar-button"
-            loaderProps={{ color: 'var(--color-foreground-secondary)', size: 14 }}
-            loading={refreshing}
-            onClick={refresh}
-            size="md"
-            variant="subtle"
-          >
-            <ArrowClockwiseIcon aria-hidden size={16} />
-          </ActionIcon>
-        </Tooltip>
+        <IconButton
+          label="Refresh usage"
+          icon={<ArrowClockwiseIcon aria-hidden size={16} />}
+          loading={refreshing}
+          onClick={refresh}
+        />
       </Group>
       {statuses.length ? (
         <ScrollArea.Autosize mah="70vh" offsetScrollbars>

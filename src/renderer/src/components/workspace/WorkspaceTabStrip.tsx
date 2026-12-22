@@ -1,4 +1,4 @@
-import { ActionIcon, Button, Group, Modal, Stack, Text } from '@mantine/core'
+import { ActionIcon } from '@mantine/core'
 import {
   PushPinIcon,
   XIcon,
@@ -6,38 +6,18 @@ import {
   ListChecksIcon,
   ChatCircleTextIcon
 } from '@phosphor-icons/react'
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
-import {
-  activeTabId,
-  workspaceGroups,
-  type WorkspaceGroup,
-  type WorkspaceTab,
-  type TabContent
-} from '../../models/workspaceTabs'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type WorkspaceGroup, type WorkspaceTab, type TabContent } from '../../models/workspaceTabs'
 import {
   readWorkspaceDrag,
   startWorkspaceDrag,
   workspaceDragType
 } from '../../models/workspaceDrag'
-import { TabContext, type TabControls } from '../workbench/tabContext'
-import {
-  SupportingPanelContext,
-  type SupportingPanelControls
-} from '../workbench/supportingPanelContext'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
 import { WorkspaceTabMenu } from './WorkspaceTabMenu'
 import { TabStripScrollButtons } from './TabStripOverflow'
 import { useTabStripOverflow, type TabScrollEdges } from './useTabStripOverflow'
 import { detachOutsideWindow } from './workspaceDragHandlers'
-import { buttonClass } from '../controlClasses'
 
 function TabCloseButton({
   title,
@@ -340,7 +320,7 @@ function useWorkspaceTabStrip({
     if (!drag) return
     event.preventDefault()
     event.stopPropagation()
-    tabs.drop(drag, group.id, beforeId, undefined, event.ctrlKey)
+    tabs.drop(drag, { groupId: group.id, beforeId, copy: event.ctrlKey })
   }
   const handlers: React.HTMLAttributes<HTMLDivElement> = {
     onDragOver: (event) => {
@@ -383,7 +363,7 @@ function useWorkspaceTabStrip({
         event.preventDefault()
         event.stopPropagation()
         const before = event.key === 'ArrowLeft' ? siblings[target]?.id : siblings[target + 1]?.id
-        tabs.drop({ tabId: siblings[index].id }, group.id, before)
+        tabs.drop({ tabId: siblings[index].id }, { groupId: group.id, beforeId: before })
         return
       }
       if (
@@ -457,285 +437,5 @@ export function WorkspaceTabStrip(props: WorkspaceTabStripProps): React.JSX.Elem
       </div>
       {supporting && <TabStripScrollButtons viewport={strip} edges={edges} />}
     </>
-  )
-}
-
-function UnsavedTabActions({
-  tabs,
-  busy,
-  onSave
-}: {
-  tabs: WorkspaceTabs
-  busy: boolean
-  onSave: () => void
-}): React.JSX.Element {
-  return (
-    <Group justify="flex-end">
-      <Button
-        className="!bg-background-secondary !text-foreground"
-        disabled={busy}
-        onClick={tabs.resolve}
-      >
-        Cancel
-      </Button>
-      <Button
-        className="!bg-background-secondary !text-foreground"
-        disabled={busy}
-        onClick={() => {
-          tabs.pending?.guards.forEach((guard) => guard.discard())
-          tabs.pending?.proceed()
-          tabs.resolve()
-        }}
-      >
-        Discard
-      </Button>
-      {tabs.pending?.guards.every((guard) => guard.save) && (
-        <Button className={buttonClass} loading={busy} onClick={onSave}>
-          {tabs.pending?.guards.some((guard) => guard.saveLabel === 'Upload') ? 'Upload' : 'Save'}
-        </Button>
-      )}
-    </Group>
-  )
-}
-
-function useUnsavedTabSave(tabs: WorkspaceTabs): {
-  busy: boolean
-  error: string | null
-  save: () => Promise<void>
-} {
-  const [busy, setBusy] = useState(false)
-  const [failure, setFailure] = useState<{
-    pending: WorkspaceTabs['pending']
-    error: string
-  } | null>(null)
-  const pending = tabs.pending
-  const error = failure?.pending === pending ? failure?.error : null
-  const save = async (): Promise<void> => {
-    if (!pending) return
-    setBusy(true)
-    setFailure(null)
-    try {
-      for (const guard of pending.guards) {
-        const issue = await guard.save?.()
-        if (issue) {
-          setFailure({ pending, error: issue })
-          return
-        }
-      }
-      pending.proceed()
-      tabs.resolve()
-    } catch {
-      setFailure({ pending, error: 'Could not save changes.' })
-    } finally {
-      setBusy(false)
-    }
-  }
-  return { busy, error: error ?? null, save }
-}
-
-function FloatingWindowModal({ opened }: { opened: boolean }): React.JSX.Element {
-  return (
-    <Modal
-      centered
-      opened={opened}
-      onClose={() => undefined}
-      withCloseButton={false}
-      closeOnClickOutside={false}
-      closeOnEscape={false}
-      title="Opening floating window"
-    >
-      <Text>Saving the views before opening their window…</Text>
-    </Modal>
-  )
-}
-
-export function UnsavedTabModal({ tabs }: { tabs: WorkspaceTabs }): React.JSX.Element {
-  const { busy, error, save } = useUnsavedTabSave(tabs)
-  const canSave = tabs.pending?.guards.every((guard) => guard.save)
-  const upload = tabs.pending?.guards.some((guard) => guard.saveLabel === 'Upload')
-  return (
-    <>
-      <FloatingWindowModal opened={tabs.transferring} />
-      <Modal
-        centered
-        closeOnClickOutside={!busy}
-        closeOnEscape={!busy}
-        onClose={() => {
-          if (!busy) tabs.resolve()
-        }}
-        opened={!!tabs.pending}
-        title={upload ? 'Unuploaded tracker changes' : 'Unsaved changes'}
-        withCloseButton={!busy}
-      >
-        <Stack>
-          <Text>
-            {upload
-              ? 'Upload tracker changes before closing or replacing this tab?'
-              : canSave
-                ? 'Save changes before closing or replacing this tab?'
-                : 'Discard the unsaved draft before closing or replacing this tab?'}
-          </Text>
-          {error && <Text role="alert">{error}</Text>}
-          <UnsavedTabActions tabs={tabs} busy={busy} onSave={() => void save()} />
-        </Stack>
-      </Modal>
-    </>
-  )
-}
-
-function useTabSupportingPanel(active: boolean): SupportingPanelControls | null {
-  const parent = useContext(SupportingPanelContext)
-  const activeRef = useRef(active)
-  const parentRef = useRef(parent)
-  const available = parent !== null
-  useLayoutEffect(() => {
-    activeRef.current = active
-    parentRef.current = parent
-  }, [active, parent])
-  return useMemo(
-    () =>
-      available
-        ? {
-            show: (content) => {
-              if (activeRef.current) parentRef.current?.show(content)
-            },
-            replace: (content) => {
-              if (activeRef.current) parentRef.current?.replace(content)
-            },
-            clear: () => {
-              if (activeRef.current) parentRef.current?.clear()
-            }
-          }
-        : null,
-    [available]
-  )
-}
-
-function useTabControls(
-  tab: WorkspaceTab,
-  tabs: WorkspaceTabs,
-  active: boolean,
-  focused: boolean,
-  inner = false
-): TabControls {
-  const {
-    setSession,
-    getDraft: readDraft,
-    setDraft: writeDraft,
-    registerGuard: registerTabGuard
-  } = tabs
-  const getDraft = useCallback(() => readDraft(tab.id, inner), [readDraft, tab.id, inner])
-  const setDraft = useCallback(
-    (html: string) => writeDraft(tab.id, inner, html),
-    [writeDraft, tab.id, inner]
-  )
-  const setValue = useCallback<TabControls['setValue']>(
-    (key, value) => {
-      setSession((current) => {
-        const target = current.tabs.find(({ id }) => id === tab.id)
-        if (!target) return current
-        const values = inner ? (target.innerView?.values ?? {}) : target.values
-        const next = typeof value === 'function' ? value(values[key]) : value
-        if (Object.is(next, values[key])) return current
-        return {
-          ...current,
-          tabs: current.tabs.map((item) =>
-            item.id === tab.id
-              ? inner && item.innerView
-                ? { ...item, innerView: { ...item.innerView, values: { ...values, [key]: next } } }
-                : { ...item, values: { ...values, [key]: next } }
-              : item
-          )
-        }
-      })
-    },
-    [tab.id, setSession, inner]
-  )
-  const registerGuard = useCallback<TabControls['registerGuard']>(
-    (key, guard) => registerTabGuard(tab.id, inner ? `inner:${key}` : key, guard),
-    [tab.id, registerTabGuard, inner]
-  )
-  return useMemo(
-    () => ({
-      active,
-      focused,
-      getDraft,
-      setDraft,
-      values: inner ? (tab.innerView?.values ?? {}) : tab.values,
-      setValue,
-      registerGuard
-    }),
-    [
-      active,
-      focused,
-      getDraft,
-      setDraft,
-      tab.values,
-      tab.innerView?.values,
-      setValue,
-      registerGuard,
-      inner
-    ]
-  )
-}
-
-export function WorkspaceTabPane({
-  tab,
-  tabs,
-  children,
-  style,
-  inner = false
-}: {
-  tab: WorkspaceTab
-  tabs: WorkspaceTabs
-  children: React.ReactNode
-  style: React.CSSProperties
-  inner?: boolean
-}): React.JSX.Element {
-  const active =
-    workspaceGroups(tabs.session.layout).find(({ id }) => id === tab.groupId)?.activeId ===
-      tab.id &&
-    (!tabs.session.maximizedGroupId || tabs.session.maximizedGroupId === tab.groupId)
-  const focused =
-    activeTabId(tabs.session) === tab.id &&
-    (inner ? tabs.session.innerFocusedId === tab.id : tabs.session.innerFocusedId !== tab.id)
-  const supportingPanel = useTabSupportingPanel(focused)
-  const controls = useTabControls(tab, tabs, active, focused, inner)
-  const pane = useRef<HTMLDivElement>(null)
-  const restored = useRef(false)
-  useEffect(() => {
-    if (!active || !pane.current || restored.current) return
-    pane.current.scrollTop =
-      typeof controls.values.scrollTop === 'number' ? controls.values.scrollTop : 0
-    restored.current = true
-  }, [active, controls.values.scrollTop])
-  return (
-    <TabContext.Provider value={controls}>
-      <SupportingPanelContext.Provider value={supportingPanel}>
-        <div
-          aria-labelledby={`tab-${tab.id}`}
-          className="absolute min-h-0 min-w-0 overflow-auto bg-background p-6"
-          data-workspace-group={tab.groupId}
-          style={style}
-          onFocusCapture={() => {
-            if (!focused) tabs.focusView(tab.id, inner)
-          }}
-          onPointerDownCapture={() => {
-            if (!focused) tabs.focusView(tab.id, inner)
-          }}
-          hidden={!active}
-          id={`panel-${tab.id}${inner ? '-inner' : ''}`}
-          ref={pane}
-          role="tabpanel"
-          tabIndex={0}
-          onScroll={(event) => {
-            if (event.target === event.currentTarget)
-              controls.setValue('scrollTop', event.currentTarget.scrollTop)
-          }}
-        >
-          {children}
-        </div>
-      </SupportingPanelContext.Provider>
-    </TabContext.Provider>
   )
 }

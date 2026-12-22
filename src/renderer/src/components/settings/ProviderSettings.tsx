@@ -1,5 +1,4 @@
 import {
-  ActionIcon,
   Badge,
   Button,
   Card,
@@ -12,22 +11,12 @@ import {
   Tabs,
   Text,
   TextInput,
-  Title,
-  Tooltip
+  Title
 } from '@mantine/core'
-import {
-  ArrowCircleUpIcon,
-  ArrowClockwiseIcon,
-  GearIcon,
-  PlayIcon,
-  StopIcon
-} from '@phosphor-icons/react'
+import { ArrowCircleUpIcon, ArrowClockwiseIcon, PlayIcon, StopIcon } from '@phosphor-icons/react'
 import { UsageLimit } from './UsageLimit'
 import { usageWindows } from './usageWindows'
-import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
-import { SettingsContent } from './SettingsContent'
-import { UpdatesContent } from './UpdatesContent'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   hostedHomeDescriptions,
   isHostedProvider,
@@ -37,7 +26,7 @@ import {
   type ProviderStatus
 } from '../../../../shared/providers'
 import { buttonClass } from '../controlClasses'
-import { useProviderStatuses, type ProviderStatuses } from '../modelTargets/useProviderStatuses'
+import { type ProviderStatuses } from '../modelTargets/useProviderStatuses'
 
 interface StatusProps {
   status: ProviderStatus
@@ -511,7 +500,8 @@ function ProviderTabs({
   )
 }
 
-function ProviderCards({
+/** The connection, models and allowance of every provider that matches the search. */
+export function ProviderCards({
   statuses,
   error,
   search,
@@ -540,131 +530,5 @@ function ProviderCards({
         send={send}
       />
     </Stack>
-  )
-}
-
-function ProviderSettingsContent({
-  onClose,
-  initialTab
-}: {
-  onClose: () => void
-  initialTab: 'general' | 'diagnostics'
-}): React.JSX.Element {
-  const [search, setSearch] = useState('')
-  const { statuses, error, send } = useProviderStatuses()
-  return (
-    <SettingsContent
-      initialTab={initialTab}
-      onClose={onClose}
-      search={search}
-      onSearch={setSearch}
-      providers={<ProviderCards statuses={statuses} error={error} search={search} send={send} />}
-      updates={<UpdatesContent statuses={statuses} send={send} />}
-    />
-  )
-}
-
-interface SettingsDialog {
-  opened: boolean
-  section: 'general' | 'diagnostics'
-  open: () => void
-  close: () => void
-}
-
-function useSettingsDialog(compact: boolean): SettingsDialog {
-  const [opened, setOpened] = useState(false)
-  const [section, setSection] = useState<'general' | 'diagnostics'>('general')
-  const open = (): void => setOpened(true)
-  useWorkbenchCommands(
-    [
-      { id: 'file.settings', run: open },
-      { id: 'view.appearance', run: open }
-    ],
-    compact
-  )
-  useEffect(() => {
-    const open = (): void => setOpened(true)
-    window.addEventListener('open-provider-settings', open)
-    const diagnostics = (): void => {
-      setSection('diagnostics')
-      setOpened(true)
-    }
-    window.addEventListener('open-diagnostics-settings', diagnostics)
-    return () => {
-      window.removeEventListener('open-provider-settings', open)
-      window.removeEventListener('open-diagnostics-settings', diagnostics)
-    }
-  }, [])
-  useEffect(() => {
-    const key = (event: KeyboardEvent): void => {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key === ','
-      ) {
-        event.preventDefault()
-        open()
-      }
-    }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  }, [])
-  return {
-    opened,
-    section,
-    open,
-    close: () => {
-      setOpened(false)
-      setSection('general')
-    }
-  }
-}
-
-function SettingsTrigger({
-  compact,
-  opened,
-  onOpen
-}: {
-  compact: boolean
-  opened: boolean
-  onOpen: () => void
-}): React.JSX.Element {
-  return compact ? (
-    <Tooltip label="Settings">
-      <ActionIcon
-        aria-label="Settings"
-        aria-pressed={opened}
-        className="sidebar-button"
-        onClick={onOpen}
-        size="lg"
-        variant="subtle"
-      >
-        <GearIcon aria-hidden size={20} />
-      </ActionIcon>
-    </Tooltip>
-  ) : (
-    <Group justify="flex-end" mb="md">
-      <Button
-        variant="default"
-        className="!bg-background-secondary !text-foreground !border-foreground-secondary/30"
-        leftSection={<GearIcon aria-hidden size={18} />}
-        onClick={onOpen}
-      >
-        Settings
-      </Button>
-    </Group>
-  )
-}
-
-export function ProviderSettings({ compact = false }: { compact?: boolean }): React.JSX.Element {
-  const dialog = useSettingsDialog(compact)
-  return (
-    <>
-      <SettingsTrigger compact={compact} opened={dialog.opened} onOpen={dialog.open} />
-      {dialog.opened && (
-        <ProviderSettingsContent initialTab={dialog.section} onClose={dialog.close} />
-      )}
-    </>
   )
 }

@@ -36,7 +36,11 @@ test('draft edits persist current text without notifying React; structural edits
   assert.equal(store.getDraft('tab', true), 'Inner draft')
   store.setDraft('tab', false, 'Latest draft')
   store.setSession((session) =>
-    dropWorkspaceTab(session, { tabId: 'tab' }, session.activeGroupId, undefined, 'right', true)
+    dropWorkspaceTab(
+      session,
+      { tabId: 'tab' },
+      { groupId: session.activeGroupId, side: 'right', copy: true }
+    )
   )
   assert.equal(renders, 1)
   assert.equal(structuralWrites, 1)

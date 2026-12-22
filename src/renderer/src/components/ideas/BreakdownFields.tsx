@@ -310,27 +310,30 @@ export function TicketFields(
 function CoverageFields({
   requirement,
   deferral,
-  editing
+  editing,
+  onChange
 }: {
   requirement: ReferenceOption
   deferral: BreakdownContent['deferrals'][number] | undefined
   editing: boolean
+  onChange: () => void
 }): React.JSX.Element {
   return (
     <div hidden={!editing}>
-      <label className="text-sm text-foreground">
-        Coverage disposition
-        <select
-          aria-label={`Coverage disposition: ${requirement.text}`}
-          name={`${requirement.id}:coverage`}
-          defaultValue={deferral?.kind ?? ''}
-          className="ml-2 rounded border border-foreground-secondary/40 bg-background p-1 text-foreground"
-        >
-          <option value="">Covered by tickets</option>
-          <option value="deferred">Explicitly deferred</option>
-          <option value="gap">Coverage gap</option>
-        </select>
-      </label>
+      <Select
+        label="Coverage disposition"
+        aria-label={`Coverage disposition: ${requirement.text}`}
+        name={`${requirement.id}:coverage`}
+        defaultValue={deferral?.kind ?? ''}
+        data={[
+          { value: '', label: 'Covered by tickets' },
+          { value: 'deferred', label: 'Explicitly deferred' },
+          { value: 'gap', label: 'Coverage gap' }
+        ]}
+        allowDeselect={false}
+        onChange={onChange}
+        classNames={inputClasses}
+      />
       <Textarea
         label="Deferral or gap reason"
         name={`${requirement.id}:reason`}
@@ -345,11 +348,13 @@ function CoverageFields({
 function RequirementCoverage({
   requirement,
   content,
-  editing
+  editing,
+  onChange
 }: {
   requirement: ReferenceOption
   content: BreakdownContent
   editing: boolean
+  onChange: () => void
 }): React.JSX.Element {
   const deferral = content.deferrals.find(({ requirementId }) => requirementId === requirement.id)
   const covered = content.tickets.filter((ticket) => ticket.requirementIds.includes(requirement.id))
@@ -369,7 +374,7 @@ function RequirementCoverage({
           {deferral.kind === 'gap' ? 'Coverage gap' : 'Deferred'}: {deferral.reason}
         </Text>
       )}
-      <CoverageFields requirement={requirement} deferral={deferral} editing={editing} />
+      <CoverageFields {...{ requirement, deferral, editing, onChange }} />
     </Stack>
   )
 }
@@ -378,11 +383,13 @@ export function BreakdownCoverage({
   revision,
   content,
   editing,
+  onChange,
   onRefresh
 }: {
   revision: SpecificationRevision
   content: BreakdownContent
   editing: boolean
+  onChange: () => void
   onRefresh: () => void
 }): React.JSX.Element {
   return (
@@ -402,6 +409,7 @@ export function BreakdownCoverage({
           requirement={requirement}
           content={content}
           editing={editing}
+          onChange={onChange}
         />
       ))}
     </Stack>

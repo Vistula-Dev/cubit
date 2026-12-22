@@ -478,6 +478,7 @@ function BreakdownForm({
             revision={revision}
             content={editor.content}
             editing={editing}
+            onChange={editor.markDirty}
             onRefresh={() => {
               if (editor.dirty) editor.snapshot(editor.read())
             }}

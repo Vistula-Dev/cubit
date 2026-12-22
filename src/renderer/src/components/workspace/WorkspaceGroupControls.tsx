@@ -92,7 +92,7 @@ function ArrangeActions({
   const siblings = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
   const groups = workspaceGroups(tabs.session.layout)
   const move = (beforeId?: string, side?: SplitSide, groupId = group.id): void => {
-    if (group.activeId) tabs.drop({ tabId: group.activeId }, groupId, beforeId, side)
+    if (group.activeId) tabs.drop({ tabId: group.activeId }, { groupId, beforeId, side })
   }
   return (
     <>

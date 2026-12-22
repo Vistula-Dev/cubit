@@ -1,4 +1,5 @@
-import { ActionIcon, Anchor, Button, Group, Loader, Stack, Text, Tooltip } from '@mantine/core'
+import { IconButton } from '../IconButton'
+import { ActionIcon, Anchor, Button, Group, Loader, Stack, Text } from '@mantine/core'
 import { BookmarkSimpleIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
 import { memo, useEffect, useState } from 'react'
 import {
@@ -59,16 +60,7 @@ function MessageActions({
         <CopyIcon />
       </ActionIcon>
       {onSaveFinding && (
-        <Tooltip label="Save finding">
-          <ActionIcon
-            aria-label="Save finding"
-            className="sidebar-button"
-            variant="subtle"
-            onClick={onSaveFinding}
-          >
-            <BookmarkSimpleIcon />
-          </ActionIcon>
-        </Tooltip>
+        <IconButton label="Save finding" icon={<BookmarkSimpleIcon />} onClick={onSaveFinding} />
       )}
     </Group>
   )

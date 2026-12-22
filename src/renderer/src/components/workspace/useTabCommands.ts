@@ -32,7 +32,7 @@ export function useTabCommands(tabs: WorkspaceTabs): void {
     },
     {
       id: 'view.split',
-      ...tabAction((id) => tabs.drop({ tabId: id }, group, undefined, 'right', true))
+      ...tabAction((id) => tabs.drop({ tabId: id }, { groupId: group, side: 'right', copy: true }))
     },
     {
       id: 'view.splitInside',

@@ -1,3 +1,4 @@
+import { isMac } from '../../utils/platform'
 import { ActionIcon, Menu, Popover, UnstyledButton } from '@mantine/core'
 import { CheckIcon, ListIcon } from '@phosphor-icons/react'
 import { useMediaQuery } from '@mantine/hooks'
@@ -9,13 +10,13 @@ import {
   type WorkbenchCommandDefinition,
   type WorkbenchMenuName
 } from '../../models/workbenchCommandDefinitions'
+import { DismissibleErrorNotice } from '../GlobalNoticeStack'
 import { useWorkbenchEditing } from '../workbench/useWorkbenchEditing'
 import { useWorkbenchCommand } from '../workbench/useWorkbenchCommands'
 
 const dropdownClass = '!border-foreground-secondary/20 !bg-background-secondary !text-foreground'
 const itemClass =
   '!text-foreground hover:!bg-background data-[hovered]:!bg-background disabled:!text-foreground-secondary'
-const isMac = navigator.platform.startsWith('Mac')
 
 function CommandItem({
   definition
@@ -230,7 +231,7 @@ function DesktopMenus(): React.JSX.Element {
 
 export function TopMenus(): React.JSX.Element {
   const wide = useMediaQuery('(min-width: 1200px)')
-  useWorkbenchEditing()
+  const editingError = useWorkbenchEditing()
   return (
     <nav
       aria-label="Application menus"
@@ -238,6 +239,7 @@ export function TopMenus(): React.JSX.Element {
       className="flex items-center [app-region:no-drag]"
     >
       {wide ? <DesktopMenus /> : <CompactMenus />}
+      <DismissibleErrorNotice message={editingError} />
     </nav>
   )
 }

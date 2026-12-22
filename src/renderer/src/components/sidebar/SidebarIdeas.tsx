@@ -1,5 +1,6 @@
+import { IconButton } from '../IconButton'
 import { savedFlag, savedIds } from '../../utils/savedValues'
-import { ActionIcon, Button, Group, Text, Tooltip } from '@mantine/core'
+import { Button, Group, Text } from '@mantine/core'
 import {
   CaretDownIcon,
   CaretRightIcon,
@@ -14,7 +15,6 @@ import type { Idea } from '../../../../shared/ideas'
 import type { Project } from '../../../../shared/projects'
 import { useSavedState } from '../../utils/useSavedState'
 import { NavigationRow } from './SidebarNavigationRow'
-import { SidebarModeButton } from './SidebarModeButton'
 import {
   sidebarIdeaEntries,
   sidebarIdeaGroups,
@@ -100,28 +100,23 @@ function IdeasHeading({
         Ideas
       </Text>
       <Group gap={2} wrap="nowrap">
-        <SidebarModeButton
+        <IconButton
           icon={<ClockIcon aria-hidden size={16} />}
           label="Recent Ideas"
           onClick={() => setGrouped(false)}
-          selected={!grouped}
+          aria-pressed={!grouped}
         />
-        <SidebarModeButton
+        <IconButton
           icon={<FoldersIcon aria-hidden size={16} />}
           label="Ideas by project"
           onClick={() => setGrouped(true)}
-          selected={grouped}
+          aria-pressed={grouped}
         />
-        <Tooltip label="New Idea">
-          <ActionIcon
-            className="sidebar-button"
-            aria-label="New Idea"
-            variant="subtle"
-            onClick={props.onOpenIdeas}
-          >
-            <PlusIcon aria-hidden size={16} />
-          </ActionIcon>
-        </Tooltip>
+        <IconButton
+          label="New Idea"
+          icon={<PlusIcon aria-hidden size={16} />}
+          onClick={props.onOpenIdeas}
+        />
       </Group>
     </Group>
   )

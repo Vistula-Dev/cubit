@@ -1,6 +1,6 @@
 import { ArrowClockwiseIcon, LockSimpleIcon, PlusIcon, XIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { ActionIcon, Button, Group, Stack, Text, Tooltip } from '@mantine/core'
+import { Button, Group, Stack, Text, Tooltip } from '@mantine/core'
 import type { IdeaDiscussionSuggestions } from '../../../../shared/ideas'
 import type { IdeaSidebarProps } from './ideaViewProps'
 import { SourceLinks } from './IdeaSources'
@@ -23,17 +23,13 @@ export function DiscussionRefresh({
           From discussion
         </Text>
         <StageModelSelect stage={discovery.stage} disabled={idea.archived || discovery.pending} />
-        <Tooltip label="Refresh suggestions">
-          <ActionIcon
-            aria-label="Refresh from discussion"
-            variant="subtle"
-            className="!text-foreground"
-            disabled={idea.archived || discovery.pending}
-            onClick={() => void discovery.refresh()}
-          >
-            <ArrowClockwiseIcon aria-hidden size={16} />
-          </ActionIcon>
-        </Tooltip>
+        <IconButton
+          label="Refresh from discussion"
+          icon={<ArrowClockwiseIcon aria-hidden size={16} />}
+          className="!text-foreground"
+          disabled={idea.archived || discovery.pending}
+          onClick={() => void discovery.refresh()}
+        />
       </Group>
       {discovery.pending && (
         <Text size="xs" role="status" className="!text-foreground-secondary">

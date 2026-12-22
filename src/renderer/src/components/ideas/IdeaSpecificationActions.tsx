@@ -9,7 +9,9 @@ export function IdeaSpecificationActions({
   idea,
   conversations,
   onOpen
-}: IdeaWorkspaceProps & { onOpen: () => void }): React.JSX.Element | null {
+}: Pick<IdeaWorkspaceProps, 'idea' | 'conversations'> & {
+  onOpen: () => void
+}): React.JSX.Element | null {
   const revision = idea.revisions.at(-1)
   const completed = conversations.some((conversation) =>
     conversation.turns.some((turn) => turn.status === 'completed')

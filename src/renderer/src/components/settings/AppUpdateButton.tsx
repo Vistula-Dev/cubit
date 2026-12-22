@@ -1,4 +1,4 @@
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { IconButton } from '../IconButton'
 import { ArrowCircleUpIcon } from '@phosphor-icons/react'
 import { useAppUpdate } from './useAppUpdate'
 
@@ -8,16 +8,11 @@ export function AppUpdateButton(): React.JSX.Element | null {
   if (state?.status !== 'downloaded') return null
   const label = `Restart to update Cubit to v${state.version}`
   return (
-    <Tooltip label={label}>
-      <ActionIcon
-        aria-label={label}
-        className="sidebar-button"
-        onClick={() => void request('install')}
-        size="lg"
-        variant="subtle"
-      >
-        <ArrowCircleUpIcon aria-hidden size={20} />
-      </ActionIcon>
-    </Tooltip>
+    <IconButton
+      label={label}
+      icon={<ArrowCircleUpIcon aria-hidden size={20} />}
+      size="lg"
+      onClick={() => void request('install')}
+    />
   )
 }

@@ -1,10 +1,10 @@
 import { ActionIcon, Tooltip, type ActionIconProps } from '@mantine/core'
-import type { ReactNode } from 'react'
+import type { AriaAttributes, ReactNode } from 'react'
 
-interface IconButtonProps extends Pick<
-  ActionIconProps,
-  'className' | 'disabled' | 'loading' | 'size'
-> {
+interface IconButtonProps
+  extends
+    Pick<ActionIconProps, 'className' | 'disabled' | 'loading' | 'size'>,
+    Pick<AriaAttributes, 'aria-pressed'> {
   /** Names the button and is shown as its tooltip. */
   label: string
   icon: ReactNode

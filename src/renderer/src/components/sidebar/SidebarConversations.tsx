@@ -1,3 +1,4 @@
+import { IconButton } from '../IconButton'
 import { z } from 'zod'
 import { ActionIcon, Group, Menu, Text, Tooltip } from '@mantine/core'
 import {
@@ -16,7 +17,6 @@ import type { Project } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
 import { useSavedState } from '../../utils/useSavedState'
 import { useSettings } from '../settings/useSettings'
-import { SidebarModeButton } from './SidebarModeButton'
 import { NavigationRow } from './SidebarNavigationRow'
 import {
   avatarTextColor,
@@ -210,17 +210,17 @@ function ConversationsHeader({
         Conversations
       </Text>
       <Group gap={2} wrap="nowrap">
-        <SidebarModeButton
+        <IconButton
           icon={<ClockIcon aria-hidden size={16} />}
           label="Recent conversations"
           onClick={() => onGroup(false)}
-          selected={!grouped}
+          aria-pressed={!grouped}
         />
-        <SidebarModeButton
+        <IconButton
           icon={<FoldersIcon aria-hidden size={16} />}
           label="Grouped conversations"
           onClick={() => onGroup(true)}
-          selected={grouped}
+          aria-pressed={grouped}
         />
       </Group>
     </Group>

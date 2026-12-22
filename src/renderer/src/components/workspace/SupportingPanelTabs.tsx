@@ -1,7 +1,7 @@
 import { ActionIcon, Menu, Text } from '@mantine/core'
 import { PlusIcon } from '@phosphor-icons/react'
 import { workspaceGroups } from '../../models/workspaceTabs'
-import { WorkspaceTabStrip, type TabStripControls } from './WorkspaceTabs'
+import { WorkspaceTabStrip, type TabStripControls } from './WorkspaceTabStrip'
 import type {
   SupportingPanelContent,
   SupportingPanelSection

@@ -1,7 +1,9 @@
+import { isMac } from '../../utils/platform'
+import { IconButton } from '../IconButton'
 import { savedFlag, savedNumber } from '../../utils/savedValues'
-import { ActionIcon, Group, Tooltip } from '@mantine/core'
+import { Group } from '@mantine/core'
 import { SidebarSimpleIcon, SquaresFourIcon, TerminalWindowIcon } from '@phosphor-icons/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react'
 import { TerminalPanel } from '../terminal/TerminalPanel'
 import type { TerminalScope } from '../../../../shared/terminal'
 import {
@@ -12,7 +14,6 @@ import { useSupportingTabs } from './useSupportingTabs'
 import { useSavedState } from '../../utils/useSavedState'
 import { TopMenus } from './TopMenus'
 import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
-const isMac = navigator.platform.startsWith('Mac')
 const minimumNavigationWidth = 224
 const minimumSupportWidth = 160
 const minimumTerminalHeight = 120
@@ -49,34 +50,20 @@ function SupportingPanel({
 
 function PanelToggle({
   active,
-  icon,
-  label,
-  onClick,
-  disabled
-}: {
+  ...props
+}: Pick<ComponentProps<typeof IconButton>, 'label' | 'icon' | 'onClick' | 'disabled'> & {
   active: boolean
-  icon: React.ReactNode
-  label: string
-  onClick: () => void
-  disabled?: boolean
 }): React.JSX.Element {
   return (
-    <Tooltip label={label}>
-      <ActionIcon
-        aria-label={label}
-        aria-pressed={active}
-        disabled={disabled}
-        className={
-          active
-            ? '!bg-background !text-foreground'
-            : '!text-foreground-secondary hover:!bg-background'
-        }
-        onClick={onClick}
-        variant="subtle"
-      >
-        {icon}
-      </ActionIcon>
-    </Tooltip>
+    <IconButton
+      {...props}
+      aria-pressed={active}
+      className={
+        active
+          ? '!bg-background !text-foreground'
+          : '!text-foreground-secondary hover:!bg-background'
+      }
+    />
   )
 }
 
@@ -325,14 +312,6 @@ export function WorkbenchLayout({
         event.preventDefault()
         if (event.altKey) toggleSupport()
         else toggleNavigation()
-      } else if (
-        !event.altKey &&
-        ((event.code === 'Backquote' && event.ctrlKey && !event.metaKey) ||
-          (event.code === 'KeyJ' &&
-            (isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)))
-      ) {
-        event.preventDefault()
-        if (terminalScope) toggleTerminal()
       }
     }
     window.addEventListener('keydown', onKeyDown)

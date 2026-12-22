@@ -19,7 +19,8 @@ import {
   type WorkspaceSplit,
   type WorkspaceTab
 } from '../../models/workspaceTabs'
-import { WorkspaceTabPane, WorkspaceTabStrip } from './WorkspaceTabs'
+import { WorkspaceTabPane } from './WorkspaceTabPane'
+import { WorkspaceTabStrip } from './WorkspaceTabStrip'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
 import { WorkspaceGroupControls } from './WorkspaceGroupControls'
 import { detachOutsideWindow } from './workspaceDragHandlers'
@@ -204,7 +205,11 @@ function useWorkspaceDrop(
         if (!drag || !destination) return
         event.preventDefault()
         event.stopPropagation()
-        tabs.drop(drag, destination.groupId, undefined, destination.side, event.ctrlKey)
+        tabs.drop(drag, {
+          groupId: destination.groupId,
+          side: destination.side,
+          copy: event.ctrlKey
+        })
       }
     }
   }

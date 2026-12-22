@@ -14,7 +14,7 @@ import {
   type WorkspaceSession
 } from '../../models/workspaceTabs'
 import { closeCandidates, closeWorkspaceTabs, pinTab, reopenTab } from './workspaceActions'
-import type { TabStripControls } from './WorkspaceTabs'
+import type { TabStripControls } from './WorkspaceTabStrip'
 
 export function useSupportingTabs(
   contextKey: string,
@@ -76,7 +76,7 @@ export function useSupportingTabs(
     pin: (id) => update((state) => pinTab(state, id)),
     promote: () => {},
     reopen: () => update(reopenTab),
-    drop: (drag, groupId, beforeId) => {
+    drop: (drag, { groupId, beforeId }) => {
       if (!('tabId' in drag)) return
       update((state) => {
         const active = activeTabId(state)

@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { Editor } from '@tiptap/react'
 import type { EditCommand } from '../../../../shared/editing'
+import { useEditingRequest } from './useEditingRequest'
 import { workbenchCommands } from './WorkbenchCommands'
 import {
   getCommandDefinition,
@@ -20,7 +21,9 @@ export function registerRichEditor(editor: Editor): () => void {
   return () => richEditors.delete(element)
 }
 
-export function useWorkbenchEditing(): void {
+/** Offers the editing commands for the focused text and returns why the last one failed. */
+export function useWorkbenchEditing(): string | null {
+  const { error, execute: requestEdit } = useEditingRequest()
   useEffect(() => {
     const owner = Symbol()
     let target: HTMLElement | null = null
@@ -64,9 +67,7 @@ export function useWorkbenchEditing(): void {
         } else if (editor && action === 'selectAll') {
           editor.commands.selectAll()
         } else {
-          void window.api.editing
-            .execute({ action: 'command', command: action })
-            .catch(() => window.alert('The editing action could not be completed.'))
+          requestEdit({ action: 'command', command: action })
         }
       }
       dispose = workbenchCommands.register(
@@ -94,5 +95,6 @@ export function useWorkbenchEditing(): void {
       document.removeEventListener('focusin', update)
       document.removeEventListener('selectionchange', update)
     }
-  }, [])
+  }, [requestEdit])
+  return error
 }

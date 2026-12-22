@@ -10,55 +10,32 @@ import {
   TerminalWindowIcon,
   XIcon
 } from '@phosphor-icons/react'
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react'
 import '@xterm/xterm/css/xterm.css'
-import type { TerminalScope } from '../../../../shared/terminal'
 import type { TerminalInstance } from './TerminalInstance'
 import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
+import { IconButton } from '../IconButton'
+import { useTerminalKeyboard, type TerminalPanelProps } from './useTerminalKeyboard'
 import { useTerminalMenuCommands } from './useTerminalMenuCommands'
 import {
   getCommandDefinition,
   type WorkbenchCommandId
 } from '../../models/workbenchCommandDefinitions'
 
-interface TerminalPanelProps {
-  scope?: TerminalScope
-  open: boolean
-  maximized: boolean
-  onClose: () => void
-  onOpen: () => void
-  onMaximize: () => void
-}
-
 function terminalControlLabel(label: string, id: WorkbenchCommandId): string {
   const shortcut = getCommandDefinition(id).shortcut
   return shortcut ? `${label} (${shortcut})` : label
 }
 
-function TerminalAction({
-  label,
-  icon,
-  onClick,
-  disabled = false
-}: {
-  label: string
-  icon: React.ReactNode
-  onClick: () => void
-  disabled?: boolean
-}): React.JSX.Element {
+function TerminalAction(
+  props: Pick<ComponentProps<typeof IconButton>, 'label' | 'icon' | 'onClick' | 'disabled'>
+): React.JSX.Element {
   return (
-    <Tooltip label={label}>
-      <ActionIcon
-        aria-label={label}
-        size="sm"
-        className="!text-foreground hover:!bg-background-secondary disabled:!text-foreground-secondary"
-        disabled={disabled}
-        onClick={onClick}
-        variant="subtle"
-      >
-        {icon}
-      </ActionIcon>
-    </Tooltip>
+    <IconButton
+      {...props}
+      size="sm"
+      className="!text-foreground hover:!bg-background-secondary disabled:!text-foreground-secondary"
+    />
   )
 }
 
@@ -457,82 +434,6 @@ function TerminalToolbar({
       <TerminalPanelActions maximized={maximized} onClose={onClose} onMaximize={onMaximize} />
     </Group>
   )
-}
-
-function useTerminalKeyboard(
-  terminals: Terminals,
-  props: TerminalPanelProps,
-  root: React.RefObject<HTMLElement | null>
-): void {
-  const handleKey = useEffectEvent((event: KeyboardEvent): void => {
-    if (!props.scope) return
-    const inPanel = event.target instanceof Node && !!root.current?.contains(event.target)
-    const paneId =
-      event.target instanceof Element
-        ? event.target.closest<HTMLElement>('[data-terminal-id]')?.dataset.terminalId
-        : undefined
-    const active =
-      terminals.groups.flatMap(({ panes }) => panes).find(({ id }) => id === paneId) ??
-      terminals.active
-    const control = event.ctrlKey || event.metaKey
-    let action: (() => void) | undefined
-    if (control && event.shiftKey && !event.altKey) {
-      if (event.code === 'Backquote')
-        action = () => {
-          props.onOpen()
-          void terminals.create()
-        }
-      else if (event.code === 'Digit5' && props.open) action = () => void terminals.create(true)
-      else if (event.code === 'KeyJ' && props.open) action = props.onMaximize
-      else if (inPanel) {
-        if (event.code === 'KeyW')
-          action = () => {
-            if (active) terminals.close(active)
-          }
-        else if (event.code === 'KeyC')
-          action = () => {
-            void active?.copy()
-          }
-        else if (event.code === 'KeyV')
-          action = () => {
-            void active?.paste()
-          }
-        else if (event.code === 'KeyA') action = () => active?.terminal.selectAll()
-        else if (event.code === 'KeyK')
-          action = () => {
-            void active?.clear()
-          }
-        else if (event.code === 'BracketLeft') action = () => terminals.cycle(-1, true)
-        else if (event.code === 'BracketRight') action = () => terminals.cycle(1, true)
-        else if (event.code === 'Home') action = () => active?.terminal.scrollToTop()
-        else if (event.code === 'End') action = () => active?.terminal.scrollToBottom()
-        else if (event.code === 'ArrowUp') action = () => active?.jump(-1)
-        else if (event.code === 'ArrowDown') action = () => active?.jump(1)
-      }
-    } else if (
-      props.open &&
-      control &&
-      !event.shiftKey &&
-      !event.altKey &&
-      (event.code === 'KeyJ' || event.code === 'Backquote')
-    ) {
-      action = props.onClose
-    } else if (inPanel && (event.code === 'PageUp' || event.code === 'PageDown')) {
-      const step = event.code === 'PageUp' ? -1 : 1
-      if (control && !event.shiftKey && !event.altKey) action = () => terminals.cycle(step)
-      else if (event.shiftKey && !control && !event.altKey)
-        action = () => active?.terminal.scrollPages(step)
-    }
-    if (!action) return
-    event.preventDefault()
-    event.stopImmediatePropagation()
-    action()
-  })
-  useEffect(() => {
-    const handle = (event: KeyboardEvent): void => handleKey(event)
-    window.addEventListener('keydown', handle, true)
-    return () => window.removeEventListener('keydown', handle, true)
-  }, [])
 }
 
 function TerminalGroups({

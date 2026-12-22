@@ -1,4 +1,5 @@
-import { ActionIcon, Checkbox, TextInput, Tooltip } from '@mantine/core'
+import { IconButton } from '../IconButton'
+import { Checkbox, TextInput } from '@mantine/core'
 import { FolderOpenIcon } from '@phosphor-icons/react'
 import { memo, useState } from 'react'
 import { defaultRepositoryName, repositoryNameSchema } from '../../../../shared/repositoryCreation'
@@ -12,16 +13,12 @@ export interface RepositoryCreationDraft {
 
 function DirectoryBrowseButton({ onBrowse }: { onBrowse: () => void }): React.JSX.Element {
   return (
-    <Tooltip label="Browse folders">
-      <ActionIcon
-        aria-label="Browse local repository folders"
-        variant="transparent"
-        className="!text-foreground-secondary"
-        onClick={onBrowse}
-      >
-        <FolderOpenIcon aria-hidden />
-      </ActionIcon>
-    </Tooltip>
+    <IconButton
+      label="Browse local repository folders"
+      icon={<FolderOpenIcon aria-hidden />}
+      className="!text-foreground-secondary"
+      onClick={onBrowse}
+    />
   )
 }
 

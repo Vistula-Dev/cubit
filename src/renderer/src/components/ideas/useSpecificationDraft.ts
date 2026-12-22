@@ -1,0 +1,166 @@
+import { useEffect, useRef, useState } from 'react'
+import type { Conversation } from '../../../../shared/conversations'
+import type {
+  Idea,
+  IdeaSource,
+  SpecificationContent,
+  SpecificationRevision
+} from '../../../../shared/ideas'
+import { specificationHasChanges } from '../../../../shared/specificationChanges'
+import { useTabGuard } from '../workbench/tabContext'
+import { readSpecification } from './ideaForms'
+import type { IdeaState } from './useIdeas'
+import {
+  useSpecificationGeneration,
+  type SpecificationGeneration
+} from './useSpecificationGeneration'
+
+export interface SpecificationProps {
+  active: boolean
+  conversationId: string
+  idea: Idea
+  state: IdeaState
+  conversations: Conversation[]
+  onSource: (source: IdeaSource) => void
+}
+
+export interface SpecificationDraftProps extends SpecificationProps {
+  onDirty: (dirty: boolean) => void
+  onRevision: (id: string | null) => void
+}
+
+export interface SpecificationDraftControls extends Omit<SpecificationGeneration, 'clear'> {
+  revision?: SpecificationRevision
+  content?: SpecificationContent
+  resetKey: number
+  dirty: boolean
+  editing: boolean
+  markDirty: () => void
+  toggleEdit: () => void
+  reload: () => void
+  save: () => Promise<string | null>
+}
+
+/** The specification form: which revision it edits, whether it has changes, and saving them. */
+export function useSpecificationDraft({
+  idea,
+  state,
+  onDirty,
+  onRevision,
+  active,
+  conversationId,
+  conversations
+}: SpecificationDraftProps): {
+  form: React.RefObject<HTMLFormElement | null>
+  draft: SpecificationDraftControls
+} {
+  const form = useRef<HTMLFormElement>(null)
+  const changeFrame = useRef(0)
+  const [revision, setRevision] = useState(() => idea.revisions.at(-1))
+  const [resetKey, setResetKey] = useState(0)
+  const [editing, setEditing] = useState(false)
+  const [preview, setPreview] = useState<{ key: string; content: SpecificationContent } | null>(
+    null
+  )
+  const [dirty, setDirty] = useState(false)
+  // A generated draft is also dirty, but may be replaced by a newer one.
+  const [edited, setEdited] = useState(false)
+  const { clear, ...generation } = useSpecificationGeneration({
+    active,
+    idea,
+    conversations,
+    conversationId,
+    revision,
+    edited
+  })
+  const { generated, pending } = generation
+  const unsaved = dirty || pending
+  const key = `${generated?.id ?? revision?.id ?? 'new'}:${resetKey}`
+  const content = preview?.key === key ? preview.content : (generated?.content ?? revision?.content)
+  useEffect(() => onRevision(revision?.id ?? null), [revision?.id, onRevision])
+  useEffect(() => onDirty(unsaved), [unsaved, onDirty])
+  useEffect(() => () => cancelAnimationFrame(changeFrame.current), [])
+  useEffect(() => {
+    cancelAnimationFrame(changeFrame.current)
+    if (pending || idea.archived || !content || !form.current) return
+    setDirty(specificationHasChanges(readSpecification(form.current, idea), idea, revision))
+  }, [content, idea, revision, pending])
+  const reset = (saved: SpecificationRevision | undefined): void => {
+    setRevision(saved)
+    clear()
+    setDirty(false)
+    setEdited(false)
+  }
+  const save = async (): Promise<string | null> => {
+    if (pending) return 'Wait for the specification draft to finish.'
+    if (!form.current?.reportValidity()) return 'Complete the required specification fields.'
+    const updated = readSpecification(form.current, idea)
+    if (!specificationHasChanges(updated, idea, revision)) {
+      setDirty(false)
+      setEdited(false)
+      return null
+    }
+    const reply = await state.request({
+      action: 'draft',
+      ideaId: idea.id,
+      baseRevisionId: revision?.id ?? null,
+      content: updated
+    })
+    if (!reply)
+      return 'The specification could not be saved. Reload and compare the current revision.'
+    setEditing(false)
+    reset(reply.ideas.find(({ id }) => id === idea.id)?.revisions.at(-1))
+    return null
+  }
+  useTabGuard(`specification:${idea.id}`, {
+    dirty: unsaved,
+    transferError: pending
+      ? 'Wait for specification generation before opening a floating window.'
+      : dirty
+        ? 'Save or discard the specification draft before opening a floating window.'
+        : undefined,
+    save,
+    discard: () => {
+      setDirty(false)
+      setEdited(false)
+    }
+  })
+  return {
+    form,
+    draft: {
+      ...generation,
+      revision,
+      content,
+      resetKey,
+      dirty,
+      editing,
+      save,
+      markDirty: () => {
+        setEdited(true)
+        cancelAnimationFrame(changeFrame.current)
+        // Child controls must commit their hidden fields before comparing the form.
+        changeFrame.current = requestAnimationFrame(() => {
+          if (!form.current) return
+          const changed = specificationHasChanges(
+            readSpecification(form.current, idea),
+            idea,
+            revision
+          )
+          setEdited(changed)
+          setDirty(changed)
+        })
+      },
+      toggleEdit: () => {
+        if (editing && form.current) {
+          if (!form.current.reportValidity()) return
+          setPreview({ key, content: readSpecification(form.current, idea) })
+        }
+        setEditing(!editing)
+      },
+      reload: () => {
+        setResetKey((current) => current + 1)
+        reset(idea.revisions.at(-1))
+      }
+    }
+  }
+}

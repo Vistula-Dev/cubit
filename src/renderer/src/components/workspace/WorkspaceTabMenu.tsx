@@ -46,7 +46,7 @@ export function WorkspaceSplitActions({
         <WorkspaceMenuItem
           key={side}
           disabled={!tabId}
-          onClick={() => tabId && tabs.drop({ tabId }, groupId, undefined, side, true)}
+          onClick={() => tabId && tabs.drop({ tabId }, { groupId, side, copy: true })}
         >
           Split {lowercaseLabels ? label.toLowerCase() : label}
         </WorkspaceMenuItem>

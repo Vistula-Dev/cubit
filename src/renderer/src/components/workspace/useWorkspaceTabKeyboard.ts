@@ -26,7 +26,7 @@ function chordAction({ event, tabs, command, id }: Shortcut): (() => void) | und
   const side = arrowSides[event.key]
   if (id && side && command) {
     const target = adjacentGroup(session, side)
-    return target ? () => tabs.drop({ tabId: id }, target) : undefined
+    return target ? () => tabs.drop({ tabId: id }, { groupId: target }) : undefined
   }
   if (id && side) {
     const inner = side === 'right' || side === 'bottom' ? '-inner' : ''
@@ -67,7 +67,8 @@ function commandAction({ event, tabs, id }: Shortcut): (() => void) | undefined 
   const { key, shiftKey, altKey } = event
   if (shiftKey && key.toLowerCase() === 't') return tabs.reopen
   if (!shiftKey && key === '\\' && id)
-    return () => tabs.drop({ tabId: id }, session.activeGroupId, undefined, 'right', true)
+    return () =>
+      tabs.drop({ tabId: id }, { groupId: session.activeGroupId, side: 'right', copy: true })
   if (/^[1-9]$/.test(key))
     return workspaceGroups(session.layout)[Number(key) - 1]
       ? () => focusNumberedGroup(tabs, Number(key) - 1)

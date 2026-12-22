@@ -1,4 +1,5 @@
-import { ActionIcon, Group, Modal, Stack, Text, TextInput, Tooltip } from '@mantine/core'
+import { IconButton } from '../IconButton'
+import { Group, Modal, Stack, Text, TextInput } from '@mantine/core'
 import {
   ChatCircleTextIcon,
   FoldersIcon,
@@ -52,20 +53,13 @@ function SearchScopeSelector({
       {(Object.keys(scopeIcons) as SearchScope[]).map((value) => {
         const Icon = scopeIcons[value]
         return (
-          <Tooltip
-            key={value}
+          <IconButton
             label={value === 'All' ? 'Search all types' : `Search ${value.toLowerCase()}s`}
-          >
-            <ActionIcon
-              aria-label={value === 'All' ? 'Search all types' : `Search ${value.toLowerCase()}s`}
-              aria-pressed={scope === value}
-              className="sidebar-button"
-              variant="subtle"
-              onClick={() => onChange(value)}
-            >
-              <Icon aria-hidden size={18} />
-            </ActionIcon>
-          </Tooltip>
+            icon={<Icon aria-hidden size={18} />}
+            key={value}
+            aria-pressed={scope === value}
+            onClick={() => onChange(value)}
+          />
         )
       })}
     </Group>
@@ -177,17 +171,12 @@ function SearchControls({
         placeholder="Search projects, work items, and conversations"
         value={query}
       />
-      <Tooltip label="Fuzzy search">
-        <ActionIcon
-          aria-label="Fuzzy search"
-          aria-pressed={fuzzy}
-          className="sidebar-button"
-          variant="subtle"
-          onClick={() => onFuzzyChange(!fuzzy)}
-        >
-          <SparkleIcon aria-hidden size={18} />
-        </ActionIcon>
-      </Tooltip>
+      <IconButton
+        label="Fuzzy search"
+        icon={<SparkleIcon aria-hidden size={18} />}
+        aria-pressed={fuzzy}
+        onClick={() => onFuzzyChange(!fuzzy)}
+      />
       <SearchScopeSelector scope={scope} onChange={onScopeChange} />
     </Group>
   )

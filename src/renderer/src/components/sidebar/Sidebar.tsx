@@ -1,5 +1,6 @@
+import { IconButton } from '../IconButton'
 import { savedNumber } from '../../utils/savedValues'
-import { ActionIcon, Group, TextInput, Tooltip } from '@mantine/core'
+import { Group, TextInput } from '@mantine/core'
 import { MagnifyingGlassIcon, PlusIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useState } from 'react'
 import banner from '../../../../../resources/banner.png'
@@ -47,17 +48,12 @@ function SidebarSearch({
         readOnly
         size="xs"
       />
-      <Tooltip label="New Project">
-        <ActionIcon
-          aria-label="Create project"
-          aria-pressed={newProjectSelected}
-          className="sidebar-button shrink-0"
-          onClick={onNewProject}
-          variant="subtle"
-        >
-          <PlusIcon aria-hidden size={16} />
-        </ActionIcon>
-      </Tooltip>
+      <IconButton
+        label="Create project"
+        icon={<PlusIcon aria-hidden size={16} />}
+        aria-pressed={newProjectSelected}
+        onClick={onNewProject}
+      />
     </Group>
   )
 }

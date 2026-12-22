@@ -13,7 +13,6 @@ interface IdeaDialogsProps extends IdeaWorkspaceProps {
   dialog: IdeaDialogKind | null
   source: IdeaSource | null
   onClose: () => void
-  onConversation: (id: string) => void
   onSource: (source: IdeaSource) => void
   onFindingSaved: () => void
 }
@@ -73,7 +72,10 @@ function FindingForm({
   onClose,
   onSource,
   onFindingSaved
-}: IdeaDialogsProps): React.JSX.Element {
+}: Pick<
+  IdeaDialogsProps,
+  'idea' | 'state' | 'conversations' | 'source' | 'onClose' | 'onSource' | 'onFindingSaved'
+>): React.JSX.Element {
   return (
     <form
       onSubmit={async (event) => {
@@ -102,7 +104,7 @@ function ProjectAttachment({
   state,
   projects,
   onClose
-}: IdeaDialogsProps): React.JSX.Element {
+}: Pick<IdeaDialogsProps, 'idea' | 'state' | 'projects' | 'onClose'>): React.JSX.Element {
   const [projectId, setProjectId] = useState<string | null>(idea.projectId)
   return (
     <form
@@ -137,15 +139,24 @@ function ProjectAttachment({
   )
 }
 
-function EditIdeaDialog(props: IdeaDialogsProps): React.JSX.Element {
+function EditIdeaDialog({
+  idea,
+  state,
+  projects,
+  discovery,
+  onClose
+}: Pick<
+  IdeaDialogsProps,
+  'idea' | 'state' | 'projects' | 'discovery' | 'onClose'
+>): React.JSX.Element {
   const [summary, setSummary] = useState<{ title: string; objective: string } | null>(null)
-  const suggestion = props.discovery.suggestions
+  const suggestion = discovery.suggestions
   return (
     <Stack>
       <Button
         variant="subtle"
         className="!text-foreground"
-        disabled={!suggestion || props.idea.archived}
+        disabled={!suggestion || idea.archived}
         onClick={() =>
           suggestion && setSummary({ title: suggestion.title, objective: suggestion.objective })
         }
@@ -154,24 +165,40 @@ function EditIdeaDialog(props: IdeaDialogsProps): React.JSX.Element {
       </Button>
       <IdeaForm
         key={summary ? 'discussion' : 'saved'}
-        {...props}
-        idea={summary ? { ...props.idea, ...summary } : props.idea}
-        onSaved={props.onClose}
+        state={state}
+        projects={projects}
+        idea={summary ? { ...idea, ...summary } : idea}
+        onSaved={onClose}
       />
     </Stack>
   )
 }
 
-function DialogContent(props: IdeaDialogsProps): React.JSX.Element | null {
-  switch (props.dialog) {
+function DialogContent({
+  dialog,
+  idea,
+  state,
+  projects,
+  conversations,
+  discovery,
+  source,
+  onClose,
+  onSource,
+  onFindingSaved
+}: IdeaDialogsProps): React.JSX.Element | null {
+  switch (dialog) {
     case 'edit':
-      return <EditIdeaDialog {...props} />
+      return <EditIdeaDialog {...{ idea, state, projects, discovery, onClose }} />
     case 'project':
-      return <ProjectAttachment {...props} />
+      return <ProjectAttachment {...{ idea, state, projects, onClose }} />
     case 'question':
-      return <QuestionForm {...props} onSaved={props.onClose} />
+      return <QuestionForm idea={idea} state={state} onSaved={onClose} />
     case 'finding':
-      return <FindingForm {...props} />
+      return (
+        <FindingForm
+          {...{ idea, state, conversations, source, onClose, onSource, onFindingSaved }}
+        />
+      )
     default:
       return null
   }

@@ -44,10 +44,7 @@ test('sidebar drops copy the conversation at the insertion position without repl
   const copied = dropWorkspaceTab(
     original,
     { content },
-    'main',
-    'original',
-    undefined,
-    false,
+    { groupId: 'main', beforeId: 'original' },
     'copy'
   )
   assert.deepEqual(
@@ -66,10 +63,7 @@ test('copying a sole tab creates an equal split; ordinary dragging still moves',
   const copied = dropWorkspaceTab(
     original,
     { tabId: 'original' },
-    'main',
-    undefined,
-    'right',
-    true,
+    { groupId: 'main', side: 'right', copy: true },
     'copy',
     'right'
   )
@@ -81,18 +75,15 @@ test('copying a sole tab creates an equal split; ordinary dragging still moves',
     workspaceGroups(copied.layout).map(({ activeId }) => activeId),
     ['original', 'copy']
   )
-  const moved = dropWorkspaceTab(copied, { tabId: 'copy' }, 'main')
+  const moved = dropWorkspaceTab(copied, { tabId: 'copy' }, { groupId: 'main' })
   assert.equal(moved.tabs.length, 2)
   assert.equal(moved.layout.kind, 'group')
-  assert.equal(dropWorkspaceTab(original, { tabId: 'missing' }, 'main'), original)
-  assert.equal(dropWorkspaceTab(original, { content }, 'missing'), original)
+  assert.equal(dropWorkspaceTab(original, { tabId: 'missing' }, { groupId: 'main' }), original)
+  assert.equal(dropWorkspaceTab(original, { content }, { groupId: 'missing' }), original)
   const first = dropWorkspaceTab(
     emptyWorkspace,
     { content },
-    'main',
-    undefined,
-    'right',
-    false,
+    { groupId: 'main', side: 'right' },
     'first'
   )
   assert.equal(activeTabId(first), 'first')

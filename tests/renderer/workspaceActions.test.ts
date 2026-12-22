@@ -50,10 +50,7 @@ test('bulk close excludes pinned tabs, respects group boundaries and reopens a s
   current = dropWorkspaceTab(
     current,
     { tabId: 'w' },
-    'main',
-    undefined,
-    'right',
-    true,
+    { groupId: 'main', side: 'right', copy: true },
     'copy',
     'right'
   )
@@ -101,10 +98,7 @@ test('locked groups redirect navigation, explicitly dropped tabs may enter them,
   const dropped = dropWorkspaceTab(
     current,
     { content: { kind: 'inbox' } },
-    'main',
-    undefined,
-    undefined,
-    false,
+    { groupId: 'main' },
     'drop'
   )
   assert.equal(dropped.tabs.find(({ id }) => id === 'drop')?.groupId, 'main')
@@ -131,10 +125,7 @@ test('range selection and multi-tab or group drops preserve order, drafts and co
   const moved = dropWorkspaceTab(
     current,
     { tabId: 'p', tabIds: ['p', 'w'] },
-    'main',
-    undefined,
-    'right',
-    false,
+    { groupId: 'main', side: 'right' },
     'unused',
     'right'
   )
@@ -143,15 +134,12 @@ test('range selection and multi-tab or group drops preserve order, drafts and co
     ['p', 'w']
   )
   assert.deepEqual(moved.tabs.find(({ id }) => id === 'w')?.values, { draft: 'keep' })
-  const merged = dropWorkspaceTab(moved, { groupId: 'right' }, 'main')
+  const merged = dropWorkspaceTab(moved, { groupId: 'right' }, { groupId: 'main' })
   assert.equal(workspaceGroups(merged.layout).length, 1)
   const copy = dropWorkspaceTab(
     merged,
     { groupId: 'main' },
-    'main',
-    undefined,
-    'bottom',
-    true,
+    { groupId: 'main', side: 'bottom', copy: true },
     'unused',
     'bottom'
   )
