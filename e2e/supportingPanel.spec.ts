@@ -369,3 +369,48 @@ test('supporting tabs retain context and provide scrollbar-free overflow navigat
     .poll(() => right.getByRole('tablist').evaluate((element) => element.scrollLeft))
     .toBe(0)
 })
+
+test('the window refuses other pages and embedded content outside the sandboxed browser', async () => {
+  const url = page.url()
+  await page.evaluate(() => {
+    const attach = (src: string, partition: string): void => {
+      const view = document.createElement('webview')
+      view.setAttribute('src', src)
+      view.setAttribute('partition', partition)
+      document.body.append(view)
+    }
+    attach('file:///', 'supporting-browser')
+    attach('https://cubit.invalid/', 'persist:other')
+    document.body.dataset.original = 'true'
+    // Attaches, which shows that the refusals above had their turn.
+    attach('http://127.0.0.1:1/', 'supporting-browser')
+  })
+  const embedded = (): Promise<number> =>
+    app!.evaluate(
+      ({ webContents }) =>
+        webContents.getAllWebContents().filter((contents) => contents.getType() === 'webview')
+          .length
+    )
+  await expect.poll(embedded).toBe(1)
+
+  await page.evaluate(() => window.open('file:///'))
+  // Playwright waits for a refused navigation without end, so the main process looks at the window.
+  const shown = (): Promise<{ urls: string[]; retained: boolean }> =>
+    app!.evaluate(async ({ BrowserWindow }) => {
+      const windows = BrowserWindow.getAllWindows()
+      return {
+        urls: windows.map(({ webContents }) => webContents.getURL()),
+        retained: await windows[0].webContents.executeJavaScript(
+          `document.body.dataset.original === 'true'`
+        )
+      }
+    })
+  await app!.evaluate(async ({ BrowserWindow }) => {
+    const { webContents } = BrowserWindow.getAllWindows()[0]
+    const attempted = new Promise((resolve) => webContents.once('will-navigate', resolve))
+    await webContents.executeJavaScript("location.assign('https://cubit.invalid/')")
+    await attempted
+  })
+  expect(await shown()).toEqual({ urls: [url], retained: true })
+  expect(await embedded()).toBe(1)
+})

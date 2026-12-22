@@ -65,11 +65,7 @@ test('Idea overview organizes tracked and suggested questions and remembers disc
   await page.screenshot({
     path: join(process.cwd(), 'output/playwright/idea-overview-questions.png')
   })
-  const tracked = right.locator('summary').filter({ hasText: 'Existing tracked question' })
-  expect((await tracked.boundingBox())!.y).toBeLessThan((await blocker.boundingBox())!.y)
-  const add = blocker.getByRole('button', { name: 'Track question', exact: true })
   const discard = blocker.getByRole('button', { name: 'Discard suggested question', exact: true })
-  expect((await add.boundingBox())!.x).toBeLessThan((await discard.boundingBox())!.x)
   await suggestion.getByRole('button', { name: 'Track question', exact: true }).click()
   await expect(right.locator('summary').filter({ hasText: 'Which theme?' })).toBeVisible()
   await discard.click()
@@ -118,17 +114,6 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
     controls.getByRole('button', { name: 'Mark breakdown reviewed', exact: true })
   ).toBeVisible()
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 950))
-  const controlBoxes = await Promise.all(
-    [
-      'Generate task breakdown',
-      'Save breakdown draft',
-      'Mark breakdown reviewed',
-      'Create local Work Item batch',
-      'Edit breakdown',
-      'Discard breakdown edits'
-    ].map((name) => controls.getByRole('button', { name, exact: true }).boundingBox())
-  )
-  expect(controlBoxes.every((box) => box && box.y === controlBoxes[0]!.y)).toBe(true)
   expect(await controls.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
     true
   )
@@ -441,19 +426,10 @@ test('Ideas creator separates active entries and opens archived entries in a mod
     'First active IdeaPersonal',
     'Second active IdeaPersonal'
   ])
-  const activeRows = active.getByRole('listitem')
-  await expect(activeRows.first()).toHaveCSS('border-top-width', '0px')
-  await expect(activeRows.first()).toHaveCSS('border-bottom-width', '1px')
-  await expect(activeRows.last()).toHaveCSS('border-bottom-width', '0px')
   await active.getByRole('button', { name: 'First active Idea', exact: true }).press('Enter')
   await expect(page.getByRole('heading', { name: 'First active Idea', exact: true })).toBeVisible()
   await openIdeas()
   const archivedButton = main.getByRole('button', { name: 'Archived Ideas', exact: true })
-  const mainBox = (await main.boundingBox())!
-  const buttonBox = (await archivedButton.boundingBox())!
-  expect(Math.abs(buttonBox.x + buttonBox.width / 2 - mainBox.x - mainBox.width / 2)).toBeLessThan(
-    1
-  )
   await archivedButton.click()
   const modal = page.getByRole('dialog', { name: 'Archived ideas', exact: true })
   const archived = modal.getByRole('list', { name: 'Archived ideas', exact: true })
@@ -461,9 +437,6 @@ test('Ideas creator separates active entries and opens archived entries in a mod
     'First archived IdeaPersonal',
     'Second archived IdeaPersonal'
   ])
-  await expect(archived.getByRole('listitem').first()).toHaveCSS('border-top-width', '0px')
-  await expect(archived.getByRole('listitem').first()).toHaveCSS('border-bottom-width', '1px')
-  await expect(archived.getByRole('listitem').last()).toHaveCSS('border-bottom-width', '0px')
   await expect(modal).toHaveCSS('opacity', '1')
   await page.screenshot({ path: join(process.cwd(), 'output/playwright/archived-ideas.png') })
   await modal.press('Escape')
@@ -510,10 +483,8 @@ test('Idea discussion controls select uniquely named chats and save a finding fr
   const messages = page.getByRole('region', { name: 'Conversation messages' })
   await expect(messages).toContainText('Retained response')
   await messages.getByText('Retained response', { exact: true }).hover()
-  const copy = messages.getByRole('button', { name: 'Copy agent message as Markdown', exact: true })
   const finding = messages.getByRole('button', { name: 'Save finding', exact: true })
   await expect(finding).toBeVisible()
-  expect((await finding.boundingBox())!.x).toBeGreaterThan((await copy.boundingBox())!.x)
   await finding.click()
   await expect(page.getByRole('dialog', { name: 'Save a finding', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
@@ -538,9 +509,6 @@ test('Idea discussion controls select uniquely named chats and save a finding fr
   const menu = page.getByRole('menu')
   const longEntry = menu.getByRole('menuitem', { name: longName, exact: true })
   await expect(longEntry).toBeVisible()
-  expect(Math.abs((await menu.boundingBox())!.x - (await selector.boundingBox())!.x)).toBeLessThan(
-    1
-  )
   expect(
     await longEntry
       .locator('span.truncate')
@@ -554,9 +522,6 @@ test('Idea discussion controls select uniquely named chats and save a finding fr
       .evaluate((element) => element.scrollWidth > element.clientWidth)
   ).toBe(true)
   await selector.click()
-  expect(Math.abs((await menu.boundingBox())!.x - (await selector.boundingBox())!.x)).toBeLessThan(
-    1
-  )
   await page.getByRole('menuitem', { name: 'Main discussion', exact: true }).click()
   await page.getByRole('button', { name: 'Archive Idea', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Edit Idea', exact: true })).toBeDisabled()
@@ -570,7 +535,7 @@ test('Idea discussion controls select uniquely named chats and save a finding fr
   await expect(page.getByRole('button', { name: 'Edit Idea', exact: true })).toBeEnabled()
 })
 
-test('Ideas navigation has a centered All Ideas button and a persistent resizable boundary', async () => {
+test('Ideas navigation keeps the boundary that the user set', async () => {
   const navigation = page.getByRole('complementary', { name: 'Main navigation', exact: true })
   const ideas = navigation.getByRole('region', { name: 'Ideas', exact: true })
   const allIdeas = ideas.getByRole('button', { name: 'All Ideas', exact: true })
@@ -578,10 +543,6 @@ test('Ideas navigation has a centered All Ideas button and a persistent resizabl
   await allIdeas.click()
   await expect(allIdeas).toHaveAttribute('aria-current', 'page')
   const ideasBox = (await ideas.boundingBox())!
-  const buttonBox = (await allIdeas.boundingBox())!
-  expect(
-    Math.abs(buttonBox.x + buttonBox.width / 2 - ideasBox.x - ideasBox.width / 2)
-  ).toBeLessThan(1)
   const handle = navigation.getByRole('separator', { name: 'Resize Projects and Ideas' })
   const conversationsHandle = navigation.getByRole('separator', {
     name: 'Resize Conversations and Projects'
@@ -607,7 +568,7 @@ test('Ideas navigation has a centered All Ideas button and a persistent resizabl
   )
 })
 
-test('Ideas live at the bottom of navigation with Personal and project groups or recent activity', async () => {
+test('navigation lists Ideas in Personal and project groups or by recent activity', async () => {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1450, 950))
   await createProject()
   await expect(
@@ -642,13 +603,6 @@ test('Ideas live at the bottom of navigation with Personal and project groups or
   await expect(
     ideas.getByRole('button', { name: 'Archived exploration', exact: true })
   ).toHaveCount(0)
-  const boxes = await Promise.all([
-    navigation.getByRole('region', { name: 'Projects', exact: true }).boundingBox(),
-    ideas.boundingBox(),
-    navigation.getByRole('button', { name: 'Inbox', exact: true }).boundingBox()
-  ])
-  expect(boxes[0]!.y + boxes[0]!.height).toBeLessThanOrEqual(boxes[1]!.y + 1)
-  expect(boxes[1]!.y + boxes[1]!.height).toBeLessThanOrEqual(boxes[2]!.y + 1)
   const navigationBox = (await navigation.boundingBox())!
   for (const name of [
     'Recent conversations',

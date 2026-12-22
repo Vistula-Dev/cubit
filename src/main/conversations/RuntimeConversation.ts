@@ -22,7 +22,8 @@ import { runtimeMessageSchema, type FinishedTurnStatus } from '../providers/runt
 import type {
   AgentRuntimeProcess,
   RuntimeApprovalPolicy,
-  RuntimeInput
+  RuntimeInput,
+  StartedTurn
 } from '../providers/AgentRuntimeProcess.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
@@ -391,7 +392,7 @@ export class RuntimeConversation {
     if (started.status !== 'inProgress')
       await this.finish(
         started.status,
-        started.status === 'failed' ? 'Agent Runtime Turn failed.' : null
+        started.status === 'failed' ? turnFailure(started.error) : null
       )
     else if (turn.record.status === 'starting') {
       turn.record.status = 'active'
@@ -435,7 +436,7 @@ export class RuntimeConversation {
         this.writeAssistantText(turn, message.params.itemId, message.params.delta, true)
         break
       case 'turn/completed':
-        this.completeTurn(turn, message.params.turn.status)
+        this.completeTurn(turn, message.params.turn)
         break
       case 'item/started':
       case 'item/completed':
@@ -492,12 +493,15 @@ export class RuntimeConversation {
     this.saveProgress()
   }
 
-  private completeTurn(turn: ActiveTurn, status: FinishedTurnStatus | 'inProgress'): void {
+  private completeTurn(
+    turn: ActiveTurn,
+    { status, error }: Pick<StartedTurn, 'status' | 'error'>
+  ): void {
     if (status === 'inProgress') return
     const finished =
       turn.stop?.error !== undefined
         ? this.finishStop(turn)
-        : this.finish(status, status === 'failed' ? 'Agent Runtime Turn failed.' : null)
+        : this.finish(status, status === 'failed' ? turnFailure(error) : null)
     void finished.catch(reportUnexpectedError)
   }
 
@@ -629,6 +633,10 @@ export class RuntimeConversation {
     this.record.provider.turnId = turnId
     return this.turn
   }
+}
+
+function turnFailure(error: StartedTurn['error']): string {
+  return error?.message || 'Agent Runtime Turn failed.'
 }
 
 /** Providers report failures as text; anything thrown is shown only if written for the user. */

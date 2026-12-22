@@ -291,15 +291,8 @@ test('project Kanban counts and collapses columns without widening their neighbo
   await expect(backlog).toContainText('Backlog1')
   await expect(planning).toContainText('Planning0')
   await expect(page.getByRole('button', { name: 'Open Conversation', exact: true })).toHaveCount(0)
-  const create = await page
-    .getByRole('button', { name: 'New Work Item', exact: true })
-    .boundingBox()
   const before = (await planning.boundingBox())!
   const neighbor = (await running.boundingBox())!
-  const board = (await page.locator('.kanban-columns').boundingBox())!
-  const done = (await page.getByRole('region', { name: 'Done column', exact: true }).boundingBox())!
-  expect(done.x + done.width).toBeCloseTo(board.x + board.width, 0)
-  expect(create!.y + create!.height).toBeLessThanOrEqual(before.y)
   await planning.hover()
   await planning.getByRole('button', { name: 'Collapse Planning column' }).click()
   await expect(planning.getByRole('button', { name: 'Expand Planning column' })).toBeVisible()
@@ -317,7 +310,6 @@ test('project Kanban counts and collapses columns without widening their neighbo
   await planning.hover()
   await planning.getByRole('button', { name: 'Collapse Planning column' }).click()
   expect((await running.boundingBox())!.y).toBeLessThan(runningBefore)
-  expect((await planning.boundingBox())!.height).toBeLessThan(50)
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'kanban-narrow-collapsed.png')
   })

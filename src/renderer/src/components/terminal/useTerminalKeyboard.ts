@@ -1,7 +1,10 @@
 import { useEffect, useEffectEvent } from 'react'
 import { isMac } from '../../utils/platform'
 import type { TerminalScope } from '../../../../shared/terminal'
-import type { TerminalInstance } from './TerminalInstance'
+import { workbenchCommands } from '../workbench/WorkbenchCommands'
+import type { WorkbenchCommandId } from '../workbench/workbenchCommandDefinitions'
+import { terminalScrollActions } from './terminalScrollActions'
+import { focusedTerminal } from './useTerminalMenuCommands'
 import type { Terminals } from './useTerminals'
 
 export interface TerminalPanelProps {
@@ -13,33 +16,20 @@ export interface TerminalPanelProps {
   onMaximize: () => void
 }
 
-interface Shortcut {
-  event: KeyboardEvent
-  terminals: Terminals
-  panel: TerminalPanelProps
-  /** Ctrl, or Command on macOS. */
-  command: boolean
-  inPanel: boolean
-  /** The terminal that has the focus, or else the active one. */
-  active: TerminalInstance | undefined
-}
+type CommandKeys = Record<string, WorkbenchCommandId | undefined>
+
+/** What Ctrl+Shift and a key do anywhere in the window while the panel is open. */
+const openPanelKeys: CommandKeys = { Digit5: 'terminal.split', KeyJ: 'terminal.maximize' }
 
 /** What Ctrl+Shift and a key do while the panel has the focus. */
-const panelKeys: Record<
-  string,
-  ((terminals: Terminals, active: TerminalInstance | undefined) => unknown) | undefined
-> = {
-  KeyW: (terminals, active) => active && terminals.close(active),
-  KeyC: (_terminals, active) => active?.copy(),
-  KeyV: (_terminals, active) => active?.paste(),
-  KeyA: (_terminals, active) => active?.terminal.selectAll(),
-  KeyK: (_terminals, active) => active?.clear(),
-  BracketLeft: (terminals) => terminals.cycle(-1, true),
-  BracketRight: (terminals) => terminals.cycle(1, true),
-  Home: (_terminals, active) => active?.terminal.scrollToTop(),
-  End: (_terminals, active) => active?.terminal.scrollToBottom(),
-  ArrowUp: (_terminals, active) => active?.jump(-1),
-  ArrowDown: (_terminals, active) => active?.jump(1)
+const focusedPanelKeys: CommandKeys = {
+  KeyW: 'terminal.close',
+  KeyC: 'terminal.copy',
+  KeyV: 'terminal.paste',
+  KeyA: 'terminal.selectAll',
+  KeyK: 'terminal.clear',
+  BracketLeft: 'terminal.previousPane',
+  BracketRight: 'terminal.nextPane'
 }
 
 function isPanelToggle({ code, ctrlKey, metaKey }: KeyboardEvent): boolean {
@@ -47,61 +37,52 @@ function isPanelToggle({ code, ctrlKey, metaKey }: KeyboardEvent): boolean {
   return code === 'KeyJ' && (isMac ? metaKey && !ctrlKey : ctrlKey && !metaKey)
 }
 
-function shiftedAction({
-  event,
-  terminals,
-  panel,
-  inPanel,
-  active
-}: Shortcut): (() => unknown) | undefined {
-  if (event.code === 'Backquote')
-    return () => {
-      panel.onOpen()
-      void terminals.create()
-    }
-  if (panel.open && event.code === 'Digit5') return () => terminals.create(true)
-  if (panel.open && event.code === 'KeyJ') return panel.onMaximize
-  const action = inPanel ? panelKeys[event.code] : undefined
-  return action && (() => action(terminals, active))
+function shortcutCommand(
+  event: KeyboardEvent,
+  open: boolean,
+  inPanel: boolean
+): WorkbenchCommandId | undefined {
+  const { code, shiftKey } = event
+  if (!shiftKey && isPanelToggle(event)) return 'view.terminal'
+  if (!event.ctrlKey && !event.metaKey) return undefined
+  if (shiftKey) {
+    if (code === 'Backquote') return 'terminal.new'
+    return (
+      (open ? openPanelKeys[code] : undefined) ?? (inPanel ? focusedPanelKeys[code] : undefined)
+    )
+  }
+  if (!inPanel) return undefined
+  if (code === 'PageUp') return 'terminal.previous'
+  return code === 'PageDown' ? 'terminal.next' : undefined
 }
 
-function shortcutAction(shortcut: Shortcut): (() => unknown) | undefined {
-  const { event, terminals, panel, command, inPanel, active } = shortcut
-  if (event.altKey) return undefined
-  if (command && event.shiftKey) return shiftedAction(shortcut)
-  if (!event.shiftKey && isPanelToggle(event)) return panel.open ? panel.onClose : panel.onOpen
-  if (!inPanel || (event.code !== 'PageUp' && event.code !== 'PageDown')) return undefined
-  const step = event.code === 'PageUp' ? -1 : 1
-  if (command) return () => terminals.cycle(step)
-  return event.shiftKey ? () => active?.terminal.scrollPages(step) : undefined
+function scrollAction(event: KeyboardEvent): (typeof terminalScrollActions)[number] | undefined {
+  const command = event.ctrlKey || event.metaKey
+  if (!event.shiftKey) return undefined
+  return terminalScrollActions.find(
+    (action) => action.code === event.code && action.command === command
+  )
 }
 
 /** Keyboard control of the terminal panel, ahead of the shell that would receive the keys. */
 export function useTerminalKeyboard(
   terminals: Terminals,
-  panel: TerminalPanelProps,
+  { scope, open }: TerminalPanelProps,
   root: React.RefObject<HTMLElement | null>
 ): void {
   const handleKey = useEffectEvent((event: KeyboardEvent): void => {
-    if (!panel.scope) return
-    const paneId =
-      event.target instanceof Element
-        ? event.target.closest<HTMLElement>('[data-terminal-id]')?.dataset.terminalId
-        : undefined
-    const panes = terminals.groups.flatMap((group) => group.panes)
-    const action = shortcutAction({
-      event,
-      terminals,
-      panel,
-      command: event.ctrlKey || event.metaKey,
-      inPanel: event.target instanceof Node && !!root.current?.contains(event.target),
-      active: panes.find(({ id }) => id === paneId) ?? terminals.active
-    })
-    if (!action) return
+    if (!scope || event.altKey) return
+    const inPanel = event.target instanceof Node && !!root.current?.contains(event.target)
+    const command = shortcutCommand(event, open, inPanel)
+    const scroll = inPanel ? scrollAction(event) : undefined
+    if (!command && !scroll) return
     event.preventDefault()
     event.stopImmediatePropagation()
     // Holding the keys down must not open and close the panel in turn.
-    if (!(event.repeat && isPanelToggle(event))) action()
+    if (command && !(event.repeat && command === 'view.terminal'))
+      workbenchCommands.execute(command)
+    const instance = focusedTerminal(terminals)
+    if (instance) scroll?.run(instance)
   })
   useEffect(() => {
     const handle = (event: KeyboardEvent): void => handleKey(event)

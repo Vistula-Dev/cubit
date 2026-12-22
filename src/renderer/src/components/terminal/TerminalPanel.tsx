@@ -4,7 +4,6 @@ import {
   ArrowsOutSimpleIcon,
   ColumnsIcon,
   CaretDownIcon,
-  DotsThreeIcon,
   PlusIcon,
   TrashIcon,
   TerminalWindowIcon,
@@ -16,6 +15,7 @@ import type { TerminalInstance } from './TerminalInstance'
 import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
 import { IconButton } from '../IconButton'
 import { useTerminalKeyboard, type TerminalPanelProps } from './useTerminalKeyboard'
+import { TerminalCommandsMenu } from './TerminalCommandsMenu'
 import { useTerminalMenuCommands } from './useTerminalMenuCommands'
 import {
   getCommandDefinition,
@@ -213,106 +213,6 @@ function TerminalNavigation({ terminals }: { terminals: Terminals }): React.JSX.
   )
 }
 
-interface TerminalCommand {
-  label: string
-  shortcut: string
-  run: () => void
-}
-
-function sharedTerminalCommand(id: WorkbenchCommandId, run: () => void): TerminalCommand {
-  const { label, shortcut } = getCommandDefinition(id)
-  return { label: label.charAt(0) + label.slice(1).toLowerCase(), shortcut: shortcut ?? '', run }
-}
-
-function terminalCommands(terminals: Terminals): TerminalCommand[] {
-  const active = terminals.active
-  return [
-    sharedTerminalCommand('terminal.copy', () => {
-      void active?.copy()
-    }),
-    sharedTerminalCommand('terminal.paste', () => {
-      void active?.paste()
-    }),
-    sharedTerminalCommand('terminal.selectAll', () => active?.terminal.selectAll()),
-    sharedTerminalCommand('terminal.clear', () => {
-      void active?.clear()
-    }),
-    {
-      label: 'Scroll up a page',
-      shortcut: 'Shift+PageUp',
-      run: () => active?.terminal.scrollPages(-1)
-    },
-    {
-      label: 'Scroll down a page',
-      shortcut: 'Shift+PageDown',
-      run: () => active?.terminal.scrollPages(1)
-    },
-    {
-      label: 'Scroll to top',
-      shortcut: 'Ctrl+Shift+Home',
-      run: () => active?.terminal.scrollToTop()
-    },
-    {
-      label: 'Scroll to bottom',
-      shortcut: 'Ctrl+Shift+End',
-      run: () => active?.terminal.scrollToBottom()
-    },
-    {
-      label: 'Previous command (shell integration)',
-      shortcut: 'Ctrl+Shift+Up',
-      run: () => active?.jump(-1)
-    },
-    {
-      label: 'Next command (shell integration)',
-      shortcut: 'Ctrl+Shift+Down',
-      run: () => active?.jump(1)
-    },
-    sharedTerminalCommand('terminal.previous', () => terminals.cycle(-1)),
-    sharedTerminalCommand('terminal.next', () => terminals.cycle(1)),
-    sharedTerminalCommand('terminal.previousPane', () => terminals.cycle(-1, true)),
-    sharedTerminalCommand('terminal.nextPane', () => terminals.cycle(1, true))
-  ]
-}
-
-function TerminalCommands({ terminals }: { terminals: Terminals }): React.JSX.Element {
-  const active = terminals.active
-  const actions = terminalCommands(terminals)
-  return (
-    <Menu position="bottom-end">
-      <Menu.Target>
-        <ActionIcon
-          size="sm"
-          aria-label="Terminal commands and keyboard shortcuts"
-          className="!text-foreground hover:!bg-background-secondary"
-          variant="subtle"
-        >
-          <DotsThreeIcon size={18} />
-        </ActionIcon>
-      </Menu.Target>
-      <Menu.Dropdown className="!border-foreground-secondary !bg-background !text-foreground">
-        {actions.map((action) => (
-          <Menu.Item
-            key={action.label}
-            className="!text-foreground hover:!bg-background-secondary"
-            disabled={!active}
-            onClick={() => {
-              action.run()
-              active?.terminal.focus()
-            }}
-            rightSection={
-              <Text className="!text-foreground-secondary" size="xs">
-                {action.shortcut}
-              </Text>
-            }
-          >
-            {action.label}
-          </Menu.Item>
-        ))}
-      </Menu.Dropdown>
-    </Menu>
-  )
-}
-
 interface ShellMenuControls {
   shellMenuOpen: boolean
   onShellMenuChange: (open: boolean) => void
@@ -430,7 +330,7 @@ function TerminalToolbar({
         )}
       </div>
       <TerminalSessionActions terminals={terminals} {...shellMenu} />
-      <TerminalCommands terminals={terminals} />
+      <TerminalCommandsMenu active={terminals.active} />
       <TerminalPanelActions maximized={maximized} onClose={onClose} onMaximize={onMaximize} />
     </Group>
   )

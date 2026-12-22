@@ -55,5 +55,5 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       # ConPTY redraws can arrive late, so these terminal tests may need another attempt.
-      - name: Windows terminal tests
-        run: pnpm exec playwright test e2e/terminal.spec.ts --grep "clearing " --retries 2
+      - name: Windows terminal and Agent Run tests
+        run: pnpm exec playwright test e2e/terminal.spec.ts e2e/workItems.spec.ts --grep-invert @local-model --retries 2

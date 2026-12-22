@@ -1,28 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import {
+  addPane,
+  cycleFrom,
+  focusPane,
+  removePane,
+  selectGroup,
+  type TerminalGroup as PaneGroup,
+  type TerminalLayout
+} from '../../models/terminalLayout'
 import { terminalOptions } from '../../models/terminalOptions'
-import type { TerminalScope, TerminalShell } from '../../../../shared/terminal'
+import type { TerminalScope } from '../../../../shared/terminal'
 import { TerminalInstance } from './TerminalInstance'
 import { useSettings } from '../workbench/useSettings'
+import { useTerminalShells, type TerminalShells } from './useTerminalShells'
 
-export interface TerminalGroup {
-  id: string
-  panes: TerminalInstance[]
-  activeId: string
-}
-interface TerminalLayout {
-  groups: TerminalGroup[]
-  selected: Record<string, string>
-}
+export type TerminalGroup = PaneGroup<TerminalInstance>
 
-export interface Terminals {
+export interface Terminals extends TerminalShells {
   groups: TerminalGroup[]
   projectGroups: TerminalGroup[]
   group?: TerminalGroup
   active?: TerminalInstance
-  shells: TerminalShell[]
-  shellId: string | null
-  setShellId: (id: string | null) => void
-  error: string | null
   busy: boolean
   create: (split?: boolean, profileId?: string | null, target?: TerminalInstance) => Promise<void>
   close: (instance: TerminalInstance) => void
@@ -36,16 +34,17 @@ export function useTerminals(
   open: boolean,
   onClose: () => void
 ): Terminals {
-  const [layout, setLayout] = useState<TerminalLayout>({ groups: [], selected: {} })
-  const [shells, setShells] = useState<TerminalShell[]>([])
-  const [shellId, setShellId] = useState<string | null>(null)
+  const shells = useTerminalShells()
+  const [layout, setLayout] = useState<TerminalLayout<TerminalInstance>>({
+    groups: [],
+    selected: {}
+  })
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const currentProject = useRef(scope?.projectId)
   useEffect(() => {
     currentProject.current = scope?.projectId
   }, [scope?.projectId])
-  const previousContext = useRef<string | undefined>(undefined)
   const pending = useRef(false)
   const instances = useRef(new Set<TerminalInstance>())
   const mounted = useRef(true)
@@ -60,27 +59,6 @@ export function useTerminals(
     projectGroups.find(({ id }) => id === layout.selected[scope?.projectId ?? '']) ??
     projectGroups[0]
   const active = group?.panes.find(({ id }) => id === group.activeId) ?? group?.panes[0]
-
-  useEffect(() => {
-    let current = true
-    void window.api.terminal
-      .request({ action: 'shells' })
-      .then((reply) => {
-        if (!current) return
-        if (!reply.ok) setError(reply.error)
-        else {
-          setShells(reply.shells)
-          setShellId(reply.shells[0]?.id ?? null)
-          if (!reply.shells.length) setError('No supported shells were found.')
-        }
-      })
-      .catch(() => {
-        if (current) setError('Could not discover installed shells.')
-      })
-    return () => {
-      current = false
-    }
-  }, [])
 
   useEffect(() => {
     for (const instance of instances.current) {
@@ -109,54 +87,27 @@ export function useTerminals(
         ![...instances.current].some((other) => other.scope.projectId === instance.scope.projectId)
       )
         onClose()
-      setLayout((current) => ({
-        ...current,
-        groups: current.groups.flatMap((item) => {
-          const panes = item.panes.filter(({ id }) => id !== instance.id)
-          return panes.length
-            ? [
-                {
-                  ...item,
-                  panes,
-                  activeId: panes.some(({ id }) => id === item.activeId)
-                    ? item.activeId
-                    : panes[0].id
-                }
-              ]
-            : []
-        })
-      }))
+      setLayout((current) => removePane(current, instance.id))
     },
     [onClose]
   )
 
   const create = async (
     split = false,
-    profileId = shellId,
+    profileId = shells.shellId,
     target?: TerminalInstance
   ): Promise<void> => {
     const targetGroup = target ? layout.groups.find((item) => item.panes.includes(target)) : group
     const targetScope = target?.scope ?? scope
-    const shell = shells.find(({ id }) => id === profileId)
+    const shell = shells.shells.find(({ id }) => id === profileId)
     if (!targetScope || !shell || pending.current) return
     pending.current = true
     setBusy(true)
     setError(null)
     const instance = new TerminalInstance(targetScope, shell, options)
     instances.current.add(instance)
-    const groupId = split && targetGroup ? targetGroup.id : crypto.randomUUID()
     instance.onExit = () => close(instance)
-    setLayout((current) => ({
-      selected: { ...current.selected, [targetScope.projectId]: groupId },
-      groups:
-        split && targetGroup
-          ? current.groups.map((item) =>
-              item.id === groupId
-                ? { ...item, panes: [...item.panes, instance], activeId: instance.id }
-                : item
-            )
-          : [...current.groups, { id: groupId, panes: [instance], activeId: instance.id }]
-    }))
+    setLayout((current) => addPane(current, instance, split ? targetGroup?.id : undefined))
     const failure = await instance.start().catch(() => 'Terminal could not open.')
     pending.current = false
     if (!mounted.current) {
@@ -169,48 +120,40 @@ export function useTerminals(
     close(instance, false)
   }
 
+  // An open panel without a terminal opens one. After a failure it waits for another context.
+  const previousContext = useRef<string | undefined>(undefined)
+  const context = open && scope ? `${scope.projectId}:${scope.workItemId ?? ''}` : undefined
+  const missing = !!context && !projectGroups.length && !!shells.shells.length && !busy
+  const createFirst = useEffectEvent(() => void create())
   useEffect(() => {
-    const context = open && scope ? `${scope.projectId}:${scope.workItemId ?? ''}` : undefined
     const changed = previousContext.current !== context
     previousContext.current = context
-    if (open && scope && !projectGroups.length && shells.length && (!error || changed))
-      void create()
-  })
+    if (missing && (!error || changed)) createFirst()
+  }, [context, missing, error])
 
   const select = (id: string): void => {
-    if (!scope) return
-    setLayout((current) => ({
-      ...current,
-      selected: { ...current.selected, [scope.projectId]: id }
-    }))
+    if (scope) setLayout((current) => selectGroup(current, scope.projectId, id))
   }
   const focus = (instance: TerminalInstance): void => {
-    setLayout((current) => ({
-      ...current,
-      groups: current.groups.map((item) =>
-        item.panes.includes(instance) ? { ...item, activeId: instance.id } : item
-      )
-    }))
+    setLayout((current) => focusPane(current, instance.id))
     instance.terminal.focus()
   }
   const cycle = (step: number, panes = false): void => {
-    if (panes && group) {
-      const index = group.panes.findIndex(({ id }) => id === active?.id)
-      focus(group.panes[(index + step + group.panes.length) % group.panes.length])
-    } else if (projectGroups.length) {
-      const index = projectGroups.findIndex(({ id }) => id === group?.id)
-      select(projectGroups[(index + step + projectGroups.length) % projectGroups.length].id)
+    if (panes) {
+      const pane = cycleFrom(group?.panes ?? [], active?.id, step)
+      if (pane) focus(pane)
+    } else {
+      const next = cycleFrom(projectGroups, group?.id, step)
+      if (next) select(next.id)
     }
   }
   return {
+    ...shells,
+    error: error ?? shells.error,
     groups: layout.groups,
     projectGroups,
     group,
     active,
-    shells,
-    shellId,
-    setShellId,
-    error,
     busy,
     create,
     close,

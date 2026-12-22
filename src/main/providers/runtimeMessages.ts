@@ -220,7 +220,8 @@ export const runtimeMessageSchema = z.discriminatedUnion('method', [
       turn: z.object({
         id: z.string().min(1).max(200),
         status: turnStatusSchema,
-        error: z.unknown().nullable().optional()
+        // An unusable reason must not keep the Turn from ending.
+        error: z.object({ message: z.string() }).nullish().catch(null)
       })
     })
   }),

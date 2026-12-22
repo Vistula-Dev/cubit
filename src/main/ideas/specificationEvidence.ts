@@ -81,7 +81,7 @@ export function requireBudget(prompt: string, budget: number, stage: string): vo
 function isContextOverflow(error: unknown): boolean {
   return (
     error instanceof Error &&
-    /context_length_exceeded|maximum context length|exceeds? the (?:available )?context (?:window|size|length)|greater than the context length|prompt is too long/i.test(
+    /context_length_exceeded|maximum context length|exceeds? the (?:available )?context (?:window|size|length)|greater than the context length|ran out of room in the model's context window|prompt is too long/i.test(
       error.message
     )
   )

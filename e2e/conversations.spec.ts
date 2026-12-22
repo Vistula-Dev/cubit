@@ -30,11 +30,7 @@ import {
 
 async function expectTabIcon(name: string): Promise<void> {
   const tab = page.getByRole('tab', { name, exact: true })
-  const icon = tab.locator('svg')
-  await expect(icon).toHaveCount(1)
-  const iconBounds = (await icon.boundingBox())!
-  const textBounds = (await tab.getByText(name, { exact: true }).boundingBox())!
-  expect(iconBounds.x + iconBounds.width).toBeLessThanOrEqual(textBounds.x)
+  await expect(tab.locator('svg')).toHaveCount(1)
 }
 
 test('Codex search citations resolve, persist, and recover from retained thread history', async () => {

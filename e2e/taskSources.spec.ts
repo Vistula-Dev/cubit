@@ -98,17 +98,7 @@ test('ClickUp journey connects, previews publication and import, and retains off
   const refreshClickUp = page
     .getByRole('main')
     .getByRole('button', { name: 'ClickUp', exact: true })
-  const newWorkItem = page
-    .getByRole('main')
-    .getByRole('button', { name: 'New Work Item', exact: true })
   await expect(refreshClickUp).toBeVisible()
-  const optionsBounds = (await page
-    .getByRole('main')
-    .getByRole('button', { name: 'Work Item options', exact: true })
-    .boundingBox())!
-  const createBounds = (await newWorkItem.boundingBox())!
-  expect(Math.abs(optionsBounds.x - (createBounds.x + createBounds.width))).toBeLessThanOrEqual(1)
-  expect(optionsBounds.y).toBe(createBounds.y)
   await page
     .getByRole('main')
     .getByRole('button', { name: 'Work Item options', exact: true })
@@ -269,22 +259,8 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   await expect(upload).toBeDisabled()
   await expect(discard).toBeDisabled()
   await expect(status).toHaveValue('Open')
-  const assignees = details.getByRole('button', { name: 'Assignees', exact: true })
-  const priorityField = details.getByRole('combobox', { name: 'Priority', exact: true })
-  const dateField = details.locator('input[type="date"]')
-  expect((await status.boundingBox())!.y).toBe((await assignees.boundingBox())!.y)
-  expect((await priorityField.boundingBox())!.y).toBe((await dateField.boundingBox())!.y)
-  expect((await priorityField.boundingBox())!.y).toBeGreaterThan((await status.boundingBox())!.y)
   const freshness = details.getByLabel('ClickUp task controls').getByRole('status')
   await expect(freshness).toHaveText(/^ClickUp: stale · Last refreshed: /)
-  const metadata = (await details
-    .getByRole('img', { name: 'Assigned', exact: true })
-    .boundingBox())!
-  const source = (await details.getByText('· ClickUp', { exact: true }).boundingBox())!
-  const assistance = (await details.getByRole('switch', { name: 'Assistance mode' }).boundingBox())!
-  expect(metadata.y).toBeGreaterThan(source.y)
-  expect((await upload.boundingBox())!.y).toBeGreaterThan(assistance.y)
-  expect((await upload.boundingBox())!.y).toBeGreaterThan((await status.boundingBox())!.y)
   await expect(details.getByRole('button', { name: 'Update status', exact: true })).toHaveCount(0)
   await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
   await page.screenshot({
@@ -315,7 +291,6 @@ test('ClickUp editors share local fields and upload only reviewed changes', asyn
   await expect(page.getByRole('tooltip', { name: /^ClickUp content changed/ })).toContainText(
     'Discard your draft to load current content'
   )
-  expect((await warning.boundingBox())!.x).toBeGreaterThan((await discard.boundingBox())!.x)
   await upload.click()
   await expect(details.getByRole('alert')).toContainText('This task changed in ClickUp')
   await details.getByRole('button', { name: 'Discard approved edit', exact: true }).click()

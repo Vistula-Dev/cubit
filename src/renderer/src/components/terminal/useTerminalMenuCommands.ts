@@ -1,4 +1,5 @@
 import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
+import type { TerminalInstance } from './TerminalInstance'
 import type { Terminals } from './useTerminals'
 
 interface TerminalMenuOptions {
@@ -10,38 +11,46 @@ interface TerminalMenuOptions {
   onSelectShell: () => void
 }
 
+/** The terminal that has the keyboard focus, or else the active one. */
+export function focusedTerminal({ groups, active }: Terminals): TerminalInstance | undefined {
+  // The focus can move before the state that makes its terminal the active one.
+  const pane = document.activeElement?.closest<HTMLElement>('[data-terminal-id]')
+  const panes = groups.flatMap((group) => group.panes)
+  return panes.find(({ id }) => id === pane?.dataset.terminalId) ?? active
+}
+
 export function useTerminalMenuCommands(terminals: Terminals, options: TerminalMenuOptions): void {
   const { active } = terminals
-  const ready = options.available && !terminals.busy
-  const focusAfter =
-    (run: () => void): (() => void) =>
+  const usable = options.available && !!active
+  // Terminals open one at a time.
+  const canCreate = options.available && !terminals.busy && !!terminals.shells.length
+  const inTerminal =
+    (run: (instance: TerminalInstance) => unknown): (() => void) =>
     () => {
-      run()
-      active?.terminal.focus()
+      const instance = focusedTerminal(terminals)
+      if (!instance) return
+      void run(instance)
+      instance.terminal.focus()
     }
   useWorkbenchCommands([
     {
       id: 'terminal.copy',
-      enabled: ready && !!active,
-      run: focusAfter(() => {
-        void active?.copy()
-      })
+      enabled: usable,
+      run: inTerminal((instance) => instance.copy())
     },
     {
       id: 'terminal.paste',
-      enabled: ready && !!active,
-      run: focusAfter(() => {
-        void active?.paste()
-      })
+      enabled: usable,
+      run: inTerminal((instance) => instance.paste())
     },
     {
       id: 'terminal.selectAll',
-      enabled: ready && !!active,
-      run: focusAfter(() => active?.terminal.selectAll())
+      enabled: usable,
+      run: inTerminal(({ terminal }) => terminal.selectAll())
     },
     {
       id: 'terminal.new',
-      enabled: ready && !!terminals.shells.length,
+      enabled: canCreate,
       run: () => {
         options.onOpen()
         void terminals.create()
@@ -49,48 +58,47 @@ export function useTerminalMenuCommands(terminals: Terminals, options: TerminalM
     },
     {
       id: 'terminal.split',
-      enabled: ready && options.open && !!active,
+      enabled: canCreate && options.open && !!active,
       run: () => {
         void terminals.create(true)
       }
     },
     {
       id: 'terminal.close',
-      enabled: ready && !!active,
+      enabled: usable,
       run: () => {
-        if (active) terminals.close(active)
+        const instance = focusedTerminal(terminals)
+        if (instance) terminals.close(instance)
       }
     },
     {
       id: 'terminal.clear',
-      enabled: ready && !!active,
-      run: focusAfter(() => {
-        void active?.clear()
-      })
+      enabled: usable,
+      run: inTerminal((instance) => instance.clear())
     },
     {
       id: 'terminal.previous',
-      enabled: ready && terminals.projectGroups.length > 1,
+      enabled: options.available && terminals.projectGroups.length > 1,
       run: () => terminals.cycle(-1)
     },
     {
       id: 'terminal.next',
-      enabled: ready && terminals.projectGroups.length > 1,
+      enabled: options.available && terminals.projectGroups.length > 1,
       run: () => terminals.cycle(1)
     },
     {
       id: 'terminal.previousPane',
-      enabled: ready && (terminals.group?.panes.length ?? 0) > 1,
+      enabled: options.available && (terminals.group?.panes.length ?? 0) > 1,
       run: () => terminals.cycle(-1, true)
     },
     {
       id: 'terminal.nextPane',
-      enabled: ready && (terminals.group?.panes.length ?? 0) > 1,
+      enabled: options.available && (terminals.group?.panes.length ?? 0) > 1,
       run: () => terminals.cycle(1, true)
     },
     {
       id: 'terminal.shell',
-      enabled: ready && !!terminals.shells.length,
+      enabled: canCreate,
       run: () => {
         options.onOpen()
         options.onSelectShell()
