@@ -1,3 +1,4 @@
+import { taskSourceNames } from '../../../../shared/integrations/taskSources/externalTask'
 import { Badge, Group, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import type { WorkItem } from '../../models/WorkItem'
@@ -29,12 +30,7 @@ function WorkItemStatus({
         {workItem.lifecycleState.replaceAll('_', ' ')}
       </Badge>
       <Text size="sm" className="!text-foreground-secondary">
-        ·{' '}
-        {workItem.externalTask
-          ? workItem.externalTask.vendor === 'github'
-            ? 'GitHub Issues'
-            : 'ClickUp'
-          : 'Local'}
+        · {workItem.externalTask ? taskSourceNames[workItem.externalTask.vendor].label : 'Local'}
       </Text>
       {workItem.sourceSpecification && ideaName && onOpenIdea && (
         <Text size="sm" className="!text-foreground-secondary min-w-0 truncate">

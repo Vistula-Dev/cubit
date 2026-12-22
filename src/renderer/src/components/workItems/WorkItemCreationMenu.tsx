@@ -1,7 +1,7 @@
 import { Button, Menu, Tooltip } from '@mantine/core'
 import { CaretDownIcon, DownloadSimpleIcon, GithubLogoIcon, PlusIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { TaskSourceContext } from '../../integrations/taskSources/TaskSourceContext'
+import { TaskSourceContext } from '../../integrations/taskSources/taskSourceContext'
 import { ClickUpImportModal } from '../../integrations/clickup/ClickUpTaskImport'
 import { buttonClass } from '../controlClasses'
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'

@@ -3,6 +3,13 @@ import { pendingEditSchema } from './metadata.ts'
 import { deliveryOutcomeSchema, dependencyLinkSchema } from './publication.ts'
 import type { WorkItemLifecycle } from '../../workItemLifecycle.ts'
 
+const vendorSchema = z.enum(['clickup', 'github'])
+export type TaskSourceVendor = z.infer<typeof vendorSchema>
+export const taskSourceNames: Record<TaskSourceVendor, { label: string; taskLabel: string }> = {
+  clickup: { label: 'ClickUp', taskLabel: 'ClickUp task' },
+  github: { label: 'GitHub Issues', taskLabel: 'GitHub Issue' }
+}
+
 export const taskSyncEvents = ['planning', 'implementing', 'review', 'completed'] as const
 export type TaskSyncEvent = (typeof taskSyncEvents)[number]
 export const taskSourceListSchema = z
@@ -17,7 +24,7 @@ export const taskSourceListSchema = z
 export type TaskSourceList = z.infer<typeof taskSourceListSchema>
 export const taskSourceBindingSchema = z
   .object({
-    vendor: z.enum(['clickup', 'github']),
+    vendor: vendorSchema,
     accountId: z.number().int().positive(),
     lists: z.array(taskSourceListSchema).min(1).max(50),
     commentFallback: z.boolean()
@@ -37,7 +44,7 @@ export function mappedTaskStatus(
 
 export const externalTaskSchema = z
   .object({
-    vendor: z.enum(['clickup', 'github']),
+    vendor: vendorSchema,
     id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
     accountId: z.number().int().positive(),
     listId: z.string(),

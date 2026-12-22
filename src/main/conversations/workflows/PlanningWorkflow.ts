@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import {
   conversationTitleFromPrompt,
   type Conversation,
-  type ConversationReply,
+  type OpenConversationReply,
   type ConversationRequest
 } from '../../../shared/conversations.ts'
 import { executionInputContext, type ExecutionInput } from '../../../shared/executionInput.ts'
@@ -64,7 +64,7 @@ export class PlanningWorkflow {
   }
 
   /** Opens the Planning Conversation of a Work Item, creating it if there is none. */
-  async open(workItemId: string): Promise<ConversationReply> {
+  async open(workItemId: string): Promise<OpenConversationReply> {
     const { session } = await this.bind(workItemId)
     return {
       ok: true,
@@ -73,7 +73,7 @@ export class PlanningWorkflow {
   }
 
   /** Creates a Work Item from a Conversation and one of its completed designs. */
-  async promote(conversationId: string, turnId: string): Promise<ConversationReply> {
+  async promote(conversationId: string, turnId: string): Promise<OpenConversationReply> {
     const { sessions, store, directories, dependencies } = this.context
     const conversation = sessions.require(conversationId).projection()
     const { projectId } = conversation
@@ -136,7 +136,7 @@ export class PlanningWorkflow {
    * Estimates the difficulty and opens the Planning Conversation in the background. A restart
    * already holds the Conversation, so only then may it be changing.
    */
-  async start(request: StartRequest, restarting = false): Promise<ConversationReply> {
+  async start(request: StartRequest, restarting = false): Promise<OpenConversationReply> {
     const { models, sessions, runs, dependencies } = this.context
     models.require(request.estimateTarget)
     models.require(request.planningTarget)
@@ -165,7 +165,7 @@ export class PlanningWorkflow {
   }
 
   /** Starts Planning again with the method that is selected now. */
-  async restart(session: RuntimeConversation, workItemId: string): Promise<ConversationReply> {
+  async restart(session: RuntimeConversation, workItemId: string): Promise<OpenConversationReply> {
     const { store, methods } = this.context
     const conversation = session.projection()
     const item = await store.item(workItemId)

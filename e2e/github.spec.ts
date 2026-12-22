@@ -765,7 +765,6 @@ test('GitHub branch publication shares all states across the main window and sid
     BrowserWindow.getAllWindows()[0].setSize(1600, 1000)
     const fixture = {
       state: 'unpublished' as GitHubBranchPublicationStatus['state'],
-      attempts: 0,
       createdPRs: 0,
       acceptedPushes: 0
     }
@@ -795,19 +794,6 @@ test('GitHub branch publication shares all states across the main window and sid
             pullRequest: null
           }
         case 'branchStatus':
-          return { ok: true, publication: publication() }
-        case 'publishBranch':
-          if (++fixture.attempts === 1) {
-            fixture.state = 'failed'
-            return {
-              ok: false,
-              error: 'Push failed. Your local work is preserved.',
-              publication: publication()
-            }
-          }
-          fixture.state = 'publishing'
-          await new Promise((resolve) => setTimeout(resolve, 1000))
-          fixture.state = 'published'
           return { ok: true, publication: publication() }
         case 'preview':
           return { ok: false, error: 'Accept the implementation before publishing its changes.' }
@@ -864,11 +850,11 @@ test('GitHub branch publication shares all states across the main window and sid
     () =>
       (
         globalThis as unknown as {
-          branchPublicationFixture: { attempts: number; createdPRs: number; acceptedPushes: number }
+          branchPublicationFixture: { createdPRs: number; acceptedPushes: number }
         }
       ).branchPublicationFixture
   )
-  expect(counts).toMatchObject({ attempts: 0, createdPRs: 0, acceptedPushes: 0 })
+  expect(counts).toMatchObject({ createdPRs: 0, acceptedPushes: 0 })
 })
 
 test('GitHub hidden task views stop background requests and visible views poll at most twice a minute', async () => {

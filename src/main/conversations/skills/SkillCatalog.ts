@@ -68,7 +68,7 @@ export class SkillCatalog {
     const { process } = await this.dependencies.connect(target, new AbortController().signal)
     this.watch(process)
     const skills = await this.read(process, directory, options.reload ?? false)
-    this.tools.set(skills, await detectDelegationSupport(process))
+    this.tools.set(skills, (await detectDelegationSupport(process)) ? ['delegation'] : [])
     this.entries.set(key, { scopeId, directory, skills, target })
     return skills
   }

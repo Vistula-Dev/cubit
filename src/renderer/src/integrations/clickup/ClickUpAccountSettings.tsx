@@ -93,7 +93,7 @@ function ClickUpConnectForm({
 }
 
 export function ClickUpAccountSettings(): React.JSX.Element {
-  const { snapshot, busy, error, track } = useTaskSourceControls()
+  const { snapshot, busy, error, track } = useTaskSourceControls('clickup')
   const { clickup } = window.api.integrations
   return (
     <Stack component="section" aria-label="ClickUp connection" gap="sm">

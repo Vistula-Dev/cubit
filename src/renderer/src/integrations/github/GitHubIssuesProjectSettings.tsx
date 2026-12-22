@@ -3,7 +3,7 @@ import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { TaskSourceBinding } from '../../../../shared/integrations/taskSources/externalTask'
 import type { IssueRemote } from '../../../../shared/integrations/github/issues'
-import { TaskSourceContext } from '../taskSources/TaskSourceContext'
+import { TaskSourceContext } from '../taskSources/taskSourceContext'
 import { CollapsibleCard } from '../../components/CollapsibleCard'
 import { ListSyncFields } from '../taskSources/ListSyncFields'
 import { ProjectPublication } from '../taskSources/ProjectPublication'
@@ -260,8 +260,8 @@ function IssueSettings({ projectId }: { projectId: string }): React.JSX.Element 
       <IssueProgressLabels projectId={projectId} controls={controls} />
       <IssueImport projectId={projectId} />
       <IssueExport projectId={projectId} />
-      {(controls.error || snapshot?.error) && (
-        <Text role="alert">{controls.error || snapshot?.error}</Text>
+      {(controls.error || snapshot?.refreshError) && (
+        <Text role="alert">{controls.error || snapshot?.refreshError}</Text>
       )}
     </Stack>
   )

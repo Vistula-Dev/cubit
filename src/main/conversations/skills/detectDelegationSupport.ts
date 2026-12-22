@@ -6,7 +6,8 @@ const featuresSchema = z.object({
   nextCursor: z.string().nullable().optional()
 })
 
-export async function detectDelegationSupport(process: AgentRuntimeProcess): Promise<string[]> {
+/** Whether agents of a runtime can start other agents, which some skills depend on. */
+export async function detectDelegationSupport(process: AgentRuntimeProcess): Promise<boolean> {
   try {
     let cursor: string | undefined
     for (let page = 0; page < 10; page++) {
@@ -22,12 +23,12 @@ export async function detectDelegationSupport(process: AgentRuntimeProcess): Pro
             ['multi_agent', 'multi_agent_v2'].includes(name) && enabled && stage !== 'removed'
         )
       )
-        return ['delegation']
+        return true
       if (!result.nextCursor) break
       cursor = result.nextCursor
     }
   } catch {
     // Older runtimes cannot attest to delegation support; keep dependent methods blocked.
   }
-  return []
+  return false
 }

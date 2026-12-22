@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import type { Conversation } from '../../shared/conversations.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
-import { approvedImplementationPlan } from '../../shared/planning.ts'
+import { getCurrentAcceptedPlan } from '../../shared/planning.ts'
 import {
   emptySkillMethod,
   type InstalledSkill,
@@ -240,7 +240,7 @@ export function canRestartMethod(conversation: Conversation, item: WorkItemData)
     stage === 'implementing' &&
     !!run &&
     run.status !== 'completed' &&
-    !!approvedImplementationPlan(item)
+    !!getCurrentAcceptedPlan(item)
   )
 }
 

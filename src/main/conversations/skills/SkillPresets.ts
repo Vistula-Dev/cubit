@@ -52,7 +52,6 @@ export class SkillPresets {
     }
     return {
       ok: true,
-      conversation: null,
       preset,
       compatibility,
       presetConfigured: !!saved || request.action !== 'readPreset'

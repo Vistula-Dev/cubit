@@ -3,13 +3,14 @@ import {
   isConversationTurnActive,
   type Conversation,
   type ConversationModelTarget,
-  type ConversationReply
+  type ConversationReply,
+  type OpenConversationReply
 } from '../../../shared/conversations.ts'
 import type { Run } from '../../../shared/runs.ts'
 import {
-  approvedImplementationPlan,
+  getCurrentAcceptedPlan,
   getPlanningProposal,
-  getSavedPlans,
+  getAcceptedPlans,
   type PlanProposal
 } from '../../../shared/planning.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
@@ -40,7 +41,7 @@ const retryPrompt =
   'Retry the interrupted turn from the current worktree and conversation state. Preserve completed work and continue the latest user request.'
 
 /** Answers an accepted plan whose implementation has started. */
-function accepted(reply: ConversationReply): ConversationReply<'acceptPlanning'> {
+function accepted(reply: OpenConversationReply): ConversationReply<'acceptPlanning'> {
   return reply.ok ? { ...reply, implementationTargetRequired: false } : reply
 }
 
@@ -106,7 +107,7 @@ export class ImplementationWorkflow {
   }
 
   /** Continues the latest Run after its Turn failed or was interrupted. */
-  async retry(conversationId: string): Promise<ConversationReply> {
+  async retry(conversationId: string): Promise<OpenConversationReply> {
     const { sessions, diffs } = this.context
     return sessions.change(
       conversationId,
@@ -134,7 +135,6 @@ export class ImplementationWorkflow {
     const changes = await repositoryChanges(cwd, item.workspace!.baseCommit)
     return {
       ok: true,
-      conversation: await sessions.describe(conversation),
       diff: [changes.committedDiff, changes.workingTreeDiff].filter(Boolean).join('\n'),
       hasChanges: await hasUncommittedChanges(cwd)
     }
@@ -144,7 +144,7 @@ export class ImplementationWorkflow {
   async finish(
     conversationId: string,
     target?: ConversationModelTarget
-  ): Promise<ConversationReply> {
+  ): Promise<OpenConversationReply> {
     const { sessions } = this.context
     const session = sessions.get(conversationId)
     if (!session || session.active)
@@ -157,9 +157,9 @@ export class ImplementationWorkflow {
   }
 
   /** Sends the changes requested by a Review to the accepted implementation. */
-  async applyReviewChanges(reviewId: string, prompt: string): Promise<ConversationReply> {
+  async applyReviewChanges(reviewId: string, prompt: string): Promise<OpenConversationReply> {
     const { sessions } = this.context
-    const { implementation } = await this.review.unresolved(reviewId)
+    const { implementation } = await this.review.requireUnresolvedReview(reviewId)
     return sessions.change(reviewId, 'Wait for the active workflow to finish.', () =>
       sessions.change(implementation.id, 'Wait for the active workflow to finish.', () =>
         this.continueLatestRun(implementation, prompt)
@@ -168,7 +168,7 @@ export class ImplementationWorkflow {
   }
 
   /** Continues the accepted plan as a new Run with the method that is selected now. */
-  async restart(session: RuntimeConversation, workItemId: string): Promise<ConversationReply> {
+  async restart(session: RuntimeConversation, workItemId: string): Promise<OpenConversationReply> {
     const { sessions, store, methods, runs, dependencies } = this.context
     const conversation = await sessions.describe(session.projection())
     const item = await store.item(workItemId)
@@ -208,7 +208,7 @@ export class ImplementationWorkflow {
         session,
         item.id,
         run,
-        `Continue the accepted Implementation Plan using this newly reviewed method. Preserve all existing workspace work. Never create commits or interact with remotes.\n\n${approvedImplementationPlan(item)}`
+        `Continue the accepted Implementation Plan using this newly reviewed method. Preserve all existing workspace work. Never create commits or interact with remotes.\n\n${getCurrentAcceptedPlan(item)}`
       )
     })
   }
@@ -220,7 +220,7 @@ export class ImplementationWorkflow {
     target: ConversationModelTarget,
     /** A Conversation left by an earlier attempt that failed before its Run was saved. */
     existing?: RuntimeConversation
-  ): Promise<ConversationReply> {
+  ): Promise<OpenConversationReply> {
     const { sessions, store, models, methods, runs, dependencies } = this.context
     models.require(target)
     const { projectId, title } = planning.projection()
@@ -234,7 +234,7 @@ export class ImplementationWorkflow {
         pinned: executionInput?.methods.implementation,
         target
       })
-      await this.savePlan(planning, proposalId)
+      await this.recordPlanAcceptance(planning, proposalId)
       const run = newRun(runId, target, { method, executionInput: structuredClone(executionInput) })
       const session =
         existing ??
@@ -243,7 +243,7 @@ export class ImplementationWorkflow {
           purpose: 'implementation',
           title: `${title} - Implementation`
         }))
-      const plan = approvedImplementationPlan(await store.item(workItemId))
+      const plan = getCurrentAcceptedPlan(await store.item(workItemId))
       return this.startRun(
         session,
         workItemId,
@@ -259,7 +259,7 @@ export class ImplementationWorkflow {
     implementation: RuntimeConversation,
     run: Run,
     proposalId: string
-  ): Promise<ConversationReply> {
+  ): Promise<OpenConversationReply> {
     const { store, models, methods, runs, diffs, dependencies } = this.context
     const { target } = run.profile
     models.require(target)
@@ -271,8 +271,8 @@ export class ImplementationWorkflow {
         pinned: run.executionInput?.methods.implementation ?? run.method,
         target
       })
-      await this.savePlan(planning, proposalId)
-      const [previous, revised] = getSavedPlans(await store.item(workItemId)).slice(-2)
+      await this.recordPlanAcceptance(planning, proposalId)
+      const [previous, revised] = getAcceptedPlans(await store.item(workItemId)).slice(-2)
       return this.continueRun(
         implementation,
         workItemId,
@@ -283,7 +283,10 @@ export class ImplementationWorkflow {
   }
 
   /** Saves the acceptance of a proposal after checking that it is still the current one. */
-  private async savePlan(planning: RuntimeConversation, proposalId: string): Promise<void> {
+  private async recordPlanAcceptance(
+    planning: RuntimeConversation,
+    proposalId: string
+  ): Promise<void> {
     const { store, dependencies } = this.context
     const { workItemId } = planning.projection()
     await store.updateOrReject((state) => {
@@ -299,7 +302,7 @@ export class ImplementationWorkflow {
         payload: {
           content: proposal.content,
           proposalId: proposal.id,
-          version: getSavedPlans(item).length + 1
+          version: getAcceptedPlans(item).length + 1
         }
       })
       return {
@@ -319,13 +322,13 @@ export class ImplementationWorkflow {
     workItemId: string,
     run: Run,
     prompt: string
-  ): Promise<ConversationReply> {
+  ): Promise<OpenConversationReply> {
     const { store, sessions, runs, dependencies } = this.context
     try {
       const cwd = await dependencies.prepareWorkItemDirectory(workItemId)
       await store.updateOrReject((state) => {
         const item = state.workItems.find(({ id }) => id === workItemId)
-        if (!item?.workspace || !approvedImplementationPlan(item))
+        if (!item?.workspace || !getCurrentAcceptedPlan(item))
           return rejectChange('Work Item is no longer ready for Implementation.')
         const started = appendToTimeline(
           { ...item, implementationRuns: [...item.implementationRuns, run] },
@@ -359,7 +362,7 @@ export class ImplementationWorkflow {
   private async continueLatestRun(
     session: RuntimeConversation,
     prompt: string
-  ): Promise<ConversationReply> {
+  ): Promise<OpenConversationReply> {
     const { sessions, models, runs } = this.context
     const { workItemId, implementationRun: run } = await sessions.describe(session.projection())
     if (!workItemId || !run) throw new UserFacingError('Implementation cannot be retried now.')
@@ -374,7 +377,7 @@ export class ImplementationWorkflow {
     workItemId: string,
     run: Run,
     prompt: string
-  ): Promise<ConversationReply> {
+  ): Promise<OpenConversationReply> {
     const { sessions, runs, diffs, dependencies } = this.context
     try {
       await diffs.settled(session.id)
@@ -421,7 +424,7 @@ export class ImplementationWorkflow {
   private async acceptChanges(
     session: RuntimeConversation,
     requestedTarget?: ConversationModelTarget
-  ): Promise<ConversationReply> {
+  ): Promise<OpenConversationReply> {
     const { sessions, store, models, runs, diffs, dependencies } = this.context
     await diffs.settled(session.id)
     const conversation = await sessions.describe(session.projection())

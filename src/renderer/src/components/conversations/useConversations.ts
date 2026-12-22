@@ -66,7 +66,7 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
       conversationId: conversation.id,
       title
     })
-    if (reply?.conversation) remember(reply.conversation)
+    if (reply) remember(reply.conversation)
   }
   const remove = async (conversation: Conversation): Promise<void> => {
     if (await run({ action: 'delete', conversationId: conversation.id }))

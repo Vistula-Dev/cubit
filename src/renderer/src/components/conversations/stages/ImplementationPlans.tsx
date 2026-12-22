@@ -8,7 +8,7 @@ import { isConversationTurnActive, type Conversation } from '../../../../../shar
 import {
   extractImplementationPlan,
   getPlanningProposal,
-  getSavedPlans
+  getAcceptedPlans
 } from '../../../../../shared/planning'
 import { useConversationAction } from '../useConversationAction'
 import { useLiveConversation } from '../useLiveConversation'
@@ -42,7 +42,7 @@ function usePlanAcceptance(
     if (busy) return
     const reply = await run({ action: 'acceptPlanning', conversationId, proposalId })
     if (reply?.implementationTargetRequired) setOpened(true)
-    else if (reply?.conversation) openConversation(reply.conversation)
+    else if (reply) openConversation(reply.conversation)
   }
   return {
     accept: () => void accept(),
@@ -218,7 +218,7 @@ export function ImplementationPlanViewer({
 }): React.JSX.Element {
   const { conversation, workItem } = useLiveConversation(initial)
   const proposal = workItem ? getPlanningProposal(conversation, workItem) : null
-  const versions = workItem ? getSavedPlans(workItem) : []
+  const versions = workItem ? getAcceptedPlans(workItem) : []
   const saved = versions.find((plan) => plan.id === planId) ?? (!proposal ? versions.at(-1) : null)
   const currentProposal = saved?.id === planId ? null : proposal
   const original = initial.turns.find(({ id }) => id === planId)
@@ -276,7 +276,7 @@ export function ImplementationPlans({
 }): React.JSX.Element {
   const { conversation, workItem } = useLiveConversation(initial)
   const proposal = workItem ? getPlanningProposal(conversation, workItem) : null
-  const versions = workItem ? getSavedPlans(workItem).toReversed() : []
+  const versions = workItem ? getAcceptedPlans(workItem).toReversed() : []
   return (
     <Stack component="section" aria-label="Implementation plans" gap="xs">
       {!proposal && versions.length === 0 && (

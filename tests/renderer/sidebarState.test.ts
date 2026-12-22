@@ -5,7 +5,6 @@ import {
   avatarTextColor,
   getConversationState,
   latestMessage,
-  matchesConversation,
   needsAttention
 } from '../../src/renderer/src/components/sidebar/sidebarState.ts'
 
@@ -26,8 +25,6 @@ test('sidebar searches messages but excludes intermediate activity', () => {
       }
     ]
   } as Conversation
-  assert.equal(matchesConversation(conversation, 'sidebar'), true)
-  assert.equal(matchesConversation(conversation, 'secret output'), false)
   assert.equal(latestMessage(conversation), 'message')
   assert.equal(needsAttention(conversation), false)
   assert.equal(getConversationState(conversation), 'unread')

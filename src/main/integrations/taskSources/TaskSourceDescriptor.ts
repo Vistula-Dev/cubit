@@ -1,8 +1,11 @@
-import type { ExternalTask } from '../../../shared/integrations/taskSources/externalTask.ts'
+import {
+  taskSourceNames,
+  type TaskSourceVendor
+} from '../../../shared/integrations/taskSources/externalTask.ts'
 
 /** How one task source differs from the others. */
 export interface TaskSourceDescriptor {
-  vendor: ExternalTask['vendor']
+  vendor: TaskSourceVendor
   label: string
   taskLabel: string
   bindingKey: 'taskSource' | 'githubIssuesSource'
@@ -18,8 +21,7 @@ export const publicationKeys = ['clickUpPublication', 'githubIssuePublication'] 
 
 export const clickUpSource: TaskSourceDescriptor = {
   vendor: 'clickup',
-  label: 'ClickUp',
-  taskLabel: 'ClickUp task',
+  ...taskSourceNames.clickup,
   bindingKey: 'taskSource',
   publicationKey: 'clickUpPublication',
   contentLimit: 100_000,
@@ -29,8 +31,7 @@ export const clickUpSource: TaskSourceDescriptor = {
 
 export const githubIssuesSource: TaskSourceDescriptor = {
   vendor: 'github',
-  label: 'GitHub Issues',
-  taskLabel: 'GitHub Issue',
+  ...taskSourceNames.github,
   bindingKey: 'githubIssuesSource',
   publicationKey: 'githubIssuePublication',
   contentLimit: 65_000,

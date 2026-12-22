@@ -1,6 +1,6 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { getSavedPlans } from '../../src/shared/planning.ts'
+import { getAcceptedPlans } from '../../src/shared/planning.ts'
 import { ImplementationFixture, otherTarget, target } from '../support/implementationFixture.ts'
 
 let fixture: ImplementationFixture
@@ -27,7 +27,7 @@ test('a plan is accepted only with a model, a free Run slot and a usable method'
   const workspace = await fixture.projects.workspaces.prepare(fixture.workItemId)
   await writeFile(join(workspace, 'method/cubit-skill.json'), JSON.stringify({ slots: ['review'] }))
   expect(await fixture.refusal({ ...accept, target })).toContain('implementation')
-  expect(getSavedPlans(await fixture.workItem())).toHaveLength(0)
+  expect(getAcceptedPlans(await fixture.workItem())).toHaveLength(0)
   expect(fixture.slot).toBeNull()
 })
 
@@ -168,7 +168,7 @@ test('a revised plan continues the same implementation and Review', async () => 
   const item = await fixture.workItem()
   const count = (type: string): number =>
     item.timeline.filter((entry) => entry.type === type).length
-  expect(getSavedPlans(item)).toHaveLength(2)
+  expect(getAcceptedPlans(item)).toHaveLength(2)
   expect(count('implementation_accepted')).toBe(2)
   expect(count('implementation_started')).toBe(1)
   expect(await fixture.lifecycle()).toBe('review')

@@ -1,4 +1,4 @@
-import { TaskSourceContext } from '../integrations/taskSources/TaskSourceContext'
+import { TaskSourceContext } from '../integrations/taskSources/taskSourceContext'
 import { IssueBrowser } from '../integrations/github/IssueBrowser'
 import { WorkItemSource } from '../components/workItems/WorkItemSource'
 import { DiagnosticExport } from '../components/diagnostics/DiagnosticExport'
@@ -118,11 +118,13 @@ function WorkItemDetailsFields({
       onSave={() => void editor.save()}
     >
       {assistance}
-      <PublicationControls
-        projectId={workItem.projectId}
-        workItemId={workItem.id}
-        LinkForm={ClickUpLinkForm}
-      />
+      <TaskSourceContext.Provider value="clickup">
+        <PublicationControls
+          projectId={workItem.projectId}
+          workItemId={workItem.id}
+          LinkForm={ClickUpLinkForm}
+        />
+      </TaskSourceContext.Provider>
       <TaskSourceContext.Provider value="github">
         <PublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
         <IssueBrowser projectId={workItem.projectId} workItemId={workItem.id} />

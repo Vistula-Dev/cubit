@@ -4,7 +4,8 @@ import {
   type ConversationModelTarget,
   type ConversationRecord,
   type ConversationReply,
-  type ConversationRequest
+  type ConversationRequest,
+  type OpenConversationReply
 } from '../../shared/conversations.ts'
 import type { PersistedAppState, PersistenceResult } from '../persistence/PersistenceService.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
@@ -254,7 +255,7 @@ export class ConversationService {
         return this.changePreset(request)
       case 'list': {
         const conversations = sessions.recent(request.projectId)
-        return { ok: true, conversation: conversations[0] ?? null, conversations }
+        return { ok: true, conversations }
       }
       case 'read':
         return this.read(request)
@@ -285,9 +286,9 @@ export class ConversationService {
       case 'generateReviewChanges':
         return this.review.generateChanges(request.conversationId)
       case 'prepareReview':
-        return this.review.prepare(request.conversationId, false)
+        return this.review.finalize(request.conversationId, 'pullRequest')
       case 'completeReview':
-        return this.review.prepare(request.conversationId, true)
+        return this.review.finalize(request.conversationId, 'merge')
       case 'retryReview':
         return this.review.retry(request.conversationId)
       case 'restartMethod':
@@ -307,7 +308,7 @@ export class ConversationService {
     request: RequestFor<
       'rename' | 'respondToPermission' | 'respondToElicitation' | 'selectTarget' | 'stop'
     >
-  ): Promise<ConversationReply> {
+  ): Promise<OpenConversationReply> {
     switch (request.action) {
       case 'rename':
         await session.rename(request.title)
@@ -432,10 +433,10 @@ export class ConversationService {
           ]
         : [request.projectId, request.target]
     const skills = publicSkills(await this.catalog.load(scopeId, target))
-    return { ok: true, conversation: null, skills }
+    return { ok: true, skills }
   }
 
-  private async read(request: RequestFor<'read'>): Promise<ConversationReply> {
+  private async read(request: RequestFor<'read'>): Promise<ConversationReply<'read'>> {
     const { sessions } = this.context
     const conversation =
       'projectId' in request
@@ -464,7 +465,6 @@ export class ConversationService {
     const data = await dependencies.persistence.readAttachment(conversationId, turnId, index)
     return {
       ok: true,
-      conversation: null,
       attachment: { name, mimeType: turn.attachmentMimeTypes[index] ?? '', data }
     }
   }
@@ -479,10 +479,10 @@ export class ConversationService {
     const cwd = item?.workspace
       ? await dependencies.workItemDirectory(item.id)
       : await dependencies.executionDirectory(projectId)
-    return { ok: true, conversation: null, gitContext: await describeBranches(cwd, item) }
+    return { ok: true, gitContext: await describeBranches(cwd, item) }
   }
 
-  private async restartMethod(conversationId: string): Promise<ConversationReply> {
+  private async restartMethod(conversationId: string): Promise<OpenConversationReply> {
     const { sessions, diffs } = this.context
     const busyMessage = 'Wait for the current Turn before restarting its method.'
     const session = sessions.get(conversationId)
@@ -510,13 +510,13 @@ export class ConversationService {
     await session.selectTarget(target)
   }
 
-  private async delete(session: RuntimeConversation): Promise<ConversationReply> {
+  private async delete(session: RuntimeConversation): Promise<ConversationReply<'delete'>> {
     if (await this.context.directories.ideaFor(session.id))
       throw new UserFacingError('Archive the Idea to retain its Conversation evidence.')
     if (this.isBusy(session)) throw new UserFacingError('Active Conversations cannot be deleted.')
     if (await this.hasOpenRun(session))
       throw new UserFacingError('Finish the active Run before deleting this Conversation.')
     await this.context.sessions.delete(session.id)
-    return { ok: true, conversation: null }
+    return { ok: true }
   }
 }

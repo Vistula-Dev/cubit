@@ -3,8 +3,8 @@ import type {
   TaskSourceAPI,
   TaskSourceSnapshot
 } from '../../../../shared/integrations/taskSources/contracts'
-import type { ExternalTask } from '../../../../shared/integrations/taskSources/externalTask'
-import { useTaskSource } from './TaskSourceContext'
+import type { TaskSourceVendor } from '../../../../shared/integrations/taskSources/externalTask'
+import { useTaskSource } from './taskSourceContext'
 
 const unavailable = 'Tracker controls unavailable. Restart Cubit and retry.'
 type Failure = { ok: false; error: string }
@@ -20,15 +20,14 @@ export interface TaskSourceControls {
   ) => Promise<Reply | Failure>
 }
 
-export function taskSourceAPI(vendor: ExternalTask['vendor']): TaskSourceAPI {
+export function taskSourceAPI(vendor: TaskSourceVendor): TaskSourceAPI {
   return vendor === 'github'
     ? window.api.integrations.githubIssues
     : window.api.integrations.clickup
 }
 
-export function useTaskSourceControls(vendorOverride?: ExternalTask['vendor']): TaskSourceControls {
-  const source = useTaskSource()
-  const api = taskSourceAPI(vendorOverride ?? source.vendor)
+export function useTaskSourceControls(named?: TaskSourceVendor): TaskSourceControls {
+  const api = taskSourceAPI(useTaskSource(named).vendor)
   const [snapshot, setSnapshot] = useState<TaskSourceSnapshot | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')

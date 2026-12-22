@@ -637,7 +637,7 @@ test('switching authenticated account does not duplicate task identity or retarg
   assert.equal(items[0].id, id)
   assert.equal(items[0].externalTask?.accountId, 7)
   const reply = await f.service.request({ action: 'state' })
-  assert.ok(reply.ok && reply.error?.includes('identity changed'))
+  assert.ok(reply.ok && reply.refreshError?.includes('identity changed'))
 })
 
 test('saving a draft after reassignment preserves the Work Item and blocks the external write', async () => {

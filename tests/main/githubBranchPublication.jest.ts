@@ -11,12 +11,7 @@ import { GitHubStore } from '../../src/main/integrations/github/GitHubStore'
 import { GitHubWorkspace } from '../../src/main/integrations/github/GitHubWorkspace.ts'
 import { PersistenceService } from '../../src/main/persistence/PersistenceService'
 import { ProjectService } from '../../src/main/projects/ProjectService'
-import {
-  githubReplySchema,
-  githubRequestSchema,
-  type GitHubBinding,
-  type GitHubReply
-} from '../../src/shared/integrations/github/contracts'
+import type { GitHubBinding, GitHubReply } from '../../src/shared/integrations/github/contracts'
 
 const execute = promisify(execFile)
 const git = async (cwd: string, ...args: string[]): Promise<string> =>
@@ -152,8 +147,8 @@ async function fixture(): Promise<BranchPublicationFixture> {
       enabled = value
     },
     request: { projectId, workItemId },
-    status: () => service.request({ action: 'branchStatus', projectId, workItemId }),
-    publish: () => service.request({ action: 'publishBranch', projectId, workItemId })
+    status: () => service.reply({ projectId, workItemId }),
+    publish: () => service.publish({ projectId, workItemId })
   }
 }
 
@@ -177,7 +172,7 @@ test('initial publication sends only the starting commit, preserves implementati
   )
   const implementation = await git(f.cwd, 'rev-parse', 'HEAD')
   await writeFile(join(f.cwd, 'dirty.txt'), 'still working')
-  expect(githubReplySchema({ action: 'publishBranch' }).parse(await f.publish())).toMatchObject({
+  expect(await f.publish()).toMatchObject({
     ok: true,
     publication: { state: 'unpushed', localCommit: implementation, remoteCommit: f.base }
   })
@@ -200,7 +195,7 @@ test('initial publication sends only the starting commit, preserves implementati
     f.persistence,
     f.workspace
   )
-  expect(await restarted.request({ action: 'branchStatus', ...f.request })).toMatchObject({
+  expect(await restarted.reply({ ...f.request })).toMatchObject({
     publication: { state: 'published' }
   })
 })
@@ -349,10 +344,6 @@ test('configuration and identity failures preserve local work and never claim ve
   })
   expect(create).not.toHaveBeenCalled()
   expect(await git(f.cwd, 'rev-parse', 'HEAD')).toBe(f.base)
-  expect(
-    githubRequestSchema.safeParse({ action: 'publishBranch', ...f.request, baseCommit: f.base })
-      .success
-  ).toBe(false)
 })
 
 test('push target validation pins one matching GitHub push URL and rejects changed or multiple destinations', async () => {

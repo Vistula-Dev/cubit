@@ -1,7 +1,7 @@
 import type {
   Conversation,
   ConversationRecord,
-  ConversationReply
+  OpenConversationReply
 } from '../../shared/conversations.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
 import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
@@ -172,7 +172,7 @@ export class ConversationSessions {
     }
   }
 
-  async reply(session: RuntimeConversation): Promise<ConversationReply> {
+  async reply(session: RuntimeConversation): Promise<OpenConversationReply> {
     return { ok: true, conversation: await this.describe(session.projection()) }
   }
 

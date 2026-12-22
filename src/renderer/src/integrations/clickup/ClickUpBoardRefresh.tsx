@@ -8,7 +8,7 @@ export function ClickUpBoardRefresh({
 }: {
   projectId: string
 }): React.JSX.Element | null {
-  const { snapshot, busy, error, run } = useTaskSourceControls()
+  const { snapshot, busy, error, run } = useTaskSourceControls('clickup')
   if (!snapshot?.projects.find(({ id }) => id === projectId)?.binding?.lists.length) return null
   return (
     <Group>

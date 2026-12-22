@@ -492,7 +492,6 @@ describe('public Conversation contract', () => {
       const listed = await service.request({ action: 'listSkills', projectId })
       expect(listed).toEqual({
         ok: true,
-        conversation: null,
         skills: [
           expect.objectContaining({
             name: 'review',
@@ -1082,7 +1081,7 @@ describe('public Conversation contract', () => {
       ])
       expect(
         await restarted.request({ action: 'delete', conversationId: second.conversation.id })
-      ).toMatchObject({ ok: true, conversation: null })
+      ).toEqual({ ok: true })
       const activeSend = restarted.request({
         action: 'send',
         conversationId,
@@ -1097,10 +1096,7 @@ describe('public Conversation contract', () => {
       })
       await restarted.request({ action: 'stop', conversationId })
       await activeSend
-      expect(await restarted.request({ action: 'delete', conversationId })).toMatchObject({
-        ok: true,
-        conversation: null
-      })
+      expect(await restarted.request({ action: 'delete', conversationId })).toEqual({ ok: true })
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })

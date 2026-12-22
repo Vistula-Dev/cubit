@@ -9,7 +9,7 @@ import type { WorkItemData } from './projects.ts'
 import type { ExecutionInput } from './executionInput.ts'
 import { getCurrentWorkItemTimeline } from './workItemTimeline.ts'
 
-export interface SavedPlan {
+export interface AcceptedPlan {
   id: string
   timestamp: string
   content: string
@@ -49,9 +49,9 @@ export function extractImplementationPlan(text: string, absurd = false): string 
   return normalized.length <= implementationPlanMaxLength ? normalized : null
 }
 
-export function getSavedPlans(workItem: {
+export function getAcceptedPlans(workItem: {
   timeline: Readonly<WorkItemData['timeline']>
-}): SavedPlan[] {
+}): AcceptedPlan[] {
   return workItem.timeline.flatMap((entry) =>
     entry.type === 'implementation_plan_accepted' && entry.payload
       ? [{ id: entry.id, timestamp: entry.timestamp, ...entry.payload }]
@@ -72,11 +72,11 @@ export function getPlanningProposal(
     if (workItem.executionInput && turn.executionInput?.id !== workItem.executionInput.id) continue
     if (turn.status !== 'completed' || (requestedAt && turn.createdAt < requestedAt)) continue
     const estimate = current.findLast((entry) => entry.type === 'planning_started')
-    const savedPlan = current.findLast(
+    const readyEntry = current.findLast(
       (entry) => entry.type === 'implementation_plan_ready' && entry.conversationTurnId === turn.id
     )
     const content =
-      (savedPlan?.type === 'implementation_plan_ready' ? savedPlan.payload : undefined) ??
+      (readyEntry?.type === 'implementation_plan_ready' ? readyEntry.payload : undefined) ??
       turn.implementationPlan ??
       extractImplementationPlan(
         turn.assistantText,
@@ -92,7 +92,7 @@ export function getPlanningProposal(
       id: workItem.promotion.sourceDesignMessageId,
       content: workItem.promotion.planningResult.content
     }
-  const accepted = getSavedPlans({ timeline: current }).at(-1)
+  const accepted = getAcceptedPlans({ timeline: current }).at(-1)
   return proposal && accepted?.content !== proposal.content ? proposal : null
 }
 
@@ -150,20 +150,10 @@ export function canContinuePlanning(
   return event?.type === 'planning_started' || (!event && Boolean(workItem.promotion))
 }
 
-export function approvedImplementationPlan(
-  workItem?: Pick<WorkItemData, 'timeline'>
-): string | null {
+export function getCurrentAcceptedPlan(workItem?: Pick<WorkItemData, 'timeline'>): string | null {
   if (!workItem) return null
   return (
-    getSavedPlans({ timeline: getCurrentWorkItemTimeline(workItem.timeline) }).at(-1)?.content ??
+    getAcceptedPlans({ timeline: getCurrentWorkItemTimeline(workItem.timeline) }).at(-1)?.content ??
     null
-  )
-}
-
-export function isPlanningAccepted(workItem?: WorkItemData): boolean {
-  return Boolean(
-    approvedImplementationPlan(workItem) ??
-    workItem?.promotion?.planningResult.acceptedAt ??
-    workItem?.manualPlanningResult?.acceptedAt
   )
 }

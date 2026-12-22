@@ -89,15 +89,9 @@ export const githubBranchPublicationStatusSchema = z
     error: z.string().optional()
   })
   .strict()
-/** Requests about the branch of a Work Item, which publishes without a pull request. */
-export const githubBranchRequestSchema = z.discriminatedUnion('action', [
-  z
-    .object({ action: z.literal('branchStatus'), projectId: z.uuid(), workItemId: z.uuid() })
-    .strict(),
-  z
-    .object({ action: z.literal('publishBranch'), projectId: z.uuid(), workItemId: z.uuid() })
-    .strict()
-])
+const githubBranchRequestSchema = z
+  .object({ action: z.literal('branchStatus'), projectId: z.uuid(), workItemId: z.uuid() })
+  .strict()
 /** Requests about the account, the connection of a Project and pull requests. */
 export const githubPullRequestRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('account') }).strict(),
@@ -152,17 +146,15 @@ export const githubPullRequestRequestSchema = z.discriminatedUnion('action', [
     .strict()
 ])
 export const githubRequestSchema = z.discriminatedUnion('action', [
-  ...githubBranchRequestSchema.options,
+  githubBranchRequestSchema,
   ...githubPullRequestRequestSchema.options
 ])
-const publicationReply = { publication: githubBranchPublicationStatusSchema }
 const pullRequestReply = { pullRequest: githubPullRequestSchema }
 const githubReplies = {
   success: {},
   // What is still known although the request failed.
   failure: {
     reviewRequired: z.boolean().optional(),
-    publication: githubBranchPublicationStatusSchema.optional(),
     pullRequest: githubPullRequestSchema.nullable().optional()
   },
   actions: {
@@ -184,8 +176,7 @@ const githubReplies = {
       pullRequest: githubPullRequestSchema.nullable(),
       message: z.string().optional()
     },
-    branchStatus: publicationReply,
-    publishBranch: publicationReply,
+    branchStatus: { publication: githubBranchPublicationStatusSchema },
     pullRequests: { pullRequests: z.array(githubPullRequestOptionSchema) },
     preview: { preview: githubPreviewSchema },
     createPullRequest: pullRequestReply,
@@ -199,7 +190,6 @@ export type GitHubPullRequestOption = z.infer<typeof githubPullRequestOptionSche
 export type GitHubApproval = z.infer<typeof githubApprovalSchema>
 export type GitHubPreview = z.infer<typeof githubPreviewSchema>
 export type GitHubBranchPublicationStatus = z.infer<typeof githubBranchPublicationStatusSchema>
-export type GitHubBranchRequest = z.infer<typeof githubBranchRequestSchema>
 export type GitHubPullRequestRequest = z.infer<typeof githubPullRequestRequestSchema>
 export type GitHubRequest = z.infer<typeof githubRequestSchema>
 export type GitHubReply<Action extends GitHubRequest['action'] = GitHubRequest['action']> =

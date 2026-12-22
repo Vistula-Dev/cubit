@@ -8,7 +8,7 @@ import {
   extractImplementationPlan,
   getPlanningMessage,
   getPlanningProposal,
-  getSavedPlans,
+  getAcceptedPlans,
   isPlanningEstimatePending
 } from '../../src/shared/planning.ts'
 import { createWorkItemTimelineEntry } from '../../src/shared/workItemTimeline.ts'
@@ -105,7 +105,7 @@ test('acceptance versions hide identical proposals and allow a changed plan to b
   const revised = `${plan}\n\nRevised assumption.`
   const revisedId = addPlan(revised)
   assert.deepEqual(getPlanningProposal(conversation, workItem), { id: revisedId, content: revised })
-  assert.equal(getSavedPlans(workItem)[0].content, plan)
+  assert.equal(getAcceptedPlans(workItem)[0].content, plan)
   assert.equal(getWorkItemLifecycle(workItem.timeline), 'planning')
 })
 
@@ -151,7 +151,7 @@ test('reset keeps saved history but hides previous proposals', () => {
     )
   )
   assert.equal(getPlanningProposal(conversation, workItem), null)
-  assert.equal(getSavedPlans(workItem).length, 1)
+  assert.equal(getAcceptedPlans(workItem).length, 1)
   assert.equal(canContinuePlanning(workItem), false)
 })
 
@@ -205,7 +205,7 @@ test('adopting specification inputs hides same-millisecond proposals and permits
   const fresh = addPlan(plan)
   conversation.turns[1].executionInput = input
   assert.deepEqual(getPlanningProposal(conversation, workItem), { id: fresh, content: plan })
-  assert.equal(getSavedPlans(workItem).length, 1)
+  assert.equal(getAcceptedPlans(workItem).length, 1)
 })
 
 test('planning messages show confirmations while plan Markdown remains a separate artifact', () => {

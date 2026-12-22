@@ -52,7 +52,7 @@ function useImplementationSelection({
     const reply = await action.run({ action: 'acceptPlanning', conversationId, proposalId, target })
     if (!reply) return
     onClose()
-    if (reply.conversation) openConversation(reply.conversation)
+    openConversation(reply.conversation)
   }
   return { id, targets, target, setSelected, start }
 }

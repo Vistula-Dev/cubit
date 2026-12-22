@@ -2,7 +2,6 @@ import { userMessage } from '../../UserFacingError.ts'
 import type {
   GitHubBinding,
   GitHubBranchPublicationStatus,
-  GitHubBranchRequest,
   GitHubReply
 } from '../../../shared/integrations/github/contracts.ts'
 import type { WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
@@ -27,6 +26,16 @@ interface RemoteBranch {
   target: string
 }
 
+interface PublishedWorkItem {
+  projectId: string
+  workItemId: string
+}
+/** What is known about the branch after publishing it, whether or not that worked. */
+type PublicationOutcome = { publication: GitHubBranchPublicationStatus } & (
+  { ok: true } | { ok: false; error: string }
+)
+
+/** Publishes the branch of a Work Item without a pull request and reports its state. */
 export class GitHubBranchPublication {
   private readonly store: GitHubStore
   private readonly client: GitHubClient
@@ -35,10 +44,7 @@ export class GitHubBranchPublication {
   private readonly workspace: GitHubWorkspace
   private readonly autoPublishEnabled: () => boolean
   private readonly changed: () => void
-  private readonly operations = new Map<
-    string,
-    Promise<GitHubReply<GitHubBranchRequest['action']>>
-  >()
+  private readonly operations = new Map<string, Promise<PublicationOutcome>>()
   private readonly failures = new Map<string, string>()
   private readonly saved: SavedState
 
@@ -62,13 +68,16 @@ export class GitHubBranchPublication {
     this.saved = new SavedState(persistence)
   }
 
-  async request(request: GitHubBranchRequest): Promise<GitHubReply<GitHubBranchRequest['action']>> {
-    if (request.action === 'branchStatus')
-      return { ok: true, publication: await this.status(request) }
+  async reply(request: PublishedWorkItem): Promise<GitHubReply<'branchStatus'>> {
+    return { ok: true, publication: await this.status(request) }
+  }
+
+  /** Publishes the starting commit of the branch, once for all concurrent callers. */
+  publish(request: PublishedWorkItem): Promise<PublicationOutcome> {
     const key = this.key(request)
     const running = this.operations.get(key)
     if (running) return running
-    const operation = this.publish(request).finally(() => {
+    const operation = this.push(request).finally(() => {
       this.operations.delete(key)
       this.changed()
     })
@@ -82,16 +91,16 @@ export class GitHubBranchPublication {
       .item(workItemId)
       .then(async (item) => {
         if (item.workspace && this.autoPublishEnabled())
-          await this.request({ action: 'publishBranch', projectId: item.projectId, workItemId })
+          await this.publish({ projectId: item.projectId, workItemId })
       })
       .catch(() => undefined)
   }
 
-  private key(request: GitHubBranchRequest): string {
+  private key(request: PublishedWorkItem): string {
     return `${request.projectId}/${request.workItemId}`
   }
 
-  private async local(request: GitHubBranchRequest): Promise<LocalBranch | null> {
+  private async local(request: PublishedWorkItem): Promise<LocalBranch | null> {
     const item = await this.saved.item(request.workItemId)
     if (item.projectId !== request.projectId)
       throw new GitHubError('Work Item was not found in this Project.')
@@ -115,7 +124,7 @@ export class GitHubBranchPublication {
   }
 
   private async status(
-    request: GitHubBranchRequest,
+    request: PublishedWorkItem,
     ignorePublishing = false
   ): Promise<GitHubBranchPublicationStatus> {
     const publication: GitHubBranchPublicationStatus = {
@@ -179,9 +188,7 @@ export class GitHubBranchPublication {
     }
   }
 
-  private async publish(
-    request: GitHubBranchRequest
-  ): Promise<GitHubReply<GitHubBranchRequest['action']>> {
+  private async push(request: PublishedWorkItem): Promise<PublicationOutcome> {
     const key = this.key(request)
     try {
       const local = await this.local(request)

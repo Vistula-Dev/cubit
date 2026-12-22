@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { ListSyncFields, type ProjectBindingProps } from '../taskSources/ListSyncFields'
 import { ClickUpProjectLists } from './ClickUpProjectLists'
 import { ClickUpTaskImport } from './ClickUpTaskImport'
+import { TaskSourceContext } from '../taskSources/taskSourceContext'
 import { useTaskSourceControls } from '../taskSources/useTaskSourceControls'
 import { ProjectPublication } from '../taskSources/ProjectPublication'
 
@@ -116,13 +117,17 @@ function BindingForm(props: ProjectBindingProps): React.JSX.Element {
       </Text>
       <ClickUpProjectLists {...props} />
       {saved && <ConnectedOptions {...props} />}
-      {saved && <ProjectPublication projectId={props.projectId} ImportAction={ClickUpTaskImport} />}
+      {saved && (
+        <TaskSourceContext.Provider value="clickup">
+          <ProjectPublication projectId={props.projectId} ImportAction={ClickUpTaskImport} />
+        </TaskSourceContext.Provider>
+      )}
     </Stack>
   )
 }
 
 export function ClickUpProjectSettings({ projectId }: { projectId: string }): React.JSX.Element {
-  const { snapshot, busy, error, run } = useTaskSourceControls()
+  const { snapshot, busy, error, run } = useTaskSourceControls('clickup')
   return (
     <Stack component="section" aria-label="Project task source" gap="sm">
       {snapshot?.account ? (
@@ -137,7 +142,7 @@ export function ClickUpProjectSettings({ projectId }: { projectId: string }): Re
         </Text>
       )}
       {error && <Text role="alert">{error}</Text>}
-      {snapshot?.error && <Text role="alert">{snapshot.error}</Text>}
+      {snapshot?.refreshError && <Text role="alert">{snapshot.refreshError}</Text>}
     </Stack>
   )
 }

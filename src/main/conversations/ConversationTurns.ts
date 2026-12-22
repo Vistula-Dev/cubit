@@ -2,7 +2,7 @@ import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPo
 import type {
   Conversation,
   ConversationPermission,
-  ConversationReply,
+  OpenConversationReply,
   ConversationRequest
 } from '../../shared/conversations.ts'
 import type { Idea } from '../../shared/ideas.ts'
@@ -49,7 +49,7 @@ export class ConversationTurns {
     this.review = workflows.review
   }
 
-  async send(request: SendRequest): Promise<ConversationReply> {
+  async send(request: SendRequest): Promise<OpenConversationReply> {
     const { sessions, diffs } = this.context
     const session =
       'conversationId' in request

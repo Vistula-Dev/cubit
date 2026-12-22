@@ -362,8 +362,9 @@ const skillPresetReply = {
   presetConfigured: z.boolean(),
   compatibility: z.array(skillCompatibilitySchema)
 }
+const openConversation = { conversation: conversationSchema }
 const conversationReplies = {
-  success: { conversation: conversationSchema.nullable() },
+  success: {},
   failure: {},
   actions: {
     list: { conversations: z.array(conversationSchema) },
@@ -373,11 +374,26 @@ const conversationReplies = {
     selectPresetSkill: skillPresetReply,
     readAttachment: { attachment: conversationAttachmentSchema },
     gitContext: { gitContext: conversationGitContextSchema },
-    acceptPlanning: { implementationTargetRequired: z.boolean() },
+    acceptPlanning: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
     generateReviewChanges: { implementationChangePrompt: prompt },
-    startPlanning: { conversation: conversationSchema },
-    applyReviewChanges: { conversation: conversationSchema }
+    read: { conversation: conversationSchema.nullable() },
+    startPlanning: openConversation,
+    bindWorkItem: openConversation,
+    promote: openConversation,
+    resumeImplementation: openConversation,
+    finishImplementation: openConversation,
+    applyReviewChanges: openConversation,
+    prepareReview: openConversation,
+    completeReview: openConversation,
+    retryReview: openConversation,
+    restartMethod: openConversation,
+    send: openConversation,
+    rename: openConversation,
+    respondToPermission: openConversation,
+    respondToElicitation: openConversation,
+    selectTarget: openConversation,
+    stop: openConversation
   }
 } satisfies ReplyContract
 export type ConversationAction = ConversationRequest['action']
@@ -385,6 +401,8 @@ export type ConversationReply<Action extends ConversationAction = ConversationAc
   typeof conversationReplies,
   Action
 >
+/** The answer to every request that opens or changes one Conversation. */
+export type OpenConversationReply = ConversationReply<'send'>
 export function conversationReplySchema<Request extends { action: string }>(
   request: Request
 ): z.ZodType<ActionReply<typeof conversationReplies, Request['action']>> {

@@ -8,10 +8,11 @@ import type {
   Conversation,
   ConversationModelTarget,
   ConversationReply,
+  OpenConversationReply,
   ConversationRequest
 } from '../../../shared/conversations.ts'
 import type { Run } from '../../../shared/runs.ts'
-import { approvedImplementationPlan } from '../../../shared/planning.ts'
+import { getCurrentAcceptedPlan } from '../../../shared/planning.ts'
 import type { Project, WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
 import { getReviewChecks, reviewNeedsImplementationChanges } from '../../../shared/review.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
@@ -115,7 +116,10 @@ export class ReviewWorkflow {
   }
 
   /** Continues the Review Conversation with a message from the user. */
-  async followUp(session: RuntimeConversation, request: SendRequest): Promise<ConversationReply> {
+  async followUp(
+    session: RuntimeConversation,
+    request: SendRequest
+  ): Promise<OpenConversationReply> {
     const { sessions, store, models, runs } = this.context
     const conversation = await sessions.describe(session.projection())
     const { reviewRun: run, workItemId } = conversation
@@ -139,7 +143,7 @@ export class ReviewWorkflow {
     }
   }
 
-  async retry(conversationId: string): Promise<ConversationReply> {
+  async retry(conversationId: string): Promise<OpenConversationReply> {
     const { sessions, store, models } = this.context
     const session = sessions.get(conversationId)
     const conversation = session?.projection()
@@ -162,11 +166,11 @@ export class ReviewWorkflow {
   }
 
   /** A finished Review that still asks for changes, with the implementation that must make them. */
-  async unresolved(
+  async requireUnresolvedReview(
     conversationId: string
   ): Promise<{ review: FinishedReview; implementation: RuntimeConversation }> {
     const { sessions } = this.context
-    const review = await this.finished(
+    const review = await this.requireFinishedReview(
       conversationId,
       'Finish the Review report before generating implementation changes.'
     )
@@ -190,7 +194,7 @@ export class ReviewWorkflow {
     conversationId: string
   ): Promise<ConversationReply<'generateReviewChanges'>> {
     const { models, dependencies } = this.context
-    const { review, implementation } = await this.unresolved(conversationId)
+    const { review, implementation } = await this.requireUnresolvedReview(conversationId)
     const { conversation, run, item, project } = review
     const { target } = run.profile
     models.require(target)
@@ -208,7 +212,7 @@ export class ReviewWorkflow {
           },
           {
             workItem: item,
-            plan: approvedImplementationPlan(item),
+            plan: getCurrentAcceptedPlan(item),
             review: conversation,
             checks: getReviewChecks(item.timeline),
             standardsFiles:
@@ -216,31 +220,34 @@ export class ReviewWorkflow {
           }
         )
     )
-    return { ok: true, conversation, implementationChangePrompt }
+    return { ok: true, implementationChangePrompt }
   }
 
   /**
-   * Commits and verifies the changes made during Review. Completing it also merges them into the
-   * source branch, which only applies to Projects without a GitHub remote.
+   * Commits and verifies the changes made during Review. They then wait for a pull request, or
+   * are merged into the source branch if the Project has no GitHub remote.
    */
-  async prepare(conversationId: string, complete: boolean): Promise<ConversationReply> {
+  async finalize(
+    conversationId: string,
+    outcome: 'pullRequest' | 'merge'
+  ): Promise<OpenConversationReply> {
     const { sessions, dependencies } = this.context
     const session = sessions.get(conversationId)
     if (!session || session.active || sessions.isChanging(conversationId))
       throw new UserFacingError('Wait for Review to finish.')
-    const review = await this.finished(
+    const review = await this.requireFinishedReview(
       conversationId,
       'Finish the Review report before continuing.'
     )
     const cwd = await dependencies.workItemDirectory(review.item.id)
-    if (complete && (await gitHubRemotes(cwd)).length)
+    if (outcome === 'merge' && (await gitHubRemotes(cwd)).length)
       throw new UserFacingError(
         'This Project has a valid GitHub remote. Open the pull request details instead.'
       )
     await this.exclusively([conversationId], review.run.id, async (signal) => {
       const commit = await this.commitAndVerify(review, cwd, signal)
       const changes = await repositoryChanges(cwd, review.workspace.baseCommit)
-      if (complete)
+      if (outcome === 'merge')
         await mergeLocalReview(
           await dependencies.executionDirectory(review.item.projectId),
           review.workspace.sourceBranch,
@@ -256,7 +263,7 @@ export class ReviewWorkflow {
           payload: { commit, output }
         }
       ]
-      if (complete)
+      if (outcome === 'merge')
         entries.push({
           type: 'task_completed',
           description: 'Implementation accepted after Review.'
@@ -274,7 +281,10 @@ export class ReviewWorkflow {
     return sessions.reply(session)
   }
 
-  private async finished(conversationId: string, unfinished: string): Promise<FinishedReview> {
+  private async requireFinishedReview(
+    conversationId: string,
+    message: string
+  ): Promise<FinishedReview> {
     const { sessions, store } = this.context
     const session = sessions.get(conversationId)
     const conversation = session && (await sessions.describe(session.projection()))
@@ -288,7 +298,7 @@ export class ReviewWorkflow {
       turn?.status !== 'completed' ||
       turn.runId !== run.id
     )
-      throw new UserFacingError(unfinished)
+      throw new UserFacingError(message)
     const item = await store.item(conversation.workItemId)
     assertInReview(item, 'This Work Item is not in Review.')
     if (!item.workspace) throw new UserFacingError('Work Item Workspace is unavailable.')
@@ -398,7 +408,7 @@ export class ReviewWorkflow {
         ? `${request.prompt}\n\nCurrent review evidence (including full prior conversations and check outputs): ${JSON.stringify(contextFile)}`
         : buildReviewPrompt({
             workItem: item,
-            plan: approvedImplementationPlan(item),
+            plan: getCurrentAcceptedPlan(item),
             changedFiles: (await repositoryChanges(cwd, item.workspace.baseCommit)).changedFiles,
             results,
             contextFile

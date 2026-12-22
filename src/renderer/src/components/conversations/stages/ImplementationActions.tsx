@@ -75,7 +75,7 @@ function useImplementationActions(conversation: Conversation): {
       const reply = await run({ action: 'finishImplementation', conversationId, target })
       if (!reply) return false
       clear()
-      if (reply.conversation?.purpose === 'review') openConversation(reply.conversation)
+      if (reply.conversation.purpose === 'review') openConversation(reply.conversation)
       return true
     },
     resume: async () => {

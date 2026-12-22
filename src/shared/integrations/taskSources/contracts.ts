@@ -91,7 +91,8 @@ const snapshotFields = {
   publications: z.array(z.object({ workItemId: z.uuid(), outcome: publicationOutcomeSchema })),
   history: z.array(z.object({ workItemId: z.uuid(), task: externalTaskSchema })),
   localItems: z.array(z.object({ id: z.uuid(), projectId: z.uuid(), name: z.string() })),
-  error: z.string().nullable(),
+  /** Why the last refresh failed, although this request did not. */
+  refreshError: z.string().nullable(),
   nextRefreshAt: z.iso.datetime().nullable()
 }
 export type TaskSourceSnapshot = z.infer<z.ZodObject<typeof snapshotFields>>

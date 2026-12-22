@@ -1,9 +1,5 @@
 import { GitHubBranchPublicationResource } from '../../src/renderer/src/integrations/github/GitHubBranchPublicationResource'
-import type {
-  GitHubBranchPublicationStatus,
-  GitHubReply,
-  GitHubRequest
-} from '../../src/shared/integrations/github/contracts'
+import type { GitHubBranchPublicationStatus } from '../../src/shared/integrations/github/contracts'
 import { defaultSettings, settingsPatchSchema } from '../../src/shared/settings'
 
 const request = jest.fn()
@@ -12,14 +8,6 @@ const publication: GitHubBranchPublicationStatus = {
   branch: 'cubit/task',
   localCommit: 'a'.repeat(40),
   remoteCommit: null
-}
-
-function deferredReply(): { promise: Promise<GitHubReply>; resolve: (reply: GitHubReply) => void } {
-  let resolve!: (reply: GitHubReply) => void
-  const promise = new Promise<GitHubReply>((complete) => {
-    resolve = complete
-  })
-  return { promise, resolve }
 }
 
 beforeEach(() => {
@@ -81,39 +69,6 @@ test('an unavailable status becomes unknown, and cannot be mistaken for an unpub
     publication: { state: 'unknown', branch: 'cubit/task' },
     error: expect.stringContaining('Refresh')
   })
-  const reads = request.mock.calls.length
-  await resource.publish()
-  expect(request).toHaveBeenCalledTimes(reads)
-})
-
-test('publishing is shared, deduplicates clicks, and ignores a stale status read', async () => {
-  const resource = new GitHubBranchPublicationResource('project', 'task')
-  await resource.refresh()
-  const oldRead = deferredReply(),
-    push = deferredReply()
-  const published = {
-    ...publication,
-    state: 'published' as const,
-    remoteCommit: publication.localCommit
-  }
-  let statusReads = 0
-  request.mockImplementation((input: GitHubRequest) => {
-    if (input.action === 'publishBranch') return push.promise
-    return ++statusReads === 1
-      ? oldRead.promise
-      : Promise.resolve({ ok: true, publication: published })
-  })
-  const reading = resource.refresh()
-  const publishing = resource.publish()
-  await resource.publish()
-  expect(resource.getSnapshot()).toMatchObject({ publication: { state: 'publishing' }, busy: true })
-  oldRead.resolve({ ok: true, publication })
-  await reading
-  expect(resource.getSnapshot().publication?.state).toBe('publishing')
-  push.resolve({ ok: true, publication: published })
-  await publishing
-  expect(resource.getSnapshot()).toMatchObject({ publication: { state: 'published' }, busy: false })
-  expect(request.mock.calls.filter(([input]) => input.action === 'publishBranch')).toHaveLength(1)
 })
 
 test('automatic branch publication defaults on and can be disabled through the shared preference', () => {

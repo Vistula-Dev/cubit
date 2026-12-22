@@ -82,7 +82,7 @@ export class TaskSourceService {
   private readonly publication: TaskSourcePublication
   private queue: Promise<unknown> = Promise.resolve()
   private refreshing: Promise<void> | null = null
-  private error: string | null = null
+  private refreshError: string | null = null
   private nextRefreshAt: string | null = null
   private closed = false
   constructor(
@@ -195,7 +195,7 @@ export class TaskSourceService {
           .filter((task) => task.vendor === this.source.vendor)
           .map((task) => ({ workItemId: item.id, task }))
       ),
-      error: this.error,
+      refreshError: this.refreshError,
       nextRefreshAt: this.nextRefreshAt
     }
   }
@@ -203,7 +203,7 @@ export class TaskSourceService {
   apply(operation: () => Promise<void>): Promise<{ ok: true } & TaskSourceSnapshot> {
     return this.exclusive(async () => {
       await operation()
-      this.error = null
+      this.refreshError = null
       return this.snapshot()
     })
   }
@@ -643,9 +643,9 @@ export class TaskSourceService {
           }
         } else await this.discover(state, account.id, scope.projectId)
         await this.pushStatusUpdates(scope, state)
-        this.error = null
+        this.refreshError = null
       } catch (error) {
-        this.error = userMessage(error, `${this.source.label} refresh failed.`)
+        this.refreshError = userMessage(error, `${this.source.label} refresh failed.`)
         throw error
       } finally {
         this.nextRefreshAt =

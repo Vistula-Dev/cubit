@@ -12,6 +12,11 @@ import {
 import { conversationModelTargetSchema } from '../../../../shared/runs'
 import { useTabValue } from '../workbench/tabContext'
 
+type OpenConversationRequest = Extract<
+  ConversationRequest,
+  { action: 'read' | 'send' | 'stop' | 'selectTarget' | 'respondToPermission' | 'restartMethod' }
+>
+
 const savedTargetSchema = conversationModelTargetSchema.nullable()
 
 export interface ConversationSelection {
@@ -59,7 +64,7 @@ export function useConversation(
   const [draftTarget, setDraftTarget] = useTabValue('conversation-target', savedTargetSchema, null)
   const creatingRef = useRef(false)
 
-  const request = useCallback(async (input: ConversationRequest): Promise<string | null> => {
+  const request = useCallback(async (input: OpenConversationRequest): Promise<string | null> => {
     setError(null)
     try {
       const reply = await window.api.conversations.request(input)

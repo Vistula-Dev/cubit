@@ -24,7 +24,7 @@ import { workspaceSupportingSections } from './app/workspaceSupportingSections'
 import { WorkspaceTabContent } from './app/WorkspaceTabContent'
 import { UnsavedTabModal } from './components/workspace/WorkspaceTabs'
 import { TaskSourceNotices } from './integrations/taskSources/TaskSourceNotices'
-import { TaskSourceContext } from './integrations/taskSources/TaskSourceContext'
+import { TaskSourceContext } from './integrations/taskSources/taskSourceContext'
 import { activeTabId } from './models/workspaceTabs'
 
 function WorkspaceLayout({
@@ -90,7 +90,9 @@ function WorkspaceNotices({ workspace }: { workspace: Workspace }): React.JSX.El
         message={workspace.projects.error ?? workspace.conversations.error ?? workspace.tabs.error}
         dismissLabel="Dismiss workspace error"
       />
-      <TaskSourceNotices />
+      <TaskSourceContext.Provider value="clickup">
+        <TaskSourceNotices />
+      </TaskSourceContext.Provider>
       <TaskSourceContext.Provider value="github">
         <TaskSourceNotices />
       </TaskSourceContext.Provider>

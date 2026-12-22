@@ -106,9 +106,7 @@ export function registerIntegrations(
   const answerGitHub = async (input: unknown): Promise<GitHubReply> => {
     const { data: request } = githubRequestSchema.safeParse(input)
     if (!request) return { ok: false, error: 'Invalid GitHub integration request.' }
-    return request.action === 'branchStatus' || request.action === 'publishBranch'
-      ? publication.request(request)
-      : github.request(request)
+    return request.action === 'branchStatus' ? publication.reply(request) : github.request(request)
   }
   const trackersChanged = (): void => {
     ipc.broadcast('integrations:clickup-changed')

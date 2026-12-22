@@ -1,4 +1,4 @@
-import { useTaskSource } from './TaskSourceContext'
+import { useTaskSource } from './taskSourceContext'
 import { Button, Group, Popover, ScrollArea, Select, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
@@ -93,7 +93,7 @@ export function TaskSourceNotices(): React.JSX.Element | null {
   const { snapshot, busy, error, run } = useTaskSourceControls()
   const items =
     snapshot?.items.filter(({ task }) => task.notice || task.writeError || task.archived) ?? []
-  const message = error || snapshot?.error
+  const message = error || snapshot?.refreshError
   if (!snapshot || (!items.length && !message)) return null
   return (
     <div

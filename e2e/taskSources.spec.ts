@@ -323,7 +323,7 @@ test('ClickUp editors share local fields and protect explicit uploads, refresh c
         publications: [],
         history: [],
         localItems: [],
-        error: null,
+        refreshError: null,
         nextRefreshAt: null,
         ...(request.action === 'taskOptions' && {
           taskOptions: {
@@ -567,7 +567,7 @@ test('ClickUp project settings add and remove lists in a table and save independ
       publications: [],
       history: [],
       localItems: [],
-      error: null,
+      refreshError: null,
       nextRefreshAt: null
     })
     ipcMain.removeHandler('integrations:clickup')

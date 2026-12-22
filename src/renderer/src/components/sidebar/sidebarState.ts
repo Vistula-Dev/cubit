@@ -35,11 +35,3 @@ export function getConversationState(
   const messageId = latestMessage(conversation)
   return messageId && messageId !== seenMessageId ? 'unread' : null
 }
-
-export function matchesConversation(conversation: Conversation, query: string): boolean {
-  const matches = (value: string): boolean => value.toLocaleLowerCase().includes(query)
-  return (
-    matches(conversation.title) ||
-    conversation.turns.some(({ messages }) => messages.some(({ content }) => matches(content)))
-  )
-}
