@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import type { Conversation, ConversationModelTarget } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { ReviewCheck } from '../../shared/review.ts'
-import { RuntimeConversation, type RuntimeConnection } from './RuntimeConversation.ts'
+import { RuntimeConversation } from '../providers/RuntimeConversation.ts'
+import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 
 interface ReviewChangesInput {
   projectId: string

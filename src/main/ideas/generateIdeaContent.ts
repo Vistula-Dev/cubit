@@ -1,9 +1,7 @@
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { z } from 'zod'
-import {
-  RuntimeConversation,
-  type RuntimeConnection
-} from '../conversations/RuntimeConversation.ts'
+import { RuntimeConversation } from '../providers/RuntimeConversation.ts'
+import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import type { ConversationModelTarget, ConversationRecord } from '../../shared/conversations.ts'
 import type { Idea, IdeaSource } from '../../shared/ideas.ts'
 import { methodInputs, type SkillMethod } from '../../shared/skillMethods.ts'

@@ -1,17 +1,11 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
-import { z } from 'zod'
+import type { z } from 'zod'
 import type { AgentRuntimeProcess, RuntimeMessageListener } from './AgentRuntimeProcess.ts'
+import { PendingRequests } from './PendingRequests.ts'
 import { spawnProviderProcess, terminateProcessTree } from './processTree.ts'
 import { rpcMessageSchema } from './protocol.ts'
-
-interface PendingRequest {
-  resolve: (value: unknown) => void
-  reject: (error: Error) => void
-  timer: ReturnType<typeof setTimeout>
-  cleanup: () => void
-}
 
 type MessageListener = RuntimeMessageListener
 // Receives every parsed JSON line instead of the built-in JSON-RPC handling.
@@ -20,8 +14,6 @@ export type JsonLineReader = (value: unknown) => void
 // Raw provider output never leaves this class and is never logged or persisted.
 export class OwnedProcess implements AgentRuntimeProcess {
   private child: ChildProcessWithoutNullStreams
-  private pending = new Map<number, PendingRequest>()
-  private sequence = 0
   private buffer = ''
   private decoder = new StringDecoder('utf8')
   private stopping: Promise<void> | undefined
@@ -29,6 +21,9 @@ export class OwnedProcess implements AgentRuntimeProcess {
   private ended = false
   private exitCode: number | null | undefined
   private listeners = new Set<MessageListener>()
+  private readonly pending = new PendingRequests('Provider', (id, method, params) =>
+    this.write({ id, method, params })
+  )
 
   constructor(
     executable: string,
@@ -43,15 +38,17 @@ export class OwnedProcess implements AgentRuntimeProcess {
       this.child.once('close', (code) => {
         this.ended = true
         this.exitCode = code
-        this.fail('Provider process exited. Refresh to reconnect.')
+        this.pending.rejectAll('Provider process exited. Refresh to reconnect.')
         onExit()
         resolve()
       })
     })
-    this.child.on('error', () => this.fail('Could not launch the provider executable.'))
+    this.child.on('error', () =>
+      this.pending.rejectAll('Could not launch the provider executable.')
+    )
     for (const stream of [this.child.stdin, this.child.stdout, this.child.stderr]) {
       stream.on('error', () => {
-        this.fail('Provider communication stream closed.')
+        this.pending.rejectAll('Provider communication stream closed.')
         void this.stop()
       })
     }
@@ -71,7 +68,7 @@ export class OwnedProcess implements AgentRuntimeProcess {
           else this.receive(value)
         }
       } catch {
-        this.fail('Provider sent invalid or oversized JSON-lines data.')
+        this.pending.rejectAll('Provider sent invalid or oversized JSON-lines data.')
         void this.stop()
       }
     })
@@ -86,14 +83,6 @@ export class OwnedProcess implements AgentRuntimeProcess {
     if (this.exitCode !== 0) throw new UserFacingError('Provider command failed.')
   }
 
-  private fail(message: string): void {
-    for (const pending of this.pending.values()) {
-      pending.cleanup()
-      pending.reject(new UserFacingError(message))
-    }
-    this.pending.clear()
-  }
-
   private receive(value: unknown): void {
     const message = rpcMessageSchema.parse(value)
     if ('method' in message) {
@@ -104,14 +93,12 @@ export class OwnedProcess implements AgentRuntimeProcess {
         this.write({ id: message.id, error: { code: -32601, message: 'Unsupported request' } })
       return
     }
-    if (typeof message.id !== 'number') return
-    const pending = this.pending.get(message.id)
-    if (!pending) return
-    pending.cleanup()
-    this.pending.delete(message.id)
     if ('error' in message)
-      pending.reject(new UserFacingError(`Provider request failed (RPC ${message.error.code}).`))
-    else pending.resolve(message.result)
+      this.pending.reject(
+        message.id,
+        () => new UserFacingError(`Provider request failed (RPC ${message.error.code}).`)
+      )
+    else this.pending.resolve(message.id, message.result)
   }
 
   private write(value: unknown): void {
@@ -152,44 +139,14 @@ export class OwnedProcess implements AgentRuntimeProcess {
     this.write({ id, result: { decision: 'accept' } })
   }
 
-  async request<T>(
+  request<T>(
     method: string,
     params: object,
     schema: z.ZodType<T>,
     timeout = 15000,
     signal?: AbortSignal
   ): Promise<T> {
-    const id = ++this.sequence
-    const value = await new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        cleanup()
-        reject(new UserFacingError('Provider request timed out.'))
-      }, timeout)
-      const abort = (): void => {
-        this.pending.delete(id)
-        cleanup()
-        reject(new UserFacingError('Provider operation cancelled.'))
-      }
-      const cleanup = (): void => {
-        clearTimeout(timer)
-        signal?.removeEventListener('abort', abort)
-      }
-      this.pending.set(id, { resolve, reject, timer, cleanup })
-      if (signal?.aborted) return abort()
-      signal?.addEventListener('abort', abort, { once: true })
-      try {
-        this.write({ id, method, params })
-      } catch {
-        cleanup()
-        this.pending.delete(id)
-        reject(new UserFacingError('Provider is stopped.'))
-      }
-    })
-    const result = schema.safeParse(value)
-    if (!result.success)
-      throw new UserFacingError('Provider response did not match the expected protocol.')
-    return result.data
+    return this.pending.request(method, params, schema, timeout, signal)
   }
 
   stop(): Promise<void> {
@@ -198,7 +155,7 @@ export class OwnedProcess implements AgentRuntimeProcess {
   }
 
   private async terminate(): Promise<void> {
-    this.fail('Provider operation cancelled.')
+    this.pending.rejectAll('Provider operation cancelled.')
     await terminateProcessTree(this.child, () => this.ended, this.closed)
   }
 }

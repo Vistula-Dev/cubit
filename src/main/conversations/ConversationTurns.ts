@@ -14,7 +14,7 @@ import { ideaConversationInstructions } from '../agents/ideaConversationPrompt.t
 import { planningConversationInstructions } from '../agents/planningConversationPrompt.ts'
 import { snapshotTree } from '../repository/workspaceChanges.ts'
 import { UserFacingError } from '../UserFacingError.ts'
-import type { RuntimeConversation } from './RuntimeConversation.ts'
+import type { RuntimeConversation } from '../providers/RuntimeConversation.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
 import { enterBranch } from './turnBranch.ts'
 import type { ImplementationWorkflow } from './workflows/ImplementationWorkflow.ts'

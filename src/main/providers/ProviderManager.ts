@@ -1,13 +1,10 @@
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { availableModelTargets } from '../../shared/modelTargets.ts'
-import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import type { AppSettings } from '../../shared/settings.ts'
-import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import {
   hostedProviderIds,
   hostedHomeDescriptions,
@@ -21,19 +18,16 @@ import {
   type ProviderId,
   type ProviderStatus
 } from '../../shared/providers.ts'
-import { runCodexDifficultyEstimate } from '../agents/difficultyEstimate.ts'
-import {
-  startCodexReadOnlyProcess,
-  type LocalModelMetadata
-} from '../agents/CodexReadOnlyProcess.ts'
 import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/conversations.ts'
-import type { RuntimeConnection } from '../conversations/RuntimeConversation.ts'
+import type { AgentRunSlot } from '../AgentRunSlot.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { AntigravityProcess } from './antigravity/AntigravityProcess.ts'
 import { readAntigravityUsage } from './antigravity/antigravityUsage.ts'
 import { ClaudeCodeProcess, claudeCodeModels } from './claudeCode/ClaudeCodeProcess.ts'
-import { claudeAuthStatusSchema } from './claudeCode/claudeCodeProtocol.ts'
+import { readClaudeCodeStatus } from './claudeCode/claudeCodeStatus.ts'
 import { readClaudeCodeUsage } from './claudeCode/claudeCodeUsage.ts'
+import { listCodexModels } from './codex/codexModels.ts'
+import { startCodexReadOnlyProcess } from './codex/CodexReadOnlyProcess.ts'
 import { mergeAllowance, rateLimitsUpdatedSchema } from './allowance.ts'
 import {
   antigravityEnvironment,
@@ -42,57 +36,26 @@ import {
   expandPath,
   providerEnvironment
 } from './discovery.ts'
+import { findHarnessUpdate, installHarnessUpdate } from './HarnessUpdates.ts'
+import { checkLmStudio, readLmStudioModelMetadata } from './local/lmStudio.ts'
+import { checkOllama, readOllamaModelMetadata } from './local/ollama.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
-import { findHarnessUpdate, installHarnessUpdate, type HarnessUpdate } from './HarnessUpdates.ts'
+import { newProviderRuntime, requireExecutable, type ProviderRuntime } from './ProviderRuntime.ts'
 import { ProviderStore } from './ProviderStore.ts'
 import {
   accountSchema,
   allowanceSchema,
   codexInitializeParams,
   initializeSchema,
-  loginStartSchema,
-  lmStudioModelsSchema,
-  modelsPageSchema,
-  ollamaModelsSchema,
-  ollamaShowSchema,
-  ollamaVersionSchema,
-  openAiModelsSchema
+  loginStartSchema
 } from './protocol.ts'
+import type { ReadOnlyConnection } from './readOnlyRun.ts'
+import type { RuntimeConnection } from './RuntimeConnection.ts'
 
 const allowanceRefreshMs = 15000
 
-interface Runtime {
-  status: Omit<
-    ProviderStatus,
-    'config' | 'running' | 'busy' | 'available' | 'update' | 'hasCredential' | 'secureStorage'
-  >
-  update?: HarnessUpdate
-  process?: OwnedProcess
-  controller?: AbortController
-  operation?: Promise<void>
-}
-
 function isLocalProvider(id: ProviderId): id is LocalProviderId {
   return !isHostedProvider(id)
-}
-
-function runtime(id: ProviderId): Runtime {
-  return {
-    status: {
-      id,
-      executable: null,
-      health: 'unchecked',
-      connection: 'stopped',
-      version: null,
-      authenticated: null,
-      models: [],
-      allowance: null,
-      allowanceFailure: null,
-      allowanceCheckedAt: null,
-      lastFailure: null,
-      checkedAt: null
-    }
-  }
 }
 
 interface ProviderHooks {
@@ -102,11 +65,11 @@ interface ProviderHooks {
 }
 
 export class ProviderManager {
-  private runtimes = Object.fromEntries(providerIds.map((id) => [id, runtime(id)])) as Record<
-    ProviderId,
-    Runtime
-  >
+  private runtimes = Object.fromEntries(
+    providerIds.map((id) => [id, newProviderRuntime(id)])
+  ) as Record<ProviderId, ProviderRuntime>
   private store: ProviderStore
+  private runs: AgentRunSlot
   private hooks: ProviderHooks = {
     conversationActive: () => {
       throw new UserFacingError('Conversations are not connected to the providers.')
@@ -115,12 +78,10 @@ export class ProviderManager {
     beforeShutdown: async () => {}
   }
   private shuttingDown = false
-  private implementationRunId: string | undefined
-  private claudeCode: ClaudeCodeProcess | undefined
-  private antigravityRuntime: AntigravityProcess | undefined
 
-  constructor(store: ProviderStore) {
+  constructor(store: ProviderStore, runs: AgentRunSlot) {
     this.store = store
+    this.runs = runs
   }
 
   /** Connects the Conversations that run on these providers. */
@@ -137,14 +98,8 @@ export class ProviderManager {
           ...runtime.status,
           config,
           health: config.enabled ? runtime.status.health : 'disabled',
-          running:
-            (runtime.process?.running ?? false) ||
-            (id === 'antigravity' && (this.antigravityRuntime?.running ?? false)) ||
-            runtime.status.connection !== 'stopped',
-          busy:
-            !!runtime.operation ||
-            (id === 'claude' && (this.claudeCode?.busy ?? false)) ||
-            (id === 'antigravity' && (this.antigravityRuntime?.busy ?? false)),
+          running: (runtime.process?.running ?? false) || runtime.status.connection !== 'stopped',
+          busy: !!runtime.operation || (runtime.process?.busy ?? false),
           available: config.enabled && runtime.status.health === 'healthy',
           update: runtime.update
             ? { latest: runtime.update.latest, command: runtime.update.command }
@@ -176,7 +131,7 @@ export class ProviderManager {
     }
   }
 
-  private failure(runtime: Runtime, message: string): void {
+  private failure(runtime: ProviderRuntime, message: string): void {
     runtime.status.lastFailure = { message, at: new Date().toISOString() }
   }
 
@@ -197,7 +152,7 @@ export class ProviderManager {
 
   private async validateConfiguration(id: ProviderId, config: ProviderConfig): Promise<void> {
     const runtime = this.runtimes[id]
-    if (this.shuttingDown || runtime.operation || this.implementationRunActive)
+    if (this.shuttingDown || runtime.operation || this.runs.active)
       throw new UserFacingError('Provider is busy. Stop it before changing settings.')
     if (
       isHostedProvider(id) &&
@@ -240,25 +195,59 @@ export class ProviderManager {
     if (reconnect) runtime.status.models = []
   }
 
-  claimImplementationRun(runId: string): void {
-    if (this.shuttingDown || this.implementationRunId)
-      throw new UserFacingError('An Agent Run is already active.')
-    this.implementationRunId = runId
-  }
-
-  releaseImplementationRun(runId: string): void {
-    if (this.implementationRunId === runId) this.implementationRunId = undefined
-  }
-
-  get implementationRunActive(): boolean {
-    return Boolean(this.implementationRunId)
-  }
-
   async connectConversation(
     signal: AbortSignal,
     target: ConversationModelTarget | null
   ): Promise<RuntimeConnection> {
     if (!target) throw new UserFacingError('Select an available Model Target.')
+    await this.requireModel(target, signal)
+    return {
+      process: await this.runtimeProcess(target.providerId, signal),
+      model: target.modelId,
+      ...(target.effort ? { effort: target.effort } : {}),
+      ...(target.providerId === 'codex' ? { modelProvider: 'openai' } : {}),
+      ...(isLocalProvider(target.providerId) ? { modelProvider: target.providerId } : {})
+    }
+  }
+
+  /** Connects a runtime that may only read `cwd`. The caller closes the connection. */
+  async connectReadOnly(
+    target: ConversationModelTarget,
+    cwd: string,
+    signal: AbortSignal
+  ): Promise<ReadOnlyConnection> {
+    const provider = target.providerId
+    if (!isLocalProvider(provider)) {
+      await this.requireModel(target)
+      signal.throwIfAborted()
+      return { process: await this.runtimeProcess(provider, signal), close: async () => {} }
+    }
+    const isDirectory =
+      isAbsolute(cwd) &&
+      (await stat(cwd).then(
+        (details) => details.isDirectory(),
+        () => false
+      ))
+    if (!isDirectory) throw new UserFacingError('Choose an existing absolute project directory.')
+    await this.requireModel(target)
+    const { port } = this.store.config(provider)
+    const metadata = await (
+      provider === 'ollama' ? readOllamaModelMetadata : readLmStudioModelMetadata
+    )(port, target.modelId)
+    signal.throwIfAborted()
+    if (!this.store.config('codex').enabled)
+      throw new UserFacingError('Enable Codex before planning.')
+    await this.discover('codex')
+    const session = await startCodexReadOnlyProcess(
+      requireExecutable(this.runtimes.codex),
+      target.modelId,
+      metadata,
+      signal
+    )
+    return { ...session, port }
+  }
+
+  private async requireModel(target: ConversationModelTarget, signal?: AbortSignal): Promise<void> {
     await this.check(target.providerId, true, signal)
     const status = this.statuses().find(({ id }) => id === target.providerId)
     const model = status?.models.find(({ id }) => id === target.modelId)
@@ -266,19 +255,6 @@ export class ProviderManager {
       throw new UserFacingError('The selected Model Target is unavailable.')
     if (target.effort && !model.efforts?.includes(target.effort))
       throw new UserFacingError('The selected reasoning effort is unavailable.')
-    if (target.providerId === 'claude' || target.providerId === 'antigravity')
-      return {
-        process: await this.hostedRuntimeProcess(target.providerId, signal),
-        model: target.modelId,
-        ...(target.effort ? { effort: target.effort } : {})
-      }
-    const process = await this.codexProcess(this.runtimes.codex, signal)
-    return {
-      process,
-      model: target.modelId,
-      ...(target.effort ? { effort: target.effort } : {}),
-      modelProvider: target.providerId === 'codex' ? 'openai' : target.providerId
-    }
   }
 
   async login(signal = new AbortController().signal): Promise<string> {
@@ -316,11 +292,17 @@ export class ProviderManager {
       try {
         await this.discover(id)
         signal.throwIfAborted()
-        if (id === 'codex') await this.codex(runtime, signal)
-        else if (id === 'claude') await this.claude(runtime, signal)
-        else if (id === 'antigravity') await this.antigravity(runtime, signal)
-        else if (id === 'ollama') await this.ollama(runtime, signal, start)
-        else await this.lmStudio(runtime, signal, start)
+        if (id === 'codex') await this.checkCodex(runtime, signal)
+        else if (id === 'claude') await this.checkClaude(runtime, signal)
+        else if (id === 'antigravity') await this.checkAntigravity(runtime, signal)
+        else if (id === 'ollama')
+          await checkOllama(
+            runtime,
+            this.store.config(id).port,
+            signal,
+            start ? () => this.serveOllama(runtime) : undefined
+          )
+        else await checkLmStudio(runtime, this.store.config(id).port, signal, start)
         signal.throwIfAborted()
         runtime.status.health = 'healthy'
       } catch (error) {
@@ -335,10 +317,10 @@ export class ProviderManager {
               'Provider check failed. Verify its executable and local configuration.'
             )
           )
-          await this.stopRuntimeProcess(id, runtime)
+          await this.stopProcess(runtime)
           runtime.status.connection = 'stopped'
         } else if (externalSignal?.aborted && !controller.signal.aborted) {
-          await this.stopRuntimeProcess(id, runtime)
+          await this.stopProcess(runtime)
           runtime.status.connection = 'stopped'
         }
       } finally {
@@ -356,30 +338,29 @@ export class ProviderManager {
     }
   }
 
+  private processExited(runtime: ProviderRuntime, process: AgentRuntimeProcess): void {
+    if (runtime.process !== process) return
+    runtime.status.connection = 'stopped'
+    if (runtime.controller?.signal.aborted || this.shuttingDown) return
+    runtime.status.health = 'unavailable'
+    this.failure(runtime, 'Provider process exited. Refresh to reconnect.')
+  }
+
   private launch(
     id: ProviderId,
-    runtime: Runtime,
+    runtime: ProviderRuntime,
     args: string[],
     env: NodeJS.ProcessEnv
   ): OwnedProcess {
-    if (!runtime.status.executable)
-      throw new UserFacingError(
-        'Executable not found. Install the provider or select its executable.'
-      )
     const child = new OwnedProcess(
-      runtime.status.executable,
+      requireExecutable(runtime),
       args,
       env,
       homedir(),
       id === 'codex',
       () => {
         if (id === 'codex') this.hooks.codexExited()
-        if (runtime.process !== child) return
-        runtime.status.connection = 'stopped'
-        if (!runtime.controller?.signal.aborted && !this.shuttingDown) {
-          runtime.status.health = 'unavailable'
-          this.failure(runtime, 'Provider process exited. Refresh to reconnect.')
-        }
+        this.processExited(runtime, child)
       }
     )
     runtime.process = child
@@ -387,7 +368,7 @@ export class ProviderManager {
     return child
   }
 
-  private async codex(runtime: Runtime, signal: AbortSignal): Promise<void> {
+  private async checkCodex(runtime: ProviderRuntime, signal: AbortSignal): Promise<void> {
     const child = await this.codexProcess(runtime, signal)
     signal.throwIfAborted()
     const account = await child.request('account/read', {}, accountSchema, 15000, signal)
@@ -396,41 +377,7 @@ export class ProviderManager {
       throw new UserFacingError(
         'Codex is not signed in. Run codex login for this Codex home, then refresh, or import an API key.'
       )
-    const models: ProviderStatus['models'] = []
-    const cursors = new Set<string>()
-    let cursor: string | null | undefined
-    do {
-      signal.throwIfAborted()
-      const page = await child.request(
-        'model/list',
-        { limit: 100, ...(cursor ? { cursor } : {}) },
-        modelsPageSchema,
-        15000,
-        signal
-      )
-      models.push(
-        ...page.data.map((model) => ({
-          id: model.model,
-          name: model.displayName,
-          efforts: model.supportedReasoningEfforts.map((effort) => effort.reasoningEffort),
-          defaultEffort: model.defaultReasoningEffort ?? null,
-          thinking: null,
-          capabilities: {
-            // Codex documents text + image as the compatibility default for older catalogs.
-            images: (model.inputModalities ?? ['text', 'image']).includes('image'),
-            fileReferences: true,
-            imageMimeTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
-            maxContextTokens: null,
-            configuredContextTokens: null
-          }
-        }))
-      )
-      cursor = page.nextCursor
-      if (models.length > 10000 || (cursor && cursors.has(cursor)))
-        throw new UserFacingError('Provider model pagination exceeded its limit.')
-      if (cursor) cursors.add(cursor)
-    } while (cursor)
-    runtime.status.models = [...new Map(models.map((model) => [model.id, model])).values()]
+    runtime.status.models = await listCodexModels(child, signal)
     runtime.status.allowance = null
     runtime.status.allowanceCheckedAt = null
     await this.readAllowance('codex', signal)
@@ -470,18 +417,9 @@ export class ProviderManager {
           5000,
           signal
         )
-      } else if (id === 'claude') {
-        const executable = runtime.status.executable
-        if (!executable) throw new Error()
-        allowance = await readClaudeCodeUsage(executable, this.hostedEnvironment('claude'), signal)
       } else {
-        const executable = runtime.status.executable
-        if (!executable) throw new Error()
-        allowance = await readAntigravityUsage(
-          executable,
-          this.hostedEnvironment('antigravity'),
-          signal
-        )
+        const read = id === 'claude' ? readClaudeCodeUsage : readAntigravityUsage
+        allowance = await read(requireExecutable(runtime), this.hostedEnvironment(id), signal)
       }
       runtime.status.allowance = allowance
       runtime.status.allowanceFailure = allowance
@@ -507,7 +445,10 @@ export class ProviderManager {
     })
   }
 
-  private async codexProcess(runtime: Runtime, signal: AbortSignal): Promise<OwnedProcess> {
+  private async codexProcess(
+    runtime: ProviderRuntime,
+    signal: AbortSignal
+  ): Promise<AgentRuntimeProcess> {
     if (runtime.process?.running) return runtime.process
     if (runtime.process) {
       const previous = runtime.process
@@ -555,87 +496,41 @@ export class ProviderManager {
     return providerEnvironment()
   }
 
-  private async hostedRuntimeProcess(
-    id: HostedProviderId,
-    signal: AbortSignal
-  ): Promise<AgentRuntimeProcess> {
+  /** The runtime a provider's Turns use; local models run through Codex. */
+  private async runtimeProcess(id: ProviderId, signal: AbortSignal): Promise<AgentRuntimeProcess> {
     if (id === 'claude') return this.claudeProcess()
     if (id === 'antigravity') return this.antigravityProcess()
     return this.codexProcess(this.runtimes.codex, signal)
   }
 
-  private async stopRuntimeProcess(id: ProviderId, runtime: Runtime): Promise<void> {
-    const child = runtime.process
+  private async stopProcess(runtime: ProviderRuntime): Promise<void> {
+    const { process } = runtime
     runtime.process = undefined
-    await child?.stop()
-    if (id === 'claude') {
-      const claude = this.claudeCode
-      this.claudeCode = undefined
-      await claude?.stop()
-    }
-    if (id === 'antigravity') {
-      const antigravity = this.antigravityRuntime
-      this.antigravityRuntime = undefined
-      await antigravity?.stop()
-    }
+    await process?.stop()
   }
 
-  private claudeProcess(): ClaudeCodeProcess {
-    if (this.claudeCode?.running) return this.claudeCode
-    const executable = this.runtimes.claude.status.executable
-    if (!executable)
-      throw new UserFacingError(
-        'Executable not found. Install the provider or select its executable.'
-      )
+  private claudeProcess(): AgentRuntimeProcess {
+    const runtime = this.runtimes.claude
+    if (runtime.process?.running) return runtime.process
     const configDirectory = this.hostedHomeDirectory('claude')
-    this.claudeCode = new ClaudeCodeProcess({
-      executable,
+    const process = new ClaudeCodeProcess({
+      executable: requireExecutable(runtime),
       env: claudeCodeEnvironment(configDirectory),
       configDirectory: configDirectory ?? join(homedir(), '.claude')
     })
-    this.trackAllowance('claude', this.claudeCode)
-    this.runtimes.claude.status.connection = 'owned'
-    return this.claudeCode
+    this.trackAllowance('claude', process)
+    runtime.process = process
+    runtime.status.connection = 'owned'
+    return process
   }
 
-  private claudeCommand(args: string[], signal: AbortSignal): Promise<string> {
-    const executable = this.runtimes.claude.status.executable
-    if (!executable)
-      return Promise.reject(
-        new UserFacingError('Executable not found. Install the provider or select its executable.')
-      )
-    return new Promise((resolve, reject) => {
-      execFile(
-        executable,
-        args,
-        {
-          env: claudeCodeEnvironment(this.hostedHomeDirectory('claude')),
-          cwd: homedir(),
-          signal,
-          timeout: 15000,
-          windowsHide: true,
-          maxBuffer: 1024 * 1024
-        },
-        (error, stdout) => (error ? reject(error) : resolve(stdout))
-      )
-    })
-  }
-
-  private async claude(runtime: Runtime, signal: AbortSignal): Promise<void> {
-    let version: string
-    let authenticated: boolean
-    try {
-      version = await this.claudeCommand(['--version'], signal)
-      authenticated = claudeAuthStatusSchema.parse(
-        JSON.parse(await this.claudeCommand(['auth', 'status', '--json'], signal))
-      ).loggedIn
-    } catch {
-      signal.throwIfAborted()
-      throw new UserFacingError(
-        'Claude Code did not respond. Check the selected claude executable.'
-      )
-    }
-    runtime.status.version = version.trim().split(/\s/)[0]?.slice(0, 200) || null
+  private async checkClaude(runtime: ProviderRuntime, signal: AbortSignal): Promise<void> {
+    const { version, authenticated } = await readClaudeCodeStatus(
+      requireExecutable(runtime),
+      this.hostedEnvironment('claude'),
+      signal
+    )
+    runtime.status.version = version
     runtime.status.authenticated = authenticated
     if (!authenticated)
       throw new UserFacingError(
@@ -649,35 +544,23 @@ export class ProviderManager {
   }
 
   private antigravityProcess(): AntigravityProcess {
-    if (this.antigravityRuntime?.running) return this.antigravityRuntime
-    const executable = this.runtimes.antigravity.status.executable
-    if (!executable)
-      throw new UserFacingError(
-        'Executable not found. Install the provider or select its executable.'
-      )
-    const homeDirectory = this.hostedHomeDirectory('antigravity')
     const runtime = this.runtimes.antigravity
+    if (runtime.process instanceof AntigravityProcess && runtime.process.running)
+      return runtime.process
+    const homeDirectory = this.hostedHomeDirectory('antigravity')
     const process = new AntigravityProcess({
-      executable,
+      executable: requireExecutable(runtime),
       env: antigravityEnvironment(homeDirectory),
       homeDirectory,
-      onExit: () => {
-        if (this.antigravityRuntime !== process) return
-        runtime.status.connection = 'stopped'
-        if (!runtime.controller?.signal.aborted && !this.shuttingDown) {
-          runtime.status.health = 'unavailable'
-          this.failure(runtime, 'Provider process exited. Refresh to reconnect.')
-        }
-      }
+      onExit: () => this.processExited(runtime, process)
     })
-    this.antigravityRuntime = process
+    runtime.process = process
     runtime.status.connection = 'owned'
     return process
   }
 
-  private async antigravity(runtime: Runtime, signal: AbortSignal): Promise<void> {
-    const process = this.antigravityProcess()
-    const result = await process.probe(signal)
+  private async checkAntigravity(runtime: ProviderRuntime, signal: AbortSignal): Promise<void> {
+    const result = await this.antigravityProcess().probe(signal)
     runtime.status.version = result.version
     runtime.status.authenticated = result.authenticated
     if (!result.authenticated)
@@ -690,361 +573,19 @@ export class ProviderManager {
     await this.readAllowance('antigravity', signal)
   }
 
-  private async fetch<T>(
-    port: number,
-    endpoint: string,
-    schema: z.ZodType<T>,
-    signal: AbortSignal,
-    body?: object,
-    timeout = 5000
-  ): Promise<T> {
-    try {
-      const path = endpoint.startsWith('/') ? endpoint : `/api/${endpoint}`
-      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
-        redirect: 'error',
-        ...(body
-          ? {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(body)
-            }
-          : {})
-      })
-      if (!response.ok || !response.body) throw new Error()
-      const reader = response.body.getReader()
-      const chunks: Uint8Array[] = []
-      let size = 0
-      try {
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          size += value.byteLength
-          if (size > 4 * 1024 * 1024) throw new Error()
-          chunks.push(value)
-        }
-      } finally {
-        await reader.cancel()
-      }
-      return schema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-    } catch {
-      throw new UserFacingError(
-        'Provider did not return a valid local response. Check its port and version.'
-      )
-    }
+  private serveOllama(runtime: ProviderRuntime): void {
+    this.launch('ollama', runtime, ['serve'], {
+      ...providerEnvironment(),
+      OLLAMA_HOST: `127.0.0.1:${this.store.config('ollama').port}`,
+      OLLAMA_NO_CLOUD: '1'
+    })
   }
 
-  private async localModel(selection: {
-    cwd: string
-    provider: LocalProviderId
-    model: string
-  }): Promise<LocalModelMetadata> {
-    if (
-      !isAbsolute(selection.cwd) ||
-      !(await stat(selection.cwd).then(
-        (details) => details.isDirectory(),
-        () => false
-      ))
-    )
-      throw new UserFacingError('Choose an existing absolute project directory.')
-    await this.check(selection.provider, true)
-    const provider = this.statuses().find(({ id }) => id === selection.provider)
-    const model = provider?.models.find(({ id }) => id === selection.model)
-    if (!provider?.available || !model)
-      throw new UserFacingError('The selected local model is unavailable.')
-    const port = this.store.config(selection.provider).port
-    if (selection.provider === 'ollama') {
-      const details = await this.fetch(
-        port,
-        'show',
-        ollamaShowSchema,
-        new AbortController().signal,
-        {
-          model: selection.model
-        }
-      )
-      if (details.capabilities && !details.capabilities.includes('tools'))
-        throw new UserFacingError('The selected local model does not support tool calling.')
-      const contextWindows = Object.entries(details.model_info ?? {})
-        .filter(
-          ([key, value]) =>
-            key.endsWith('.context_length') &&
-            typeof value === 'number' &&
-            Number.isSafeInteger(value) &&
-            value > 0 &&
-            value <= 10_000_000
-        )
-        .map(([, value]) => value as number)
-      return { contextWindow: contextWindows.length ? Math.max(...contextWindows) : 32_768 }
-    }
-    const details = await this.fetch(
-      port,
-      '/api/v1/models',
-      lmStudioModelsSchema,
-      new AbortController().signal
-    )
-    const selected = details.models.find(({ key }) => key === selection.model)
-    if (!selected) throw new UserFacingError('The selected local model is unavailable.')
-    if (selected.capabilities?.trained_for_tool_use === false)
-      throw new UserFacingError('The selected local model does not support tool calling.')
-    const loadedContextWindows = (selected.loaded_instances ?? []).flatMap(({ config }) =>
-      config.context_length ? [config.context_length] : []
-    )
-    return {
-      contextWindow: loadedContextWindows.length
-        ? Math.max(...loadedContextWindows)
-        : (selected.max_context_length ?? 32_768)
-    }
-  }
-
-  private async implementationPlanModel(selection: {
-    cwd: string
-    target: ConversationModelTarget
-  }): Promise<LocalModelMetadata | null> {
-    const provider = selection.target.providerId
-    if (isLocalProvider(provider)) {
-      const metadata = await this.localModel({
-        cwd: selection.cwd,
-        provider,
-        model: selection.target.modelId
-      })
-      const model = this.statuses()
-        .find(({ id }) => id === selection.target.providerId)
-        ?.models.find(({ id }) => id === selection.target.modelId)
-      if (selection.target.effort && !model?.efforts?.includes(selection.target.effort))
-        throw new UserFacingError('The selected reasoning effort is unavailable.')
-      return metadata
-    }
-    await this.check(provider, true)
-    const status = this.statuses().find(({ id }) => id === provider)
-    const model = status?.models.find(({ id }) => id === selection.target.modelId)
-    if (!status?.available || !model)
-      throw new UserFacingError('The selected online model is unavailable.')
-    if (selection.target.effort && !model.efforts?.includes(selection.target.effort))
-      throw new UserFacingError('The selected reasoning effort is unavailable.')
-    return null
-  }
-
-  async estimateDifficulty(
-    input: {
-      cwd: string
-      workItemName: string
-      workItemDescription: string
-      workItemId: string
-      runId: string
-      target: ConversationModelTarget
-    },
+  private async findUpdate(
+    id: ProviderId,
+    runtime: ProviderRuntime,
     signal: AbortSignal
-  ): Promise<DifficultyEstimate> {
-    const metadata = await this.implementationPlanModel(input)
-    signal.throwIfAborted()
-    const provider = input.target.providerId
-    const run = async (process: AgentRuntimeProcess): Promise<DifficultyEstimate> =>
-      (
-        await runCodexDifficultyEstimate(
-          process,
-          {
-            ...input,
-            model: input.target.modelId,
-            effort: input.target.effort ?? undefined,
-            provider,
-            port: isLocalProvider(provider) ? this.store.config(provider).port : undefined
-          },
-          signal
-        )
-      ).estimate
-    if (isHostedProvider(provider)) return run(await this.hostedRuntimeProcess(provider, signal))
-    if (!metadata || !this.store.config('codex').enabled)
-      throw new UserFacingError('Enable Codex before planning.')
-    await this.discover('codex')
-    const executable = this.runtimes.codex.status.executable
-    if (!executable) throw new UserFacingError('Codex is unavailable.')
-    const session = await startCodexReadOnlyProcess(
-      executable,
-      input.target.modelId,
-      metadata,
-      signal
-    )
-    try {
-      return await run(session.process)
-    } finally {
-      await session.close()
-    }
-  }
-
-  private async ollama(runtime: Runtime, signal: AbortSignal, start: boolean): Promise<void> {
-    const { port } = this.store.config('ollama')
-    let version: z.infer<typeof ollamaVersionSchema>
-    try {
-      version = await this.fetch(port, 'version', ollamaVersionSchema, signal)
-    } catch {
-      signal.throwIfAborted()
-      if (!start)
-        throw new UserFacingError(
-          'Ollama is not responding. Start its local server or check the configured port.'
-        )
-      if (!runtime.process?.running)
-        this.launch('ollama', runtime, ['serve'], {
-          ...providerEnvironment(),
-          OLLAMA_HOST: `127.0.0.1:${port}`,
-          OLLAMA_NO_CLOUD: '1'
-        })
-      const deadline = Date.now() + 15000
-      for (;;) {
-        signal.throwIfAborted()
-        if (!runtime.process?.running)
-          throw new UserFacingError('Ollama exited during startup. Check that its port is free.')
-        try {
-          version = await this.fetch(port, 'version', ollamaVersionSchema, signal)
-          break
-        } catch {
-          if (Date.now() >= deadline)
-            throw new UserFacingError('Ollama startup timed out. Check that its port is free.')
-        }
-        await delay(250, undefined, { signal })
-      }
-    }
-    runtime.status.version = version.version
-    runtime.status.connection = runtime.process?.running ? 'owned' : 'external'
-    const result = await this.fetch(port, 'tags', ollamaModelsSchema, signal)
-    const models: ProviderStatus['models'] = []
-    for (const model of result.models) {
-      signal.throwIfAborted()
-      const details = await this.fetch(port, 'show', ollamaShowSchema, signal, {
-        model: model.name
-      })
-      if (details.capabilities && !details.capabilities.includes('completion')) continue
-      // Ollama exposes thinking capability, but no catalog of supported effort levels.
-      models.push({
-        id: model.name,
-        name: model.name,
-        efforts: null,
-        defaultEffort: null,
-        thinking: details.capabilities ? details.capabilities.includes('thinking') : null,
-        capabilities: {
-          images: details.capabilities ? details.capabilities.includes('vision') : null,
-          fileReferences: details.capabilities ? details.capabilities.includes('tools') : null,
-          maxContextTokens: Object.entries(details.model_info ?? {}).reduce<number | null>(
-            (context, [key, value]) =>
-              key.endsWith('.context_length') &&
-              typeof value === 'number' &&
-              Number.isSafeInteger(value) &&
-              value > 0
-                ? context === null
-                  ? value
-                  : Math.min(context, value)
-                : context,
-            null
-          ),
-          configuredContextTokens: null
-        }
-      })
-    }
-    runtime.status.models = models
-    const executableModels = await this.fetch(port, '/v1/models', openAiModelsSchema, signal)
-    const executableIds = new Set(executableModels.data.map(({ id }) => id))
-    runtime.status.models = models.filter(({ id }) => executableIds.has(id))
-    runtime.status.allowance = null
-    runtime.status.allowanceFailure = 'Local Ollama does not expose an account allowance.'
-  }
-
-  private async command(runtime: Runtime, args: string[], signal: AbortSignal): Promise<void> {
-    if (!runtime.status.executable)
-      throw new UserFacingError(
-        'Executable not found. Install the provider or select its executable.'
-      )
-    const child = new OwnedProcess(
-      runtime.status.executable,
-      args,
-      providerEnvironment(),
-      homedir(),
-      false,
-      () => {}
-    )
-    const cancel = (): void => void child.stop()
-    signal.addEventListener('abort', cancel, { once: true })
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      await Promise.race([
-        child.wait(),
-        new Promise<void>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new UserFacingError('LM Studio command timed out.')),
-            15000
-          )
-        })
-      ])
-      signal.throwIfAborted()
-    } catch {
-      await child.stop()
-      signal.throwIfAborted()
-      throw new UserFacingError('LM Studio command failed. Check the selected lms executable.')
-    } finally {
-      if (timer) clearTimeout(timer)
-      signal.removeEventListener('abort', cancel)
-    }
-  }
-
-  private async lmStudio(runtime: Runtime, signal: AbortSignal, start: boolean): Promise<void> {
-    const { port } = this.store.config('lmstudio')
-    let result: z.infer<typeof lmStudioModelsSchema>
-    try {
-      result = await this.fetch(port, '/api/v1/models', lmStudioModelsSchema, signal)
-      if (runtime.status.connection !== 'owned') runtime.status.connection = 'external'
-    } catch {
-      signal.throwIfAborted()
-      if (!start)
-        throw new UserFacingError(
-          'LM Studio is not responding. Start its local server or check the configured port.'
-        )
-      await this.command(
-        runtime,
-        ['server', 'start', '--port', String(port), '--bind', '127.0.0.1'],
-        signal
-      )
-      const deadline = Date.now() + 15000
-      for (;;) {
-        signal.throwIfAborted()
-        try {
-          result = await this.fetch(port, '/api/v1/models', lmStudioModelsSchema, signal)
-          break
-        } catch {
-          if (Date.now() >= deadline)
-            throw new UserFacingError('LM Studio startup timed out. Check that its port is free.')
-        }
-        await delay(250, undefined, { signal })
-      }
-    }
-    runtime.status.connection = 'external'
-    runtime.status.version = null
-    runtime.status.authenticated = null
-    const executableModels = await this.fetch(port, '/v1/models', openAiModelsSchema, signal)
-    const executableIds = new Set(executableModels.data.map(({ id }) => id))
-    runtime.status.models = result.models
-      .filter((model) => model.type === 'llm')
-      .filter((model) => executableIds.has(model.key))
-      .map((model) => ({
-        id: model.key,
-        name: model.display_name,
-        efforts: null,
-        defaultEffort: null,
-        thinking: null,
-        capabilities: {
-          images: model.capabilities?.vision ?? null,
-          fileReferences: model.capabilities?.trained_for_tool_use ?? null,
-          imageMimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
-          maxContextTokens: model.max_context_length ?? null,
-          configuredContextTokens:
-            model.loaded_instances?.length === 1
-              ? (model.loaded_instances[0].config.context_length ?? null)
-              : null
-        }
-      }))
-    runtime.status.allowance = null
-    runtime.status.allowanceFailure = 'Local LM Studio does not expose an account allowance.'
-  }
-
-  private async findUpdate(id: ProviderId, runtime: Runtime, signal: AbortSignal): Promise<void> {
+  ): Promise<void> {
     const { executable, version } = runtime.status
     runtime.update =
       isHostedProvider(id) && executable && version
@@ -1063,7 +604,7 @@ export class ProviderManager {
     const runtime = this.runtimes[id]
     const update = runtime.update
     if (!update || this.shuttingDown || runtime.operation) return
-    if (this.implementationRunActive || this.hooks.conversationActive()) {
+    if (this.runs.active || this.hooks.conversationActive()) {
       this.failure(runtime, 'Finish the active Run or Conversation Turn before updating.')
       return
     }
@@ -1089,7 +630,7 @@ export class ProviderManager {
   async stop(id: ProviderId): Promise<void> {
     const runtime = this.runtimes[id]
     runtime.controller?.abort()
-    await this.stopRuntimeProcess(id, runtime)
+    await this.stopProcess(runtime)
     await runtime.operation
     runtime.status.connection = 'stopped'
     runtime.status.health = 'unchecked'

@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
+import type { RuntimeSandbox } from '../src/main/providers/runtimeProtocol.ts'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import {
-  ClaudeCodeTurn,
-  type ClaudeSandbox
-} from '../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
+import { ClaudeCodeTurn } from '../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
 import { commandActions, toolItem } from '../src/main/providers/claudeCode/claudeCodeItems.ts'
 import { listClaudeSkills } from '../src/main/providers/claudeCode/claudeCodeSkills.ts'
 import {
@@ -59,7 +57,7 @@ interface Recorded {
 
 async function runTurn(
   mode: 'allow' | 'deny' | 'outside' | 'hang',
-  sandbox: ClaudeSandbox = 'workspace-write'
+  sandbox: RuntimeSandbox = 'workspace-write'
 ): Promise<Recorded[]> {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-claude-test-'))
   try {

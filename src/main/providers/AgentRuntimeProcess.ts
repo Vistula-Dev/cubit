@@ -8,6 +8,8 @@ export type RuntimeMessageListener = (message: unknown) => boolean | void
  */
 export interface AgentRuntimeProcess {
   readonly running: boolean
+  /** Whether a Turn is running, where the runtime can tell. */
+  readonly busy?: boolean
   onMessage: (listener: RuntimeMessageListener) => () => void
   request: <T>(
     method: string,

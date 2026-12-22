@@ -6,6 +6,7 @@ import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ProjectHooks, ProjectService } from '../projects/ProjectService.ts'
 import type { ProviderManager } from '../providers/ProviderManager.ts'
 import type { SettingsStore } from '../settings/SettingsStore.ts'
+import type { AgentRunSlot } from '../AgentRunSlot.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
 import { ClickUpClient } from './clickup/ClickUpClient.ts'
 import { ClickUpCredentials } from './clickup/ClickUpCredentials.ts'
@@ -47,14 +48,15 @@ export function registerIntegrations(
   projects: ProjectService,
   persistence: PersistenceService,
   settings: SettingsStore,
-  providers: ProviderManager
+  providers: ProviderManager,
+  runs: AgentRunSlot
 ): Integrations {
   const store = new GitHubStore(directory)
   const client = new GitHubClient()
   const workspace = new GitHubWorkspace()
   const summarize = async (input: PullRequestSummaryInput): Promise<PullRequestSummaries> => {
     const reservation = randomUUID()
-    providers.claimImplementationRun(reservation)
+    runs.claim(reservation)
     try {
       return await generatePullRequestSummaries(
         {
@@ -68,7 +70,7 @@ export function registerIntegrations(
         (signal, target) => providers.connectConversation(signal, target)
       )
     } finally {
-      providers.releaseImplementationRun(reservation)
+      runs.release(reservation)
     }
   }
   const publication = new GitHubBranchPublication(
@@ -81,7 +83,7 @@ export function registerIntegrations(
   )
   const github = new GitHubService(store, client, projects, persistence, {
     workspace,
-    runActive: () => providers.implementationRunActive,
+    runActive: () => runs.active,
     pullRequestTarget: () => settings.snapshot().settings['github.pullRequestTarget'],
     summarize
   })

@@ -1,8 +1,7 @@
 import { basename } from 'node:path'
-import { isInsideWorkspace } from '../runtimeProtocol.ts'
+import type { EmittedActivityItem, RuntimeCommandAction, RuntimeItemStatus } from '../protocol.ts'
 import type { ClaudeToolResultBlock, ClaudeToolUseBlock } from './claudeCodeProtocol.ts'
 
-export type ClaudeItemStatus = 'inProgress' | 'completed' | 'failed' | 'declined'
 export type ClaudeToolKind = 'command' | 'fileChange' | 'other'
 
 const commandTools = new Set(['Bash', 'PowerShell', 'Read', 'Glob', 'Grep'])
@@ -32,10 +31,10 @@ export function toolFilePath(block: Pick<ClaudeToolUseBlock, 'input'>): string {
   return text(block.input.file_path) || text(block.input.notebook_path)
 }
 
-export { isInsideWorkspace as isInside }
-
 /** Codex `commandActions` for a command-like Claude Code tool, used for permission decisions. */
-export function commandActions(block: Pick<ClaudeToolUseBlock, 'name' | 'input'>): object[] {
+export function commandActions(
+  block: Pick<ClaudeToolUseBlock, 'name' | 'input'>
+): RuntimeCommandAction[] {
   const command = commandTitle(block)
   if (block.name === 'Read') {
     const path = toolFilePath(block)
@@ -98,9 +97,9 @@ export function toolResultText(result: ClaudeToolResultBlock | undefined): strin
 export function toolItem(
   block: ClaudeToolUseBlock,
   cwd: string,
-  status: ClaudeItemStatus,
+  status: RuntimeItemStatus,
   result?: ClaudeToolResultBlock
-): Record<string, unknown> | null {
+): EmittedActivityItem | null {
   if (isHiddenTool(block.name)) return null
   const output = result ? toolResultText(result) : undefined
   const kind = toolKind(block.name)

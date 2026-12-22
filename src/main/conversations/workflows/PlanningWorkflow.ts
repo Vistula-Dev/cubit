@@ -27,7 +27,7 @@ import { appendToTimeline } from '../../workItems/WorkItemRuns.ts'
 import { rejectChange } from '../../workItems/WorkItemStore.ts'
 import { canRestartMethod } from '../ConversationMethods.ts'
 import { isPlanningConversation, replaceRecord, toRecord } from '../conversationRecords.ts'
-import type { RuntimeConversation } from '../RuntimeConversation.ts'
+import type { RuntimeConversation } from '../../providers/RuntimeConversation.ts'
 import { SkillMethodError } from '../SkillMethodError.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 

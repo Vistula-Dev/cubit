@@ -5,13 +5,15 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { ProviderModel } from '../../../shared/providers.ts'
 import type { AgentRuntimeProcess, RuntimeMessageListener } from '../AgentRuntimeProcess.ts'
+import type { EmittedRuntimeMessage, TurnNotification } from '../protocol.ts'
 import {
   resolveRuntimeSandbox,
   runtimeInterruptSchema,
   runtimeSkillsParamsSchema,
   runtimeThreadIdSchema,
   runtimeThreadParamsSchema,
-  runtimeTurnParamsSchema
+  runtimeTurnParamsSchema,
+  type RuntimeSandbox
 } from '../runtimeProtocol.ts'
 import { AcpClient, type AcpIncomingMessage } from './AcpClient.ts'
 import { AcpRequestError } from './AcpRequestError.ts'
@@ -24,7 +26,6 @@ import {
   mergeAcpToolCall,
   permissionPathsOutsideWorkspace,
   permissionToolCall,
-  type AntigravitySandbox,
   type TrackedAcpToolCall
 } from './antigravityItems.ts'
 import { buildAcpPrompt, extractJsonText } from './antigravityPrompt.ts'
@@ -61,7 +62,7 @@ const failureMax = 300
 
 interface ActiveTurn {
   id: string
-  sandbox: AntigravitySandbox
+  sandbox: RuntimeSandbox
   structuredOutput: boolean
   interruptRequested: boolean
   messageItemId: string
@@ -76,7 +77,7 @@ interface ActiveTurn {
 interface AntigravityThread {
   id: string
   cwd: string
-  sandbox: AntigravitySandbox
+  sandbox: RuntimeSandbox
   model?: string
   configOptions: AcpConfigOption[]
   pendingInstructions?: string
@@ -278,14 +279,17 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     this.permissions.clear()
   }
 
-  private emit(message: object): boolean {
+  private emit(message: EmittedRuntimeMessage): boolean {
     let handled = false
     for (const listener of this.listeners) handled = listener(message) === true || handled
     return handled
   }
 
-  private notify(threadId: string, turnId: string, method: string, params: object): boolean {
-    return this.emit({ method, params: { threadId, turnId, ...params } })
+  private notify(threadId: string, turnId: string, message: TurnNotification): boolean {
+    return this.emit({
+      ...message,
+      params: { threadId, turnId, ...message.params }
+    } as EmittedRuntimeMessage)
   }
 
   private async handleRequest(
@@ -409,7 +413,7 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     const client = this.client
     if (!client?.running) throw new UserFacingError('Antigravity is stopped.')
 
-    const sandbox: AntigravitySandbox = resolveRuntimeSandbox(params.sandboxPolicy, thread.sandbox)
+    const sandbox: RuntimeSandbox = resolveRuntimeSandbox(params.sandboxPolicy, thread.sandbox)
 
     const turnId = randomUUID()
     const turn: ActiveTurn = {
@@ -516,8 +520,11 @@ export class AntigravityProcess implements AgentRuntimeProcess {
     thread.turn = undefined
     this.clearSessionPermissions(thread.id)
     if (turn.thoughtText) {
-      this.notify(thread.id, turn.id, 'item/completed', {
-        item: { id: turn.thoughtItemId, type: 'reasoning', summary: [turn.thoughtText] }
+      this.notify(thread.id, turn.id, {
+        method: 'item/completed',
+        params: {
+          item: { id: turn.thoughtItemId, type: 'reasoning', summary: [turn.thoughtText] }
+        }
       })
     }
     if (turn.messageText) {
@@ -525,8 +532,11 @@ export class AntigravityProcess implements AgentRuntimeProcess {
         turn.structuredOutput && status === 'completed'
           ? extractJsonText(turn.messageText)
           : turn.messageText
-      this.notify(thread.id, turn.id, 'item/completed', {
-        item: { id: turn.messageItemId, type: 'agentMessage', text }
+      this.notify(thread.id, turn.id, {
+        method: 'item/completed',
+        params: {
+          item: { id: turn.messageItemId, type: 'agentMessage', text }
+        }
       })
     }
     this.emit({
@@ -597,9 +607,12 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       const text = content.success && content.data.type === 'text' ? content.data.text : undefined
       if (!text) return
       turn.messageText += text
-      this.notify(thread.id, turn.id, 'item/agentMessage/delta', {
-        itemId: turn.messageItemId,
-        delta: text
+      this.notify(thread.id, turn.id, {
+        method: 'item/agentMessage/delta',
+        params: {
+          itemId: turn.messageItemId,
+          delta: text
+        }
       })
       return
     }
@@ -609,10 +622,13 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       const text = content.success && content.data.type === 'text' ? content.data.text : undefined
       if (!text) return
       turn.thoughtText += text
-      this.notify(thread.id, turn.id, 'item/reasoning/summaryTextDelta', {
-        itemId: turn.thoughtItemId,
-        delta: text,
-        summaryIndex: 0
+      this.notify(thread.id, turn.id, {
+        method: 'item/reasoning/summaryTextDelta',
+        params: {
+          itemId: turn.thoughtItemId,
+          delta: text,
+          summaryIndex: 0
+        }
       })
       return
     }
@@ -630,10 +646,10 @@ export class AntigravityProcess implements AgentRuntimeProcess {
       const item = acpToolItem(merged, thread.cwd)
       if (!turn.startedTools.has(toolId)) {
         turn.startedTools.add(toolId)
-        this.notify(thread.id, turn.id, 'item/started', { item })
+        this.notify(thread.id, turn.id, { method: 'item/started', params: { item } })
       }
       if (merged.status !== 'inProgress') {
-        this.notify(thread.id, turn.id, 'item/completed', { item })
+        this.notify(thread.id, turn.id, { method: 'item/completed', params: { item } })
       }
     }
   }

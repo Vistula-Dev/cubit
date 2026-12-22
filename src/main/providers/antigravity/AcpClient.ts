@@ -2,6 +2,7 @@ import { UserFacingError } from '../../UserFacingError.ts'
 import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import { StringDecoder } from 'node:string_decoder'
 import { z } from 'zod'
+import { PendingRequests } from '../PendingRequests.ts'
 import { spawnProviderProcess, terminateProcessTree } from '../processTree.ts'
 import { AcpRequestError } from './AcpRequestError.ts'
 
@@ -26,14 +27,6 @@ const jsonRpcMessageSchema = z.union([
     id: z.union([z.number().int(), z.string()]).optional()
   })
 ])
-
-interface PendingRequest {
-  method: string
-  resolve: (value: unknown) => void
-  reject: (error: Error) => void
-  timer: ReturnType<typeof setTimeout>
-  cleanup: () => void
-}
 
 export interface AcpIncomingMessage {
   method: string
@@ -61,11 +54,12 @@ const maxBufferBytes = 16 * 1024 * 1024
  */
 export class AcpClient {
   private readonly child: ChildProcessWithoutNullStreams
-  private readonly pending = new Map<number, PendingRequest>()
+  private readonly pending = new PendingRequests('Antigravity', (id, method, params) =>
+    this.write({ jsonrpc: '2.0', id, method, params })
+  )
   private readonly decoder = new StringDecoder('utf8')
   private readonly onMessage: AcpMessageHandler
   private readonly onAuthBanner?: () => void
-  private sequence = 0
   private buffer = ''
   private stopping: Promise<void> | undefined
   private closed: Promise<void>
@@ -78,15 +72,17 @@ export class AcpClient {
     this.closed = new Promise((resolve) => {
       this.child.once('close', () => {
         this.ended = true
-        this.fail('Antigravity process exited. Refresh to reconnect.')
+        this.pending.rejectAll('Antigravity process exited. Refresh to reconnect.')
         options.onExit()
         resolve()
       })
     })
-    this.child.on('error', () => this.fail('Could not launch the Antigravity executable.'))
+    this.child.on('error', () =>
+      this.pending.rejectAll('Could not launch the Antigravity executable.')
+    )
     for (const stream of [this.child.stdin, this.child.stdout, this.child.stderr]) {
       stream.on('error', () => {
-        this.fail('Antigravity communication stream closed.')
+        this.pending.rejectAll('Antigravity communication stream closed.')
         void this.stop()
       })
     }
@@ -101,7 +97,7 @@ export class AcpClient {
   private handleStdout(chunk: Buffer): void {
     this.buffer += this.decoder.write(chunk)
     if (this.buffer.length > maxBufferBytes) {
-      this.fail('Antigravity sent oversized protocol data.')
+      this.pending.rejectAll('Antigravity sent oversized protocol data.')
       void this.stop()
       return
     }
@@ -135,24 +131,12 @@ export class AcpClient {
       }
       return
     }
-    if (typeof message.id !== 'number') return
-    const pending = this.pending.get(message.id)
-    if (!pending) return
-    pending.cleanup()
-    this.pending.delete(message.id)
-    if ('error' in message) {
-      pending.reject(new AcpRequestError(pending.method, message.error.code, message.error.message))
-    } else {
-      pending.resolve(message.result)
-    }
-  }
-
-  private fail(message: string): void {
-    for (const pending of this.pending.values()) {
-      pending.cleanup()
-      pending.reject(new UserFacingError(message))
-    }
-    this.pending.clear()
+    if ('error' in message)
+      this.pending.reject(
+        message.id,
+        (method) => new AcpRequestError(method, message.error.code, message.error.message)
+      )
+    else this.pending.resolve(message.id, message.result)
   }
 
   private write(value: unknown): void {
@@ -180,44 +164,14 @@ export class AcpClient {
     }
   }
 
-  async request<T>(
+  request<T>(
     method: string,
     params: object,
     schema: z.ZodType<T>,
     timeout = 90_000,
     signal?: AbortSignal
   ): Promise<T> {
-    const id = ++this.sequence
-    const value = await new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        cleanup()
-        reject(new UserFacingError('Antigravity request timed out.'))
-      }, timeout)
-      const abort = (): void => {
-        this.pending.delete(id)
-        cleanup()
-        reject(new UserFacingError('Provider operation cancelled.'))
-      }
-      const cleanup = (): void => {
-        clearTimeout(timer)
-        signal?.removeEventListener('abort', abort)
-      }
-      this.pending.set(id, { method, resolve, reject, timer, cleanup })
-      if (signal?.aborted) return abort()
-      signal?.addEventListener('abort', abort, { once: true })
-      try {
-        this.write({ jsonrpc: '2.0', id, method, params })
-      } catch {
-        cleanup()
-        this.pending.delete(id)
-        reject(new UserFacingError('Antigravity is stopped.'))
-      }
-    })
-    const result = schema.safeParse(value)
-    if (!result.success)
-      throw new UserFacingError('Provider response did not match the expected protocol.')
-    return result.data
+    return this.pending.request(method, params, schema, timeout, signal)
   }
 
   stop(): Promise<void> {
@@ -226,7 +180,7 @@ export class AcpClient {
   }
 
   private async terminate(): Promise<void> {
-    this.fail('Provider operation cancelled.')
+    this.pending.rejectAll('Provider operation cancelled.')
     await terminateProcessTree(this.child, () => this.ended, this.closed)
   }
 }

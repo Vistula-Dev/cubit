@@ -1,5 +1,6 @@
 import { UserFacingError } from '../UserFacingError.ts'
-import { RuntimeConversation, type RuntimeConnection } from './RuntimeConversation.ts'
+import { RuntimeConversation } from '../providers/RuntimeConversation.ts'
+import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import type { ConversationModelTarget } from '../../shared/conversations.ts'
 
 export async function generateCommitMessage(

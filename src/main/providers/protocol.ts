@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { allowanceSchema } from '../../shared/providers.ts'
+import type { rateLimitsUpdatedSchema } from './allowance.ts'
 import packageJson from '../../../package.json' with { type: 'json' }
 
 export const rpcMessageSchema = z.union([
@@ -47,6 +48,8 @@ const runIdsSchema = z.object({
   threadId: z.string().min(1).max(200),
   turnId: z.string().min(1).max(200)
 })
+const itemStatusSchema = z.enum(['inProgress', 'completed', 'failed', 'declined'])
+export type RuntimeItemStatus = z.infer<typeof itemStatusSchema>
 const commandActionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('read'),
@@ -67,16 +70,17 @@ const commandActionSchema = z.discriminatedUnion('type', [
   }),
   z.object({ type: z.literal('unknown'), command: z.string().max(10_000) })
 ])
+export type RuntimeCommandAction = z.infer<typeof commandActionSchema>
 const commandExecutionSchema = z.object({
   id: z.string().min(1).max(200),
   type: z.literal('commandExecution'),
   command: z.string().max(10_000),
   cwd: z.string().max(4096),
-  status: z.enum(['inProgress', 'completed', 'failed', 'declined']),
+  status: itemStatusSchema,
   commandActions: z.array(commandActionSchema).max(100)
 })
-export type CodexCommandExecution = z.infer<typeof commandExecutionSchema>
-export const codexAgentRunMessageSchema = z.union([
+export type RuntimeCommandExecution = z.infer<typeof commandExecutionSchema>
+export const readOnlyRunMessageSchema = z.union([
   z.object({
     method: z.literal('item/completed'),
     params: runIdsSchema.extend({
@@ -123,7 +127,6 @@ export const codexAgentRunMessageSchema = z.union([
     params: runIdsSchema.extend({ itemId: z.string().min(1).max(200) })
   })
 ])
-const itemStatusSchema = z.enum(['inProgress', 'completed', 'failed', 'declined'])
 const commandItemSchema = z.object({
   type: z.literal('commandExecution'),
   id: z.string().min(1).max(200),
@@ -171,13 +174,13 @@ const reasoningItemSchema = z.object({
   id: z.string().min(1).max(200),
   summary: z.array(z.string().max(100_000)).max(1000)
 })
-export const codexActivityItemSchema = z.union([
+export const activityItemSchema = z.union([
   commandItemSchema,
   fileChangeItemSchema,
   toolItemSchema,
   reasoningItemSchema
 ])
-export type CodexActivityItem = z.infer<typeof codexActivityItemSchema>
+export type RuntimeActivityItem = z.infer<typeof activityItemSchema>
 export const elicitationRequestedSchema = z.object({
   type: z.literal('object'),
   properties: z
@@ -192,7 +195,7 @@ export const elicitationRequestedSchema = z.object({
   required: z.array(z.string().min(1).max(200)).max(100).optional()
 })
 export type ElicitationRequestedSchema = z.infer<typeof elicitationRequestedSchema>
-export const codexConversationMessageSchema = z.discriminatedUnion('method', [
+export const runtimeMessageSchema = z.discriminatedUnion('method', [
   z.object({
     method: z.literal('item/agentMessage/delta'),
     params: runIdsSchema.extend({
@@ -215,7 +218,7 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
     method: z.enum(['item/started', 'item/completed']),
     params: runIdsSchema.extend({
       item: z.union([
-        codexActivityItemSchema,
+        activityItemSchema,
         z.object({
           type: z.literal('webSearch'),
           id: z.string().min(1).max(200),
@@ -298,6 +301,25 @@ export const codexConversationMessageSchema = z.discriminatedUnion('method', [
     })
   })
 ])
+type RuntimeMessage = z.infer<typeof runtimeMessageSchema>
+type CommandItem = Extract<RuntimeActivityItem, { type: 'commandExecution' }>
+
+/** An activity item as adapters send it; conversations and read-only runs each read a part. */
+export type EmittedActivityItem =
+  Exclude<RuntimeActivityItem, CommandItem> | (CommandItem & RuntimeCommandExecution)
+
+/** What an adapter may report to Cubit about its runtime. */
+export type EmittedRuntimeMessage = RuntimeMessage | z.infer<typeof rateLimitsUpdatedSchema>
+
+type WithoutTurnIds<Message> = Message extends { params: infer Params }
+  ? Omit<Message, 'params'> & { params: Omit<Params, 'threadId' | 'turnId'> }
+  : never
+
+/** A message about the current Turn, before the adapter adds the Thread and Turn ids. */
+export type TurnNotification = WithoutTurnIds<
+  Exclude<RuntimeMessage, { method: 'turn/completed' | 'mcpServer/elicitation/request' }>
+>
+
 export const accountSchema = z.object({
   account: z.object({ type: z.string() }).nullable(),
   requiresOpenaiAuth: z.boolean()

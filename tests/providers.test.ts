@@ -21,6 +21,7 @@ import {
 } from '../src/main/providers/protocol.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { openProviderStore } from './support/providerStore.ts'
+import { AgentRunSlot } from '../src/main/AgentRunSlot.ts'
 import { ProviderManager } from '../src/main/providers/ProviderManager.ts'
 import { discoverExecutable, providerEnvironment } from '../src/main/providers/discovery.ts'
 
@@ -103,18 +104,15 @@ test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; mi
 
 test('difficulty estimate startup reports a safe directory error', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-run-'))
-  const manager = new ProviderManager(await openProviderStore(directory, storage))
+  const manager = new ProviderManager(
+    await openProviderStore(directory, storage),
+    new AgentRunSlot()
+  )
   try {
     await assert.rejects(
-      manager.estimateDifficulty(
-        {
-          runId: crypto.randomUUID(),
-          workItemId: crypto.randomUUID(),
-          workItemName: 'Estimate a task',
-          workItemDescription: 'Use repository evidence.',
-          target: { providerId: 'ollama', modelId: 'model', effort: null },
-          cwd: join(directory, 'missing')
-        },
+      manager.connectReadOnly(
+        { providerId: 'ollama', modelId: 'model', effort: null },
+        join(directory, 'missing'),
         new AbortController().signal
       ),
       /Choose an existing absolute project directory\./
@@ -330,7 +328,7 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
   assert.ok(address && typeof address !== 'string')
   const store = await openProviderStore(directory, storage)
   await store.configure('ollama', { ...defaultProviderConfig('ollama'), port: address.port })
-  const manager = new ProviderManager(store)
+  const manager = new ProviderManager(store, new AgentRunSlot())
   try {
     await manager.check('ollama', false)
     let status = ollamaStatus(manager)
@@ -421,7 +419,7 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
     ...defaultProviderConfig('lmstudio'),
     port: address.port
   })
-  const manager = new ProviderManager(store)
+  const manager = new ProviderManager(store, new AgentRunSlot())
   try {
     await manager.check('lmstudio', false)
     const status = manager.statuses().find(({ id }) => id === 'lmstudio')
@@ -481,7 +479,7 @@ test('discovery accepts an absolute executable and excludes unrelated environmen
 test('failed Antigravity check stops its runtime process cleanly', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-agy-check-'))
   const store = await openProviderStore(directory, storage)
-  const manager = new ProviderManager(store)
+  const manager = new ProviderManager(store, new AgentRunSlot())
   try {
     await store.configure('antigravity', {
       ...defaultProviderConfig('antigravity'),

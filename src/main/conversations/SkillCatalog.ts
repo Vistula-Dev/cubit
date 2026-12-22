@@ -8,7 +8,7 @@ import type { InstalledSkill } from '../../shared/skillMethods.ts'
 import { skillsListSchema } from '../providers/protocol.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import type { ConversationDirectories } from './ConversationDirectories.ts'
-import type { RuntimeConnection } from './RuntimeConversation.ts'
+import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 import { runtimeSkillTools } from './runtimeSkillTools.ts'
 import { skillIdentity } from './SkillMethods.ts'
 

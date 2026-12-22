@@ -33,7 +33,7 @@ import { UserFacingError, userMessage } from '../../UserFacingError.ts'
 import { appendToTimeline, changeRun, newRun } from '../../workItems/WorkItemRuns.ts'
 import { generateReviewChanges } from '../generateReviewChanges.ts'
 import { mergeLocalReview } from '../mergeLocalReview.ts'
-import type { RuntimeConversation } from '../RuntimeConversation.ts'
+import type { RuntimeConversation } from '../../providers/RuntimeConversation.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 

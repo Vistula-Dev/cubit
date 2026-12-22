@@ -8,7 +8,7 @@ import { UserFacingError } from '../UserFacingError.ts'
 import { rejectChange, type WorkItemStore } from '../workItems/WorkItemStore.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { replaceRecord, toRecord } from './conversationRecords.ts'
-import { RuntimeConversation } from './RuntimeConversation.ts'
+import { RuntimeConversation } from '../providers/RuntimeConversation.ts'
 
 export interface SessionHooks {
   /** Runs after a changed Conversation is saved and before it is announced. */

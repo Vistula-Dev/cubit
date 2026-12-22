@@ -3,15 +3,17 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { ProviderModel } from '../../../shared/providers.ts'
 import type { AgentRuntimeProcess, RuntimeMessageListener } from '../AgentRuntimeProcess.ts'
+import type { EmittedRuntimeMessage } from '../protocol.ts'
 import {
   resolveRuntimeSandbox,
   runtimeInterruptSchema,
   runtimeSkillsParamsSchema,
   runtimeThreadIdSchema,
   runtimeThreadParamsSchema,
-  runtimeTurnParamsSchema
+  runtimeTurnParamsSchema,
+  type RuntimeSandbox
 } from '../runtimeProtocol.ts'
-import { ClaudeCodeTurn, type ClaudeSandbox } from './ClaudeCodeTurn.ts'
+import { ClaudeCodeTurn } from './ClaudeCodeTurn.ts'
 import { listClaudeSkills } from './claudeCodeSkills.ts'
 
 const efforts = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -57,7 +59,7 @@ const resumeParamsSchema = runtimeThreadParamsSchema.extend({ threadId: z.uuid()
 interface ClaudeThread {
   id: string
   cwd: string
-  sandbox: ClaudeSandbox
+  sandbox: RuntimeSandbox
   instructions?: string
   // Whether Claude Code already persisted this session, so later Turns resume it.
   started: boolean
@@ -139,7 +141,7 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
     for (const { turn } of this.threads.values()) if (turn?.respond(String(id), allow)) return
   }
 
-  private emit(message: object): boolean {
+  private emit(message: EmittedRuntimeMessage): boolean {
     let handled = false
     for (const listener of this.listeners) handled = listener(message) === true || handled
     return handled
@@ -207,7 +209,7 @@ export class ClaudeCodeProcess implements AgentRuntimeProcess {
     if (!thread) throw new UserFacingError('Claude Code Thread is not open.')
     if (thread.turn?.active)
       throw new UserFacingError('Claude Code Thread already has an active Turn.')
-    const sandbox: ClaudeSandbox = resolveRuntimeSandbox(params.sandboxPolicy, thread.sandbox)
+    const sandbox: RuntimeSandbox = resolveRuntimeSandbox(params.sandboxPolicy, thread.sandbox)
     const args = [
       '--print',
       '--verbose',

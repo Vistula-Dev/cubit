@@ -10,6 +10,7 @@ import {
   type ProviderId
 } from '../../shared/providers.ts'
 import type { SettingsStore } from '../settings/SettingsStore.ts'
+import type { AgentRunSlot } from '../AgentRunSlot.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
 import { ProviderManager } from './ProviderManager.ts'
 import { ProviderStore } from './ProviderStore.ts'
@@ -17,10 +18,11 @@ import { ProviderStore } from './ProviderStore.ts'
 export async function registerProviders(
   ipc: TrustedIpc,
   directory: string,
-  settings: SettingsStore
+  settings: SettingsStore,
+  runs: AgentRunSlot
 ): Promise<ProviderManager> {
   const store = new ProviderStore(directory, safeStorage, settings)
-  const manager = new ProviderManager(store)
+  const manager = new ProviderManager(store, runs)
   let loadFailure: string | null = null
   try {
     await store.load()

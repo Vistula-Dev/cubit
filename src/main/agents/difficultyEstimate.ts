@@ -4,17 +4,18 @@ import {
   difficultyEstimateSchema,
   type DifficultyEstimate
 } from '../../shared/difficultyEstimate.ts'
+import type { ConversationModelTarget } from '../../shared/conversations.ts'
 import type { ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
-import type { CodexCommandExecution } from '../providers/protocol.ts'
-import { runReadOnly } from './readOnlyRun.ts'
+import type { RuntimeCommandExecution } from '../providers/protocol.ts'
+import { runReadOnly, type ReadOnlyConnection } from '../providers/readOnlyRun.ts'
 import {
   buildDifficultyEstimateResultPrompt,
   buildDifficultyEstimateInspectionPrompt,
   difficultyEstimateInstructions
 } from './difficultyEstimatePrompt.ts'
 
-export interface CodexDifficultyEstimateInput {
+export interface DifficultyEstimateInput {
   cwd: string
   model: string
   port?: number
@@ -26,17 +27,17 @@ export interface CodexDifficultyEstimateInput {
   workItemName: string
 }
 
-export interface CodexDifficultyEstimateResult {
+export interface DifficultyEstimateResult {
   estimate: DifficultyEstimate
-  toolCalls: CodexCommandExecution[]
+  toolCalls: RuntimeCommandExecution[]
 }
 
-export async function runCodexDifficultyEstimate(
+export async function runDifficultyEstimate(
   process: AgentRuntimeProcess,
-  input: CodexDifficultyEstimateInput,
+  input: DifficultyEstimateInput,
   signal: AbortSignal,
-  onToolCall: (toolCall: CodexCommandExecution) => void = () => {}
-): Promise<CodexDifficultyEstimateResult> {
+  onToolCall: (toolCall: RuntimeCommandExecution) => void = () => {}
+): Promise<DifficultyEstimateResult> {
   const result = await runReadOnly(
     process,
     {
@@ -66,6 +67,41 @@ export async function runCodexDifficultyEstimate(
       toolCalls: result.toolCalls
     }
   } catch {
-    throw new UserFacingError('Codex did not return a valid difficulty estimate.')
+    throw new UserFacingError('The agent did not return a valid difficulty estimate.')
+  }
+}
+
+/** Connects the chosen model for one difficulty estimate and disconnects it afterwards. */
+export async function estimateDifficulty(
+  connect: (
+    target: ConversationModelTarget,
+    cwd: string,
+    signal: AbortSignal
+  ) => Promise<ReadOnlyConnection>,
+  {
+    target,
+    ...input
+  }: Pick<
+    DifficultyEstimateInput,
+    'cwd' | 'runId' | 'workItemId' | 'workItemName' | 'workItemDescription'
+  > & { target: ConversationModelTarget },
+  signal: AbortSignal
+): Promise<DifficultyEstimate> {
+  const connection = await connect(target, input.cwd, signal)
+  try {
+    const { estimate } = await runDifficultyEstimate(
+      connection.process,
+      {
+        ...input,
+        model: target.modelId,
+        effort: target.effort ?? undefined,
+        provider: target.providerId,
+        port: connection.port
+      },
+      signal
+    )
+    return estimate
+  } finally {
+    await connection.close()
   }
 }

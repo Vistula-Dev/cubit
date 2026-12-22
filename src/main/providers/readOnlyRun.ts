@@ -1,17 +1,25 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import { execFile } from 'node:child_process'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import { providerNames, type ProviderId } from '../../shared/providers.ts'
-import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
+import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
+import { isInsideWorkspace } from './runtimeProtocol.ts'
 import {
-  codexAgentRunMessageSchema,
+  readOnlyRunMessageSchema,
   emptyResultSchema,
   threadStartSchema,
   turnStartSchema,
-  type CodexCommandExecution
-} from '../providers/protocol.ts'
+  type RuntimeCommandExecution
+} from './protocol.ts'
+
+/** A runtime for one read-only run; `port` is set when a local server hosts its model. */
+export interface ReadOnlyConnection {
+  process: AgentRuntimeProcess
+  port?: number
+  close: () => Promise<void>
+}
 
 export interface ReadOnlyRunInput {
   artifactLabel: string
@@ -23,9 +31,8 @@ export interface ReadOnlyRunInput {
   outputSchema?: object
   port?: number
   provider: ProviderId
-  purpose: 'difficulty_estimate' | 'implementation_plan'
+  purpose: 'difficulty_estimate'
   resultPrompt: string
-  reviewResult?: (assistantText: string) => string | undefined
   runId: string
   threadSource: string
   workItemId: string
@@ -33,7 +40,7 @@ export interface ReadOnlyRunInput {
 
 export interface ReadOnlyRunResult {
   assistantText: string
-  toolCalls: CodexCommandExecution[]
+  toolCalls: RuntimeCommandExecution[]
 }
 
 interface ActiveTurn {
@@ -59,8 +66,9 @@ export async function runReadOnly(
   process: AgentRuntimeProcess,
   input: ReadOnlyRunInput,
   signal: AbortSignal,
-  onToolCall: (toolCall: CodexCommandExecution) => void = () => {}
+  onToolCall: (toolCall: RuntimeCommandExecution) => void = () => {}
 ): Promise<ReadOnlyRunResult> {
+  // Local models run through Codex, so its name is the one to report for them.
   const local = input.provider === 'ollama' || input.provider === 'lmstudio'
   if (local && input.port === undefined) throw new UserFacingError('Local model port is required.')
   const modelProvider = local
@@ -68,6 +76,7 @@ export async function runReadOnly(
     : input.provider === 'claude'
       ? 'anthropic'
       : 'openai'
+  const agent = local ? providerNames.codex : providerNames[input.provider]
   const { thread } = await process.request(
     'thread/start',
     {
@@ -109,18 +118,13 @@ export async function runReadOnly(
         thread.model === undefined ||
         thread.modelProvider === undefined))
   )
-    throw new UserFacingError(`Codex started the ${input.artifactLabel} with unexpected metadata.`)
+    throw new UserFacingError(
+      `${agent} started the ${input.artifactLabel} with unexpected metadata.`
+    )
 
   const repository = resolve(input.cwd)
-  const isRepositoryPath = (path: string, includeRoot: boolean): boolean => {
-    const fromRepository = relative(repository, resolve(input.cwd, path))
-    return (
-      (includeRoot || fromRepository !== '') &&
-      fromRepository !== '..' &&
-      !fromRepository.startsWith(`..${sep}`) &&
-      !isAbsolute(fromRepository)
-    )
-  }
+  const isRepositoryPath = (path: string, includeRoot: boolean): boolean =>
+    (includeRoot || path !== repository) && isInsideWorkspace(repository, path)
   const isReadOnlyRepositoryCommand = (command: string): boolean => {
     const trimmed = command.trim()
     if (trimmed === 'git ls-files') return true
@@ -139,11 +143,11 @@ export async function runReadOnly(
         (/^rg\s+/i.test(trimmed) && !/(?:^|\s)--files(?:\s|$)/i.test(trimmed)))
     )
   }
-  const toolCalls: CodexCommandExecution[] = []
+  const toolCalls: RuntimeCommandExecution[] = []
   let active: ActiveTurn | undefined
   let terminalError: Error | undefined
   const unsubscribe = process.onMessage((value) => {
-    const parsed = codexAgentRunMessageSchema.safeParse(value)
+    const parsed = readOnlyRunMessageSchema.safeParse(value)
     if (!parsed.success || parsed.data.params.threadId !== thread.id) return false
     const message = parsed.data
     if (message.method === 'error') {
@@ -159,6 +163,7 @@ export async function runReadOnly(
         message.params.turn.status === 'completed'
           ? undefined
           : turnFailure(
+              agent,
               input.artifactLabel,
               message.params.turn.error?.message ?? active.failure,
               'complete'
@@ -207,9 +212,9 @@ export async function runReadOnly(
         .catch(() => undefined)
   }
   const cancel = (): void =>
-    interrupt(new UserFacingError(`Codex ${input.artifactLabel} generation was cancelled.`))
+    interrupt(new UserFacingError(`${agent} ${input.artifactLabel} generation was cancelled.`))
   const timer = setTimeout(
-    () => interrupt(new UserFacingError(`Codex ${input.artifactLabel} generation timed out.`)),
+    () => interrupt(new UserFacingError(`${agent} ${input.artifactLabel} generation timed out.`)),
     timeoutMs
   )
   signal.addEventListener('abort', cancel, { once: true })
@@ -251,13 +256,15 @@ export async function runReadOnly(
         signal
       )
       if (current.id && current.id !== started.turn.id)
-        throw new UserFacingError(`Codex returned mismatched ${input.artifactLabel} Turn events.`)
+        throw new UserFacingError(
+          `${agent} returned mismatched ${input.artifactLabel} Turn events.`
+        )
       current.id = started.turn.id
       if (started.turn.status !== 'inProgress')
         current.finish(
           started.turn.status === 'completed'
             ? undefined
-            : turnFailure(input.artifactLabel, started.turn.error?.message, 'start')
+            : turnFailure(agent, input.artifactLabel, started.turn.error?.message, 'start')
         )
       await completed
       return current.assistantText
@@ -279,7 +286,7 @@ export async function runReadOnly(
       )
     )
       throw new UserFacingError(
-        `Codex did not list repository files before ${input.artifactLabel}.`
+        `${agent} did not list repository files before ${input.artifactLabel}.`
       )
     const inspectedRepository = completedCalls.some(({ commandActions, cwd }) =>
       commandActions.some((action) => {
@@ -306,12 +313,10 @@ export async function runReadOnly(
     )
     if (!inspectedRepository && hasTrackedFiles)
       throw new UserFacingError(
-        `Codex did not inspect relevant repository files before ${input.artifactLabel}.`
+        `${agent} did not inspect relevant repository files before ${input.artifactLabel}.`
       )
 
-    let assistantText = await runTurn(input.resultPrompt, input.outputSchema)
-    const reviewPrompt = input.reviewResult?.(assistantText)
-    if (reviewPrompt) assistantText = await runTurn(reviewPrompt, input.outputSchema)
+    const assistantText = await runTurn(input.resultPrompt, input.outputSchema)
     return { assistantText, toolCalls }
   } finally {
     clearTimeout(timer)
@@ -323,11 +328,16 @@ export async function runReadOnly(
   }
 }
 
-function turnFailure(artifactLabel: string, detail: string | undefined, phase: string): Error {
+function turnFailure(
+  agent: string,
+  artifactLabel: string,
+  detail: string | undefined,
+  phase: string
+): Error {
   const message = detail?.replace(/\s+/g, ' ').trim().slice(0, 220)
   return new UserFacingError(
     message
-      ? `Codex could not ${phase} the ${artifactLabel}: ${message}`
-      : `Codex did not ${phase} the ${artifactLabel} Turn.`
+      ? `${agent} could not ${phase} the ${artifactLabel}: ${message}`
+      : `${agent} did not ${phase} the ${artifactLabel} Turn.`
   )
 }

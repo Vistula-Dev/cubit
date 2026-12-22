@@ -8,7 +8,7 @@ import type {
 } from '../../shared/ideas.ts'
 import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
 import { toRecord } from '../conversations/conversationRecords.ts'
-import { RuntimeConversation } from '../conversations/RuntimeConversation.ts'
+import { RuntimeConversation } from '../providers/RuntimeConversation.ts'
 import type { WorkflowContext } from '../conversations/workflows/WorkflowContext.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { extractDiscussion } from './extractDiscussion.ts'

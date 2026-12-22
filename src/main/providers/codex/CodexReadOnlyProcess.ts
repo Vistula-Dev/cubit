@@ -1,13 +1,10 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { providerEnvironment } from '../providers/discovery.ts'
-import { OwnedProcess } from '../providers/OwnedProcess.ts'
-import { codexInitializeParams, initializeSchema } from '../providers/protocol.ts'
-
-export interface LocalModelMetadata {
-  contextWindow: number
-}
+import { providerEnvironment } from '../discovery.ts'
+import type { LocalModelMetadata } from '../local/localServer.ts'
+import { OwnedProcess } from '../OwnedProcess.ts'
+import { codexInitializeParams, initializeSchema } from '../protocol.ts'
 
 interface CodexReadOnlyProcess {
   close: () => Promise<void>

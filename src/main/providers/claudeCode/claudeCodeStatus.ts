@@ -1,0 +1,39 @@
+import { execFile } from 'node:child_process'
+import { homedir } from 'node:os'
+import { promisify } from 'node:util'
+import { UserFacingError } from '../../UserFacingError.ts'
+import { claudeAuthStatusSchema } from './claudeCodeProtocol.ts'
+
+const executeFile = promisify(execFile)
+
+/** Asks the Claude Code CLI for its version and sign-in state. */
+export async function readClaudeCodeStatus(
+  executable: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal
+): Promise<{ version: string | null; authenticated: boolean }> {
+  const run = async (args: string[]): Promise<string> =>
+    (
+      await executeFile(executable, args, {
+        env,
+        cwd: homedir(),
+        signal,
+        timeout: 15000,
+        windowsHide: true,
+        maxBuffer: 1024 * 1024
+      })
+    ).stdout
+  try {
+    const version = await run(['--version'])
+    const { loggedIn } = claudeAuthStatusSchema.parse(
+      JSON.parse(await run(['auth', 'status', '--json']))
+    )
+    return {
+      version: version.trim().split(/\s/)[0]?.slice(0, 200) || null,
+      authenticated: loggedIn
+    }
+  } catch {
+    signal.throwIfAborted()
+    throw new UserFacingError('Claude Code did not respond. Check the selected claude executable.')
+  }
+}

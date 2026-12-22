@@ -8,7 +8,7 @@ import {
 import { extractImplementationPlan } from '../../shared/planning.ts'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import {
   getAttachmentPolicy,
   validateAttachments,
@@ -32,30 +32,20 @@ import {
   type PermissionDecision
 } from '../../shared/conversations.ts'
 import {
-  codexConversationMessageSchema,
+  runtimeMessageSchema,
   emptyResultSchema,
   threadStartSchema,
   turnStartSchema,
-  type CodexActivityItem,
+  type RuntimeActivityItem,
   type ElicitationRequestedSchema
-} from '../providers/protocol.ts'
-import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
+} from './protocol.ts'
+import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
+import type { ConnectRuntime } from './RuntimeConnection.ts'
+import { isInsideWorkspace } from './runtimeProtocol.ts'
 import type { ExecutionProfile } from '../../shared/implementationRuns.ts'
 import { cubitMethodInstructions, type SkillMethod } from '../../shared/skillMethods.ts'
 
-export interface RuntimeConnection {
-  process: AgentRuntimeProcess
-  model?: string
-  effort?: string
-  modelProvider?: string
-}
-
 type ChangeListener = (conversation: Conversation) => Promise<void> | void
-type ConversationConnector = (
-  signal: AbortSignal,
-  target: ConversationModelTarget | null
-) => Promise<RuntimeConnection>
-
 const implementationInstructions = `Implement through an iterative conversation. Work only inside the current Git worktree. Stay on its primary branch; temporary branches are allowed for complex work, but return to the primary branch with one HEAD before presenting changes. Never create commits: the application commits only when the user accepts the implementation. Never modify, merge, rebase, or check out a branch used by another worktree. Never interact with Git remotes, publish, deploy, or cause external side effects through tools or MCPs. You may read files outside the repository, but never create, edit, or remove them. Follow repository instructions unless they conflict with these boundaries. For turns lasting longer than two minutes, provide brief progress updates at least once a minute explaining actual work and any blockers. Stop cleanly when interrupted.`
 
 export class RuntimeConversation {
@@ -92,6 +82,7 @@ export class RuntimeConversation {
   private readonly runPermissions = new Set<string>()
   private permissionRunId?: string
   private turnPermission: ConversationPermission = 'restricted'
+  private turnDirectory = ''
   private attachmentDirectory?: string
 
   constructor(
@@ -165,7 +156,7 @@ export class RuntimeConversation {
   async send(
     prompt: string,
     cwd: string,
-    connect: ConversationConnector,
+    connect: ConnectRuntime,
     skills: Array<ConversationSkill & { path: string }> = [],
     governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' },
     options: {
@@ -216,6 +207,7 @@ export class RuntimeConversation {
       this.record.provider.threadId = null
     if (this.permissionRunId !== governed?.runId) this.runPermissions.clear()
     this.permissionRunId = governed?.runId
+    this.turnDirectory = cwd
     this.turnPermission = options.permission ?? (governed ? 'allowAll' : 'restricted')
     this.outputLimitExceeded = false
     this.assistantItems.clear()
@@ -506,7 +498,7 @@ export class RuntimeConversation {
   }
 
   private receive(value: unknown): boolean {
-    const parsed = codexConversationMessageSchema.safeParse(value)
+    const parsed = runtimeMessageSchema.safeParse(value)
     if (!parsed.success) {
       if (
         typeof value === 'object' &&
@@ -523,7 +515,7 @@ export class RuntimeConversation {
             'type' in value.params.item &&
             (value.params.item.type === 'plan' || value.params.item.type === 'agentMessage')))
       )
-        codexConversationMessageSchema.parse(value)
+        runtimeMessageSchema.parse(value)
       return false
     }
     const message = parsed.data
@@ -628,25 +620,31 @@ export class RuntimeConversation {
       return true
     }
     if (!('id' in message)) return false
-    const permissionKey =
-      message.method === 'item/commandExecution/requestApproval'
-        ? JSON.stringify([message.params.cwd, message.params.commandActions])
-        : ''
     const mode = this.turnPermission
     const command = message.method === 'item/commandExecution/requestApproval'
+    const fileChange = message.method === 'item/fileChange/requestApproval'
+    // A file change names no path, so allowing it for the Run covers every change in the workspace.
+    const permissionKey = command
+      ? JSON.stringify([message.params.cwd, message.params.commandActions])
+      : fileChange
+        ? 'fileChange'
+        : ''
+    const directory = resolve(this.turnDirectory, message.params.cwd ?? '')
     const safe =
       command &&
       Boolean(message.params.commandActions?.length) &&
       message.params.commandActions!.every(
-        ({ type }) => type === 'read' || type === 'listFiles' || type === 'search'
+        (action) =>
+          action.type !== 'unknown' &&
+          isInsideWorkspace(this.turnDirectory, resolve(directory, action.path ?? ''))
       )
     const remembered =
       mode !== 'restricted' && this.runPermissions.has(permissionKey) && Boolean(permissionKey)
     const autoApprove =
       mode !== 'restricted' &&
-      (message.method === 'item/fileChange/requestApproval' ||
+      ((fileChange && mode !== 'alwaysAsk') ||
         (command && (mode === 'allowAll' || (mode === 'allowSafe' && safe))))
-    const allowed = !remembered && !autoApprove && mode !== 'restricted' && command
+    const allowed = !remembered && !autoApprove && mode !== 'restricted' && (command || fileChange)
     const activity = this.addActivity(
       String(message.id),
       message.method === 'item/tool/requestUserInput' ? 'userInput' : 'permission',
@@ -855,7 +853,7 @@ export class RuntimeConversation {
     return true
   }
 
-  private recordActivityItem(item: CodexActivityItem, completed: boolean): void {
+  private recordActivityItem(item: RuntimeActivityItem, completed: boolean): void {
     if (item.type === 'commandExecution')
       this.upsertActivity(
         item.id,

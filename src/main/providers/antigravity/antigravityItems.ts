@@ -1,16 +1,13 @@
 import { basename } from 'node:path'
-import { isInsideWorkspace, type RuntimeSandbox } from '../runtimeProtocol.ts'
+import type { EmittedActivityItem, RuntimeCommandAction, RuntimeItemStatus } from '../protocol.ts'
+import { isInsideWorkspace } from '../runtimeProtocol.ts'
 import type { AcpPermissionRequest, AcpToolCallUpdate } from './antigravityProtocol.ts'
-
-export type AntigravityItemStatus = 'inProgress' | 'completed' | 'failed' | 'declined'
-export type AntigravitySandbox = RuntimeSandbox
-export { isInsideWorkspace }
 
 export interface TrackedAcpToolCall {
   toolCallId: string
   title: string
   kind: string
-  status: AntigravityItemStatus
+  status: RuntimeItemStatus
   rawInput?: Record<string, unknown>
   rawOutput?: unknown
   locations: string[]
@@ -52,10 +49,7 @@ function clip(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value
 }
 
-export function mapAcpToolStatus(
-  status: string | undefined,
-  declined: boolean
-): AntigravityItemStatus {
+export function mapAcpToolStatus(status: string | undefined, declined: boolean): RuntimeItemStatus {
   if (declined) return 'declined'
   if (status === 'completed') return 'completed'
   if (status === 'failed' || status === 'cancelled' || status === 'error') return 'failed'
@@ -136,7 +130,7 @@ export function extractCommandLine(tool: TrackedAcpToolCall): string {
   return clip(path ? `${tool.title} ${path}` : tool.title, commandMax)
 }
 
-export function extractCommandActions(tool: TrackedAcpToolCall): object[] {
+export function extractCommandActions(tool: TrackedAcpToolCall): RuntimeCommandAction[] {
   const command = extractCommandLine(tool)
   const path = tool.locations[0] ?? ''
   const query = firstString(tool.rawInput, ['Query', 'query', 'pattern', 'Pattern']) || null
@@ -224,7 +218,7 @@ function extractFileChanges(
 }
 
 /** Translates an ACP tool call into the matching Codex app-server Thread item. */
-export function acpToolItem(tool: TrackedAcpToolCall, cwd: string): Record<string, unknown> {
+export function acpToolItem(tool: TrackedAcpToolCall, cwd: string): EmittedActivityItem {
   const output = extractOutputText(tool)
   const outputRecord = asRecord(tool.rawOutput)
   if (tool.kind === 'execute' || tool.kind === 'read' || tool.kind === 'search') {

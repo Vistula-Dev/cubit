@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
-import { runCodexDifficultyEstimate } from '../src/main/agents/difficultyEstimate.ts'
+import { runDifficultyEstimate } from '../src/main/agents/difficultyEstimate.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 
 const proposal = {
@@ -193,7 +193,7 @@ test('runs inspect and estimate turns through Codex and records relevant reposit
     () => {}
   )
   try {
-    const result = await runCodexDifficultyEstimate(
+    const result = await runDifficultyEstimate(
       child,
       { ...input, cwd: repository, workItemName: 'Change the proposal generator' },
       new AbortController().signal
@@ -228,7 +228,7 @@ test('rejects a proposal when the model does not inspect the repository', async 
   )
   try {
     await assert.rejects(
-      runCodexDifficultyEstimate(
+      runDifficultyEstimate(
         child,
         { ...input, cwd: repository, workItemName: 'Skip repository tools' },
         new AbortController().signal
@@ -253,7 +253,7 @@ test('estimates after only listing files when the repository has no tracked file
     () => {}
   )
   try {
-    const result = await runCodexDifficultyEstimate(
+    const result = await runDifficultyEstimate(
       child,
       { ...input, cwd: repository, workItemName: 'Empty repository' },
       new AbortController().signal
@@ -277,7 +277,7 @@ test('declines POSIX reads outside the repository', async () => {
   )
   try {
     await assert.rejects(
-      runCodexDifficultyEstimate(
+      runDifficultyEstimate(
         child,
         { ...input, cwd: repository, workItemName: 'Escape repository' },
         new AbortController().signal
@@ -302,7 +302,7 @@ test('declines PowerShell provider reads outside the repository', async () => {
   )
   try {
     await assert.rejects(
-      runCodexDifficultyEstimate(
+      runDifficultyEstimate(
         child,
         { ...input, cwd: repository, workItemName: 'Read environment' },
         new AbortController().signal

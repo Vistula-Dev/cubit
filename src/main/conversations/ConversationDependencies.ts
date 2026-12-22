@@ -7,7 +7,7 @@ import type {
 } from '../../shared/conversations.ts'
 import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
-import type { RuntimeConnection } from './RuntimeConversation.ts'
+import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
 
 /** Everything a Conversation needs from the rest of the application. */
 export interface ConversationDependencies {

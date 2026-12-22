@@ -5,6 +5,7 @@ import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { appUpdateRequestSchema } from '../shared/appUpdates.ts'
 import { editingRequestSchema } from '../shared/editing.ts'
 import { providerIds } from '../shared/providers.ts'
+import { AgentRunSlot } from './AgentRunSlot.ts'
 import { AppLifecycle } from './AppLifecycle.ts'
 import { AppWindows } from './AppWindows.ts'
 import { registerConversations } from './conversations/registerConversations.ts'
@@ -103,8 +104,16 @@ async function start(): Promise<void> {
 
   const settings = new SettingsStore(directory)
   await settings.load()
-  const providers = await registerProviders(ipc, directory, settings)
-  const conversations = await registerConversations(ipc, persistence, projects, providers, settings)
+  const runs = new AgentRunSlot()
+  const providers = await registerProviders(ipc, directory, settings, runs)
+  const conversations = await registerConversations(
+    ipc,
+    persistence,
+    projects,
+    providers,
+    settings,
+    runs
+  )
   const ideas = registerIdeas(ipc, persistence, projects, conversations)
   const integrations = registerIntegrations(
     ipc,
@@ -112,7 +121,8 @@ async function start(): Promise<void> {
     projects,
     persistence,
     settings,
-    providers
+    providers,
+    runs
   )
   providers.connect({
     conversationActive: () => conversations.hasActiveTurn(),
@@ -127,8 +137,7 @@ async function start(): Promise<void> {
   })
   projects.connect({
     ...integrations.projectHooks,
-    conversationActive: (projectId) =>
-      conversations.hasActiveTurn(projectId) || providers.implementationRunActive,
+    conversationActive: (projectId) => conversations.hasActiveTurn(projectId) || runs.active,
     projectDeleted: (projectId) => conversations.deleteProject(projectId),
     workItemDeleted: (workItemId) => conversations.deleteWorkItem(workItemId)
   })
@@ -148,11 +157,14 @@ async function start(): Promise<void> {
   const updater = new AppUpdater((state) => ipc.broadcast('app-updates:state', state))
   const workspaceWindows = new WorkspaceWindows(directory, ipc, windows.create)
   lifecycle = new AppLifecycle({
-    runActive: () => providers.implementationRunActive,
+    runActive: () => runs.active,
     confirmStoppingRun,
     closeTerminals: () => terminals.closeAll(),
     closeIntegrations: () => integrations.close(),
-    shutdownProviders: () => providers.shutdown(),
+    shutdownProviders: () => {
+      runs.close()
+      return providers.shutdown()
+    },
     preserveWindows: () => workspaceWindows.preserveForQuit(),
     closeSettings: () => settings.close(),
     closeDiagnostics: async () => diagnostics?.closeClean(),

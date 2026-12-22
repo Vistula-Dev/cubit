@@ -7,7 +7,7 @@ import { generateSpecification } from '../src/main/ideas/generateSpecification.t
 import * as generation from '../src/main/ideas/generateIdeaContent.ts'
 import type { IdeaGenerationInput } from '../src/main/ideas/generateIdeaContent.ts'
 import type { ConversationRecord } from '../src/shared/conversations.ts'
-import type { RuntimeConversation } from '../src/main/conversations/RuntimeConversation.ts'
+import type { RuntimeConversation } from '../src/main/providers/RuntimeConversation.ts'
 import { z } from 'zod'
 
 afterEach(() => jest.restoreAllMocks())

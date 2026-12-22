@@ -1,0 +1,76 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import type { z } from 'zod'
+import { UserFacingError } from '../../UserFacingError.ts'
+
+export interface LocalModelMetadata {
+  contextWindow: number
+}
+
+export const defaultContextWindow = 32_768
+const responseMaxBytes = 4 * 1024 * 1024
+const startupTimeoutMs = 15_000
+
+/** Reads one JSON reply from a model server on this machine. */
+export async function requestLocalServer<T>(
+  port: number,
+  path: string,
+  schema: z.ZodType<T>,
+  signal?: AbortSignal,
+  body?: object
+): Promise<T> {
+  const timeout = AbortSignal.timeout(5000)
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      redirect: 'error',
+      ...(body
+        ? {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+          }
+        : {})
+    })
+    if (!response.ok || !response.body) throw new Error()
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let size = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > responseMaxBytes) throw new Error()
+        chunks.push(value)
+      }
+    } finally {
+      await reader.cancel()
+    }
+    return schema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+  } catch {
+    throw new UserFacingError(
+      'Provider did not return a valid local response. Check its port and version.'
+    )
+  }
+}
+
+/** Repeats a request until a server that is starting answers it. */
+export async function waitForLocalServer<T>(
+  name: string,
+  read: () => Promise<T>,
+  signal: AbortSignal,
+  assertStarting: () => void = () => {}
+): Promise<T> {
+  const deadline = Date.now() + startupTimeoutMs
+  for (;;) {
+    signal.throwIfAborted()
+    assertStarting()
+    try {
+      return await read()
+    } catch {
+      if (Date.now() >= deadline)
+        throw new UserFacingError(`${name} startup timed out. Check that its port is free.`)
+    }
+    await delay(250, undefined, { signal })
+  }
+}

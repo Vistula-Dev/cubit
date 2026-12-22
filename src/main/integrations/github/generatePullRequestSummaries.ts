@@ -1,10 +1,8 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  RuntimeConversation,
-  type RuntimeConnection
-} from '../../conversations/RuntimeConversation.ts'
+import { RuntimeConversation } from '../../providers/RuntimeConversation.ts'
+import type { RuntimeConnection } from '../../providers/RuntimeConnection.ts'
 import type { ConversationModelTarget } from '../../../shared/conversations.ts'
 import {
   pullRequestSummariesSchema,
