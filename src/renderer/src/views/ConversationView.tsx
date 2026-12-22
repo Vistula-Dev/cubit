@@ -60,7 +60,7 @@ import { ConversationActivityTimeline } from '../components/conversations/Conver
 import { ConversationMethod } from '../components/conversations/ConversationMethod'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle'
 import { ConversationComposer } from '../components/conversations/ConversationComposer'
-import { SavedAttachmentPreview } from '../components/conversations/ConversationSupport'
+import { SavedAttachmentPreview } from '../components/conversations/ConversationSidePanels'
 import { AttachmentPreview } from '../components/conversations/AttachmentPreview'
 import { useSupportingPanel } from '../components/workspace/supportingPanelContext'
 import { GitDiff } from '../components/GitDiff'

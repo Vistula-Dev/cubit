@@ -10,6 +10,6 @@ export interface RuntimeConnection {
 }
 
 export type ConnectRuntime = (
-  signal: AbortSignal,
-  target: ConversationModelTarget | null
+  target: ConversationModelTarget | null,
+  signal: AbortSignal
 ) => Promise<RuntimeConnection>

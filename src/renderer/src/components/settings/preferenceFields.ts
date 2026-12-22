@@ -1,4 +1,4 @@
-import type { PreferenceKey } from '../../../shared/settings'
+import type { PreferenceKey } from '../../../../shared/settings'
 
 export interface PreferenceField {
   key: PreferenceKey

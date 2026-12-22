@@ -90,10 +90,7 @@ export function attachmentIssue(file: AttachmentFile, policy: AttachmentPolicy):
   return null
 }
 
-export function validateAttachments(
-  files: AttachmentFile[],
-  policy: AttachmentPolicy
-): string | null {
+export function attachmentsIssue(files: AttachmentFile[], policy: AttachmentPolicy): string | null {
   if (policy.maxFiles !== null && files.length > policy.maxFiles)
     return `Attach at most ${policy.maxFiles} files.`
   if (

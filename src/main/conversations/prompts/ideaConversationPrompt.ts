@@ -1,5 +1,5 @@
-import type { Conversation } from '../../shared/conversations.ts'
-import type { Idea } from '../../shared/ideas.ts'
+import type { Conversation } from '../../../shared/conversations.ts'
+import type { Idea } from '../../../shared/ideas.ts'
 
 const contextLimit = 100_000
 

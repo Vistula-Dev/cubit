@@ -1,6 +1,10 @@
 import { basename } from 'node:path'
-import type { EmittedActivityItem, RuntimeCommandAction, RuntimeItemStatus } from '../protocol.ts'
-import { isInsideWorkspace } from '../runtimeProtocol.ts'
+import type {
+  EmittedActivityItem,
+  RuntimeCommandAction,
+  RuntimeItemStatus
+} from '../runtimeMessages.ts'
+import { isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
 import type { AcpPermissionRequest, AcpToolCallUpdate } from './antigravityProtocol.ts'
 
 export interface TrackedAcpToolCall {

@@ -16,7 +16,7 @@ import {
 } from '../src/main/providers/antigravity/antigravityProtocol.ts'
 import { listAntigravitySkills } from '../src/main/providers/antigravity/antigravitySkills.ts'
 import { parseAntigravityUsageOutput } from '../src/main/providers/antigravity/antigravityUsage.ts'
-import { installMethod } from '../src/main/providers/HarnessUpdates.ts'
+import { installMethod } from '../src/main/providers/ProviderUpdates.ts'
 
 // A stand-in for `agy acp` that speaks ACP JSON-RPC 2.0 over stdio.
 const fakeAgyScript = `

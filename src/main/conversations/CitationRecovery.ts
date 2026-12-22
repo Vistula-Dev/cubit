@@ -33,7 +33,7 @@ export class CitationRecovery {
       return
     this.handled.add(id)
     try {
-      const { process } = await this.connect(new AbortController().signal, target)
+      const { process } = await this.connect(target, new AbortController().signal)
       const thread = await process.request(
         'thread/read',
         { threadId, includeTurns: true },

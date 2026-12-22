@@ -1,4 +1,4 @@
-import { getAttachmentPolicy, validateAttachments } from '../../shared/attachmentPolicy.ts'
+import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
 import type {
   Conversation,
   ConversationPermission,
@@ -9,12 +9,13 @@ import type { Idea } from '../../shared/ideas.ts'
 import type { ImplementationRun } from '../../shared/implementationRuns.ts'
 import { canContinuePlanning } from '../../shared/planning.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
-import { emptySkillMethod, methodInputs, type SkillMethod } from '../../shared/skillMethods.ts'
-import { ideaConversationInstructions } from '../agents/ideaConversationPrompt.ts'
-import { planningConversationInstructions } from '../agents/planningConversationPrompt.ts'
+import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
+import { ideaConversationInstructions } from './prompts/ideaConversationPrompt.ts'
+import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
+import { planningConversationInstructions } from './prompts/planningConversationPrompt.ts'
 import { snapshotTree } from '../repository/workspaceChanges.ts'
 import { UserFacingError } from '../UserFacingError.ts'
-import type { RuntimeConversation } from '../providers/RuntimeConversation.ts'
+import type { RuntimeConversation } from './RuntimeConversation.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
 import { enterBranch } from './turnBranch.ts'
 import type { ImplementationWorkflow } from './workflows/ImplementationWorkflow.ts'
@@ -87,12 +88,13 @@ export class ConversationTurns {
     }
     if (conversation.purpose === 'implementation') {
       const { implementationRun: run } = await sessions.describe(conversation)
-      if (!run) throw new UserFacingError('Implementation is unavailable.')
+      if (!run || !conversation.workItemId)
+        throw new UserFacingError('Implementation is unavailable.')
       if (request.permission === 'restricted')
         throw new UserFacingError('Implementation requires write permission.')
       if (conversation.turns.at(-1)?.runId !== run.id)
         throw new UserFacingError('Implementation Run cannot be continued from this Conversation.')
-      return { kind: 'run', run, item: await store.item(conversation.workItemId!) }
+      return { kind: 'run', run, item: await store.item(conversation.workItemId) }
     }
     this.planning.assertNotStarting(conversation.id)
     if (!conversation.workItemId) return { kind: 'chat' }
@@ -122,7 +124,7 @@ export class ConversationTurns {
         )
       : undefined
     const attachmentPolicy = getAttachmentPolicy(available?.capabilities)
-    const attachmentProblem = validateAttachments(
+    const attachmentProblem = attachmentsIssue(
       (request.attachments ?? []).map(({ name, mimeType, data }) => ({
         name,
         mimeType,
@@ -164,25 +166,23 @@ export class ConversationTurns {
         await runs.reopen(session, item!.id, run)
       }
       const estimate = item?.timeline.findLast(({ type }) => type === 'planning_started')
-      await session.send(
-        request.prompt,
+      await session.send({
+        prompt: request.prompt,
         cwd,
-        dependencies.connect,
-        method ? methodInputs(method) : direct,
-        run && { runId: run.id, profile: run.profile },
-        {
-          ...methods.turnOptions(session, method, cwd),
-          executionInput: run ? run.executionInput : item?.executionInput,
-          permission,
-          developerInstructions: this.instructions(subject, conversation),
-          planningIsAbsurd:
-            estimate?.type === 'planning_started' && estimate.payload.difficulty === 'absurd',
-          attachments: request.attachments,
-          attachmentPolicy,
-          saveAttachments: (turnId, attachments) =>
-            dependencies.persistence.saveAttachments(session.id, turnId, attachments)
-        }
-      )
+        connect: dependencies.connect,
+        permission,
+        skills: direct,
+        ...(run ? { run: { id: run.id, target: run.profile.target } } : {}),
+        ...methods.turnOptions(session, method, cwd),
+        executionInput: run ? run.executionInput : item?.executionInput,
+        developerInstructions: this.instructions(subject, conversation),
+        planningIsAbsurd:
+          estimate?.type === 'planning_started' && estimate.payload.difficulty === 'absurd',
+        attachments: request.attachments,
+        attachmentPolicy,
+        saveAttachments: (turnId, attachments) =>
+          dependencies.persistence.saveAttachments(session.id, turnId, attachments)
+      })
       diffs.track(session, cwd, before, discard)
     } catch (error) {
       if (run) runs.release(run.id)
@@ -193,6 +193,7 @@ export class ConversationTurns {
 
   private instructions(subject: TurnSubject, conversation: Conversation): string | undefined {
     if (subject.kind === 'planning') return planningConversationInstructions
+    if (subject.kind === 'run') return implementationConversationInstructions
     if (subject.kind !== 'idea') return undefined
     const related = subject.idea.conversationIds.flatMap(
       (id) => this.context.sessions.get(id)?.projection() ?? []

@@ -8,9 +8,10 @@ import type {
 } from '../../shared/ideas.ts'
 import { emptySkillMethod, type SkillMethod } from '../../shared/skillMethods.ts'
 import { toRecord } from '../conversations/conversationRecords.ts'
-import { RuntimeConversation } from '../providers/RuntimeConversation.ts'
-import type { WorkflowContext } from '../conversations/workflows/WorkflowContext.ts'
+import { RuntimeConversation } from '../conversations/RuntimeConversation.ts'
+import type { GenerationContext } from '../conversations/workflows/WorkflowContext.ts'
 import { UserFacingError } from '../UserFacingError.ts'
+import { ActiveGeneration } from './ActiveGeneration.ts'
 import { extractDiscussion } from './extractDiscussion.ts'
 import { generateBreakdown } from './generateBreakdown.ts'
 import type { IdeaGenerationInput } from './generateIdeaContent.ts'
@@ -27,63 +28,83 @@ export interface IdeaGenerationRequest {
 
 type GenerationSlot = 'discovery' | 'specification' | 'tickets'
 
-interface ActiveGeneration {
-  ideaId: string
-  /** The agent that works now; staged generation replaces it for every step. */
-  generator?: RuntimeConversation
-  cancelled: boolean
-}
-
 interface GenerationMethod {
   method?: SkillMethod
   generator: RuntimeConversation
   validateMethod?: () => Promise<void>
 }
 
-const cancelledMessage = 'Idea generation was cancelled.'
-
 /** Generates specifications, task breakdowns and suggestions from the discussion of an Idea. */
 export class IdeaGeneration {
   private readonly active = new Map<string, ActiveGeneration>()
-  private readonly context: WorkflowContext
+  private readonly context: GenerationContext
 
-  constructor(context: WorkflowContext) {
+  constructor(context: GenerationContext) {
     this.context = context
   }
 
+  /**
+   * Reserves an Idea while something is generated and saved for it. Suggestions may be requested
+   * while a longer artifact is drafted.
+   */
+  async run<T>(
+    ideaId: string,
+    kind: 'discovery' | 'artifact',
+    operation: (active: ActiveGeneration) => Promise<T>
+  ): Promise<T> {
+    const key = `${ideaId}:${kind}`
+    if (this.active.has(key)) throw new UserFacingError('Idea generation is already active.')
+    const active = new ActiveGeneration(ideaId)
+    this.active.set(key, active)
+    try {
+      return await operation(active)
+    } finally {
+      this.active.delete(key)
+    }
+  }
+
   draftSpecification(
+    active: ActiveGeneration,
     request: IdeaGenerationRequest
   ): Promise<{ content: SpecificationContent; method?: SkillMethod }> {
-    return this.generate(request, 'specification', generateSpecification)
+    return this.generate(active, request, 'specification', generateSpecification)
   }
 
   draftBreakdown(
+    active: ActiveGeneration,
     request: IdeaGenerationRequest
   ): Promise<{ content: BreakdownContent; method?: SkillMethod }> {
-    return this.generate(request, 'tickets', generateBreakdown)
+    return this.generate(active, request, 'tickets', generateBreakdown)
   }
 
-  async extractDiscussion(request: IdeaGenerationRequest): Promise<IdeaDiscussionSuggestions> {
-    return (await this.generate(request, 'discovery', extractDiscussion)).content
+  async extractDiscussion(
+    active: ActiveGeneration,
+    request: IdeaGenerationRequest
+  ): Promise<IdeaDiscussionSuggestions> {
+    return (await this.generate(active, request, 'discovery', extractDiscussion)).content
   }
 
-  async suggestProject(request: IdeaGenerationRequest): Promise<IdeaProjectDefaults> {
-    return (await this.generate(request, 'discovery', generateProjectDefaults)).content
+  async suggestProject(
+    active: ActiveGeneration,
+    request: IdeaGenerationRequest
+  ): Promise<IdeaProjectDefaults> {
+    return (await this.generate(active, request, 'discovery', generateProjectDefaults)).content
   }
 
   async cancel(ideaId: string): Promise<void> {
-    await this.cancelWhere((generation) => generation.ideaId === ideaId)
+    await Promise.all(
+      [...this.active.values()]
+        .filter((generation) => generation.ideaId === ideaId)
+        .map((generation) => generation.cancel())
+    )
   }
 
   async cancelAll(): Promise<void> {
-    await this.cancelWhere(() => true)
+    await Promise.all([...this.active.values()].map((generation) => generation.cancel()))
   }
 
   async processStopped(): Promise<void> {
-    for (const generation of this.active.values()) {
-      generation.cancelled = true
-      await generation.generator?.processStopped()
-    }
+    await Promise.all([...this.active.values()].map((generation) => generation.processStopped()))
   }
 
   /** Pins the methods with which Work Items created from an Idea are planned and implemented. */
@@ -111,60 +132,41 @@ export class IdeaGeneration {
     }
   }
 
-  private async cancelWhere(matches: (generation: ActiveGeneration) => boolean): Promise<void> {
-    await Promise.all(
-      [...this.active.values()].filter(matches).map(async (generation) => {
-        generation.cancelled = true
-        await generation.generator?.stop(cancelledMessage)
-      })
-    )
-  }
-
   private async generate<T>(
+    active: ActiveGeneration,
     request: IdeaGenerationRequest,
     slot: GenerationSlot,
     generateContent: (input: IdeaGenerationInput) => Promise<T>
   ): Promise<{ content: T; method?: SkillMethod }> {
     const { idea, records } = request
-    const { directories, models, dependencies } = this.context
-    // Suggestions may be requested while a longer artifact is drafted.
-    const key = `${idea.id}:${slot === 'discovery' ? 'discovery' : 'artifact'}`
-    if (this.active.has(key)) throw new UserFacingError('Idea generation is already active.')
-    const active: ActiveGeneration = { ideaId: idea.id, cancelled: false }
-    this.active.set(key, active)
-    const assertActive = (): void => {
-      if (active.cancelled) throw new UserFacingError(cancelledMessage)
-    }
+    const { directories, models, connect } = this.context
     let selected: GenerationMethod | undefined
     try {
       const target = this.target(request)
       const cwd = await directories.forIdea(idea)
       selected = await this.selectMethod(request, slot, target, cwd)
       active.generator = selected.generator
-      assertActive()
+      active.assertActive()
       const capabilities = models.find(target)?.capabilities
       const content = await generateContent({
         idea,
         conversations: records,
         cwd,
         target,
-        connect: dependencies.connect,
+        connect,
         ...selected,
         contextTokens: capabilities?.configuredContextTokens ?? capabilities?.maxContextTokens,
-        assertActive,
-        setActiveGenerator: (generator) => {
-          active.generator = generator
-        }
+        active
       })
-      assertActive()
+      active.assertActive()
       return {
         content,
         method: selected.generator.projection().turns.at(-1)?.method ?? selected.method
       }
     } finally {
       active.generator?.dispose()
+      active.generator = undefined
       selected?.generator.dispose()
-      this.active.delete(key)
     }
   }
 

@@ -1,4 +1,4 @@
-import type { ExternalTask } from '../../../shared/taskSources.ts'
+import type { ExternalTask } from '../../../shared/integrations/taskSources/externalTask.ts'
 
 /** How one task source differs from the others. */
 export interface TaskSourceDescriptor {

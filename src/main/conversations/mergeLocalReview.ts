@@ -1,28 +1,22 @@
+import { errorCode } from '../errorCode.ts'
+import { currentBranch, git, gitHubRemotes, headCommit } from '../repository/git.ts'
+import { hasUncommittedChanges } from '../repository/workspaceChanges.ts'
 import { UserFacingError } from '../UserFacingError.ts'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { GitHubWorkspace } from '../repository/GitHubWorkspace.ts'
-
-const execute = promisify(execFile)
-
-type GitRunner = (args: string[]) => Promise<{ stdout: string; stderr: string }>
 
 async function verifyLocalCheckout(
-  git: GitRunner,
-  workspace: GitHubWorkspace,
   repository: string,
   sourceBranch: string,
   expectedHead?: string
 ): Promise<string> {
-  if ((await workspace.remotes(repository)).length)
+  if ((await gitHubRemotes(repository)).length)
     throw new UserFacingError(
       'This Project has a valid GitHub remote. Open the pull request details instead.'
     )
-  const branch = (await git(['branch', '--show-current'])).stdout.trim()
-  const status = (await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'])).stdout
-  const head = (await git(['rev-parse', '--verify', 'HEAD^{commit}'])).stdout.trim()
+  const branch = await currentBranch(repository)
+  const changed = await hasUncommittedChanges(repository)
+  const head = await headCommit(repository)
   if (expectedHead !== undefined) {
-    if (branch !== sourceBranch || head !== expectedHead || status)
+    if (branch !== sourceBranch || head !== expectedHead || changed)
       throw new UserFacingError(
         'The Project repository changed during Review completion. Inspect it and retry.'
       )
@@ -32,7 +26,7 @@ async function verifyLocalCheckout(
     throw new UserFacingError(
       `Check out the Work Item's source branch (${sourceBranch}) before completing Review.`
     )
-  if (status)
+  if (changed)
     throw new UserFacingError(
       'The Project repository has uncommitted changes. Commit or discard them before completing Review.'
     )
@@ -48,13 +42,11 @@ export async function mergeLocalReview(
     throw new UserFacingError(
       'The Work Item has no recorded source branch. Merge its changes manually.'
     )
-  const git: GitRunner = (args) => execute('git', args, { cwd: repository, windowsHide: true })
-  const workspace = new GitHubWorkspace()
-  const head = await verifyLocalCheckout(git, workspace, repository, sourceBranch)
+  const head = await verifyLocalCheckout(repository, sourceBranch)
   try {
-    await git(['merge-tree', '--write-tree', head, commit])
+    await git(repository, ['merge-tree', '--write-tree', head, commit])
   } catch (error) {
-    if (Number((error as NodeJS.ErrnoException).code) !== 1)
+    if (errorCode(error) !== 1)
       throw new UserFacingError(
         'Could not check the local merge. Check the Git installation and repository, then retry.'
       )
@@ -62,9 +54,9 @@ export async function mergeLocalReview(
       'The Work Item cannot be merged cleanly into its source branch. Resolve the merge manually, then retry Review completion.'
     )
   }
-  await verifyLocalCheckout(git, workspace, repository, sourceBranch, head)
+  await verifyLocalCheckout(repository, sourceBranch, head)
   try {
-    await git(['merge', '--no-edit', '--', commit])
+    await git(repository, ['merge', '--no-edit', '--', commit])
   } catch {
     throw new UserFacingError(
       'The local merge failed. Inspect the Project repository and resolve any merge before retrying.'

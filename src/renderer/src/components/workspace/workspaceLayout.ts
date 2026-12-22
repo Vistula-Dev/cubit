@@ -1,4 +1,9 @@
-import type { SplitSide, WorkspaceGroup, WorkspaceLayout, WorkspaceSplit } from './workspaceTabs'
+import type {
+  SplitSide,
+  WorkspaceGroup,
+  WorkspaceLayout,
+  WorkspaceSplit
+} from '../../models/workspaceTabs'
 
 export interface WorkspaceBounds {
   left: number

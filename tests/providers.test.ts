@@ -18,7 +18,7 @@ import {
   codexInitializeParams,
   loginStartSchema,
   modelsPageSchema
-} from '../src/main/providers/protocol.ts'
+} from '../src/main/providers/runtimeMessages.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { openProviderStore } from './support/providerStore.ts'
 import { AgentRunSlot } from '../src/main/AgentRunSlot.ts'

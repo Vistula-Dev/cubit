@@ -7,9 +7,9 @@ import {
   type WorkspaceLayout,
   type WorkspaceSession,
   type WorkspaceTab
-} from './workspaceTabs.ts'
+} from '../../models/workspaceTabs.ts'
 import { workspaceRegions } from './workspaceLayout.ts'
-import type { SplitSide } from './workspaceTabs.ts'
+import type { SplitSide } from '../../models/workspaceTabs.ts'
 
 export type WorkspacePreset = 'single' | 'columns' | 'rows' | 'threeColumns' | 'grid'
 export type TabCloseScope = 'tab' | 'others' | 'right' | 'all' | 'group'

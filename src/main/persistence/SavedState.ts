@@ -1,14 +1,14 @@
-import type { WorkItemData } from '../../shared/projects.ts'
-import type { PersistenceError } from '../persistence/AtomicJsonFile.ts'
+import type { Project, WorkItemData } from '../../shared/projects.ts'
+import type { PersistenceError } from './AtomicJsonFile.ts'
 import type {
   PersistedAppState,
   PersistenceResult,
   PersistenceService
-} from '../persistence/PersistenceService.ts'
+} from './PersistenceService.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 
-/** Saved state access for workflows, which report failures by throwing. */
-export class WorkItemStore {
+/** The saved state for services, which report failures by throwing. */
+export class SavedState {
   private readonly persistence: PersistenceService
 
   constructor(persistence: PersistenceService) {
@@ -21,10 +21,16 @@ export class WorkItemStore {
     return result.value
   }
 
-  async item(id: string): Promise<WorkItemData> {
+  async item(id: string | null): Promise<WorkItemData> {
     const item = (await this.state()).workItems.find((candidate) => candidate.id === id)
     if (!item) throw new UserFacingError('Work Item was not found.')
     return item
+  }
+
+  async project(id: string | null): Promise<Project> {
+    const project = (await this.state()).projects.find((candidate) => candidate.id === id)
+    if (!project) throw new UserFacingError('Project was not found.')
+    return project
   }
 
   async save(

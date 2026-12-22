@@ -1,7 +1,7 @@
 import { ActionIcon, Menu } from '@mantine/core'
 import { DotsThreeIcon } from '@phosphor-icons/react'
 import { workspaceGroups, type SplitSide, type WorkspaceGroup } from '../../models/workspaceTabs'
-import type { WorkspacePreset } from '../../models/workspaceActions'
+import type { WorkspacePreset } from './workspaceActions'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
 import { WorkspaceMenuItem as ArrangeItem, WorkspaceSplitActions } from './WorkspaceTabMenu'
 

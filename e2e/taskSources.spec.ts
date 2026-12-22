@@ -5,7 +5,7 @@ import { expect } from '@playwright/test'
 import type { WorkItemData } from '../src/shared/projects'
 import { changeClickUpJourney, installClickUpJourney } from './support/clickupJourney'
 import type { ClickUpReply, ClickUpRequest } from '../src/shared/integrations/clickup/contracts'
-import type { TaskSourceBinding } from '../src/shared/taskSources'
+import type { TaskSourceBinding } from '../src/shared/integrations/taskSources/externalTask'
 import { app, page, test } from './support/app'
 import { createAndOpenProject, createWorkItem, openProjectSection } from './support/steps'
 

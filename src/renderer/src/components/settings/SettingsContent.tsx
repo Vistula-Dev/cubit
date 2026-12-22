@@ -8,7 +8,7 @@ import { FileTypeIcon } from '../FileViewerRow'
 import { DeleteConfirmationControl } from '../DeleteConfirmationControl'
 import { usePreferenceDraft, type PreferenceDraft } from './usePreferenceDraft'
 import { PreferenceControl } from './PreferenceControl'
-import { preferenceFields, type PreferenceField } from '../../models/preferenceFields'
+import { preferenceFields, type PreferenceField } from './preferenceFields'
 import { SettingsJson, settingsButtonClass as buttonClass } from './SettingsJson'
 
 type PreferenceCategory = 'general' | 'appearance' | 'agents' | 'terminal'

@@ -1,3 +1,4 @@
+import { errorCode } from '../errorCode.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { createHash } from 'node:crypto'
 import { open, realpath } from 'node:fs/promises'
@@ -129,7 +130,7 @@ async function capture(
   try {
     declaration = declarationSchema.parse(JSON.parse(await boundedRead(root, manifest, 16_384)))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
+    if (errorCode(error) !== 'ENOENT') throw error
   }
   const queue = [
     resolve(skill.path),

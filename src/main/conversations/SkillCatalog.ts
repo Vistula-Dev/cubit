@@ -5,7 +5,7 @@ import type {
   ConversationSkillsEvent
 } from '../../shared/conversations.ts'
 import type { InstalledSkill } from '../../shared/skillMethods.ts'
-import { skillsListSchema } from '../providers/protocol.ts'
+import { skillsListSchema } from '../providers/runtimeMessages.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import type { ConversationDirectories } from './ConversationDirectories.ts'
 import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
@@ -65,7 +65,7 @@ export class SkillCatalog {
     ])
     const known = this.entries.get(key)
     if (known && !options.reload) return known.skills
-    const { process } = await this.dependencies.connect(new AbortController().signal, target)
+    const { process } = await this.dependencies.connect(target, new AbortController().signal)
     this.watch(process)
     const skills = await this.read(process, directory, options.reload ?? false)
     this.tools.set(skills, await runtimeSkillTools(process))

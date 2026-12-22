@@ -7,13 +7,13 @@ import {
 import type { ConversationModelTarget } from '../../shared/conversations.ts'
 import type { ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
-import type { RuntimeCommandExecution } from '../providers/protocol.ts'
+import type { RuntimeCommandExecution } from '../providers/runtimeMessages.ts'
 import { runReadOnly, type ReadOnlyConnection } from '../providers/readOnlyRun.ts'
 import {
   buildDifficultyEstimateResultPrompt,
   buildDifficultyEstimateInspectionPrompt,
   difficultyEstimateInstructions
-} from './difficultyEstimatePrompt.ts'
+} from './prompts/difficultyEstimatePrompt.ts'
 
 export interface DifficultyEstimateInput {
   cwd: string

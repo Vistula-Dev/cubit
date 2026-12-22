@@ -12,7 +12,7 @@ import {
   taskSourceBindingSchema,
   mappedTaskStatus,
   type TaskSourceBinding
-} from '../../../shared/taskSources.ts'
+} from '../../../shared/integrations/taskSources/externalTask.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../../shared/planning.ts'

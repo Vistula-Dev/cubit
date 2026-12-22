@@ -36,7 +36,7 @@ import {
   expandPath,
   providerEnvironment
 } from './discovery.ts'
-import { findHarnessUpdate, installHarnessUpdate } from './HarnessUpdates.ts'
+import { findHarnessUpdate, installHarnessUpdate } from './ProviderUpdates.ts'
 import { checkLmStudio, readLmStudioModelMetadata } from './local/lmStudio.ts'
 import { checkOllama, readOllamaModelMetadata } from './local/ollama.ts'
 import { OwnedProcess } from './OwnedProcess.ts'
@@ -48,7 +48,7 @@ import {
   codexInitializeParams,
   initializeSchema,
   loginStartSchema
-} from './protocol.ts'
+} from './runtimeMessages.ts'
 import type { ReadOnlyConnection } from './readOnlyRun.ts'
 import type { RuntimeConnection } from './RuntimeConnection.ts'
 
@@ -196,8 +196,8 @@ export class ProviderManager {
   }
 
   async connectConversation(
-    signal: AbortSignal,
-    target: ConversationModelTarget | null
+    target: ConversationModelTarget | null,
+    signal: AbortSignal
   ): Promise<RuntimeConnection> {
     if (!target) throw new UserFacingError('Select an available Model Target.')
     await this.requireModel(target, signal)

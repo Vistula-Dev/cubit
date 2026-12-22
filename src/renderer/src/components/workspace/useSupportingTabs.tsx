@@ -13,12 +13,7 @@ import {
   moveTab,
   type WorkspaceSession
 } from '../../models/workspaceTabs'
-import {
-  closeCandidates,
-  closeWorkspaceTabs,
-  pinTab,
-  reopenTab
-} from '../../models/workspaceActions'
+import { closeCandidates, closeWorkspaceTabs, pinTab, reopenTab } from './workspaceActions'
 import type { TabStripControls } from './WorkspaceTabs'
 
 export function useSupportingTabs(

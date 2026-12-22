@@ -1,6 +1,7 @@
-import { UserFacingError } from '../UserFacingError.ts'
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { executionInputContext, type ExecutionInput } from '../../shared/executionInput.ts'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import {
   implementationPlanSchema,
   implementationPlanSections
@@ -11,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import {
   getAttachmentPolicy,
-  validateAttachments,
+  attachmentsIssue,
   type AttachmentPolicy
 } from '../../shared/attachmentPolicy.ts'
 import {
@@ -38,16 +39,76 @@ import {
   turnStartSchema,
   type RuntimeActivityItem,
   type ElicitationRequestedSchema
-} from './protocol.ts'
-import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
-import type { ConnectRuntime } from './RuntimeConnection.ts'
-import { isInsideWorkspace } from './runtimeProtocol.ts'
-import type { ExecutionProfile } from '../../shared/implementationRuns.ts'
-import { cubitMethodInstructions, type SkillMethod } from '../../shared/skillMethods.ts'
+} from '../providers/runtimeMessages.ts'
+import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
+import type { ConnectRuntime, RuntimeConnection } from '../providers/RuntimeConnection.ts'
+import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
+import {
+  cubitMethodInstructions,
+  methodInputs,
+  type SkillMethod
+} from '../../shared/skillMethods.ts'
 
 type ChangeListener = (conversation: Conversation) => Promise<void> | void
-const implementationInstructions = `Implement through an iterative conversation. Work only inside the current Git worktree. Stay on its primary branch; temporary branches are allowed for complex work, but return to the primary branch with one HEAD before presenting changes. Never create commits: the application commits only when the user accepts the implementation. Never modify, merge, rebase, or check out a branch used by another worktree. Never interact with Git remotes, publish, deploy, or cause external side effects through tools or MCPs. You may read files outside the repository, but never create, edit, or remove them. Follow repository instructions unless they conflict with these boundaries. For turns lasting longer than two minutes, provide brief progress updates at least once a minute explaining actual work and any blockers. Stop cleanly when interrupted.`
 
+/** One message to an agent and everything that decides how its Turn runs. */
+export interface TurnRequest {
+  prompt: string
+  cwd: string
+  connect: ConnectRuntime
+  /** The one source of what the agent may do. */
+  permission: ConversationPermission
+  /** The Work Item Run that this Turn belongs to. */
+  run?: { id: string; target: ConversationModelTarget }
+  /** Skills that the user mentioned, used when no method dispatches its own. */
+  skills?: SkillInput[]
+  method?: SkillMethod
+  validateMethod?: () => Promise<void>
+  executionInput?: ExecutionInput
+  newAttempt?: boolean
+  planningIsAbsurd?: boolean
+  developerInstructions?: string
+  promptOrigin?: 'injected'
+  attachments?: ConversationAttachment[]
+  attachmentPolicy?: AttachmentPolicy
+  saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>
+}
+
+type SkillInput = ConversationSkill & { path: string }
+type TurnInput =
+  | { type: 'skill'; name: string; path: string }
+  | { type: 'text'; text: string }
+  | { type: 'image' | 'audio'; url: string }
+
+type ApprovalRequest = Extract<
+  z.infer<typeof runtimeMessageSchema>,
+  { id: string | number; params: { turnId: string } }
+>
+type ApprovalDecision = 'approve' | 'remembered' | 'ask' | 'decline'
+
+const approvalStatuses = {
+  approve: 'completed',
+  remembered: 'completed',
+  ask: 'pending',
+  decline: 'declined'
+} as const satisfies Record<ApprovalDecision, ConversationActivity['status']>
+
+const agentOutputSchema = z.union([
+  z.object({ method: z.literal('item/agentMessage/delta') }),
+  z.object({
+    method: z.literal('item/completed'),
+    params: z.object({ item: z.object({ type: z.enum(['plan', 'agentMessage']) }) })
+  })
+])
+
+interface OpenThread {
+  connection: RuntimeConnection
+  threadId: string
+  /** The provider lost its session, so the prompt must repeat the retained history. */
+  restoredFromHistory: boolean
+}
+
+/** Owns one Conversation record and the agent Turns that extend it. */
 export class RuntimeConversation {
   readonly id: string
   readonly projectId: string | null
@@ -153,223 +214,23 @@ export class RuntimeConversation {
     }
   }
 
-  async send(
-    prompt: string,
-    cwd: string,
-    connect: ConnectRuntime,
-    skills: Array<ConversationSkill & { path: string }> = [],
-    governed?: { runId: string; profile: ExecutionProfile; promptOrigin?: 'injected' },
-    options: {
-      executionInput?: ExecutionInput
-      method?: SkillMethod
-      validateMethod?: () => Promise<void>
-      newAttempt?: boolean
-      planningIsAbsurd?: boolean
-      developerInstructions?: string
-      promptOrigin?: 'injected'
-      permission?: ConversationPermission
-      attachments?: ConversationAttachment[]
-      attachmentPolicy?: AttachmentPolicy
-      saveAttachments?: (turnId: string, attachments: ConversationAttachment[]) => Promise<void>
-    } = {}
-  ): Promise<void> {
+  async send(request: TurnRequest): Promise<void> {
     if (this.active) throw new UserFacingError('A Conversation Turn is already active.')
     await this.finishing?.catch(() => undefined)
     this.finishing = undefined
     await this.pendingProcessStop
     this.pendingProcessStop = undefined
-    const now = new Date().toISOString()
-    const turn: ConversationTurnRecord = {
-      id: randomUUID(),
-      messages: [this.message('user', prompt, now)],
-      activities: [],
-      ...(options.executionInput
-        ? { executionInput: structuredClone(options.executionInput) }
-        : {}),
-      ...(options.method ? { method: { ...options.method, dispatched: [] } } : {}),
-      promptOrigin: governed?.promptOrigin ?? options.promptOrigin ?? 'user',
-      attachmentNames: options.attachments?.map(({ name }) => name) ?? [],
-      attachmentMimeTypes: options.attachments?.map(({ mimeType }) => mimeType) ?? [],
-      runId: governed?.runId ?? null,
-      status: 'starting',
-      error: null,
-      createdAt: now,
-      updatedAt: now
-    }
-    this.record.turns.push(turn)
-    if (this.record.turns.length === 1 && !this.record.titleIsCustom)
-      this.record.title = conversationTitleFromPrompt(prompt)
-    this.record.selectedTurnId = turn.id
-    this.record.status = 'starting'
-    this.record.error = null
-    this.record.provider.turnId = null
-    if (options.newAttempt || (governed && this.record.turns.at(-2)?.runId !== governed.runId))
-      this.record.provider.threadId = null
-    if (this.permissionRunId !== governed?.runId) this.runPermissions.clear()
-    this.permissionRunId = governed?.runId
-    this.turnDirectory = cwd
-    this.turnPermission = options.permission ?? (governed ? 'allowAll' : 'restricted')
-    this.outputLimitExceeded = false
-    this.assistantItems.clear()
-    this.assistantItemPhases.clear()
-    this.finalAssistantItemId = undefined
-    this.planError = undefined
-    this.planningIsAbsurd = options.planningIsAbsurd ?? false
-    this.stopError = undefined
-    this.touch(now)
-    this.stopping = false
-    this.terminal = new Promise((resolve) => {
-      this.resolveTerminal = resolve
-    })
-    this.ready = new Promise((resolve) => {
-      this.resolveReady = resolve
-    })
+    const turn = this.beginTurn(request)
     const startupController = new AbortController()
     this.startupController = startupController
+    const { signal } = startupController
 
     try {
-      const attachmentInputs: Array<{ type: 'image' | 'audio'; url: string }> = []
-      const attachmentPaths: string[] = []
-      if (options.attachments?.length) {
-        const issue = validateAttachments(
-          options.attachments.map((attachment) => ({
-            name: attachment.name,
-            mimeType: attachment.mimeType,
-            size: Buffer.byteLength(attachment.data, 'base64')
-          })),
-          options.attachmentPolicy ?? getAttachmentPolicy()
-        )
-        if (issue) throw new UserFacingError(issue)
-        await options.saveAttachments?.(turn.id, options.attachments)
-        this.attachmentDirectory = await mkdtemp(join(tmpdir(), 'cubit-attachment-'))
-        for (const [index, attachment] of options.attachments.entries()) {
-          const bytes = Buffer.from(attachment.data, 'base64')
-          if (attachment.mimeType.startsWith('image/'))
-            attachmentInputs.push({
-              type: 'image',
-              url: `data:${attachment.mimeType};base64,${attachment.data}`
-            })
-          else {
-            const path = join(this.attachmentDirectory, `${index}-${basename(attachment.name)}`)
-            await writeFile(path, bytes)
-            attachmentPaths.push(path)
-          }
-        }
-      }
+      const attachments = await this.prepareAttachments(turn.id, request)
       await this.changed()
-      let restoredFromHistory = false
-      const { connection, threadId } = await (async () => {
-        for (let attempt = 0; ; attempt++) {
-          try {
-            const connection = await connect(
-              startupController.signal,
-              governed?.profile.target ?? this.record.target
-            )
-            this.attachProcess(connection.process)
-            const policy = {
-              cwd,
-              sandbox:
-                options.permission === 'restricted'
-                  ? 'read-only'
-                  : (governed?.profile.accessScope ??
-                    (options.permission ? 'workspace-write' : 'read-only')),
-              approvalPolicy:
-                options.permission && options.permission !== 'restricted' ? 'on-request' : 'never',
-              serviceName: 'cubit',
-              developerInstructions: [
-                options.developerInstructions ??
-                  (governed ? implementationInstructions : undefined),
-                cubitMethodInstructions
-              ]
-                .filter(Boolean)
-                .join('\n\n'),
-              ...(connection.model ? { model: connection.model } : {}),
-              ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {})
-            }
-            const { thread } = await connection.process.request(
-              this.record.provider.threadId ? 'thread/resume' : 'thread/start',
-              this.record.provider.threadId
-                ? { ...policy, threadId: this.record.provider.threadId }
-                : policy,
-              threadStartSchema,
-              15000,
-              startupController.signal
-            )
-            this.record.provider.threadId = thread.id
-            await this.changed()
-            return { connection, threadId: thread.id }
-          } catch (error) {
-            await this.pendingProcessStop
-            if (attempt > 0 || !this.active || startupController.signal.aborted) throw error
-            if (this.record.provider.threadId) {
-              this.record.provider.threadId = null
-              restoredFromHistory = true
-            }
-          }
-        }
-      })()
-      const contextPrompt = prompt + executionInputContext(turn.executionInput)
-      const turnPrompt = restoredFromHistory
-        ? `The provider session was lost. Continue using this retained conversation history, preserving existing work.\n\n${this.record.turns
-            .slice(0, -1)
-            .map((previous) =>
-              previous.messages.map(({ role, content }) => `${role}: ${content}`).join('\n')
-            )
-            .join('\n\n')
-            .slice(-100_000)}\n\nCurrent request:\n${contextPrompt}`
-        : contextPrompt
-      await options.validateMethod?.()
-      const started = await connection.process.request(
-        'turn/start',
-        {
-          threadId,
-          approvalPolicy:
-            this.turnPermission === 'restricted' || this.turnPermission === 'allowAll'
-              ? 'never'
-              : 'on-request',
-          sandboxPolicy:
-            this.turnPermission === 'restricted'
-              ? { type: 'readOnly', networkAccess: false }
-              : {
-                  type: 'workspaceWrite',
-                  writableRoots: [cwd],
-                  networkAccess: false,
-                  excludeTmpdirEnvVar: true,
-                  excludeSlashTmp: true
-                },
-          input: [
-            ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
-            {
-              type: 'text',
-              text: attachmentPaths.length
-                ? `${turnPrompt}\n\nAttached files:\n${attachmentPaths.join('\n')}`
-                : turnPrompt
-            },
-            ...attachmentInputs
-          ],
-          ...(connection.model ? { model: connection.model } : {}),
-          ...(connection.effort ? { effort: connection.effort } : {})
-        },
-        turnStartSchema,
-        15000,
-        startupController.signal
-      )
-      this.record.provider.turnId = started.turn.id
-      if (turn.method) turn.method.dispatched = skills.map(({ id }) => id)
-      await this.changed()
-      this.resolveReady?.()
-      if (started.turn.status === 'inProgress') {
-        if (turn.status === 'starting') {
-          turn.status = 'active'
-          this.record.status = 'active'
-          this.touch()
-          await this.changed()
-        }
-      } else
-        await this.finish(
-          started.turn.status,
-          started.turn.status === 'failed' ? 'Agent Runtime Turn failed.' : null
-        )
+      const thread = await this.openThread(request, signal)
+      await request.validateMethod?.()
+      await this.startTurn(turn, request, thread, attachments, signal)
     } catch (error) {
       this.resolveReady?.()
       await this.finish(
@@ -490,6 +351,189 @@ export class RuntimeConversation {
     this.process = undefined
   }
 
+  /** Adds the Turn to the record and forgets everything that belonged to the previous one. */
+  private beginTurn(request: TurnRequest): ConversationTurnRecord {
+    const { prompt, run, attachments = [], executionInput, method } = request
+    const now = new Date().toISOString()
+    const turn: ConversationTurnRecord = {
+      id: randomUUID(),
+      messages: [this.message('user', prompt, now)],
+      activities: [],
+      ...(executionInput ? { executionInput: structuredClone(executionInput) } : {}),
+      ...(method ? { method: { ...method, dispatched: [] } } : {}),
+      promptOrigin: request.promptOrigin ?? 'user',
+      attachmentNames: attachments.map(({ name }) => name),
+      attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType),
+      runId: run?.id ?? null,
+      status: 'starting',
+      error: null,
+      createdAt: now,
+      updatedAt: now
+    }
+    this.record.turns.push(turn)
+    if (this.record.turns.length === 1 && !this.record.titleIsCustom)
+      this.record.title = conversationTitleFromPrompt(prompt)
+    this.record.selectedTurnId = turn.id
+    this.record.status = 'starting'
+    this.record.error = null
+    this.record.provider.turnId = null
+    if (request.newAttempt || (run && this.record.turns.at(-2)?.runId !== run.id))
+      this.record.provider.threadId = null
+    if (this.permissionRunId !== run?.id) this.runPermissions.clear()
+    this.permissionRunId = run?.id
+    this.turnDirectory = request.cwd
+    this.turnPermission = request.permission
+    this.outputLimitExceeded = false
+    this.assistantItems.clear()
+    this.assistantItemPhases.clear()
+    this.finalAssistantItemId = undefined
+    this.planError = undefined
+    this.planningIsAbsurd = request.planningIsAbsurd ?? false
+    this.stopError = undefined
+    this.stopping = false
+    this.touch(now)
+    this.terminal = new Promise((resolve) => {
+      this.resolveTerminal = resolve
+    })
+    this.ready = new Promise((resolve) => {
+      this.resolveReady = resolve
+    })
+    return turn
+  }
+
+  /** Checks and saves attachments. Images are sent inline and other files by their path. */
+  private async prepareAttachments(
+    turnId: string,
+    { attachments, attachmentPolicy = getAttachmentPolicy(), saveAttachments }: TurnRequest
+  ): Promise<{ inputs: TurnInput[]; paths: string[] }> {
+    const inputs: TurnInput[] = []
+    const paths: string[] = []
+    if (!attachments?.length) return { inputs, paths }
+    const issue = attachmentsIssue(
+      attachments.map(({ name, mimeType, data }) => ({
+        name,
+        mimeType,
+        size: Buffer.byteLength(data, 'base64')
+      })),
+      attachmentPolicy
+    )
+    if (issue) throw new UserFacingError(issue)
+    await saveAttachments?.(turnId, attachments)
+    this.attachmentDirectory = await mkdtemp(join(tmpdir(), 'cubit-attachment-'))
+    for (const [index, { name, mimeType, data }] of attachments.entries()) {
+      if (mimeType.startsWith('image/')) {
+        inputs.push({ type: 'image', url: `data:${mimeType};base64,${data}` })
+        continue
+      }
+      const path = join(this.attachmentDirectory, `${index}-${basename(name)}`)
+      await writeFile(path, Buffer.from(data, 'base64'))
+      paths.push(path)
+    }
+    return { inputs, paths }
+  }
+
+  /** Resumes the provider thread, or starts a new one if there is none or it was lost. */
+  private async openThread(request: TurnRequest, signal: AbortSignal): Promise<OpenThread> {
+    let restoredFromHistory = false
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const connection = await request.connect(request.run?.target ?? this.record.target, signal)
+        this.attachProcess(connection.process)
+        const { threadId } = this.record.provider
+        const { thread } = await connection.process.request(
+          threadId ? 'thread/resume' : 'thread/start',
+          {
+            cwd: request.cwd,
+            sandbox: request.permission === 'restricted' ? 'read-only' : 'workspace-write',
+            approvalPolicy: approvalPolicy(request.permission),
+            serviceName: 'cubit',
+            developerInstructions: [request.developerInstructions, cubitMethodInstructions]
+              .filter(Boolean)
+              .join('\n\n'),
+            ...(connection.model ? { model: connection.model } : {}),
+            ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {}),
+            ...(threadId ? { threadId } : {})
+          },
+          threadStartSchema,
+          15000,
+          signal
+        )
+        this.record.provider.threadId = thread.id
+        await this.changed()
+        return { connection, threadId: thread.id, restoredFromHistory }
+      } catch (error) {
+        await this.pendingProcessStop
+        if (attempt > 0 || !this.active || signal.aborted) throw error
+        if (this.record.provider.threadId) {
+          this.record.provider.threadId = null
+          restoredFromHistory = true
+        }
+      }
+    }
+  }
+
+  private async startTurn(
+    turn: ConversationTurnRecord,
+    request: TurnRequest,
+    { connection, threadId, restoredFromHistory }: OpenThread,
+    attachments: { inputs: TurnInput[]; paths: string[] },
+    signal: AbortSignal
+  ): Promise<void> {
+    const current = request.prompt + executionInputContext(turn.executionInput)
+    const prompt = restoredFromHistory
+      ? promptWithHistory(this.record.turns.slice(0, -1), current)
+      : current
+    const skills = request.method ? methodInputs(request.method) : (request.skills ?? [])
+    const input: TurnInput[] = [
+      ...skills.map(({ name, path }) => ({ type: 'skill' as const, name, path })),
+      {
+        type: 'text',
+        text: attachments.paths.length
+          ? `${prompt}\n\nAttached files:\n${attachments.paths.join('\n')}`
+          : prompt
+      },
+      ...attachments.inputs
+    ]
+    const started = await connection.process.request(
+      'turn/start',
+      {
+        threadId,
+        approvalPolicy: approvalPolicy(request.permission),
+        sandboxPolicy:
+          request.permission === 'restricted'
+            ? { type: 'readOnly', networkAccess: false }
+            : {
+                type: 'workspaceWrite',
+                writableRoots: [request.cwd],
+                networkAccess: false,
+                excludeTmpdirEnvVar: true,
+                excludeSlashTmp: true
+              },
+        input,
+        ...(connection.model ? { model: connection.model } : {}),
+        ...(connection.effort ? { effort: connection.effort } : {})
+      },
+      turnStartSchema,
+      15000,
+      signal
+    )
+    this.record.provider.turnId = started.turn.id
+    if (turn.method) turn.method.dispatched = skills.map(({ id }) => id)
+    await this.changed()
+    this.resolveReady?.()
+    if (started.turn.status !== 'inProgress')
+      await this.finish(
+        started.turn.status,
+        started.turn.status === 'failed' ? 'Agent Runtime Turn failed.' : null
+      )
+    else if (turn.status === 'starting') {
+      turn.status = 'active'
+      this.record.status = 'active'
+      this.touch()
+      await this.changed()
+    }
+  }
+
   private attachProcess(process: AgentRuntimeProcess): void {
     if (this.process === process) return
     this.unsubscribe?.()
@@ -500,22 +544,8 @@ export class RuntimeConversation {
   private receive(value: unknown): boolean {
     const parsed = runtimeMessageSchema.safeParse(value)
     if (!parsed.success) {
-      if (
-        typeof value === 'object' &&
-        value !== null &&
-        'method' in value &&
-        (value.method === 'item/agentMessage/delta' ||
-          (value.method === 'item/completed' &&
-            'params' in value &&
-            typeof value.params === 'object' &&
-            value.params !== null &&
-            'item' in value.params &&
-            typeof value.params.item === 'object' &&
-            value.params.item !== null &&
-            'type' in value.params.item &&
-            (value.params.item.type === 'plan' || value.params.item.type === 'agentMessage')))
-      )
-        runtimeMessageSchema.parse(value)
+      // Losing part of the answer would leave a Turn that looks complete but is not.
+      if (isAgentOutput(value)) throw parsed.error
       return false
     }
     const message = parsed.data
@@ -580,7 +610,7 @@ export class RuntimeConversation {
             : 'The agent returned an empty or oversized implementation plan. Ask it to generate the plan again.'
           turn.implementationPlan = plan.success ? plan.data : undefined
           this.touch()
-          void this.changed().catch((error: unknown) => this.persistFailure(error))
+          this.changedInBackground()
         }
       } else if (item.type === 'webSearch') {
         if (completed && item.results) this.recordSearchResults(item.results)
@@ -620,47 +650,55 @@ export class RuntimeConversation {
       return true
     }
     if (!('id' in message)) return false
-    const mode = this.turnPermission
-    const command = message.method === 'item/commandExecution/requestApproval'
-    const fileChange = message.method === 'item/fileChange/requestApproval'
-    // A file change names no path, so allowing it for the Run covers every change in the workspace.
-    const permissionKey = command
-      ? JSON.stringify([message.params.cwd, message.params.commandActions])
-      : fileChange
-        ? 'fileChange'
-        : ''
-    const directory = resolve(this.turnDirectory, message.params.cwd ?? '')
-    const safe =
-      command &&
-      Boolean(message.params.commandActions?.length) &&
-      message.params.commandActions!.every(
-        (action) =>
-          action.type !== 'unknown' &&
-          isInsideWorkspace(this.turnDirectory, resolve(directory, action.path ?? ''))
-      )
-    const remembered =
-      mode !== 'restricted' && this.runPermissions.has(permissionKey) && Boolean(permissionKey)
-    const autoApprove =
-      mode !== 'restricted' &&
-      ((fileChange && mode !== 'alwaysAsk') ||
-        (command && (mode === 'allowAll' || (mode === 'allowSafe' && safe))))
-    const allowed = !remembered && !autoApprove && mode !== 'restricted' && (command || fileChange)
+    this.answerApproval(message)
+    return true
+  }
+
+  /** Approves or declines a request by the permission of the Turn, or asks the user. */
+  private answerApproval(message: ApprovalRequest): void {
+    const decision = this.decideApproval(message)
+    const userInput = message.method === 'item/tool/requestUserInput'
     const activity = this.addActivity(
       String(message.id),
-      message.method === 'item/tool/requestUserInput' ? 'userInput' : 'permission',
-      remembered || autoApprove ? 'completed' : allowed ? 'pending' : 'declined',
-      message.method === 'item/tool/requestUserInput'
+      userInput ? 'userInput' : 'permission',
+      approvalStatuses[decision],
+      userInput
         ? 'External tool request declined'
-        : remembered
+        : decision === 'remembered'
           ? 'Permission requested · Allowed for Run'
           : 'Permission requested',
       message.params.reason ?? stringifyDetail(message.params)
     )
-    if (activity?.status === 'pending')
-      this.pendingPermissions.set(activity.id, { requestId: message.id, key: permissionKey })
-    else if (remembered || autoApprove) this.process?.approve(message.id)
+    if (decision === 'ask' && activity)
+      this.pendingPermissions.set(activity.id, {
+        requestId: message.id,
+        key: permissionKey(message)
+      })
+    else if (decision === 'approve' || decision === 'remembered') this.process?.approve(message.id)
     else this.process?.decline(message.id)
-    return true
+  }
+
+  private decideApproval(message: ApprovalRequest): ApprovalDecision {
+    const mode = this.turnPermission
+    const command = message.method === 'item/commandExecution/requestApproval'
+    const fileChange = message.method === 'item/fileChange/requestApproval'
+    if (mode === 'restricted' || (!command && !fileChange)) return 'decline'
+    if (this.runPermissions.has(permissionKey(message))) return 'remembered'
+    if (mode === 'alwaysAsk') return 'ask'
+    return fileChange || mode === 'allowAll' || this.staysInWorkspace(message) ? 'approve' : 'ask'
+  }
+
+  /** Whether every action of a command is understood and reads only inside the workspace. */
+  private staysInWorkspace({ params: { cwd, commandActions } }: ApprovalRequest): boolean {
+    const directory = resolve(this.turnDirectory, cwd ?? '')
+    return (
+      !!commandActions?.length &&
+      commandActions.every(
+        (action) =>
+          action.type !== 'unknown' &&
+          isInsideWorkspace(this.turnDirectory, resolve(directory, action.path ?? ''))
+      )
+    )
   }
 
   private mergeSearchResults(turn: ConversationTurnRecord, results: unknown[]): boolean {
@@ -695,7 +733,7 @@ export class RuntimeConversation {
     const turn = this.record.turns.at(-1)
     if (!turn || !this.active || !this.mergeSearchResults(turn, results)) return
     this.touch()
-    void this.changed().catch((error: unknown) => this.persistFailure(error))
+    this.changedInBackground()
   }
 
   private updateAssistantText(itemId: string, text: string, append = false): void {
@@ -719,7 +757,7 @@ export class RuntimeConversation {
     if (assistant) assistant.content = content
     else turn.messages.push(this.message('assistant', content))
     this.touch()
-    void this.changed().catch((error: unknown) => this.persistFailure(error))
+    this.changedInBackground()
   }
 
   private finish(status: 'completed' | 'interrupted' | 'failed', error?: unknown): Promise<void> {
@@ -781,7 +819,7 @@ export class RuntimeConversation {
         !turn.messages.some(({ role, content }) => role === 'assistant' && content.trim())
       )
         turn.messages.push(this.message('assistant', 'Implementation plan created.'))
-      const message = status === 'failed' ? safeError(error) : null
+      const message = status === 'failed' ? turnError(error) : null
       turn.status = status
       turn.error = message
       this.record.status = status
@@ -821,8 +859,11 @@ export class RuntimeConversation {
     this.pendingElicitations.clear()
   }
 
-  private persistFailure(error: unknown): void {
-    if (this.active) void this.stop(error).catch(() => {})
+  /** Saves progress without waiting. A Turn whose progress cannot be saved is stopped. */
+  private changedInBackground(): void {
+    void this.changed().catch((error: unknown) => {
+      if (this.active) void this.stop(error).catch(() => {})
+    })
   }
 
   private async changed(): Promise<void> {
@@ -916,7 +957,7 @@ export class RuntimeConversation {
       activity.updatedAt = new Date().toISOString()
     } else this.upsertActivity(providerItemId, type, 'inProgress', title, detail)
     this.touch()
-    void this.changed().catch((error: unknown) => this.persistFailure(error))
+    this.changedInBackground()
   }
 
   private upsertActivity(
@@ -954,7 +995,7 @@ export class RuntimeConversation {
         updatedAt: now
       })
     this.touch(now)
-    void this.changed().catch((error: unknown) => this.persistFailure(error))
+    this.changedInBackground()
   }
 
   private addActivity(
@@ -979,7 +1020,7 @@ export class RuntimeConversation {
     }
     turn.activities.push(activity)
     this.touch(now)
-    void this.changed().catch((error: unknown) => this.persistFailure(error))
+    this.changedInBackground()
     return activity
   }
 }
@@ -998,14 +1039,36 @@ function matchesSchema(
   })
 }
 
-function safeError(error: unknown): string {
-  return (
-    error instanceof Error
-      ? error.message
-      : typeof error === 'string'
-        ? error
-        : 'Conversation Turn failed.'
-  ).slice(0, 300)
+/** Providers report failures as text; anything thrown is shown only if written for the user. */
+function turnError(error: unknown): string {
+  return typeof error === 'string'
+    ? error.slice(0, 300)
+    : userMessage(error, 'Conversation Turn failed.')
+}
+
+function approvalPolicy(permission: ConversationPermission): 'never' | 'on-request' {
+  return permission === 'restricted' || permission === 'allowAll' ? 'never' : 'on-request'
+}
+
+/** What `allowForRun` remembers about a request. */
+function permissionKey({ method, params }: ApprovalRequest): string {
+  // A file change names no path, so allowing it for the Run covers every change in the workspace.
+  return method === 'item/fileChange/requestApproval'
+    ? 'fileChange'
+    : JSON.stringify([params.cwd, params.commandActions])
+}
+
+/** Whether a message that could not be parsed carries part of the agent's answer. */
+function isAgentOutput(value: unknown): boolean {
+  return agentOutputSchema.safeParse(value).success
+}
+
+function promptWithHistory(turns: ConversationTurnRecord[], request: string): string {
+  const history = turns
+    .map(({ messages }) => messages.map(({ role, content }) => `${role}: ${content}`).join('\n'))
+    .join('\n\n')
+    .slice(-100_000)
+  return `The provider session was lost. Continue using this retained conversation history, preserving existing work.\n\n${history}\n\nCurrent request:\n${request}`
 }
 
 function stringifyDetail(value: unknown): string {

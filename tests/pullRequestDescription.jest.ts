@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { buildPullRequestDescription } from '../src/main/integrations/github/pullRequestDescription.ts'
-import { externalTaskSchema } from '../src/shared/taskSources.ts'
+import { externalTaskSchema } from '../src/shared/integrations/taskSources/externalTask.ts'
 import {
   createWorkItemTimelineEntry,
   type WorkItemTimelineEntry

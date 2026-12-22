@@ -11,7 +11,7 @@ import {
   workspaceRegions,
   type WorkspaceBounds,
   type WorkspaceRegion
-} from '../../models/workspaceLayout'
+} from './workspaceLayout'
 import {
   updateLayout,
   type SplitSide,

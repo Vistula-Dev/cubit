@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { breakdownContentSchema, validateBreakdown } from '../src/shared/ideaDelivery.ts'
+import { breakdownContentSchema, breakdownIssues } from '../src/shared/ideaDelivery.ts'
 
 test('reviewed scope requires covered or explicitly deferred requirements and an acyclic code graph', () => {
   const requirementId = randomUUID()
@@ -21,19 +21,19 @@ test('reviewed scope requires covered or explicitly deferred requirements and an
     tickets: [ticket(first), ticket(second)],
     deferrals: []
   })
-  assert.deepEqual(validateBreakdown(content, [requirementId], [], false), [])
+  assert.deepEqual(breakdownIssues(content, [requirementId], [], false), [])
   content.tickets[1].blockers.push({ ticketId: first, kind: 'code' })
-  assert.deepEqual(validateBreakdown(content, [requirementId], [], true), [])
+  assert.deepEqual(breakdownIssues(content, [requirementId], [], true), [])
   content.tickets[0].blockers.push({ ticketId: second, kind: 'code' })
-  assert.match(validateBreakdown(content, [requirementId], [], true).join(), /cycle/i)
+  assert.match(breakdownIssues(content, [requirementId], [], true).join(), /cycle/i)
   content.tickets[0].blockers = [{ ticketId: randomUUID(), kind: 'code' }]
-  assert.match(validateBreakdown(content, [requirementId], [], true).join(), /unknown blocker/i)
+  assert.match(breakdownIssues(content, [requirementId], [], true).join(), /unknown blocker/i)
   assert.match(
-    validateBreakdown({ tickets: [], deferrals: [] }, [requirementId], [], true).join(),
+    breakdownIssues({ tickets: [], deferrals: [] }, [requirementId], [], true).join(),
     /coverage/i
   )
   assert.deepEqual(
-    validateBreakdown(
+    breakdownIssues(
       { tickets: [], deferrals: [{ requirementId, kind: 'deferred', reason: 'Next version' }] },
       [requirementId],
       [],
@@ -42,7 +42,7 @@ test('reviewed scope requires covered or explicitly deferred requirements and an
     []
   )
   assert.match(
-    validateBreakdown(
+    breakdownIssues(
       { tickets: [], deferrals: [{ requirementId, kind: 'gap', reason: 'Undecided' }] },
       [requirementId],
       [],

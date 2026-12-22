@@ -3,14 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { newRun, WorkItemRuns } from '../src/main/workItems/WorkItemRuns.ts'
-import { WorkItemStore } from '../src/main/workItems/WorkItemStore.ts'
+import { SavedState } from '../src/main/persistence/SavedState.ts'
 
 test('a Run that cannot start gives up its slot even when the failure cannot be saved', async () => {
   const released: string[] = []
   const persistence = {
     update: async () => ({ ok: false, error: { code: 'write_failed', message: 'Disk is full.' } })
   } as unknown as PersistenceService
-  const runs = new WorkItemRuns(new WorkItemStore(persistence), {
+  const runs = new WorkItemRuns(new SavedState(persistence), {
     claim: () => {},
     release: (runId) => released.push(runId),
     changed: async () => {}

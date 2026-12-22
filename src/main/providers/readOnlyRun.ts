@@ -5,14 +5,14 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import { providerNames, type ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
-import { isInsideWorkspace } from './runtimeProtocol.ts'
+import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
 import {
   readOnlyRunMessageSchema,
   emptyResultSchema,
   threadStartSchema,
   turnStartSchema,
   type RuntimeCommandExecution
-} from './protocol.ts'
+} from './runtimeMessages.ts'
 
 /** A runtime for one read-only run; `port` is set when a local server hosts its model. */
 export interface ReadOnlyConnection {

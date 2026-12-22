@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef } from 'react'
-import { adjacentGroup } from '../../models/workspaceActions'
+import { adjacentGroup } from './workspaceActions'
 import { activeTabId, moveTab, workspaceGroups, type SplitSide } from '../../models/workspaceTabs'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
 

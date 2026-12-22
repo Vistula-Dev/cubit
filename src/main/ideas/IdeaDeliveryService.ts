@@ -7,7 +7,7 @@ import {
   type SpecificationRevision
 } from '../../shared/ideas.ts'
 import {
-  validateBreakdown,
+  breakdownIssues,
   type BreakdownRevision,
   type ExecutionMethods,
   type TicketProposal
@@ -16,11 +16,16 @@ import { executionInputContext, type ExecutionInput } from '../../shared/executi
 import { specificationImpact } from '../../shared/specificationImpact.ts'
 import { createWorkItemTimelineEntry } from '../../shared/workItemTimeline.ts'
 import { isPlanningEstimatePending } from '../../shared/planning.ts'
-import { isConversationTurnActive } from '../../shared/conversations.ts'
+import { isConversationTurnActive, type ConversationRecord } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
-import type { PersistedAppState, PersistenceService } from '../persistence/PersistenceService.ts'
-import type { IdeaConversations } from './IdeaConversations.ts'
+import type { ConversationService } from '../conversations/ConversationService.ts'
+import type { PersistedAppState } from '../persistence/PersistenceService.ts'
+import type { SavedState } from '../persistence/SavedState.ts'
+import { appendToTimeline } from '../workItems/WorkItemRuns.ts'
+import { nextOrdering } from '../workItems/workItemCommands.ts'
+import type { ActiveGeneration } from './ActiveGeneration.ts'
 import type { IdeaGeneration } from './IdeaGeneration.ts'
+import { specificationIsStale } from './specificationIsStale.ts'
 
 export type DeliveryRequest = Extract<
   IdeaRequest,
@@ -34,6 +39,13 @@ export type DeliveryRequest = Extract<
       | 'cancelGeneration'
   }
 >
+export const discussionBusyMessage = 'Wait for the Idea discussion to finish before drafting.'
+
+/** The saved Conversations in which an Idea is discussed. */
+export function discussionRecords(state: PersistedAppState, idea: Idea): ConversationRecord[] {
+  return state.conversations.filter(({ id }) => idea.conversationIds.includes(id))
+}
+
 export function isDeliveryRequest(input: IdeaRequest): input is DeliveryRequest {
   return [
     'generateBreakdown',
@@ -55,13 +67,7 @@ function reviewedSpecification(idea: Idea, revisionId: string): SpecificationRev
   const revision = idea.revisions.at(-1)
   if (!revision || revision.id !== revisionId || !revision.reviewedAt)
     throw new UserFacingError('Review the current specification revision first.')
-  if (
-    JSON.stringify(revision.questions) !== JSON.stringify(idea.questions) ||
-    revision.decisions.some(
-      (decision) =>
-        !idea.findings.some((finding) => finding.id === decision.id && finding.status === 'adopted')
-    )
-  )
+  if (specificationIsStale(revision, idea))
     throw new UserFacingError(
       'Decisions or questions changed. Save and review an updated specification.'
     )
@@ -72,7 +78,7 @@ function validateProposal(
   revision: SpecificationRevision,
   ready: boolean
 ): void {
-  const errors = validateBreakdown(
+  const errors = breakdownIssues(
     proposal.content,
     revision.content.requirements.map(({ id }) => id),
     revision.decisions.map(({ id }) => id),
@@ -154,25 +160,32 @@ function workItemFromInput(
   }
 }
 
+/** Turns a reviewed specification into a breakdown and that into Work Items. */
 export class IdeaDeliveryService {
-  constructor(
-    private readonly persistence: PersistenceService,
-    private readonly conversations: IdeaConversations,
-    private readonly generation: IdeaGeneration
-  ) {}
+  private readonly store: SavedState
+  private readonly conversations: ConversationService
+  private readonly generation: IdeaGeneration
 
-  async request(command: DeliveryRequest, assertActive: () => void = () => {}): Promise<IdeaReply> {
+  constructor(store: SavedState, conversations: ConversationService, generation: IdeaGeneration) {
+    this.store = store
+    this.conversations = conversations
+    this.generation = generation
+  }
+
+  async request(command: DeliveryRequest): Promise<IdeaReply> {
     try {
       if (command.action === 'cancelGeneration') {
         await this.generation.cancel(command.ideaId)
       } else if (command.action === 'generateBreakdown') {
-        await this.generate(command, assertActive)
+        await this.generation.run(command.ideaId, 'artifact', (active) =>
+          this.generate(command, active)
+        )
       } else if (command.action === 'createBatch') {
         await this.createBatch(command)
       } else if (command.action === 'adoptSpecification') {
         await this.adopt(command)
       } else {
-        const saved = await this.persistence.update((state) => {
+        await this.store.save((state) => {
           const idea = structuredClone(activeIdea(state, command.ideaId))
           if (command.action === 'saveBreakdown') {
             const revision = reviewedSpecification(idea, command.revisionId)
@@ -213,11 +226,8 @@ export class IdeaDeliveryService {
             value: { ...state, ideas: state.ideas.map((i) => (i.id === idea.id ? idea : i)) }
           }
         })
-        if (!saved.ok) throw new UserFacingError(saved.error.message)
       }
-      const loaded = await this.persistence.load()
-      if (!loaded.ok) throw new UserFacingError(loaded.error.message)
-      return { ok: true, ideas: loaded.value.ideas }
+      return { ok: true, ideas: (await this.store.state()).ideas }
     } catch (error) {
       return {
         ok: false,
@@ -228,15 +238,12 @@ export class IdeaDeliveryService {
 
   private async generate(
     command: Extract<DeliveryRequest, { action: 'generateBreakdown' }>,
-    assertActive: () => void
+    active: ActiveGeneration
   ): Promise<void> {
-    const initial = await this.persistence.load()
-    if (!initial.ok) throw new UserFacingError(initial.error.message)
-    const owner = activeIdea(initial.value, command.ideaId)
-    await this.conversations.flush(owner.conversationIds)
-    const loaded = await this.persistence.load()
-    if (!loaded.ok) throw new UserFacingError(loaded.error.message)
-    const idea = activeIdea(loaded.value, command.ideaId)
+    const owner = activeIdea(await this.store.state(), command.ideaId)
+    await this.conversations.flushIdle(owner.conversationIds, discussionBusyMessage)
+    const discussed = await this.store.state()
+    const idea = activeIdea(discussed, command.ideaId)
     const revision = reviewedSpecification(idea, command.revisionId)
     const previous = idea.breakdowns?.findLast(
       (proposal) => proposal.specificationRevisionId === revision.id
@@ -247,15 +254,15 @@ export class IdeaDeliveryService {
       throw new UserFacingError(
         'This batch was already created. Review specification impact to change derived work.'
       )
-    const records = loaded.value.conversations.filter(({ id }) => idea.conversationIds.includes(id))
-    assertActive()
-    const result = await this.generation.draftBreakdown({
+    const records = discussionRecords(discussed, idea)
+    active.assertActive()
+    const result = await this.generation.draftBreakdown(active, {
       idea,
       records,
       conversationId: command.conversationId,
       target: command.target
     })
-    assertActive()
+    active.assertActive()
     const proposal: BreakdownRevision = {
       id: randomUUID(),
       number: (idea.breakdowns?.length ?? 0) + 1,
@@ -266,15 +273,13 @@ export class IdeaDeliveryService {
       reviewedAt: null
     }
     validateProposal(proposal, revision, false)
-    await this.conversations.flush(idea.conversationIds)
-    const saved = await this.persistence.update((state) => {
-      assertActive()
+    await this.conversations.flushIdle(idea.conversationIds, discussionBusyMessage)
+    await this.store.save((state) => {
+      active.assertActive()
       const current = activeIdea(state, idea.id)
       if (
         JSON.stringify(current) !== JSON.stringify(idea) ||
-        JSON.stringify(
-          state.conversations.filter(({ id }) => idea.conversationIds.includes(id))
-        ) !== JSON.stringify(records)
+        JSON.stringify(discussionRecords(state, idea)) !== JSON.stringify(records)
       )
         throw new UserFacingError(
           'The Idea changed while generating tickets. Retry using its current revision.'
@@ -295,15 +300,12 @@ export class IdeaDeliveryService {
         }
       }
     })
-    if (!saved.ok) throw new UserFacingError(saved.error.message)
   }
 
   private async createBatch(
     command: Extract<DeliveryRequest, { action: 'createBatch' }>
   ): Promise<void> {
-    const initial = await this.persistence.load()
-    if (!initial.ok) throw new UserFacingError(initial.error.message)
-    const idea = activeIdea(initial.value, command.ideaId)
+    const idea = activeIdea(await this.store.state(), command.ideaId)
     const proposal = idea.breakdowns?.find(({ id }) => id === command.breakdownId)
     if (proposal?.batch) return
     if (!proposal || proposal.id !== idea.breakdowns?.at(-1)?.id || !proposal.reviewedAt)
@@ -311,7 +313,7 @@ export class IdeaDeliveryService {
     if (!idea.projectId) throw new UserFacingError('Attach one Project before creating Work Items.')
     validateProposal(proposal, reviewedSpecification(idea, proposal.specificationRevisionId), true)
     const methods = await this.generation.captureExecutionMethods(idea, command.conversationId)
-    const saved = await this.persistence.update((state) => {
+    await this.store.save((state) => {
       const current = structuredClone(activeIdea(state, idea.id))
       const latest = current.breakdowns?.find(({ id }) => id === command.breakdownId)
       if (latest?.batch) return { ok: true, value: state }
@@ -326,13 +328,9 @@ export class IdeaDeliveryService {
       const revision = reviewedSpecification(current, latest.specificationRevisionId)
       validateProposal(latest, revision, true)
       const mapping = new Map(latest.content.tickets.map((ticket) => [ticket.id, randomUUID()]))
-      const order =
-        Math.max(
-          -1,
-          ...state.workItems
-            .filter((item) => item.projectId === current.projectId)
-            .map((item) => item.ordering)
-        ) + 1
+      const order = nextOrdering(
+        state.workItems.filter((item) => item.projectId === current.projectId)
+      )
       const items = latest.content.tickets.map((ticket, index) =>
         workItemFromInput(
           current.projectId!,
@@ -355,22 +353,21 @@ export class IdeaDeliveryService {
         }
       }
     })
-    if (!saved.ok) throw new UserFacingError(saved.error.message)
   }
 
   private async adopt(
     command: Extract<DeliveryRequest, { action: 'adoptSpecification' }>
   ): Promise<void> {
-    const initial = await this.persistence.load()
-    if (!initial.ok) throw new UserFacingError(initial.error.message)
-    const owner = activeIdea(initial.value, command.ideaId)
+    const initial = await this.store.state()
+    const owner = activeIdea(initial, command.ideaId)
     reviewedSpecification(owner, command.revisionId)
     const methods = await this.generation.captureExecutionMethods(owner, command.conversationId)
-    const ids = initial.value.conversations
+    const ids = initial.conversations
       .filter((c) => c.workItemId === command.workItemId)
       .map((c) => c.id)
-    await this.conversations.whileIdle(ids, async () => {
-      const saved = await this.persistence.update((state) => {
+    const busyMessage = 'Stop active Planning before adopting changed inputs.'
+    await this.conversations.whileIdle(ids, busyMessage, async () => {
+      await this.store.save((state) => {
         const idea = activeIdea(state, command.ideaId)
         const revision = reviewedSpecification(idea, command.revisionId)
         const item = state.workItems.find(({ id }) => id === command.workItemId)
@@ -403,7 +400,7 @@ export class IdeaDeliveryService {
               (c) => c.workItemId === item.id && isConversationTurnActive(c.turns.at(-1))
             ))
         )
-          throw new UserFacingError('Stop active Planning before adopting changed inputs.')
+          throw new UserFacingError(busyMessage)
         if (
           previous.ticket.requirementIds.some(
             (id) => !revision.content.requirements.some((r) => r.id === id)
@@ -419,11 +416,7 @@ export class IdeaDeliveryService {
           proposal.batch.map(({ ticketId, workItemId }) => [ticketId, workItemId])
         )
         const input = acceptedInput(idea, revision, proposal.id, previous.ticket, methods, mapping)
-        const order =
-          Math.max(
-            -1,
-            ...state.workItems.filter((i) => i.projectId === item.projectId).map((i) => i.ordering)
-          ) + 1
+        const order = nextOrdering(state.workItems.filter((i) => i.projectId === item.projectId))
         let items: WorkItemData[]
         if (command.mode === 'followUp') {
           input.supersedesWorkItemId = item.id
@@ -434,20 +427,13 @@ export class IdeaDeliveryService {
         } else {
           items = state.workItems.map((i) =>
             i.id === item.id
-              ? {
-                  ...i,
-                  executionInput: input,
-                  manualPlanningResult: null,
-                  promotion: null,
-                  timeline: [
-                    ...i.timeline,
-                    createWorkItemTimelineEntry({
-                      type: 'moved_to_draft',
-                      description:
-                        'Updated specification inputs adopted; previous plans invalidated.'
-                    })
-                  ]
-                }
+              ? appendToTimeline(
+                  { ...i, executionInput: input, manualPlanningResult: null, promotion: null },
+                  {
+                    type: 'moved_to_draft',
+                    description: 'Updated specification inputs adopted; previous plans invalidated.'
+                  }
+                )
               : i
           )
         }
@@ -464,14 +450,10 @@ export class IdeaDeliveryService {
           }
         }
       })
-      if (!saved.ok) throw new UserFacingError(saved.error.message)
-      if (command.mode === 'adopt') {
-        const loaded = await this.persistence.load()
-        if (!loaded.ok) throw new UserFacingError(loaded.error.message)
-        loaded.value.conversations
+      if (command.mode === 'adopt')
+        (await this.store.state()).conversations
           .filter((c) => ids.includes(c.id))
           .forEach((c) => this.conversations.open(c))
-      }
     })
   }
 }

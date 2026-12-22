@@ -32,9 +32,6 @@ export async function installGitHubIssuesJourney(
       const { GitHubClient } = req(
         join(root, 'src/main/integrations/github/GitHubClient.ts')
       ) as typeof import('../../src/main/integrations/github/GitHubClient')
-      const { GitHubWorkspace } = req(
-        join(root, 'src/main/repository/GitHubWorkspace.ts')
-      ) as typeof import('../../src/main/repository/GitHubWorkspace')
       const { PersistenceService } = req(
         join(root, 'src/main/persistence/PersistenceService.ts')
       ) as typeof import('../../src/main/persistence/PersistenceService')
@@ -88,8 +85,6 @@ export async function installGitHubIssuesJourney(
         } else throw new Error(`Unexpected fixture request ${path}`)
         return JSON.stringify(args.includes('--slurp') ? [result] : result)
       })
-      const workspace = new GitHubWorkspace()
-      workspace.remotes = async () => [{ name: 'upstream', owner: 'team', repository: 'upstream' }]
       const service = new GitHubIssuesService(
         persistence,
         client,
@@ -106,7 +101,7 @@ export async function installGitHubIssuesJourney(
             }
           })
         },
-        workspace
+        async () => [{ name: 'upstream', owner: 'team', repository: 'upstream' }]
       )
       ipcMain.removeHandler('integrations:github-issues')
       ipcMain.handle('integrations:github-issues', (_event, command: unknown) =>

@@ -13,7 +13,7 @@ import { promisify } from 'node:util'
 import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { createConversationService } from './support/conversationService.ts'
 import { removeTemporaryPersistence, temporaryPersistence } from './support/persistence.ts'
-import { RuntimeConversation } from '../src/main/providers/RuntimeConversation.ts'
+import { RuntimeConversation } from '../src/main/conversations/RuntimeConversation.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
@@ -275,24 +275,20 @@ describe('public Conversation contract', () => {
       events.push(next)
     })
     try {
-      await conversation.send(
-        'SUPERVISED safe',
-        repository,
-        async () => ({ process: child }),
-        undefined,
-        undefined,
-        { permission: 'allowSafe' }
-      )
+      await conversation.send({
+        prompt: 'SUPERVISED safe',
+        cwd: repository,
+        connect: async () => ({ process: child }),
+        permission: 'allowSafe'
+      })
       await waitFor(() => events.at(-1)?.status === 'completed')
       expect(events.at(-1)?.turns.at(-1)?.activities.at(-1)?.status).toBe('completed')
-      await conversation.send(
-        'SUPERVISED ask',
-        repository,
-        async () => ({ process: child }),
-        undefined,
-        undefined,
-        { permission: 'alwaysAsk' }
-      )
+      await conversation.send({
+        prompt: 'SUPERVISED ask',
+        cwd: repository,
+        connect: async () => ({ process: child }),
+        permission: 'alwaysAsk'
+      })
       await waitFor(() => events.at(-1)?.turns.at(-1)?.activities.at(-1)?.status === 'pending')
       const activityId = events.at(-1)!.turns.at(-1)!.activities.at(-1)!.id
       await conversation.respondToPermission(activityId, 'allowOnce')
@@ -538,7 +534,7 @@ describe('public Conversation contract', () => {
     ]
     const service = createConversationService({
       executionDirectory: async () => repository,
-      connect: async (_signal, selected) => ({
+      connect: async (selected) => ({
         process: child,
         model: selected?.modelId,
         effort: selected?.effort ?? undefined
@@ -1253,9 +1249,10 @@ test('a failed terminal save still releases completion waiters', async () => {
   const conversation = new RuntimeConversation(crypto.randomUUID(), (state) => {
     if (state.status === 'completed') throw new Error('Disk unavailable.')
   })
+  const connect = async (): Promise<{ process: typeof child }> => ({ process: child })
   try {
     await conversation
-      .send('long command', repository, async () => ({ process: child }))
+      .send({ prompt: 'long command', cwd: repository, connect, permission: 'restricted' })
       .catch(() => undefined)
     expect(
       await Promise.race([
@@ -1263,7 +1260,7 @@ test('a failed terminal save still releases completion waiters', async () => {
         delay(500).then(() => false)
       ])
     ).toBe(true)
-    await conversation.send('stop', repository, async () => ({ process: child }))
+    await conversation.send({ prompt: 'stop', cwd: repository, connect, permission: 'restricted' })
     await conversation.stop()
     expect(conversation.projection().status).toBe('interrupted')
     await conversation.flush()

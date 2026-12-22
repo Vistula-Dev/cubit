@@ -19,7 +19,10 @@ test('explicit reset recovers incompatible state and preserves worktrees', async
     await writeFile(join(directory, 'settings.json'), '{}')
     await writeFile(join(directory, 'providers.json'), '{}')
     await writeFile(join(directory, 'workspace-windows.json'), '{}')
-    await writeFile(join(directory, 'persistence', 'app-state.json'), '{"schemaVersion":1}')
+    await writeFile(
+      join(directory, 'persistence', 'app-state.json'),
+      '{"schemaVersion":{"major":1,"minor":0}}'
+    )
     const persistence = new PersistenceService(directory)
     const before = await persistence.load()
     assert.equal(before.ok, false)

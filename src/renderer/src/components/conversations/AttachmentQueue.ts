@@ -1,7 +1,7 @@
 import type { ConversationAttachment } from '../../../../shared/conversations.ts'
 import {
   getAttachmentPolicy,
-  validateAttachments,
+  attachmentsIssue,
   type AttachmentPolicy
 } from '../../../../shared/attachmentPolicy.ts'
 
@@ -52,7 +52,7 @@ export class AttachmentQueue {
   }
 
   add(files: File[], policy: AttachmentPolicy = getAttachmentPolicy()): void {
-    const issue = validateAttachments(
+    const issue = attachmentsIssue(
       [...this.items.map(({ file }) => file), ...files].map((file) => ({
         name: file.name,
         mimeType: file.type,

@@ -53,7 +53,7 @@ export const breakdownRevisionSchema = z
   .strict()
 export type BreakdownRevision = z.infer<typeof breakdownRevisionSchema>
 
-export function validateBreakdown(
+export function breakdownIssues(
   content: Pick<BreakdownContent, 'tickets' | 'deferrals'>,
   requirementIds: string[],
   decisionIds: string[],

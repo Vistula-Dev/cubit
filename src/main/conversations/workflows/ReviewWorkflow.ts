@@ -19,11 +19,10 @@ import type { WorkItemTimelineEntryInput } from '../../../shared/workItemTimelin
 import {
   buildReviewPrompt,
   reviewConversationInstructions
-} from '../../agents/reviewConversationPrompt.ts'
+} from '../prompts/reviewConversationPrompt.ts'
 import { CheckRunner } from '../../checks/CheckRunner.ts'
-import { GitHubWorkspace } from '../../repository/GitHubWorkspace.ts'
 import { discoverProjectStandards, resolveStandardFile } from '../../projects/projectStandards.ts'
-import { currentBranch, headCommit } from '../../repository/git.ts'
+import { currentBranch, gitHubRemotes, headCommit } from '../../repository/git.ts'
 import {
   hasUncommittedChanges,
   repositoryChanges,
@@ -33,7 +32,7 @@ import { UserFacingError, userMessage } from '../../UserFacingError.ts'
 import { appendToTimeline, changeRun, newRun } from '../../workItems/WorkItemRuns.ts'
 import { generateReviewChanges } from '../generateReviewChanges.ts'
 import { mergeLocalReview } from '../mergeLocalReview.ts'
-import type { RuntimeConversation } from '../../providers/RuntimeConversation.ts'
+import type { RuntimeConversation } from '../RuntimeConversation.ts'
 import { commitWorkspace } from './commitWorkspace.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 
@@ -72,7 +71,8 @@ export class ReviewWorkflow {
   /** Runs the Project checks and then the first Turn of a new Review Run in the background. */
   async start(source: Conversation, target: ConversationModelTarget): Promise<RuntimeConversation> {
     const { sessions, store, runs } = this.context
-    const workItemId = source.workItemId!
+    const { workItemId } = source
+    if (!workItemId) throw new UserFacingError('Conversation is not bound to a Work Item.')
     const run = newRun(randomUUID(), target)
     runs.claim(run.id)
     try {
@@ -103,7 +103,7 @@ export class ReviewWorkflow {
       await sessions.announce(session)
       const controller = new AbortController()
       this.controllers.set(session.id, controller)
-      const task = this.checkAndReport(session, run, controller.signal)
+      const task = this.checkAndReport(session, workItemId, run, controller.signal)
         .catch(() => undefined)
         .finally(() => {
           sessions.endChange(session.id)
@@ -159,18 +159,10 @@ export class ReviewWorkflow {
       await store.item(conversation.workItemId),
       'Accept implementation before reviewing.'
     )
-    const target = conversation.target!
+    const { target } = conversation
+    if (!target) throw new UserFacingError('The Review Model Target is unavailable.')
     models.require(target)
     return sessions.reply(await this.start(conversation, target))
-  }
-
-  /** Runs the checks again by restarting the Review of the same Work Item. */
-  async rerunChecks(conversationId: string): Promise<ConversationReply> {
-    const { sessions } = this.context
-    const workItemId = sessions.get(conversationId)?.projection().workItemId
-    const review = workItemId && sessions.forWorkItem(workItemId, 'review')
-    if (!review) throw new UserFacingError('Accept implementation before rerunning Review checks.')
-    return this.retry(review.id)
   }
 
   /** A finished Review that still asks for changes, with the implementation that must make them. */
@@ -215,15 +207,17 @@ export class ReviewWorkflow {
             projectId: item.projectId,
             cwd: await dependencies.workItemDirectory(item.id),
             target,
+            connect: dependencies.connect,
+            signal
+          },
+          {
             workItem: item,
             plan: approvedImplementationPlan(item),
             review: conversation,
             checks: getReviewChecks(item.timeline),
             standardsFiles:
               project.standardsFiles ?? (await discoverProjectStandards(project.repositoryLocation))
-          },
-          dependencies.connect,
-          signal
+          }
         )
     )
     return { ok: true, conversation, implementationChangePrompt }
@@ -243,7 +237,7 @@ export class ReviewWorkflow {
       'Finish the Review report before continuing.'
     )
     const cwd = await dependencies.workItemDirectory(review.item.id)
-    if (complete && (await new GitHubWorkspace().remotes(cwd)).length)
+    if (complete && (await gitHubRemotes(cwd)).length)
       throw new UserFacingError(
         'This Project has a valid GitHub remote. Open the pull request details instead.'
       )
@@ -299,10 +293,9 @@ export class ReviewWorkflow {
       turn.runId !== run.id
     )
       throw new UserFacingError(unfinished)
-    const state = await store.state()
-    const item = state.workItems.find(({ id }) => id === conversation.workItemId)!
+    const item = await store.item(conversation.workItemId)
     assertInReview(item, 'This Work Item is not in Review.')
-    const project = state.projects.find(({ id }) => id === item.projectId)!
+    const project = await store.project(item.projectId)
     return { session, conversation, run, item, project }
   }
 
@@ -328,25 +321,25 @@ export class ReviewWorkflow {
 
   private async checkAndReport(
     session: RuntimeConversation,
+    workItemId: string,
     run: ImplementationRun,
     signal: AbortSignal
   ): Promise<void> {
     const { sessions, store, runs, dependencies } = this.context
-    const { workItemId, projectId } = session.projection()
     try {
-      const { checks } = (await store.state()).projects.find(({ id }) => id === projectId)!
-      const cwd = await dependencies.workItemDirectory(workItemId!)
-      await this.runChecks(workItemId!, run.id, checks, cwd, signal)
+      const { checks } = await store.project(session.projectId)
+      const cwd = await dependencies.workItemDirectory(workItemId)
+      await this.runChecks(workItemId, run.id, checks, cwd, signal)
       if (signal.aborted) throw new UserFacingError('Review interrupted during automated checks.')
-      await this.record(workItemId!, {
+      await this.record(workItemId, {
         type: 'review_started',
         agentRunId: run.id,
         description: 'Review started.'
       })
-      runs.startDeadline(session, workItemId!, run)
+      runs.startDeadline(session, workItemId, run)
       await this.send(session, run)
     } catch (error) {
-      await runs.abandon(workItemId!, run.id, userMessage(error, failureFallback))
+      await runs.abandon(workItemId, run.id, userMessage(error, failureFallback))
       await sessions.announce(session)
     }
   }
@@ -385,9 +378,9 @@ export class ReviewWorkflow {
   ): Promise<void> {
     const { store, models, dependencies } = this.context
     const conversation = session.projection()
-    const state = await store.state()
-    const item = state.workItems.find(({ id }) => id === conversation.workItemId)!
-    const project = state.projects.find(({ id }) => id === conversation.projectId)!
+    const { conversations } = await store.state()
+    const item = await store.item(conversation.workItemId)
+    const project = await store.project(conversation.projectId)
     const cwd = await dependencies.workItemDirectory(item.id)
     if ((await currentBranch(cwd)) !== item.workspace?.branch)
       throw new UserFacingError('Return to the Work Item branch before reviewing.')
@@ -402,7 +395,7 @@ export class ReviewWorkflow {
         checks: checks.map(({ check }) => check),
         results,
         priorReview: conversation.turns,
-        conversations: state.conversations.filter(
+        conversations: conversations.filter(
           ({ workItemId, purpose }) => workItemId === item.id && purpose !== 'review'
         )
       }
@@ -416,24 +409,19 @@ export class ReviewWorkflow {
             results,
             contextFile
           })
-      await session.send(
+      await session.send({
         prompt,
         cwd,
-        dependencies.connect,
-        undefined,
-        {
-          runId: run.id,
-          profile: run.profile,
-          ...(request ? {} : { promptOrigin: 'injected' as const })
-        },
-        {
-          developerInstructions: reviewConversationInstructions,
-          attachments: request?.attachments,
-          attachmentPolicy: getAttachmentPolicy(models.find(run.profile.target)?.capabilities),
-          saveAttachments: (turnId, attachments) =>
-            dependencies.persistence.saveAttachments(session.id, turnId, attachments)
-        }
-      )
+        connect: dependencies.connect,
+        permission: request?.permission ?? 'allowAll',
+        run: { id: run.id, target: run.profile.target },
+        ...(request ? {} : { promptOrigin: 'injected' }),
+        developerInstructions: reviewConversationInstructions,
+        attachments: request?.attachments,
+        attachmentPolicy: getAttachmentPolicy(models.find(run.profile.target)?.capabilities),
+        saveAttachments: (turnId, attachments) =>
+          dependencies.persistence.saveAttachments(session.id, turnId, attachments)
+      })
       void session
         .whenFinished()
         .finally(discard)

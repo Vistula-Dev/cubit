@@ -1,27 +1,18 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import type {
   GitHubApproval,
   GitHubCommit,
   GitHubBinding
-} from '../../shared/integrations/github/contracts.ts'
-import { parseGitNumstat } from './parseGitNumstat.ts'
-import { GitHubError } from '../integrations/github/GitHubError.ts'
+} from '../../../shared/integrations/github/contracts.ts'
+import { parseGitNumstat } from '../../repository/parseGitNumstat.ts'
+import { git, parseGitHubRemote } from '../../repository/git.ts'
+import { GitHubError } from './GitHubError.ts'
 
-const execute = promisify(execFile)
-export interface GitHubRemote {
-  name: string
-  owner: string
-  repository: string
-}
-
-export function parseGitHubRemote(url: string): { owner: string; repository: string } | null {
-  const match =
-    /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?\/?$/.exec(
-      url
-    )
-  if (!match || ['.', '..'].includes(match[1]) || ['.', '..'].includes(match[2])) return null
-  return { owner: match[1], repository: match[2] }
+/** Remote commands fail rather than wait for credentials that nobody can type. */
+function remoteOptions(timeout = 120_000): { timeout: number; env: NodeJS.ProcessEnv } {
+  return {
+    timeout,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
+  }
 }
 
 export class GitHubWorkspace {
@@ -44,14 +35,12 @@ export class GitHubWorkspace {
   async remoteHead(cwd: string, target: string, branch: string): Promise<string | null> {
     try {
       const output = (
-        await execute('git', ['ls-remote', '--heads', '--', target, `refs/heads/${branch}`], {
+        await git(
           cwd,
-          windowsHide: true,
-          timeout: 30000,
-          maxBuffer: 1_000_000,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
-        })
-      ).stdout.trim()
+          ['ls-remote', '--heads', '--', target, `refs/heads/${branch}`],
+          remoteOptions(30_000)
+        )
+      ).trim()
       if (!output) return null
       const lines = output.split(/\r?\n/)
       const [commit, ref] = lines[0].split(/\s+/)
@@ -72,8 +61,8 @@ export class GitHubWorkspace {
     baseCommit: string
   ): Promise<void> {
     try {
-      await execute(
-        'git',
+      await git(
+        cwd,
         [
           'push',
           '--porcelain',
@@ -82,13 +71,7 @@ export class GitHubWorkspace {
           target,
           `${baseCommit}:refs/heads/${branch}`
         ],
-        {
-          cwd,
-          windowsHide: true,
-          timeout: 120000,
-          maxBuffer: 1_000_000,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
-        }
+        remoteOptions()
       )
     } catch {
       throw new GitHubError(
@@ -99,28 +82,12 @@ export class GitHubWorkspace {
 
   async git(cwd: string, args: string[]): Promise<string> {
     try {
-      return (
-        await execute('git', args, { cwd, windowsHide: true, timeout: 20000, maxBuffer: 2_000_000 })
-      ).stdout.trim()
+      return (await git(cwd, args, { timeout: 20_000, maxBuffer: 2_000_000 })).trim()
     } catch {
       throw new GitHubError(
         'Git operation failed. Check the workspace, branch, and repository configuration.'
       )
     }
-  }
-
-  async remotes(cwd: string, push = true): Promise<GitHubRemote[]> {
-    const names = (await this.git(cwd, ['remote'])).split(/\r?\n/).filter(Boolean)
-    const remotes: GitHubRemote[] = []
-    for (const name of names) {
-      const urls = (
-        await this.git(cwd, ['remote', 'get-url', ...(push ? ['--push'] : []), '--all', name])
-      ).split(/\r?\n/)
-      if (urls.length !== 1) continue
-      const repository = parseGitHubRemote(urls[0])
-      if (repository) remotes.push({ name, ...repository })
-    }
-    return remotes
   }
 
   async inspectBranch(
@@ -179,8 +146,8 @@ export class GitHubWorkspace {
 
   async push(cwd: string, approval: GitHubApproval): Promise<void> {
     try {
-      await execute(
-        'git',
+      await git(
+        cwd,
         [
           'push',
           '--porcelain',
@@ -188,13 +155,7 @@ export class GitHubWorkspace {
           approval.binding.remote,
           `${approval.headCommit}:refs/heads/${approval.branch}`
         ],
-        {
-          cwd,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
-          windowsHide: true,
-          timeout: 120000,
-          maxBuffer: 1_000_000
-        }
+        remoteOptions()
       )
     } catch {
       throw new GitHubError(

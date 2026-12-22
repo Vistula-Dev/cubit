@@ -1,3 +1,4 @@
+import { errorCode } from '../errorCode.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -58,7 +59,7 @@ export class SettingsStore {
     try {
       await readFile(this.path, 'utf8')
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      if (errorCode(error) !== 'ENOENT') throw error
       await this.save({})
     }
     await this.reload()

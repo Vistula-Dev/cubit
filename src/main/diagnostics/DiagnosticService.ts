@@ -1,3 +1,4 @@
+import { errorCode } from '../errorCode.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -84,7 +85,7 @@ export class DiagnosticService {
           .slice(0, 10)
       if (await this.save()) rmSync(join(this.path, 'fatal-report.json'), { force: true })
     } catch (error) {
-      if (!isMissing(error))
+      if (errorCode(error) !== 'ENOENT')
         this.failure = 'The emergency diagnostic report could not be recovered.'
     }
     const state = await this.persistence.load()
@@ -96,7 +97,8 @@ export class DiagnosticService {
         JSON.parse(readFileSync(join(this.path, 'session.json'), 'utf8'))
       )
     } catch (error) {
-      if (!isMissing(error)) this.failure = 'The previous session marker could not be read.'
+      if (errorCode(error) !== 'ENOENT')
+        this.failure = 'The previous session marker could not be read.'
     }
     this.lastWorkItemId = previous?.lastWorkItemId ?? null
     if (previous && !previous.crashCaptured)
@@ -398,10 +400,6 @@ export class DiagnosticService {
       this.failure = 'Could not save the session marker.'
     }
   }
-}
-
-function isMissing(error: unknown): boolean {
-  return !!error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT'
 }
 
 function diagnosticError(error: string): string {

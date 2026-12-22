@@ -5,7 +5,7 @@ import {
   type SkillCompatibility,
   type SkillPreset
 } from '../../shared/skillMethods.ts'
-import { rejectChange, type WorkItemStore } from '../workItems/WorkItemStore.ts'
+import { rejectChange, type SavedState } from '../persistence/SavedState.ts'
 import type { SkillCatalog } from './SkillCatalog.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
 import type { SkillMethods } from './SkillMethods.ts'
@@ -21,9 +21,9 @@ const staleMessage = 'Preset changed. Reload before editing.'
 export class SkillPresets {
   private readonly catalog: SkillCatalog
   private readonly packages: SkillMethods
-  private readonly store: WorkItemStore
+  private readonly store: SavedState
 
-  constructor(catalog: SkillCatalog, packages: SkillMethods, store: WorkItemStore) {
+  constructor(catalog: SkillCatalog, packages: SkillMethods, store: SavedState) {
     this.catalog = catalog
     this.packages = packages
     this.store = store

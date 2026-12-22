@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Conversation } from '../../shared/conversations'
 import { ConversationNavigationContext } from './components/conversations/conversationNavigationContext'
-import { DiagnosticContext } from './components/diagnostics/DiagnosticNotice'
+import { useReportDiagnosticContext } from './components/diagnostics/useReportDiagnosticContext'
 import { DismissibleErrorNotice } from './components/GlobalNoticeStack'
 import { NewProjectModal } from './components/projects/NewProjectModal'
 import type { SupportingPanelSection } from './components/workspace/supportingPanelContext'
@@ -82,6 +82,7 @@ function WorkspaceLayout({
 }
 
 function WorkspaceNotices({ workspace }: { workspace: Workspace }): React.JSX.Element {
+  useReportDiagnosticContext(activeContext(workspace).workItem?.id)
   return (
     <>
       <DismissibleErrorNotice
@@ -92,7 +93,6 @@ function WorkspaceNotices({ workspace }: { workspace: Workspace }): React.JSX.El
       <TaskSourceContext.Provider value="github">
         <TaskSourceNotices />
       </TaskSourceContext.Provider>
-      <DiagnosticContext workItemId={activeContext(workspace).workItem?.id} />
     </>
   )
 }

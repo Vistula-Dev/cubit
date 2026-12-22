@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { promptTasks } from '../../../src/main/agents/promptTasks.ts'
+import { promptTasks } from '../../../src/main/conversations/prompts/promptTasks.ts'
 import { serveFakeCodex, type FakeThreadParams, type FakeTurn } from '../fakeCodex.ts'
 import {
   draftBreakdown,

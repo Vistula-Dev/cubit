@@ -2,7 +2,7 @@ import { homedir } from 'node:os'
 import { UserFacingError } from '../../UserFacingError.ts'
 import { providerEnvironment } from '../discovery.ts'
 import { OwnedProcess } from '../OwnedProcess.ts'
-import { lmStudioModelsSchema, openAiModelsSchema } from '../protocol.ts'
+import { lmStudioModelsSchema, openAiModelsSchema } from '../runtimeMessages.ts'
 import { requireExecutable, type ProviderRuntime } from '../ProviderRuntime.ts'
 import {
   defaultContextWindow,

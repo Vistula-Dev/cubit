@@ -1,10 +1,7 @@
 import { z } from 'zod'
-import { pendingEditSchema } from './integrations/taskSources/metadata.ts'
-import {
-  deliveryOutcomeSchema,
-  dependencyLinkSchema
-} from './integrations/taskSources/publication.ts'
-import type { WorkItemLifecycle } from './workItemLifecycle.ts'
+import { pendingEditSchema } from './metadata.ts'
+import { deliveryOutcomeSchema, dependencyLinkSchema } from './publication.ts'
+import type { WorkItemLifecycle } from '../../workItemLifecycle.ts'
 
 export const taskSyncEvents = ['planning', 'implementing', 'review', 'completed'] as const
 export type TaskSyncEvent = (typeof taskSyncEvents)[number]

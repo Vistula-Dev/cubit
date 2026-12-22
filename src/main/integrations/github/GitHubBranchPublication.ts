@@ -12,7 +12,7 @@ import type { ProjectService } from '../../projects/ProjectService.ts'
 import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubStore } from './GitHubStore.ts'
-import { GitHubWorkspace } from '../../repository/GitHubWorkspace.ts'
+import { GitHubWorkspace } from './GitHubWorkspace.ts'
 
 type BranchRequest = Extract<GitHubRequest, { action: 'branchStatus' | 'publishBranch' }>
 interface LocalBranch {
@@ -80,7 +80,7 @@ export class GitHubBranchPublication {
     )
     if (!item) throw new GitHubError('Work Item was not found in this Project.')
     if (!item.workspace) return null
-    const cwd = await this.projects.workItemExecutionDirectory(item.id)
+    const cwd = await this.projects.workspaces.directory(item.id)
     const inspected = await this.workspace.inspectBranch(cwd, item.workspace.baseCommit)
     if (inspected.branch !== item.workspace.branch)
       throw new GitHubError('Switch back to this Work Item’s recorded branch before publishing.')

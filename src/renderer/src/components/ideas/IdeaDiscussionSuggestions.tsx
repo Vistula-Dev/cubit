@@ -4,7 +4,7 @@ import { ActionIcon, Button, Group, Stack, Text, Tooltip } from '@mantine/core'
 import type { IdeaDiscussionSuggestions, IdeaSource } from '../../../../shared/ideas'
 import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
 import { SourceLinks } from './IdeaSources'
-import { IdeaIconButton } from './IdeaIconButton'
+import { IdeaIconButton } from '../IconButton'
 import { StageModelSelect } from '../modelTargets/StageModelSelect'
 import { buttonClass } from '../controlClasses'
 

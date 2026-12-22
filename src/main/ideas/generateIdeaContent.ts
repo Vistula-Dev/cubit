@@ -1,25 +1,23 @@
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { z } from 'zod'
-import { RuntimeConversation } from '../providers/RuntimeConversation.ts'
-import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
+import { RuntimeConversation } from '../conversations/RuntimeConversation.ts'
+import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
+import type { ActiveGeneration } from './ActiveGeneration.ts'
 import type { ConversationModelTarget, ConversationRecord } from '../../shared/conversations.ts'
 import type { Idea, IdeaSource } from '../../shared/ideas.ts'
-import { methodInputs, type SkillMethod } from '../../shared/skillMethods.ts'
+import type { SkillMethod } from '../../shared/skillMethods.ts'
 
 export interface IdeaGenerationInput {
   idea: Idea
   conversations: ConversationRecord[]
   cwd: string
   target: ConversationModelTarget
-  connect: (
-    signal: AbortSignal,
-    target: ConversationModelTarget | null
-  ) => Promise<RuntimeConnection>
+  connect: ConnectRuntime
   method?: SkillMethod
   generator?: RuntimeConversation
   validateMethod?: () => Promise<void>
-  setActiveGenerator?: (generator: RuntimeConversation | undefined) => void
-  assertActive?: () => void
+  /** Learns which agent works now and refuses to go on once the user cancelled. */
+  active?: ActiveGeneration
   contextTokens?: number | null
 }
 
@@ -125,36 +123,31 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
     final && input.generator
       ? input.generator
       : new RuntimeConversation(null, () => {}, undefined, input.target)
-  input.assertActive?.()
-  input.setActiveGenerator?.(generator)
+  input.active?.assertActive()
+  if (input.active) input.active.generator = generator
   const timer = setTimeout(() => void generator.stop('Timed out after 90 seconds.'), 90_000)
   timer.unref()
   try {
-    await generator.send(
+    await generator.send({
       prompt,
-      input.cwd,
-      input.connect,
-      final ? methodInputs(input.method) : [],
-      undefined,
-      {
-        method: final ? input.method : undefined,
-        validateMethod: final ? input.validateMethod : undefined,
-        promptOrigin: 'injected',
-        permission: 'restricted',
-        newAttempt: true,
-        developerInstructions:
-          'Synthesize supplied discussion only. Do not use tools, write files, implement changes, publish, or cause external side effects. Produce suggestions for human review; never adopt decisions, answer questions, or mark specifications reviewed.'
-      }
-    )
+      cwd: input.cwd,
+      connect: input.connect,
+      ...(final ? { method: input.method, validateMethod: input.validateMethod } : {}),
+      promptOrigin: 'injected',
+      permission: 'restricted',
+      newAttempt: true,
+      developerInstructions:
+        'Synthesize supplied discussion only. Do not use tools, write files, implement changes, publish, or cause external side effects. Produce suggestions for human review; never adopt decisions, answer questions, or mark specifications reviewed.'
+    })
     try {
       // A cancellation requested before the turn became active could not stop it.
-      input.assertActive?.()
+      input.active?.assertActive()
     } catch (error) {
       await generator.stop('Idea generation was cancelled.')
       throw error
     }
     await generator.whenFinished()
-    input.assertActive?.()
+    input.active?.assertActive()
     const turn = generator.projection().turns.at(-1)
     if (turn?.status !== 'completed')
       throw new UserFacingError(turn?.error ?? 'The provider did not complete the request.')
@@ -183,12 +176,12 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
     }
     return result.data
   } catch (error) {
-    input.assertActive?.()
+    input.active?.assertActive()
     if (error instanceof InvalidIdeaResponse) throw error
     throw new UserFacingError(`${stage}: ${userMessage(error, 'The provider request failed.')}`)
   } finally {
     clearTimeout(timer)
-    input.setActiveGenerator?.(undefined)
+    if (input.active) input.active.generator = undefined
     generator.dispose()
   }
 }

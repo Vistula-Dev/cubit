@@ -1,4 +1,4 @@
-import type { WorkspaceSessionStore } from '../../models/WorkspaceSessionStore'
+import type { WorkspaceSessionStore } from './WorkspaceSessionStore'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   contentKey,
@@ -29,7 +29,7 @@ import {
   toggleGroupLock,
   type TabCloseScope,
   type WorkspacePreset
-} from '../../models/workspaceActions'
+} from './workspaceActions'
 
 export interface PendingTabAction {
   guards: TabGuard[]

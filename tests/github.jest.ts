@@ -12,7 +12,8 @@ import { GitHubClient } from '../src/main/integrations/github/GitHubClient'
 import { GitHubError } from '../src/main/integrations/github/GitHubError'
 import { GitHubService } from '../src/main/integrations/github/GitHubService'
 import { GitHubStore } from '../src/main/integrations/github/GitHubStore'
-import { GitHubWorkspace, parseGitHubRemote } from '../src/main/repository/GitHubWorkspace.ts'
+import { GitHubWorkspace } from '../src/main/integrations/github/GitHubWorkspace.ts'
+import { parseGitHubRemote } from '../src/main/repository/git.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import { ProjectService } from '../src/main/projects/ProjectService'
 import type { Preferences } from '../src/shared/settings'
@@ -221,7 +222,7 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
   })
   if (!result.ok) throw new Error('Fixture work item failed')
   const workItemId = result.workItems[0].id
-  const cwd = await projects.prepareWorkItemExecutionDirectory(workItemId)
+  const cwd = await projects.workspaces.prepare(workItemId)
   await writeFile(join(cwd, 'example.txt'), 'implemented')
   await git(cwd, 'add', '.')
   await git(

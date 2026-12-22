@@ -1,7 +1,7 @@
 import { Menu } from '@mantine/core'
 import type { SplitSide, WorkspaceTab } from '../../models/workspaceTabs'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
-import type { TabCloseScope } from '../../models/workspaceActions'
+import type { TabCloseScope } from './workspaceActions'
 
 export function WorkspaceMenuItem({
   children,

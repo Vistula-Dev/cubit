@@ -1,3 +1,4 @@
+import { errorCode } from '../errorCode.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -34,7 +35,7 @@ export class ProviderStore {
       const document = JSON.parse(await readFile(join(this.directory, 'providers.json'), 'utf8'))
       this.data = savedSchema.parse(document)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      if (errorCode(error) !== 'ENOENT')
         throw new UserFacingError(
           'Provider settings could not be loaded. Check providers.json in the application data directory.'
         )

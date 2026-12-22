@@ -2,7 +2,7 @@ import { ActionIcon, Menu, Popover, UnstyledButton } from '@mantine/core'
 import { CheckIcon, ListIcon } from '@phosphor-icons/react'
 import { useMediaQuery } from '@mantine/hooks'
 import { useRef, useState } from 'react'
-import { workbenchCommands } from '../../models/WorkbenchCommands'
+import { workbenchCommands } from './WorkbenchCommands'
 import {
   commandDefinitions,
   menuNames,

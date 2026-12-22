@@ -14,7 +14,7 @@ import {
   type Preferences
 } from '../../../../shared/settings'
 import { providerNames } from '../../../../shared/providers'
-import type { PreferenceField } from '../../models/preferenceFields'
+import type { PreferenceField } from './preferenceFields'
 
 interface PreferenceInputProps {
   id: string

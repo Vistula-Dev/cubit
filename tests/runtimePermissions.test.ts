@@ -8,8 +8,8 @@ import type {
   AgentRuntimeProcess,
   RuntimeMessageListener
 } from '../src/main/providers/AgentRuntimeProcess.ts'
-import { RuntimeConversation } from '../src/main/providers/RuntimeConversation.ts'
-import { isInsideWorkspace } from '../src/main/providers/runtimeProtocol.ts'
+import { RuntimeConversation } from '../src/main/conversations/RuntimeConversation.ts'
+import { isInsideWorkspace } from '../src/main/repository/isInsideWorkspace.ts'
 
 test('workspace containment follows links and accepts names that start with dots', async () => {
   const root = await mkdtemp(join(tmpdir(), 'cubit-containment-'))
@@ -58,7 +58,10 @@ async function answer(
     stop: async () => {}
   }
   const conversation = new RuntimeConversation(null, () => {})
-  await conversation.send('Work', tmpdir(), async () => ({ process }), [], undefined, {
+  await conversation.send({
+    prompt: 'Work',
+    cwd: tmpdir(),
+    connect: async () => ({ process }),
     permission
   })
   listener({

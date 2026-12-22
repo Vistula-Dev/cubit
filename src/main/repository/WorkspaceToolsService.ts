@@ -1,11 +1,10 @@
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
-import { execFile } from 'node:child_process'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
+import { git } from './git.ts'
+import { isInsideWorkspace } from './isInsideWorkspace.ts'
 import { workspaceToolRequestSchema, type WorkspaceToolReply } from '../../shared/workspaceTools.ts'
 
-const execute = promisify(execFile)
 const maximumFileSize = 2_000_000
 interface WorkspaceLocation {
   path: string
@@ -64,13 +63,10 @@ export class WorkspaceToolsService {
         args.push(`${location.baseCommit}...HEAD`)
       }
       args.push('--')
-      const { stdout } = await execute('git', args, {
-        cwd: root,
-        windowsHide: true,
-        timeout: 15000,
-        maxBuffer: 10_000_000
-      })
-      return { ok: true, text: stdout }
+      return {
+        ok: true,
+        text: await git(root, args, { timeout: 15_000, maxBuffer: 10_000_000 })
+      }
     } catch (error) {
       const message = userMessage(error, 'Workspace operation failed.')
       return { ok: false, error: message.slice(0, 500) }
@@ -81,9 +77,7 @@ export class WorkspaceToolsService {
     if (isAbsolute(input) || input.split(/[\\/]/).includes('.git'))
       throw new UserFacingError('Choose a workspace file.')
     const path = await realpath(resolve(root, input))
-    const inside = relative(root, path)
-    if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside))
-      throw new UserFacingError('Path is outside the workspace.')
+    if (!isInsideWorkspace(root, path)) throw new UserFacingError('Path is outside the workspace.')
     return path
   }
 }

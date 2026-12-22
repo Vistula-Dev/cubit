@@ -1,3 +1,4 @@
+import { errorCode } from '../errorCode.ts'
 import { join } from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import type { CheckResult, ProjectCheck } from '../../shared/checks.ts'
@@ -58,7 +59,7 @@ export class CheckRunner {
           // Descendants retain the output pipes even after the shell exits.
           process.kill(-child.pid, 'SIGKILL')
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+          if (errorCode(error) !== 'ESRCH') throw error
         }
       }
     }

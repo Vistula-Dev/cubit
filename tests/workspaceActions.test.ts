@@ -16,7 +16,7 @@ import {
   reopenTab,
   selectTab,
   toggleGroupLock
-} from '../src/renderer/src/models/workspaceActions.ts'
+} from '../src/renderer/src/components/workspace/workspaceActions.ts'
 import { dropWorkspaceTab } from '../src/renderer/src/models/workspaceDrag.ts'
 
 function session(): ReturnType<typeof openTab> {

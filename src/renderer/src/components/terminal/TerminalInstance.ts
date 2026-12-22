@@ -1,5 +1,5 @@
 import { Terminal, type IMarker, type ITerminalOptions } from '@xterm/xterm'
-import type { TerminalScope, TerminalShell } from '../../../shared/terminal'
+import type { TerminalScope, TerminalShell } from '../../../../shared/terminal'
 
 export class TerminalInstance {
   readonly id = crypto.randomUUID()

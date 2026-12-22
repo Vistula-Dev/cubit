@@ -14,7 +14,7 @@ import {
 import { useRef, useState } from 'react'
 import {
   breakdownContentSchema,
-  validateBreakdown,
+  breakdownIssues,
   type BreakdownContent
 } from '../../../../shared/ideaDelivery'
 import type { Idea, IdeaRequest, SpecificationRevision } from '../../../../shared/ideas'
@@ -133,7 +133,7 @@ function BreakdownActions({
     workspace.conversations.find(({ id }) => id === workspace.conversationId)?.target
   )
   const errors = breakdown
-    ? validateBreakdown(
+    ? breakdownIssues(
         breakdown.content,
         revision.content.requirements.map(({ id }) => id),
         revision.decisions.map(({ id }) => id),
@@ -399,7 +399,7 @@ function useBreakdownEditor(
   const save = async (): Promise<string | null> => {
     const next = read()
     const schema = breakdownContentSchema.safeParse(next)
-    const errors = validateBreakdown(
+    const errors = breakdownIssues(
       next,
       revision.content.requirements.map(({ id }) => id),
       revision.decisions.map(({ id }) => id),

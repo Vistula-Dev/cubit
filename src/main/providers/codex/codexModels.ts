@@ -1,7 +1,7 @@
 import type { ProviderModel } from '../../../shared/providers.ts'
 import { UserFacingError } from '../../UserFacingError.ts'
 import type { AgentRuntimeProcess } from '../AgentRuntimeProcess.ts'
-import { modelsPageSchema } from '../protocol.ts'
+import { modelsPageSchema } from '../runtimeMessages.ts'
 
 /** Reads every page of the Codex model catalog. */
 export async function listCodexModels(

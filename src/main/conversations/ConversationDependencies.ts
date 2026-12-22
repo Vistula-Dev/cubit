@@ -7,7 +7,7 @@ import type {
 } from '../../shared/conversations.ts'
 import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
-import type { RuntimeConnection } from '../providers/RuntimeConnection.ts'
+import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
 
 /** Everything a Conversation needs from the rest of the application. */
 export interface ConversationDependencies {
@@ -15,8 +15,9 @@ export interface ConversationDependencies {
   executionDirectory: (projectId: string) => Promise<string>
   workItemDirectory: (workItemId: string) => Promise<string>
   prepareWorkItemDirectory: (workItemId: string) => Promise<string>
-  beforeWorkItemExecution: (workItemId: string) => Promise<void>
-  connect: (signal: AbortSignal, target: Conversation['target']) => Promise<RuntimeConnection>
+  /** Checks the prerequisites of a Work Item and updates its linked task. */
+  prepareWorkItemForExecution: (workItemId: string) => Promise<void>
+  connect: ConnectRuntime
   targets: () => AvailableModelTarget[]
   defaultTarget: () => Conversation['target']
   preferredTarget: (

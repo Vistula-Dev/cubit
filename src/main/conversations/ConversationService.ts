@@ -2,13 +2,14 @@ import {
   conversationRequestSchema,
   isConversationTurnActive,
   type ConversationModelTarget,
+  type ConversationRecord,
   type ConversationReply,
   type ConversationRequest
 } from '../../shared/conversations.ts'
 import type { PersistenceResult } from '../persistence/PersistenceService.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { WorkItemRuns } from '../workItems/WorkItemRuns.ts'
-import { WorkItemStore } from '../workItems/WorkItemStore.ts'
+import { SavedState } from '../persistence/SavedState.ts'
 import { CitationRecovery } from './CitationRecovery.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { ConversationDirectories } from './ConversationDirectories.ts'
@@ -17,7 +18,7 @@ import { recoverRecord } from './conversationRecords.ts'
 import { ConversationSessions } from './ConversationSessions.ts'
 import { ConversationTurns } from './ConversationTurns.ts'
 import { ModelTargets } from './ModelTargets.ts'
-import type { RuntimeConversation } from '../providers/RuntimeConversation.ts'
+import type { RuntimeConversation } from './RuntimeConversation.ts'
 import { publicSkills, SkillCatalog } from './SkillCatalog.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
 import { SkillPresets, type PresetRequest } from './SkillPresets.ts'
@@ -26,7 +27,7 @@ import { TurnDiffs } from './TurnDiffs.ts'
 import { ImplementationWorkflow } from './workflows/ImplementationWorkflow.ts'
 import { PlanningWorkflow } from './workflows/PlanningWorkflow.ts'
 import { ReviewWorkflow } from './workflows/ReviewWorkflow.ts'
-import type { WorkflowContext } from './workflows/WorkflowContext.ts'
+import type { GenerationContext, WorkflowContext } from './workflows/WorkflowContext.ts'
 
 type Action = ConversationRequest['action']
 type RequestFor<A extends Action> = Extract<ConversationRequest, { action: A }>
@@ -38,7 +39,6 @@ const executionActions: ReadonlySet<Action> = new Set([
   'resumeImplementation',
   'restartMethod',
   'send',
-  'rerunChecks',
   'finishImplementation',
   'prepareReview',
   'completeReview',
@@ -55,13 +55,12 @@ const failureMessages: Partial<Record<Action, string>> = {
   rename: 'Conversation could not be renamed.',
   delete: 'Conversation could not be deleted.',
   stop: 'Conversation could not be stopped.',
-  rerunChecks: 'Checks could not be run.',
   send: 'Conversation Turn could not start. Check its provider and the Project repository.'
 }
 
 /** Answers Conversation requests by passing each one to the part that owns it. */
 export class ConversationService {
-  readonly context: WorkflowContext
+  private readonly context: WorkflowContext
   private readonly catalog: SkillCatalog
   private readonly presets: SkillPresets
   private readonly citations: CitationRecovery
@@ -72,7 +71,7 @@ export class ConversationService {
   private loadFailure: string | null = null
 
   constructor(dependencies: ConversationDependencies) {
-    const store = new WorkItemStore(dependencies.persistence)
+    const store = new SavedState(dependencies.persistence)
     const sessions: ConversationSessions = new ConversationSessions(dependencies, store, {
       changed: async (conversation) => {
         await runs.update(conversation)
@@ -196,9 +195,30 @@ export class ConversationService {
     this.context.sessions.closeWhere((conversation) => conversation.workItemId === workItemId)
   }
 
-  /** Reads the skills of a Conversation again after its directory changed. */
-  refreshSkills(conversationId: string): void {
-    this.catalog.refresh(conversationId)
+  /** What an Idea needs to generate content with the same agents as its discussion. */
+  get generationContext(): GenerationContext {
+    const { sessions, directories, models, methods, dependencies } = this.context
+    return { sessions, directories, models, methods, connect: dependencies.connect }
+  }
+
+  /** Creates the record of an Idea discussion, which the caller saves together with the Idea. */
+  newDiscussion(title: string): ConversationRecord {
+    const { sessions, models } = this.context
+    return sessions.newRecord(title, models.discussion)
+  }
+
+  /** Opens a saved record and reads its skills again, because its directory may have changed. */
+  open(record: ConversationRecord): void {
+    this.context.sessions.open(record)
+    this.catalog.refresh(record.id)
+  }
+
+  flushIdle(ids: string[], busyMessage: string): Promise<void> {
+    return this.context.sessions.flushIdle(ids, busyMessage)
+  }
+
+  whileIdle<T>(ids: string[], busyMessage: string, operation: () => Promise<T>): Promise<T> {
+    return this.context.sessions.whileIdle(ids, busyMessage, operation)
   }
 
   private async dispatch(request: ConversationRequest): Promise<ConversationReply> {
@@ -248,8 +268,6 @@ export class ConversationService {
         return this.review.prepare(request.conversationId, true)
       case 'retryReview':
         return this.review.retry(request.conversationId)
-      case 'rerunChecks':
-        return this.review.rerunChecks(request.conversationId)
       case 'restartMethod':
         return this.restartMethod(request.conversationId)
       case 'send':
@@ -336,7 +354,7 @@ export class ConversationService {
         : 'conversationId' in request
           ? this.context.sessions.get(request.conversationId)?.projection().workItemId
           : null
-    if (workItemId) await this.context.dependencies.beforeWorkItemExecution(workItemId)
+    if (workItemId) await this.context.dependencies.prepareWorkItemForExecution(workItemId)
   }
 
   private reportBlockedMethod(conversationId: string): void {
@@ -451,8 +469,8 @@ export class ConversationService {
       const { workItemId, purpose } = session.projection()
       if (!workItemId) throw new SkillMethodError('Only Work Item methods can be restarted here.')
       return purpose === 'planning'
-        ? this.planning.restart(session)
-        : this.implementation.restart(session)
+        ? this.planning.restart(session, workItemId)
+        : this.implementation.restart(session, workItemId)
     })
   }
 

@@ -8,7 +8,7 @@ import {
   validateDiscussionSources,
   type IdeaGenerationInput
 } from './generateIdeaContent.ts'
-import { promptTasks } from '../agents/promptTasks.ts'
+import { promptTasks } from '../conversations/prompts/promptTasks.ts'
 
 export async function extractDiscussion(
   input: IdeaGenerationInput

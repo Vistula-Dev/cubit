@@ -1,3 +1,4 @@
+import { errorCode } from '../../errorCode.ts'
 import { z } from 'zod'
 import { GitHubError } from './GitHubError.ts'
 import { execFile } from 'node:child_process'
@@ -20,7 +21,7 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
           resolve(stdout)
           return
         }
-        const code = (error as NodeJS.ErrnoException).code
+        const code = errorCode(error)
         if (code === 'ENOENT')
           reject(
             new GitHubError(

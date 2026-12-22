@@ -8,7 +8,7 @@ import {
 import { executionInputContext } from '../../../shared/executionInput.ts'
 import { extractImplementationPlan, isPlanningEstimatePending } from '../../../shared/planning.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
-import { emptySkillMethod, methodInputs } from '../../../shared/skillMethods.ts'
+import { emptySkillMethod } from '../../../shared/skillMethods.ts'
 import {
   createWorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
@@ -16,14 +16,15 @@ import {
 import {
   buildPlanningConversationPrompt,
   planningConversationInstructions
-} from '../../agents/planningConversationPrompt.ts'
+} from '../prompts/planningConversationPrompt.ts'
 import { repositoryStatus } from '../../repository/workspaceChanges.ts'
 import { UserFacingError, userMessage } from '../../UserFacingError.ts'
 import { appendToTimeline } from '../../workItems/WorkItemRuns.ts'
-import { rejectChange } from '../../workItems/WorkItemStore.ts'
+import { nextOrdering } from '../../workItems/workItemCommands.ts'
+import { rejectChange } from '../../persistence/SavedState.ts'
 import { canRestartMethod } from '../ConversationMethods.ts'
 import { isPlanningConversation, replaceRecord, toRecord } from '../conversationRecords.ts'
-import type { RuntimeConversation } from '../../providers/RuntimeConversation.ts'
+import type { RuntimeConversation } from '../RuntimeConversation.ts'
 import { SkillMethodError } from '../SkillMethodError.ts'
 import type { WorkflowContext } from './WorkflowContext.ts'
 
@@ -126,13 +127,12 @@ export class PlanningWorkflow {
       if (state.conversations.find(({ id }) => id === conversationId)?.workItemId)
         return rejectChange('Conversation is already bound to a Work Item.')
       const siblings = state.workItems.filter((candidate) => candidate.projectId === projectId)
-      const ordering = Math.max(-1, ...siblings.map((sibling) => sibling.ordering)) + 1
       return {
         ok: true,
         value: {
           ...state,
           conversations: replaceRecord(state.conversations, promoted),
-          workItems: [...state.workItems, { ...item, ordering }]
+          workItems: [...state.workItems, { ...item, ordering: nextOrdering(siblings) }]
         }
       }
     })
@@ -178,10 +178,10 @@ export class PlanningWorkflow {
   }
 
   /** Starts Planning again with the method that is selected now. */
-  async restart(session: RuntimeConversation): Promise<ConversationReply> {
+  async restart(session: RuntimeConversation, workItemId: string): Promise<ConversationReply> {
     const { store, methods } = this.context
     const conversation = session.projection()
-    const item = await store.item(conversation.workItemId!)
+    const item = await store.item(workItemId)
     const previous = item.timeline.findLast(({ type }) => type === 'planning_requested')
     if (!canRestartMethod(conversation, item) || previous?.type !== 'planning_requested')
       throw new SkillMethodError('Planning cannot restart at the current Stage.')
@@ -341,27 +341,23 @@ export class PlanningWorkflow {
       description: 'Difficulty estimate ready; planning conversation started.',
       payload: estimate
     })
-    await session.send(
-      buildPlanningConversationPrompt({
+    await session.send({
+      prompt: buildPlanningConversationPrompt({
         name: item.name,
         description: item.description,
         estimate,
         initialPlan: item.promotion?.planningResult.content
       }),
       cwd,
-      dependencies.connect,
-      methodInputs(method),
-      undefined,
-      {
-        ...methods.turnOptions(session, method, cwd),
-        permission: 'restricted',
-        newAttempt: true,
-        executionInput: item.executionInput,
-        promptOrigin: 'injected',
-        planningIsAbsurd: estimate.difficulty === 'absurd',
-        developerInstructions: planningConversationInstructions
-      }
-    )
+      connect: dependencies.connect,
+      ...methods.turnOptions(session, method, cwd),
+      permission: 'restricted',
+      newAttempt: true,
+      executionInput: item.executionInput,
+      promptOrigin: 'injected',
+      planningIsAbsurd: estimate.difficulty === 'absurd',
+      developerInstructions: planningConversationInstructions
+    })
   }
 
   /** A changed method makes a new execution input, so that earlier plans no longer match it. */
@@ -402,18 +398,24 @@ export class PlanningWorkflow {
   private async record(workItemId: string, entry: WorkItemTimelineEntryInput): Promise<void> {
     const { store, sessions } = this.context
     await store.change(workItemId, (item) =>
-      item.timeline.some(
-        (existing) =>
-          entry.type === existing.type &&
-          ((entry.agentRunId && entry.agentRunId === existing.agentRunId) ||
-            (entry.type === 'implementation_plan_ready' &&
-              existing.type === 'implementation_plan_ready' &&
-              entry.conversationTurnId === existing.conversationTurnId))
-      )
+      item.timeline.some((existing) => reportsSame(entry, existing))
         ? item
         : appendToTimeline(item, entry)
     )
     if (entry.type === 'planning_failed' || entry.type === 'planning_requested')
       await sessions.announceWhere((conversation) => conversation.workItemId === workItemId)
   }
+}
+
+/** Whether two entries report the same event. One Turn can report several warnings. */
+function reportsSame(
+  entry: WorkItemTimelineEntryInput,
+  existing: WorkItemData['timeline'][number]
+): boolean {
+  if (entry.type === 'implementation_plan_ready' && existing.type === 'implementation_plan_ready')
+    return entry.conversationTurnId === existing.conversationTurnId
+  if (!entry.agentRunId || entry.agentRunId !== existing.agentRunId) return false
+  return entry.type === 'planning_warning' && existing.type === 'planning_warning'
+    ? entry.payload.message === existing.payload.message
+    : entry.type === existing.type
 }

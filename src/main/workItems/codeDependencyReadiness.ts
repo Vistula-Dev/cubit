@@ -1,8 +1,5 @@
 import { UserFacingError } from '../UserFacingError.ts'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-
-const execute = promisify(execFile)
+import { descendsFrom } from '../repository/git.ts'
 
 export interface CodeDependencyEvidence {
   targetCommit: string
@@ -30,24 +27,15 @@ export async function assertCodeDependencyBase(
     throw new UserFacingError(
       'Prerequisite delivery evidence is missing. Refresh GitHub and retry.'
     )
-  try {
-    await execute('git', ['merge-base', '--is-ancestor', baseCommit, 'HEAD'], {
-      cwd,
-      windowsHide: true
-    })
-    for (const commit of commits) {
-      await execute('git', ['merge-base', '--is-ancestor', commit, evidence.targetCommit], {
-        cwd,
-        windowsHide: true
-      })
-      await execute('git', ['merge-base', '--is-ancestor', commit, baseCommit], {
-        cwd,
-        windowsHide: true
-      })
-    }
-  } catch {
+  const checks = [
+    descendsFrom(cwd, baseCommit, 'HEAD'),
+    ...commits.flatMap((commit) => [
+      descendsFrom(cwd, commit, evidence.targetCommit),
+      descendsFrom(cwd, commit, baseCommit)
+    ])
+  ]
+  if ((await Promise.all(checks)).includes(false))
     throw new UserFacingError(
       'The committed base does not contain the required prerequisite delivery or current target. Update the repository explicitly, then retry; an existing Workspace may need a new attempt.'
     )
-  }
 }

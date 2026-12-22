@@ -22,7 +22,7 @@ import {
   runDirectPrompt,
   specificationBudget
 } from './specificationEvidence.ts'
-import { promptTasks } from '../agents/promptTasks.ts'
+import { promptTasks } from '../conversations/prompts/promptTasks.ts'
 
 const task = promptTasks.projectDefaults
 const stage = 'Project defaults'

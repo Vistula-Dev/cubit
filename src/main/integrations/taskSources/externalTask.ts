@@ -1,5 +1,5 @@
 import type { WorkItemData } from '../../../shared/projects.ts'
-import type { ExternalTask } from '../../../shared/taskSources.ts'
+import type { ExternalTask } from '../../../shared/integrations/taskSources/externalTask.ts'
 import { taskContent, type RemoteTask } from './TaskSourceAdapter.ts'
 
 /** A Work Item that is linked to an external task. */

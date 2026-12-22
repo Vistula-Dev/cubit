@@ -1,5 +1,3 @@
-import { realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 
 export const runtimeSandboxSchema = z.enum(['read-only', 'workspace-write', 'danger-full-access'])
@@ -50,19 +48,4 @@ export function resolveRuntimeSandbox(
   if (policy?.type === 'workspaceWrite') return 'workspace-write'
   if (policy?.type === 'dangerFullAccess') return 'danger-full-access'
   return fallback
-}
-
-/** The real location of a path, following links in the part of it that already exists. */
-function realLocation(path: string): string {
-  try {
-    return realpathSync.native(path)
-  } catch {
-    const parent = dirname(path)
-    return parent === path ? path : join(realLocation(parent), basename(path))
-  }
-}
-
-export function isInsideWorkspace(cwd: string, targetPath: string): boolean {
-  const fromRoot = relative(realLocation(resolve(cwd)), realLocation(resolve(cwd, targetPath)))
-  return fromRoot !== '..' && !fromRoot.startsWith(`..${sep}`) && !isAbsolute(fromRoot)
 }

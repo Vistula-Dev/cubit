@@ -5,10 +5,10 @@ import type {
 } from '../../shared/conversations.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
 import { UserFacingError } from '../UserFacingError.ts'
-import { rejectChange, type WorkItemStore } from '../workItems/WorkItemStore.ts'
+import { rejectChange, type SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { replaceRecord, toRecord } from './conversationRecords.ts'
-import { RuntimeConversation } from '../providers/RuntimeConversation.ts'
+import { RuntimeConversation } from './RuntimeConversation.ts'
 
 export interface SessionHooks {
   /** Runs after a changed Conversation is saved and before it is announced. */
@@ -25,10 +25,10 @@ export class ConversationSessions {
   private readonly sessions = new Map<string, RuntimeConversation>()
   private readonly changing = new Set<string>()
   private readonly dependencies: ConversationDependencies
-  private readonly store: WorkItemStore
+  private readonly store: SavedState
   private readonly hooks: SessionHooks
 
-  constructor(dependencies: ConversationDependencies, store: WorkItemStore, hooks: SessionHooks) {
+  constructor(dependencies: ConversationDependencies, store: SavedState, hooks: SessionHooks) {
     this.dependencies = dependencies
     this.store = store
     this.hooks = hooks
@@ -96,7 +96,7 @@ export class ConversationSessions {
   async addForWorkItem(
     projectId: string | null,
     target: Conversation['target'],
-    details: Pick<ConversationRecord, 'workItemId' | 'purpose' | 'title'>
+    details: { workItemId: string; purpose: 'implementation' | 'review'; title: string }
   ): Promise<RuntimeConversation> {
     const session = this.add(
       this.create(projectId, {
@@ -187,6 +187,45 @@ export class ConversationSessions {
   async announceWhere(matches: (conversation: Conversation) => boolean): Promise<void> {
     for (const session of this.all())
       if (matches(session.projection())) await this.announce(session)
+  }
+
+  /** A named record that the caller saves together with its owner. */
+  newRecord(title: string, target: Conversation['target']): ConversationRecord {
+    return {
+      ...toRecord(this.create(null, undefined, target).projection()),
+      title,
+      titleIsCustom: true
+    }
+  }
+
+  /** Opens a saved record, replacing the Conversation that was open before it changed. */
+  open(record: ConversationRecord): void {
+    this.sessions.get(record.id)?.dispose()
+    const session = this.add(this.create(record.projectId, record))
+    this.dependencies.emit({ conversation: session.projection() })
+  }
+
+  /** Waits until everything said in idle Conversations is saved. */
+  async flushIdle(ids: string[], busyMessage: string): Promise<void> {
+    this.assertIdle(ids, busyMessage)
+    await Promise.all(ids.map((id) => this.sessions.get(id)?.flush()))
+  }
+
+  /** Runs an operation while none of the Conversations can start a Turn. */
+  async whileIdle<T>(ids: string[], busyMessage: string, operation: () => Promise<T>): Promise<T> {
+    this.assertIdle(ids, busyMessage)
+    ids.forEach((id) => this.changing.add(id))
+    try {
+      await Promise.all(ids.map((id) => this.sessions.get(id)?.flush()))
+      return await operation()
+    } finally {
+      ids.forEach((id) => this.changing.delete(id))
+    }
+  }
+
+  private assertIdle(ids: string[], busyMessage: string): void {
+    if (ids.some((id) => this.changing.has(id) || this.sessions.get(id)?.active))
+      throw new UserFacingError(busyMessage)
   }
 
   isChanging(id: string): boolean {

@@ -8,7 +8,7 @@ import {
   WarningIcon
 } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
-import { mappedTaskStatus } from '../../../../shared/taskSources'
+import { mappedTaskStatus } from '../../../../shared/integrations/taskSources/externalTask'
 import { WorkItemContentFields } from '../../components/workItems/WorkItemContentFields'
 import type { WorkItem } from '../../models/WorkItem'
 import { TaskNotice } from './TaskSourceNotices'

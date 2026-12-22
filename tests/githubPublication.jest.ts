@@ -3,7 +3,7 @@ import type { GitHubApproval } from '../src/shared/integrations/github/contracts
 const executeFile = jest.fn()
 jest.mock('node:child_process', () => ({ execFile: executeFile }))
 
-import { GitHubWorkspace } from '../src/main/repository/GitHubWorkspace.ts'
+import { GitHubWorkspace } from '../src/main/integrations/github/GitHubWorkspace.ts'
 import { executeGitHub } from '../src/main/integrations/github/GitHubClient'
 
 const approval: GitHubApproval = {

@@ -7,7 +7,7 @@ import { GitHubBranchPublication } from '../src/main/integrations/github/GitHubB
 import { GitHubClient } from '../src/main/integrations/github/GitHubClient'
 import { GitHubError } from '../src/main/integrations/github/GitHubError'
 import { GitHubStore } from '../src/main/integrations/github/GitHubStore'
-import { GitHubWorkspace } from '../src/main/repository/GitHubWorkspace.ts'
+import { GitHubWorkspace } from '../src/main/integrations/github/GitHubWorkspace.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService'
 import { ProjectService } from '../src/main/projects/ProjectService'
 import {
@@ -91,7 +91,7 @@ async function fixture(): Promise<BranchPublicationFixture> {
   })
   if (!item.ok) throw new Error('Work Item creation failed')
   const workItemId = item.workItems[0].id
-  const cwd = await projects.prepareWorkItemExecutionDirectory(workItemId)
+  const cwd = await projects.workspaces.prepare(workItemId)
   const state = await persistence.load()
   if (!state.ok) throw new Error('Project state unavailable')
   const branch = state.value.workItems[0].workspace!.branch

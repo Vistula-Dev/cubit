@@ -17,7 +17,7 @@ import {
 import { publicationKeys, type TaskSourceDescriptor } from './TaskSourceDescriptor.ts'
 import { TaskSourceError } from './TaskSourceError.ts'
 import { externalTask, remoteFields } from './externalTask.ts'
-import type { TaskSourceBinding } from '../../../shared/taskSources.ts'
+import type { TaskSourceBinding } from '../../../shared/integrations/taskSources/externalTask.ts'
 import { publicationContent } from './publicationDescription.ts'
 
 function revision(item: WorkItemData): string {

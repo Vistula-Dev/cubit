@@ -1,3 +1,4 @@
+import { errorCode } from '../errorCode.ts'
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -42,7 +43,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     try {
       text = await readFile(this.path, 'utf8')
     } catch (error) {
-      if (isMissingFile(error)) return { ok: true, value: defaultValue }
+      if (errorCode(error) === 'ENOENT') return { ok: true, value: defaultValue }
       return { ok: false, error: readFailure(error) }
     }
 
@@ -53,11 +54,12 @@ export class AtomicJsonFile<T extends VersionedDocument> {
       return { ok: false, error: { code: 'corrupt', message: 'Persisted data is not valid JSON.' } }
     }
 
-    if (
-      !isRecord(document) ||
-      !isSchemaVersion(document.schemaVersion) ||
-      !isCurrentSchemaVersion(document.schemaVersion, this.schemaVersion)
-    ) {
+    if (!isRecord(document) || !isSchemaVersion(document.schemaVersion))
+      return {
+        ok: false,
+        error: { code: 'corrupt', message: 'Persisted data has no valid schema version.' }
+      }
+    if (!isCurrentSchemaVersion(document.schemaVersion, this.schemaVersion)) {
       return {
         ok: false,
         error: {
@@ -116,9 +118,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
           if (
             process.platform !== 'win32' ||
             attempt >= 5 ||
-            !isRecord(error) ||
-            typeof error.code !== 'string' ||
-            !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)
+            !['EPERM', 'EACCES', 'EBUSY'].includes(String(errorCode(error)))
           )
             throw error
           // Windows can briefly lock the destination while another process reads it.
@@ -144,7 +144,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     try {
       text = await readFile(this.path, 'utf8')
     } catch (error) {
-      return isMissingFile(error) ? undefined : readFailure(error)
+      return errorCode(error) === 'ENOENT' ? undefined : readFailure(error)
     }
 
     try {
@@ -166,10 +166,6 @@ export class AtomicJsonFile<T extends VersionedDocument> {
 
 function readFailure(cause: unknown): PersistenceError {
   return { code: 'read_failed', message: 'Could not read persisted data.', cause }
-}
-
-function isMissingFile(error: unknown): error is NodeJS.ErrnoException {
-  return isRecord(error) && error.code === 'ENOENT'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -31,8 +31,8 @@
 }))
 
 const { TerminalInstance } = jest.requireActual<
-  typeof import('../src/renderer/src/models/TerminalInstance')
->('../src/renderer/src/models/TerminalInstance')
+  typeof import('../src/renderer/src/components/terminal/TerminalInstance')
+>('../src/renderer/src/components/terminal/TerminalInstance')
 
 const scope = { projectId: 'project', workItemId: null }
 const shell = { id: 'powershell', name: 'PowerShell' }

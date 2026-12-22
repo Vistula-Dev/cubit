@@ -1,5 +1,9 @@
 import { basename } from 'node:path'
-import type { EmittedActivityItem, RuntimeCommandAction, RuntimeItemStatus } from '../protocol.ts'
+import type {
+  EmittedActivityItem,
+  RuntimeCommandAction,
+  RuntimeItemStatus
+} from '../runtimeMessages.ts'
 import type { ClaudeToolResultBlock, ClaudeToolUseBlock } from './claudeCodeProtocol.ts'
 
 export type ClaudeToolKind = 'command' | 'fileChange' | 'other'

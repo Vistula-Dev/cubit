@@ -24,12 +24,9 @@ export async function commitWorkspace(request: CommitRequest): Promise<string> {
   const tree = await snapshotTree(cwd)
   const { workingTreeDiff } = await repositoryChanges(cwd, 'HEAD')
   const message = await generateCommitMessage(
-    project.id,
-    cwd,
-    target,
+    { projectId: project.id, cwd, target, connect },
     project.commitInstructions,
-    workingTreeDiff,
-    connect
+    workingTreeDiff
   )
   if (tree !== (await snapshotTree(cwd)))
     throw new UserFacingError(`Files changed while generating the commit message. ${retry}`)

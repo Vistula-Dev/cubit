@@ -3,7 +3,7 @@ import type {
   TaskSourceAPI,
   TaskSourceSnapshot
 } from '../../../../shared/integrations/taskSources/contracts'
-import type { ExternalTask } from '../../../../shared/taskSources'
+import type { ExternalTask } from '../../../../shared/integrations/taskSources/externalTask'
 import { useTaskSource } from './TaskSourceContext'
 
 const unavailable = 'Tracker controls unavailable. Restart Cubit and retry.'

@@ -17,7 +17,7 @@ export function createConversationService(
   return new ConversationService({
     workItemDirectory,
     prepareWorkItemDirectory: workItemDirectory,
-    beforeWorkItemExecution: async () => {},
+    prepareWorkItemForExecution: async () => {},
     targets,
     defaultTarget: () => {
       const target = targets()[0]

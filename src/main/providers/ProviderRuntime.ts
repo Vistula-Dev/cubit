@@ -1,7 +1,7 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import type { ProviderId, ProviderStatus } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
-import type { HarnessUpdate } from './HarnessUpdates.ts'
+import type { HarnessUpdate } from './ProviderUpdates.ts'
 
 /** What Cubit currently knows about one provider and the process it started for it. */
 export interface ProviderRuntime {

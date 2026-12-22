@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { promptTasks } from '../../src/main/agents/promptTasks.ts'
-import { reviewConversationInstructions } from '../../src/main/agents/reviewConversationPrompt.ts'
+import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
+import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
 import { FakeRefusal, serveFakeCodex, type FakeTurn } from '../../tests/support/fakeCodex.ts'
 import {
   draftBreakdown,

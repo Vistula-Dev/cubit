@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import type { Editor } from '@tiptap/react'
 import type { EditAction } from '../../../../shared/editing'
-import { workbenchCommands } from '../../models/WorkbenchCommands'
+import { workbenchCommands } from './WorkbenchCommands'
 import {
   getCommandDefinition,
   type WorkbenchCommandId

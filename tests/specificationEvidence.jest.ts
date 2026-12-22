@@ -7,7 +7,7 @@ import { generateSpecification } from '../src/main/ideas/generateSpecification.t
 import * as generation from '../src/main/ideas/generateIdeaContent.ts'
 import type { IdeaGenerationInput } from '../src/main/ideas/generateIdeaContent.ts'
 import type { ConversationRecord } from '../src/shared/conversations.ts'
-import type { RuntimeConversation } from '../src/main/providers/RuntimeConversation.ts'
+import type { RuntimeConversation } from '../src/main/conversations/RuntimeConversation.ts'
 import { z } from 'zod'
 
 afterEach(() => jest.restoreAllMocks())
@@ -19,8 +19,8 @@ test('retries when the provider returns the schema rather than evidence data', a
     JSON.stringify({ entries: ['decision'], conflicts: [] })
   ]
   let current = ''
-  const send = jest.fn(async (_prompt: string) => {
-    void _prompt
+  const send = jest.fn(async (_request: { prompt: string }) => {
+    void _request
     current = responses.shift()!
   })
   const generator = {
@@ -43,13 +43,13 @@ test('retries when the provider returns the schema rather than evidence data', a
   const result = await generation.runIdeaPrompt(input, schema, prompt, 'Evidence extraction', true)
   expect(result.entries).toEqual(['decision'])
   expect(send).toHaveBeenCalledTimes(2)
-  expect(send.mock.calls[1][0]).toContain('You returned the JSON Schema itself')
-  expect(JSON.parse(send.mock.calls[1][0].split('\nContext:\n')[1])).toEqual({})
+  expect(send.mock.calls[1][0].prompt).toContain('You returned the JSON Schema itself')
+  expect(JSON.parse(send.mock.calls[1][0].prompt.split('\nContext:\n')[1])).toEqual({})
 })
 
 test('reserves room for citation feedback in a full prompt', async () => {
   const schema = z.object({ source: z.string() })
-  const send = jest.fn<Promise<void>, [string]>().mockResolvedValue(undefined)
+  const send = jest.fn<Promise<void>, [{ prompt: string }]>().mockResolvedValue(undefined)
   const generator = {
     send,
     whenFinished: async () => {},
@@ -67,8 +67,8 @@ test('reserves room for citation feedback in a full prompt', async () => {
   await generation.runIdeaPrompt(input, schema, prompt, 'Extraction', true, validate)
 
   expect(send).toHaveBeenCalledTimes(2)
-  expect(send.mock.calls[1][0]).toContain('Invalid citation.')
-  expect(Buffer.byteLength(send.mock.calls[1][0])).toBeLessThanOrEqual(12_288)
+  expect(send.mock.calls[1][0].prompt).toContain('Invalid citation.')
+  expect(Buffer.byteLength(send.mock.calls[1][0].prompt)).toBeLessThanOrEqual(12_288)
 })
 
 test('processes an 80 KB discussion with one call per chunk and preserves sources', async () => {
@@ -300,7 +300,7 @@ test('inserts retry feedback literally even when it contains replacement pattern
   const schema = z.object({ value: z.string() }).strict()
   const responses = [JSON.stringify({ value: 'v', "$'": 1 }), JSON.stringify({ value: 'v' })]
   let current = ''
-  const send = jest.fn<Promise<void>, [string]>().mockImplementation(async () => {
+  const send = jest.fn<Promise<void>, [{ prompt: string }]>().mockImplementation(async () => {
     current = responses.shift()!
   })
   const generator = {
@@ -316,7 +316,7 @@ test('inserts retry feedback literally even when it contains replacement pattern
   const prompt = generation.ideaPrompt(schema, 'Extract', '', { text: 'context marker' })
   await generation.runIdeaPrompt(input, schema, prompt, 'Extraction', true)
   expect(send).toHaveBeenCalledTimes(2)
-  expect(send.mock.calls[1][0].split('context marker')).toHaveLength(2)
+  expect(send.mock.calls[1][0].prompt.split('context marker')).toHaveLength(2)
 })
 
 test('rejects entries citing only the context-only overlap message', async () => {

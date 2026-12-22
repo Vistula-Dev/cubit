@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { ProviderModel } from '../../../shared/providers.ts'
 import type { AgentRuntimeProcess, RuntimeMessageListener } from '../AgentRuntimeProcess.ts'
-import type { EmittedRuntimeMessage } from '../protocol.ts'
+import type { EmittedRuntimeMessage } from '../runtimeMessages.ts'
 import {
   resolveRuntimeSandbox,
   runtimeInterruptSchema,
@@ -12,7 +12,7 @@ import {
   runtimeThreadParamsSchema,
   runtimeTurnParamsSchema,
   type RuntimeSandbox
-} from '../runtimeProtocol.ts'
+} from '../runtimeRequests.ts'
 import { ClaudeCodeTurn } from './ClaudeCodeTurn.ts'
 import { listClaudeSkills } from './claudeCodeSkills.ts'
 

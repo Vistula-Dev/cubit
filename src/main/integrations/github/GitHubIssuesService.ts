@@ -11,9 +11,9 @@ import { TaskSourceService } from '../taskSources/TaskSourceService.ts'
 import { GitHubIssuesCredentials } from './GitHubIssuesCredentials.ts'
 import { GitHubIssuesClient } from './GitHubIssuesClient.ts'
 import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
-import { GitHubWorkspace } from '../../repository/GitHubWorkspace.ts'
+import { gitHubRemotes } from '../../repository/git.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
-import { mappedTaskStatus } from '../../../shared/taskSources.ts'
+import { mappedTaskStatus } from '../../../shared/integrations/taskSources/externalTask.ts'
 
 export class GitHubIssuesService {
   private readonly tracking: TaskSourceService
@@ -23,7 +23,7 @@ export class GitHubIssuesService {
     persistence: PersistenceService,
     private readonly github: GitHubClient,
     changed: () => void,
-    private readonly workspace = new GitHubWorkspace()
+    private readonly repositoryRemotes = gitHubRemotes
   ) {
     this.client = new GitHubIssuesClient(github)
     this.tracking = new TaskSourceService(
@@ -62,7 +62,7 @@ export class GitHubIssuesService {
     const state = await this.tracking.state()
     const project = state.projects.find(({ id }) => id === projectId)
     if (!project) throw new UserFacingError('Project was not found.')
-    const remotes = await this.workspace.remotes(project.repositoryLocation, false)
+    const remotes = await this.repositoryRemotes(project.repositoryLocation, false)
     const repositories: IssueRemote[] = []
     for (const remote of remotes) {
       const repository = await this.github.api(

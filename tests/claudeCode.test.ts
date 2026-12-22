@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import type { RuntimeSandbox } from '../src/main/providers/runtimeProtocol.ts'
+import type { RuntimeSandbox } from '../src/main/providers/runtimeRequests.ts'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

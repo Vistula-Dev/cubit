@@ -13,7 +13,7 @@ import {
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
 import '@xterm/xterm/css/xterm.css'
 import type { TerminalScope } from '../../../../shared/terminal'
-import type { TerminalInstance } from '../../models/TerminalInstance'
+import type { TerminalInstance } from './TerminalInstance'
 import { useTerminals, type Terminals, type TerminalGroup } from './useTerminals'
 import { useTerminalMenuCommands } from './useTerminalMenuCommands'
 import {

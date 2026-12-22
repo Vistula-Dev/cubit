@@ -5,7 +5,7 @@ import type { z } from 'zod'
 import type { AgentRuntimeProcess, RuntimeMessageListener } from './AgentRuntimeProcess.ts'
 import { PendingRequests } from './PendingRequests.ts'
 import { spawnProviderProcess, terminateProcessTree } from './processTree.ts'
-import { rpcMessageSchema } from './protocol.ts'
+import { rpcMessageSchema } from './runtimeMessages.ts'
 
 type MessageListener = RuntimeMessageListener
 // Receives every parsed JSON line instead of the built-in JSON-RPC handling.

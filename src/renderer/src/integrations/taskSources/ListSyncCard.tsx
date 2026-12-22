@@ -6,7 +6,7 @@ import {
   taskSyncEvents,
   type TaskSourceBinding,
   type TaskSyncEvent
-} from '../../../../shared/taskSources'
+} from '../../../../shared/integrations/taskSources/externalTask'
 import type { ClickUpProjectBindingProps } from '../clickup/ClickUpProjectLists'
 import { statusLabel } from './statusLabel'
 import { buttonClass, inputClasses } from '../../components/controlClasses'

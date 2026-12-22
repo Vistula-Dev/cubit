@@ -14,7 +14,7 @@ import { ClickUpCredentials } from '../src/main/integrations/clickup/ClickUpCred
 import { ClickUpService } from '../src/main/integrations/clickup/ClickUpService.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
-import { taskPRReference } from '../src/shared/taskSources.ts'
+import { taskPRReference } from '../src/shared/integrations/taskSources/externalTask.ts'
 import { clickUpRequestSchema } from '../src/shared/integrations/clickup/contracts.ts'
 import { projectRequestSchema } from '../src/shared/projects.ts'
 

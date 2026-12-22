@@ -5,7 +5,7 @@ import {
   ollamaShowSchema,
   ollamaVersionSchema,
   openAiModelsSchema
-} from '../protocol.ts'
+} from '../runtimeMessages.ts'
 import type { ProviderRuntime } from '../ProviderRuntime.ts'
 import {
   defaultContextWindow,

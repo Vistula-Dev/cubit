@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
-import { runDifficultyEstimate } from '../src/main/agents/difficultyEstimate.ts'
+import { runDifficultyEstimate } from '../src/main/conversations/difficultyEstimate.ts'
 import { startFakeCodex } from './support/startFakeCodex.ts'
 
 const input = {

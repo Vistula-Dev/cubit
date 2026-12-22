@@ -1,7 +1,7 @@
 import { ActionIcon, Button, Group, Modal, Stack, Table, Text, Tooltip } from '@mantine/core'
 import { PlusIcon, TrashIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { TaskSourceBinding } from '../../../../shared/taskSources'
+import type { TaskSourceBinding } from '../../../../shared/integrations/taskSources/externalTask'
 import { ClickUpListConnect } from './ClickUpListConnect'
 import { buttonClass, secondaryClass } from '../../components/controlClasses'
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'

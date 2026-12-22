@@ -1,11 +1,11 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import {
   breakdownContentSchema,
-  validateBreakdown,
+  breakdownIssues,
   type BreakdownContent
 } from '../../shared/ideaDelivery.ts'
 import { generateIdeaContent, type IdeaGenerationInput } from './generateIdeaContent.ts'
-import { promptTasks } from '../agents/promptTasks.ts'
+import { promptTasks } from '../conversations/prompts/promptTasks.ts'
 
 export async function generateBreakdown(input: IdeaGenerationInput): Promise<BreakdownContent> {
   const specification = input.idea.revisions.at(-1)
@@ -17,7 +17,7 @@ export async function generateBreakdown(input: IdeaGenerationInput): Promise<Bre
     promptTasks.breakdown,
     'Use only the current reviewed specification and adopted decisions. Propose executable tickets with objectives, explicit scope exclusions, and testable acceptance criteria. Preserve existing ticket UUIDs when revising the same task; give new tasks new UUIDs. Reference supplied requirement and adopted decision UUIDs exactly. Code blockers reference ticket UUIDs in this breakdown, must be acyclic, and mean prerequisite code must be delivered first. Cover every requirement in tickets or an explicit deferral/gap with a reason. Do not approve tasks, create Work Items, implement, or publish anything.'
   )
-  const errors = validateBreakdown(
+  const errors = breakdownIssues(
     content,
     specification.content.requirements.map(({ id }) => id),
     specification.content.decisionIds,

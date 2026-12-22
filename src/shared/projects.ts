@@ -6,7 +6,10 @@ import { workItemLifecycleStates } from './workItemLifecycle.ts'
 import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
 import { implementationRunSchema } from './implementationRuns.ts'
 import { skillPresetSchema } from './skillMethods.ts'
-import { externalTaskSchema, taskSourceBindingSchema } from './taskSources.ts'
+import {
+  externalTaskSchema,
+  taskSourceBindingSchema
+} from './integrations/taskSources/externalTask.ts'
 import { publicationOutcomeSchema } from './integrations/taskSources/publication.ts'
 
 export const projectSchema = z

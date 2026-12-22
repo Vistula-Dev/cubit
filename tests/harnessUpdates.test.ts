@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { installMethod, isNewerRelease } from '../src/main/providers/HarnessUpdates.ts'
+import { installMethod, isNewerRelease } from '../src/main/providers/ProviderUpdates.ts'
 
 test('offers only higher plain releases', () => {
   assert.equal(isNewerRelease('0.171.0', '0.172.0'), true)

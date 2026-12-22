@@ -4,7 +4,7 @@ import {
   externalTaskSchema,
   taskSourceBindingSchema,
   taskSourceListSchema
-} from '../../taskSources.ts'
+} from './externalTask.ts'
 import { taskEditSchema, taskOptionsSchema } from './metadata.ts'
 import {
   linkPreviewSchema,

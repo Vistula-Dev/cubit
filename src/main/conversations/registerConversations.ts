@@ -9,7 +9,7 @@ import type { ProjectService } from '../projects/ProjectService.ts'
 import type { ProviderManager } from '../providers/ProviderManager.ts'
 import type { SettingsStore } from '../settings/SettingsStore.ts'
 import type { AgentRunSlot } from '../AgentRunSlot.ts'
-import { estimateDifficulty } from '../agents/difficultyEstimate.ts'
+import { estimateDifficulty } from './difficultyEstimate.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
 import { ConversationService } from './ConversationService.ts'
 
@@ -24,11 +24,11 @@ export async function registerConversations(
   const conversations = new ConversationService({
     persistence,
     executionDirectory: (projectId) => projects.executionDirectory(projectId),
-    workItemDirectory: (workItemId) => projects.workItemExecutionDirectory(workItemId),
-    prepareWorkItemDirectory: (workItemId) =>
-      projects.prepareWorkItemExecutionDirectory(workItemId),
-    beforeWorkItemExecution: (workItemId) => projects.beforeWorkItemExecution(workItemId),
-    connect: (signal, target) => providers.connectConversation(signal, target),
+    workItemDirectory: (workItemId) => projects.workspaces.directory(workItemId),
+    prepareWorkItemDirectory: (workItemId) => projects.workspaces.prepare(workItemId),
+    prepareWorkItemForExecution: (workItemId) =>
+      projects.workspaces.prepareForExecution(workItemId),
+    connect: (target, signal) => providers.connectConversation(target, signal),
     targets: () => providers.conversationTargets(),
     defaultTarget: () => providers.defaultConversationTarget(),
     preferredTarget: (key) => settings.snapshot().settings[key],

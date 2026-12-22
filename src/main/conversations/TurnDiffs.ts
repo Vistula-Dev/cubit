@@ -1,6 +1,6 @@
 import { changesSince } from '../repository/workspaceChanges.ts'
 import type { ConversationSessions } from './ConversationSessions.ts'
-import type { RuntimeConversation } from '../providers/RuntimeConversation.ts'
+import type { RuntimeConversation } from './RuntimeConversation.ts'
 
 /** Records what each finished Turn changed in its working directory. */
 export class TurnDiffs {

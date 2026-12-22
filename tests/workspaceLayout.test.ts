@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { splitSide, workspaceRegions } from '../src/renderer/src/models/workspaceLayout.ts'
+import {
+  splitSide,
+  workspaceRegions
+} from '../src/renderer/src/components/workspace/workspaceLayout.ts'
 import { emptyWorkspace, openTab, moveTab } from '../src/renderer/src/models/workspaceTabs.ts'
 
 test('edge drops choose four split directions while the center moves into the group', () => {

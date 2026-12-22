@@ -28,7 +28,7 @@ import {
 import { TabContext, useTabGuard, useTabValue } from '../workspace/tabContext'
 import { useWorkbenchCommands } from '../workspace/useWorkbenchCommands'
 import { AttachmentQueue } from './AttachmentQueue'
-import { getAttachmentPolicy, validateAttachments } from '../../../../shared/attachmentPolicy'
+import { getAttachmentPolicy, attachmentsIssue } from '../../../../shared/attachmentPolicy'
 import { ConversationAttachments } from './ConversationAttachments'
 import type {
   AvailableModelTarget,
@@ -131,7 +131,7 @@ export function ConversationComposer({
     attachmentPolicy.maxFiles !== 0 &&
     attachmentPolicy.maxFileBytes !== 0 &&
     attachmentPolicy.maxTotalBytes !== 0
-  const attachmentError = validateAttachments(
+  const attachmentError = attachmentsIssue(
     items.map(({ file }) => ({ name: file.name, mimeType: file.type, size: file.size })),
     attachmentPolicy
   )

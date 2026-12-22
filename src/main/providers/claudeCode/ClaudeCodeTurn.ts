@@ -1,6 +1,7 @@
 import { OwnedProcess } from '../OwnedProcess.ts'
-import type { EmittedRuntimeMessage, TurnNotification } from '../protocol.ts'
-import { isInsideWorkspace, type RuntimeSandbox } from '../runtimeProtocol.ts'
+import type { EmittedRuntimeMessage, TurnNotification } from '../runtimeMessages.ts'
+import { type RuntimeSandbox } from '../runtimeRequests.ts'
+import { isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
 import {
   claudeCanUseToolSchema,
   claudeStreamEventSchema,

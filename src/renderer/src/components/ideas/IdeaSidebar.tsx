@@ -19,7 +19,7 @@ import {
   SuggestedAnswer
 } from './IdeaDiscussionSuggestions'
 import { SourceLinks } from './IdeaSources'
-import { IdeaIconButton } from './IdeaIconButton'
+import { IdeaIconButton } from '../IconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
 import { ideaDiscussionBytes, ideaDiscussionMaxBytes } from '../../../../shared/ideaDiscussionSize'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'

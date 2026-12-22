@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { GitHubClient } from '../src/main/integrations/github/GitHubClient.ts'
 import { GitHubIssuesService } from '../src/main/integrations/github/GitHubIssuesService.ts'
-import { GitHubWorkspace } from '../src/main/repository/GitHubWorkspace.ts'
+import type { gitHubRemotes } from '../src/main/repository/git.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { createWorkItemTimelineEntry } from '../src/shared/workItemTimeline.ts'
 import { externalTask } from '../src/main/integrations/taskSources/externalTask.ts'
-import { taskPRReference, externalTaskSchema } from '../src/shared/taskSources.ts'
+import {
+  taskPRReference,
+  externalTaskSchema
+} from '../src/shared/integrations/taskSources/externalTask.ts'
 import {
   parseIssueReference,
   githubIssuesRequestSchema
@@ -233,12 +236,11 @@ async function fixture(): Promise<IssueFixture> {
       }))
     }
   }))
-  const workspace = new GitHubWorkspace()
-  workspace.remotes = async (_cwd, push) => {
+  const remotes: typeof gitHubRemotes = async (_cwd, push) => {
     assert.equal(push, false)
     return [{ name: 'upstream', owner: 'owner', repository: 'repo' }]
   }
-  const service = new GitHubIssuesService(persistence, github, () => {}, workspace)
+  const service = new GitHubIssuesService(persistence, github, () => {}, remotes)
   cleanup.push(() => service.close())
   const request = async (command: GitHubIssuesRequest): Promise<Snapshot> =>
     success(await service.request(command))
@@ -249,7 +251,7 @@ async function fixture(): Promise<IssueFixture> {
     return request({ action: 'link', preview })
   }
   const restart = (): GitHubIssuesService => {
-    const next = new GitHubIssuesService(persistence, github, () => {}, workspace)
+    const next = new GitHubIssuesService(persistence, github, () => {}, remotes)
     cleanup.push(() => next.close())
     return next
   }

@@ -10,7 +10,7 @@ import {
   createWorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
-import type { WorkItemStore } from './WorkItemStore.ts'
+import type { SavedState } from '../persistence/SavedState.ts'
 
 type RunCollection = 'implementationRuns' | 'reviewRuns'
 
@@ -33,10 +33,10 @@ export class WorkItemRuns {
   private readonly deadlines = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly settledTurns = new Set<string>()
   private readonly recordedFailures = new Set<string>()
-  private readonly store: WorkItemStore
+  private readonly store: SavedState
   private readonly hooks: RunHooks
 
-  constructor(store: WorkItemStore, hooks: RunHooks) {
+  constructor(store: SavedState, hooks: RunHooks) {
     this.store = store
     this.hooks = hooks
   }

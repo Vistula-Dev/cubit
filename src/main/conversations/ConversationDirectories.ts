@@ -1,19 +1,19 @@
 import type { Conversation } from '../../shared/conversations.ts'
 import type { Idea } from '../../shared/ideas.ts'
 import { UserFacingError } from '../UserFacingError.ts'
-import type { WorkItemStore } from '../workItems/WorkItemStore.ts'
+import type { SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import type { ConversationSessions } from './ConversationSessions.ts'
 
 /** Finds the directory in which the agent of a Conversation works. */
 export class ConversationDirectories {
   private readonly dependencies: ConversationDependencies
-  private readonly store: WorkItemStore
+  private readonly store: SavedState
   private readonly sessions: ConversationSessions
 
   constructor(
     dependencies: ConversationDependencies,
-    store: WorkItemStore,
+    store: SavedState,
     sessions: ConversationSessions
   ) {
     this.dependencies = dependencies

@@ -10,11 +10,11 @@ import {
 } from '../../shared/skillMethods.ts'
 import { getWorkItemLifecycle } from '../../shared/workItemLifecycle.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
-import type { WorkItemStore } from '../workItems/WorkItemStore.ts'
+import type { SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import type { ConversationDirectories } from './ConversationDirectories.ts'
 import { pathInCheckout, relocateMethod } from './relocateMethod.ts'
-import type { RuntimeConversation } from '../providers/RuntimeConversation.ts'
+import type { RuntimeConversation } from './RuntimeConversation.ts'
 import type { SkillCatalog } from './SkillCatalog.ts'
 import { SkillMethodError } from './SkillMethodError.ts'
 import { SkillMethods } from './SkillMethods.ts'
@@ -36,13 +36,13 @@ export class ConversationMethods {
   /** Conversations whose last request failed because of their method. */
   private readonly blocked = new Set<string>()
   private readonly catalog: SkillCatalog
-  private readonly store: WorkItemStore
+  private readonly store: SavedState
   private readonly directories: ConversationDirectories
   private readonly workItemDirectory: ConversationDependencies['workItemDirectory']
 
   constructor(
     catalog: SkillCatalog,
-    store: WorkItemStore,
+    store: SavedState,
     directories: ConversationDirectories,
     workItemDirectory: ConversationDependencies['workItemDirectory']
   ) {

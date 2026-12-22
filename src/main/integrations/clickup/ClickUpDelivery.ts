@@ -1,7 +1,7 @@
 import { userMessage } from '../../UserFacingError.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { WorkItemData } from '../../../shared/projects.ts'
-import type { ExternalTask } from '../../../shared/taskSources.ts'
+import type { ExternalTask } from '../../../shared/integrations/taskSources/externalTask.ts'
 import {
   deliveryPreviewSchema,
   type DeliveryPreview,

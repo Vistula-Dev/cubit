@@ -1,4 +1,4 @@
-import { emptyWorkspace, type WorkspaceSession } from './workspaceTabs.ts'
+import { emptyWorkspace, type WorkspaceSession } from '../../models/workspaceTabs.ts'
 
 type SessionChange = WorkspaceSession | ((current: WorkspaceSession) => WorkspaceSession)
 

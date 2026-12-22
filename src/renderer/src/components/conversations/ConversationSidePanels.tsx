@@ -10,9 +10,9 @@ import { AttachmentPreview } from './AttachmentPreview'
 import { GitDiff } from '../GitDiff'
 import { FileTypeIcon, FileViewerRow } from '../FileViewerRow'
 import { useSupportingPanel } from '../workspace/supportingPanelContext'
-import type { WorkspaceScope } from '../workspace/useWorkspaceRead'
-import { WorkspaceFiles } from '../workspace/WorkspaceFiles'
-import { WorkspaceDiff } from '../workspace/WorkspaceDiff'
+import type { WorkspaceScope } from '../workspaceTools/useWorkspaceRead'
+import { WorkspaceFiles } from '../workspaceTools/WorkspaceFiles'
+import { WorkspaceDiff } from '../workspaceTools/WorkspaceDiff'
 
 export function SavedAttachmentPreview({
   conversationId,

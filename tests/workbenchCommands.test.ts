@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { WorkbenchCommands } from '../src/renderer/src/models/WorkbenchCommands.ts'
+import { WorkbenchCommands } from '../src/renderer/src/components/workspace/WorkbenchCommands.ts'
 
 test('unavailable commands never execute and replacements use the latest state', () => {
   const commands = new WorkbenchCommands()

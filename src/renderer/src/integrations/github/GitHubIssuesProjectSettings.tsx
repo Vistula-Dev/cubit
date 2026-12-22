@@ -1,7 +1,7 @@
 import { Button, Checkbox, Group, MultiSelect, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { TaskSourceBinding } from '../../../../shared/taskSources'
+import type { TaskSourceBinding } from '../../../../shared/integrations/taskSources/externalTask'
 import type { IssueRemote } from '../../../../shared/integrations/github/issues'
 import { TaskSourceContext } from '../taskSources/TaskSourceContext'
 import { ListSyncCard } from '../taskSources/ListSyncCard'

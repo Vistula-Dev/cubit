@@ -24,12 +24,12 @@ import { GitHubClient } from './github/GitHubClient.ts'
 import { GitHubIssuesService } from './github/GitHubIssuesService.ts'
 import { GitHubService } from './github/GitHubService.ts'
 import { GitHubStore } from './github/GitHubStore.ts'
-import { GitHubWorkspace } from '../repository/GitHubWorkspace.ts'
+import { GitHubWorkspace } from './github/GitHubWorkspace.ts'
 
 export interface Integrations {
   projectHooks: Pick<
     ProjectHooks,
-    'workspaceCreated' | 'beforeWorkItemExecution' | 'codeDependencyEvidence'
+    'workspaceCreated' | 'prepareLinkedTasks' | 'codeDependencyEvidence'
   >
   close: () => Promise<void>
 }
@@ -70,7 +70,7 @@ export function registerIntegrations(
             providers.defaultConversationTarget()
         },
         await projects.executionDirectory(input.projectId),
-        (signal, target) => providers.connectConversation(signal, target)
+        (target, signal) => providers.connectConversation(target, signal)
       )
     } finally {
       runs.release(reservation)
@@ -120,7 +120,7 @@ export function registerIntegrations(
   return {
     projectHooks: {
       workspaceCreated: (workItemId) => publication.workspaceCreated(workItemId),
-      beforeWorkItemExecution: async (workItemId) => {
+      prepareLinkedTasks: async (workItemId) => {
         await clickup.prepareTaskForExecution(workItemId)
         await issues.prepareTaskForExecution(workItemId)
       },

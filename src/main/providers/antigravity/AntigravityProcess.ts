@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { ProviderModel } from '../../../shared/providers.ts'
 import type { AgentRuntimeProcess, RuntimeMessageListener } from '../AgentRuntimeProcess.ts'
-import type { EmittedRuntimeMessage, TurnNotification } from '../protocol.ts'
+import type { EmittedRuntimeMessage, TurnNotification } from '../runtimeMessages.ts'
 import {
   resolveRuntimeSandbox,
   runtimeInterruptSchema,
@@ -14,7 +14,7 @@ import {
   runtimeThreadParamsSchema,
   runtimeTurnParamsSchema,
   type RuntimeSandbox
-} from '../runtimeProtocol.ts'
+} from '../runtimeRequests.ts'
 import { AcpClient, type AcpIncomingMessage } from './AcpClient.ts'
 import { AcpRequestError } from './AcpRequestError.ts'
 import {

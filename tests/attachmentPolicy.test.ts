@@ -3,9 +3,9 @@ import test from 'node:test'
 import {
   attachmentIssue,
   getAttachmentPolicy,
-  validateAttachments
+  attachmentsIssue
 } from '../src/shared/attachmentPolicy.ts'
-import { modelsPageSchema, lmStudioModelsSchema } from '../src/main/providers/protocol.ts'
+import { modelsPageSchema, lmStudioModelsSchema } from '../src/main/providers/runtimeMessages.ts'
 
 test('attachment validation intersects app limits with reported limits and model inputs', () => {
   const image = { name: 'diagram.png', mimeType: 'image/png', size: 5 }
@@ -19,26 +19,26 @@ test('attachment validation intersects app limits with reported limits and model
     maxContextTokens: null,
     configuredContextTokens: null
   })
-  assert.match(validateAttachments([image], textOnly)!, /does not support images/)
-  assert.equal(validateAttachments([image], vision), null)
+  assert.match(attachmentsIssue([image], textOnly)!, /does not support images/)
+  assert.equal(attachmentsIssue([image], vision), null)
   assert.equal(attachmentIssue(image, getAttachmentPolicy()), null)
   assert.equal(getAttachmentPolicy().images, null)
   assert.equal(textOnly.maxFiles, vision.maxFiles)
-  assert.match(validateAttachments([{ ...image, mimeType: 'audio/wav' }], vision)!, /harness/)
-  assert.equal(validateAttachments([{ ...image, mimeType: 'application/pdf' }], textOnly), null)
+  assert.match(attachmentsIssue([{ ...image, mimeType: 'audio/wav' }], vision)!, /harness/)
+  assert.equal(attachmentsIssue([{ ...image, mimeType: 'application/pdf' }], textOnly), null)
   assert.equal(
-    validateAttachments(
+    attachmentsIssue(
       Array.from({ length: 11 }, () => image),
       vision
     ),
     'Attach at most 8 files.'
   )
-  assert.equal(validateAttachments([{ ...image, size: 10 * 1024 * 1024 }], vision), null)
-  assert.match(validateAttachments([{ ...image, size: 10 * 1024 * 1024 + 1 }], vision)!, /10 MiB/)
+  assert.equal(attachmentsIssue([{ ...image, size: 10 * 1024 * 1024 }], vision), null)
+  assert.match(attachmentsIssue([{ ...image, size: 10 * 1024 * 1024 + 1 }], vision)!, /10 MiB/)
   const document = { ...image, mimeType: 'application/pdf', size: 50 * 1024 * 1024 }
-  assert.equal(validateAttachments([document], vision), null)
-  assert.match(validateAttachments([{ ...document, size: document.size + 1 }], vision)!, /50 MiB/)
-  assert.match(validateAttachments([{ ...image, size: 0 }], vision)!, /empty/)
+  assert.equal(attachmentsIssue([document], vision), null)
+  assert.match(attachmentsIssue([{ ...document, size: document.size + 1 }], vision)!, /50 MiB/)
+  assert.match(attachmentsIssue([{ ...image, size: 0 }], vision)!, /empty/)
   assert.equal(
     getAttachmentPolicy({
       images: true,
@@ -54,10 +54,10 @@ test('attachment validation intersects app limits with reported limits and model
     configuredContextTokens: null,
     attachmentLimits: { maxFiles: 2, maxFileBytes: 8, maxTotalBytes: 9 }
   })
-  assert.match(validateAttachments([image, image, image], bounded)!, /2 files/)
-  assert.match(validateAttachments([{ ...image, size: 9 }], bounded)!, /File exceeds/)
-  assert.match(validateAttachments([image, image], bounded)!, /in total/)
-  assert.equal(validateAttachments([{ ...image, size: 8 }], bounded), null)
+  assert.match(attachmentsIssue([image, image, image], bounded)!, /2 files/)
+  assert.match(attachmentsIssue([{ ...image, size: 9 }], bounded)!, /File exceeds/)
+  assert.match(attachmentsIssue([image, image], bounded)!, /in total/)
+  assert.equal(attachmentsIssue([{ ...image, size: 8 }], bounded), null)
   const noFiles = getAttachmentPolicy({
     images: false,
     fileReferences: false,
@@ -65,19 +65,19 @@ test('attachment validation intersects app limits with reported limits and model
     configuredContextTokens: null
   })
   assert.match(
-    validateAttachments([{ ...image, mimeType: 'application/pdf' }], noFiles)!,
+    attachmentsIssue([{ ...image, mimeType: 'application/pdf' }], noFiles)!,
     /filesystem tools/
   )
-  assert.match(validateAttachments([image], noFiles)!, /does not support images/)
+  assert.match(attachmentsIssue([image], noFiles)!, /does not support images/)
   const pngOnly = { ...vision, imageMimeTypes: ['image/png'] }
   assert.match(
-    validateAttachments([{ ...image, mimeType: 'image/svg+xml' }], pngOnly)!,
+    attachmentsIssue([{ ...image, mimeType: 'image/svg+xml' }], pngOnly)!,
     /does not support image\/svg/
   )
   // Revalidating a different model never changes or drops the queued file.
   const queue = [image]
-  validateAttachments(queue, textOnly)
-  assert.equal(validateAttachments(queue, vision), null)
+  attachmentsIssue(queue, textOnly)
+  assert.equal(attachmentsIssue(queue, vision), null)
   assert.equal(queue[0], image)
 })
 

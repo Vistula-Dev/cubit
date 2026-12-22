@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { runtimeTurnParamsSchema } from '../runtimeProtocol.ts'
+import type { runtimeTurnParamsSchema } from '../runtimeRequests.ts'
 
 export function extractJsonText(text: string): string {
   const trimmed = text.trim()

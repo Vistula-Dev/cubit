@@ -39,9 +39,13 @@ export function replaceRecord(
 
 /** Drops the fields that are derived when a Conversation is shown. */
 export function toRecord(conversation: Conversation): ConversationRecord {
-  const { implementationRun: _run, reviewRun: _reviewRun, ...record } = conversation
-  void _run
-  void _reviewRun
+  const {
+    implementationRun: _run,
+    reviewRun: _reviewRun,
+    methodRestartAvailable: _restartAvailable,
+    ...record
+  } = conversation
+  void [_run, _reviewRun, _restartAvailable]
   return {
     ...record,
     turns: conversation.turns.map((turn) => ({

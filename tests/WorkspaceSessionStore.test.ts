@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { WorkspaceSessionStore } from '../src/renderer/src/models/WorkspaceSessionStore.ts'
+import { WorkspaceSessionStore } from '../src/renderer/src/components/workspace/WorkspaceSessionStore.ts'
 import { emptyWorkspace, openTab } from '../src/renderer/src/models/workspaceTabs.ts'
 import { dropWorkspaceTab } from '../src/renderer/src/models/workspaceDrag.ts'
 

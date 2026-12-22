@@ -171,15 +171,15 @@ provider connection.
 | `src/main/providers/ProviderManager.ts`                          | Discovery, health, model, allowance, and provider coordination     |
 | `src/main/providers/OwnedProcess.ts`                             | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
 | `src/main/providers/processTree.ts`                              | Shared detached process spawning and process-tree termination      |
-| `src/main/providers/runtimeProtocol.ts`                          | Shared Agent Runtime request schemas and workspace-path checks     |
+| `src/main/providers/runtimeRequests.ts`                          | Shared Agent Runtime request schemas                               |
 | `src/main/providers/skillFiles.ts`                               | Shared `SKILL.md` frontmatter and directory discovery              |
-| `src/main/providers/HarnessUpdates.ts`                           | CLI install-method detection, latest-version lookup, and updating  |
+| `src/main/providers/ProviderUpdates.ts`                          | CLI install-method detection, latest-version lookup, and updating  |
 | `src/main/providers/antigravity/*`                               | Antigravity ACP transport, adapter, items, skills, and usage       |
-| `src/main/conversations/CodexConversation.ts`                    | Validated resumable Codex thread and Turn lifecycle                |
+| `src/main/conversations/RuntimeConversation.ts`                  | Validated resumable provider thread and Turn lifecycle             |
 | `src/main/conversations/ConversationService.ts`                  | Main-owned public Conversation command and projection boundary     |
-| `src/main/providers/protocol.ts`                                 | Codex, Ollama, and LM Studio message schemas                       |
-| `src/main/agents/CodexDifficultyEstimate.ts`                     | Ephemeral Codex estimate Turn, tool tracking, and inspection gate  |
-| `src/main/agents/difficultyEstimatePrompt.ts`                    | Difficulty-estimate prompt, schema, and result finalization        |
+| `src/main/providers/runtimeMessages.ts`                          | Codex, Ollama, and LM Studio message schemas                       |
+| `src/main/conversations/difficultyEstimate.ts`                   | Ephemeral estimate Turn, tool tracking, and inspection gate        |
+| `src/main/conversations/prompts/difficultyEstimatePrompt.ts`     | Difficulty-estimate prompt, schema, and result finalization        |
 | `src/renderer/src/components/conversations/PlanningEstimate.tsx` | Difficulty estimate details and failed-estimate retry controls     |
 | `src/renderer/src/components/settings/ProviderSettings.tsx`      | Settings and diagnostics UI                                        |
 | `src/renderer/src/views/ConversationView.tsx`                    | Project Conversation timeline, composer, Send, and Stop            |

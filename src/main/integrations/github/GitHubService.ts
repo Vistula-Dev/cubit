@@ -35,9 +35,10 @@ import { GitHubStore } from './GitHubStore.ts'
 import type { GitHubDocument } from './GitHubStore.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import type { PersistedAppState } from '../../persistence/PersistenceService.ts'
-import type { GitHubWorkspace } from '../../repository/GitHubWorkspace.ts'
+import { gitHubRemotes } from '../../repository/git.ts'
+import type { GitHubWorkspace } from './GitHubWorkspace.ts'
 import { GitHubError } from './GitHubError.ts'
-import type { CodeDependencyEvidence } from '../../projects/codeDependencyReadiness.ts'
+import type { CodeDependencyEvidence } from '../../workItems/codeDependencyReadiness.ts'
 
 type ItemRequest = Extract<GitHubRequest, { workItemId: string }>
 type PullRequestTimelineEntry = Extract<
@@ -178,7 +179,7 @@ export class GitHubService {
           return {
             ok: true,
             binding: state.projects[request.projectId] ?? null,
-            remotes: await this.options.workspace.remotes(cwd)
+            remotes: await gitHubRemotes(cwd)
           }
         }
         case 'bind':
@@ -242,7 +243,7 @@ export class GitHubService {
     request: Extract<GitHubRequest, { action: 'repository' }>
   ): Promise<GitHubReply<'repository'>> {
     const cwd = await this.projects.executionDirectory(request.projectId)
-    const remotes = await this.options.workspace.remotes(cwd)
+    const remotes = await gitHubRemotes(cwd)
     const remote = remotes.find(({ name }) => name === request.remote)
     if (!remote)
       throw new GitHubError('Choose a detected GitHub repository, then refresh its branches.')
@@ -268,9 +269,7 @@ export class GitHubService {
   ): Promise<GitHubReply<'bind'>> {
     this.assertIdle()
     const account = await this.client.account()
-    const remotes = await this.options.workspace.remotes(
-      await this.projects.executionDirectory(request.projectId)
-    )
+    const remotes = await gitHubRemotes(await this.projects.executionDirectory(request.projectId))
     const remote = remotes.find(({ name }) => name === request.remote)
     if (!remote) throw new GitHubError('Choose a GitHub push remote from this Project repository.')
     const repository = await this.client.api(
@@ -575,7 +574,7 @@ export class GitHubService {
       )
     )
       throw new GitHubError('Accept the implementation before publishing its changes.')
-    const cwd = await this.projects.workItemExecutionDirectory(item.id)
+    const cwd = await this.projects.workspaces.directory(item.id)
     const inspected = await this.options.workspace.inspect(cwd, item.workspace.baseCommit)
     const accepted = item.timeline.findLast((entry) => entry.type === 'implementation_accepted')
     const review = item.timeline.findLast((entry) => entry.type === 'review_prepared')
@@ -601,7 +600,7 @@ export class GitHubService {
       throw new GitHubError(
         'The branch has changed since acceptance. Accept the current implementation before publishing.'
       )
-    const remotes = await this.options.workspace.remotes(cwd)
+    const remotes = await gitHubRemotes(cwd)
     if (
       !remotes.some(
         (remote) =>
@@ -718,7 +717,7 @@ export class GitHubService {
         )
       if (request.action === 'publish') {
         await this.options.workspace.push(
-          await this.projects.workItemExecutionDirectory(request.workItemId),
+          await this.projects.workspaces.directory(request.workItemId),
           request.approval
         )
         await this.record(request, (item) =>

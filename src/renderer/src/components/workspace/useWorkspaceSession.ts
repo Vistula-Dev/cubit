@@ -1,4 +1,4 @@
-import { WorkspaceSessionStore } from '../../models/WorkspaceSessionStore'
+import { WorkspaceSessionStore } from './WorkspaceSessionStore'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { restoreWorkspace, type WorkspaceSession } from '../../models/workspaceTabs'
 

@@ -58,15 +58,12 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
 
     await writeFile(join(repository, 'tracked.txt'), 'dirty')
     await writeFile(join(repository, 'untracked.txt'), 'dirty')
-    await assert.rejects(
-      projects.prepareWorkItemExecutionDirectory(workItemId),
-      /uncommitted changes/
-    )
+    await assert.rejects(projects.workspaces.prepare(workItemId), /uncommitted changes/)
     assert.equal((await projects.request({ action: 'state' })).workItems[0].workspace, null)
 
     await git(['restore', 'tracked.txt'])
     await rm(join(repository, 'untracked.txt'))
-    const workspace = await projects.prepareWorkItemExecutionDirectory(workItemId)
+    const workspace = await projects.workspaces.prepare(workItemId)
     assert.equal(workspace, persistence.workspaceDirectory(workItemId, 'work-item'))
     assert.equal(
       (await execute('git', ['rev-parse', 'HEAD'], { cwd: workspace })).stdout.trim(),
@@ -100,7 +97,7 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
     })
     assert.equal((await git(['symbolic-ref', '--short', 'HEAD'])).stdout.trim(), originalBranch)
     await writeFile(join(workspace, 'tracked.txt'), 'implementation')
-    assert.equal(await projects.prepareWorkItemExecutionDirectory(workItemId), workspace)
+    assert.equal(await projects.workspaces.prepare(workItemId), workspace)
     assert.equal((await git(['status', '--short'])).stdout, '')
     const duplicate = await projects.request({
       action: 'createWorkItem',
@@ -112,7 +109,7 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
     assert.equal(duplicate.ok, true)
     if (!duplicate.ok) return
     const secondId = duplicate.workItems.find(({ id }) => id !== workItemId)!.id
-    const secondWorkspace = await projects.prepareWorkItemExecutionDirectory(secondId)
+    const secondWorkspace = await projects.workspaces.prepare(secondId)
     assert.equal(
       (await execute('git', ['branch', '--show-current'], { cwd: secondWorkspace })).stdout.trim(),
       'cubit/work-item-2'

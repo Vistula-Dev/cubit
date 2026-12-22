@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { providerEnvironment } from '../discovery.ts'
 import type { LocalModelMetadata } from '../local/localServer.ts'
 import { OwnedProcess } from '../OwnedProcess.ts'
-import { codexInitializeParams, initializeSchema } from '../protocol.ts'
+import { codexInitializeParams, initializeSchema } from '../runtimeMessages.ts'
 
 interface CodexReadOnlyProcess {
   close: () => Promise<void>

@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ConversationGitContext } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
-import { branchDescendsFrom, currentBranch, git, localBranches } from '../repository/git.ts'
+import { currentBranch, descendsFrom, git, localBranches } from '../repository/git.ts'
 import { UserFacingError } from '../UserFacingError.ts'
-import type { WorkItemStore } from '../workItems/WorkItemStore.ts'
+import type { SavedState } from '../persistence/SavedState.ts'
 
 interface BranchRequest {
   branch: string
@@ -48,7 +48,7 @@ export async function describeBranches(
  * Turn gets a temporary worktree and leaves the checkout alone.
  */
 export async function enterBranch(
-  store: WorkItemStore,
+  store: SavedState,
   { branch, cwd, readOnly, confirmed, item }: BranchRequest
 ): Promise<TurnDirectory> {
   const previous = await currentBranch(cwd)
@@ -90,7 +90,7 @@ async function isOwned(
 ): Promise<boolean> {
   return (
     branch === primaryBranch ||
-    branchDescendsFrom(cwd, item?.workspace?.baseCommit ?? primaryBranch, branch)
+    descendsFrom(cwd, item?.workspace?.baseCommit ?? primaryBranch, branch)
   )
 }
 

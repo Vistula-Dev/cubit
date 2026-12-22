@@ -146,9 +146,9 @@ test('accepting plans starts a separate iterative implementation, commits only o
       releaseRun: (id) => {
         if (slot === id) slot = null
       },
-      workItemDirectory: (id) => projects.workItemExecutionDirectory(id),
-      prepareWorkItemDirectory: (id) => projects.prepareWorkItemExecutionDirectory(id),
-      beforeWorkItemExecution: async () => {
+      workItemDirectory: (id) => projects.workspaces.directory(id),
+      prepareWorkItemDirectory: (id) => projects.workspaces.prepare(id),
+      prepareWorkItemForExecution: async () => {
         if (executionBlocked) throw new Error('Task source blocks execution.')
       }
     })
@@ -191,7 +191,7 @@ test('accepting plans starts a separate iterative implementation, commits only o
       0
     )
     slot = null
-    const prepared = await projects.prepareWorkItemExecutionDirectory(workItemId)
+    const prepared = await projects.workspaces.prepare(workItemId)
     await writeFile(
       join(prepared, 'method/cubit-skill.json'),
       JSON.stringify({ slots: ['review'] })
@@ -253,7 +253,7 @@ test('accepting plans starts a separate iterative implementation, commits only o
     expect(workspaceCatalog.ok && workspaceCatalog.skills![0].path).toBe(methodPath)
     expect(methodPath).not.toBe(selectedMethod.path)
     expect(methodPath).toBe(
-      join(await projects.workItemExecutionDirectory(workItemId), 'method/SKILL.md')
+      join(await projects.workspaces.directory(workItemId), 'method/SKILL.md')
     )
     await writeFile(methodPath, '# Changed')
     expect(
@@ -277,7 +277,7 @@ test('accepting plans starts a separate iterative implementation, commits only o
         })
       ).ok
     ).toBe(true)
-    const workspace = await projects.workItemExecutionDirectory(workItemId)
+    const workspace = await projects.workspaces.directory(workItemId)
     expect((await git(['branch', '--show-current'], workspace)).stdout.trim()).toBe(
       'cubit/yellow-interface'
     )

@@ -6,7 +6,7 @@ import {
   useState,
   useSyncExternalStore
 } from 'react'
-import { workbenchCommands } from '../../models/WorkbenchCommands'
+import { workbenchCommands } from './WorkbenchCommands'
 import type {
   WorkbenchCommand,
   WorkbenchCommandId,

@@ -1,5 +1,5 @@
 import { activeTabId } from '../../models/workspaceTabs'
-import { adjacentGroup, type WorkspacePreset } from '../../models/workspaceActions'
+import { adjacentGroup, type WorkspacePreset } from './workspaceActions'
 import type { WorkspaceTabs } from './useWorkspaceTabs'
 import { useWorkbenchCommands } from './useWorkbenchCommands'
 import type { WorkbenchCommand } from '../../models/workbenchCommandDefinitions'

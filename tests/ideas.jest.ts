@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
-import { RuntimeConversation } from '../src/main/providers/RuntimeConversation.ts'
+import { RuntimeConversation } from '../src/main/conversations/RuntimeConversation.ts'
 import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
 import { createConversationService } from './support/conversationService.ts'
 import { IdeaService } from '../src/main/ideas/IdeaService.ts'
@@ -968,7 +968,7 @@ test('fallback generation is cancellable, rejects concurrent generation, and pre
   const send = RuntimeConversation.prototype.send
   jest.spyOn(RuntimeConversation.prototype, 'send').mockImplementation(async function (...args) {
     await send.apply(this, args)
-    if (args[0].startsWith('Draft an Idea specification')) ready()
+    if (args[0].prompt.startsWith('Draft an Idea specification')) ready()
   })
   const before = await persistence.load()
   const request = {

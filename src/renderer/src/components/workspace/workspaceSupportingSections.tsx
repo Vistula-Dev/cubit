@@ -7,8 +7,8 @@ import {
   ConversationChanges,
   ConversationFiles,
   ConversationTaskContext
-} from '../conversations/ConversationSupport'
-import { KanbanOverview } from '../workItems/KanbanSupport'
+} from '../conversations/ConversationSidePanels'
+import { KanbanOverview } from '../workItems/KanbanOverview'
 import { conversationToolSections } from '../conversations/conversationToolSections'
 import { GitHubPullRequestPanel } from '../../integrations/github/GitHubWorkItem'
 import type { SupportingPanelSection } from './supportingPanelContext'

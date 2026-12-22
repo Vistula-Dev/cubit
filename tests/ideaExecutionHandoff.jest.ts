@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SkillMethods, skillIdentity } from '../src/main/conversations/SkillMethods.ts'
-import { RuntimeConversation } from '../src/main/providers/RuntimeConversation.ts'
+import { RuntimeConversation } from '../src/main/conversations/RuntimeConversation.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { emptySkillMethod } from '../src/shared/skillMethods.ts'
 import { executionInputSchema } from '../src/shared/executionInput.ts'
@@ -61,14 +61,22 @@ test('accepted input survives provider session loss outside history truncation a
   const conversation = new RuntimeConversation(null, () => {})
   try {
     const connect = async (): Promise<{ process: OwnedProcess }> => ({ process: child })
-    await conversation.send('Start planning', directory, connect, [], undefined, {
+    await conversation.send({
+      prompt: 'Start planning',
+      cwd: directory,
+      connect,
+      permission: 'allowAll',
       executionInput: input
     })
     await conversation.whenFinished()
     expect(conversation.finalAssistantText).toContain(`Immutable accepted Idea input ${input.id}`)
     input.problem = 'Mutated caller value'
     expect(conversation.projection().turns[0].executionInput?.problem).toBe('Original problem')
-    await conversation.send('Continue planning', directory, connect, [], undefined, {
+    await conversation.send({
+      prompt: 'Continue planning',
+      cwd: directory,
+      connect,
+      permission: 'allowAll',
       executionInput: conversation.projection().turns[0].executionInput
     })
     await conversation.whenFinished()
@@ -209,9 +217,9 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
       defaultTarget: () => target,
       workItemDirectory: async (id) => {
         if (blocked) throw new UserFacingError('Prerequisite base is stale.')
-        return projects.workItemExecutionDirectory(id)
+        return projects.workspaces.directory(id)
       },
-      prepareWorkItemDirectory: (id) => projects.prepareWorkItemExecutionDirectory(id),
+      prepareWorkItemDirectory: (id) => projects.workspaces.prepare(id),
       estimateDifficulty: async (value) => {
         estimateDescription = value.workItemDescription
         return {
@@ -270,7 +278,7 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
     const saved = await persistence.load()
     if (!saved.ok) throw new Error('State missing')
     expect(saved.value.workItems[0].implementationRuns[0].executionInput).toEqual(input)
-    const workspace = await projects.workItemExecutionDirectory(workItemId)
+    const workspace = await projects.workspaces.directory(workItemId)
     expect(saved.value.workItems[0].implementationRuns[0].method?.selected[0].path).toBe(
       join(workspace, 'plan-method', 'SKILL.md')
     )

@@ -84,20 +84,20 @@ test('workspace-created subscribers see the persisted branch and base once, incl
     expect(item?.timeline.some((entry) => entry.type === 'git_worktree_created')).toBe(true)
   })
   projects.connect({ workspaceCreated: created })
-  const workspace = await projects.prepareWorkItemExecutionDirectory(workItemId)
+  const workspace = await projects.workspaces.prepare(workItemId)
   expect(created).toHaveBeenCalledTimes(1)
   expect(created).toHaveBeenCalledWith(workItemId)
   expect(await git(workspace, 'symbolic-ref', '--short', 'HEAD')).toBe(
     'cubit/publish-initial-branch'
   )
   expect(await git(workspace, 'rev-parse', 'HEAD')).toBe(baseCommit)
-  expect(await projects.prepareWorkItemExecutionDirectory(workItemId)).toBe(workspace)
+  expect(await projects.workspaces.prepare(workItemId)).toBe(workspace)
   expect(created).toHaveBeenCalledTimes(1)
 
   const restarted = new ProjectService(persistence)
   const recreated = jest.fn()
   restarted.connect({ workspaceCreated: recreated })
-  expect(await restarted.prepareWorkItemExecutionDirectory(workItemId)).toBe(workspace)
+  expect(await restarted.workspaces.prepare(workItemId)).toBe(workspace)
   expect(recreated).not.toHaveBeenCalled()
 })
 
@@ -109,7 +109,7 @@ test('workspace creation does not notify subscribers when its branch could not b
     ok: false,
     error: { code: 'write_failed', message: 'Disk unavailable.' }
   })
-  await expect(projects.prepareWorkItemExecutionDirectory(workItemId)).rejects.toThrow(
+  await expect(projects.workspaces.prepare(workItemId)).rejects.toThrow(
     'Workspace was created but could not be recorded'
   )
   expect(created).not.toHaveBeenCalled()
@@ -117,7 +117,7 @@ test('workspace creation does not notify subscribers when its branch could not b
 
 test('local workspace creation does not require a publication subscriber', async () => {
   const { projects, workItemId, baseCommit } = await fixture()
-  const workspace = await projects.prepareWorkItemExecutionDirectory(workItemId)
+  const workspace = await projects.workspaces.prepare(workItemId)
   expect(await git(workspace, 'rev-parse', 'HEAD')).toBe(baseCommit)
 })
 

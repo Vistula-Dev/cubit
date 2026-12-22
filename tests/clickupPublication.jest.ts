@@ -25,7 +25,7 @@ interface PublicationFixture {
   service: ClickUpService
   projectId: string
   workItemId: string
-  binding: import('../src/shared/taskSources.ts').TaskSourceBinding
+  binding: import('../src/shared/integrations/taskSources/externalTask.ts').TaskSourceBinding
   remote: {
     accountId: number
     listId: string

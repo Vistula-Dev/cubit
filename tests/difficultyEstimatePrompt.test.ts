@@ -5,7 +5,7 @@ import {
   buildDifficultyEstimateInspectionPrompt,
   buildDifficultyEstimatePrompt,
   difficultyEstimateInstructions
-} from '../src/main/agents/difficultyEstimatePrompt.ts'
+} from '../src/main/conversations/prompts/difficultyEstimatePrompt.ts'
 
 test('keeps explicit requirements intact and supplies calibrated estimation guidance', () => {
   const prompt = buildDifficultyEstimatePrompt({
