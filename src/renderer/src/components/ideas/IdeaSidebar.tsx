@@ -19,7 +19,7 @@ import {
   SuggestedAnswer
 } from './IdeaDiscussionSuggestions'
 import { SourceLinks } from './IdeaSources'
-import { IdeaIconButton } from '../IconButton'
+import { IconButton } from '../IconButton'
 import { IdeaProjectCreator } from './IdeaProjectCreator'
 import { ideaDiscussionBytes, ideaDiscussionMaxBytes } from '../../../../shared/ideaDiscussionSize'
 import { IdeaDiscussionLimitNotice } from './IdeaDiscussionLimitNotice'
@@ -107,7 +107,7 @@ function QuestionAnswerForm(props: QuestionAnswerProps): React.JSX.Element {
   const [version, setVersion] = useState(0)
   return (
     <>
-      <IdeaIconButton
+      <IconButton
         label="Edit answer"
         icon={<PencilSimpleIcon aria-hidden size={16} />}
         disabled={props.idea.archived}
@@ -160,7 +160,7 @@ function QuestionAnswer({
       )}
       {answer && <SuggestedAnswer {...props} answer={answer} />}
       <Group gap={2}>
-        <IdeaIconButton
+        <IconButton
           label="Research this question"
           icon={<MagnifyingGlassIcon aria-hidden size={16} />}
           disabled={idea.archived}
@@ -222,7 +222,7 @@ function IdeaIdentity(props: IdeaSidebarContext): React.JSX.Element {
           <Title order={3} size="h5">
             Objective
           </Title>
-          <IdeaIconButton
+          <IconButton
             label="Edit objective"
             icon={<PencilSimpleIcon aria-hidden size={16} />}
             disabled={props.idea.archived}
@@ -236,7 +236,7 @@ function IdeaIdentity(props: IdeaSidebarContext): React.JSX.Element {
           <Title order={3} size="h5">
             Project
           </Title>
-          <IdeaIconButton
+          <IconButton
             label={project ? 'Change Project' : 'Attach Project'}
             icon={<FolderSimpleIcon aria-hidden size={16} />}
             disabled={props.idea.archived || !props.projects.length}
@@ -261,7 +261,7 @@ export function IdeaOverview(props: IdeaSidebarContext): React.JSX.Element {
           <Title order={3} size="h5">
             Open questions
           </Title>
-          <IdeaIconButton
+          <IconButton
             label="Add question"
             icon={<PlusIcon aria-hidden size={16} />}
             disabled={props.idea.archived}
@@ -357,13 +357,13 @@ function FindingActions({
     </Group>
   ) : finding.status === 'adopted' ? (
     <Group gap={2}>
-      <IdeaIconButton
+      <IconButton
         label="Leave unresolved"
         icon={<ArrowCounterClockwiseIcon aria-hidden size={16} />}
         disabled={idea.archived}
         onClick={() => decide('proposed')}
       />
-      <IdeaIconButton
+      <IconButton
         label="Reject finding"
         icon={<XIcon aria-hidden size={16} />}
         disabled={idea.archived}

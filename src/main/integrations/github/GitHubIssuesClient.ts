@@ -2,7 +2,6 @@ import { z } from 'zod'
 import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
 import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
 import type {
-  DiscoveredTask,
   NewTask,
   RemoteList,
   RemoteTask,
@@ -82,11 +81,13 @@ export class GitHubIssuesClient implements TaskSourceClient {
     return {
       id: `${repositoryId}_${issue.number}`,
       name: issue.title,
-      markdown_description: issue.body ?? '',
-      status: { status: issue.state },
-      assignees: issue.assignees.map(({ id, login }) => ({ id, username: login })),
-      list: { id: repositoryId },
+      listId: repositoryId,
       url: issue.html_url,
+      description: issue.body ?? '',
+      status: issue.state,
+      assignees: issue.assignees.map(({ id, login }) => ({ id, name: login })),
+      priority: null,
+      dueDate: null,
       labels: issue.labels.map(({ name }) => name)
     }
   }
@@ -109,7 +110,7 @@ export class GitHubIssuesClient implements TaskSourceClient {
     return {
       id,
       name: `${repository.owner.login}/${repository.name}`,
-      statuses: labels.map(({ name }) => ({ status: name }))
+      mappingValues: labels.map(({ name }) => name)
     }
   }
   async task(id: string): Promise<RemoteTask> {
@@ -137,12 +138,12 @@ export class GitHubIssuesClient implements TaskSourceClient {
     }
   }
   async create(listId: string, input: NewTask): Promise<RemoteTask> {
-    if (input.parent) throw new TaskSourceError('Parent Issues are outside this integration.')
+    if (input.parentId) throw new TaskSourceError('Parent Issues are outside this integration.')
     return this.taskValue(
       listId,
       await this.api(`/repositories/${listId}/issues`, issueSchema, {
         title: input.name,
-        body: input.markdown_content
+        body: input.description
       })
     )
   }
@@ -155,60 +156,37 @@ export class GitHubIssuesClient implements TaskSourceClient {
       .filter((issue) => !issue.pull_request && issue.body?.split('\n').includes(marker))
       .map((issue) => this.taskValue(listId, issue))
   }
-  async assigned(): Promise<Map<string, DiscoveredTask>> {
-    // Refresh reads linked Issues individually; it never discovers or imports unreviewed work.
-    return new Map()
-  }
-  async update(id: string, input: TaskUpdate): Promise<RemoteTask> {
-    const { repositoryId, number } = this.parts(id)
-    if (input.priority !== undefined || input.due_date !== undefined)
+  async update(task: RemoteTask, input: TaskUpdate): Promise<RemoteTask> {
+    const { repositoryId, number } = this.parts(task.id)
+    if (input.priority !== undefined || input.dueDate !== undefined)
       throw new TaskSourceError(
         'GitHub Issues have no task priority or due date in this integration.'
       )
-    const body: {
-      title?: string
-      body?: string
-      state?: string
-      labels?: string[]
-      assignees?: string[]
-    } = {}
-    if (input.markdown_content && input.markdown_content.length > 65_000)
+    if (input.description && input.description.length > 65_000)
       throw new TaskSourceError(
         'Issue body exceeds 65000 characters. Shorten the reviewed content before uploading.'
       )
-    if (input.name !== undefined) body.title = input.name
-    if (input.markdown_content !== undefined) body.body = input.markdown_content
-    if (input.status !== undefined) body.state = z.enum(['open', 'closed']).parse(input.status)
-    if (input.labels !== undefined) body.labels = input.labels
-    if (input.assignees) {
-      const current = await this.task(id)
-      const options = await this.taskOptions(id, repositoryId)
-      const members = new Map(
-        [
-          ...options.members,
-          ...current.assignees.map(({ id, username }) => ({ id, name: username! }))
-        ].map((member) => [member.id, member.name])
-      )
-      const ids = [
-        ...new Set([
-          ...current.assignees
-            .map(({ id }) => id)
-            .filter((id) => !input.assignees!.rem.includes(id)),
-          ...input.assignees.add
-        ])
-      ]
-      body.assignees = ids.map((id) => {
-        const login = members.get(id)
-        if (!login)
-          throw new TaskSourceError('Selected assignee is unavailable. Refresh before saving.')
-        return login
-      })
+    // Undefined fields are left out of the request, so GitHub keeps their values.
+    const body = {
+      title: input.name,
+      body: input.description,
+      state: z.enum(['open', 'closed']).optional().parse(input.status),
+      labels: input.labels,
+      assignees: input.assigneeIds && (await this.logins(task, input.assigneeIds))
     }
     await this.api(`/repositories/${repositoryId}/issues/${number}`, issueSchema, body, 'PATCH')
-    return this.task(id)
+    return this.task(task.id)
   }
-  async postPR(): Promise<void> {
-    throw new TaskSourceError('Use the editable closing reference in the PR description.')
+  /** GitHub assigns by login. Current assignees may no longer be offered as members. */
+  private async logins(task: RemoteTask, ids: number[]): Promise<string[]> {
+    const { members } = await this.taskOptions(task.id, task.listId)
+    const logins = new Map([...members, ...task.assignees].map(({ id, name }) => [id, name]))
+    return [...new Set(ids)].map((id) => {
+      const login = logins.get(id)
+      if (!login)
+        throw new TaskSourceError('Selected assignee is unavailable. Refresh before saving.')
+      return login
+    })
   }
 
   async browse(request: IssueBrowserRequest): Promise<IssuePage> {

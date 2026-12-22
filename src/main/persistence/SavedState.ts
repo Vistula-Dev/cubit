@@ -40,14 +40,15 @@ export class SavedState {
     if (!saved.ok) throw persistenceFailure(saved.error)
   }
 
+  async update(change: (state: PersistedAppState) => PersistedAppState): Promise<void> {
+    await this.save((state) => ({ ok: true, value: change(state) }))
+  }
+
   /** Replaces one Work Item, or does nothing if it was deleted in the meantime. */
   async change(id: string, change: (item: WorkItemData) => WorkItemData): Promise<void> {
-    await this.save((state) => ({
-      ok: true,
-      value: {
-        ...state,
-        workItems: state.workItems.map((item) => (item.id === id ? change(item) : item))
-      }
+    await this.update((state) => ({
+      ...state,
+      workItems: state.workItems.map((item) => (item.id === id ? change(item) : item))
     }))
   }
 }

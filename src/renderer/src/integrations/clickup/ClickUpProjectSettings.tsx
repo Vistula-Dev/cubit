@@ -1,11 +1,38 @@
-import { Accordion, Anchor, Stack, Text } from '@mantine/core'
+import { Accordion, Anchor, Checkbox, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
-import { ListSyncCard } from '../taskSources/ListSyncCard'
-import { ClickUpProjectLists, type ClickUpProjectBindingProps } from './ClickUpProjectLists'
+import { ListSyncFields, type ProjectBindingProps } from '../taskSources/ListSyncFields'
+import { ClickUpProjectLists } from './ClickUpProjectLists'
+import { ClickUpTaskImport } from './ClickUpTaskImport'
 import { useTaskSourceControls } from '../taskSources/useTaskSourceControls'
 import { ProjectPublication } from '../taskSources/ProjectPublication'
 
-function SyncOptions(props: ClickUpProjectBindingProps): React.JSX.Element {
+function CommentPermission({
+  checked,
+  onChange,
+  disabled
+}: {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  disabled: boolean
+}): React.JSX.Element {
+  return (
+    <Checkbox
+      classNames={{
+        input: '!bg-background !border-foreground-secondary',
+        label: '!text-foreground',
+        icon: '!text-foreground',
+        description: '!text-foreground-secondary'
+      }}
+      label="Post PR links as ClickUp comments (fallback)"
+      description="Applies to all Lists in this Project; task assignees and watchers may be notified. Leave off for native linking."
+      checked={checked}
+      disabled={disabled}
+      onChange={(event) => onChange(event.currentTarget.checked)}
+    />
+  )
+}
+
+function SyncOptions(props: ProjectBindingProps): React.JSX.Element {
   const saved = props.snapshot.projects.find(({ id }) => id === props.projectId)?.binding
   const [fallback, setFallback] = useState(saved?.commentFallback ?? false)
   const lists = saved?.lists ?? []
@@ -16,13 +43,18 @@ function SyncOptions(props: ClickUpProjectBindingProps): React.JSX.Element {
         refreshes.
       </Text>
       {lists.map((list) => (
-        <ListSyncCard
+        <Stack
           key={JSON.stringify(list)}
-          {...props}
-          list={list}
-          commentFallback={fallback}
-          onCommentFallbackChange={setFallback}
-        />
+          role="group"
+          aria-label={`${list.name} automatic status updates`}
+          gap="sm"
+          className="rounded-md border border-foreground-secondary/20 p-3"
+        >
+          <Text fw={600}>{list.name}</Text>
+          <ListSyncFields {...props} list={list} commentFallback={fallback}>
+            <CommentPermission checked={fallback} disabled={props.busy} onChange={setFallback} />
+          </ListSyncFields>
+        </Stack>
       ))}
     </Stack>
   )
@@ -49,7 +81,7 @@ function NativePRHelp(): React.JSX.Element {
   )
 }
 
-function ConnectedOptions(props: ClickUpProjectBindingProps): React.JSX.Element {
+function ConnectedOptions(props: ProjectBindingProps): React.JSX.Element {
   return (
     <Accordion
       classNames={{
@@ -75,7 +107,7 @@ function ConnectedOptions(props: ClickUpProjectBindingProps): React.JSX.Element 
   )
 }
 
-function BindingForm(props: ClickUpProjectBindingProps): React.JSX.Element {
+function BindingForm(props: ProjectBindingProps): React.JSX.Element {
   const saved = props.snapshot.projects.find(({ id }) => id === props.projectId)?.binding
   return (
     <Stack gap="md">
@@ -84,7 +116,7 @@ function BindingForm(props: ClickUpProjectBindingProps): React.JSX.Element {
       </Text>
       <ClickUpProjectLists {...props} />
       {saved && <ConnectedOptions {...props} />}
-      {saved && <ProjectPublication projectId={props.projectId} />}
+      {saved && <ProjectPublication projectId={props.projectId} ImportAction={ClickUpTaskImport} />}
     </Stack>
   )
 }

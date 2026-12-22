@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ClickUpClient } from '../src/main/integrations/clickup/ClickUpClient.ts'
-import type { RemoteTask } from '../src/main/integrations/taskSources/TaskSourceAdapter.ts'
+import type { ClickUpTask } from '../src/main/integrations/clickup/clickUpTask.ts'
 import { ClickUpCredentials } from '../src/main/integrations/clickup/ClickUpCredentials.ts'
 import { ClickUpService } from '../src/main/integrations/clickup/ClickUpService.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
@@ -34,8 +34,8 @@ interface PublicationFixture {
     timeout: boolean
     creates: number
     updates: Record<string, unknown>[]
-    tasks: Map<string, RemoteTask>
-    afterUpdate?: (task: RemoteTask) => void
+    tasks: Map<string, ClickUpTask>
+    afterUpdate?: (task: ClickUpTask) => void
     malformedCreate?: boolean
     failCreateName?: string
     multipleAssignees: boolean
@@ -106,7 +106,7 @@ async function fixture(): Promise<PublicationFixture> {
     timeout: false,
     creates: 0,
     updates: [] as Record<string, unknown>[],
-    tasks: new Map<string, RemoteTask>(),
+    tasks: new Map<string, ClickUpTask>(),
     multipleAssignees: true,
     statuses: ['open', 'done'],
     comments: []
@@ -141,7 +141,7 @@ async function fixture(): Promise<PublicationFixture> {
         const input = JSON.parse(String(options.body))
         if (input.name === remote.failCreateName) return new Response('{}', { status: 403 })
         const id = `created${++remote.creates}`
-        const task: RemoteTask = {
+        const task: ClickUpTask = {
           id,
           name: input.name,
           markdown_description: input.markdown_content,
@@ -558,7 +558,7 @@ test('task options follow the remote List, Workspace members, and multiple-assig
 
 test('date-only edits retain offline commands, detect remote conflicts, and verify saved dates', async () => {
   const f = await fixture()
-  const task: RemoteTask = {
+  const task: ClickUpTask = {
     id: 'incoming',
     name: 'Incoming',
     markdown_description: 'Team scope',

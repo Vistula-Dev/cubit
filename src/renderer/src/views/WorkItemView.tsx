@@ -3,6 +3,8 @@ import { IssueBrowser } from '../integrations/github/IssueBrowser'
 import { WorkItemSource } from '../components/workItems/WorkItemSource'
 import { DiagnosticExport } from '../components/diagnostics/DiagnosticExport'
 import { StartPlanningModal } from '../components/conversations/StartPlanningModal'
+import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
+import { ClickUpLinkForm } from '../integrations/clickup/ClickUpLinkForm'
 import { TaskSourceWorkItem } from '../integrations/taskSources/TaskSourceWorkItem'
 import { PublicationControls } from '../integrations/taskSources/PublicationControls'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
@@ -98,11 +100,16 @@ function WorkItemDetailsFields({
       }}
     />
   )
-  return workItem.externalTask ? (
-    <TaskSourceContext.Provider value={workItem.externalTask.vendor}>
-      <TaskSourceWorkItem workItem={workItem}>{assistance}</TaskSourceWorkItem>
-    </TaskSourceContext.Provider>
-  ) : (
+  const vendor = workItem.externalTask?.vendor
+  if (vendor) {
+    const LinkedWorkItem = vendor === 'clickup' ? ClickUpWorkItem : TaskSourceWorkItem
+    return (
+      <TaskSourceContext.Provider value={vendor}>
+        <LinkedWorkItem workItem={workItem}>{assistance}</LinkedWorkItem>
+      </TaskSourceContext.Provider>
+    )
+  }
+  return (
     <WorkItemContentFields
       workItem={workItem}
       editor={editor}
@@ -111,7 +118,11 @@ function WorkItemDetailsFields({
       onSave={() => void editor.save()}
     >
       {assistance}
-      <PublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
+      <PublicationControls
+        projectId={workItem.projectId}
+        workItemId={workItem.id}
+        LinkForm={ClickUpLinkForm}
+      />
       <TaskSourceContext.Provider value="github">
         <PublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
         <IssueBrowser projectId={workItem.projectId} workItemId={workItem.id} />

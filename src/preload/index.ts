@@ -128,7 +128,8 @@ const api: AppApi = {
           githubRequestSchema,
           githubReplySchema(request),
           request
-        )
+        ),
+      onChanged: (listener) => listen('integrations:github-changed', signalSchema, () => listener())
     }
   },
   settings: {

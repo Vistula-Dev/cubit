@@ -43,6 +43,11 @@ export const pendingEditSchema = z
   .strict()
 export const taskPriorities = ['urgent', 'high', 'normal', 'low'] as const
 
+/** The number a priority has in an edit, or null for none and for names Cubit does not know. */
+export function taskPriorityNumber(name: string | null | undefined): number | null {
+  return taskPriorities.findIndex((priority) => priority === name) + 1 || null
+}
+
 export const taskOptionsSchema = z.object({
   statuses: z.array(z.string()),
   members: z.array(z.object({ id: z.number().int().positive(), name: z.string() })),

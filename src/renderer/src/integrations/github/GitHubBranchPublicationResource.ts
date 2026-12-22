@@ -13,6 +13,7 @@ export class GitHubBranchPublicationResource {
   private snapshot: BranchPublicationSnapshot = { publication: null, error: null, busy: false }
   private readonly listeners = new Set<() => void>()
   private timer?: ReturnType<typeof setInterval>
+  private unsubscribeChanges?: () => void
   private reading?: Promise<void>
   private generation = 0
 
@@ -29,6 +30,7 @@ export class GitHubBranchPublicationResource {
       this.refreshWhenVisible()
       this.timer = setInterval(this.refreshWhenVisible, 30000)
       window.addEventListener('focus', this.refreshWhenVisible)
+      this.unsubscribeChanges = window.api.integrations.github.onChanged(this.refreshWhenVisible)
       document.addEventListener('visibilitychange', this.refreshWhenVisible)
     }
     return () => {
@@ -36,6 +38,7 @@ export class GitHubBranchPublicationResource {
       if (!this.listeners.size) {
         clearInterval(this.timer)
         window.removeEventListener('focus', this.refreshWhenVisible)
+        this.unsubscribeChanges?.()
         document.removeEventListener('visibilitychange', this.refreshWhenVisible)
       }
     }

@@ -22,7 +22,7 @@ import { mergeTickets, readBreakdown } from './breakdownForms'
 import { useTabGuard } from '../workspace/tabContext'
 import type { IdeaState } from './useIdeas'
 import { BreakdownCoverage, TicketFields } from './BreakdownFields'
-import { BreakdownIconButton } from './BreakdownIconButton'
+import { IconButton } from '../IconButton'
 import type { Conversation } from '../../../../shared/conversations'
 import { useStageTarget } from '../modelTargets/useStageTarget'
 import { StageModelSelect } from '../modelTargets/StageModelSelect'
@@ -72,12 +72,7 @@ function BreakdownCommand({
   request: (input: IdeaRequest) => Promise<boolean>
 }): React.JSX.Element {
   return (
-    <BreakdownIconButton
-      label={label}
-      icon={icon}
-      disabled={disabled}
-      onClick={() => void request(input)}
-    />
+    <IconButton label={label} icon={icon} disabled={disabled} onClick={() => void request(input)} />
   )
 }
 function BreakdownReviewActions({
@@ -167,7 +162,7 @@ function BreakdownActions({
           request={request}
         />
         {pending && (
-          <BreakdownIconButton
+          <IconButton
             label="Cancel generation"
             icon={<StopIcon aria-hidden size={18} />}
             onClick={() =>
@@ -178,7 +173,7 @@ function BreakdownActions({
             }
           />
         )}
-        <BreakdownIconButton
+        <IconButton
           label="Save breakdown draft"
           icon={<FloppyDiskIcon aria-hidden size={18} />}
           disabled={blocked || !dirty}
@@ -225,7 +220,7 @@ function AddTicketButton({
 >): React.JSX.Element {
   const count = content.tickets.length
   return (
-    <BreakdownIconButton
+    <IconButton
       label="Add ticket"
       icon={<PlusIcon aria-hidden size={18} />}
       disabled={!editing || count >= 100}
@@ -271,7 +266,7 @@ function TicketCarouselControls({
   return (
     <Group justify="space-between" wrap="nowrap">
       <Group gap={2} wrap="nowrap" aria-label="Ticket navigation">
-        <BreakdownIconButton
+        <IconButton
           label="Previous ticket"
           icon={<ArrowLeftIcon aria-hidden size={18} />}
           disabled={index <= 0}
@@ -280,7 +275,7 @@ function TicketCarouselControls({
         <Text aria-live="polite" size="sm">
           {count ? index + 1 : 0} of {count}
         </Text>
-        <BreakdownIconButton
+        <IconButton
           label="Next ticket"
           icon={<ArrowRightIcon aria-hidden size={18} />}
           disabled={index >= count - 1}
@@ -546,7 +541,7 @@ function BreakdownEditor({
         request={request}
         save={editor.save}
       >
-        <BreakdownIconButton
+        <IconButton
           label={editing && !disabled ? 'Finish editing breakdown' : 'Edit breakdown'}
           icon={<PencilSimpleIcon aria-hidden size={18} />}
           disabled={disabled}
@@ -555,7 +550,7 @@ function BreakdownEditor({
             setEditing(!editing)
           }}
         />
-        <BreakdownIconButton
+        <IconButton
           label="Discard breakdown edits"
           icon={<ArrowCounterClockwiseIcon aria-hidden size={18} />}
           disabled={pending || !editor.dirty}

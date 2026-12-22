@@ -76,7 +76,7 @@ export class ClickUpService {
           delivery.resolveScope(command.workItemId, command.detectedAt, command.resolution)
         )
       default:
-        return tracking.request(command)
+        return tracking.answer(command)
     }
   }
 

@@ -12,8 +12,6 @@ export interface TaskSourceDescriptor {
   mappedField: 'status' | 'labels'
   /** The statuses a task can have if they do not come from its List. */
   statuses: readonly string[] | null
-  /** Whether a refresh finds the assigned tasks of the connected Lists. */
-  findsAssignedTasks: boolean
 }
 
 export const publicationKeys = ['clickUpPublication', 'githubIssuePublication'] as const
@@ -26,8 +24,7 @@ export const clickUpSource: TaskSourceDescriptor = {
   publicationKey: 'clickUpPublication',
   contentLimit: 100_000,
   mappedField: 'status',
-  statuses: null,
-  findsAssignedTasks: true
+  statuses: null
 }
 
 export const githubIssuesSource: TaskSourceDescriptor = {
@@ -38,6 +35,5 @@ export const githubIssuesSource: TaskSourceDescriptor = {
   publicationKey: 'githubIssuePublication',
   contentLimit: 65_000,
   mappedField: 'labels',
-  statuses: ['open', 'closed'],
-  findsAssignedTasks: false
+  statuses: ['open', 'closed']
 }

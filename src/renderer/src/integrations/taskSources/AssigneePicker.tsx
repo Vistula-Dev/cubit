@@ -127,7 +127,7 @@ function AssigneeTarget({
       <Input
         component="button"
         type="button"
-        aria-label="ClickUp assignees"
+        aria-label="Assignees"
         className="min-w-0 flex-1"
         classNames={{ input: `${inputClasses.input} !text-left !font-normal truncate` }}
         rightSection={<CaretDownIcon aria-hidden size={14} className="text-foreground-secondary" />}

@@ -19,7 +19,7 @@ import {
 import { useState } from 'react'
 import type { BreakdownContent, TicketProposal } from '../../../../shared/ideaDelivery'
 import type { SpecificationRevision } from '../../../../shared/ideas'
-import { BreakdownIconButton } from './BreakdownIconButton'
+import { IconButton } from '../IconButton'
 import { buttonClass, inputClasses } from '../controlClasses'
 
 interface ReferenceOption {
@@ -259,19 +259,19 @@ function TicketActions(props: TicketActionsProps): React.JSX.Element {
   return (
     <>
       <Group gap={2} wrap="nowrap">
-        <BreakdownIconButton
+        <IconButton
           label="Split ticket"
           icon={<ArrowsSplitIcon aria-hidden size={18} />}
           disabled={!props.editing}
           onClick={props.onSplit}
         />
-        <BreakdownIconButton
+        <IconButton
           label="Merge ticket"
           icon={<ArrowsMergeIcon aria-hidden size={18} />}
           disabled={!props.editing || props.content.tickets.length < 2}
           onClick={() => setOpened(true)}
         />
-        <BreakdownIconButton
+        <IconButton
           label="Remove ticket"
           icon={<TrashIcon aria-hidden size={18} />}
           disabled={!props.editing || props.content.tickets.length < 2}
@@ -389,7 +389,7 @@ export function BreakdownCoverage({
     <Stack>
       <Group justify="space-between" wrap="nowrap">
         <Text fw={600}>Requirement coverage and deferrals</Text>
-        <BreakdownIconButton
+        <IconButton
           label="Refresh coverage preview"
           icon={<ArrowsClockwiseIcon aria-hidden size={18} />}
           disabled={!editing}

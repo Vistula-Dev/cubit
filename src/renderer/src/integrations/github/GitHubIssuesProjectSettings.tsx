@@ -4,7 +4,8 @@ import { useState } from 'react'
 import type { TaskSourceBinding } from '../../../../shared/integrations/taskSources/externalTask'
 import type { IssueRemote } from '../../../../shared/integrations/github/issues'
 import { TaskSourceContext } from '../taskSources/TaskSourceContext'
-import { ListSyncCard } from '../taskSources/ListSyncCard'
+import { CollapsibleCard } from '../../components/CollapsibleCard'
+import { ListSyncFields } from '../taskSources/ListSyncFields'
 import { ProjectPublication } from '../taskSources/ProjectPublication'
 import { buttonClass, inputClasses } from '../../components/controlClasses'
 import {
@@ -205,16 +206,15 @@ function IssueProgressLabels({
       />
       {snapshot && binding ? (
         binding.lists.map((list) => (
-          <ListSyncCard
-            key={JSON.stringify(list)}
-            projectId={projectId}
-            snapshot={snapshot}
-            busy={controls.busy}
-            run={controls.run}
-            list={list}
-            commentFallback={false}
-            onCommentFallbackChange={() => {}}
-          />
+          <CollapsibleCard key={JSON.stringify(list)} title={list.name}>
+            <ListSyncFields
+              projectId={projectId}
+              snapshot={snapshot}
+              busy={controls.busy}
+              run={controls.run}
+              list={list}
+            />
+          </CollapsibleCard>
         ))
       ) : (
         <Text size="sm" className="!text-foreground-secondary">

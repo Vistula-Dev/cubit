@@ -1,22 +1,18 @@
-import { ActionIcon, Button, Group, Modal, Stack, Table, Text, Tooltip } from '@mantine/core'
+import { Button, Group, Modal, Stack, Table, Text } from '@mantine/core'
 import { PlusIcon, TrashIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { TaskSourceBinding } from '../../../../shared/integrations/taskSources/externalTask'
+import type {
+  TaskSourceBinding,
+  TaskSourceList
+} from '../../../../shared/integrations/taskSources/externalTask'
 import { ClickUpListConnect } from './ClickUpListConnect'
 import { buttonClass, secondaryClass } from '../../components/controlClasses'
-import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
-import type { TaskSourceControls } from '../taskSources/useTaskSourceControls'
-
-export interface ClickUpProjectBindingProps {
-  projectId: string
-  snapshot: TaskSourceSnapshot
-  run: TaskSourceControls['run']
-  busy: boolean
-}
+import type { ProjectBindingProps } from '../taskSources/ListSyncFields'
+import { IconButton } from '../../components/IconButton'
 
 async function addLists(
   ids: string[],
-  { projectId, snapshot, run }: ClickUpProjectBindingProps
+  { projectId, snapshot, run }: ProjectBindingProps
 ): Promise<string | null> {
   if (!snapshot.account) return 'Connect your ClickUp account before adding a List.'
   const saved = snapshot.projects.find(({ id }) => id === projectId)?.binding
@@ -38,7 +34,7 @@ async function addLists(
   return refreshed.ok ? null : refreshed.error
 }
 
-function AddList(props: ClickUpProjectBindingProps): React.JSX.Element {
+function AddList(props: ProjectBindingProps): React.JSX.Element {
   const [opened, setOpened] = useState(false)
   return (
     <>
@@ -131,7 +127,7 @@ function RemoveListModal({
 function RemoveList({
   list,
   ...props
-}: ClickUpProjectBindingProps & { list: TaskSourceBinding['lists'][number] }): React.JSX.Element {
+}: ProjectBindingProps & { list: TaskSourceList }): React.JSX.Element {
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const remove = async (): Promise<void> => {
@@ -149,22 +145,16 @@ function RemoveList({
   }
   return (
     <>
-      <Tooltip
+      <IconButton
         label={`Remove ${list.name}`}
-        classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
-      >
-        <ActionIcon
-          aria-label={`Remove ${list.name}`}
-          className={secondaryClass}
-          disabled={props.busy}
-          onClick={() => {
-            setError(null)
-            setOpened(true)
-          }}
-        >
-          <TrashIcon size={18} />
-        </ActionIcon>
-      </Tooltip>
+        icon={<TrashIcon size={18} />}
+        className={secondaryClass}
+        disabled={props.busy}
+        onClick={() => {
+          setError(null)
+          setOpened(true)
+        }}
+      />
       <RemoveListModal
         name={list.name}
         opened={opened}
@@ -180,7 +170,7 @@ function RemoveList({
 function ListRow({
   list,
   ...props
-}: ClickUpProjectBindingProps & { list: TaskSourceBinding['lists'][number] }): React.JSX.Element {
+}: ProjectBindingProps & { list: TaskSourceList }): React.JSX.Element {
   const count = props.snapshot.items.filter(
     (item) =>
       item.projectId === props.projectId && item.task.listId === list.id && !item.task.archived
@@ -197,7 +187,7 @@ function ListRow({
   )
 }
 
-export function ClickUpProjectLists(props: ClickUpProjectBindingProps): React.JSX.Element {
+export function ClickUpProjectLists(props: ProjectBindingProps): React.JSX.Element {
   const lists =
     props.snapshot.projects.find(({ id }) => id === props.projectId)?.binding?.lists ?? []
   return (

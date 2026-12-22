@@ -3,10 +3,9 @@ import { Button, Divider, Group, Stack, Text } from '@mantine/core'
 import { InfoIcon } from '@phosphor-icons/react'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
 import { CollapsibleCard } from '../../components/CollapsibleCard'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { taskPriorities } from '../../../../shared/integrations/taskSources/metadata'
 import { taskDate } from '../../../../shared/integrations/taskSources/date'
-import { ClickUpScopeActions } from '../clickup/ClickUpScopeActions'
 import { buttonClass, secondaryClass } from '../../components/controlClasses'
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
 import type { TaskSourceControls } from './useTaskSourceControls'
@@ -146,16 +145,14 @@ function ScopeChangeNotice({
 
 function ScopeProposal({
   item,
-  controls,
   acceptedDescription,
-  fromIdea
+  actions
 }: {
   item: TaskItem
-  controls: TaskSourceControls
   acceptedDescription: string
-  fromIdea: boolean
+  actions: ReactNode
 }): React.JSX.Element {
-  const { label, vendor } = useTaskSource()
+  const { label } = useTaskSource()
   const proposal = item.task.pendingScope
   return (
     <CollapsibleCard title="Cubit description">
@@ -168,14 +165,7 @@ function ScopeProposal({
             label={`Changed ${label} description · not adopted`}
             description={proposal.content}
           />
-          {vendor === 'clickup' && (
-            <ClickUpScopeActions
-              item={item}
-              proposal={proposal}
-              fromIdea={fromIdea}
-              controls={controls}
-            />
-          )}
+          {actions}
         </>
       )}
     </CollapsibleCard>
@@ -221,22 +211,18 @@ export function PendingChanges({
   item,
   controls,
   acceptedDescription,
-  fromIdea
+  scopeActions
 }: {
   item: TaskItem
   controls: TaskSourceControls
   acceptedDescription: string
-  fromIdea: boolean
+  /** How a changed remote description can be handled. */
+  scopeActions: ReactNode
 }): React.JSX.Element {
   return (
     <Stack gap="sm">
       <PendingEdit item={item} controls={controls} />
-      <ScopeProposal
-        item={item}
-        controls={controls}
-        acceptedDescription={acceptedDescription}
-        fromIdea={fromIdea}
-      />
+      <ScopeProposal item={item} acceptedDescription={acceptedDescription} actions={scopeActions} />
     </Stack>
   )
 }

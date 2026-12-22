@@ -1,20 +1,20 @@
 import { userMessage } from '../../UserFacingError.ts'
 import {
-  githubRequestSchema,
+  githubBranchRequestSchema,
   type GitHubBinding,
   type GitHubBranchPublicationStatus,
-  type GitHubReply,
-  type GitHubRequest
+  type GitHubBranchRequest,
+  type GitHubReply
 } from '../../../shared/integrations/github/contracts.ts'
 import type { WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
 import type { PersistenceService } from '../../persistence/PersistenceService.ts'
+import { SavedState } from '../../persistence/SavedState.ts'
 import type { ProjectService } from '../../projects/ProjectService.ts'
 import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubStore } from './GitHubStore.ts'
 import { GitHubWorkspace } from './GitHubWorkspace.ts'
 
-type BranchRequest = Extract<GitHubRequest, { action: 'branchStatus' | 'publishBranch' }>
 interface LocalBranch {
   item: WorkItemData
   workspace: WorkItemWorkspace
@@ -28,57 +28,61 @@ interface RemoteBranch {
 }
 
 export class GitHubBranchPublication {
-  private readonly operations = new Map<string, Promise<GitHubReply<BranchRequest['action']>>>()
+  private readonly operations = new Map<
+    string,
+    Promise<GitHubReply<GitHubBranchRequest['action']>>
+  >()
   private readonly failures = new Map<string, string>()
+  private readonly saved: SavedState
 
   constructor(
     private readonly store: GitHubStore,
     private readonly client: GitHubClient,
     private readonly projects: ProjectService,
-    private readonly persistence: PersistenceService,
+    persistence: PersistenceService,
     private readonly workspace = new GitHubWorkspace(),
-    private readonly autoPublishEnabled: () => boolean = () => true
-  ) {}
+    private readonly autoPublishEnabled: () => boolean = () => true,
+    private readonly changed: () => void = () => {}
+  ) {
+    this.saved = new SavedState(persistence)
+  }
 
-  async request(input: unknown): Promise<GitHubReply<BranchRequest['action']>> {
-    const parsed = githubRequestSchema.safeParse(input)
-    if (!parsed.success || !['branchStatus', 'publishBranch'].includes(parsed.data.action))
-      return { ok: false, error: 'Invalid branch publication request.' }
-    const request = parsed.data as BranchRequest
+  async request(input: unknown): Promise<GitHubReply<GitHubBranchRequest['action']>> {
+    const parsed = githubBranchRequestSchema.safeParse(input)
+    if (!parsed.success) return { ok: false, error: 'Invalid branch publication request.' }
+    const request = parsed.data
     if (request.action === 'branchStatus')
       return { ok: true, publication: await this.status(request) }
     const key = this.key(request)
     const running = this.operations.get(key)
     if (running) return running
-    const operation = this.publish(request).finally(() => this.operations.delete(key))
+    const operation = this.publish(request).finally(() => {
+      this.operations.delete(key)
+      this.changed()
+    })
     this.operations.set(key, operation)
     return operation
   }
 
   workspaceCreated(workItemId: string): void {
     if (!this.autoPublishEnabled()) return
-    void this.persistence
-      .load()
-      .then(async (state) => {
-        if (!state.ok || !this.autoPublishEnabled()) return
-        const item = state.value.workItems.find(({ id }) => id === workItemId)
-        if (item?.workspace)
+    void this.saved
+      .item(workItemId)
+      .then(async (item) => {
+        if (item.workspace && this.autoPublishEnabled())
           await this.request({ action: 'publishBranch', projectId: item.projectId, workItemId })
       })
       .catch(() => undefined)
   }
 
-  private key(request: BranchRequest): string {
+  private key(request: GitHubBranchRequest): string {
     return `${request.projectId}/${request.workItemId}`
   }
 
-  private async local(request: BranchRequest): Promise<LocalBranch | null> {
-    const state = await this.persistence.load()
-    if (!state.ok) throw new GitHubError('Project data is unavailable. Refresh before publishing.')
-    const item = state.value.workItems.find(
-      ({ id, projectId }) => id === request.workItemId && projectId === request.projectId
-    )
-    if (!item) throw new GitHubError('Work Item was not found in this Project.')
+  private async local(request: GitHubBranchRequest): Promise<LocalBranch | null> {
+    const item = await this.saved.item(request.workItemId)
+    if (item.projectId !== request.projectId)
+      throw new GitHubError('Work Item was not found in this Project.')
     if (!item.workspace) return null
     const cwd = await this.projects.workspaces.directory(item.id)
     const inspected = await this.workspace.inspectBranch(cwd, item.workspace.baseCommit)
@@ -113,7 +117,7 @@ export class GitHubBranchPublication {
   }
 
   private async status(
-    request: BranchRequest,
+    request: GitHubBranchRequest,
     ignorePublishing = false
   ): Promise<GitHubBranchPublicationStatus> {
     const publication: GitHubBranchPublicationStatus = {
@@ -177,7 +181,9 @@ export class GitHubBranchPublication {
     }
   }
 
-  private async publish(request: BranchRequest): Promise<GitHubReply<BranchRequest['action']>> {
+  private async publish(
+    request: GitHubBranchRequest
+  ): Promise<GitHubReply<GitHubBranchRequest['action']>> {
     const key = this.key(request)
     try {
       const local = await this.local(request)

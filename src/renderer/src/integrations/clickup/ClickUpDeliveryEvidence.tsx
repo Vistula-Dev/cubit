@@ -3,21 +3,12 @@ import { useState } from 'react'
 import type { DeliveryPreview } from '../../../../shared/integrations/taskSources/publication'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
 import { CollapsibleCard } from '../../components/CollapsibleCard'
-import type { WorkItem } from '../../models/WorkItem'
 import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
-import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
+import type { TaskItem } from '../taskSources/metadataDraft'
+import type { TaskPartProps } from '../taskSources/TaskSourceWorkItem'
 import type { TaskSourceControls } from '../taskSources/useTaskSourceControls'
 
-type TaskItem = TaskSourceSnapshot['items'][number]
-function BlockerLinks({
-  workItem,
-  item,
-  controls
-}: {
-  workItem: WorkItem
-  item: TaskItem
-  controls: TaskSourceControls
-}): React.JSX.Element | null {
+function BlockerLinks({ workItem, item, controls }: TaskPartProps): React.JSX.Element | null {
   const blockers = workItem.executionInput?.blockerWorkItemIds ?? []
   if (!blockers.length) return null
   const rows = blockers.map((id) => {
@@ -167,11 +158,7 @@ export function ClickUpDeliveryEvidence({
   workItem,
   item,
   controls
-}: {
-  workItem: WorkItem
-  item: TaskItem
-  controls: TaskSourceControls
-}): React.JSX.Element {
+}: TaskPartProps): React.JSX.Element {
   return (
     <CollapsibleCard title="ClickUp delivery">
       <Stack gap="sm">

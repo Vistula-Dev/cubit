@@ -1,9 +1,9 @@
 import type { ElectronApplication } from '@playwright/test'
-import type { RemoteTask } from '../../src/main/integrations/taskSources/TaskSourceAdapter'
+import type { ClickUpTask } from '../../src/main/integrations/clickup/clickUpTask'
 
 interface JourneyRemote {
   offline: boolean
-  tasks: Map<string, RemoteTask>
+  tasks: Map<string, ClickUpTask>
   creates: number
 }
 
@@ -95,7 +95,7 @@ export async function installClickUpJourney(app: ElectronApplication, root: stri
                 name: string
                 markdown_content: string
               }
-              const task: RemoteTask = {
+              const task: ClickUpTask = {
                 id: `created${++remote.creates}`,
                 name: input.name,
                 markdown_description: input.markdown_content,

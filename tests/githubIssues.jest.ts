@@ -224,9 +224,13 @@ async function fixture(): Promise<IssueFixture> {
                 {
                   id: '42_1',
                   name: 'ClickUp task',
-                  status: { status: 'open' },
+                  listId: '100',
+                  url: 'https://app.clickup.com/t/42_1',
+                  description: '',
+                  status: 'open',
                   assignees: [],
-                  list: { id: '100' }
+                  priority: null,
+                  dueDate: null
                 },
                 7,
                 'clickup'
@@ -522,11 +526,13 @@ test('Issue references validate repository scope and closing text is editable wi
       {
         id: '42_12',
         name: 'Issue',
-        markdown_description: '',
-        status: { status: 'open' },
+        listId: '42',
+        url: 'https://github.com/owner/repo/issues/12',
+        description: '',
+        status: 'open',
         assignees: [],
-        list: { id: '42' },
-        url: 'https://github.com/owner/repo/issues/12'
+        priority: null,
+        dueDate: null
       },
       7,
       'github'

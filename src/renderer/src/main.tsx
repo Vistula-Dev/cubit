@@ -10,7 +10,8 @@ import {
   Pill,
   Select,
   Textarea,
-  TextInput
+  TextInput,
+  Tooltip
 } from '@mantine/core'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -33,6 +34,14 @@ const theme = createTheme({
   components: {
     Pill: Pill.extend({
       classNames: { root: '!bg-background-secondary !text-foreground' }
+    }),
+    Tooltip: Tooltip.extend({
+      vars: () => ({
+        tooltip: {
+          '--tooltip-bg': 'var(--color-background-secondary)',
+          '--tooltip-color': 'var(--color-foreground)'
+        }
+      })
     }),
     TextInput: TextInput.extend({ defaultProps: { spellCheck: true, autoCorrect: 'off' } }),
     Textarea: Textarea.extend({ defaultProps: { spellCheck: true, autoCorrect: 'off' } }),

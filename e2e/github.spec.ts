@@ -50,7 +50,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
     }
     const approval = { headCommit: 'a'.repeat(40), branch: 'cubit/github-feature', binding }
     ipcMain.removeHandler('integrations:github')
-    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+    ipcMain.handle('integrations:github', (event, request: GitHubRequest) => {
       switch (request.action) {
         case 'account':
           return { ok: true, account, cliStatus: 'connected' }
@@ -113,6 +113,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
           }
         case 'publish':
           published = true
+          event.sender.send('integrations:github-changed')
           return { ok: true }
         case 'createPullRequest':
           if (!published) return { ok: false, error: 'Publish first' }
@@ -128,6 +129,7 @@ test('GitHub integration reuses the CLI account, previews publication, and displ
             headCommit: approval.headCommit,
             syncedAt: new Date().toISOString()
           }
+          event.sender.send('integrations:github-changed')
           return { ok: true, pullRequest }
         default:
           return { ok: false, error: 'Unexpected fixture command' }

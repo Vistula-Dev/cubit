@@ -1,6 +1,6 @@
 import { useTaskSource } from './TaskSourceContext'
 import { Button, Checkbox, Group, MultiSelect, Select, Stack, Text, TextInput } from '@mantine/core'
-import { useRef, useState, type RefObject } from 'react'
+import { useRef, useState, type ComponentType, type RefObject } from 'react'
 import type {
   LinkPreview,
   PublicationPreview
@@ -9,9 +9,11 @@ import { buttonClass, inputClasses, secondaryClass } from '../../components/cont
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
 import { useTaskSourceControls, type TaskSourceControls } from './useTaskSourceControls'
 
-interface PublicationProps {
+/** What a control for the publication or link of one Work Item needs. */
+export interface WorkItemLinkProps {
   projectId: string
-  workItemId?: string
+  workItemId: string
+  controls: TaskSourceControls
 }
 
 function PreviewText({
@@ -143,8 +145,9 @@ export function PublishForm({
   workItemId,
   controls,
   initialSelection = []
-}: PublicationProps & {
-  controls: TaskSourceControls
+}: Pick<WorkItemLinkProps, 'projectId' | 'controls'> & {
+  /** Leaves the choice of Work Items to the user if it is absent. */
+  workItemId?: string
   initialSelection?: string[]
 }): React.JSX.Element {
   const lists =
@@ -190,7 +193,6 @@ export function PublishForm({
 }
 
 function LinkSummary({ preview }: { preview: LinkPreview }): React.JSX.Element {
-  const { vendor } = useTaskSource()
   return (
     <>
       <Text size="sm">
@@ -199,9 +201,9 @@ function LinkSummary({ preview }: { preview: LinkPreview }): React.JSX.Element {
       <PreviewText name={preview.name} description={preview.description} />
       <Text size="sm">
         External status: {preview.status};{' '}
-        {vendor === 'clickup' && `priority: ${preview.priority ?? 'none'}; `}assignees:{' '}
+        {!preview.labels && `priority: ${preview.priority ?? 'none'}; `}assignees:{' '}
         {preview.assignees.map((user) => user.name).join(', ') || 'nobody'}.
-        {vendor === 'github' && ` Labels: ${preview.labels?.join(', ') || 'none'}.`}
+        {preview.labels && ` Labels: ${preview.labels.join(', ') || 'none'}.`}
       </Text>
     </>
   )
@@ -252,44 +254,6 @@ export function LinkReview({
           Cancel
         </Button>
       </Group>
-    </Stack>
-  )
-}
-
-function LinkForm({
-  projectId,
-  workItemId,
-  controls
-}: PublicationProps & { controls: TaskSourceControls }): React.JSX.Element {
-  const [taskId, setTaskId] = useState('')
-  const [preview, setPreview] = useState<LinkPreview | null>(null)
-  const load = async (): Promise<void> => {
-    const reply = await controls.run({
-      action: 'previewLink',
-      projectId,
-      workItemId,
-      taskId: taskId.trim()
-    })
-    if (reply.ok) setPreview(reply.linkPreview)
-  }
-  if (preview)
-    return <LinkReview preview={preview} controls={controls} onClose={() => setPreview(null)} />
-  return (
-    <Stack gap="xs">
-      <TextInput
-        spellCheck={false}
-        label="Existing ClickUp task ID"
-        classNames={inputClasses}
-        value={taskId}
-        onChange={(event) => setTaskId(event.currentTarget.value)}
-      />
-      <Button
-        className={secondaryClass}
-        disabled={controls.busy || !taskId.trim()}
-        onClick={() => void load()}
-      >
-        {workItemId ? 'Preview task link' : 'Preview task import'}
-      </Button>
     </Stack>
   )
 }
@@ -369,14 +333,9 @@ function PublicationOutcomes({
   workItemId,
   snapshot,
   controls
-}: PublicationProps & {
-  snapshot: TaskSourceSnapshot
-  controls: TaskSourceControls
-}): React.JSX.Element {
+}: WorkItemLinkProps & { snapshot: TaskSourceSnapshot }): React.JSX.Element {
   const outcomes = snapshot.publications.filter(
-    (item) =>
-      item.outcome.preview.projectId === projectId &&
-      (!workItemId || item.workItemId === workItemId)
+    (item) => item.outcome.preview.projectId === projectId && item.workItemId === workItemId
   )
   return (
     <Stack gap="xs">
@@ -387,9 +346,15 @@ function PublicationOutcomes({
   )
 }
 
-export function PublicationControls(props: PublicationProps): React.JSX.Element | null {
+export function PublicationControls({
+  LinkForm,
+  ...props
+}: Omit<WorkItemLinkProps, 'controls'> & {
+  /** Links an existing task by reference, for trackers without a task browser. */
+  LinkForm?: ComponentType<WorkItemLinkProps>
+}): React.JSX.Element | null {
   const controls = useTaskSourceControls()
-  const { vendor, label } = useTaskSource()
+  const { label } = useTaskSource()
   const snapshot = controls.snapshot
   if (!snapshot) return null
   const connected =
@@ -414,7 +379,7 @@ export function PublicationControls(props: PublicationProps): React.JSX.Element 
       {connected && !uncertain && (
         <>
           {!outcomes && <PublishForm {...props} controls={controls} />}
-          {vendor === 'clickup' && <LinkForm {...props} controls={controls} />}
+          {LinkForm && <LinkForm {...props} controls={controls} />}
         </>
       )}
       {!connected && (

@@ -28,7 +28,7 @@ beforeEach(() => {
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
-      api: { integrations: { github: { request } } },
+      api: { integrations: { github: { request, onChanged: () => jest.fn() } } },
       addEventListener: jest.fn(),
       removeEventListener: jest.fn()
     }

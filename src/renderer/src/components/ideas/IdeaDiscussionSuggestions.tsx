@@ -4,7 +4,7 @@ import { ActionIcon, Button, Group, Stack, Text, Tooltip } from '@mantine/core'
 import type { IdeaDiscussionSuggestions, IdeaSource } from '../../../../shared/ideas'
 import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
 import { SourceLinks } from './IdeaSources'
-import { IdeaIconButton } from '../IconButton'
+import { IconButton } from '../IconButton'
 import { StageModelSelect } from '../modelTargets/StageModelSelect'
 import { buttonClass } from '../controlClasses'
 
@@ -118,7 +118,7 @@ function SuggestedFinding({
         <Text size="sm" className="min-w-0 break-words">
           {finding.text}
         </Text>
-        <IdeaIconButton
+        <IconButton
           label="Keep finding"
           icon={<PlusIcon aria-hidden size={16} />}
           disabled={props.idea.archived || pending}
@@ -194,13 +194,13 @@ function SuggestedQuestionActions({
 }): React.JSX.Element {
   return (
     <Group gap={2} wrap="nowrap">
-      <IdeaIconButton
+      <IconButton
         label="Track question"
         icon={<PlusIcon aria-hidden size={16} />}
         disabled={disabled}
         onClick={onTrack}
       />
-      <IdeaIconButton
+      <IconButton
         label="Discard suggested question"
         icon={<XIcon aria-hidden size={16} />}
         disabled={disabled}

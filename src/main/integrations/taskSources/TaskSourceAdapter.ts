@@ -1,47 +1,41 @@
-import { z } from 'zod'
 import type { TaskEditOptions } from '../../../shared/integrations/taskSources/metadata.ts'
 
-export const remoteTaskSchema = z.object({
-  id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
-  name: z.string().trim().min(1).max(200),
-  description: z.string().max(100_000).optional(),
-  markdown_description: z.string().max(100_000).optional(),
-  status: z.object({ status: z.string() }),
-  assignees: z.array(z.object({ id: z.number(), username: z.string().nullable().optional() })),
-  priority: z.object({ priority: z.string() }).nullable().optional(),
-  due_date: z.string().nullable().optional(),
-  list: z.object({ id: z.string() }),
-  team_id: z.string().optional(),
-  url: z.url().optional(),
-  labels: z.array(z.string()).optional(),
-  dependencies: z.array(z.object({ task_id: z.string(), depends_on: z.string() })).optional()
-})
-export type RemoteTask = z.infer<typeof remoteTaskSchema>
-export const remoteListSchema = z.object({
-  id: z.string().regex(/^\d+$/),
-  name: z.string(),
-  permission_level: z.string().optional(),
-  statuses: z.array(z.object({ status: z.string() })),
-  space: z.object({ id: z.string() }).optional()
-})
-export type RemoteList = z.infer<typeof remoteListSchema>
+/** A task of any tracker. Each client translates its own API into this shape. */
+export interface RemoteTask {
+  id: string
+  listId: string
+  url: string
+  name: string
+  description: string
+  status: string
+  assignees: { id: number; name: string }[]
+  priority: string | null
+  dueDate: string | null
+  /** Absent for trackers without labels. */
+  labels?: string[]
+}
+export interface RemoteList {
+  id: string
+  name: string
+  /** What Cubit's stages can be mapped to: the statuses of a ClickUp List, the labels of a repository. */
+  mappingValues: string[]
+}
 export interface DiscoveredTask {
   task: RemoteTask
   listIds: string[]
 }
 export interface NewTask {
   name: string
-  markdown_content: string
-  parent: string | null
+  description: string
+  parentId: string | null
 }
 export interface TaskUpdate {
   name?: string
-  markdown_content?: string
+  description?: string
   status?: string
   priority?: number | null
-  due_date?: number | null
-  due_date_time?: boolean
-  assignees?: { add: number[]; rem: number[] }
+  dueDate?: number | null
+  assigneeIds?: number[]
   labels?: string[]
 }
 export interface TaskSourceAccount {
@@ -59,17 +53,16 @@ export interface TaskSourceClient {
   taskOptions(taskId: string, listId: string): Promise<TaskEditOptions>
   create(listId: string, input: NewTask): Promise<RemoteTask>
   markerMatches(listId: string, marker: string): Promise<RemoteTask[]>
-  assigned(listIds: string[], accountId: number): Promise<Map<string, DiscoveredTask>>
-  update(id: string, body: TaskUpdate): Promise<RemoteTask>
-  postPR(id: string, url: string): Promise<void>
+  /** Changes the task as it was last read and answers with the result. */
+  update(task: RemoteTask, update: TaskUpdate): Promise<RemoteTask>
+  /** Finds the assigned tasks of Lists, for trackers whose Lists contain unlinked work. */
+  assigned?(listIds: string[], accountId: number): Promise<Map<string, DiscoveredTask>>
+  /** Comments a pull request link, for trackers that do not find it themselves. */
+  postPR?(id: string, url: string): Promise<void>
 }
 
 export interface TaskSourceCredentials {
   read(): Promise<{ account: TaskSourceAccount | null }>
   /** The secret to keep out of published content, or null if Cubit does not hold one. */
   token(): Promise<string | null>
-}
-
-export function taskContent(task: RemoteTask): { name: string; description: string } {
-  return { name: task.name, description: task.markdown_description ?? task.description ?? '' }
 }

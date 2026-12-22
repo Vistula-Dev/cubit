@@ -113,7 +113,7 @@ export class GitHubIssuesService {
             'Select Issue repositories from this Project’s GitHub remotes. PR-comment fallback is unavailable.'
           )
       }
-      return await this.tracking.request(command)
+      return await this.tracking.answer(command)
     } catch (error) {
       return {
         ok: false,

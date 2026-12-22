@@ -1,9 +1,8 @@
 import { userMessage } from '../../UserFacingError.ts'
-import {
-  taskSourceRequestSchema,
-  type TaskSourceReply,
-  type TaskSourceRequest,
-  type TaskSourceSnapshot
+import type {
+  TaskSourceReply,
+  TaskSourceRequest,
+  TaskSourceSnapshot
 } from '../../../shared/integrations/taskSources/contracts.ts'
 import type { TaskEdit } from '../../../shared/integrations/taskSources/metadata.ts'
 import type { PublicationPreview } from '../../../shared/integrations/taskSources/publication.ts'
@@ -11,20 +10,23 @@ import type { WorkItemData } from '../../../shared/projects.ts'
 import {
   taskSourceBindingSchema,
   mappedTaskStatus,
-  type TaskSourceBinding
+  type ExternalTask,
+  type TaskSourceBinding,
+  type TaskSourceList
 } from '../../../shared/integrations/taskSources/externalTask.ts'
-import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
+import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../../shared/planning.ts'
 import type { PersistenceService, PersistedAppState } from '../../persistence/PersistenceService.ts'
-import type { LinkedItem } from './externalTask.ts'
-import { assignment, reconcileTask } from './reconcileTask.ts'
+import { SavedState } from '../../persistence/SavedState.ts'
+import { assignment, isLinkedTo, type LinkedItem } from './externalTask.ts'
+import { reconcileTask, routed, unavailable } from './reconcileTask.ts'
 import { taskChanges } from './taskChanges.ts'
-import {
-  taskContent,
-  type RemoteTask,
-  type TaskSourceClient,
-  type TaskSourceCredentials
+import type {
+  DiscoveredTask,
+  RemoteTask,
+  TaskSourceClient,
+  TaskSourceCredentials
 } from './TaskSourceAdapter.ts'
 import type { TaskSourceDescriptor } from './TaskSourceDescriptor.ts'
 import { TaskSourceError } from './TaskSourceError.ts'
@@ -46,11 +48,32 @@ export function hasTaskProgress(item: WorkItemData, state: PersistedAppState): b
     state.conversations.some(({ workItemId }) => workItemId === item.id)
   )
 }
+/** A stage change and pull request link that the tracker does not have yet. */
+interface StageUpdate {
+  list: TaskSourceList
+  stage: WorkItemLifecycle
+  event: string
+  /** The mapped status or label to set, if the stage changed to one with a mapping. */
+  target: string | undefined
+  newPR: string | null
+}
+
+function acceptsUpdates({ externalTask: task }: LinkedItem, accountId: number): boolean {
+  return (
+    task.accountId === accountId &&
+    !task.archived &&
+    !task.pendingEdit &&
+    !task.notice &&
+    !['unavailable', 'conflict'].includes(task.availability)
+  )
+}
+
 /**
  * Keeps linked Work Items and the tasks of one tracker in step. Changes run one at a time, and
  * remote values never change accepted scope.
  */
 export class TaskSourceService {
+  private readonly saved: SavedState
   private readonly publication: TaskSourcePublication
   private queue: Promise<unknown> = Promise.resolve()
   private refreshing: Promise<void> | null = null
@@ -59,17 +82,34 @@ export class TaskSourceService {
   private closed = false
   constructor(
     private readonly source: TaskSourceDescriptor,
-    private readonly persistence: PersistenceService,
+    persistence: PersistenceService,
     private readonly credentials: TaskSourceCredentials,
     private readonly client: TaskSourceClient,
     private readonly changed: () => void,
     private readonly pullRequest: (item: WorkItemData) => Promise<string | null>
   ) {
-    this.publication = new TaskSourcePublication(source, persistence, credentials, client)
+    this.saved = new SavedState(persistence)
+    this.publication = new TaskSourcePublication(source, this.saved, credentials, client)
   }
 
-  private linked = (item: WorkItemData): item is LinkedItem =>
-    item.externalTask?.vendor === this.source.vendor
+  private linked = (item: WorkItemData): item is LinkedItem => isLinkedTo(item, this.source.vendor)
+
+  private binding(state: PersistedAppState, projectId: string): TaskSourceBinding | null {
+    return state.projects.find(({ id }) => id === projectId)?.[this.source.bindingKey] ?? null
+  }
+
+  /** The ids of the Projects that take tasks of an account from any of these Lists, in order. */
+  private projectsFedBy(state: PersistedAppState, accountId: number, listIds: string[]): string[] {
+    return state.projects
+      .filter((project) => {
+        const binding = project[this.source.bindingKey]
+        return (
+          binding?.accountId === accountId && binding.lists.some(({ id }) => listIds.includes(id))
+        )
+      })
+      .map(({ id }) => id)
+      .sort()
+  }
 
   private get unavailableNotice(): string {
     return `${this.source.taskLabel} unavailable. It may be deleted or inaccessible. Local work is preserved.`
@@ -89,32 +129,29 @@ export class TaskSourceService {
     this.queue = next.catch(() => undefined)
     return next
   }
-  async state(): Promise<PersistedAppState> {
-    const result = await this.persistence.load()
-    if (!result.ok)
-      throw new TaskSourceError(
-        `Project state could not be loaded. ${this.source.label} changes were stopped.`
-      )
-    return result.value
+  state(): Promise<PersistedAppState> {
+    return this.saved.state()
   }
   private async change(update: (state: PersistedAppState) => PersistedAppState): Promise<void> {
     if (this.closed)
       throw new TaskSourceError(`${this.source.label} synchronization is shutting down.`)
-    const result = await this.persistence.update((state) => ({ ok: true, value: update(state) }))
-    if (!result.ok)
-      throw new TaskSourceError(
-        `${this.source.label} state could not be saved. Refresh before retrying.`
-      )
+    await this.saved.update(update)
   }
-  private async updateItem(
+  private updateItem(
     id: string,
     update: (item: LinkedItem, state: PersistedAppState) => WorkItemData
   ): Promise<void> {
-    await this.change((state) => ({
+    return this.change((state) => ({
       ...state,
       workItems: state.workItems.map((item) =>
         item.id === id && this.linked(item) ? update(item, state) : item
       )
+    }))
+  }
+  private updateTask(id: string, changes: Partial<ExternalTask>): Promise<void> {
+    return this.updateItem(id, (item) => ({
+      ...item,
+      externalTask: { ...item.externalTask, ...changes }
     }))
   }
   /** What every successful reply contains. */
@@ -161,21 +198,8 @@ export class TaskSourceService {
     })
   }
 
-  request<Request extends TaskSourceRequest>(
-    input: Request
-  ): Promise<TaskSourceReply<Request['action']>>
-  request(input: unknown): Promise<TaskSourceReply>
-  async request(input: unknown): Promise<TaskSourceReply> {
-    const parsed = taskSourceRequestSchema.safeParse(input)
-    if (!parsed.success) return { ok: false, error: 'Invalid task source request.' }
-    try {
-      return await this.answer(parsed.data)
-    } catch (error) {
-      return { ok: false, error: userMessage(error, 'Task source operation failed.') }
-    }
-  }
-
-  private async answer(command: TaskSourceRequest): Promise<TaskSourceReply> {
+  /** Answers a request that the tracker's own service has already validated. */
+  async answer(command: TaskSourceRequest): Promise<TaskSourceReply> {
     switch (command.action) {
       case 'state':
         return this.snapshot()
@@ -246,7 +270,7 @@ export class TaskSourceService {
       lists.push({
         id: list.id,
         name: list.name,
-        statuses: list.statuses.map(({ status }) => status),
+        statuses: list.mappingValues,
         mappings: {}
       })
     }
@@ -289,12 +313,11 @@ export class TaskSourceService {
       const lists: TaskSourceBinding['lists'] = []
       for (const list of binding.lists) {
         const current = await this.client.list(list.id)
-        const statuses = current.statuses.map(({ status }) => status)
-        if (Object.values(list.mappings).some((status) => !statuses.includes(status!)))
+        if (Object.values(list.mappings).some((value) => !current.mappingValues.includes(value)))
           throw new TaskSourceError(
-            'A configured status no longer exists. Refresh Lists before saving.'
+            `A configured ${this.source.mappedField === 'labels' ? 'label' : 'status'} no longer exists. Refresh Lists before saving.`
           )
-        lists.push({ ...list, name: current.name, statuses })
+        lists.push({ ...list, name: current.name, statuses: current.mappingValues })
       }
       binding.lists = lists
     }
@@ -347,9 +370,7 @@ export class TaskSourceService {
         throw new TaskSourceError(
           'Choose a Project through the routing controls before keeping this task.'
         )
-      const binding = (await this.state()).projects.find(({ id }) => id === item.projectId)?.[
-        this.source.bindingKey
-      ]
+      const binding = this.binding(await this.state(), item.projectId)
       const account = (await this.credentials.read()).account
       if (
         binding?.accountId !== item.externalTask.accountId ||
@@ -395,9 +416,7 @@ export class TaskSourceService {
   }
   private async route(command: Extract<TaskSourceRequest, { action: 'route' }>): Promise<void> {
     await this.updateItem(command.workItemId, (item, state) => {
-      const target = state.projects.find(({ id }) => id === command.projectId)?.[
-        this.source.bindingKey
-      ]
+      const target = this.binding(state, command.projectId)
       const list = target?.lists.find(({ id }) => item.externalTask.listIds.includes(id))
       if (
         item.externalTask.availability !== 'conflict' ||
@@ -410,17 +429,8 @@ export class TaskSourceService {
         throw new TaskSourceError(
           'A progressed Work Item cannot change Projects. Keep its current Project or remove the overlapping List selection.'
         )
-      const candidates = state.projects
-        .filter(
-          (project) =>
-            project[this.source.bindingKey]?.accountId === item.externalTask.accountId &&
-            project[this.source.bindingKey]!.lists.some(({ id }) =>
-              item.externalTask.listIds.includes(id)
-            )
-        )
-        .map(({ id }) => id)
-        .sort()
-        .join(',')
+      const { accountId, listIds } = item.externalTask
+      const candidates = this.projectsFedBy(state, accountId, listIds).join(',')
       return {
         ...item,
         projectId: command.projectId,
@@ -463,10 +473,7 @@ export class TaskSourceService {
     })
     try {
       await this.applyEdit(command, mappingEvent)
-      await this.updateItem(command.workItemId, (item) => ({
-        ...item,
-        externalTask: { ...item.externalTask, pendingEdit: undefined }
-      }))
+      await this.updateTask(command.workItemId, { pendingEdit: undefined })
     } catch (error) {
       await this.updateItem(command.workItemId, (item) => ({
         ...item,
@@ -488,7 +495,7 @@ export class TaskSourceService {
     const { item, remote, statuses } = await this.prepareEdit(command.workItemId)
     if (command.labels !== undefined && this.source.mappedField !== 'labels')
       throw new TaskSourceError('Label editing is unavailable for this tracker.')
-    const changes = taskChanges(command, remote)
+    const changes = taskChanges(command)
     const changesField = (field: string): boolean =>
       changes.some((change) => change.field === field)
     if (changesField('status') || (mappingEvent && changesField('labels')))
@@ -502,10 +509,7 @@ export class TaskSourceService {
       )
     const missing = changes.filter(({ desired, read }) => read(remote) !== desired)
     const updated = missing.length
-      ? await this.client.update(
-          item.externalTask.id,
-          Object.assign({}, ...missing.map(({ body }) => body))
-        )
+      ? await this.client.update(remote, Object.assign({}, ...missing.map(({ body }) => body)))
       : remote
     await this.reconcile(item.id, updated)
     if (changes.some(({ desired, read }) => read(updated) !== desired))
@@ -524,7 +528,7 @@ export class TaskSourceService {
     const state = await this.state()
     const latest = state.workItems.find(({ id }) => id === item.id)
     if (!latest) throw new TaskSourceError('Linked Work Item was not found.')
-    const binding = state.projects.find(({ id }) => id === item.projectId)?.[this.source.bindingKey]
+    const binding = this.binding(state, item.projectId)
     const stage = getWorkItemLifecycle(latest.timeline, latest.implementationRuns)
     const mapped = mappedTaskStatus(binding, item.externalTask.listId, stage)
     const { mappedField } = this.source
@@ -548,25 +552,19 @@ export class TaskSourceService {
     id: string
   ): Promise<{ item: LinkedItem; remote: RemoteTask; statuses: string[] }> {
     const item = await this.requireEditableItem(id)
-    const { selected } = await this.publication.destination(
-      item.projectId,
-      item.externalTask.listId
-    )
-    await this.updateItem(item.id, (current) => ({
-      ...current,
-      externalTask: { ...current.externalTask, touched: true }
-    }))
+    const { list } = await this.publication.destination(item.projectId, item.externalTask.listId)
+    await this.updateTask(item.id, { touched: true })
     const remote = await this.client.task(item.externalTask.id)
     await this.reconcile(item.id, remote)
     await this.requireEditableItem(item.id)
-    return { item, remote, statuses: [...(this.source.statuses ?? selected!.statuses)] }
+    return { item, remote, statuses: [...(this.source.statuses ?? list.statuses)] }
   }
   private async requireEditableItem(id: string): Promise<LinkedItem> {
     const state = await this.state()
     const item = state.workItems.find((item) => item.id === id)
     const account = (await this.credentials.read()).account
     if (!item || !this.linked(item)) throw new TaskSourceError('Linked Work Item was not found.')
-    const binding = state.projects.find(({ id }) => id === item.projectId)?.[this.source.bindingKey]
+    const binding = this.binding(state, item.projectId)
     if (
       !binding ||
       binding.accountId !== item.externalTask.accountId ||
@@ -600,24 +598,16 @@ export class TaskSourceService {
         throw error
       }
       await this.requireEditableItem(id)
-      await this.updateItem(id, (current) => ({
-        ...current,
-        externalTask: { ...current.externalTask, touched: true }
-      }))
+      await this.updateTask(id, { touched: true })
     })
   }
   private async reconcile(id: string, task: RemoteTask): Promise<void> {
     await this.updateItem(id, (item) => reconcileTask(item, task))
   }
   private async markUnavailable(id: string): Promise<void> {
-    await this.updateItem(id, (item) => ({
-      ...item,
-      externalTask: {
-        ...item.externalTask,
-        availability: 'unavailable',
-        notice: item.externalTask.archived ? null : this.unavailableNotice
-      }
-    }))
+    await this.updateItem(id, (item) =>
+      unavailable(item, item.externalTask.archived ? null : this.unavailableNotice)
+    )
   }
   refresh(scope: RefreshScope = {}): Promise<void> {
     // A manual item refresh must not be satisfied by an unrelated in-flight board refresh.
@@ -650,7 +640,6 @@ export class TaskSourceService {
       } finally {
         this.nextRefreshAt =
           this.client.retryAt > Date.now() ? new Date(this.client.retryAt).toISOString() : null
-        this.changed()
       }
     })
     if (!scope.projectId && !scope.workItemId) {
@@ -663,133 +652,98 @@ export class TaskSourceService {
     }
     return operation
   }
+  /** Updates the linked Work Items of an account, and which Lists their tasks are in. */
   private async discover(
     state: PersistedAppState,
     accountId: number,
     projectId?: string
   ): Promise<void> {
-    const projects = state.projects.filter(
-      (project) => project[this.source.bindingKey]?.accountId === accountId
+    const lists = new Set(
+      state.projects.flatMap((project) => {
+        const binding = project[this.source.bindingKey]
+        return binding?.accountId === accountId ? binding.lists.map(({ id }) => id) : []
+      })
     )
-    const lists = [
-      ...new Set(
-        projects.flatMap((project) => project[this.source.bindingKey]!.lists.map(({ id }) => id))
+    if (!lists.size) return
+    const discovered =
+      (await this.client.assigned?.([...lists], accountId)) ?? new Map<string, DiscoveredTask>()
+    const { tasks, failure } = await this.readLinkedTasks(state, accountId, discovered, projectId)
+    await this.change((current) => ({
+      ...current,
+      workItems: current.workItems.map((item) =>
+        this.linked(item)
+          ? this.refreshed(state, accountId, item, {
+              discovered: discovered.get(item.externalTask.id),
+              task: tasks.get(item.id)
+            })
+          : item
       )
-    ]
-    if (!lists.length) return
-    const tasks = await this.client.assigned(lists, accountId)
-    const remote = new Map<string, RemoteTask>()
-    const unavailable = new Set<string>()
+    }))
+    if (failure) throw failure
+  }
+  /** The tasks of connected Work Items by Work Item id, with null for those that cannot be read. */
+  private async readLinkedTasks(
+    state: PersistedAppState,
+    accountId: number,
+    discovered: Map<string, DiscoveredTask>,
+    projectId?: string
+  ): Promise<{ tasks: Map<string, RemoteTask | null>; failure: unknown }> {
+    const tasks = new Map<string, RemoteTask | null>()
     let failure: unknown
     for (const item of state.workItems.filter(this.linked)) {
-      const binding = projects.find(({ id }) => id === item.projectId)?.[this.source.bindingKey]
+      const { externalTask } = item
+      const binding = this.binding(state, item.projectId)
       if (
-        item.externalTask.accountId !== accountId ||
-        item.externalTask.archived ||
+        externalTask.accountId !== accountId ||
+        externalTask.archived ||
         (projectId && item.projectId !== projectId) ||
-        !binding?.lists.some(({ id }) => id === item.externalTask.listId)
+        binding?.accountId !== accountId ||
+        !binding.lists.some(({ id }) => id === externalTask.listId)
       )
         continue
-      const discovered = tasks.get(item.externalTask.id)
-      if (discovered) remote.set(item.id, discovered.task)
-      else {
-        try {
-          remote.set(item.id, await this.client.task(item.externalTask.id))
-        } catch (error) {
-          unavailable.add(item.id)
-          failure = error
-          if (this.client.retryAt > Date.now()) break
-        }
+      try {
+        const task = discovered.get(externalTask.id)?.task
+        tasks.set(item.id, task ?? (await this.client.task(externalTask.id)))
+      } catch (error) {
+        tasks.set(item.id, null)
+        failure = error
+        if (this.client.retryAt > Date.now()) break
       }
     }
-    const routes = (listIds: string[]): string[] =>
-      projects
-        .filter((project) =>
-          project[this.source.bindingKey]!.lists.some(({ id }) => listIds.includes(id))
+    return { tasks, failure }
+  }
+  /** One linked Work Item after a refresh. `task` is undefined if the refresh did not read it. */
+  private refreshed(
+    state: PersistedAppState,
+    accountId: number,
+    item: LinkedItem,
+    { discovered, task }: { discovered?: DiscoveredTask; task?: RemoteTask | null }
+  ): LinkedItem {
+    if (discovered && item.externalTask.accountId !== accountId)
+      return unavailable(
+        item,
+        `This task is already linked through another ${this.source.label} account. Reconnect its original account to continue.`
+      )
+    if (task === undefined) return item
+    if (task === null) return unavailable(item, this.unavailableNotice)
+    if (discovered) {
+      const projects = this.projectsFedBy(state, accountId, discovered.listIds)
+      return reconcileTask(routed(item, discovered.listIds, projects), task)
+    }
+    const reconciled = reconcileTask(item, task)
+    return this.client.assigned && task.assignees.some(({ id }) => id === accountId)
+      ? unavailable(
+          reconciled,
+          'This assigned task is no longer in the selected Lists. Restore its List membership or archive it locally.'
         )
-        .map(({ id }) => id)
-    await this.change((current) => {
-      const workItems: WorkItemData[] = []
-      for (const original of current.workItems) {
-        if (!this.linked(original)) {
-          workItems.push(original)
-          continue
-        }
-        let item = original
-        const discovered = tasks.get(item.externalTask.id)
-        if (discovered && item.externalTask.accountId !== accountId) {
-          workItems.push({
-            ...item,
-            externalTask: {
-              ...item.externalTask,
-              availability: 'unavailable',
-              notice: `This task is already linked through another ${this.source.label} account. Reconnect its original account to continue.`
-            }
-          })
-          continue
-        }
-        const task = remote.get(item.id)
-        if (unavailable.has(item.id)) {
-          workItems.push({
-            ...item,
-            externalTask: {
-              ...item.externalTask,
-              availability: 'unavailable',
-              notice: this.unavailableNotice
-            }
-          })
-          continue
-        }
-        if (!task) {
-          workItems.push(item)
-          continue
-        }
-        if (discovered) {
-          const targets = routes(discovered.listIds)
-          const choice = `${targets.sort().join(',')}:${item.projectId}`
-          const conflict =
-            (targets.length > 1 && item.externalTask.keptRoute !== choice) ||
-            !targets.includes(item.projectId)
-          item = {
-            ...item,
-            externalTask: {
-              ...item.externalTask,
-              listIds: discovered.listIds,
-              availability: conflict ? 'conflict' : 'assigned',
-              notice: conflict
-                ? 'This task belongs to Lists feeding multiple Projects. Choose its Project.'
-                : null
-            }
-          }
-        }
-        const reconciled = reconcileTask(item, task)
-        const leftLists =
-          this.source.findsAssignedTasks &&
-          !discovered &&
-          task.assignees.some(({ id }) => id === accountId)
-        workItems.push(
-          leftLists
-            ? {
-                ...reconciled,
-                externalTask: {
-                  ...reconciled.externalTask,
-                  availability: 'unavailable',
-                  notice:
-                    'This assigned task is no longer in the selected Lists. Restore its List membership or archive it locally.'
-                }
-              }
-            : reconciled
-        )
-      }
-      return { ...current, workItems }
-    })
-    if (failure) throw failure
+      : reconciled
   }
   /** Sends mapped stage changes and pull request links of linked Work Items to the tracker. */
   private async pushStatusUpdates(scope: RefreshScope, baseline: PersistedAppState): Promise<void> {
     const account = (await this.credentials.read()).account
     if (!account) return
     const state = await this.state()
+    // Most stages have nothing to send, so their events are recorded in one save.
     const quietEvents = new Map<string, string>()
     for (const item of state.workItems.filter(this.linked)) {
       if (
@@ -797,122 +751,121 @@ export class TaskSourceService {
         (scope.workItemId && item.id !== scope.workItemId)
       )
         continue
-      const task = item.externalTask
-      const binding = state.projects.find(({ id }) => id === item.projectId)?.[
-        this.source.bindingKey
-      ]
+      const binding = this.binding(state, item.projectId)
+      const list = binding?.lists.find(({ id }) => id === item.externalTask.listId)
       if (
         !binding ||
+        !list ||
         binding.accountId !== account.id ||
-        task.accountId !== account.id ||
-        task.archived ||
-        task.pendingEdit ||
-        task.notice ||
-        ['unavailable', 'conflict'].includes(task.availability)
+        !acceptsUpdates(item, account.id)
       )
         continue
-      const list = binding.lists.find(({ id }) => id === task.listId)
-      if (!list) continue
-      const stage = getWorkItemLifecycle(item.timeline, item.implementationRuns)
-      const target = mappedTaskStatus(binding, task.listId, stage)
-      const event = `${stage}:${target ?? ''}`
-      const pr = binding.commentFallback ? await this.pullRequest(item) : null
-      if (event === task.lastEvent && (!pr || task.postedPRs.includes(pr))) continue
-      if (!target && (!pr || task.postedPRs.includes(pr))) {
-        quietEvents.set(item.id, event)
+      const update = await this.pendingUpdate(item, binding, list)
+      if (!update) continue
+      if (!update.target && !update.newPR) {
+        quietEvents.set(item.id, update.event)
         continue
       }
       try {
-        const remote = await this.client.task(task.id)
-        await this.reconcile(item.id, remote)
-        await this.requireEditableItem(item.id)
-        const latest = (await this.state()).workItems.find(({ id }) => id === item.id)
-        if (!latest || getWorkItemLifecycle(latest.timeline, latest.implementationRuns) !== stage)
-          continue
-        if (target && event !== task.lastEvent) {
-          if (!list.statuses.includes(target))
-            throw new TaskSourceError(
-              `Mapped ${this.source.label} status is no longer available. Refresh List settings.`
-            )
-          const confirmed = baseline.workItems.find(
-            (previous) => previous.id === item.id
-          )?.externalTask
-          if (
-            !confirmed ||
-            confirmed.id !== task.id ||
-            confirmed.accountId !== task.accountId ||
-            confirmed.listId !== task.listId
-          )
-            throw new TaskSourceError(
-              'Review the changed task association before applying a status mapping.'
-            )
-          await this.edit(
-            {
-              action: 'edit',
-              workItemId: item.id,
-              association: { taskId: task.id, accountId: task.accountId, listId: task.listId },
-              baseline: {
-                name: remote.name,
-                description: taskContent(remote).description,
-                status: confirmed.status,
-                ...(this.source.mappedField === 'labels' ? { labels: confirmed.labels ?? [] } : {})
-              },
-              name: remote.name,
-              description: taskContent(remote).description,
-              ...(this.source.mappedField === 'labels'
-                ? {
-                    labels: [
-                      ...(confirmed.labels ?? []).filter(
-                        (label) => !Object.values(list.mappings).includes(label)
-                      ),
-                      target
-                    ]
-                  }
-                : { status: target })
-            },
-            false,
-            event
-          )
-        }
-        if (pr && !task.postedPRs.includes(pr)) await this.client.postPR(task.id, pr)
-        await this.updateItem(item.id, (current) => ({
-          ...current,
-          externalTask: {
-            ...current.externalTask,
-            lastEvent: event,
-            postedPRs: pr
-              ? [...new Set([...current.externalTask.postedPRs, pr])]
-              : current.externalTask.postedPRs,
-            writeError: null
-          }
-        }))
+        await this.pushUpdate(
+          item,
+          update,
+          baseline.workItems.find(({ id }) => id === item.id)?.externalTask
+        )
       } catch (error) {
-        await this.updateItem(item.id, (current) => ({
-          ...current,
-          externalTask: {
-            ...current.externalTask,
-            writeError: userMessage(error, `${this.source.label} update failed.`)
-          }
-        }))
+        await this.updateTask(item.id, {
+          writeError: userMessage(error, `${this.source.label} update failed.`)
+        })
         throw error
       }
     }
-    if (quietEvents.size)
-      await this.change((current) => ({
-        ...current,
-        workItems: current.workItems.map((item) =>
-          item.externalTask && quietEvents.has(item.id)
-            ? {
-                ...item,
-                externalTask: {
-                  ...item.externalTask,
-                  lastEvent: quietEvents.get(item.id)!,
-                  writeError: null
-                }
-              }
-            : item
-        )
-      }))
+    if (!quietEvents.size) return
+    await this.change((current) => ({
+      ...current,
+      workItems: current.workItems.map((item) => {
+        const lastEvent = quietEvents.get(item.id)
+        return lastEvent && this.linked(item)
+          ? { ...item, externalTask: { ...item.externalTask, lastEvent, writeError: null } }
+          : item
+      })
+    }))
+  }
+  /** What the tracker does not know about a Work Item yet, or null if it is up to date. */
+  private async pendingUpdate(
+    item: LinkedItem,
+    binding: TaskSourceBinding,
+    list: TaskSourceList
+  ): Promise<StageUpdate | null> {
+    const { lastEvent, postedPRs } = item.externalTask
+    const stage = getWorkItemLifecycle(item.timeline, item.implementationRuns)
+    const mapped = mappedTaskStatus(binding, list.id, stage)
+    const event = `${stage}:${mapped ?? ''}`
+    const pr = binding.commentFallback ? await this.pullRequest(item) : null
+    const newPR = pr && !postedPRs.includes(pr) ? pr : null
+    if (event === lastEvent && !newPR) return null
+    return { list, stage, event, target: event === lastEvent ? undefined : mapped, newPR }
+  }
+  private async pushUpdate(
+    item: LinkedItem,
+    update: StageUpdate,
+    confirmed: ExternalTask | undefined
+  ): Promise<void> {
+    const { stage, event, target, newPR } = update
+    const taskId = item.externalTask.id
+    const remote = await this.client.task(taskId)
+    await this.reconcile(item.id, remote)
+    const latest = await this.requireEditableItem(item.id)
+    if (getWorkItemLifecycle(latest.timeline, latest.implementationRuns) !== stage) return
+    if (target)
+      await this.edit(this.stageEdit(item, remote, update.list, target, confirmed), false, event)
+    if (newPR) await this.client.postPR?.(taskId, newPR)
+    await this.updateItem(item.id, (current) => ({
+      ...current,
+      externalTask: {
+        ...current.externalTask,
+        lastEvent: event,
+        postedPRs: [...new Set([...current.externalTask.postedPRs, ...(newPR ? [newPR] : [])])],
+        writeError: null
+      }
+    }))
+  }
+  /** The edit that sets the mapped value of a stage and leaves the rest as it is remotely. */
+  private stageEdit(
+    item: LinkedItem,
+    remote: RemoteTask,
+    list: TaskSourceList,
+    target: string,
+    confirmed: ExternalTask | undefined
+  ): TaskEdit {
+    const { id: taskId, accountId, listId } = item.externalTask
+    if (!list.statuses.includes(target))
+      throw new TaskSourceError(
+        `Mapped ${this.source.label} status is no longer available. Refresh List settings.`
+      )
+    if (
+      confirmed?.id !== taskId ||
+      confirmed.accountId !== accountId ||
+      confirmed.listId !== listId
+    )
+      throw new TaskSourceError(
+        'Review the changed task association before applying a status mapping.'
+      )
+    const content = { name: remote.name, description: remote.description }
+    const command = {
+      action: 'edit' as const,
+      workItemId: item.id,
+      association: { taskId, accountId, listId },
+      ...content
+    }
+    const baseline = { ...content, status: confirmed.status }
+    if (this.source.mappedField === 'status') return { ...command, baseline, status: target }
+    const labels = confirmed.labels ?? []
+    const mapped = Object.values(list.mappings)
+    return {
+      ...command,
+      baseline: { ...baseline, labels },
+      labels: [...labels.filter((label) => !mapped.includes(label)), target]
+    }
   }
   async close(): Promise<void> {
     this.closed = true

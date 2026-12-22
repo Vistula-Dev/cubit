@@ -65,19 +65,19 @@ function StatusField({
   statusLocked: boolean
   source: TaskOptions
 }): React.JSX.Element {
-  const { label, vendor } = useTaskSource()
+  const { label, statusLabel: name } = useTaskSource()
   return (
     <MetadataField
       label={`${label} status`}
       icon={ListChecksIcon}
       tooltip={
         statusLocked
-          ? 'ClickUp status is controlled by the mapping for the current Cubit stage.'
+          ? `${label} status is controlled by the mapping for the current Cubit stage.`
           : `${label} status (separate from development stage)`
       }
     >
       <Select
-        aria-label={vendor === 'github' ? 'Issue state' : 'ClickUp status'}
+        aria-label={name}
         className="min-w-0 flex-1"
         classNames={inputClasses}
         allowDeselect={false}
@@ -128,7 +128,7 @@ function PriorityField({ editor, disabled }: MetadataFieldProps): React.JSX.Elem
   return (
     <MetadataField label="Priority" icon={FlagIcon}>
       <Select
-        aria-label="ClickUp priority"
+        aria-label="Priority"
         className="min-w-0 flex-1"
         classNames={inputClasses}
         allowDeselect={false}
@@ -158,7 +158,7 @@ function DueDateField({ editor, disabled }: MetadataFieldProps): React.JSX.Eleme
         spellCheck={false}
         type="date"
         className="min-w-0 flex-1"
-        aria-label="ClickUp due date"
+        aria-label="Due date"
         classNames={inputClasses}
         disabled={disabled}
         value={editor.metadata.dueDate}

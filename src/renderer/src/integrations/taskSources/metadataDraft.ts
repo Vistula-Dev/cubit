@@ -1,15 +1,20 @@
+import { z } from 'zod'
 import { taskDate } from '../../../../shared/integrations/taskSources/date'
-import { taskPriorities, type TaskEdit } from '../../../../shared/integrations/taskSources/metadata'
+import {
+  taskPriorityNumber,
+  type TaskEdit
+} from '../../../../shared/integrations/taskSources/metadata'
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
 
 export type TaskItem = TaskSourceSnapshot['items'][number]
-export interface TaskMetadata {
-  status: string
-  priority: number | null
-  assigneeIds: number[]
-  dueDate: string
-  labels: string[]
-}
+export const taskMetadataSchema = z.object({
+  status: z.string(),
+  priority: z.number().nullable(),
+  assigneeIds: z.array(z.number()),
+  dueDate: z.string(),
+  labels: z.array(z.string())
+})
+export type TaskMetadata = z.infer<typeof taskMetadataSchema>
 export interface TaskMetadataDraft {
   baseline: TaskEdit['baseline']
   initial: TaskMetadata
@@ -17,10 +22,9 @@ export interface TaskMetadataDraft {
 }
 
 export function taskMetadata(item: TaskItem): TaskMetadata {
-  const index = taskPriorities.indexOf(item.task.priority as (typeof taskPriorities)[number])
   return {
     status: item.task.status,
-    priority: index < 0 ? null : index + 1,
+    priority: taskPriorityNumber(item.task.priority),
     assigneeIds: item.task.assignees.map(({ id }) => id),
     dueDate: taskDate(item.task.dueDate),
     labels: item.task.labels ?? []

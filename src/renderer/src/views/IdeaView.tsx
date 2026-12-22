@@ -1,7 +1,8 @@
+import { IconButton } from '../components/IconButton'
 import { z } from 'zod'
 import { IdeaDelivery } from '../components/ideas/IdeaDelivery'
 import type { WorkItem } from '../models/WorkItem'
-import { ActionIcon, Button, Group, Menu, Text, Title, Tooltip } from '@mantine/core'
+import { Button, Group, Menu, Text, Title } from '@mantine/core'
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -142,32 +143,6 @@ function ResearchMenu(props: DiscussionProps): React.JSX.Element {
   )
 }
 
-function IdeaActionButton({
-  label,
-  icon,
-  onClick,
-  disabled
-}: {
-  label: string
-  icon: React.ReactNode
-  onClick: () => void
-  disabled?: boolean
-}): React.JSX.Element {
-  return (
-    <Tooltip label={label}>
-      <ActionIcon
-        aria-label={label}
-        variant="subtle"
-        className="sidebar-button shrink-0"
-        disabled={disabled}
-        onClick={onClick}
-      >
-        {icon}
-      </ActionIcon>
-    </Tooltip>
-  )
-}
-
 function IdeaHeader({
   onDialog,
   onOverview,
@@ -183,18 +158,18 @@ function IdeaHeader({
         {idea.title}
       </Title>
       <Group gap={4} wrap="nowrap" className="shrink-0">
-        <IdeaActionButton
+        <IconButton
           label="Idea overview"
           icon={<InfoIcon aria-hidden size={20} />}
           onClick={onOverview}
         />
-        <IdeaActionButton
+        <IconButton
           label="Edit Idea"
           icon={<PencilSimpleIcon aria-hidden size={20} />}
           disabled={idea.archived}
           onClick={() => onDialog('edit')}
         />
-        <IdeaActionButton
+        <IconButton
           label={idea.archived ? 'Reopen Idea' : 'Archive Idea'}
           icon={
             idea.archived ? (

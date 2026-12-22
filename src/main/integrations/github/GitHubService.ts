@@ -6,25 +6,27 @@ import {
 } from './pullRequestDescription.ts'
 import { z } from 'zod'
 import {
-  githubRequestSchema,
+  githubPullRequestRequestSchema,
   type GitHubApproval,
   type GitHubBinding,
   type GitHubPullRequest,
   type GitHubReply,
-  type GitHubRequest,
+  type GitHubPullRequestRequest,
   type GitHubPreview
 } from '../../../shared/integrations/github/contracts.ts'
-import { isConversationTurnActive } from '../../../shared/conversations.ts'
+import type { ImplementationRun } from '../../../shared/implementationRuns.ts'
+import { isConversationTurnActive, type ConversationRecord } from '../../../shared/conversations.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
 import type { Preferences } from '../../../shared/settings.ts'
 import {
   createWorkItemTimelineEntry,
+  latestTimelineEntry,
   workItemTimelineEntryCatalog,
   type WorkItemTimelineEntry,
   type WorkItemTimelineEntryInput
 } from '../../../shared/workItemTimeline.ts'
-import { PersistenceService } from '../../persistence/PersistenceService.ts'
-import { ProjectService } from '../../projects/ProjectService.ts'
+import { SavedState } from '../../persistence/SavedState.ts'
+import type { ProjectService } from '../../projects/ProjectService.ts'
 import {
   GitHubClient,
   remoteRepositorySchema,
@@ -33,14 +35,18 @@ import {
 } from './GitHubClient.ts'
 import { GitHubStore } from './GitHubStore.ts'
 import type { GitHubDocument } from './GitHubStore.ts'
-import type { WorkItemData } from '../../../shared/projects.ts'
-import type { PersistedAppState } from '../../persistence/PersistenceService.ts'
+import type { WorkItemData, WorkItemWorkspace } from '../../../shared/projects.ts'
+import type { PersistedAppState, PersistenceService } from '../../persistence/PersistenceService.ts'
 import { gitHubRemotes } from '../../repository/git.ts'
 import type { GitHubWorkspace } from './GitHubWorkspace.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { CodeDependencyEvidence } from '../../workItems/codeDependencyReadiness.ts'
 
-type ItemRequest = Extract<GitHubRequest, { workItemId: string }>
+type ItemRequest = Extract<GitHubPullRequestRequest, { workItemId: string }>
+type TimelineEntry<Type extends WorkItemTimelineEntry['type']> = Extract<
+  WorkItemTimelineEntry,
+  { type: Type }
+>
 type PullRequestTimelineEntry = Extract<
   WorkItemTimelineEntry,
   { payload: { repositoryId: number; number: number } }
@@ -56,11 +62,13 @@ interface WorkItemContext {
 interface GitHubServiceOptions {
   workspace: GitHubWorkspace
   runActive: () => boolean
+  /** Called after every action that may have changed what the interface shows. */
+  changed?: () => void
   pullRequestTarget: () => Preferences['github.pullRequestTarget']
   summarize: (input: PullRequestSummaryInput) => Promise<PullRequestSummaries>
 }
 
-const exclusiveActions: ReadonlySet<GitHubRequest['action']> = new Set([
+const exclusiveActions: ReadonlySet<GitHubPullRequestRequest['action']> = new Set([
   'bind',
   'unbind',
   'linkPullRequest',
@@ -68,8 +76,74 @@ const exclusiveActions: ReadonlySet<GitHubRequest['action']> = new Set([
   'createPullRequest'
 ])
 
+/** The latest Review of a Work Item and whether publication has to wait for it. */
+interface ReviewEvidence {
+  run: ImplementationRun | undefined
+  prepared: TimelineEntry<'review_prepared'> | undefined
+  conversation: ConversationRecord | undefined
+  required: boolean
+}
+
+/** A Work Item whose accepted implementation is what its branch contains. */
+interface PublishableWork {
+  item: WorkItemData
+  workspace: WorkItemWorkspace
+  binding: GitHubBinding
+  accepted: TimelineEntry<'implementation_accepted'>
+  review: ReviewEvidence
+  implementation: ConversationRecord | undefined
+  branch: Awaited<ReturnType<GitHubWorkspace['inspect']>>
+}
+
+function projectWorkItem(state: PersistedAppState, request: ItemRequest): WorkItemData {
+  const item = state.workItems.find(
+    ({ id, projectId }) => id === request.workItemId && projectId === request.projectId
+  )
+  if (!item) throw new GitHubError('Work Item was not found in this Project.')
+  return item
+}
+
+function reviewEvidence(item: WorkItemData, conversations: ConversationRecord[]): ReviewEvidence {
+  const run = item.reviewRuns.at(-1)
+  const prepared = latestTimelineEntry(item.timeline, 'review_prepared')
+  const conversation = conversations.find(
+    ({ workItemId, purpose }) => workItemId === item.id && purpose === 'review'
+  )
+  const current =
+    prepared !== undefined &&
+    run?.status === 'completed' &&
+    prepared.agentRunId === run.id &&
+    run.stageResult?.acceptedAt === prepared.timestamp &&
+    conversation?.turns.at(-1)?.id === run.turnId
+  return { run, prepared, conversation, required: item.assistanceMode && !current }
+}
+
+function transcript(
+  conversation: ConversationRecord | undefined,
+  runId: string | undefined
+): string {
+  return (conversation?.turns ?? [])
+    .filter((turn) => turn.runId === runId)
+    .flatMap(({ messages }) => messages.map(({ role, content }) => `${role}: ${content}`))
+    .join('\n\n')
+}
+
+function summaryInput(work: PublishableWork): PullRequestSummaryInput {
+  const { item, accepted, review, implementation } = work
+  return {
+    projectId: item.projectId,
+    target: review.run?.profile.target ?? item.implementationRuns.at(-1)?.profile.target ?? null,
+    workItemName: item.name,
+    workItemDescription: item.description,
+    implementation:
+      transcript(implementation, accepted.agentRunId) || accepted.payload?.output || '',
+    review: transcript(review.conversation, review.run?.id) || review.prepared?.payload.output || ''
+  }
+}
+
 export class GitHubService {
   private readonly publishing = new Set<string>()
+  private readonly saved: SavedState
   private changing = false
   private readonly summaryCache = new Map<
     string,
@@ -79,9 +153,11 @@ export class GitHubService {
     private readonly store: GitHubStore,
     private readonly client: GitHubClient,
     private readonly projects: ProjectService,
-    private readonly persistence: PersistenceService,
+    persistence: PersistenceService,
     private readonly options: GitHubServiceOptions
-  ) {}
+  ) {
+    this.saved = new SavedState(persistence)
+  }
 
   async codeDependencyEvidence(
     projectId: string,
@@ -101,14 +177,10 @@ export class GitHubService {
         object: z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/i) })
       })
       const target = await this.client.api(targetPath, targetSchema)
-      const state = await this.persistence.load()
-      if (!state.ok)
-        throw new GitHubError('Project data is unavailable. Retry prerequisite verification.')
+      const { workItems } = await this.saved.state()
       const mergeCommits: Record<string, string> = {}
       for (const id of blockerWorkItemIds) {
-        const blocker = state.value.workItems.find(
-          (item) => item.id === id && item.projectId === projectId
-        )
+        const blocker = workItems.find((item) => item.id === id && item.projectId === projectId)
         const linked = stored.workItems[id]
         if (
           !blocker?.workspace ||
@@ -141,16 +213,24 @@ export class GitHubService {
         )
       return { targetCommit: target.object.sha, mergeCommits }
     } catch (error) {
+      if (error instanceof GitHubError) throw error
       throw new GitHubError(
-        userMessage(error, 'Prerequisite delivery could not be verified. Refresh GitHub and retry.')
+        userMessage(
+          error,
+          'Prerequisite delivery could not be verified. Refresh GitHub and retry.'
+        ),
+        'failed',
+        { cause: error }
       )
     }
   }
 
-  request<Request extends GitHubRequest>(input: Request): Promise<GitHubReply<Request['action']>>
+  request<Request extends GitHubPullRequestRequest>(
+    input: Request
+  ): Promise<GitHubReply<Request['action']>>
   request(input: unknown): Promise<GitHubReply>
   async request(input: unknown): Promise<GitHubReply> {
-    const parsed = githubRequestSchema.safeParse(input)
+    const parsed = githubPullRequestRequestSchema.safeParse(input)
     if (!parsed.success) return { ok: false, error: 'Invalid GitHub integration request.' }
     const request = parsed.data
     // Actions the user starts run one at a time; polling, including its sync, never waits for them.
@@ -164,11 +244,14 @@ export class GitHubService {
     try {
       return await this.answer(request)
     } finally {
-      if (exclusive) this.changing = false
+      if (exclusive) {
+        this.changing = false
+        this.options.changed?.()
+      }
     }
   }
 
-  private async answer(request: GitHubRequest): Promise<GitHubReply> {
+  private async answer(request: GitHubPullRequestRequest): Promise<GitHubReply> {
     try {
       switch (request.action) {
         case 'account':
@@ -200,15 +283,12 @@ export class GitHubService {
         case 'pullRequests':
           return await this.pullRequests(request)
         case 'preview':
-          return { ok: true, preview: await this.preview(request) }
+          return { ok: true, preview: await this.preview(request, request) }
         case 'linkPullRequest':
           return await this.link(request)
         case 'publish':
         case 'createPullRequest':
           return await this.publish(request)
-        case 'branchStatus':
-        case 'publishBranch':
-          return { ok: false, error: 'Unsupported GitHub operation.' }
       }
     } catch (error) {
       if (request.action === 'syncWorkItem') {
@@ -240,7 +320,7 @@ export class GitHubService {
   }
 
   private async repository(
-    request: Extract<GitHubRequest, { action: 'repository' }>
+    request: Extract<GitHubPullRequestRequest, { action: 'repository' }>
   ): Promise<GitHubReply<'repository'>> {
     const cwd = await this.projects.executionDirectory(request.projectId)
     const remotes = await gitHubRemotes(cwd)
@@ -265,7 +345,7 @@ export class GitHubService {
   }
 
   private async bind(
-    request: Extract<GitHubRequest, { action: 'bind' }>
+    request: Extract<GitHubPullRequestRequest, { action: 'bind' }>
   ): Promise<GitHubReply<'bind'>> {
     this.assertIdle()
     const account = await this.client.account()
@@ -298,12 +378,8 @@ export class GitHubService {
   }
 
   private async context(request: ItemRequest): Promise<WorkItemContext> {
-    const state = await this.persistence.load()
-    if (!state.ok) throw new GitHubError('Project data is unavailable.')
-    const item = state.value.workItems.find(
-      ({ id, projectId }) => id === request.workItemId && projectId === request.projectId
-    )
-    if (!item) throw new GitHubError('Work Item was not found in this Project.')
+    const state = await this.saved.state()
+    const item = projectWorkItem(state, request)
     const stored = await this.store.read()
     const binding = stored.projects[request.projectId]
     if (!binding) throw new GitHubError('Connect this Project to GitHub in Project settings.')
@@ -316,7 +392,7 @@ export class GitHubService {
       record?.projectId === item.projectId && record.repositoryId === binding.repositoryId
         ? record
         : undefined
-    return { item, binding, linked, state: state.value }
+    return { item, binding, linked, state }
   }
 
   private path(binding: GitHubBinding): string {
@@ -453,43 +529,27 @@ export class GitHubService {
     request: ItemRequest,
     entries: (item: WorkItemData) => WorkItemTimelineEntryInput[]
   ): Promise<void> {
-    const result = await this.persistence.update((state) => {
-      const item = state.workItems.find(
-        (item) => item.id === request.workItemId && item.projectId === request.projectId
-      )
-      if (!item)
-        return { ok: false, error: { code: 'invalid', message: 'Work Item was not found.' } }
-      const next = entries(item)
-      if (!next.length) return { ok: true, value: state }
-      const workItems = state.workItems.map((current) =>
-        current.id === item.id
-          ? {
-              ...current,
-              timeline: [
-                ...current.timeline,
-                ...next.map((entry) => createWorkItemTimelineEntry(entry))
-              ]
-            }
-          : current
-      )
-      return { ok: true, value: { ...state, workItems } }
+    await this.saved.update((state) => {
+      const item = projectWorkItem(state, request)
+      const added = entries(item).map((entry) => createWorkItemTimelineEntry(entry))
+      if (!added.length) return state
+      return {
+        ...state,
+        workItems: state.workItems.map((current) =>
+          current.id === item.id
+            ? { ...current, timeline: [...current.timeline, ...added] }
+            : current
+        )
+      }
     })
-    if (!result.ok)
-      throw new GitHubError('Could not save GitHub timeline events. Refresh and retry.')
   }
 
   private async sync(
-    request: Extract<GitHubRequest, { action: 'syncWorkItem' }>
+    request: Extract<GitHubPullRequestRequest, { action: 'syncWorkItem' }>
   ): Promise<GitHubReply<'syncWorkItem'>> {
     const connection = await this.store.read()
     if (!connection.projects[request.projectId]) {
-      const state = await this.persistence.load()
-      const item =
-        state.ok &&
-        state.value.workItems.find(
-          ({ id, projectId }) => id === request.workItemId && projectId === request.projectId
-        )
-      if (!item) throw new GitHubError('Work Item was not found in this Project.')
+      const item = projectWorkItem(await this.saved.state(), request)
       return {
         ok: true,
         connected: false,
@@ -538,7 +598,7 @@ export class GitHubService {
   }
 
   private async link(
-    request: Extract<GitHubRequest, { action: 'linkPullRequest' }>
+    request: Extract<GitHubPullRequestRequest, { action: 'linkPullRequest' }>
   ): Promise<GitHubReply<'linkPullRequest'>> {
     const { item, binding } = await this.context(request)
     if (!item.workspace)
@@ -551,55 +611,52 @@ export class GitHubService {
     return { ok: true, pullRequest: await this.save(request, binding, pr) }
   }
 
-  private async preview(
+  /** Refuses to publish anything but the clean, accepted and reviewed state of a branch. */
+  private async assertPublishable(
     request: ItemRequest,
-    skipReview = 'skipReview' in request && request.skipReview === true
-  ): Promise<GitHubPreview> {
+    skipReview: boolean
+  ): Promise<PublishableWork> {
     const { item, binding, state } = await this.context(request)
-    if (!item.workspace)
+    const { workspace } = item
+    if (!workspace)
       throw new GitHubError('Start implementation to create this Work Item’s branch first.')
+    const conversations = state.conversations.filter(({ workItemId }) => workItemId === item.id)
     if (
       this.options.runActive() ||
-      state.conversations.some(
-        (conversation) =>
-          conversation.workItemId === item.id && isConversationTurnActive(conversation.turns.at(-1))
-      )
+      conversations.some(({ turns }) => isConversationTurnActive(turns.at(-1)))
     )
       throw new GitHubError(
         'Wait for active implementation and verification to finish before publishing.'
       )
-    if (
-      !['review', 'completed'].includes(
-        getWorkItemLifecycle(item.timeline, item.implementationRuns)
-      )
-    )
+    const stage = getWorkItemLifecycle(item.timeline, item.implementationRuns)
+    const accepted = latestTimelineEntry(item.timeline, 'implementation_accepted')
+    if (!accepted || !['review', 'completed'].includes(stage))
       throw new GitHubError('Accept the implementation before publishing its changes.')
     const cwd = await this.projects.workspaces.directory(item.id)
-    const inspected = await this.options.workspace.inspect(cwd, item.workspace.baseCommit)
-    const accepted = item.timeline.findLast((entry) => entry.type === 'implementation_accepted')
-    const review = item.timeline.findLast((entry) => entry.type === 'review_prepared')
-    const reviewRun = item.reviewRuns.at(-1)
-    const reviewConversation = state.conversations.find(
-      ({ workItemId, purpose }) => workItemId === item.id && purpose === 'review'
-    )
-    const reviewRequired =
-      item.assistanceMode &&
-      (review?.type !== 'review_prepared' ||
-        review.agentRunId !== reviewRun?.id ||
-        reviewRun?.status !== 'completed' ||
-        reviewConversation?.turns.at(-1)?.id !== reviewRun.turnId ||
-        reviewRun.stageResult?.acceptedAt !== review.timestamp)
+    const branch = await this.options.workspace.inspect(cwd, workspace.baseCommit)
+    const review = reviewEvidence(item, conversations)
+    const approved = (!review.required && review.prepared) || accepted
     if (
-      accepted?.type !== 'implementation_accepted' ||
-      (!reviewRequired && review?.type === 'review_prepared'
-        ? review.payload.commit
-        : accepted.payload?.commit) !== inspected.headCommit ||
-      !inspected.clean ||
-      inspected.branch !== item.workspace.branch
+      approved.payload?.commit !== branch.headCommit ||
+      !branch.clean ||
+      branch.branch !== workspace.branch
     )
       throw new GitHubError(
         'The branch has changed since acceptance. Accept the current implementation before publishing.'
       )
+    await this.assertRemote(cwd, binding)
+    if (review.required && !skipReview)
+      throw new GitHubError(
+        'Prepare the completed Review before publishing. Open PR details from the Review conversation.',
+        'failed',
+        { reviewRequired: true }
+      )
+    if (skipReview) await this.assertBranchPublished(binding, workspace.branch)
+    const implementation = conversations.find(({ purpose }) => purpose === 'implementation')
+    return { item, workspace, binding, accepted, review, implementation, branch }
+  }
+
+  private async assertRemote(cwd: string, binding: GitHubBinding): Promise<void> {
     const remotes = await gitHubRemotes(cwd)
     if (
       !remotes.some(
@@ -612,69 +669,59 @@ export class GitHubService {
       throw new GitHubError(
         'The GitHub push remote changed. Reconnect this Project repository before publishing.'
       )
-    if (reviewRequired && !skipReview)
-      throw new GitHubError(
-        'Prepare the completed Review before publishing. Open PR details from the Review conversation.',
-        'failed',
-        true
+  }
+
+  private async assertBranchPublished(binding: GitHubBinding, branch: string): Promise<void> {
+    try {
+      await this.client.api(
+        `${this.path(binding)}/git/ref/heads/${encodeURIComponent(branch)}`,
+        z.object({ object: z.object({ sha: z.string().regex(/^[0-9a-f]{40,64}$/) }) })
       )
-    if (skipReview) {
-      try {
-        await this.client.api(
-          `${this.path(binding)}/git/ref/heads/${encodeURIComponent(item.workspace.branch)}`,
-          z.object({ object: z.object({ sha: z.string().regex(/^[0-9a-f]{40,64}$/) }) })
-        )
-      } catch {
-        throw new GitHubError('Publish the Work Item branch before opening a PR without review.')
-      }
+    } catch (cause) {
+      throw new GitHubError(
+        'Publish the Work Item branch before opening a PR without review.',
+        'failed',
+        { cause }
+      )
     }
-    const implementation = state.conversations.find(
-      ({ workItemId, purpose }) => workItemId === item.id && purpose === 'implementation'
-    )
-    const evidence = (conversation: typeof implementation, runId: string | undefined): string =>
-      conversation?.turns
-        .filter((turn) => turn.runId === runId)
-        .flatMap(({ messages }) => messages.map(({ role, content }) => `${role}: ${content}`))
-        .join('\n\n') ?? ''
-    const input: PullRequestSummaryInput = {
-      projectId: item.projectId,
-      target: reviewRun?.profile.target ?? item.implementationRuns.at(-1)?.profile.target ?? null,
-      workItemName: item.name,
-      workItemDescription: item.description,
-      implementation:
-        evidence(implementation, accepted.agentRunId) || accepted.payload?.output || '',
-      review:
-        evidence(reviewConversation, reviewRun?.id) ||
-        (review?.type === 'review_prepared' ? review.payload.output : '')
-    }
-    const metadataOnly = 'metadataOnly' in request && request.metadataOnly === true
-    const summaries = metadataOnly ? null : await this.pullRequestSummaries(item.id, input)
+  }
+
+  private async preview(
+    request: ItemRequest,
+    { skipReview = false, metadataOnly = false }: { skipReview?: boolean; metadataOnly?: boolean }
+  ): Promise<GitHubPreview> {
+    const work = await this.assertPublishable(request, skipReview)
+    const { item, workspace, binding, branch } = work
     return {
       approval: {
-        headCommit: inspected.headCommit,
-        branch: inspected.branch,
+        headCommit: branch.headCommit,
+        branch: branch.branch,
         binding,
-        ...(skipReview ? { skipReview: true as const } : {})
+        ...(skipReview ? { skipReview } : {})
       },
       title: item.name,
-      body: summaries
-        ? buildPullRequestDescription(
-            item,
-            skipReview
-              ? {
-                  ...summaries,
-                  review: `Opened without a successful review by explicit user confirmation.\n\n${summaries.review}`
-                }
-              : summaries,
-            reviewRun?.id ?? accepted.agentRunId
-          )
-        : '',
-      commits: inspected.commits,
+      body: metadataOnly ? '' : await this.description(work, skipReview),
+      commits: branch.commits,
       defaultTargetBranch:
         this.options.pullRequestTarget() === 'work-item-source'
-          ? (item.workspace.sourceBranch ?? binding.baseBranch)
+          ? (workspace.sourceBranch ?? binding.baseBranch)
           : binding.baseBranch
     }
+  }
+
+  private async description(work: PublishableWork, skipReview: boolean): Promise<string> {
+    const { item, review, accepted } = work
+    const summaries = await this.pullRequestSummaries(item.id, summaryInput(work))
+    return buildPullRequestDescription(
+      item,
+      skipReview
+        ? {
+            ...summaries,
+            review: `Opened without a successful review by explicit user confirmation.\n\n${summaries.review}`
+          }
+        : summaries,
+      review.run?.id ?? accepted.agentRunId
+    )
   }
 
   private async pullRequestSummaries(
@@ -696,13 +743,17 @@ export class GitHubService {
   }
 
   private async validateApproval(request: ItemRequest, approval: GitHubApproval): Promise<void> {
-    const current = (await this.preview(request, approval.skipReview === true)).approval
+    // The approval does not contain the description, so none is generated for the comparison.
+    const { approval: current } = await this.preview(request, {
+      skipReview: approval.skipReview,
+      metadataOnly: true
+    })
     if (JSON.stringify(current) !== JSON.stringify(approval))
       throw new GitHubError('Publication details changed. Open a new preview before publishing.')
   }
 
   private async publish(
-    request: Extract<GitHubRequest, { action: 'publish' | 'createPullRequest' }>
+    request: Extract<GitHubPullRequestRequest, { action: 'publish' | 'createPullRequest' }>
   ): Promise<GitHubReply> {
     if (this.publishing.has(request.workItemId))
       throw new GitHubError('Publication is already running for this Work Item.')
@@ -715,70 +766,77 @@ export class GitHubService {
         throw new GitHubError(
           'Repository identity changed. Reconnect the Project before publishing.'
         )
-      if (request.action === 'publish') {
-        await this.options.workspace.push(
-          await this.projects.workspaces.directory(request.workItemId),
-          request.approval
-        )
-        await this.record(request, (item) =>
-          item.timeline.some(
-            (entry) =>
-              entry.type === 'changes_pushed_to_github' &&
-              entry.payload.repositoryId === binding.repositoryId &&
-              entry.payload.branch === request.approval.branch &&
-              entry.payload.commit === request.approval.headCommit
-          )
-            ? []
-            : [
-                {
-                  type: 'changes_pushed_to_github',
-                  description: 'Changes pushed to GitHub.',
-                  payload: {
-                    repositoryId: binding.repositoryId,
-                    branch: request.approval.branch,
-                    commit: request.approval.headCommit
-                  }
-                }
-              ]
-        )
-        return { ok: true }
-      }
-      const existing = await this.find(binding, request.approval.branch)
-      if (existing)
-        return {
-          ok: true,
-          pullRequest: await this.save(request, binding, existing)
-        }
-      const remote = await this.client.api(
-        `${this.path(binding)}/git/ref/heads/${encodeURIComponent(request.approval.branch)}`,
-        z.object({ object: z.object({ sha: z.string() }) })
-      )
-      if (remote.object.sha !== request.approval.headCommit)
-        throw new GitHubError('Publish the accepted commits before creating the pull request.')
-      if (request.baseBranch === request.approval.branch)
-        throw new GitHubError('Choose a target branch different from the Work Item branch.')
-      await this.client.api(
-        `${this.path(binding)}/branches/${encodeURIComponent(request.baseBranch)}`,
-        z.object({ name: z.string() })
-      )
-      let pr: RemotePullRequest
-      try {
-        pr = await this.client.api(`${this.path(binding)}/pulls`, remotePullRequestSchema, {
-          title: request.title,
-          body: request.body,
-          head: request.approval.branch,
-          base: request.baseBranch,
-          draft: request.draft
-        })
-      } catch (error) {
-        // A timed-out creation may have succeeded on GitHub; reconcile before allowing a retry.
-        const recovered = await this.find(binding, request.approval.branch).catch(() => null)
-        if (!recovered) throw error
-        pr = recovered
-      }
-      return { ok: true, pullRequest: await this.save(request, binding, pr) }
+      return request.action === 'publish'
+        ? await this.pushBranch(request, binding)
+        : { ok: true, pullRequest: await this.createPullRequest(request, binding) }
     } finally {
       this.publishing.delete(request.workItemId)
     }
+  }
+
+  private async pushBranch(
+    request: Extract<GitHubPullRequestRequest, { action: 'publish' }>,
+    binding: GitHubBinding
+  ): Promise<GitHubReply<'publish'>> {
+    const { branch, headCommit } = request.approval
+    await this.options.workspace.push(
+      await this.projects.workspaces.directory(request.workItemId),
+      request.approval
+    )
+    const payload = { repositoryId: binding.repositoryId, branch, commit: headCommit }
+    await this.record(request, (item) =>
+      item.timeline.some(
+        (entry) =>
+          entry.type === 'changes_pushed_to_github' &&
+          entry.payload.repositoryId === payload.repositoryId &&
+          entry.payload.branch === branch &&
+          entry.payload.commit === headCommit
+      )
+        ? []
+        : [
+            {
+              type: 'changes_pushed_to_github',
+              description: 'Changes pushed to GitHub.',
+              payload
+            }
+          ]
+    )
+    return { ok: true }
+  }
+
+  private async createPullRequest(
+    request: Extract<GitHubPullRequestRequest, { action: 'createPullRequest' }>,
+    binding: GitHubBinding
+  ): Promise<GitHubPullRequest> {
+    const { branch, headCommit } = request.approval
+    const existing = await this.find(binding, branch)
+    if (existing) return this.save(request, binding, existing)
+    const remote = await this.client.api(
+      `${this.path(binding)}/git/ref/heads/${encodeURIComponent(branch)}`,
+      z.object({ object: z.object({ sha: z.string() }) })
+    )
+    if (remote.object.sha !== headCommit)
+      throw new GitHubError('Publish the accepted commits before creating the pull request.')
+    if (request.baseBranch === branch)
+      throw new GitHubError('Choose a target branch different from the Work Item branch.')
+    await this.client.api(
+      `${this.path(binding)}/branches/${encodeURIComponent(request.baseBranch)}`,
+      z.object({ name: z.string() })
+    )
+    const created = await this.client
+      .api(`${this.path(binding)}/pulls`, remotePullRequestSchema, {
+        title: request.title,
+        body: request.body,
+        head: branch,
+        base: request.baseBranch,
+        draft: request.draft
+      })
+      .catch(async (error: unknown) => {
+        // A timed-out creation may have succeeded on GitHub; reconcile before allowing a retry.
+        const recovered = await this.find(binding, branch).catch(() => null)
+        if (!recovered) throw error
+        return recovered
+      })
+    return this.save(request, binding, created)
   }
 }

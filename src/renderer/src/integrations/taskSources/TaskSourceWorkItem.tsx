@@ -1,5 +1,5 @@
 import { useTaskSource } from './TaskSourceContext'
-import { ActionIcon, Group, Text, Tooltip } from '@mantine/core'
+import { Group, Text, Tooltip } from '@mantine/core'
 import {
   ArrowClockwiseIcon,
   ArrowCounterClockwiseIcon,
@@ -7,7 +7,7 @@ import {
   UploadSimpleIcon,
   WarningIcon
 } from '@phosphor-icons/react'
-import type { ReactNode } from 'react'
+import type { ComponentType, ReactNode } from 'react'
 import { mappedTaskStatus } from '../../../../shared/integrations/taskSources/externalTask'
 import { WorkItemContentFields } from '../../components/workItems/WorkItemContentFields'
 import type { WorkItem } from '../../models/WorkItem'
@@ -15,13 +15,24 @@ import { TaskNotice } from './TaskSourceNotices'
 import { useTaskSourceEditor, type TaskSourceEditor } from './useTaskSourceEditor'
 import { PendingChanges, TaskFreshness } from './PendingChanges'
 import { secondaryClass } from '../../components/controlClasses'
-import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
+import type { TaskItem } from './metadataDraft'
 import { useTaskSourceControls, type TaskSourceControls } from './useTaskSourceControls'
 import { TaskMetadataFields } from './TaskMetadata'
-import { ClickUpDeliveryEvidence } from '../clickup/ClickUpDeliveryEvidence'
+import { IconButton } from '../../components/IconButton'
 import { UnlinkTask } from './UnlinkTask'
 
-type TaskItem = TaskSourceSnapshot['items'][number]
+/** What a part of a linked Work Item that only one tracker has receives. */
+export interface TaskPartProps {
+  workItem: WorkItem
+  item: TaskItem
+  controls: TaskSourceControls
+}
+interface TaskParts {
+  /** How a changed remote description can be handled. */
+  ScopeActions?: ComponentType<TaskPartProps>
+  /** What Cubit reports to the task about its delivery. */
+  Delivery?: ComponentType<TaskPartProps>
+}
 interface TaskControlAction {
   label: string
   icon: typeof ArrowClockwiseIcon
@@ -29,43 +40,8 @@ interface TaskControlAction {
   onClick: () => void
 }
 
-function TaskIconButton({
-  label,
-  children,
-  onClick,
-  href,
-  disabled
-}: {
-  label: string
-  children: ReactNode
-  onClick?: () => void
-  href?: string
-  disabled?: boolean
-}): React.JSX.Element {
-  const icon = href ? (
-    <ActionIcon
-      component="a"
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      aria-label={label}
-      className={secondaryClass}
-    >
-      {children}
-    </ActionIcon>
-  ) : (
-    <ActionIcon aria-label={label} className={secondaryClass} disabled={disabled} onClick={onClick}>
-      {children}
-    </ActionIcon>
-  )
-  return (
-    <Tooltip label={label} classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}>
-      <span className="inline-flex">{icon}</span>
-    </Tooltip>
-  )
-}
-
 function taskControlActions(
+  taskLabel: string,
   item: TaskItem,
   editor: TaskSourceEditor,
   busy: boolean,
@@ -74,19 +50,19 @@ function taskControlActions(
   const disabled = busy || editor.uploading
   return [
     {
-      label: `Refresh ${item.task.vendor === 'github' ? 'GitHub Issue' : 'ClickUp task'}`,
+      label: `Refresh ${taskLabel}`,
       icon: ArrowClockwiseIcon,
       disabled,
       onClick: () => void run({ action: 'refresh', workItemId: item.id })
     },
     {
-      label: `Upload ${item.task.vendor === 'github' ? 'GitHub Issue' : 'ClickUp'} changes`,
+      label: `Upload ${taskLabel} changes`,
       icon: UploadSimpleIcon,
       disabled: disabled || !editor.dirty,
       onClick: () => void editor.upload()
     },
     {
-      label: `Discard ${item.task.vendor === 'github' ? 'GitHub Issue' : 'ClickUp'} changes`,
+      label: `Discard ${taskLabel} changes`,
       icon: ArrowCounterClockwiseIcon,
       disabled: disabled || !editor.dirty,
       onClick: editor.discard
@@ -124,22 +100,23 @@ function TaskContentControls({
   editor: TaskSourceEditor
   controls: TaskSourceControls
 }): React.JSX.Element {
-  const actions = taskControlActions(item, editor, controls.busy, controls.run)
+  const { taskLabel, site } = useTaskSource()
+  const actions = taskControlActions(taskLabel, item, editor, controls.busy, controls.run)
   return (
-    <Group
-      gap="xs"
-      aria-label={item.task.vendor === 'github' ? 'GitHub Issue controls' : 'ClickUp task controls'}
-    >
-      <TaskIconButton
-        label={item.task.vendor === 'github' ? 'Open in GitHub' : 'Open in ClickUp'}
+    <Group gap="xs" aria-label={`${taskLabel} controls`}>
+      <IconButton
+        label={`Open in ${site}`}
+        icon={<ArrowSquareOutIcon size={18} />}
+        className={secondaryClass}
         href={item.task.url}
-      >
-        <ArrowSquareOutIcon size={18} />
-      </TaskIconButton>
+      />
       {actions.map(({ icon: Icon, ...action }) => (
-        <TaskIconButton key={action.label} {...action}>
-          <Icon size={18} />
-        </TaskIconButton>
+        <IconButton
+          key={action.label}
+          {...action}
+          icon={<Icon size={18} />}
+          className={secondaryClass}
+        />
       ))}
       <UnlinkTask
         workItemId={item.id}
@@ -156,19 +133,17 @@ function TaskSourceEditorView({
   workItem,
   item,
   controls,
-  children
-}: {
-  workItem: WorkItem
-  item: TaskItem
-  controls: TaskSourceControls
-  children: ReactNode
-}): React.JSX.Element {
+  children,
+  ScopeActions,
+  Delivery
+}: TaskPartProps & TaskParts & { children: ReactNode }): React.JSX.Element {
   const { snapshot, busy, error, run } = controls
   const binding = snapshot?.projects.find(({ id }) => id === item.projectId)?.binding
   const statusLocked =
     item.task.vendor === 'clickup' &&
     Boolean(mappedTaskStatus(binding, item.task.listId, workItem.lifecycleState))
   const editor = useTaskSourceEditor(item, run, statusLocked)
+  const part = { workItem, item, controls }
   return (
     <>
       <WorkItemContentFields
@@ -192,11 +167,9 @@ function TaskSourceEditorView({
         item={item}
         controls={controls}
         acceptedDescription={workItem.description}
-        fromIdea={Boolean(workItem.executionInput)}
+        scopeActions={ScopeActions && <ScopeActions {...part} />}
       />
-      {item.task.vendor === 'clickup' && (
-        <ClickUpDeliveryEvidence workItem={workItem} item={item} controls={controls} />
-      )}
+      {Delivery && <Delivery {...part} />}
       {(editor.error || error) && <Text role="alert">{editor.error || error}</Text>}
     </>
   )
@@ -204,8 +177,9 @@ function TaskSourceEditorView({
 
 export function TaskSourceWorkItem({
   workItem,
-  children
-}: {
+  children,
+  ...parts
+}: TaskParts & {
   workItem: WorkItem
   children: ReactNode
 }): React.JSX.Element {
@@ -213,7 +187,7 @@ export function TaskSourceWorkItem({
   const item = controls.snapshot?.items.find(({ id }) => id === workItem.id)
   if (!item) return <Text role="status">{controls.error || 'Loading external task…'}</Text>
   return (
-    <TaskSourceEditorView workItem={workItem} item={item} controls={controls}>
+    <TaskSourceEditorView workItem={workItem} item={item} controls={controls} {...parts}>
       {children}
     </TaskSourceEditorView>
   )

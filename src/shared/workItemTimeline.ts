@@ -389,3 +389,12 @@ export function getCompletedWorkItemCommit(
     )
   return recorded?.payload?.commit
 }
+
+export function latestTimelineEntry<Type extends WorkItemTimelineEntry['type']>(
+  timeline: WorkItemTimelineEntry[],
+  type: Type
+): Extract<WorkItemTimelineEntry, { type: Type }> | undefined {
+  return timeline.findLast(
+    (entry): entry is Extract<WorkItemTimelineEntry, { type: Type }> => entry.type === type
+  )
+}

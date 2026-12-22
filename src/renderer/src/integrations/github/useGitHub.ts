@@ -35,11 +35,11 @@ export function useGitHubResource<Request extends GitHubRequest>(
       void refresh()
     }
     window.addEventListener('focus', onFocus)
-    window.addEventListener('github:changed', onFocus)
+    const unsubscribe = window.api.integrations.github.onChanged(onFocus)
     return () => {
       clearInterval(timer)
       window.removeEventListener('focus', onFocus)
-      window.removeEventListener('github:changed', onFocus)
+      unsubscribe()
     }
   }, [refresh, interval, enabled])
   return { reply: result?.key === key ? result.reply : null, refresh }
@@ -60,7 +60,6 @@ export function useGitHubAction(): {
     try {
       const reply = await window.api.integrations.github.request(request)
       if (!reply.ok) setError(reply.error)
-      else window.dispatchEvent(new Event('github:changed'))
       return reply
     } catch {
       const error = 'GitHub action could not complete. Refresh before retrying.'

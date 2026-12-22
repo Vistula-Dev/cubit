@@ -1,6 +1,6 @@
 import { taskDate } from '../../../shared/integrations/taskSources/date.ts'
 import { taskPriorities, type TaskEdit } from '../../../shared/integrations/taskSources/metadata.ts'
-import { taskContent, type RemoteTask, type TaskUpdate } from './TaskSourceAdapter.ts'
+import type { RemoteTask, TaskUpdate } from './TaskSourceAdapter.ts'
 
 /** One field that an edit changes. Values are text, so that every field compares the same way. */
 export interface TaskChange {
@@ -16,9 +16,8 @@ function setOf(values: (string | number)[] | undefined): string {
 }
 
 /** The fields whose reviewed value differs from the one the review started from. */
-export function taskChanges(command: TaskEdit, remote: RemoteTask): TaskChange[] {
+export function taskChanges(command: TaskEdit): TaskChange[] {
   const { baseline } = command
-  const remoteIds = remote.assignees.map(({ id }) => id)
   const changes: TaskChange[] = [
     {
       field: 'name',
@@ -31,8 +30,8 @@ export function taskChanges(command: TaskEdit, remote: RemoteTask): TaskChange[]
       field: 'description',
       baseline: baseline.description,
       desired: command.description,
-      read: (task) => taskContent(task).description,
-      body: { markdown_content: command.description }
+      read: (task) => task.description,
+      body: { description: command.description }
     }
   ]
   if (command.status !== undefined)
@@ -40,7 +39,7 @@ export function taskChanges(command: TaskEdit, remote: RemoteTask): TaskChange[]
       field: 'status',
       baseline: baseline.status,
       desired: command.status,
-      read: (task) => task.status.status,
+      read: (task) => task.status,
       body: { status: command.status }
     })
   if (command.priority !== undefined)
@@ -48,7 +47,7 @@ export function taskChanges(command: TaskEdit, remote: RemoteTask): TaskChange[]
       field: 'priority',
       baseline: baseline.priority ?? '',
       desired: command.priority === null ? '' : taskPriorities[command.priority - 1],
-      read: (task) => task.priority?.priority ?? '',
+      read: (task) => task.priority ?? '',
       body: { priority: command.priority }
     })
   if (command.dueDate !== undefined)
@@ -56,8 +55,8 @@ export function taskChanges(command: TaskEdit, remote: RemoteTask): TaskChange[]
       field: 'dueDate',
       baseline: taskDate(baseline.dueDate),
       desired: taskDate(command.dueDate),
-      read: (task) => taskDate(task.due_date),
-      body: { due_date: command.dueDate, due_date_time: false }
+      read: (task) => taskDate(task.dueDate),
+      body: { dueDate: command.dueDate }
     })
   if (command.assigneeIds !== undefined) {
     const { assigneeIds } = command
@@ -66,12 +65,7 @@ export function taskChanges(command: TaskEdit, remote: RemoteTask): TaskChange[]
       baseline: setOf(baseline.assigneeIds),
       desired: setOf(assigneeIds),
       read: (task) => setOf(task.assignees.map(({ id }) => id)),
-      body: {
-        assignees: {
-          add: assigneeIds.filter((id) => !remoteIds.includes(id)),
-          rem: remoteIds.filter((id) => !assigneeIds.includes(id))
-        }
-      }
+      body: { assigneeIds }
     })
   }
   if (command.labels !== undefined)

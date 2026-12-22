@@ -7,18 +7,18 @@ import {
   type PublicationOutcome,
   type LinkPreview
 } from '../../../shared/integrations/taskSources/publication.ts'
-import type { PersistedAppState, PersistenceService } from '../../persistence/PersistenceService.ts'
+import type { SavedState } from '../../persistence/SavedState.ts'
 import { createWorkItemTimelineEntry } from '../../../shared/workItemTimeline.ts'
-import {
-  taskContent,
-  type RemoteTask,
-  type TaskSourceClient,
-  type TaskSourceCredentials
+import type {
+  RemoteTask,
+  TaskSourceAccount,
+  TaskSourceClient,
+  TaskSourceCredentials
 } from './TaskSourceAdapter.ts'
 import { publicationKeys, type TaskSourceDescriptor } from './TaskSourceDescriptor.ts'
 import { TaskSourceError } from './TaskSourceError.ts'
-import { externalTask, remoteFields } from './externalTask.ts'
-import type { TaskSourceBinding } from '../../../shared/integrations/taskSources/externalTask.ts'
+import { externalTask, isLinkedTo } from './externalTask.ts'
+import type { TaskSourceList } from '../../../shared/integrations/taskSources/externalTask.ts'
 import { publicationContent } from './publicationDescription.ts'
 
 function revision(item: WorkItemData): string {
@@ -30,20 +30,15 @@ function revision(item: WorkItemData): string {
 function linkValues(
   task: RemoteTask
 ): Pick<LinkPreview, 'name' | 'description' | 'status' | 'priority' | 'assignees' | 'labels'> {
-  const metadata = remoteFields(task)
-  return {
-    ...taskContent(task),
-    status: metadata.status,
-    priority: metadata.priority,
-    assignees: metadata.assignees,
-    ...(metadata.labels ? { labels: metadata.labels } : {})
-  }
+  const { name, description, status, priority, assignees, labels } = task
+  return { name, description, status, priority, assignees, ...(labels ? { labels } : {}) }
 }
 
+/** Creates remote tasks from Work Items and links existing ones, always from a reviewed preview. */
 export class TaskSourcePublication {
   constructor(
     private readonly source: TaskSourceDescriptor,
-    private readonly persistence: PersistenceService,
+    private readonly saved: SavedState,
     private readonly credentials: TaskSourceCredentials,
     private readonly client: TaskSourceClient
   ) {}
@@ -55,52 +50,28 @@ export class TaskSourcePublication {
     )
   }
 
-  private async state(): Promise<PersistedAppState> {
-    const result = await this.persistence.load()
-    if (!result.ok) throw new TaskSourceError('Local state could not be read; publication stopped.')
-    return result.value
-  }
-  private async change(update: (state: PersistedAppState) => PersistedAppState): Promise<void> {
-    const result = await this.persistence.update((state) => ({ ok: true, value: update(state) }))
-    if (!result.ok)
-      throw new TaskSourceError('Local state could not be saved; publication stopped.')
-  }
+  /** The connected account and List, with the values the List has now. */
   async destination(
     projectId: string,
-    listId?: string
-  ): Promise<{
-    account: { id: number; name: string }
-    binding: TaskSourceBinding
-    selected: TaskSourceBinding['lists'][number] | undefined
-  }> {
+    listId: string
+  ): Promise<{ account: TaskSourceAccount; list: TaskSourceList }> {
+    const { source, client } = this
     const account = (await this.credentials.read()).account
-    if (!account || (await this.client.account()).id !== account.id)
+    if (!account || (await client.account()).id !== account.id)
       throw new TaskSourceError(
-        `Reconnect the original ${this.source.label} identity before continuing.`
+        `Reconnect the original ${source.label} identity before continuing.`
       )
-    const binding = (await this.state()).projects.find(({ id }) => id === projectId)?.[
-      this.source.bindingKey
+    const binding = (await this.saved.state()).projects.find(({ id }) => id === projectId)?.[
+      source.bindingKey
     ]
     if (!binding || binding.accountId !== account.id)
       throw new TaskSourceError(
-        `Connect this Project to the original ${this.source.label} account first.`
+        `Connect this Project to the original ${source.label} account first.`
       )
-    const selected = binding.lists.find(({ id }) => id === listId)
-    if (listId && !selected)
-      throw new TaskSourceError(`Choose a connected ${this.source.label} destination.`)
-    const remote = selected ? await this.client.list(selected.id) : null
-    return {
-      account,
-      binding,
-      selected:
-        selected && remote
-          ? {
-              ...selected,
-              name: remote.name,
-              statuses: remote.statuses.map(({ status }) => status)
-            }
-          : undefined
-    }
+    const list = binding.lists.find(({ id }) => id === listId)
+    if (!list) throw new TaskSourceError(`Choose a connected ${source.label} destination.`)
+    const remote = await client.list(list.id)
+    return { account, list: { ...list, name: remote.name, statuses: remote.mappingValues } }
   }
   async preview(
     projectId: string,
@@ -108,10 +79,10 @@ export class TaskSourcePublication {
     workItemIds: string[],
     parentId: string | null
   ): Promise<PublicationPreview[]> {
-    const { account, selected } = await this.destination(projectId, listId)
-    if (parentId && (await this.client.task(parentId)).list.id !== listId)
+    const { account, list } = await this.destination(projectId, listId)
+    if (parentId && (await this.client.task(parentId)).listId !== listId)
       throw new TaskSourceError('The parent task must belong to the selected List.')
-    const state = await this.state()
+    const state = await this.saved.state()
     const token = await this.credentials.token()
     return Promise.all(
       [...new Set(workItemIds)].map(async (id) => {
@@ -143,7 +114,7 @@ export class TaskSourcePublication {
           projectId,
           accountId: account.id,
           listId,
-          listName: selected!.name,
+          listName: list.name,
           parentId,
           name: item.name,
           revision: contentRevision,
@@ -155,7 +126,9 @@ export class TaskSourcePublication {
   }
   async publish(previews: PublicationPreview[]): Promise<void> {
     for (const preview of previews) {
-      const current = (await this.state()).workItems.find(({ id }) => id === preview.workItemId)
+      const current = (await this.saved.state()).workItems.find(
+        ({ id }) => id === preview.workItemId
+      )
       if (!current) throw new TaskSourceError('Work Item was removed; publication stopped.')
       if (current[this.source.publicationKey]) {
         if (
@@ -188,8 +161,8 @@ export class TaskSourcePublication {
       try {
         const task = await this.client.create(preview.listId, {
           name: preview.name,
-          markdown_content: preview.description,
-          parent: preview.parentId
+          description: preview.description,
+          parentId: preview.parentId
         })
         await this.attach(current.id, task, preview.accountId, preview.projectId, true)
       } catch {
@@ -202,7 +175,7 @@ export class TaskSourcePublication {
     }
   }
   private async recordOutcome(id: string, outcome: PublicationOutcome): Promise<void> {
-    await this.change((state) => ({
+    await this.saved.update((state) => ({
       ...state,
       workItems: state.workItems.map((item) => {
         if (item.id !== id) return item
@@ -225,7 +198,7 @@ export class TaskSourcePublication {
     }))
   }
   private async recordError(id: string, error: string): Promise<void> {
-    await this.change((state) => ({
+    await this.saved.update((state) => ({
       ...state,
       workItems: state.workItems.map((item) =>
         item.id === id && item[this.source.publicationKey]
@@ -244,7 +217,7 @@ export class TaskSourcePublication {
     projectId: string,
     publication = false
   ): Promise<void> {
-    await this.change((state) => {
+    await this.saved.update((state) => {
       const item = state.workItems.find((item) => item.id === id)
       if (
         !item ||
@@ -258,7 +231,7 @@ export class TaskSourcePublication {
       if (
         item.projectId !== projectId ||
         binding?.accountId !== accountId ||
-        !binding.lists.some((list) => list.id === task.list.id)
+        !binding.lists.some((list) => list.id === task.listId)
       )
         throw new TaskSourceError(
           'Project or destination changed before linking. Local work was preserved.'
@@ -274,10 +247,8 @@ export class TaskSourcePublication {
         throw new TaskSourceError('This remote task is already linked to a Work Item.')
       if (
         publication &&
-        (task.list.id !== item[this.source.publicationKey]?.preview.listId ||
-          !taskContent(task)
-            .description.split('\n')
-            .includes(item[this.source.publicationKey]!.preview.marker))
+        (task.listId !== item[this.source.publicationKey]?.preview.listId ||
+          !task.description.split('\n').includes(item[this.source.publicationKey]!.preview.marker))
       )
         throw new TaskSourceError(
           'Created task identity/content is unsupported; reconcile manually.'
@@ -307,7 +278,7 @@ export class TaskSourcePublication {
     })
   }
   async reconcile(id: string, taskId?: string): Promise<void> {
-    const item = (await this.state()).workItems.find((item) => item.id === id)
+    const item = (await this.saved.state()).workItems.find((item) => item.id === id)
     const intent = item?.[this.source.publicationKey]
     if (!intent) throw new TaskSourceError('No publication intent exists for this Work Item.')
     if (intent.state === 'published') return
@@ -328,8 +299,8 @@ export class TaskSourcePublication {
     const task = await this.client.task(taskId)
     if (task.id !== taskId)
       throw new TaskSourceError(`${this.source.label} returned another task identity.`)
-    const { account, selected } = await this.destination(projectId, task.list.id)
-    const state = await this.state()
+    const { account, list } = await this.destination(projectId, task.listId)
+    const state = await this.saved.state()
     if (
       state.workItems.some(
         (item) =>
@@ -356,8 +327,8 @@ export class TaskSourcePublication {
       workItemId: workItemId ?? null,
       accountId: account.id,
       taskId,
-      listId: task.list.id,
-      listName: selected!.name,
+      listId: list.id,
+      listName: list.name,
       ...linkValues(task)
     }
   }
@@ -371,7 +342,7 @@ export class TaskSourcePublication {
       throw new TaskSourceError('Remote task changed. Review its values again before linking.')
     const task = await this.client.task(preview.taskId)
     if (
-      task.list.id !== preview.listId ||
+      task.listId !== preview.listId ||
       JSON.stringify(linkValues(task)) !==
         JSON.stringify({
           name: preview.name,
@@ -385,7 +356,7 @@ export class TaskSourcePublication {
       throw new TaskSourceError('Remote content changed. Review again.')
     if (preview.workItemId)
       return this.attach(preview.workItemId, task, preview.accountId, preview.projectId)
-    await this.change((state) => {
+    await this.saved.update((state) => {
       const binding = state.projects.find((project) => project.id === preview.projectId)?.[
         this.source.bindingKey
       ]
@@ -404,7 +375,8 @@ export class TaskSourcePublication {
       const item: WorkItemData = {
         id: randomUUID(),
         projectId: preview.projectId,
-        ...taskContent(task),
+        name: task.name,
+        description: task.description,
         assistanceMode: true,
         ordering: nextOrdering(
           state.workItems.filter((item) => item.projectId === preview.projectId)
@@ -429,14 +401,12 @@ export class TaskSourcePublication {
     })
   }
   async unlink(id: string): Promise<void> {
-    await this.change((state) => ({
+    await this.saved.update((state) => ({
       ...state,
       workItems: state.workItems.map((item) => {
-        if (item.id !== id || item.externalTask?.vendor !== this.source.vendor) return item
+        if (item.id !== id || !isLinkedTo(item, this.source.vendor)) return item
         const { externalTask: task, ...local } = item
-        return task
-          ? { ...local, taskSourceHistory: [...(item.taskSourceHistory ?? []), task] }
-          : local
+        return { ...local, taskSourceHistory: [...(item.taskSourceHistory ?? []), task] }
       })
     }))
   }

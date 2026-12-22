@@ -9,10 +9,12 @@ export const taskSourceListSchema = z
   .object({
     id: z.string().regex(/^\d+$/),
     name: z.string(),
+    /** The values a stage can be mapped to: statuses of a ClickUp List, labels of a repository. */
     statuses: z.array(z.string()),
     mappings: z.partialRecord(z.enum(taskSyncEvents), z.string().min(1))
   })
   .strict()
+export type TaskSourceList = z.infer<typeof taskSourceListSchema>
 export const taskSourceBindingSchema = z
   .object({
     vendor: z.enum(['clickup', 'github']),

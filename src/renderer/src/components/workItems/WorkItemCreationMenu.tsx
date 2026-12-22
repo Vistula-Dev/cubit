@@ -2,7 +2,7 @@ import { Button, Menu, Tooltip } from '@mantine/core'
 import { CaretDownIcon, DownloadSimpleIcon, GithubLogoIcon, PlusIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { TaskSourceContext } from '../../integrations/taskSources/TaskSourceContext'
-import { PublicationModal } from '../../integrations/taskSources/ProjectPublication'
+import { ClickUpImportModal } from '../../integrations/clickup/ClickUpTaskImport'
 import { buttonClass } from '../controlClasses'
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
 import {
@@ -71,10 +71,10 @@ function WorkItemImportModals({
 }): React.JSX.Element {
   return (
     <>
-      <PublicationModal
+      <ClickUpImportModal
         projectId={projectId}
         controls={clickup}
-        modal={source === 'clickup' ? 'import' : null}
+        opened={source === 'clickup'}
         onClose={onClose}
       />
       <TaskSourceContext.Provider value="github">

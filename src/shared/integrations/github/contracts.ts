@@ -89,7 +89,17 @@ export const githubBranchPublicationStatusSchema = z
     error: z.string().optional()
   })
   .strict()
-export const githubRequestSchema = z.discriminatedUnion('action', [
+/** Requests about the branch of a Work Item, which publishes without a pull request. */
+export const githubBranchRequestSchema = z.discriminatedUnion('action', [
+  z
+    .object({ action: z.literal('branchStatus'), projectId: z.uuid(), workItemId: z.uuid() })
+    .strict(),
+  z
+    .object({ action: z.literal('publishBranch'), projectId: z.uuid(), workItemId: z.uuid() })
+    .strict()
+])
+/** Requests about the account, the connection of a Project and pull requests. */
+export const githubPullRequestRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('account') }).strict(),
   z.object({ action: z.literal('project'), projectId: z.uuid() }).strict(),
   z.object({ action: z.literal('repository'), projectId: z.uuid(), remote: name }).strict(),
@@ -99,12 +109,6 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('unbind'), projectId: z.uuid() }).strict(),
   z
     .object({ action: z.literal('syncWorkItem'), projectId: z.uuid(), workItemId: z.uuid() })
-    .strict(),
-  z
-    .object({ action: z.literal('branchStatus'), projectId: z.uuid(), workItemId: z.uuid() })
-    .strict(),
-  z
-    .object({ action: z.literal('publishBranch'), projectId: z.uuid(), workItemId: z.uuid() })
     .strict(),
   z
     .object({ action: z.literal('pullRequests'), projectId: z.uuid(), workItemId: z.uuid() })
@@ -146,6 +150,10 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
       number: z.number().int().positive()
     })
     .strict()
+])
+export const githubRequestSchema = z.discriminatedUnion('action', [
+  ...githubBranchRequestSchema.options,
+  ...githubPullRequestRequestSchema.options
 ])
 const publicationReply = { publication: githubBranchPublicationStatusSchema }
 const pullRequestReply = { pullRequest: githubPullRequestSchema }
@@ -191,6 +199,8 @@ export type GitHubPullRequestOption = z.infer<typeof githubPullRequestOptionSche
 export type GitHubApproval = z.infer<typeof githubApprovalSchema>
 export type GitHubPreview = z.infer<typeof githubPreviewSchema>
 export type GitHubBranchPublicationStatus = z.infer<typeof githubBranchPublicationStatusSchema>
+export type GitHubBranchRequest = z.infer<typeof githubBranchRequestSchema>
+export type GitHubPullRequestRequest = z.infer<typeof githubPullRequestRequestSchema>
 export type GitHubRequest = z.infer<typeof githubRequestSchema>
 export type GitHubReply<Action extends GitHubRequest['action'] = GitHubRequest['action']> =
   ActionReply<typeof githubReplies, Action>
@@ -203,6 +213,8 @@ export interface GitHubAPI {
   request: <Request extends GitHubRequest>(
     request: Request
   ) => Promise<GitHubReply<Request['action']>>
+  /** Reports that a connection, branch or pull request may have changed, in any window. */
+  onChanged: (listener: () => void) => () => void
 }
 
 export type GitHubCommitFile = z.infer<typeof githubCommitFileSchema>

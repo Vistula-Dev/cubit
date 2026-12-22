@@ -1,32 +1,40 @@
-import { ActionIcon, Tooltip } from '@mantine/core'
+import { ActionIcon, Tooltip, type ActionIconProps } from '@mantine/core'
+import type { ReactNode } from 'react'
 
-export function IdeaIconButton({
+interface IconButtonProps extends Pick<
+  ActionIconProps,
+  'className' | 'disabled' | 'loading' | 'size'
+> {
+  /** Names the button and is shown as its tooltip. */
+  label: string
+  icon: ReactNode
+  onClick?: () => void
+  /** Makes the button a link that opens outside Cubit. */
+  href?: string
+}
+
+/** The icon button for controls whose meaning needs a tooltip. */
+export function IconButton({
   label,
   icon,
-  disabled,
-  loading,
-  onClick
-}: {
-  label: string
-  icon: React.ReactNode
-  disabled?: boolean
-  loading?: boolean
-  onClick: () => void
-}): React.JSX.Element {
+  className = 'sidebar-button',
+  href,
+  ...props
+}: IconButtonProps): React.JSX.Element {
+  const button = { ...props, 'aria-label': label, className, variant: 'subtle' }
   return (
-    <Tooltip label={label} classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}>
-      <span className="inline-flex shrink-0">
-        <ActionIcon
-          aria-label={label}
-          className="sidebar-button"
-          variant="subtle"
-          disabled={disabled}
-          loading={loading}
-          loaderProps={{ color: 'var(--color-foreground)' }}
-          onClick={onClick}
-        >
-          {icon}
-        </ActionIcon>
+    <Tooltip label={label} multiline maw={320} events={{ hover: true, focus: true, touch: true }}>
+      {/* A disabled button receives no pointer or focus events, so its wrapper shows the tooltip. */}
+      <span className="inline-flex shrink-0" tabIndex={props.disabled ? 0 : undefined}>
+        {href ? (
+          <ActionIcon {...button} component="a" href={href} target="_blank" rel="noreferrer">
+            {icon}
+          </ActionIcon>
+        ) : (
+          <ActionIcon {...button} loaderProps={{ color: 'var(--color-foreground)' }}>
+            {icon}
+          </ActionIcon>
+        )}
       </span>
     </Tooltip>
   )

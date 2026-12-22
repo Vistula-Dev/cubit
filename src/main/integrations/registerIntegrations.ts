@@ -3,7 +3,10 @@ import { safeStorage } from 'electron'
 import { requestedAction } from '../../shared/actionReply.ts'
 import { clickUpReplySchema } from '../../shared/integrations/clickup/contracts.ts'
 import { githubIssuesReplySchema } from '../../shared/integrations/github/issues.ts'
-import { githubReplySchema } from '../../shared/integrations/github/contracts.ts'
+import {
+  githubBranchRequestSchema,
+  githubReplySchema
+} from '../../shared/integrations/github/contracts.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ProjectHooks, ProjectService } from '../projects/ProjectService.ts'
@@ -76,16 +79,19 @@ export function registerIntegrations(
       runs.release(reservation)
     }
   }
+  const githubChanged = (): void => ipc.broadcast('integrations:github-changed')
   const publication = new GitHubBranchPublication(
     store,
     client,
     projects,
     persistence,
     workspace,
-    () => settings.snapshot().settings['github.autoPublishBranches']
+    () => settings.snapshot().settings['github.autoPublishBranches'],
+    githubChanged
   )
   const github = new GitHubService(store, client, projects, persistence, {
     workspace,
+    changed: githubChanged,
     runActive: () => runs.active,
     pullRequestTarget: () => settings.snapshot().settings['github.pullRequestTarget'],
     summarize
@@ -112,9 +118,7 @@ export function registerIntegrations(
   )
   ipc.handle('integrations:github', async (input) => {
     const request = requestedAction(input)
-    const service = ['branchStatus', 'publishBranch'].includes(request.action)
-      ? publication
-      : github
+    const service = githubBranchRequestSchema.safeParse(input).success ? publication : github
     return githubReplySchema(request).parse(await service.request(input))
   })
   return {

@@ -3,11 +3,19 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTabGuard, useTabValue } from '../../components/workspace/tabContext'
 import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import type { WorkItemContentEditor } from '../../components/workItems/WorkItemContentFields'
-import { taskEditSchema } from '../../../../shared/integrations/taskSources/metadata'
-import { taskPriorities } from '../../../../shared/integrations/taskSources/metadata'
+import {
+  taskEditSchema,
+  taskPriorityNumber
+} from '../../../../shared/integrations/taskSources/metadata'
 import { taskDate } from '../../../../shared/integrations/taskSources/date'
 import { taskEditorContent, sameTaskContent } from './taskContent'
-import { metadataDraft, sameMetadata, type TaskMetadata, type TaskItem } from './metadataDraft'
+import {
+  metadataDraft,
+  sameMetadata,
+  taskMetadataSchema,
+  type TaskMetadata,
+  type TaskItem
+} from './metadataDraft'
 import type { TaskSourceControls } from './useTaskSourceControls'
 
 export interface TaskSourceEditor extends WorkItemContentEditor {
@@ -21,18 +29,11 @@ export interface TaskSourceEditor extends WorkItemContentEditor {
   discard: () => void
 }
 
-const editorMetadataSchema = z.object({
-  status: z.string(),
-  priority: z.number().nullable(),
-  assigneeIds: z.array(z.number()),
-  dueDate: z.string(),
-  labels: z.array(z.string())
-})
 const editorDraftSchema = z.object({
   baseline: taskEditSchema.shape.baseline,
   content: z.object({ name: z.string(), description: z.string() }),
-  initialMetadata: editorMetadataSchema,
-  metadata: editorMetadataSchema
+  initialMetadata: taskMetadataSchema,
+  metadata: taskMetadataSchema
 })
 type TaskEditorDraft = z.infer<typeof editorDraftSchema>
 
@@ -49,18 +50,13 @@ function remoteDraft(item: TaskItem): TaskEditorDraft {
 function pendingDraft(item: TaskItem, current: TaskEditorDraft): TaskEditorDraft {
   const command = item.task.pendingEdit?.command
   if (!command) return current
-  const priorityIndex = taskPriorities.indexOf(
-    command.baseline.priority as (typeof taskPriorities)[number]
-  )
   const initialMetadata = {
     status: command.baseline.status,
     labels: command.baseline.labels ?? current.metadata.labels,
     priority:
       command.baseline.priority === undefined
         ? current.metadata.priority
-        : priorityIndex < 0
-          ? null
-          : priorityIndex + 1,
+        : taskPriorityNumber(command.baseline.priority),
     assigneeIds: command.baseline.assigneeIds ?? current.metadata.assigneeIds,
     dueDate:
       command.baseline.dueDate === undefined
@@ -190,8 +186,7 @@ export function useTaskSourceEditor(
         setError(null)
         return null
       } catch (cause) {
-        const message =
-          cause instanceof Error ? cause.message : 'ClickUp changes could not be uploaded.'
+        const message = cause instanceof Error ? cause.message : 'Changes could not be uploaded.'
         setError(message)
         return message
       }
@@ -202,7 +197,7 @@ export function useTaskSourceEditor(
     pending.current = result
     return result
   }
-  useTabGuard('clickup-content', { dirty, saveLabel: 'Upload', save: upload, discard })
+  useTabGuard('task-content', { dirty, saveLabel: 'Upload', save: upload, discard })
   return {
     ...draft.content,
     metadata: draft.metadata,

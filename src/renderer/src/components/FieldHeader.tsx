@@ -1,46 +1,22 @@
-import { ActionIcon, Group, Text, Tooltip } from '@mantine/core'
+import { Group, Text } from '@mantine/core'
 import { ArrowCounterClockwiseIcon, QuestionIcon } from '@phosphor-icons/react'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
+import { IconButton } from './IconButton'
 
+/** A small icon button beside a field or a heading. */
 export function FieldAction({
-  label,
   children,
-  disabled,
-  onClick
-}: {
-  label: string
+  ...props
+}: Pick<ComponentProps<typeof IconButton>, 'label' | 'disabled' | 'onClick'> & {
   children: ReactNode
-  disabled?: boolean
-  onClick?: () => void
 }): React.JSX.Element {
-  const button = (
-    <ActionIcon
-      aria-label={label}
-      size="sm"
-      variant="subtle"
-      className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary hover:!text-foreground"
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {children}
-    </ActionIcon>
-  )
   return (
-    <Tooltip
-      label={label}
-      multiline
-      maw={320}
-      events={{ hover: true, focus: true, touch: true }}
-      classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
-    >
-      {disabled ? (
-        <span className="inline-flex" tabIndex={0}>
-          {button}
-        </span>
-      ) : (
-        button
-      )}
-    </Tooltip>
+    <IconButton
+      {...props}
+      icon={children}
+      size="sm"
+      className="!bg-transparent !text-foreground-secondary hover:!bg-background-secondary hover:!text-foreground"
+    />
   )
 }
 

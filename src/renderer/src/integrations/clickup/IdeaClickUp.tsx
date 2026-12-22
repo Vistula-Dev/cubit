@@ -53,7 +53,7 @@ function IdeaBatchPublication({ idea }: { idea: Idea }): React.JSX.Element | nul
       <PublicationModal
         projectId={projectId}
         controls={controls}
-        modal={open ? 'publish' : null}
+        opened={open}
         onClose={() => setOpen(false)}
         initialSelection={unpublished}
       />

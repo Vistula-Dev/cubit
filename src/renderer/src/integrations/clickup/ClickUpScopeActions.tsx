@@ -1,10 +1,9 @@
 import { Button, Group, Text } from '@mantine/core'
 import type { TaskEdit } from '../../../../shared/integrations/taskSources/metadata'
 import { buttonClass, secondaryClass } from '../../components/controlClasses'
-import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
-import type { TaskSourceControls } from '../taskSources/useTaskSourceControls'
+import type { TaskItem } from '../taskSources/metadataDraft'
+import type { TaskPartProps } from '../taskSources/TaskSourceWorkItem'
 
-type TaskItem = TaskSourceSnapshot['items'][number]
 type Proposal = NonNullable<TaskItem['task']['pendingScope']>
 
 function restoreCommand(item: TaskItem, proposal: Proposal): TaskEdit {
@@ -23,16 +22,13 @@ function restoreCommand(item: TaskItem, proposal: Proposal): TaskEdit {
 }
 
 export function ClickUpScopeActions({
+  workItem,
   item,
-  proposal,
-  fromIdea,
   controls
-}: {
-  item: TaskItem
-  proposal: Proposal
-  fromIdea: boolean
-  controls: TaskSourceControls
-}): React.JSX.Element {
+}: TaskPartProps): React.JSX.Element | null {
+  const proposal = item.task.pendingScope
+  if (!proposal) return null
+  const fromIdea = Boolean(workItem.executionInput)
   const resolve = (resolution: 'dismiss' | 'attachToIdea' | 'followUp'): void =>
     void controls.track(() =>
       window.api.integrations.clickup.request({

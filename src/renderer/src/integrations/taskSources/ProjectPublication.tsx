@@ -1,77 +1,20 @@
 import { useTaskSource } from './TaskSourceContext'
-import { Button, Group, Modal, Stack, Table, Text, TextInput } from '@mantine/core'
-import { DownloadSimpleIcon, UploadSimpleIcon } from '@phosphor-icons/react'
-import { useState } from 'react'
-import type { LinkPreview } from '../../../../shared/integrations/taskSources/publication'
+import { Button, Group, Modal, Stack, Table, Text } from '@mantine/core'
+import { UploadSimpleIcon } from '@phosphor-icons/react'
+import { useState, type ComponentType, type ReactNode } from 'react'
 import { useTabActive } from '../../components/workspace/tabContext'
-import { LinkReview, PublicationOutcomeCard, PublishForm } from './PublicationControls'
-import { parseClickUpTask } from '../clickup/parseClickUpTask'
-import { inputClasses, secondaryClass } from '../../components/controlClasses'
+import { PublicationOutcomeCard, PublishForm } from './PublicationControls'
+import { secondaryClass } from '../../components/controlClasses'
 import type { TaskSourceSnapshot } from '../../../../shared/integrations/taskSources/contracts'
 import { useTaskSourceControls, type TaskSourceControls } from './useTaskSourceControls'
 
-interface ProjectPublicationProps {
+export interface ProjectPublicationProps {
   projectId: string
   controls: TaskSourceControls
 }
-
-function ImportTaskInput({
-  projectId,
-  controls,
-  onPreview
-}: ProjectPublicationProps & {
-  onPreview: (preview: LinkPreview | null) => void
-}): React.JSX.Element {
-  const [value, setValue] = useState('')
-  const [error, setError] = useState('')
-  const load = async (): Promise<void> => {
-    const taskId = parseClickUpTask(value)
-    if (!taskId) {
-      setError('Enter a ClickUp task URL or ID.')
-      return
-    }
-    onPreview(null)
-    const reply = await controls.run({ action: 'previewLink', projectId, taskId })
-    if (reply.ok) onPreview(reply.linkPreview)
-  }
-  return (
-    <Stack gap="sm">
-      <TextInput
-        spellCheck={false}
-        label="ClickUp task URL or ID"
-        classNames={inputClasses}
-        value={value}
-        disabled={controls.busy}
-        error={error}
-        onChange={(event) => {
-          setValue(event.currentTarget.value)
-          onPreview(null)
-          setError('')
-        }}
-      />
-      <Button
-        className={secondaryClass}
-        disabled={controls.busy || !value.trim()}
-        onClick={() => void load()}
-      >
-        Preview task import
-      </Button>
-    </Stack>
-  )
-}
-
-function ImportForm({
-  projectId,
-  controls,
-  onClose
-}: ProjectPublicationProps & { onClose: () => void }): React.JSX.Element {
-  const [preview, setPreview] = useState<LinkPreview | null>(null)
-  return (
-    <Stack gap="sm">
-      <ImportTaskInput projectId={projectId} controls={controls} onPreview={setPreview} />
-      {preview && <LinkReview preview={preview} controls={controls} onClose={onClose} />}
-    </Stack>
-  )
+interface ImportSlot {
+  /** The import control of a tracker whose tasks are imported from here. */
+  ImportAction?: ComponentType<ProjectPublicationProps>
 }
 
 function PublishedWorkItems({
@@ -110,27 +53,28 @@ function PublishedWorkItems({
   )
 }
 
-type PublicationModalKind = 'publish' | 'import' | null
-
-export function PublicationModal({
-  projectId,
+/** The frame of a dialog that sends requests to the tracker: it stays open until they finish. */
+export function TaskSourceModal({
+  title,
+  opened,
   controls,
-  modal,
   onClose,
-  initialSelection
-}: ProjectPublicationProps & {
-  modal: PublicationModalKind
+  children
+}: {
+  title: string
+  opened: boolean
+  controls: TaskSourceControls
   onClose: () => void
-  initialSelection?: string[]
+  children: ReactNode
 }): React.JSX.Element {
   const active = useTabActive()
   return (
     <Modal
-      opened={modal !== null && active}
+      opened={opened && active}
       onClose={() => {
         if (!controls.busy) onClose()
       }}
-      title={modal === 'publish' ? 'Publish work items' : 'Import ClickUp task'}
+      title={title}
       size="lg"
       centered
       closeOnEscape={!controls.busy}
@@ -138,25 +82,42 @@ export function PublicationModal({
       withCloseButton={!controls.busy}
     >
       <Stack gap="sm">
-        {modal === 'publish' && (
-          <PublishForm
-            projectId={projectId}
-            controls={controls}
-            initialSelection={initialSelection}
-          />
-        )}
-        {modal === 'import' && (
-          <ImportForm projectId={projectId} controls={controls} onClose={onClose} />
-        )}
+        {children}
         {controls.error && <Text role="alert">{controls.error}</Text>}
       </Stack>
     </Modal>
   )
 }
 
-function PublicationActions({ projectId, controls }: ProjectPublicationProps): React.JSX.Element {
-  const { vendor } = useTaskSource()
-  const [modal, setModal] = useState<PublicationModalKind>(null)
+export function PublicationModal({
+  projectId,
+  controls,
+  opened,
+  onClose,
+  initialSelection
+}: ProjectPublicationProps & {
+  opened: boolean
+  onClose: () => void
+  initialSelection?: string[]
+}): React.JSX.Element {
+  return (
+    <TaskSourceModal
+      title="Publish work items"
+      opened={opened}
+      controls={controls}
+      onClose={onClose}
+    >
+      <PublishForm projectId={projectId} controls={controls} initialSelection={initialSelection} />
+    </TaskSourceModal>
+  )
+}
+
+function PublicationActions({
+  projectId,
+  controls,
+  ImportAction
+}: ProjectPublicationProps & ImportSlot): React.JSX.Element {
+  const [opened, setOpened] = useState(false)
   return (
     <>
       <Group gap="sm">
@@ -164,32 +125,26 @@ function PublicationActions({ projectId, controls }: ProjectPublicationProps): R
           className={secondaryClass}
           leftSection={<UploadSimpleIcon size={16} />}
           disabled={controls.busy}
-          onClick={() => setModal('publish')}
+          onClick={() => setOpened(true)}
         >
           Publish work items
         </Button>
-        {vendor === 'clickup' && (
-          <Button
-            className={secondaryClass}
-            leftSection={<DownloadSimpleIcon size={16} />}
-            disabled={controls.busy}
-            onClick={() => setModal('import')}
-          >
-            Import ClickUp task
-          </Button>
-        )}
+        {ImportAction && <ImportAction projectId={projectId} controls={controls} />}
       </Group>
       <PublicationModal
         projectId={projectId}
         controls={controls}
-        modal={modal}
-        onClose={() => setModal(null)}
+        opened={opened}
+        onClose={() => setOpened(false)}
       />
     </>
   )
 }
 
-export function ProjectPublication({ projectId }: { projectId: string }): React.JSX.Element | null {
+export function ProjectPublication({
+  projectId,
+  ImportAction
+}: { projectId: string } & ImportSlot): React.JSX.Element | null {
   const controls = useTaskSourceControls()
   const { label } = useTaskSource()
   const snapshot = controls.snapshot
@@ -201,7 +156,7 @@ export function ProjectPublication({ projectId }: { projectId: string }): React.
     <Stack component="section" aria-label={`${label} publication and linking`} gap="sm">
       <PublishedWorkItems projectId={projectId} snapshot={snapshot} controls={controls} />
       {connected ? (
-        <PublicationActions projectId={projectId} controls={controls} />
+        <PublicationActions projectId={projectId} controls={controls} ImportAction={ImportAction} />
       ) : (
         <Text size="sm">
           Connect the original {label} account and select a Project destination to publish, link, or

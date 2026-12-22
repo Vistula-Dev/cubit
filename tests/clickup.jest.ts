@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { ClickUpClient } from '../src/main/integrations/clickup/ClickUpClient.ts'
-import type { RemoteTask } from '../src/main/integrations/taskSources/TaskSourceAdapter.ts'
+import type { ClickUpTask } from '../src/main/integrations/clickup/clickUpTask.ts'
 import { ClickUpCredentials } from '../src/main/integrations/clickup/ClickUpCredentials.ts'
 import { ClickUpService } from '../src/main/integrations/clickup/ClickUpService.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
@@ -23,7 +23,7 @@ const encryption = {
   encryptString: (value: string) => Buffer.from(value.split('').reverse().join('')),
   decryptString: (value: Buffer) => value.toString().split('').reverse().join('')
 }
-function task(id = 'abc123'): RemoteTask {
+function task(id = 'abc123'): ClickUpTask {
   return {
     id,
     name: 'Assigned task',
@@ -44,7 +44,7 @@ async function fixture(): Promise<{
   service: ClickUpService
   projectId: string
   remote: {
-    task: RemoteTask
+    task: ClickUpTask
     assigned: boolean
     fail: boolean
     updates: unknown[]

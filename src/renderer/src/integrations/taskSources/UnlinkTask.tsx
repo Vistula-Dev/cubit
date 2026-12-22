@@ -1,9 +1,10 @@
 import { useTaskSource } from './TaskSourceContext'
-import { ActionIcon, Button, Group, Modal, Stack, Text, Tooltip } from '@mantine/core'
+import { Button, Group, Modal, Stack, Text } from '@mantine/core'
 import { LinkBreakIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { useTabActive } from '../../components/workspace/tabContext'
 import { buttonClass, secondaryClass } from '../../components/controlClasses'
+import { IconButton } from '../../components/IconButton'
 import type { TaskSourceControls } from './useTaskSourceControls'
 
 interface UnlinkProps {
@@ -44,25 +45,18 @@ function UnlinkConfirmation({
 }
 
 export function UnlinkTask({ workItemId, controls, disabled }: UnlinkProps): React.JSX.Element {
-  const { vendor } = useTaskSource()
-  const unlinkLabel = vendor === 'github' ? 'Unlink GitHub Issue' : 'Unlink ClickUp task'
+  const unlinkLabel = `Unlink ${useTaskSource().taskLabel}`
   const [opened, setOpened] = useState(false)
   const active = useTabActive()
   return (
     <>
-      <Tooltip
+      <IconButton
         label={unlinkLabel}
-        classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
-      >
-        <ActionIcon
-          aria-label={unlinkLabel}
-          className={secondaryClass}
-          disabled={disabled}
-          onClick={() => setOpened(true)}
-        >
-          <LinkBreakIcon size={18} />
-        </ActionIcon>
-      </Tooltip>
+        icon={<LinkBreakIcon size={18} />}
+        className={secondaryClass}
+        disabled={disabled}
+        onClick={() => setOpened(true)}
+      />
       <Modal
         opened={opened && active}
         title={unlinkLabel}
