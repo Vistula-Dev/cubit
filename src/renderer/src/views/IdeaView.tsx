@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import IdeaDelivery from '../components/IdeaDelivery'
+import { IdeaDelivery } from '../components/ideas/IdeaDelivery'
 import type { WorkItem } from '../models/WorkItem'
 import { ActionIcon, Button, Group, Menu, Text, Title, Tooltip } from '@mantine/core'
 import {
@@ -13,24 +13,24 @@ import {
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useIdeaDiscussion } from '../utils/useIdeaDiscussion'
+import { useIdeaDiscussion } from '../components/ideas/useIdeaDiscussion'
 import type { IdeaSource } from '../../../shared/ideas'
 import type { Conversation, ConversationTurn } from '../../../shared/conversations'
-import type { SupportingPanelSection } from '../components/supportingPanelContext'
-import { useSupportingPanel } from '../components/supportingPanelContext'
-import { SupportingPanelMount } from '../components/SupportingPanelMount'
+import type { SupportingPanelSection } from '../components/workspace/supportingPanelContext'
+import { useSupportingPanel } from '../components/workspace/supportingPanelContext'
+import { SupportingPanelMount } from '../components/workspace/SupportingPanelMount'
 import type {
   IdeaDialogKind,
   IdeaSidebarContext,
   IdeaWorkspaceContext
-} from '../components/IdeaWorkspaceContext'
-import { IdeaOverview, IdeaDecisions } from '../components/IdeaSidebar'
-import IdeaDialogs from '../components/IdeaDialogs'
-import { useTabValue } from '../components/tabContext'
-import IdeaSpecification from '../components/IdeaSpecification'
-import { IdeaSpecificationActions } from '../components/IdeaSpecificationActions'
+} from '../components/ideas/IdeaWorkspaceContext'
+import { IdeaOverview, IdeaDecisions } from '../components/ideas/IdeaSidebar'
+import { IdeaDialogs } from '../components/ideas/IdeaDialogs'
+import { useTabValue } from '../components/workspace/tabContext'
+import { IdeaSpecification } from '../components/ideas/IdeaSpecification'
+import { IdeaSpecificationActions } from '../components/ideas/IdeaSpecificationActions'
 import ConversationView from './ConversationView'
-import type { CreateProject } from '../components/NewProjectModal'
+import type { CreateProject } from '../components/projects/NewProjectModal'
 
 const savedConversationSchema = z.string().nullable()
 const viewModeSchema = z.enum(['discussion', 'specification'])

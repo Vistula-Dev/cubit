@@ -66,8 +66,8 @@ Primary repository evidence:
 - [Planning instructions](../src/main/agents/planningConversationPrompt.ts)
 - [Work Item lifecycle projection](../src/shared/workItemLifecycle.ts)
 - [Implementation Run contract](../src/shared/implementationRuns.ts)
-- [Skill catalog hook](../src/renderer/src/components/useConversationSkills.ts)
-- [Skill autocomplete](../src/renderer/src/components/conversationSkillSearch.ts)
+- [Skill catalog hook](../src/renderer/src/components/conversations/useConversationSkills.ts)
+- [Skill autocomplete](../src/renderer/src/components/conversations/conversationSkillSearch.ts)
 - [GitHub integration boundary](integrations/github.md)
 - [Persistence service](../src/main/persistence/PersistenceService.ts)
 

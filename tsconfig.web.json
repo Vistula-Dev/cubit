@@ -10,6 +10,7 @@
   "compilerOptions": {
     "composite": true,
     "noEmit": true,
+    "noImplicitAny": true,
     "allowImportingTsExtensions": true,
     "jsx": "react-jsx",
     "paths": {

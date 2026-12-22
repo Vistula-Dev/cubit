@@ -2,7 +2,7 @@ import { Group, Select, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, GitBranchIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { GitHubPreview } from '../../../../shared/integrations/github/contracts'
-import { githubInputClasses } from './useGitHub'
+import { inputClasses } from '../../components/controlClasses'
 
 export function GitHubPullRequestTarget({
   preview,
@@ -40,11 +40,7 @@ export function GitHubPullRequestTarget({
             allowDeselect={false}
             searchable
             className="min-w-0 flex-1"
-            classNames={{
-              ...githubInputClasses,
-              dropdown: '!bg-background !text-foreground',
-              option: '!text-foreground'
-            }}
+            classNames={inputClasses}
           />
         )}
         <input type="hidden" name="baseBranch" value={target} />

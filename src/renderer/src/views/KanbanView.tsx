@@ -5,14 +5,14 @@ import type { CreateWorkItemRequest } from '../../../shared/projects'
 import { ClickUpBoardRefresh } from '../integrations/clickup/ClickUpBoardRefresh'
 import { ActionIcon, Box, Button, Group, Stack, Text, Title } from '@mantine/core'
 import { PencilSimpleIcon } from '@phosphor-icons/react'
-import { WorkItemCreationMenu } from '../components/WorkItemCreationMenu'
-import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
-import KanbanBoard from '@renderer/components/KanbanBoard'
+import { WorkItemCreationMenu } from '../components/workItems/WorkItemCreationMenu'
+import { CreateWorkItemModal } from '@renderer/components/workItems/CreateWorkItemModal'
+import { KanbanBoard } from '@renderer/components/workItems/KanbanBoard'
 import type { KanbanColumnId, KanbanItemOrder } from '@renderer/models/kanban'
 import type { Project } from '../../../shared/projects'
 import type { WorkItem } from '@renderer/models/WorkItem'
 import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
-import { useTabValue } from '../components/tabContext'
+import { useTabValue } from '../components/workspace/tabContext'
 
 interface KanbanViewProps {
   onCreateWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>

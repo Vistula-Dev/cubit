@@ -1,7 +1,7 @@
 import { Button, Stack, Text } from '@mantine/core'
 import { useIntersection } from '@mantine/hooks'
 import { GitPullRequestIcon } from '@phosphor-icons/react'
-import { useSupportingPanel } from '../../components/supportingPanelContext'
+import { useSupportingPanel } from '../../components/workspace/supportingPanelContext'
 import { GitHubPullRequestStatusBadge } from './GitHubStatusBadge'
 import { GitHubPullRequestPanel } from './GitHubWorkItem'
 import {
@@ -9,9 +9,10 @@ import {
   GitHubPublicationControls,
   GitHubStatusRow
 } from './GitHubWorkItemControls'
-import { githubSecondaryButtonClass, useGitHubResource } from './useGitHub'
+import { useGitHubResource } from './useGitHub'
 import { useGitHubBranchPublication } from './useGitHubBranchPublication'
 import type { GitHubReply } from '../../../../shared/integrations/github/contracts'
+import { secondaryClass } from '../../components/controlClasses'
 
 interface GitHubWorkItemSummaryProps {
   projectId: string
@@ -49,7 +50,7 @@ function OpenDetailsButton({ scope }: { scope: GitHubWorkItemSummaryProps }): Re
   const { show } = useSupportingPanel()
   return (
     <Button
-      className={githubSecondaryButtonClass}
+      className={secondaryClass}
       onClick={() =>
         show({
           id: 'pull-request',

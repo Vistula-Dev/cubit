@@ -1,0 +1,147 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { Conversation } from '../../../../shared/conversations'
+import type { Project } from '../../../../shared/projects'
+import { activeTabId, pruneWorkspace, type WorkspaceTab } from '../../models/workspaceTabs'
+import type { WorkItem } from '../../models/WorkItem'
+import { useIdeas, type IdeaState } from '../ideas/useIdeas'
+import type { SupportingPanelSection } from './supportingPanelContext'
+import { useConversations, type ConversationsState } from '../conversations/useConversations'
+import { useProjects, type ProjectsState } from '../projects/useProjects'
+import { useWorkspaceTabs, type WorkspaceTabs } from './useWorkspaceTabs'
+
+/** Everything the open tabs show or act on. */
+export interface Workspace {
+  projects: ProjectsState
+  ideas: IdeaState
+  conversations: ConversationsState
+  tabs: WorkspaceTabs
+  ready: boolean
+}
+
+export interface ActiveContext {
+  tab?: WorkspaceTab
+  viewId?: string
+  project?: Project
+  workItem?: WorkItem
+}
+
+function tabExists(
+  { content }: WorkspaceTab,
+  projects: Project[],
+  workItems: WorkItem[],
+  conversations: Conversation[]
+): boolean {
+  switch (content.kind) {
+    case 'supporting':
+      return false
+    case 'inbox':
+    case 'ideas':
+    case 'idea':
+      return true
+    case 'project':
+    case 'projectEditor':
+      return projects.some(({ id }) => id === content.entityId)
+    case 'workItem':
+      return workItems.some(({ id }) => id === content.entityId)
+    case 'conversation':
+      return (
+        (content.projectId === null || projects.some(({ id }) => id === content.projectId)) &&
+        (!content.entityId || conversations.some(({ id }) => id === content.entityId))
+      )
+  }
+}
+
+export function useWorkspace(): Workspace {
+  const projects = useProjects()
+  const ideas = useIdeas()
+  const conversations = useConversations(projects)
+  const tabs = useWorkspaceTabs()
+  const ready = projects.loaded && ideas.loaded && conversations.loaded && tabs.loaded
+  const { setSession } = tabs
+  const { projects: savedProjects, workItems } = projects
+  const { conversations: savedConversations } = conversations
+  useEffect(() => {
+    if (!ready) return
+    setSession((current) => {
+      const valid = current.tabs.filter((tab) =>
+        tabExists(tab, savedProjects, workItems, savedConversations)
+      )
+      if (valid.length === current.tabs.length) return current
+      return pruneWorkspace({ ...current, tabs: valid })
+    })
+  }, [ready, savedProjects, workItems, savedConversations, setSession])
+  return { projects, ideas, conversations, tabs, ready }
+}
+
+/** The Project and Work Item that the focused tab belongs to. */
+export function activeContext({ projects, conversations, tabs }: Workspace): ActiveContext {
+  const { session } = tabs
+  const tab = session.tabs.find(({ id }) => id === activeTabId(session))
+  if (!tab) return {}
+  const { content } = tab
+  const conversation =
+    content.kind === 'conversation'
+      ? conversations.conversations.find(({ id }) => id === content.entityId)
+      : undefined
+  const workItemId = content.kind === 'workItem' ? content.entityId : conversation?.workItemId
+  const workItem = projects.workItems.find(({ id }) => id === workItemId)
+  const projectId =
+    content.kind === 'project' || content.kind === 'projectEditor'
+      ? content.entityId
+      : content.kind === 'conversation'
+        ? content.projectId
+        : workItem?.projectId
+  return {
+    tab,
+    viewId: tab.innerView && session.innerFocusedId === tab.id ? `${tab.id}:inner` : tab.id,
+    workItem,
+    project: projects.projects.find(({ id }) => id === projectId)
+  }
+}
+
+export function tabTitle({ content }: WorkspaceTab, workspace: Workspace): string {
+  const { projects, workItems } = workspace.projects
+  switch (content.kind) {
+    case 'ideas':
+      return 'Ideas'
+    case 'idea':
+      return workspace.ideas.ideas.find(({ id }) => id === content.entityId)?.title ?? 'Idea'
+    case 'supporting':
+      return 'Supporting panel'
+    case 'inbox':
+      return 'Inbox'
+    case 'projectEditor':
+      return `Edit ${projects.find(({ id }) => id === content.entityId)?.name ?? 'Project'}`
+    case 'project':
+      return projects.find(({ id }) => id === content.entityId)?.name ?? 'Project'
+    case 'workItem':
+      return workItems.find(({ id }) => id === content.entityId)?.name ?? 'Work Item'
+    case 'conversation':
+      return content.entityId
+        ? (workspace.conversations.conversations.find(({ id }) => id === content.entityId)?.title ??
+            'Conversation')
+        : `New conversation · ${projects.find(({ id }) => id === content.projectId)?.name ?? 'Project'}`
+  }
+}
+
+export type RegisterIdeaSections = (
+  viewId: string,
+  sections: SupportingPanelSection[] | null
+) => void
+
+/** Supporting sections that each open Idea view provides for the side panel. */
+export function useIdeaSections(): [
+  Record<string, SupportingPanelSection[]>,
+  RegisterIdeaSections
+] {
+  const [sections, setSections] = useState<Record<string, SupportingPanelSection[]>>({})
+  const register = useCallback<RegisterIdeaSections>((viewId, provided) => {
+    setSections((current) => {
+      const next = { ...current }
+      if (provided) next[viewId] = provided
+      else delete next[viewId]
+      return next
+    })
+  }, [])
+  return [sections, register]
+}

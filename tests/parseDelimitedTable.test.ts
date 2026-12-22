@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseDelimitedTable } from '../src/renderer/src/utils/parseDelimitedTable.ts'
+import { parseDelimitedTable } from '../src/renderer/src/components/conversations/parseDelimitedTable.ts'
 
 test('parses quoted CSV cells and line breaks', () => {
   assert.deepEqual(parseDelimitedTable('name,note\r\n"Ada, Jr.","said ""hello""\nagain"', ','), [

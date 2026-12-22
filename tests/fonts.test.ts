@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { discoverSystemFonts } from '../src/renderer/src/utils/fonts.ts'
+import { discoverSystemFonts } from '../src/renderer/src/components/settings/fonts.ts'
 
 test('system font discovery deduplicates families, excludes built-ins, and sorts names', async () => {
   assert.deepEqual(

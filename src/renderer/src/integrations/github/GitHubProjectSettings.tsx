@@ -4,22 +4,13 @@ import { useId, useRef, useState } from 'react'
 import { FieldAction, FieldHeader } from '../../components/FieldHeader'
 import { GitHubAccountDetails } from './GitHubAccountSettings'
 import type { GitHubReply } from '../../../../shared/integrations/github/contracts'
-import {
-  githubButtonClass,
-  githubSecondaryButtonClass,
-  githubInputClasses,
-  useGitHubResource
-} from './useGitHub'
+import { useGitHubResource } from './useGitHub'
 import { useGitHubRepository } from './useGitHubRepository'
 import { useGitHubProjectForm } from './useGitHubProjectForm'
+import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
 
 type ProjectReply = Extract<GitHubReply<'project'>, { ok: true }>
 type RepositoryForm = ReturnType<typeof useGitHubProjectForm>
-const selectClasses = {
-  ...githubInputClasses,
-  dropdown: '!bg-background !text-foreground',
-  option: '!text-foreground'
-}
 
 function BranchDiscoveryStatus({
   discovery
@@ -34,7 +25,7 @@ function BranchDiscoveryStatus({
         {discovery.error ||
           'This repository has no branches yet. Create its first commit on GitHub, then retry.'}
       </Text>
-      <Button className={githubSecondaryButtonClass} onClick={() => void discovery.refresh()}>
+      <Button className={secondaryClass} onClick={() => void discovery.refresh()}>
         Retry loading branches
       </Button>
     </Stack>
@@ -91,7 +82,7 @@ function TargetBranchFields({ form }: { form: RepositoryForm }): React.JSX.Eleme
         searchable
         allowDeselect={false}
         nothingFoundMessage="No matching branches"
-        classNames={selectClasses}
+        classNames={inputClasses}
         data={discovery.branches}
         placeholder={discovery.loading ? 'Loading branches...' : 'Choose an existing branch'}
         value={baseBranch}
@@ -118,7 +109,7 @@ function RepositoryDropdown({
         id={id}
         aria-label="Repository"
         className="min-w-0 flex-1"
-        classNames={selectClasses}
+        classNames={inputClasses}
         value={form.remote}
         onChange={form.selectRemote}
         allowDeselect={false}
@@ -194,7 +185,7 @@ function RepositoryFormControls({
       )}
       {!autoSave && (
         <Button
-          className={githubButtonClass}
+          className={buttonClass}
           loading={form.busy}
           disabled={form.busy || !form.ready}
           onClick={() => void form.save(true)}
@@ -282,7 +273,7 @@ function ProjectRepositorySettings({
       ) : !reply.ok ? (
         <>
           <Text role="alert">{reply.error}</Text>
-          <Button className={githubSecondaryButtonClass} onClick={onRetry}>
+          <Button className={secondaryClass} onClick={onRetry}>
             Retry repository detection
           </Button>
         </>

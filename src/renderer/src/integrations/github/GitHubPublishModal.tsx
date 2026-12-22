@@ -2,7 +2,8 @@ import { Button, Stack, Text } from '@mantine/core'
 import type { GitHubPreview } from '../../../../shared/integrations/github/contracts'
 import { GitHubActionModal, type GitHubPublicationModalProps } from './GitHubActionModal'
 import { GitHubPublicationSummary } from './GitHubPublicationSummary'
-import { githubButtonClass, useGitHubAction } from './useGitHub'
+import { useGitHubAction } from './useGitHub'
+import { buttonClass } from '../../components/controlClasses'
 
 interface PublishProps extends GitHubPublicationModalProps {
   publishedCommit?: string | null
@@ -33,7 +34,7 @@ function BranchPublication({
         This will push the accepted changes to GitHub and run hooks. No PR will be created yet.
       </Text>
       <Button
-        className={githubButtonClass}
+        className={buttonClass}
         disabled={action.busy || published || !preview.commits.length}
         loading={action.busy}
         onClick={() => void publish()}

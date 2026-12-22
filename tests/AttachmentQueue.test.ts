@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { AttachmentQueue } from '../src/renderer/src/components/AttachmentQueue.ts'
+import { AttachmentQueue } from '../src/renderer/src/components/conversations/AttachmentQueue.ts'
 
 test('attachments report progress, fail independently, retain files for retry, and reserve limits', () => {
   const readers: Reader[] = []

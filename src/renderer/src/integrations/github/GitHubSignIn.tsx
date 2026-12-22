@@ -1,7 +1,7 @@
 import { Button, Modal, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
-import { githubButtonClass } from './useGitHub'
 import { useGitHubSignInTerminal } from './useGitHubSignInTerminal'
+import { buttonClass } from '../../components/controlClasses'
 
 function SignInInstructions(): React.JSX.Element {
   return (
@@ -55,7 +55,7 @@ function SignInDialog({
       <Stack gap="sm">
         <SignInInstructions />
         <SignInTerminal onFinished={onCheck} />
-        <Button className={githubButtonClass} onClick={onCheck}>
+        <Button className={buttonClass} onClick={onCheck}>
           Check connection
         </Button>
         <Text size="xs">
@@ -71,7 +71,7 @@ export function GitHubSignIn({ onCheck }: { onCheck: () => void }): React.JSX.El
   const [opened, setOpened] = useState(false)
   return (
     <>
-      <Button className={githubButtonClass} onClick={() => setOpened(true)}>
+      <Button className={buttonClass} onClick={() => setOpened(true)}>
         Sign in to GitHub
       </Button>
       {opened && (

@@ -1,15 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GitHubReply, GitHubRequest } from '../../../../shared/integrations/github/contracts'
 
-export const githubButtonClass = '!bg-foreground !text-background disabled:opacity-50'
-export const githubSecondaryButtonClass =
-  '!bg-background-secondary !text-foreground hover:!bg-background disabled:opacity-50'
-export const githubInputClasses = {
-  input: '!bg-background !text-foreground !border-foreground-secondary/40',
-  label: '!text-foreground',
-  description: '!text-foreground-secondary'
-}
-
 export function useGitHubResource<Request extends GitHubRequest>(
   request: Request,
   interval = 0,

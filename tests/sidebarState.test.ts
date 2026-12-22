@@ -7,7 +7,7 @@ import {
   latestMessage,
   matchesConversation,
   needsAttention
-} from '../src/renderer/src/components/sidebarState.ts'
+} from '../src/renderer/src/components/sidebar/sidebarState.ts'
 
 test('project avatar initials contrast with dark and light fills', () => {
   assert.equal(avatarTextColor('#15803d'), 'var(--color-foreground)')

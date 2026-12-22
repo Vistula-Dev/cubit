@@ -1,0 +1,87 @@
+import { ActionIcon, Group, MultiSelect, Tooltip } from '@mantine/core'
+import { ChatCircleTextIcon } from '@phosphor-icons/react'
+import type { Conversation } from '../../../../shared/conversations'
+import type { IdeaSource } from '../../../../shared/ideas'
+import { sourceKey } from './ideaForms'
+import { inputClasses } from '../controlClasses'
+
+export function SourceSelect({
+  conversations,
+  name,
+  sources = [],
+  label = 'Evidence',
+  onChange
+}: {
+  conversations: Conversation[]
+  name: string
+  sources?: IdeaSource[]
+  label?: string
+  onChange?: () => void
+}): React.JSX.Element {
+  return (
+    <MultiSelect
+      classNames={inputClasses}
+      label={label}
+      name={name}
+      searchable
+      onChange={onChange}
+      defaultValue={sources.map(sourceKey)}
+      data={conversations.flatMap((conversation) =>
+        conversation.turns
+          .filter((turn) => turn.status === 'completed')
+          .flatMap((turn) =>
+            turn.messages.map((message) => ({
+              value: sourceKey({
+                conversationId: conversation.id,
+                turnId: turn.id,
+                messageId: message.id
+              }),
+              label: `${conversation.title} · ${message.role}: ${message.content.slice(0, 100)}`
+            }))
+          )
+      )}
+    />
+  )
+}
+
+export function SourceLinks({
+  sources,
+  conversations,
+  onSource
+}: {
+  sources: IdeaSource[]
+  conversations: Conversation[]
+  onSource: (source: IdeaSource) => void
+}): React.JSX.Element {
+  return (
+    <Group gap="xs">
+      {sources.map((source) => {
+        const conversation = conversations.find((record) => record.id === source.conversationId)
+        const message = conversation?.turns
+          .find((turn) => turn.id === source.turnId)
+          ?.messages.find((message) => message.id === source.messageId)
+        const label = `${conversation?.title ?? 'Conversation'}: ${message?.content.slice(0, 100) ?? 'Open evidence'}`
+        return (
+          <Tooltip
+            key={sourceKey(source)}
+            label={label}
+            multiline
+            w={280}
+            withArrow
+            classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
+          >
+            <ActionIcon
+              aria-label={label}
+              className="!bg-foreground-secondary/30 !text-foreground hover:!bg-foreground-secondary/50"
+              radius="xl"
+              variant="filled"
+              onClick={() => onSource(source)}
+            >
+              <ChatCircleTextIcon aria-hidden size={16} />
+            </ActionIcon>
+          </Tooltip>
+        )
+      })}
+    </Group>
+  )
+}

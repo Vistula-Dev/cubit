@@ -3,7 +3,7 @@ import { Button, Group, Modal, Stack, Table, Text, TextInput } from '@mantine/co
 import { DownloadSimpleIcon, UploadSimpleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import type { LinkPreview } from '../../../../shared/integrations/taskSources/publication'
-import { useTabActive } from '../../components/tabContext'
+import { useTabActive } from '../../components/workspace/tabContext'
 import { LinkReview, PublicationOutcomeCard, PublishForm } from './PublicationControls'
 import { parseClickUpTask } from '../clickup/parseClickUpTask'
 import { inputClasses, secondaryClass } from '../../components/controlClasses'

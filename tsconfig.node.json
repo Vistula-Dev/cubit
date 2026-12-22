@@ -4,6 +4,7 @@
   "compilerOptions": {
     "composite": true,
     "noEmit": true,
+    "noImplicitAny": true,
     "allowImportingTsExtensions": true,
     "types": ["electron-vite/node"]
   }

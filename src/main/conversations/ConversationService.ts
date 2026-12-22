@@ -73,7 +73,7 @@ export class ConversationService {
 
   constructor(dependencies: ConversationDependencies) {
     const store = new WorkItemStore(dependencies.persistence)
-    const sessions = new ConversationSessions(dependencies, store, {
+    const sessions: ConversationSessions = new ConversationSessions(dependencies, store, {
       changed: async (conversation) => {
         await runs.update(conversation)
         await this.planning.recordTurn(conversation)
@@ -90,7 +90,7 @@ export class ConversationService {
     this.catalog = new SkillCatalog(dependencies, directories, (scopeId) =>
       this.announceMethods(scopeId)
     )
-    const methods = new ConversationMethods(
+    const methods: ConversationMethods = new ConversationMethods(
       this.catalog,
       store,
       directories,

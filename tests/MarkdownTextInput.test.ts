@@ -4,7 +4,7 @@ import { getSchema } from '@tiptap/core'
 import { EditorState } from '@tiptap/pm/state'
 import type { EditorView } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
-import { handleMarkdownTextInput } from '../src/renderer/src/components/MarkdownTextInput.ts'
+import { handleMarkdownTextInput } from '../src/renderer/src/components/workItems/MarkdownTextInput.ts'
 
 function insertText(view: EditorView, from: number, to: number, text: string): boolean | void {
   return handleMarkdownTextInput.call(undefined!, view, from, to, text, () =>

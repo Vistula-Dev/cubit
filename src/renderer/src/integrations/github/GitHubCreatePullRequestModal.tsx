@@ -2,20 +2,15 @@ import { Button, Checkbox, Stack, Text, Textarea, TextInput } from '@mantine/cor
 import type { GitHubPreview } from '../../../../shared/integrations/github/contracts'
 import { GitHubActionModal, type GitHubPublicationModalProps } from './GitHubActionModal'
 import { GitHubPullRequestTarget } from './GitHubPullRequestTarget'
-import {
-  githubButtonClass,
-  githubInputClasses,
-  githubSecondaryButtonClass,
-  useGitHubAction,
-  useGitHubResource
-} from './useGitHub'
+import { useGitHubAction, useGitHubResource } from './useGitHub'
+import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
 
 function PullRequestFields({ preview }: { preview: GitHubPreview }): React.JSX.Element {
   return (
     <Stack gap="xs">
       <TextInput
         label="Pull request title"
-        classNames={githubInputClasses}
+        classNames={inputClasses}
         name="title"
         required
         defaultValue={preview.title}
@@ -23,7 +18,7 @@ function PullRequestFields({ preview }: { preview: GitHubPreview }): React.JSX.E
       />
       <Textarea
         label="Pull request description"
-        classNames={githubInputClasses}
+        classNames={inputClasses}
         autosize
         minRows={5}
         maxRows={12}
@@ -110,7 +105,7 @@ function TargetBranches({
           ? 'No target branches are available. Create a target branch on GitHub, then refresh.'
           : resource.reply.error}
       </Text>
-      <Button className={githubSecondaryButtonClass} onClick={() => void resource.refresh()}>
+      <Button className={secondaryClass} onClick={() => void resource.refresh()}>
         Retry loading branches
       </Button>
     </>
@@ -145,7 +140,7 @@ function PullRequestForm({ preview, ...props }: PullRequestFormProps): React.JSX
         )}
         <Button
           type="submit"
-          className={githubButtonClass}
+          className={buttonClass}
           disabled={!targets.length || action.busy}
           loading={action.busy}
         >

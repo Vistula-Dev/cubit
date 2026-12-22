@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { specificationDiff } from '../src/renderer/src/utils/specificationDiff.ts'
+import { specificationDiff } from '../src/renderer/src/components/ideas/specificationDiff.ts'
 
 test('specification comparison distinguishes inserted, deleted, and replaced passages', () => {
   const result = specificationDiff(

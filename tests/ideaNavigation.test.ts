@@ -4,7 +4,7 @@ import type { Idea } from '../src/shared/ideas.ts'
 import {
   sidebarIdeaEntries,
   sidebarIdeaGroups
-} from '../src/renderer/src/components/ideaNavigation.ts'
+} from '../src/renderer/src/components/ideas/ideaNavigation.ts'
 
 function idea(id: string, projectId: string | null, updatedAt: string, archived = false): Idea {
   return {

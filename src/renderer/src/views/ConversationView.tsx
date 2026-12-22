@@ -3,20 +3,23 @@ import { conversationModelTargetSchema } from '../../../shared/conversations'
 import { savedFlag } from '../utils/savedValues'
 import { z } from 'zod'
 import { getReviewMessage } from '../../../shared/review'
-import { ReviewChecks } from '../components/ReviewChecks'
-import { ReviewActions } from '../components/ReviewActions'
+import { ReviewChecks } from '../components/conversations/ReviewChecks'
+import { ReviewActions } from '../components/conversations/ReviewActions'
 import { DiffCounts } from '../components/DiffCounts'
-import { ImplementationActions } from '../components/ImplementationActions'
-import { PlanningEstimate } from '../components/PlanningEstimate'
-import { PlanActionGroup, RetryConversationButton } from '../components/ImplementationPlans'
-import { usePlanningContext } from '../utils/usePlanningContext'
+import { ImplementationActions } from '../components/conversations/ImplementationActions'
+import { PlanningEstimate } from '../components/conversations/PlanningEstimate'
+import {
+  PlanActionGroup,
+  RetryConversationButton
+} from '../components/conversations/ImplementationPlans'
+import { usePlanningContext } from '../components/conversations/usePlanningContext'
 import {
   canContinuePlanning,
   getPlanningProposal,
   getPlanningMessage,
   isPlanningEstimatePending
 } from '../../../shared/planning'
-import { useTabActive, useTabValue } from '../components/tabContext'
+import { useTabActive, useTabValue } from '../components/workspace/tabContext'
 import {
   ActionIcon,
   Anchor,
@@ -53,18 +56,19 @@ import {
   type ProviderStatus
 } from '../../../shared/providers'
 import { AssistantMarkdown } from '../components/AssistantMarkdown'
-import { ConversationActivityTimeline } from '../components/ConversationActivityTimeline'
-import { ConversationMethod } from '../components/ConversationMethod'
+import { ConversationActivityTimeline } from '../components/conversations/ConversationActivityTimeline'
+import { ConversationMethod } from '../components/conversations/ConversationMethod'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle'
-import { ConversationComposer } from '../components/ConversationComposer'
-import { SavedAttachmentPreview } from '../components/ConversationSupport'
-import { AttachmentPreview } from '../components/AttachmentPreview'
-import { useSupportingPanel } from '../components/supportingPanelContext'
-import GitDiff from '../components/GitDiff'
+import { ConversationComposer } from '../components/conversations/ConversationComposer'
+import { SavedAttachmentPreview } from '../components/conversations/ConversationSupport'
+import { AttachmentPreview } from '../components/conversations/AttachmentPreview'
+import { useSupportingPanel } from '../components/workspace/supportingPanelContext'
+import { GitDiff } from '../components/GitDiff'
 import { parseGitDiff } from '../utils/parseGitDiff'
 import { formatMessageTimestamp } from '../utils/formatMessageTimestamp'
 import type { Project } from '../../../shared/projects'
 import type { WorkItemData } from '../../../shared/projects'
+import { buttonClass } from '../components/controlClasses'
 
 const savedScrollSchema = z.number().nullable()
 const savedTargetSchema = conversationModelTargetSchema.nullable()
@@ -266,7 +270,7 @@ function TurnDiff({
           </Text>
           <DiffCounts added={added} removed={removed} />
         </Group>
-        <Button className="!bg-foreground !text-background" onClick={() => onOpen(diff)} size="xs">
+        <Button className={buttonClass} onClick={() => onOpen(diff)} size="xs">
           Open diff
         </Button>
       </Group>

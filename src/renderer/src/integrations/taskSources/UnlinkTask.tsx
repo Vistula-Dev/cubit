@@ -2,7 +2,7 @@ import { useTaskSource } from './TaskSourceContext'
 import { ActionIcon, Button, Group, Modal, Stack, Text, Tooltip } from '@mantine/core'
 import { LinkBreakIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import { useTabActive } from '../../components/tabContext'
+import { useTabActive } from '../../components/workspace/tabContext'
 import { buttonClass, secondaryClass } from '../../components/controlClasses'
 import type { TaskSourceControls } from './useTaskSourceControls'
 

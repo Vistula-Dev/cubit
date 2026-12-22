@@ -1,9 +1,10 @@
 import { Button, Code, Group, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, GithubLogoIcon } from '@phosphor-icons/react'
 import type { GitHubAccount, GitHubReply } from '../../../../shared/integrations/github/contracts'
-import { githubButtonClass, githubSecondaryButtonClass, useGitHubResource } from './useGitHub'
+import { useGitHubResource } from './useGitHub'
 import { GitHubSignIn } from './GitHubSignIn'
 import { IntegrationAccountCard } from '../IntegrationAccountCard'
+import { buttonClass, secondaryClass } from '../../components/controlClasses'
 
 function GitHubCliAccount({ account }: { account: GitHubAccount }): React.JSX.Element {
   return (
@@ -31,7 +32,7 @@ function GitHubCliStatus({
           href="https://cli.github.com/"
           target="_blank"
           rel="noreferrer"
-          className={githubButtonClass}
+          className={buttonClass}
         >
           Install GitHub CLI
         </Button>
@@ -77,7 +78,7 @@ export function GitHubAccountDetails({
         <Button
           size="compact-xs"
           aria-label="Refresh GitHub connection"
-          className={githubSecondaryButtonClass}
+          className={secondaryClass}
           leftSection={<ArrowClockwiseIcon size={14} aria-hidden />}
           onClick={() => void check()}
         >

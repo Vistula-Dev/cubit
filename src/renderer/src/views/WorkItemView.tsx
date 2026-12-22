@@ -1,23 +1,27 @@
 import { TaskSourceContext } from '../integrations/taskSources/TaskSourceContext'
 import { IssueBrowser } from '../integrations/github/IssueBrowser'
-import WorkItemSource from '../components/WorkItemSource'
-import { DiagnosticExport } from '../components/DiagnosticExport'
-import { StartPlanningModal } from '../components/StartPlanningModal'
+import { WorkItemSource } from '../components/workItems/WorkItemSource'
+import { DiagnosticExport } from '../components/diagnostics/DiagnosticExport'
+import { StartPlanningModal } from '../components/conversations/StartPlanningModal'
 import { TaskSourceWorkItem } from '../integrations/taskSources/TaskSourceWorkItem'
 import { PublicationControls } from '../integrations/taskSources/PublicationControls'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
-import { WorkItemContentFields } from '../components/WorkItemContentFields'
+import { WorkItemContentFields } from '../components/workItems/WorkItemContentFields'
 import { Button, Stack, Text, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
-import { WorkItemAssistanceToggle } from '@renderer/components/WorkItemAssistanceToggle'
-import { WorkItemTimeline } from '@renderer/components/WorkItemTimeline'
+import { WorkItemAssistanceToggle } from '@renderer/components/workItems/WorkItemAssistanceToggle'
+import { WorkItemTimeline } from '@renderer/components/workItems/WorkItemTimeline'
 import {
   WorkItemConversations,
   type WorkItemConversationIds
-} from '@renderer/components/WorkItemConversations'
+} from '@renderer/components/workItems/WorkItemConversations'
 import type { WorkItem } from '@renderer/models/WorkItem'
 import { useState } from 'react'
-import { useWorkItemEditor, type WorkItemDraft, type WorkItemEditor } from './useWorkItemEditor'
+import {
+  useWorkItemEditor,
+  type WorkItemDraft,
+  type WorkItemEditor
+} from '../components/workItems/useWorkItemEditor'
 
 interface WorkItemViewProps {
   onOpenIdea: (ideaId: string) => void

@@ -9,7 +9,7 @@ import {
 } from '@phosphor-icons/react'
 import type { ReactNode } from 'react'
 import { mappedTaskStatus } from '../../../../shared/taskSources'
-import { WorkItemContentFields } from '../../components/WorkItemContentFields'
+import { WorkItemContentFields } from '../../components/workItems/WorkItemContentFields'
 import type { WorkItem } from '../../models/WorkItem'
 import { TaskNotice } from './TaskSourceNotices'
 import { useTaskSourceEditor, type TaskSourceEditor } from './useTaskSourceEditor'
