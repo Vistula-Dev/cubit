@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { unavailableMessage, useTrackedRequest } from '../../utils/useTrackedRequest'
 import type { GitHubReply, GitHubRequest } from '../../../../shared/integrations/github/contracts'
 
 export function useGitHubResource<Request extends GitHubRequest>(
@@ -19,7 +20,7 @@ export function useGitHubResource<Request extends GitHubRequest>(
     try {
       reply = await window.api.integrations.github.request(JSON.parse(key) as Request)
     } catch {
-      reply = { ok: false, error: 'GitHub integration is unavailable. Restart Cubit and retry.' }
+      reply = { ok: false, error: unavailableMessage }
     }
     if (current === sequence.current) setResult({ key, reply })
   }, [key])
@@ -47,27 +48,16 @@ export function useGitHubResource<Request extends GitHubRequest>(
 
 export function useGitHubAction(): {
   busy: boolean
-  error: string
-  run: <Request extends GitHubRequest>(request: Request) => Promise<GitHubReply<Request['action']>>
-} {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const run = async <Request extends GitHubRequest>(
+  error: string | null
+  /** Resolves with the reply, or with null when the request failed and `error` says why. */
+  run: <Request extends GitHubRequest>(
     request: Request
-  ): Promise<GitHubReply<Request['action']>> => {
-    setBusy(true)
-    setError('')
-    try {
-      const reply = await window.api.integrations.github.request(request)
-      if (!reply.ok) setError(reply.error)
-      return reply
-    } catch {
-      const error = 'GitHub action could not complete. Refresh before retrying.'
-      setError(error)
-      return { ok: false, error }
-    } finally {
-      setBusy(false)
-    }
+  ) => Promise<Extract<GitHubReply<Request['action']>, { ok: true }> | null>
+} {
+  const { busy, error, track } = useTrackedRequest()
+  return {
+    busy,
+    error,
+    run: (request) => track(() => window.api.integrations.github.request(request))
   }
-  return { busy, error, run }
 }

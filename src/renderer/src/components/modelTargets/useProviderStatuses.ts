@@ -1,3 +1,4 @@
+import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useCallback, useEffect, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
 import type { ProviderRequest, ProviderStatus } from '../../../../shared/providers'
@@ -20,7 +21,7 @@ export function useProviderStatuses(enabled = true): ProviderStatuses {
       setStatuses(reply.statuses)
       return replyError(reply)
     } catch {
-      return 'Provider controls are unavailable. Open this application in Electron.'
+      return unavailableMessage
     }
   }, [])
   const send = useCallback(
@@ -31,12 +32,9 @@ export function useProviderStatuses(enabled = true): ProviderStatuses {
     if (!enabled) return
     // A poll must not clear the error of the last command.
     const poll = (): void => void request({ action: 'state' }).then(setPollError)
-    const initial = setTimeout(poll, 0)
+    poll()
     const timer = setInterval(poll, 1000)
-    return () => {
-      clearTimeout(initial)
-      clearInterval(timer)
-    }
+    return () => clearInterval(timer)
   }, [enabled, request])
   return { statuses, error: error ?? pollError, send }
 }

@@ -1,3 +1,4 @@
+import { latestTimelineEntry } from '../../../shared/workItemTimeline.ts'
 import { randomUUID } from 'node:crypto'
 import {
   conversationTitleFromPrompt,
@@ -182,8 +183,8 @@ export class PlanningWorkflow {
     const { store, methods } = this.context
     const conversation = session.projection()
     const item = await store.item(workItemId)
-    const previous = item.timeline.findLast(({ type }) => type === 'planning_requested')
-    if (!canRestartMethod(conversation, item) || previous?.type !== 'planning_requested')
+    const previous = latestTimelineEntry(item.timeline, 'planning_requested')
+    if (!canRestartMethod(conversation, item) || !previous)
       throw new SkillMethodError('Planning cannot restart at the current Stage.')
     methods.unblock(session.id)
     if (item.executionInput) await this.replacePlanningMethod(session, item.id, item.executionInput)

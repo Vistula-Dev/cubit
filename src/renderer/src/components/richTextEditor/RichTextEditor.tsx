@@ -1,3 +1,4 @@
+import { isMac } from '../../utils/platform'
 import { EditorContent, useEditor, useEditorState, type Editor } from '@tiptap/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ReactMarkdown from 'react-markdown'
@@ -86,8 +87,7 @@ interface EditorToolbarAction {
   shortcut?: string
 }
 
-const modifierKey =
-  typeof navigator !== 'undefined' && /Mac/.test(navigator.userAgent) ? 'Cmd' : 'Ctrl'
+const modifierKey = isMac ? 'Cmd' : 'Ctrl'
 const tooltipStyles = {
   tooltip: {
     backgroundColor: 'var(--color-background-secondary)',

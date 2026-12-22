@@ -15,7 +15,7 @@ function ImportTaskInput({
   onPreview: (preview: LinkPreview | null) => void
 }): React.JSX.Element {
   const [value, setValue] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const load = async (): Promise<void> => {
     const taskId = parseClickUpTask(value)
     if (!taskId) {
@@ -38,7 +38,7 @@ function ImportTaskInput({
         onChange={(event) => {
           setValue(event.currentTarget.value)
           onPreview(null)
-          setError('')
+          setError(null)
         }}
       />
       <Button

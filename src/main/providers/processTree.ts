@@ -28,7 +28,6 @@ export function spawnProviderProcess(
   return child
 }
 
-/** Terminates a spawned provider process and its entire child process tree. */
 export async function terminateProcessTree(
   child: ChildProcessWithoutNullStreams,
   ended: () => boolean,

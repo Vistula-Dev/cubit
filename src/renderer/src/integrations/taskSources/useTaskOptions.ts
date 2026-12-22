@@ -5,11 +5,11 @@ import type { TaskItem } from './metadataDraft'
 
 export function useTaskOptions(item: TaskItem): {
   options: TaskEditOptions | null
-  error: string
+  error: string | null
   refresh: () => void
 } {
   const [options, setOptions] = useState<TaskEditOptions | null>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     let active = true
@@ -19,7 +19,7 @@ export function useTaskOptions(item: TaskItem): {
         if (!active) return
         if (reply.ok) {
           setOptions(reply.taskOptions)
-          setError('')
+          setError(null)
         } else {
           setOptions(null)
           setError(reply.error)

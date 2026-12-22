@@ -1,3 +1,4 @@
+import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
 import {
@@ -54,6 +55,11 @@ export function useConversation(
   onConversationChange: (selection: ConversationSelection) => void
 ): ConversationController {
   const [conversation, setConversation] = useState<Conversation | null>(null)
+  const [openId, setOpenId] = useState(conversationId)
+  if (openId !== conversationId) {
+    setOpenId(conversationId)
+    if (conversation?.id !== conversationId) setConversation(null)
+  }
   const currentConversation = useRef(conversation)
   const selectionChanged = useRef(onConversationChange)
   useEffect(() => {
@@ -80,29 +86,20 @@ export function useConversation(
       }
       return null
     } catch {
-      const failure = 'Conversation controls are unavailable. Restart Cubit and retry.'
+      const failure = unavailableMessage
       setError(failure)
       return failure
     }
   }, [])
 
   useEffect(() => {
-    const reset = setTimeout(() => {
-      setConversation((current) => (current?.id === conversationId ? current : null))
-    }, 0)
     const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
       if (next.id === conversationId || (next.projectId === projectId && creatingRef.current))
         setConversation(next)
     })
-    const initial = setTimeout(() => {
-      if (conversationId && currentConversation.current?.id !== conversationId)
-        void request({ action: 'read', conversationId })
-    }, 0)
-    return () => {
-      clearTimeout(reset)
-      clearTimeout(initial)
-      unsubscribe()
-    }
+    if (conversationId && currentConversation.current?.id !== conversationId)
+      void request({ action: 'read', conversationId })
+    return unsubscribe
   }, [conversationId, projectId, request])
 
   const respondToPermission = useCallback(
@@ -130,7 +127,8 @@ export function useConversation(
       else setDraftTarget(target)
     },
     send: (prompt, options) => {
-      if (!projectId && !conversationId) return Promise.resolve(null)
+      if (!projectId && !conversationId)
+        return Promise.resolve('Select a Project before sending a message.')
       const selectedId = conversationId ?? conversation?.id
       creatingRef.current = !selectedId
       return request(

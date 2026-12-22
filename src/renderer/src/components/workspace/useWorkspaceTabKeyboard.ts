@@ -16,7 +16,6 @@ interface Shortcut {
   tabs: WorkspaceTabs
   /** Ctrl, or Command on macOS. */
   command: boolean
-  /** The active tab. */
   id: string | null
 }
 

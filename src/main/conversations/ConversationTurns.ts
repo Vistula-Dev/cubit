@@ -1,3 +1,4 @@
+import { latestTimelineEntry } from '../../shared/workItemTimeline.ts'
 import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
 import type {
   Conversation,
@@ -161,7 +162,6 @@ export class ConversationTurns {
         runs.claim(subject.run.id)
         await runs.reopen(session, subject.item.id, subject.run)
       }
-      const estimate = item?.timeline.findLast(({ type }) => type === 'planning_started')
       await session.send({
         prompt: request.prompt,
         cwd,
@@ -173,7 +173,8 @@ export class ConversationTurns {
         executionInput: run ? run.executionInput : item?.executionInput,
         developerInstructions: this.instructions(subject, conversation),
         planningIsAbsurd:
-          estimate?.type === 'planning_started' && estimate.payload.difficulty === 'absurd',
+          !!item &&
+          latestTimelineEntry(item.timeline, 'planning_started')?.payload.difficulty === 'absurd',
         attachments: request.attachments,
         attachmentPolicy,
         saveAttachments: (turnId, attachments) =>

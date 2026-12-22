@@ -7,7 +7,11 @@ import type {
 import type { ConversationTurn } from './conversations.ts'
 import type { WorkItemData } from './projects.ts'
 import type { ExecutionInput } from './executionInput.ts'
-import { getCurrentWorkItemTimeline } from './workItemTimeline.ts'
+import {
+  getCurrentWorkItemTimeline,
+  latestTimelineEntry,
+  type WorkItemTimelineEntry
+} from './workItemTimeline.ts'
 
 export interface AcceptedPlan {
   id: string
@@ -71,16 +75,16 @@ export function getPlanningProposal(
   for (const turn of conversation?.turns.toReversed() ?? []) {
     if (workItem.executionInput && turn.executionInput?.id !== workItem.executionInput.id) continue
     if (turn.status !== 'completed' || (requestedAt && turn.createdAt < requestedAt)) continue
-    const estimate = current.findLast((entry) => entry.type === 'planning_started')
     const readyEntry = current.findLast(
-      (entry) => entry.type === 'implementation_plan_ready' && entry.conversationTurnId === turn.id
+      (entry): entry is Extract<WorkItemTimelineEntry, { type: 'implementation_plan_ready' }> =>
+        entry.type === 'implementation_plan_ready' && entry.conversationTurnId === turn.id
     )
     const content =
-      (readyEntry?.type === 'implementation_plan_ready' ? readyEntry.payload : undefined) ??
+      readyEntry?.payload ??
       turn.implementationPlan ??
       extractImplementationPlan(
         turn.assistantText,
-        estimate?.type === 'planning_started' && estimate.payload.difficulty === 'absurd'
+        latestTimelineEntry(current, 'planning_started')?.payload.difficulty === 'absurd'
       )
     if (content) {
       proposal = { id: turn.id, content }

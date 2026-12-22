@@ -29,6 +29,7 @@ function useReviewChanges(
     if (reply) setPrompt(reply.implementationChangePrompt)
   }, [conversationId, run])
   useEffect(() => {
+    // Generating costs a Turn, so a mount that React repeats at once must not start two.
     const timer = setTimeout(() => void generate(), 0)
     return () => clearTimeout(timer)
   }, [generate])

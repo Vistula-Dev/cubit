@@ -130,10 +130,7 @@ function useCheckedProviders(): ReturnType<typeof useProviderStatuses> {
   const providers = useProviderStatuses()
   const { send } = providers
   useEffect(() => {
-    const initial = setTimeout(() => {
-      for (const id of providerIds) void send({ action: 'refresh', id })
-    }, 0)
-    return () => clearTimeout(initial)
+    for (const id of providerIds) void send({ action: 'refresh', id })
   }, [send])
   return providers
 }
@@ -214,8 +211,7 @@ export default function ConversationView({
         )}
         {!active && resultActions}
         <ConversationComposer
-          implementation={governed}
-          review={stage === 'review'}
+          stage={stage}
           active={busy}
           advisory={advisory}
           blocked={modelBlocked || planningBlocked}

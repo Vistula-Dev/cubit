@@ -1,3 +1,4 @@
+import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useEffect, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
 import type {
@@ -11,8 +12,6 @@ import { toWorkItem, type WorkItem } from '../../models/WorkItem'
 import type { ProjectDraft } from './useProjectEditor'
 import type { WorkItemDraft } from '../workItems/useWorkItemEditor'
 import type { CreateProject } from './NewProjectModal'
-
-const unavailable = 'Project controls are unavailable. Open this application in Electron.'
 
 export interface ProjectsState {
   createProject: CreateProject
@@ -55,7 +54,7 @@ export function useProjects(): ProjectsState {
       if (reply.ok) applyReply(reply)
       return reply
     } catch {
-      return { ok: false, error: unavailable }
+      return { ok: false, error: unavailableMessage }
     }
   }
 

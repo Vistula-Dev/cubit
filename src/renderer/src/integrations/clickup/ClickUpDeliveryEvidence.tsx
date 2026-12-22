@@ -1,3 +1,4 @@
+import { replyError } from '../../../../shared/actionReply'
 import { Button, Group, Select, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import type { DeliveryPreview } from '../../../../shared/integrations/taskSources/publication'
@@ -101,7 +102,7 @@ function DeliveryForm({
       ?.binding?.lists.find(({ id }) => id === item.task.listId)?.statuses ?? []
   const [status, setStatus] = useState<string | null>(null)
   const [preview, setPreview] = useState<DeliveryPreview | null>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const load = async (): Promise<void> => {
     const reply = await controls.track(() =>
       window.api.integrations.clickup.request({
@@ -110,7 +111,7 @@ function DeliveryForm({
         status
       })
     )
-    setError(reply.ok ? '' : reply.error)
+    setError(replyError(reply))
     if (reply.ok) setPreview(reply.deliveryPreview)
   }
   if (preview)

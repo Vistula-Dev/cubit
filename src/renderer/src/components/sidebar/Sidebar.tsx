@@ -1,3 +1,4 @@
+import { isMac } from '../../utils/platform'
 import { IconButton } from '../IconButton'
 import { savedNumber } from '../../utils/savedValues'
 import { Group, TextInput } from '@mantine/core'
@@ -35,7 +36,7 @@ function SidebarSearch({
     <Group gap="xs" wrap="nowrap">
       <TextInput
         aria-label="Search"
-        aria-keyshortcuts={navigator.platform.startsWith('Mac') ? 'Meta+P' : 'Control+P'}
+        aria-keyshortcuts={isMac ? 'Meta+P' : 'Control+P'}
         className="min-w-0 flex-1"
         classNames={{ input: '!border-foreground-secondary/40 !bg-background !text-foreground' }}
         leftSection={<MagnifyingGlassIcon aria-hidden size={14} />}

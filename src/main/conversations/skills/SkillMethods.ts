@@ -182,8 +182,8 @@ export class SkillMethods {
     tools: string[] = this.runtimeTools(catalog)
   ): Promise<{ slots: SkillSlot[]; errors: string[] }> {
     try {
-      const { selected, slots } = await this.collect(skill, catalog, tools)
-      return { slots, errors: selected.length ? [] : ['Skill has no method content.'] }
+      const { slots } = await this.collect(skill, catalog, tools)
+      return { slots, errors: [] }
     } catch (error) {
       return {
         slots: [],

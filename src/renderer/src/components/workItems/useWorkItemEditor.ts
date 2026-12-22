@@ -70,11 +70,7 @@ export function useWorkItemEditor(
     const result: Promise<string | null> = (queue.current ?? Promise.resolve(null))
       .then(async () => {
         if (!next.name) return 'Work item name is required'
-        try {
-          return await onEdit(next)
-        } catch {
-          return 'Work item could not be saved. Try again.'
-        }
+        return onEdit(next)
       })
       .then((message) => {
         setError(message)

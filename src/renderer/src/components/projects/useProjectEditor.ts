@@ -67,11 +67,7 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
         if (!next.name) return 'Project name is required'
         if (next.checks.some((check) => !check.name.trim() || !check.script.trim()))
           return 'Each check needs a name and a shell script'
-        try {
-          return await onEdit(next)
-        } catch {
-          return 'Project could not be saved. Try again.'
-        }
+        return onEdit(next)
       })
       .then((message) => {
         setError(message)

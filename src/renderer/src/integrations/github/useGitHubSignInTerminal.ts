@@ -6,10 +6,10 @@ import { useSettings } from '../../components/settings/useSettings'
 
 export function useGitHubSignInTerminal(onFinished: () => void): {
   host: React.RefObject<HTMLDivElement | null>
-  error: string
+  error: string | null
 } {
   const host = useRef<HTMLDivElement>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const {
     reply: { settings }
   } = useSettings()

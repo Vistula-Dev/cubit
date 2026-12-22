@@ -220,7 +220,7 @@ interface IssueBrowserProps {
 interface BrowserResponse {
   key: string
   result: IssuePage | null
-  error: string
+  error: string | null
 }
 interface BrowserSession {
   controls: TaskSourceControls
@@ -229,7 +229,7 @@ interface BrowserSession {
   result: IssuePage | null
   preview: LinkPreview | null
   busy: boolean
-  error: string
+  error: string | null
   selectRepository: (id: string | null) => void
   search: (filters: BrowserFilters) => void
   selectPage: (page: number) => void
@@ -247,7 +247,7 @@ function useIssueBrowserSession({ projectId, workItemId }: IssueBrowserProps): B
   const [page, setPage] = useState(1)
   const [response, setResponse] = useState<BrowserResponse | null>(null)
   const [preview, setPreview] = useState<LinkPreview | null>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const key = JSON.stringify([projectId, selectedId, filters, page])
   useEffect(() => {
     if (!selectedId) return
@@ -258,7 +258,7 @@ function useIssueBrowserSession({ projectId, workItemId }: IssueBrowserProps): B
         if (!active) return
         setResponse(
           reply.ok
-            ? { key, result: reply.browser, error: '' }
+            ? { key, result: reply.browser, error: null }
             : { key, result: null, error: reply.error }
         )
       })
@@ -276,7 +276,7 @@ function useIssueBrowserSession({ projectId, workItemId }: IssueBrowserProps): B
   }, [projectId, selectedId, filters, page, key])
   const loadPreview = async (id: string): Promise<void> => {
     setPreview(null)
-    setError('')
+    setError(null)
     const reply = await controls.run({ action: 'previewLink', projectId, workItemId, taskId: id })
     if (reply.ok) setPreview(reply.linkPreview)
   }
@@ -287,7 +287,7 @@ function useIssueBrowserSession({ projectId, workItemId }: IssueBrowserProps): B
     preview,
     busy: Boolean(selectedId && response?.key !== key) || controls.busy,
     result: response?.key === key ? response.result : null,
-    error: error || controls.error || (response?.key === key ? response.error : ''),
+    error: error ?? controls.error ?? (response?.key === key ? response.error : null),
     selectRepository: (id) => {
       setRepositoryId(id)
       setPage(1)

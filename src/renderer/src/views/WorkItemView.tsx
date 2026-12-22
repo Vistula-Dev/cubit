@@ -63,7 +63,6 @@ function usePlanningConversation(
         if (conversationId) onOpenConversation(conversationId)
         else setModalOpened(true)
       })
-      .catch(() => setConversationError('Conversation controls are unavailable.'))
       .finally(() => setOpening(false))
   }
   return {

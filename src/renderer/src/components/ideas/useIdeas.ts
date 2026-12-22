@@ -1,3 +1,4 @@
+import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useCallback, useEffect, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
 import type { Idea, IdeaReply, IdeaRequest } from '../../../../shared/ideas'
@@ -20,32 +21,25 @@ export function useIdeas(): IdeaState {
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const request = useCallback(
-    async <Request extends IdeaRequest>(
-      input: Request
-    ): Promise<SuccessfulReply<Request> | null> => {
-      try {
-        const reply = await window.api.ideas.request(input)
-        setError(replyError(reply))
-        if (!reply.ok) return null
-        setIdeas(reply.ideas)
-        setLoaded(true)
-        return reply as SuccessfulReply<Request>
-      } catch {
-        setError('Idea controls are unavailable. Restart Cubit and retry.')
-        return null
-      }
-    },
+    <Request extends IdeaRequest>(input: Request): Promise<SuccessfulReply<Request> | null> =>
+      window.api.ideas
+        .request(input)
+        .catch(() => ({ ok: false, error: unavailableMessage }) as const)
+        .then((reply) => {
+          setError(replyError(reply))
+          if (!reply.ok) return null
+          setIdeas(reply.ideas)
+          setLoaded(true)
+          return reply as SuccessfulReply<Request>
+        }),
     []
   )
   useEffect(() => {
     const unsubscribe = window.api.ideas.onChanged((reply) => {
       if (reply.ok) setIdeas(reply.ideas)
     })
-    const initial = setTimeout(() => void request({ action: 'state' }), 0)
-    return () => {
-      clearTimeout(initial)
-      unsubscribe()
-    }
+    void request({ action: 'state' })
+    return unsubscribe
   }, [request])
   return { ideas, loaded, error, request }
 }

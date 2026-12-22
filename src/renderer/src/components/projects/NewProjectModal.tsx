@@ -117,8 +117,6 @@ function useProjectCreation({
       })
       if (failure) setError(failure)
       else onCreated()
-    } catch {
-      setError('Project creation failed. Please try again.')
     } finally {
       setCreating(false)
     }

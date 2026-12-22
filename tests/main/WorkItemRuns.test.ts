@@ -16,7 +16,7 @@ import {
 
 after(removeTemporaryPersistence)
 
-const limitMessage = 'Implementation Run exceeded its wall-clock limit.'
+const limitMessage = 'Run exceeded its wall-clock limit.'
 
 interface RunFixture {
   runs: WorkItemRuns

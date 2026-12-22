@@ -124,7 +124,7 @@ function PullRequestResults({
       workItemId: props.workItemId,
       number: selected.number
     })
-    if (reply.ok) {
+    if (reply) {
       props.onLinked()
       props.onClose()
     }

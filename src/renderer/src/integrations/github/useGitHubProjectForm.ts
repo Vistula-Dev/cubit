@@ -17,7 +17,7 @@ export interface GitHubProjectForm {
   discovery: ReturnType<typeof useGitHubRepository>
   ready: boolean
   busy: boolean
-  error: string
+  error: string | null
   selectRemote: (value: string | null) => void
   selectBranch: (value: string | null) => void
   requestSave: () => void
@@ -58,7 +58,7 @@ export function useGitHubProjectForm({
       remote: remote!,
       baseBranch: baseBranch!
     })
-    if (result.ok) onSaved(true)
+    if (result) onSaved(true)
   }
   useEffect(() => {
     if (!requested || !ready || action.busy) return
@@ -71,7 +71,7 @@ export function useGitHubProjectForm({
   const disconnect = async (): Promise<void> => {
     setRequested(false)
     const result = await action.run({ action: 'unbind', projectId })
-    if (result.ok) {
+    if (result) {
       setRemote(null)
       setSelection(null)
       onSaved(false)

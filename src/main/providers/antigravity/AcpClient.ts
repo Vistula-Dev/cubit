@@ -42,10 +42,7 @@ export interface AcpClientOptions {
   onExit: () => void
 }
 
-/**
- * JSON-RPC 2.0 stdio transport for Antigravity (`agy acp`).
- * Handles standard JSON-RPC 2.0 envelopes and server-to-client requests.
- */
+/** JSON-RPC 2.0 stdio transport for Antigravity (`agy acp`). */
 export class AcpClient {
   private readonly child: ProviderChild
   private readonly onMessage: AcpMessageHandler

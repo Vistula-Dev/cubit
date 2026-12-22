@@ -382,7 +382,6 @@ function useBreakdownEditor(
   const change = (next: BreakdownContent): void => {
     markDirty()
     setEdited(next)
-    setDirty(true)
     setVersion((value) => value + 1)
   }
   const discard = (): void => {

@@ -197,7 +197,7 @@ function BrowserContent({
   onHistory,
   view
 }: {
-  error: string
+  error: string | null
   url: string
   onUrl: (url: string) => void
   onError: (error: string) => void
@@ -224,7 +224,7 @@ function BrowserContent({
 export function WorkspaceBrowser({ initialUrl = '' }: { initialUrl?: string }): React.JSX.Element {
   const [address, setAddress] = useState(initialUrl)
   const [url, setUrl] = useState(initialUrl)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const [history, setHistory] = useState<BrowserHistory>({
     ready: false,
     back: false,
@@ -237,7 +237,7 @@ export function WorkspaceBrowser({ initialUrl = '' }: { initialUrl?: string }): 
       const target = new URL(address.includes('://') ? address : `http://${address}`)
       if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password)
         throw new Error()
-      setError('')
+      setError(null)
       setUrl(target.href)
     } catch {
       setError('Enter an HTTP or HTTPS address.')
@@ -246,7 +246,7 @@ export function WorkspaceBrowser({ initialUrl = '' }: { initialUrl?: string }): 
   return (
     <Stack gap="xs">
       <BrowserAddress address={address} onAddress={setAddress} onNavigate={navigate} />
-      <BrowserActions view={view} history={history} onReload={() => setError('')} />
+      <BrowserActions view={view} history={history} onReload={() => setError(null)} />
       <BrowserContent
         error={error}
         url={url}

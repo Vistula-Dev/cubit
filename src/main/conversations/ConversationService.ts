@@ -34,7 +34,7 @@ import type { WorkflowContext } from './workflows/WorkflowContext.ts'
 type Action = ConversationRequest['action']
 type RequestFor<A extends Action> = Extract<ConversationRequest, { action: A }>
 
-/** Actions that move a Work Item forward, for which its prerequisites must be delivered. */
+/** Actions that move a Work Item forward, which bring its linked task up to date and check its Workspace first. */
 const executionActions: ReadonlySet<Action> = new Set([
   'startPlanning',
   'acceptPlanning',

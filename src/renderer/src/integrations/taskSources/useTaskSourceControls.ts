@@ -1,3 +1,5 @@
+import { replyError } from '../../../../shared/actionReply'
+import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   TaskSourceAPI,
@@ -6,13 +8,12 @@ import type {
 import type { TaskSourceVendor } from '../../../../shared/integrations/taskSources/externalTask'
 import { useTaskSource } from './taskSourceContext'
 
-const unavailable = 'Tracker controls unavailable. Restart Cubit and retry.'
 type Failure = { ok: false; error: string }
 
 export interface TaskSourceControls {
   snapshot: TaskSourceSnapshot | null
   busy: boolean
-  error: string
+  error: string | null
   run: TaskSourceAPI['request']
   /** Shows the progress and outcome of a request that only one vendor answers. */
   track: <Reply extends ({ ok: true } & TaskSourceSnapshot) | Failure>(
@@ -30,7 +31,7 @@ export function useTaskSourceControls(named?: TaskSourceVendor): TaskSourceContr
   const api = taskSourceAPI(useTaskSource(named).vendor)
   const [snapshot, setSnapshot] = useState<TaskSourceSnapshot | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | null>(null)
   // Only the newest request may replace the snapshot.
   const sequence = useRef(0)
   const track = useCallback<TaskSourceControls['track']>(async (request) => {
@@ -39,11 +40,11 @@ export function useTaskSourceControls(named?: TaskSourceVendor): TaskSourceContr
     try {
       const reply = await request()
       if (reply.ok && current === sequence.current) setSnapshot(reply)
-      setError(reply.ok ? '' : reply.error)
+      setError(replyError(reply))
       return reply
     } catch {
-      setError(unavailable)
-      return { ok: false, error: unavailable }
+      setError(unavailableMessage)
+      return { ok: false, error: unavailableMessage }
     } finally {
       setBusy(false)
     }
@@ -64,7 +65,7 @@ export function useTaskSourceControls(named?: TaskSourceVendor): TaskSourceContr
           else setError(reply.error)
         })
         .catch(() => {
-          if (active) setError(unavailable)
+          if (active) setError(unavailableMessage)
         })
     }
     load()

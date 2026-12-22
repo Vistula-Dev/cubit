@@ -59,7 +59,7 @@ export function reconcileTask(item: LinkedItem, task: RemoteTask): LinkedItem {
           : assigned
             ? 'assigned'
             : 'unassigned',
-      keptAssignment: assigned ? null : acknowledged ? assignment(task) : null,
+      keptAssignment: !assigned && acknowledged ? assignment(task) : null,
       notice: moved
         ? 'This task moved to another List. Review the destination before continuing.'
         : item.externalTask.availability === 'conflict'

@@ -1,8 +1,8 @@
-import { replyError } from '../../../../shared/actionReply'
 import { Badge, Button, Group, Select, Stack, Text, Paper } from '@mantine/core'
 import { ArrowClockwiseIcon, LockSimpleIcon } from '@phosphor-icons/react'
 import { ProjectSkillCatalog, SkillDisclosure, SkillStatus } from './ProjectSkillCatalog'
 import { useEffect, useState } from 'react'
+import { unavailableMessage, useTrackedRequest } from '../../utils/useTrackedRequest'
 import type { ConversationReply, ConversationRequest } from '../../../../shared/conversations'
 import {
   presetSteps,
@@ -269,8 +269,8 @@ interface ProjectPresetEditor {
 
 function useProjectSkillPreset(projectId: string): ProjectPresetEditor {
   const [data, setData] = useState<PresetReply | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const { busy, error, track } = useTrackedRequest()
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
     let cancelled = false
@@ -280,11 +280,11 @@ function useProjectSkillPreset(projectId: string): ProjectPresetEditor {
         if (cancelled) return
         if (reply.ok) {
           setData(reply)
-          setError(null)
-        } else setError(reply.error)
+          setLoadError(null)
+        } else setLoadError(reply.error)
       })
       .catch(() => {
-        if (!cancelled) setError('Preset could not be loaded.')
+        if (!cancelled) setLoadError(unavailableMessage)
       })
     return () => {
       cancelled = true
@@ -295,24 +295,18 @@ function useProjectSkillPreset(projectId: string): ProjectPresetEditor {
       | { action: 'selectPresetSkill'; slot: PrescribedStep['slot']; skillId: string }
       | { action: 'selectPreset'; name: SkillPresetName }
   ): Promise<void> => {
-    setBusy(true)
-    try {
-      const reply = await window.api.conversations.request({
+    const reply = await track(() =>
+      window.api.conversations.request({
         ...change,
         projectId,
         revision: data?.presetConfigured ? data.preset.revision : 0
       } satisfies ConversationRequest)
-      setError(replyError(reply))
-      if (reply.ok) setData(reply)
-    } catch {
-      setError('Preset could not be saved.')
-    } finally {
-      setBusy(false)
-    }
+    )
+    if (reply) setData(reply)
   }
   return {
     data,
-    error,
+    error: error ?? loadError,
     busy,
     refresh: () => setRefresh((value) => value + 1),
     select: (slot, skillId) => save({ action: 'selectPresetSkill', slot, skillId }),

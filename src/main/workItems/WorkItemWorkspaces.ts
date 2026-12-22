@@ -64,7 +64,10 @@ export class WorkItemWorkspaces {
     this.hooks = hooks
   }
 
-  /** Brings linked tasks up to date and refuses if a code prerequisite is not in place. */
+  /**
+   * Brings linked tasks up to date and, once the Work Item has a Workspace, refuses if a code
+   * prerequisite is missing from it. `prepare` checks them when it creates the Workspace.
+   */
   async prepareForExecution(workItemId: string): Promise<void> {
     await this.hooks().prepareLinkedTasks(workItemId)
     const item = await this.store.item(workItemId)

@@ -1,3 +1,4 @@
+import type { ConversationStage } from '../ConversationHeader'
 import { Divider, Group, Stack, Text } from '@mantine/core'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
 import { useLayoutEffect, useRef } from 'react'
@@ -30,8 +31,7 @@ const savedPermissionSchema = conversationPermissionSchema.nullable()
 
 interface ComposerProps {
   advisory?: boolean
-  implementation?: boolean
-  review?: boolean
+  stage: ConversationStage
   active: boolean
   blocked: boolean
   defaultPermission: ConversationPermission
@@ -49,15 +49,15 @@ interface ComposerProps {
 
 function useMessagePermission({
   advisory,
-  implementation,
+  stage,
   defaultPermission
-}: Pick<ComposerProps, 'advisory' | 'implementation' | 'defaultPermission'>): [
+}: Pick<ComposerProps, 'advisory' | 'stage' | 'defaultPermission'>): [
   ConversationPermission,
   (permission: ConversationPermission) => void
 ] {
   const [selected, setSelected] = useTabValue('message-permission', savedPermissionSchema, null)
   if (advisory) return ['restricted', setSelected]
-  const allowed = implementation && selected === 'restricted' ? null : selected
+  const allowed = stage !== 'planning' && selected === 'restricted' ? null : selected
   return [allowed ?? defaultPermission, setSelected]
 }
 
@@ -126,8 +126,7 @@ function MessageInput({
 
 function MessageOptions({
   advisory,
-  implementation,
-  review,
+  stage,
   active,
   disabled,
   target,
@@ -137,14 +136,7 @@ function MessageOptions({
   onPermission
 }: Pick<
   ComposerProps,
-  | 'advisory'
-  | 'implementation'
-  | 'review'
-  | 'active'
-  | 'disabled'
-  | 'target'
-  | 'targets'
-  | 'onTarget'
+  'advisory' | 'stage' | 'active' | 'disabled' | 'target' | 'targets' | 'onTarget'
 > & {
   permission: ConversationPermission
   onPermission: (permission: ConversationPermission) => void
@@ -153,7 +145,7 @@ function MessageOptions({
     <Group gap="xs">
       <ModelTargetSelect
         active={active}
-        disabled={disabled || !!review}
+        disabled={disabled || stage === 'review'}
         id="conversation-model-target"
         showLabels={false}
         onSelect={(next) => void onTarget(next)}
@@ -171,7 +163,7 @@ function MessageOptions({
       ) : (
         <PermissionSelect
           permission={permission}
-          allowRestricted={!implementation}
+          allowRestricted={stage === 'planning'}
           disabled={active}
           onChange={onPermission}
         />

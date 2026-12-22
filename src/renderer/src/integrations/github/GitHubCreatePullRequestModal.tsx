@@ -50,7 +50,7 @@ interface PullRequestFormProps extends CreatePullRequestProps {
 
 interface PullRequestCreation {
   busy: boolean
-  error: string
+  error: string | null
   create: (form: HTMLFormElement) => Promise<void>
 }
 
@@ -65,7 +65,7 @@ function usePullRequestCreation(props: PullRequestFormProps): PullRequestCreatio
         workItemId: props.workItemId,
         approval: props.preview.approval
       })
-      if (!pushed.ok) return
+      if (!pushed) return
       props.onPublished()
     }
     const result = await action.run({
@@ -78,7 +78,7 @@ function usePullRequestCreation(props: PullRequestFormProps): PullRequestCreatio
       body: String(fields.get('body') ?? ''),
       draft: fields.has('draft')
     })
-    if (result.ok) {
+    if (result) {
       props.onPublished()
       props.onClose()
     }

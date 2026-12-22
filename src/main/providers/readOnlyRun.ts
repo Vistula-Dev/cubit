@@ -221,33 +221,32 @@ export async function runReadOnly(
     const parsed = readOnlyRunMessageSchema.safeParse(value)
     if (!parsed.success || parsed.data.params.threadId !== threadId) return false
     const message = parsed.data
-    if (message.method === 'error') {
-      if (!active || (active.id && message.params.turnId !== active.id)) return false
-      active.id = message.params.turnId
-      if (!message.params.willRetry) active.failure = message.params.error.message
-      return true
+    const turnId =
+      message.method === 'turn/completed' ? message.params.turn.id : message.params.turnId
+    if (!active || (active.id && turnId !== active.id)) return false
+    active.id = turnId
+    switch (message.method) {
+      case 'error':
+        if (!message.params.willRetry) active.failure = message.params.error.message
+        break
+      case 'turn/completed':
+        active.finish(
+          message.params.turn.status === 'completed'
+            ? undefined
+            : turnFailure(agent, message.params.turn.error?.message ?? active.failure, 'complete')
+        )
+        break
+      case 'item/completed':
+        if (message.params.item.type === 'commandExecution') toolCalls.push(message.params.item)
+        else active.assistantText = message.params.item.text
+        break
+      case 'item/commandExecution/requestApproval':
+        if (readsRepositoryOnly(resolve(input.cwd), message.params)) process.approve(message.id)
+        else process.decline(message.id)
+        break
+      default:
+        process.decline(message.id)
     }
-    if (message.method === 'turn/completed') {
-      if (!active || (active.id && message.params.turn.id !== active.id)) return false
-      active.id = message.params.turn.id
-      active.finish(
-        message.params.turn.status === 'completed'
-          ? undefined
-          : turnFailure(agent, message.params.turn.error?.message ?? active.failure, 'complete')
-      )
-      return true
-    }
-    if (!active || (active.id && message.params.turnId !== active.id)) return false
-    active.id = message.params.turnId
-    if (message.method === 'item/completed') {
-      if (message.params.item.type === 'commandExecution') toolCalls.push(message.params.item)
-      else active.assistantText = message.params.item.text
-      return true
-    }
-    if (message.method === 'item/commandExecution/requestApproval') {
-      if (readsRepositoryOnly(resolve(input.cwd), message.params)) process.approve(message.id)
-      else process.decline(message.id)
-    } else process.decline(message.id)
     return true
   })
 

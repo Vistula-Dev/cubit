@@ -148,9 +148,9 @@ export class WorkItemRuns {
             ? appendToTimeline(recovered, {
                 agentRunId: interrupted.id,
                 type: 'implementation_error',
-                description: 'Implementation Run failed after application restart.',
+                description: 'Run failed after application restart.',
                 payload: {
-                  message: 'Implementation Run interrupted by application restart.',
+                  message: 'Run interrupted by application restart.',
                   terminal: true
                 }
               })
@@ -173,7 +173,7 @@ export class WorkItemRuns {
   }
 
   private async expire(session: RunSession, workItemId: string, runId: string): Promise<void> {
-    const message = 'Implementation Run exceeded its wall-clock limit.'
+    const message = 'Run exceeded its wall-clock limit.'
     try {
       if (session.active) await session.stop(message)
       else {
@@ -205,7 +205,7 @@ export class WorkItemRuns {
         return {
           agentRunId: runId,
           type: activity.status === 'failed' ? 'implementation_error' : 'implementation_warning',
-          description: 'Implementation agent reported a problem.',
+          description: 'The agent reported a problem.',
           payload: { message: activity.detail || activity.title, terminal: false }
         }
       })
@@ -266,7 +266,7 @@ function runFailure(runId: string, message: string): WorkItemTimelineEntryInput 
   return {
     agentRunId: runId,
     type: 'implementation_error',
-    description: 'Implementation Run failed.',
+    description: 'Run failed.',
     payload: { message, terminal: true }
   }
 }

@@ -22,7 +22,7 @@ function BranchPublication({
       workItemId: props.workItemId,
       approval: preview.approval
     })
-    if (reply.ok) {
+    if (reply) {
       props.onPublished()
       props.onClose()
     }

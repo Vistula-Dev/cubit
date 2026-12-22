@@ -4,6 +4,7 @@ import { useState } from 'react'
 import type { WorkItemData } from '../../../../../shared/projects'
 import {
   getCurrentWorkItemTimeline,
+  latestTimelineEntry,
   type WorkItemTimelineEntry
 } from '../../../../../shared/workItemTimeline'
 import { usePlanningStart } from './usePlanningStart'
@@ -56,9 +57,8 @@ export function PlanningEstimate({ workItem }: { workItem: WorkItemData }): Reac
   const timeline = getCurrentWorkItemTimeline(workItem.timeline)
   const requested = timeline.findLastIndex(({ type }) => type === 'planning_requested')
   const events = timeline.slice(Math.max(0, requested))
-  const started = events.findLast((entry) => entry.type === 'planning_started')
-  const failure = events.findLast((entry) => entry.type === 'planning_failed')
-  const estimate = started?.type === 'planning_started' ? started.payload : null
+  const estimate = latestTimelineEntry(events, 'planning_started')?.payload
+  const failure = latestTimelineEntry(events, 'planning_failed')
   const request = timeline[requested]
   return (
     <section
@@ -83,7 +83,7 @@ export function PlanningEstimate({ workItem }: { workItem: WorkItemData }): Reac
           key={request?.id}
           workItemId={workItem.id}
           request={request?.type === 'planning_requested' ? request : undefined}
-          failure={failure?.type === 'planning_failed' ? failure.payload.message : undefined}
+          failure={failure?.payload.message}
         />
       )}
     </section>

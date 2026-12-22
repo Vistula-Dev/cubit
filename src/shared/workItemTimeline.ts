@@ -16,90 +16,6 @@ export const timelineEntryLevels = [
 
 export type TimelineEntryLevel = (typeof timelineEntryLevels)[number]
 
-export const workItemTimelineEntryTypes = [
-  'planning_requested',
-  'planning_started',
-  'planning_failed',
-  'planning_warning',
-  'work_item_created',
-  'execution_proposal_requested',
-  'execution_proposal_ready',
-  'execution_proposal_failed',
-  'implementation_plan_requested',
-  'implementation_plan_ready',
-  'implementation_plan_failed',
-  'implementation_plan_accepted',
-  'implementation_plan_rejected',
-  'git_worktree_created',
-  'implementation_started',
-  'implementation_accepted',
-  'changes_pushed_to_github',
-  'pull_request_created',
-  'pull_request_moved_to_draft',
-  'pull_request_ready_for_review',
-  'pull_request_merged',
-  'pull_request_closed',
-  'task_completed',
-  'review_requested',
-  'review_started',
-  'check_started',
-  'review_prepared',
-  'checks_started',
-  'check_successful',
-  'check_failed',
-  'checks_complete',
-  'implementation_warning',
-  'implementation_error',
-  'moved_to_draft',
-  'moved_to_planning',
-  'moved_to_implementing',
-  'moved_to_review',
-  'moved_to_complete'
-] as const
-
-export type WorkItemTimelineEntryType = (typeof workItemTimelineEntryTypes)[number]
-
-export const workItemTimelineEntryCatalog = {
-  planning_requested: { label: 'Planning Requested', level: 'decision' },
-  planning_started: { label: 'Planning Started', level: 'info' },
-  planning_failed: { label: 'Planning Failed', level: 'error' },
-  planning_warning: { label: 'Planning Warning', level: 'warning' },
-  work_item_created: { label: 'Work Item Created', level: 'fate' },
-  execution_proposal_requested: { label: 'Difficulty Estimate Requested', level: 'decision' },
-  execution_proposal_ready: { label: 'Difficulty Estimate Ready', level: 'info' },
-  execution_proposal_failed: { label: 'Difficulty Estimate Failed', level: 'error' },
-  implementation_plan_requested: { label: 'Implementation Plan Requested', level: 'decision' },
-  implementation_plan_ready: { label: 'Implementation Plan Ready', level: 'info' },
-  implementation_plan_failed: { label: 'Implementation Plan Failed', level: 'error' },
-  implementation_plan_accepted: { label: 'Implementation Plan Accepted', level: 'decision' },
-  implementation_plan_rejected: { label: 'Implementation Plan Rejected', level: 'decision' },
-  git_worktree_created: { label: 'Git Worktree Created', level: 'info' },
-  implementation_started: { label: 'Implementation Started', level: 'decision' },
-  implementation_accepted: { label: 'Implementation Accepted', level: 'decision' },
-  changes_pushed_to_github: { label: 'Changes Pushed to GitHub', level: 'decision' },
-  pull_request_created: { label: 'Pull Request Created', level: 'decision' },
-  pull_request_moved_to_draft: { label: 'Pull Request Moved to Draft', level: 'info' },
-  pull_request_ready_for_review: { label: 'Pull Request Ready for Review', level: 'info' },
-  pull_request_merged: { label: 'Pull Request Merged', level: 'decision' },
-  pull_request_closed: { label: 'Pull Request Closed', level: 'decision' },
-  task_completed: { label: 'Task Completed', level: 'fate' },
-  review_requested: { label: 'Review Requested', level: 'decision' },
-  review_started: { label: 'Review Started', level: 'info' },
-  check_started: { label: 'Check Started', level: 'debug' },
-  review_prepared: { label: 'Review Prepared', level: 'decision' },
-  checks_started: { label: 'Checks Started', level: 'info' },
-  check_successful: { label: 'Check Successful', level: 'debug' },
-  check_failed: { label: 'Check Failed', level: 'debug' },
-  checks_complete: { label: 'Checks Complete', level: 'info' },
-  implementation_warning: { label: 'Implementation Warning', level: 'warning' },
-  implementation_error: { label: 'Implementation Error', level: 'error' },
-  moved_to_draft: { label: 'Moved to Draft', level: 'decision' },
-  moved_to_planning: { label: 'Moved to Planning', level: 'decision' },
-  moved_to_implementing: { label: 'Moved to Implementing', level: 'decision' },
-  moved_to_review: { label: 'Moved to Review', level: 'decision' },
-  moved_to_complete: { label: 'Moved to Complete', level: 'decision' }
-} as const satisfies Record<WorkItemTimelineEntryType, { label: string; level: TimelineEntryLevel }>
-
 const baseEntry = {
   id: z.uuid(),
   timestamp: z.iso.datetime(),
@@ -346,6 +262,50 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
 
 export type WorkItemTimelineEntry = z.infer<typeof workItemTimelineEntrySchema>
 
+export const workItemTimelineEntryCatalog = {
+  planning_requested: { label: 'Planning Requested', level: 'decision' },
+  planning_started: { label: 'Planning Started', level: 'info' },
+  planning_failed: { label: 'Planning Failed', level: 'error' },
+  planning_warning: { label: 'Planning Warning', level: 'warning' },
+  work_item_created: { label: 'Work Item Created', level: 'fate' },
+  execution_proposal_requested: { label: 'Difficulty Estimate Requested', level: 'decision' },
+  execution_proposal_ready: { label: 'Difficulty Estimate Ready', level: 'info' },
+  execution_proposal_failed: { label: 'Difficulty Estimate Failed', level: 'error' },
+  implementation_plan_requested: { label: 'Implementation Plan Requested', level: 'decision' },
+  implementation_plan_ready: { label: 'Implementation Plan Ready', level: 'info' },
+  implementation_plan_failed: { label: 'Implementation Plan Failed', level: 'error' },
+  implementation_plan_accepted: { label: 'Implementation Plan Accepted', level: 'decision' },
+  implementation_plan_rejected: { label: 'Implementation Plan Rejected', level: 'decision' },
+  git_worktree_created: { label: 'Git Worktree Created', level: 'info' },
+  implementation_started: { label: 'Implementation Started', level: 'decision' },
+  implementation_accepted: { label: 'Implementation Accepted', level: 'decision' },
+  changes_pushed_to_github: { label: 'Changes Pushed to GitHub', level: 'decision' },
+  pull_request_created: { label: 'Pull Request Created', level: 'decision' },
+  pull_request_moved_to_draft: { label: 'Pull Request Moved to Draft', level: 'info' },
+  pull_request_ready_for_review: { label: 'Pull Request Ready for Review', level: 'info' },
+  pull_request_merged: { label: 'Pull Request Merged', level: 'decision' },
+  pull_request_closed: { label: 'Pull Request Closed', level: 'decision' },
+  task_completed: { label: 'Task Completed', level: 'fate' },
+  review_requested: { label: 'Review Requested', level: 'decision' },
+  review_started: { label: 'Review Started', level: 'info' },
+  check_started: { label: 'Check Started', level: 'debug' },
+  review_prepared: { label: 'Review Prepared', level: 'decision' },
+  checks_started: { label: 'Checks Started', level: 'info' },
+  check_successful: { label: 'Check Successful', level: 'debug' },
+  check_failed: { label: 'Check Failed', level: 'debug' },
+  checks_complete: { label: 'Checks Complete', level: 'info' },
+  implementation_warning: { label: 'Run Warning', level: 'warning' },
+  implementation_error: { label: 'Run Error', level: 'error' },
+  moved_to_draft: { label: 'Moved to Draft', level: 'decision' },
+  moved_to_planning: { label: 'Moved to Planning', level: 'decision' },
+  moved_to_implementing: { label: 'Moved to Implementing', level: 'decision' },
+  moved_to_review: { label: 'Moved to Review', level: 'decision' },
+  moved_to_complete: { label: 'Moved to Complete', level: 'decision' }
+} as const satisfies Record<
+  WorkItemTimelineEntry['type'],
+  { label: string; level: TimelineEntryLevel }
+>
+
 type WithoutTimelineIdentity<Entry> = Entry extends unknown
   ? Omit<Entry, 'id' | 'timestamp'>
   : never
@@ -390,11 +350,16 @@ export function getCompletedWorkItemCommit(
   return recorded?.payload?.commit
 }
 
+/** The entries of one type, also where a schema covers several types. */
+type EntryOfType<Type, Entry = WorkItemTimelineEntry> = Entry extends { type: infer Types }
+  ? Type extends Types
+    ? Entry & { type: Type }
+    : never
+  : never
+
 export function latestTimelineEntry<Type extends WorkItemTimelineEntry['type']>(
-  timeline: WorkItemTimelineEntry[],
+  timeline: readonly WorkItemTimelineEntry[],
   type: Type
-): Extract<WorkItemTimelineEntry, { type: Type }> | undefined {
-  return timeline.findLast(
-    (entry): entry is Extract<WorkItemTimelineEntry, { type: Type }> => entry.type === type
-  )
+): EntryOfType<Type> | undefined {
+  return timeline.findLast((entry): entry is EntryOfType<Type> => entry.type === type)
 }

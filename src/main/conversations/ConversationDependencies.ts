@@ -15,7 +15,7 @@ export interface ConversationDependencies {
   executionDirectory: (projectId: string) => Promise<string>
   workItemDirectory: (workItemId: string) => Promise<string>
   prepareWorkItemDirectory: (workItemId: string) => Promise<string>
-  /** Checks the prerequisites of a Work Item and updates its linked task. */
+  /** Updates the linked task and checks prerequisites, which needs an existing Workspace. */
   prepareWorkItemForExecution: (workItemId: string) => Promise<void>
   connect: ConnectRuntime
   targets: () => AvailableModelTarget[]

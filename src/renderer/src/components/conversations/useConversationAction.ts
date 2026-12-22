@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react'
+import { useCallback } from 'react'
+import { useTrackedRequest } from '../../utils/useTrackedRequest'
 import type { ConversationReply, ConversationRequest } from '../../../../shared/conversations'
 
 type SuccessfulReply<Request extends ConversationRequest> = Extract<
@@ -17,26 +18,10 @@ export interface ConversationActionState {
 
 /** Sends the Conversation requests of one control. */
 export function useConversationAction(): ConversationActionState {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const run = useCallback(
-    async <Request extends ConversationRequest>(
-      request: Request
-    ): Promise<SuccessfulReply<Request> | null> => {
-      setBusy(true)
-      setError(null)
-      try {
-        const reply = await window.api.conversations.request(request)
-        if (reply.ok) return reply as SuccessfulReply<Request>
-        setError(reply.error)
-      } catch {
-        setError('Conversation controls are unavailable. Restart Cubit and retry.')
-      } finally {
-        setBusy(false)
-      }
-      return null
-    },
-    []
+  const { busy, error, track } = useTrackedRequest()
+  const run = useCallback<ConversationActionState['run']>(
+    (request) => track(() => window.api.conversations.request(request)),
+    [track]
   )
   return { busy, error, run }
 }

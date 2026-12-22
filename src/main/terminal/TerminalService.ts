@@ -162,6 +162,5 @@ export class TerminalService {
         data: data.slice(offset, offset + 1_000_000),
         finished: finished && offset + 1_000_000 >= data.length
       })
-    if (!data && finished) this.emit({ sessionId, data, finished })
   }
 }

@@ -18,8 +18,6 @@ import { IssueBrowser } from './IssueBrowser'
 interface RepositoryControls {
   selected: string[]
   setSelected: (value: string[]) => void
-  busy: boolean
-  error: string
   options: { value: string; label: string }[]
   load: () => Promise<void>
   save: (reviewed: boolean) => Promise<void>
@@ -36,23 +34,11 @@ function useRepositorySelection({
   const saved = controls.snapshot?.projects.find(({ id }) => id === projectId)?.binding
   const [remotes, setRemotes] = useState<IssueRemote[]>([])
   const [selected, setSelected] = useState(saved?.lists.map(({ id }) => id) ?? [])
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const load = async (): Promise<void> => {
-    setBusy(true)
-    setError('')
-    try {
-      const reply = await window.api.integrations.githubIssues.request({
-        action: 'remotes',
-        projectId
-      })
-      if (reply.ok) setRemotes(reply.remotes)
-      else setError(reply.error)
-    } catch {
-      setError('Could not load GitHub remotes. Check GitHub CLI sign-in and repository access.')
-    } finally {
-      setBusy(false)
-    }
+    const reply = await controls.track(() =>
+      window.api.integrations.githubIssues.request({ action: 'remotes', projectId })
+    )
+    if (reply.ok) setRemotes(reply.remotes)
   }
   const save = async (reviewed: boolean): Promise<void> => {
     if (!controls.snapshot?.account) return
@@ -96,8 +82,6 @@ function useRepositorySelection({
   return {
     selected,
     setSelected,
-    busy: busy || controls.busy,
-    error,
     options,
     load,
     save,
@@ -150,11 +134,10 @@ function RepositorySelection({
   projectId: string
   controls: TaskSourceControls
 }): React.JSX.Element {
-  const { selected, setSelected, busy, error, options, load, save, affected } =
-    useRepositorySelection({
-      projectId,
-      controls
-    })
+  const { selected, setSelected, options, load, save, affected } = useRepositorySelection({
+    projectId,
+    controls
+  })
   return (
     <Stack component="section" aria-label="Repositories" gap="sm">
       <Group justify="space-between" wrap="nowrap">
@@ -164,7 +147,7 @@ function RepositorySelection({
         />
         <FieldAction
           label="Load repository remotes"
-          disabled={busy || controls.busy}
+          disabled={controls.busy}
           onClick={() => void load()}
         >
           <ArrowClockwiseIcon size={16} aria-hidden />
@@ -176,15 +159,14 @@ function RepositorySelection({
         data={options}
         value={selected}
         onChange={setSelected}
-        disabled={busy || controls.busy}
+        disabled={controls.busy}
       />
       <RepositorySave
         key={JSON.stringify(affected)}
-        busy={busy || !controls.snapshot?.account}
+        busy={controls.busy || !controls.snapshot?.account}
         affected={affected}
         onSave={save}
       />
-      {error && <Text role="alert">{error}</Text>}
     </Stack>
   )
 }

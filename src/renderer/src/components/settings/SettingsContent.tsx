@@ -264,8 +264,6 @@ function ResetSavedData(): React.JSX.Element {
     try {
       const reply = await request({ action: 'resetAll' })
       setError(replyError(reply))
-    } catch {
-      setError('Could not reset saved data. Please restart Cubit and try again.')
     } finally {
       setResetting(false)
     }
