@@ -161,7 +161,7 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   await details.getByRole('switch', { name: 'Assistance mode' }).check()
   await expect(planningCard).toBeEnabled()
   await planningCard.click()
-  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
 })
 
 test('work item timeline filters levels and keeps details collapsed', async () => {

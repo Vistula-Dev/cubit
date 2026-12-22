@@ -49,5 +49,5 @@ export async function restoreProjectConversation(page: Page): Promise<void> {
     }
   }, next)
   await page.reload()
-  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
 }

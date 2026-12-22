@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { Conversation } from '../../shared/conversations'
 import { ConversationNavigationContext } from './components/conversations/conversationNavigationContext'
@@ -19,6 +19,7 @@ import { useWorkspaceTabKeyboard } from './components/workspace/useWorkspaceTabK
 import { WorkbenchLayout } from './components/workspace/WorkbenchLayout'
 import { WorkspaceEditors } from './components/workspace/WorkspaceEditors'
 import { WorkspaceNavigation } from './components/sidebar/WorkspaceNavigation'
+import { WorkspaceRecordsContext } from './components/workspace/workspaceRecordsContext'
 import { workspaceSupportingSections } from './components/workspace/workspaceSupportingSections'
 import { WorkspaceTabContent } from './components/workspace/WorkspaceTabContent'
 import { UnsavedTabModal } from './components/workspace/WorkspaceTabs'
@@ -86,7 +87,7 @@ function WorkspaceNotices({ workspace }: { workspace: Workspace }): React.JSX.El
   return (
     <>
       <DismissibleErrorNotice
-        message={workspace.projects.error ?? workspace.tabs.error}
+        message={workspace.projects.error ?? workspace.conversations.error ?? workspace.tabs.error}
         dismissLabel="Dismiss workspace error"
       />
       <TaskSourceNotices />
@@ -114,8 +115,12 @@ export default function App(): React.JSX.Element {
       activeTabId(tabs.getSession()) ?? undefined
     )
   }
+  const records = useMemo(
+    () => ({ conversations: conversations.conversations, workItems: projects.workItems }),
+    [conversations.conversations, projects.workItems]
+  )
   return (
-    <>
+    <WorkspaceRecordsContext.Provider value={records}>
       <ConversationNavigationContext.Provider value={openConversation}>
         <WorkspaceLayout
           workspace={workspace}
@@ -130,6 +135,6 @@ export default function App(): React.JSX.Element {
       />
       <UnsavedTabModal tabs={tabs} />
       <WorkspaceNotices workspace={workspace} />
-    </>
+    </WorkspaceRecordsContext.Provider>
   )
 }

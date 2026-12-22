@@ -15,7 +15,6 @@ import {
   Title,
   Tooltip
 } from '@mantine/core'
-import { replyError } from '../../../../shared/actionReply'
 import {
   ArrowCircleUpIcon,
   ArrowClockwiseIcon,
@@ -28,22 +27,21 @@ import { usageWindows } from './usageWindows'
 import { useWorkbenchCommands } from '../workspace/useWorkbenchCommands'
 import { SettingsContent } from './SettingsContent'
 import { UpdatesContent } from './UpdatesContent'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   hostedHomeDescriptions,
   isHostedProvider,
   providerNames,
   defaultProviderConfig,
   type ProviderConfig,
-  type ProviderRequest,
   type ProviderStatus
 } from '../../../../shared/providers'
 import { buttonClass } from '../controlClasses'
+import { useProviderStatuses, type ProviderStatuses } from '../modelTargets/useProviderStatuses'
 
-type SendRequest = (request: ProviderRequest) => Promise<void>
 interface StatusProps {
   status: ProviderStatus
-  send: SendRequest
+  send: ProviderStatuses['send']
 }
 interface ConfigProps extends StatusProps {
   draft: ProviderConfig
@@ -480,7 +478,7 @@ function ProviderTabs({
   send
 }: {
   statuses: ProviderStatus[]
-  send: SendRequest
+  send: ProviderStatuses['send']
 }): React.JSX.Element {
   const [selected, setSelected] = useState<string | null>('codex')
   const current = statuses.some(({ id }) => id === selected) ? selected : (statuses[0]?.id ?? null)
@@ -522,7 +520,7 @@ function ProviderCards({
   statuses: ProviderStatus[]
   error: string | null
   search: string
-  send: SendRequest
+  send: ProviderStatuses['send']
 }): React.JSX.Element {
   return (
     <Stack>
@@ -553,25 +551,7 @@ function ProviderSettingsContent({
   initialTab: 'general' | 'diagnostics'
 }): React.JSX.Element {
   const [search, setSearch] = useState('')
-  const [statuses, setStatuses] = useState<ProviderStatus[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const send = useCallback(async (request: ProviderRequest): Promise<void> => {
-    try {
-      const reply = await window.api.providers.request(request)
-      setStatuses(reply.statuses)
-      setError(replyError(reply))
-    } catch {
-      setError('Provider controls are unavailable. Open this application in Electron.')
-    }
-  }, [])
-  useEffect(() => {
-    const initial = setTimeout(() => void send({ action: 'status' }), 0)
-    const timer = setInterval(() => void send({ action: 'status' }), 1000)
-    return () => {
-      clearTimeout(initial)
-      clearInterval(timer)
-    }
-  }, [send])
+  const { statuses, error, send } = useProviderStatuses()
   return (
     <SettingsContent
       initialTab={initialTab}

@@ -44,7 +44,7 @@ test('Codex search citations resolve, persist, and recover from retained thread 
     await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Citation check')
     await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Verify source links')
     await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
-    await page.getByRole('textbox', { name: 'Message Codex' }).fill('WEB_CITATIONS')
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill('WEB_CITATIONS')
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     const messages = page.getByRole('region', { name: 'Conversation messages' })
     const firstSource = messages.getByRole('link', {
@@ -167,7 +167,7 @@ test('built app restores the Project Conversation without renderer execution aut
   await restoreProjectConversation(page)
 
   await expect(page.getByRole('heading', { name: 'New Conversation' })).toBeVisible()
-  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
   const send = page.getByRole('button', { name: 'Send' })
   await expect(send).toBeVisible()
   await expect(send).toBeDisabled()
@@ -255,7 +255,7 @@ test('Conversation sends with the keyboard', async () => {
   expect(await permission.evaluate(readTriggerAppearance)).toEqual(modelOpenAppearance)
   await permission.press('Escape')
 
-  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
   await composer.fill('Inspect this')
   await composer.press('Enter')
   await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
@@ -386,7 +386,7 @@ test('chat skill autocomplete inserts a chip and invokes the skill natively', as
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
   await restoreProjectConversation(page)
-  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
   await composer.fill('$no-such-skill')
   await expect(page.getByText('No matching skills.', { exact: true })).toBeVisible()
   await composer.press('Escape')
@@ -430,8 +430,8 @@ test('composer handles repeated letter and deletion keydowns without losing text
     .getByRole('button', { name: 'E2E project', exact: true })
     .dblclick()
   await restoreProjectConversation(page)
-  const composer = page.getByRole('textbox', { name: 'Message Codex' })
-  await expect(page.getByText('Ask Codex...', { exact: true })).toBeVisible()
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await expect(page.getByText('Ask the agent...', { exact: true })).toBeVisible()
   await composer.click()
   for (let count = 1; count <= 60; count++) {
     await page.keyboard.down('a')
@@ -443,7 +443,7 @@ test('composer handles repeated letter and deletion keydowns without losing text
     if (count % 10 === 0) await expect(composer).toHaveText('a'.repeat(count))
   }
   await page.keyboard.up('Backspace')
-  await expect(page.getByText('Ask Codex...', { exact: true })).toBeVisible()
+  await expect(page.getByText('Ask the agent...', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
   await composer.pressSequentially('word '.repeat(30))
   await page.keyboard.down(process.platform === 'darwin' ? 'Alt' : 'Control')
@@ -451,7 +451,7 @@ test('composer handles repeated letter and deletion keydowns without losing text
   await page.keyboard.up('Backspace')
   await page.keyboard.up(process.platform === 'darwin' ? 'Alt' : 'Control')
   await expect(composer).toHaveText('')
-  await expect(page.getByText('Ask Codex...', { exact: true })).toBeVisible()
+  await expect(page.getByText('Ask the agent...', { exact: true })).toBeVisible()
 })
 
 test('message lists hide the placeholder and Shift+Enter continues or exits the list', async () => {
@@ -461,8 +461,8 @@ test('message lists hide the placeholder and Shift+Enter continues or exits the 
     .getByRole('button', { name: 'E2E project', exact: true })
     .dblclick()
   await restoreProjectConversation(page)
-  const composer = page.getByRole('textbox', { name: 'Message Codex' })
-  const placeholder = page.getByText('Ask Codex...', { exact: true })
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  const placeholder = page.getByText('Ask the agent...', { exact: true })
   for (const [marker, tag] of [
     ['- ', 'ul'],
     ['1. ', 'ol']
@@ -514,7 +514,7 @@ test('chat composer stays at the panel bottom while messages scroll and the term
     })
   }
   await expectAtBottom()
-  const input = page.getByRole('textbox', { name: 'Message Codex' })
+  const input = page.getByRole('textbox', { name: 'Message', exact: true })
   await input.fill('A long conversation line.\n'.repeat(80))
   await expectAtBottom()
   await input.press('Enter')
@@ -560,7 +560,7 @@ test('file drag overlays only the composer input without shifting controls or re
     .click()
   await restoreProjectConversation(page)
   const composer = page.getByRole('region', { name: 'Message composer', exact: true })
-  const input = page.getByRole('textbox', { name: 'Message Codex' })
+  const input = page.getByRole('textbox', { name: 'Message', exact: true })
   const model = page.getByRole('combobox', { name: 'Model Target' })
   const worktree = page.getByRole('combobox', { name: 'Worktree' })
   await expect(worktree).not.toHaveValue('')
@@ -716,7 +716,7 @@ test('providers without image or filesystem capabilities disable attachments and
       data.items.add(new File(['Test file'], 'note.txt', { type: 'text/plain' }))
       return data
     })
-    const input = page.getByRole('textbox', { name: 'Message Codex' })
+    const input = page.getByRole('textbox', { name: 'Message', exact: true })
     await input.dispatchEvent('dragenter', { dataTransfer: transfer })
     await expect(page.getByText('Attachments unavailable for this model')).toBeVisible()
     await input.dispatchEvent('drop', { dataTransfer: transfer })
@@ -848,7 +848,7 @@ test('slash skills stay visible while typing a hyphenated name', async () => {
     .getByRole('button', { name: 'E2E project', exact: true })
     .click()
   await restoreProjectConversation(page)
-  const composer = page.getByRole('textbox', { name: 'Message Codex' })
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
   await composer.focus()
   const option = page.getByRole('option', { name: /\$ask-matt/ })
   for (const character of '/ask-matt') {
@@ -1213,7 +1213,7 @@ test('planning proposals, estimate details and saved versions share the conversa
   await launchApp()
   await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
   await page.locator('[data-sidebar-row]').filter({ hasText: 'Planning sidebar' }).click()
-  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
   await expectTabIcon('Planning sidebar')
   const retry = page.getByRole('button', { name: 'Retry planning', exact: true })
   await expect(retry).toBeEnabled()
@@ -1344,7 +1344,7 @@ test('planning proposals, estimate details and saved versions share the conversa
   ).toBeEnabled()
   await expect(page.getByRole('combobox', { name: 'Model Target', exact: true })).toBeDisabled()
   await page
-    .getByRole('textbox', { name: 'Message Codex' })
+    .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Continue the review conversation')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect
@@ -1378,7 +1378,7 @@ test('planning proposals, estimate details and saved versions share the conversa
     path: join(process.cwd(), 'output', 'playwright', 'review-conversation.png')
   })
   const updateReview = async (prompt: string, count: number): Promise<void> => {
-    await page.getByRole('textbox', { name: 'Message Codex' }).fill(prompt)
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(prompt)
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     await expect
       .poll(async () =>
@@ -1527,4 +1527,59 @@ test('method restart appears when planning is blocked by a changed skill', async
   await expect(page.getByRole('button', { name: 'Restart with current skills' })).toBeVisible()
   await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'method-restart.png') })
+})
+
+test('switching to an unowned branch and deleting a Conversation ask first', async () => {
+  const repository = join(userData, 'repository')
+  await mkdir(repository)
+  execFileSync('git', ['init', '--initial-branch=main', repository])
+  execFileSync('git', ['config', 'user.name', 'E2E'], { cwd: repository })
+  execFileSync('git', ['config', 'user.email', 'e2e@example.com'], { cwd: repository })
+  execFileSync('git', ['commit', '--allow-empty', '-m', 'Initial commit'], { cwd: repository })
+  execFileSync('git', ['branch', 'other'], { cwd: repository })
+  // Without this commit the branch would contain all of main and count as owned.
+  execFileSync('git', ['commit', '--allow-empty', '-m', 'Only on main'], { cwd: repository })
+  const currentBranch = (): string =>
+    execFileSync('git', ['branch', '--show-current'], { cwd: repository, encoding: 'utf8' }).trim()
+  await createProject(repository)
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await restoreProjectConversation(page)
+
+  await page.getByRole('combobox', { name: 'Permission level' }).click()
+  await page.getByRole('option', { name: 'Allow all', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Branch', exact: true }).click()
+  await page.getByRole('option', { name: 'other', exact: true }).click()
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('Work on the other branch')
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await send.click()
+  const confirmation = page.getByRole('dialog', { name: 'Switch branch', exact: true })
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(confirmation).toHaveCount(0)
+  await expect(message).toHaveText('Work on the other branch')
+  expect(currentBranch()).toBe('main')
+  await send.click()
+  await confirmation.getByRole('button', { name: 'Switch and send', exact: true }).click()
+  await expect(message).toHaveText('')
+  await expect.poll(currentBranch).toBe('other')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  const manage = page
+    .getByRole('region', { name: 'Conversations', exact: true })
+    .getByRole('button', { name: /^Manage / })
+  await expect(manage).toHaveCount(1)
+  const deletion = page.getByRole('dialog', { name: 'Delete Conversation', exact: true })
+  await manage.click()
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await deletion.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(deletion).toHaveCount(0)
+  await expect(manage).toHaveCount(1)
+  await manage.click()
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await deletion.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(manage).toHaveCount(0)
 })

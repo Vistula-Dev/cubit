@@ -405,7 +405,7 @@ export function WorkItemDescriptionEditor({
         role: 'textbox',
         spellcheck: 'true',
         autocorrect: 'off',
-        'aria-label': label === 'Message' ? 'Message Codex' : label,
+        'aria-label': label,
         ...(placeholder ? { 'aria-placeholder': placeholder } : {})
       },
       handleTextInput: handleMarkdownTextInput,

@@ -1,13 +1,11 @@
 import { ActionIcon, Group, ScrollArea, Stack, Text, Tooltip } from '@mantine/core'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { providerNames, type ProviderStatus } from '../../../../shared/providers'
 import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
+import { useProviderStatuses } from '../modelTargets/useProviderStatuses'
 import { usageWindows } from './usageWindows'
 import { UsageLimit } from './UsageLimit'
-
-// Live limit updates land in the main process; an open panel picks them up at this interval.
-const statusPollMs = 15000
 
 function unavailableReason(status: ProviderStatus): string {
   if (status.health === 'disabled' || !status.config.enabled) return 'Disabled.'
@@ -47,25 +45,14 @@ function useProviderUsage(opened: boolean): {
   refreshing: boolean
   refresh: () => void
 } {
-  const [statuses, setStatuses] = useState<ProviderStatus[]>([])
+  const { statuses, send } = useProviderStatuses(opened)
   const [refreshing, setRefreshing] = useState(false)
-  const request = useCallback(
-    (action: 'status' | 'usage') =>
-      window.api.providers
-        .request({ action })
-        .then((reply) => setStatuses(reply.statuses))
-        .catch(() => setStatuses([])),
-    []
-  )
   useEffect(() => {
-    if (!opened) return
-    void request('usage')
-    const timer = setInterval(() => void request('status'), statusPollMs)
-    return () => clearInterval(timer)
-  }, [opened, request])
+    if (opened) void send({ action: 'usage' })
+  }, [opened, send])
   const refresh = (): void => {
     setRefreshing(true)
-    void request('usage').finally(() => setRefreshing(false))
+    void send({ action: 'usage' }).finally(() => setRefreshing(false))
   }
   return { statuses, refreshing, refresh }
 }

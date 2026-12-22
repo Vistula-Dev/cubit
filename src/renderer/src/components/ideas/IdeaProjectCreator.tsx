@@ -12,6 +12,11 @@ import { getProjectColorSwatches } from '../projects/getProjectColorSwatches'
 import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
 import { buttonClass } from '../controlClasses'
 
+type IdeaProjectCreatorProps = Pick<
+  IdeaSidebarContext,
+  'idea' | 'conversations' | 'conversationId' | 'discovery' | 'onCreateProject'
+>
+
 interface IdeaProjectDraft extends ProjectCreationDraft {
   projectId: string | null
   creating: boolean
@@ -31,7 +36,7 @@ interface ProjectCreatorState {
   update: (fields: ProjectDraftChange) => void
 }
 
-function useIdeaProjectCreator(props: IdeaSidebarContext): ProjectCreatorState {
+function useIdeaProjectCreator(props: IdeaProjectCreatorProps): ProjectCreatorState {
   const { idea } = props
   const { reply } = useSettings()
   const [draft, setDraft] = useState(() => drafts.get(idea.id))
@@ -128,7 +133,7 @@ function useIdeaProjectCreator(props: IdeaSidebarContext): ProjectCreatorState {
   return { draft, opened, pending, error, open, close: () => setOpened(false), create, update }
 }
 
-export function IdeaProjectCreator(props: IdeaSidebarContext): React.JSX.Element {
+export function IdeaProjectCreator(props: IdeaProjectCreatorProps): React.JSX.Element {
   const creator = useIdeaProjectCreator(props)
   const discussed = props.conversations.some((conversation) =>
     conversation.turns.some((turn) => turn.status === 'completed')

@@ -1,4 +1,4 @@
-import type { ConversationAPI } from '../src/shared/conversations.ts'
+import { conversationSchema, type ConversationAPI } from '../src/shared/conversations.ts'
 import type { EditingAPI } from '../src/shared/editing.ts'
 import type { GitHubAPI, GitHubRequest } from '../src/shared/integrations/github/contracts.ts'
 
@@ -83,9 +83,25 @@ describe('Conversation preload boundary', () => {
       estimateTarget: { providerId: 'ollama', modelId: 'estimator', effort: null },
       planningTarget: { providerId: 'codex', modelId: 'planner', effort: 'high' }
     } as const
-    invoke.mockResolvedValue({ ok: true, conversation: null })
+    const now = new Date().toISOString()
+    const conversation = conversationSchema.parse({
+      id: crypto.randomUUID(),
+      projectId: crypto.randomUUID(),
+      workItemId: request.workItemId,
+      title: 'Planning',
+      titleIsCustom: false,
+      selectedTurnId: null,
+      status: 'idle',
+      error: null,
+      provider: { threadId: null, turnId: null },
+      target: request.planningTarget,
+      createdAt: now,
+      updatedAt: now,
+      turns: []
+    })
+    invoke.mockResolvedValue({ ok: true, conversation })
 
-    await expect(conversations.request(request)).resolves.toEqual({ ok: true, conversation: null })
+    await expect(conversations.request(request)).resolves.toEqual({ ok: true, conversation })
     expect(invoke).toHaveBeenCalledWith('conversations:request', request)
   })
 

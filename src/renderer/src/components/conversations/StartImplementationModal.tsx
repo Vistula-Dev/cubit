@@ -1,3 +1,4 @@
+import { useConversationAction, type ConversationActionState } from './useConversationAction'
 import { StartStageActions } from './StartStageActions'
 import { useOpenConversation } from './conversationNavigationContext'
 import { Modal, Stack, Text } from '@mantine/core'
@@ -14,21 +15,20 @@ interface StartImplementationModalProps {
   onClose: () => void
 }
 
+interface ImplementationSelectionProps extends StartImplementationModalProps {
+  action: ConversationActionState
+}
+
 function useImplementationSelection({
   conversationId,
   proposalId,
   onClose,
-  setBusy,
-  busy
-}: StartImplementationModalProps & {
-  busy: boolean
-  setBusy: (busy: boolean) => void
-}): {
+  action
+}: ImplementationSelectionProps): {
   id: string
   targets: ReturnType<typeof useModelTargets>
   target: ConversationModelTarget | null
   setSelected: (target: ConversationModelTarget) => void
-  error: string | null
   start: () => Promise<void>
 } {
   const openConversation = useOpenConversation()
@@ -36,7 +36,6 @@ function useImplementationSelection({
   const targets = useModelTargets()
   const { reply } = useSettings()
   const [selected, setSelected] = useState<ConversationModelTarget | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const fallback = targets[0]
   const target =
     selected ??
@@ -49,32 +48,18 @@ function useImplementationSelection({
         }
       : null)
   const start = async (): Promise<void> => {
-    if (!target || busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      const result = await window.api.conversations.request({
-        action: 'acceptPlanning',
-        conversationId,
-        proposalId,
-        target
-      })
-      if (!result.ok) throw new Error(result.error)
-      onClose()
-      if (result.conversation) openConversation(result.conversation)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Implementation could not start.')
-    } finally {
-      setBusy(false)
-    }
+    if (!target || action.busy) return
+    const reply = await action.run({ action: 'acceptPlanning', conversationId, proposalId, target })
+    if (!reply) return
+    onClose()
+    if (reply.conversation) openConversation(reply.conversation)
   }
-  return { id, targets, target, setSelected, error, start }
+  return { id, targets, target, setSelected, start }
 }
 
-function ImplementationSelection(
-  props: StartImplementationModalProps & { busy: boolean; setBusy: (busy: boolean) => void }
-): React.JSX.Element {
-  const { id, targets, target, setSelected, error, start } = useImplementationSelection(props)
+function ImplementationSelection(props: ImplementationSelectionProps): React.JSX.Element {
+  const { busy, error } = props.action
+  const { id, targets, target, setSelected, start } = useImplementationSelection(props)
   return (
     <Stack>
       <Text>
@@ -82,8 +67,8 @@ function ImplementationSelection(
       </Text>
       <ModelTargetSelect
         id={id}
-        active={props.busy}
-        disabled={props.busy}
+        active={busy}
+        disabled={busy}
         selected={target}
         targets={targets}
         onSelect={setSelected}
@@ -91,7 +76,7 @@ function ImplementationSelection(
       <StartStageActions
         label="Accept plan and implement"
         error={error}
-        busy={props.busy}
+        busy={busy}
         valid={isPlanningTargetAvailable(target, targets)}
         onClose={props.onClose}
         onConfirm={() => void start()}
@@ -101,7 +86,8 @@ function ImplementationSelection(
 }
 
 export function StartImplementationModal(props: StartImplementationModalProps): React.JSX.Element {
-  const [busy, setBusy] = useState(false)
+  const action = useConversationAction()
+  const { busy } = action
   return (
     <Modal
       opened
@@ -114,7 +100,7 @@ export function StartImplementationModal(props: StartImplementationModalProps): 
       withCloseButton={!busy}
       styles={{ close: { color: 'var(--color-foreground)' } }}
     >
-      <ImplementationSelection {...props} busy={busy} setBusy={setBusy} />
+      <ImplementationSelection {...props} action={action} />
     </Modal>
   )
 }

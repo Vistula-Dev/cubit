@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import type { Conversation } from '../../../../shared/conversations'
+import { ConfirmationModal } from '../ConfirmationModal'
 import { RenameConversationModal } from '../conversations/RenameConversationModal'
 import { Sidebar } from './Sidebar'
 import { activeContext, type Workspace } from '../workspace/useWorkspace'
@@ -16,6 +18,7 @@ export function WorkspaceNavigation({
   onNewProject
 }: WorkspaceNavigationProps): React.JSX.Element {
   const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<Conversation | null>(null)
   const { projects, ideas, tabs } = workspace
   const { conversations, rename, remove } = workspace.conversations
   const renaming = conversations.find(({ id }) => id === renamingId)
@@ -51,7 +54,7 @@ export function WorkspaceNavigation({
         onOpenWorkItem={({ id }, permanent) =>
           tabs.open({ kind: 'workItem', entityId: id }, permanent)
         }
-        onDeleteConversation={(conversation) => void remove(conversation)}
+        onDeleteConversation={setDeleting}
         onRenameConversation={({ id }) => setRenamingId(id)}
       />
       {renaming && (
@@ -60,6 +63,19 @@ export function WorkspaceNavigation({
           conversation={renaming}
           onClose={() => setRenamingId(null)}
           onRename={rename}
+        />
+      )}
+      {deleting && (
+        <ConfirmationModal
+          title="Delete Conversation"
+          text={`Delete ${deleting.title}?`}
+          confirmLabel="Delete"
+          destructive
+          onConfirm={() => {
+            setDeleting(null)
+            void remove(deleting)
+          }}
+          onCancel={() => setDeleting(null)}
         />
       )}
     </>

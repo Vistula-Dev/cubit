@@ -1,9 +1,9 @@
 import { ActionIcon, Button, Group, Progress, SimpleGrid, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, FileIcon, XIcon } from '@phosphor-icons/react'
 import { useEffect, useRef } from 'react'
-import type { ConversationAttachment } from '../../../../shared/conversations'
+import type { ConversationAttachment } from '../../../../../shared/conversations'
 import type { AttachmentQueue, QueuedAttachment } from './AttachmentQueue'
-import { attachmentIssue, type AttachmentPolicy } from '../../../../shared/attachmentPolicy'
+import { attachmentIssue, type AttachmentPolicy } from '../../../../../shared/attachmentPolicy'
 
 function FileThumbnail({ file }: { file: File }): React.JSX.Element {
   const image = useRef<HTMLImageElement>(null)

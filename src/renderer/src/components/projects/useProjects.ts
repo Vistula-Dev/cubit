@@ -66,21 +66,12 @@ export function useProjects(): ProjectsState {
   }
 
   useEffect(() => {
-    const load = (): void => {
-      void window.api.projects
-        .request({ action: 'state' })
-        .then(applyReply)
-        .catch(() => setError('Could not load persisted data.'))
-    }
-    const unsubscribeProjects = window.api.workspace.onProjectsChanged(applyReply)
-    const unsubscribeConversations = window.api.conversations.onEvent(({ conversation }) => {
-      if (conversation.workItemId && conversation.status !== 'active') load()
-    })
-    load()
-    return () => {
-      unsubscribeProjects()
-      unsubscribeConversations()
-    }
+    const unsubscribe = window.api.workspace.onProjectsChanged(applyReply)
+    void window.api.projects
+      .request({ action: 'state' })
+      .then(applyReply)
+      .catch(() => setError('Could not load persisted data.'))
+    return unsubscribe
   }, [])
 
   return {

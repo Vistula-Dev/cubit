@@ -1,0 +1,320 @@
+import { ActionIcon, Anchor, Button, Group, Loader, Stack, Text, Tooltip } from '@mantine/core'
+import { BookmarkSimpleIcon, CopyIcon, PaperclipIcon } from '@phosphor-icons/react'
+import { memo, useEffect, useState } from 'react'
+import {
+  isConversationTurnActive,
+  type Conversation,
+  type ConversationTurn,
+  type PermissionDecision
+} from '../../../../shared/conversations'
+import { getPlanningMessage } from '../../../../shared/planning'
+import { getReviewMessage } from '../../../../shared/review'
+import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
+import { parseGitDiff } from '../../utils/parseGitDiff'
+import { AssistantMarkdown } from '../AssistantMarkdown'
+import { buttonClass } from '../controlClasses'
+import { DiffCounts } from '../DiffCounts'
+import { ConversationActivityTimeline } from './ConversationActivityTimeline'
+import { ConversationMethod } from './ConversationMethod'
+
+function TurnPrompt({ turn }: { turn: ConversationTurn }): React.JSX.Element {
+  if (turn.promptOrigin === 'user')
+    return <AssistantMarkdown className="chat-content" content={turn.prompt} />
+  return (
+    <details>
+      <summary className="cursor-pointer text-sm text-foreground-secondary">
+        Show injected prompt
+      </summary>
+      <AssistantMarkdown className="chat-content" content={turn.prompt} />
+    </details>
+  )
+}
+
+function MessageActions({
+  content,
+  time,
+  label,
+  align = 'flex-start',
+  onSaveFinding
+}: {
+  content: string
+  time: string
+  label: 'user' | 'agent'
+  align?: 'flex-start' | 'flex-end'
+  onSaveFinding?: () => void
+}): React.JSX.Element {
+  return (
+    <Group
+      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+      justify={align}
+      mt="xs"
+    >
+      <Text size="xs">{formatMessageTimestamp(time)}</Text>
+      <ActionIcon
+        aria-label={`Copy ${label} message as Markdown`}
+        className="!text-foreground"
+        onClick={() => void navigator.clipboard.writeText(content)}
+        variant="subtle"
+      >
+        <CopyIcon />
+      </ActionIcon>
+      {onSaveFinding && (
+        <Tooltip label="Save finding">
+          <ActionIcon
+            aria-label="Save finding"
+            className="sidebar-button"
+            variant="subtle"
+            onClick={onSaveFinding}
+          >
+            <BookmarkSimpleIcon />
+          </ActionIcon>
+        </Tooltip>
+      )}
+    </Group>
+  )
+}
+
+function TurnDiff({
+  diff,
+  onOpen
+}: {
+  diff: string
+  onOpen: (diff: string, file?: string) => void
+}): React.JSX.Element | null {
+  const files = diff
+    .split(/(?=^diff --git )/m)
+    .filter((section) => section.startsWith('diff --git '))
+    .map((section) => {
+      const name = section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? 'File'
+      const lines = parseGitDiff(section)
+      return {
+        name,
+        added: lines.filter(({ kind }) => kind === 'addition').length,
+        removed: lines.filter(({ kind }) => kind === 'deletion').length
+      }
+    })
+  if (!files.length) return null
+  const added = files.reduce((sum, file) => sum + file.added, 0)
+  const removed = files.reduce((sum, file) => sum + file.removed, 0)
+  return (
+    <div className="mt-3 rounded-lg border border-foreground-secondary bg-background-secondary p-3">
+      <Group justify="space-between">
+        <Group gap="xs">
+          <Text fw={600}>
+            {files.length} {files.length === 1 ? 'file' : 'files'} changed
+          </Text>
+          <DiffCounts added={added} removed={removed} />
+        </Group>
+        <Button className={buttonClass} onClick={() => onOpen(diff)} size="xs">
+          Open diff
+        </Button>
+      </Group>
+      {files.map((file) => (
+        <Button
+          key={file.name}
+          className="!text-foreground"
+          classNames={{ inner: '!w-full', label: '!flex !w-full !justify-between !gap-3' }}
+          fullWidth
+          onClick={() => onOpen(diff, file.name)}
+          variant="subtle"
+        >
+          <span className="truncate text-left">{file.name}</span>
+          <DiffCounts added={file.added} removed={file.removed} />
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+function TurnTimer({ elapsedLabel }: { elapsedLabel: string }): React.JSX.Element {
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <Loader size="xs" color="var(--color-foreground-secondary)" aria-hidden />
+      <Text className="!text-foreground-secondary tabular-nums" size="sm">
+        Working for {elapsedLabel}
+      </Text>
+    </Group>
+  )
+}
+
+function TurnActivity({
+  turn,
+  active,
+  elapsedLabel,
+  onPermission
+}: {
+  turn: ConversationTurn
+  active: boolean
+  elapsedLabel: string
+  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+}): React.JSX.Element {
+  const activities = turn.activities
+    .filter(({ type }) => type !== 'reasoning')
+    .map((activity) =>
+      activity.type === 'command' || activity.type === 'tool'
+        ? { ...activity, detail: '' }
+        : activity
+    )
+  const status =
+    turn.activities.findLast(({ status }) => status === 'inProgress')?.title ?? 'Thinking...'
+  return (
+    <>
+      {active ? (
+        <>
+          <TurnTimer elapsedLabel={elapsedLabel} />
+          <Text className="animate-pulse text-foreground-secondary" size="sm">
+            {status}
+          </Text>
+          <ConversationActivityTimeline
+            allowForRun={Boolean(turn.runId)}
+            activities={activities.filter(({ status }) => status === 'pending')}
+            onPermission={onPermission}
+          />
+        </>
+      ) : (
+        <details className="my-2 text-sm text-foreground-secondary">
+          <summary className="cursor-pointer">Worked for {elapsedLabel}</summary>
+          {activities.length > 0 ? (
+            <ConversationActivityTimeline activities={activities} onPermission={onPermission} />
+          ) : (
+            <Text size="sm">No activity</Text>
+          )}
+        </details>
+      )}
+    </>
+  )
+}
+
+function TurnResponse({
+  turn,
+  conversation,
+  onOpenDiff,
+  onSaveFinding
+}: {
+  onSaveFinding?: (turn: ConversationTurn) => void
+  turn: ConversationTurn
+  conversation?: Conversation
+  onOpenDiff: (diff: string, file?: string) => void
+}): React.JSX.Element {
+  const active = isConversationTurnActive(turn)
+  const planning = conversation && !turn.runId
+  const assistantText = planning
+    ? getPlanningMessage(turn)
+    : conversation?.purpose === 'review'
+      ? getReviewMessage(turn.assistantText)
+      : turn.assistantText
+  return (
+    <>
+      {assistantText ? (
+        <AssistantMarkdown
+          className="chat-content"
+          content={assistantText}
+          citations={turn.citations}
+        />
+      ) : (
+        !active && <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
+      )}
+      {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
+      {turn.error && <Text role="alert">{turn.error}</Text>}
+      {!active && assistantText && (
+        <MessageActions
+          content={assistantText}
+          label="agent"
+          time={turn.updatedAt}
+          onSaveFinding={
+            onSaveFinding && turn.status === 'completed' ? () => onSaveFinding(turn) : undefined
+          }
+        />
+      )}
+    </>
+  )
+}
+
+/** One prompt with the activity and response that followed it. */
+export const TurnView = memo(function TurnView({
+  onPermission,
+  onOpenDiff,
+  onOpenAttachment,
+  turn,
+  conversation,
+  onSaveFinding,
+  sourceMessageId
+}: {
+  sourceMessageId?: string
+  onSaveFinding?: (turn: ConversationTurn) => void
+  onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
+  onOpenDiff: (diff: string, file?: string) => void
+  onOpenAttachment: (turnId: string, index: number, name: string) => void
+  turn: ConversationTurn
+  conversation?: Conversation
+}): React.JSX.Element {
+  const active = isConversationTurnActive(turn)
+  const sourceRole = turn.messages.find((message) => message.id === sourceMessageId)?.role
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [active])
+  const elapsed = Math.max(
+    0,
+    Math.floor(((active ? now : Date.parse(turn.updatedAt)) - Date.parse(turn.createdAt)) / 1000)
+  )
+  const elapsedLabel = `${Math.floor(elapsed / 60)}min ${elapsed % 60}s`
+  return (
+    <Stack gap="md">
+      <div className="group ml-auto max-w-[85%]">
+        <div
+          data-source-message={sourceRole === 'user' ? sourceMessageId : undefined}
+          className={`rounded-xl bg-background-secondary px-4 py-3 text-left ${sourceRole === 'user' ? 'ring-1 ring-foreground-secondary' : ''}`}
+        >
+          <TurnPrompt turn={turn} />
+        </div>
+        {turn.attachmentNames.length > 0 && (
+          <Group gap="xs" justify="flex-end" mt="xs">
+            {turn.attachmentNames.map((name, index) => (
+              <Anchor
+                key={`${index}-${name}`}
+                className="!max-w-full !text-foreground-secondary hover:!text-foreground"
+                component="button"
+                onClick={() => onOpenAttachment(turn.id, index, name)}
+                size="xs"
+              >
+                <span className="inline-flex items-center gap-1 break-all text-left">
+                  <PaperclipIcon className="shrink-0" size={14} />
+                  {name}
+                </span>
+              </Anchor>
+            ))}
+          </Group>
+        )}
+        {turn.promptOrigin === 'user' && (
+          <MessageActions
+            align="flex-end"
+            content={turn.prompt}
+            label="user"
+            time={turn.createdAt}
+          />
+        )}
+      </div>
+      <div
+        className={`group rounded-sm ${sourceRole === 'assistant' ? 'ring-1 ring-foreground-secondary' : ''}`}
+        data-source-message={sourceRole === 'assistant' ? sourceMessageId : undefined}
+      >
+        <ConversationMethod method={turn.method} />
+        <TurnActivity
+          active={active}
+          elapsedLabel={elapsedLabel}
+          onPermission={onPermission}
+          turn={turn}
+        />
+        <TurnResponse
+          onSaveFinding={onSaveFinding}
+          turn={turn}
+          conversation={conversation}
+          onOpenDiff={onOpenDiff}
+        />
+      </div>
+    </Stack>
+  )
+})

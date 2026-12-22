@@ -30,7 +30,7 @@ export function useConversationSkills({
     let cancelled = false
     let refreshed = false
     const selected =
-      providerId && modelId ? { providerId, modelId, effort: effort ?? '' } : undefined
+      providerId && modelId ? { providerId, modelId, effort: effort ?? null } : undefined
     const unsubscribe = window.api.conversations.onSkills((event) => {
       if (
         event.scopeId === (conversationId ?? projectId) &&

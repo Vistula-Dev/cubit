@@ -92,7 +92,7 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
   const target = page.getByRole('combobox', { name: 'Model Target' })
   await target.click()
   await page.getByRole('option', { name: /Fake Model/ }).click()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Retained route history')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Retained route history')
   await page.getByRole('button', { name: 'Send' }).click()
   await expect(page.getByText('Retained response')).toBeVisible({ timeout: 15_000 })
   const tabs = page.getByRole('tablist', { name: 'Workspace tabs' })
@@ -108,7 +108,7 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
   await expect(page.getByRole('heading', { name: 'Retained route history' })).toBeVisible()
   await expect(page.locator('p').getByText('Retained route history', { exact: true })).toBeVisible()
   await expect(page.getByText('Retained response')).toBeVisible()
-  const editor = page.getByRole('textbox', { name: 'Message Codex' })
+  const editor = page.getByRole('textbox', { name: 'Message', exact: true })
   await editor.fill('Draft retained while arranging tabs')
   const originalTab = tabs.getByRole('tab', { name: 'Retained route history', exact: true })
   const originalId = await originalTab.getAttribute('id')
@@ -132,7 +132,7 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
   await expect(
     page
       .locator(`[id="panel-${originalId.slice(4)}"]`)
-      .getByRole('textbox', { name: 'Message Codex' })
+      .getByRole('textbox', { name: 'Message', exact: true })
   ).toContainText('Draft retained while arranging tabs')
   await page.reload()
   await expect(page.getByRole('tab', { name: 'Retained route history', exact: true })).toHaveCount(
@@ -146,7 +146,7 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
   await expect(page.getByRole('tab', { name: 'Retained route history', exact: true })).toHaveCount(
     1
   )
-  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toContainText(
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toContainText(
     'Draft retained while arranging tabs'
   )
   const remainingPane = page.getByRole('tabpanel', { name: 'Retained route history', exact: true })
@@ -169,9 +169,9 @@ test('a Project creates a Conversation and reopens its tab from the sidebar', as
   const secondPane = page
     .getByRole('tabpanel', { name: 'Retained route history', exact: true })
     .last()
-  await expect(secondPane.getByRole('textbox', { name: 'Message Codex' })).toBeEmpty()
+  await expect(secondPane.getByRole('textbox', { name: 'Message', exact: true })).toBeEmpty()
   await secondPane
-    .getByRole('textbox', { name: 'Message Codex' })
+    .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Shared conversation update')
   await secondPane.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(
@@ -631,7 +631,9 @@ test('floating transfers wait for attachments before moving the conversation dra
     .getByRole('button', { name: 'E2E project', exact: true })
     .dblclick()
   await restoreProjectConversation(page)
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Keep the pending attachment')
+  await page
+    .getByRole('textbox', { name: 'Message', exact: true })
+    .fill('Keep the pending attachment')
   await page.evaluate(() => {
     const read = FileReader.prototype.readAsDataURL
     FileReader.prototype.readAsDataURL = function (blob): void {
@@ -659,7 +661,7 @@ test('floating transfers wait for attachments before moving the conversation dra
   await page.getByRole('menuitem', { name: 'Move into New Window', exact: true }).click()
   const floating = await opened
   await expect(floating.getByText('pending.txt', { exact: true })).toBeVisible()
-  await expect(floating.getByRole('textbox', { name: 'Message Codex' })).toContainText(
+  await expect(floating.getByRole('textbox', { name: 'Message', exact: true })).toContainText(
     'Keep the pending attachment'
   )
   await expect(tab).toHaveCount(0)
@@ -789,7 +791,7 @@ test('conversation drafts and attachments survive restart and offer discard with
     .getByRole('button', { name: 'E2E project', exact: true })
     .dblclick()
   await restoreProjectConversation(page)
-  const message = page.getByRole('textbox', { name: 'Message Codex' })
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
   await message.fill('Keep this draft')
   await page.locator('input[type=file]').setInputFiles({
     name: 'draft.txt',
@@ -799,7 +801,7 @@ test('conversation drafts and attachments survive restart and offer discard with
   await expect(page.getByText('draft.txt', { exact: true })).toBeVisible()
   await app!.close()
   await launchApp()
-  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toContainText(
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toContainText(
     'Keep this draft'
   )
   await expect(page.getByText('draft.txt', { exact: true })).toBeVisible()
@@ -813,7 +815,7 @@ test('conversation drafts and attachments survive restart and offer discard with
   const dialog = page.getByRole('dialog', { name: 'Unsaved changes' })
   await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toContainText(
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toContainText(
     'Keep this draft'
   )
   await page

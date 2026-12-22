@@ -47,7 +47,7 @@ test('Idea overview organizes tracked and suggested questions and remembers disc
     .getByRole('textbox', { name: 'New question', exact: true })
     .fill('Existing tracked question')
   await addQuestion.getByRole('button', { name: 'Add question', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Discuss both questions')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Discuss both questions')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   const blocker = right.getByRole('group', { name: 'Which format?', exact: true })
   const suggestion = right.getByRole('group', { name: 'Which theme?', exact: true })
@@ -103,7 +103,7 @@ test('reviewed Idea delivery generates editable slices, creates one local batch,
     .fill('Recognizable action indicators')
   await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
   await page
-    .getByRole('textbox', { name: 'Message Codex' })
+    .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Use indigo for action indicators')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
@@ -302,7 +302,9 @@ test('Idea results follow the planning pattern with a readable proposal and expl
     .getByRole('textbox', { name: 'Objective', exact: true })
     .fill('Choose a clear action color')
   await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use indigo for primary actions')
+  await page
+    .getByRole('textbox', { name: 'Message', exact: true })
+    .fill('Use indigo for primary actions')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   const actions = page.getByRole('group', { name: 'Idea specification actions', exact: true })
   await expect(actions).toBeVisible()
@@ -503,7 +505,7 @@ test('Idea discussion controls select uniquely named chats and save a finding fr
   ).toHaveAttribute('aria-current', 'true')
   await page.getByRole('menuitem', { name: 'Start research chat', exact: true }).click()
   await expect(selector).toHaveText('Research chat 2')
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Research one detail')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Research one detail')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   const messages = page.getByRole('region', { name: 'Conversation messages' })
   await expect(messages).toContainText('Retained response')
@@ -670,7 +672,9 @@ test('Ideas live at the bottom of navigation with Personal and project groups or
   await expect(
     ideas.getByRole('button', { name: 'Personal exploration', exact: true })
   ).toHaveAttribute('aria-current', 'page')
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Make this Idea recently active')
+  await page
+    .getByRole('textbox', { name: 'Message', exact: true })
+    .fill('Make this Idea recently active')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
     'Retained response'
@@ -726,7 +730,7 @@ test('Project scaffolding from an Idea retains dismissed edits and creates only 
   const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   const scaffold = right.getByRole('button', { name: 'Create project from Idea', exact: true })
   await expect(scaffold).toBeDisabled()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('FAIL_PROJECT')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('FAIL_PROJECT')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
   await expect(scaffold).toBeEnabled()
@@ -737,7 +741,7 @@ test('Project scaffolding from an Idea retains dismissed edits and creates only 
   await scaffold.click()
   await expect(right.getByRole('alert')).toContainText('invalid JSON')
   await page
-    .getByRole('textbox', { name: 'Message Codex' })
+    .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Use TypeScript for Action Tracker')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(scaffold).toBeEnabled()
@@ -806,7 +810,7 @@ test('Idea discussion supplies findings, questions, answers, summaries and resea
   await expect(
     page.getByRole('heading', { name: 'Explore task persistence', exact: true })
   ).toBeVisible()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Keep task data locally')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Keep task data locally')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   await right.getByRole('tab', { name: 'Decisions', exact: true }).click()
@@ -814,7 +818,7 @@ test('Idea discussion supplies findings, questions, answers, summaries and resea
   await right.getByRole('button', { name: 'Adopt decision', exact: true }).click()
   await right.getByRole('tab', { name: 'Idea', exact: true }).click()
   await right.getByRole('button', { name: 'Track question', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use JSON')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use JSON')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await right.locator('summary').filter({ hasText: 'Which format?' }).click()
   await right.getByRole('button', { name: 'Confirm answer', exact: true }).click()
@@ -870,7 +874,7 @@ test('specification saves require changes and reverting edits restores the uncha
     .getByRole('textbox', { name: 'Objective', exact: true })
     .fill('Avoid duplicate specifications')
   await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use indigo')
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Use indigo')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await openIdeaSpecification()
   const save = page.getByRole('button', { name: 'Save specification draft', exact: true })
@@ -925,7 +929,7 @@ test('an unedited Idea proposal follows new choices in the discussion', async ()
   await openIdeas()
   await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
   await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
-  const message = page.getByRole('textbox', { name: 'Message Codex' })
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
   await message.fill('Compare possible primary colors')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await openIdeaSpecification()
@@ -984,7 +988,9 @@ test('Idea specification drafts directly from discussion without manually saving
   await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Discussed color')
   await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Choose an action color')
   await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Use indigo for primary actions')
+  await page
+    .getByRole('textbox', { name: 'Message', exact: true })
+    .fill('Use indigo for primary actions')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
     'Retained response'
@@ -1075,7 +1081,7 @@ test('Idea discovery retains personal history, focused decisions and exact revie
   ).toBeVisible()
 
   await page
-    .getByRole('textbox', { name: 'Message Codex' })
+    .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Personal evidence before attachment')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
@@ -1112,7 +1118,9 @@ test('Idea discovery retains personal history, focused decisions and exact revie
       .getByRole('region', { name: 'Idea discovery', exact: true })
       .getByRole('button', { name: 'Select discussion', exact: true })
   ).toBeVisible()
-  await page.getByRole('textbox', { name: 'Message Codex' }).fill('Investigate local storage')
+  await page
+    .getByRole('textbox', { name: 'Message', exact: true })
+    .fill('Investigate local storage')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
     'Retained response'
@@ -1281,7 +1289,7 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
   await page.getByRole('button', { name: 'All Ideas', exact: true }).click()
   await page.getByRole('main').getByRole('button', { name: 'Draft safety', exact: true }).click()
   await page
-    .getByRole('textbox', { name: 'Message Codex' })
+    .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Source for an evidence-only edit')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toContainText(
@@ -1353,7 +1361,7 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
     .getByRole('textbox', { name: 'Problem', exact: true })
     .fill('My retained unsaved problem')
   await page.getByRole('button', { name: 'Back to discussion', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'Message Codex' })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'All Ideas', exact: true }).click()
   await page.getByRole('tab', { name: 'Draft safety', exact: true }).click()
   await openIdeaSpecification(true)

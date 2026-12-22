@@ -379,7 +379,9 @@ const conversationReplies = {
     gitContext: { gitContext: conversationGitContextSchema },
     acceptPlanning: { implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
-    generateReviewChanges: { implementationChangePrompt: prompt }
+    generateReviewChanges: { implementationChangePrompt: prompt },
+    startPlanning: { conversation: conversationSchema },
+    applyReviewChanges: { conversation: conversationSchema }
   }
 } satisfies ReplyContract
 export type ConversationAction = ConversationRequest['action']

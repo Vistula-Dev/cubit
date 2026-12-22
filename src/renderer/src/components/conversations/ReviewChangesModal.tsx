@@ -1,6 +1,7 @@
 import { CaretDownIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useState } from 'react'
 import { Button, Group, Menu, Modal, Stack, Text, Textarea } from '@mantine/core'
+import { useConversationAction } from './useConversationAction'
 import { useOpenConversation } from './conversationNavigationContext'
 import { buttonClass } from '../controlClasses'
 
@@ -22,46 +23,20 @@ function useReviewChanges(
 } {
   const openConversation = useOpenConversation()
   const [prompt, setPrompt] = useState('')
-  const [busy, setBusy] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useConversationAction()
   const generate = useCallback(async (): Promise<void> => {
-    setBusy(true)
-    setError(null)
-    try {
-      const reply = await window.api.conversations.request({
-        action: 'generateReviewChanges',
-        conversationId
-      })
-      if (!reply.ok) throw new Error(reply.error)
-      setPrompt(reply.implementationChangePrompt)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Prompt generation failed.')
-    } finally {
-      setBusy(false)
-    }
-  }, [conversationId])
+    const reply = await run({ action: 'generateReviewChanges', conversationId })
+    if (reply) setPrompt(reply.implementationChangePrompt)
+  }, [conversationId, run])
   useEffect(() => {
     const timer = setTimeout(() => void generate(), 0)
     return () => clearTimeout(timer)
   }, [generate])
   const send = async (): Promise<void> => {
-    setBusy(true)
-    setError(null)
-    try {
-      const reply = await window.api.conversations.request({
-        action: 'applyReviewChanges',
-        conversationId,
-        prompt
-      })
-      if (!reply.ok) throw new Error(reply.error)
-      if (!reply.conversation) throw new Error('Implementation conversation is unavailable.')
-      onClose()
-      openConversation(reply.conversation)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Changes could not be sent.')
-    } finally {
-      setBusy(false)
-    }
+    const reply = await run({ action: 'applyReviewChanges', conversationId, prompt })
+    if (!reply) return
+    onClose()
+    openConversation(reply.conversation)
   }
   return { prompt, setPrompt, busy, error, generate, send }
 }

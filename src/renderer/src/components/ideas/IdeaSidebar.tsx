@@ -141,11 +141,18 @@ function QuestionAnswerForm(props: QuestionAnswerProps): React.JSX.Element {
 
 function QuestionAnswer({
   question,
-  ...props
-}: { question: Idea['questions'][number] } & IdeaSidebarContext): React.JSX.Element {
-  const { idea, state } = props
+  idea,
+  state,
+  conversations,
+  discovery,
+  onSource,
+  onResearchQuestion
+}: { question: Idea['questions'][number] } & Pick<
+  IdeaSidebarContext,
+  'idea' | 'state' | 'conversations' | 'discovery' | 'onSource' | 'onResearchQuestion'
+>): React.JSX.Element {
   const answer = !question.answer
-    ? props.discovery.suggestions?.answers.find((answer) => answer.questionId === question.id)
+    ? discovery.suggestions?.answers.find((answer) => answer.questionId === question.id)
     : undefined
   return (
     <details className="border-b border-foreground-secondary/20 pb-3">
@@ -158,13 +165,21 @@ function QuestionAnswer({
           Answer: {question.answer}
         </Text>
       )}
-      {answer && <SuggestedAnswer {...props} answer={answer} />}
+      {answer && (
+        <SuggestedAnswer
+          answer={answer}
+          idea={idea}
+          state={state}
+          conversations={conversations}
+          onSource={onSource}
+        />
+      )}
       <Group gap={2}>
         <IconButton
           label="Research this question"
           icon={<MagnifyingGlassIcon aria-hidden size={16} />}
           disabled={idea.archived}
-          onClick={() => props.onResearchQuestion(question)}
+          onClick={() => onResearchQuestion(question)}
         />
         <QuestionAnswerForm question={question} idea={idea} state={state} />
       </Group>
@@ -172,15 +187,17 @@ function QuestionAnswer({
   )
 }
 
-function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
-  const revision = props.idea.revisions.at(-1)
-  const blocking = props.idea.questions.filter(
-    (question) => question.blocking && !question.answer
-  ).length
-  const discussed = props.conversations.some((conversation) =>
+function IdeaNextStep({
+  idea,
+  conversations,
+  onSpecification
+}: Pick<IdeaSidebarContext, 'idea' | 'conversations' | 'onSpecification'>): React.JSX.Element {
+  const revision = idea.revisions.at(-1)
+  const blocking = idea.questions.filter((question) => question.blocking && !question.answer).length
+  const discussed = conversations.some((conversation) =>
     conversation.turns.some((turn) => turn.status === 'completed')
   )
-  const discussionBytes = ideaDiscussionBytes(props.conversations)
+  const discussionBytes = ideaDiscussionBytes(conversations)
   return (
     <Stack gap="xs">
       <Title order={3} size="h5">
@@ -199,12 +216,12 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
           {blocking} open question{blocking === 1 ? '' : 's'} block review.
         </Text>
       )}
-      {(!props.idea.archived || revision) && (
+      {(!idea.archived || revision) && (
         <Button
           radius="xl"
           className="!bg-background !text-foreground hover:!bg-foreground/10 disabled:!opacity-50"
           disabled={!revision && (!discussed || discussionBytes > ideaDiscussionMaxBytes)}
-          onClick={props.onSpecification}
+          onClick={onSpecification}
         >
           {revision ? 'Open specification' : 'Draft specification'}
         </Button>
@@ -213,8 +230,25 @@ function IdeaNextStep(props: IdeaSidebarContext): React.JSX.Element {
   )
 }
 
-function IdeaIdentity(props: IdeaSidebarContext): React.JSX.Element {
-  const project = props.projects.find((project) => project.id === props.idea.projectId)
+function IdeaIdentity({
+  idea,
+  projects,
+  conversations,
+  conversationId,
+  discovery,
+  onDialog,
+  onCreateProject
+}: Pick<
+  IdeaSidebarContext,
+  | 'idea'
+  | 'projects'
+  | 'conversations'
+  | 'conversationId'
+  | 'discovery'
+  | 'onDialog'
+  | 'onCreateProject'
+>): React.JSX.Element {
+  const project = projects.find((project) => project.id === idea.projectId)
   return (
     <>
       <Stack gap={4}>
@@ -225,11 +259,11 @@ function IdeaIdentity(props: IdeaSidebarContext): React.JSX.Element {
           <IconButton
             label="Edit objective"
             icon={<PencilSimpleIcon aria-hidden size={16} />}
-            disabled={props.idea.archived}
-            onClick={() => props.onDialog('edit')}
+            disabled={idea.archived}
+            onClick={() => onDialog('edit')}
           />
         </Group>
-        <Text size="sm">{props.idea.objective}</Text>
+        <Text size="sm">{idea.objective}</Text>
       </Stack>
       <Stack gap={4}>
         <Group justify="space-between">
@@ -239,23 +273,45 @@ function IdeaIdentity(props: IdeaSidebarContext): React.JSX.Element {
           <IconButton
             label={project ? 'Change Project' : 'Attach Project'}
             icon={<FolderSimpleIcon aria-hidden size={16} />}
-            disabled={props.idea.archived || !props.projects.length}
-            onClick={() => props.onDialog('project')}
+            disabled={idea.archived || !projects.length}
+            onClick={() => onDialog('project')}
           />
         </Group>
         <Text size="sm">{project?.name ?? 'No project attached'}</Text>
-        {!props.idea.projectId && <IdeaProjectCreator {...props} />}
+        {!idea.projectId && (
+          <IdeaProjectCreator
+            idea={idea}
+            conversations={conversations}
+            conversationId={conversationId}
+            discovery={discovery}
+            onCreateProject={onCreateProject}
+          />
+        )}
       </Stack>
     </>
   )
 }
 
 export function IdeaOverview(props: IdeaSidebarContext): React.JSX.Element {
+  const { idea, state, conversations, discovery, onSource } = props
+  const suggestion = { idea, state, conversations, discovery, onSource }
   return (
     <Stack gap="lg" aria-label="Idea overview">
-      <IdeaNextStep {...props} />
-      <DiscussionRefresh {...props} />
-      <IdeaIdentity {...props} />
+      <IdeaNextStep
+        idea={idea}
+        conversations={conversations}
+        onSpecification={props.onSpecification}
+      />
+      <DiscussionRefresh discovery={discovery} idea={idea} />
+      <IdeaIdentity
+        idea={idea}
+        projects={props.projects}
+        conversations={conversations}
+        conversationId={props.conversationId}
+        discovery={discovery}
+        onDialog={props.onDialog}
+        onCreateProject={props.onCreateProject}
+      />
       <Stack gap="sm">
         <Group justify="space-between">
           <Title order={3} size="h5">
@@ -264,19 +320,24 @@ export function IdeaOverview(props: IdeaSidebarContext): React.JSX.Element {
           <IconButton
             label="Add question"
             icon={<PlusIcon aria-hidden size={16} />}
-            disabled={props.idea.archived}
+            disabled={idea.archived}
             onClick={() => props.onDialog('question')}
           />
         </Group>
-        {!props.idea.questions.length && (
+        {!idea.questions.length && (
           <Text size="sm" className="!text-foreground-secondary">
             No tracked questions yet.
           </Text>
         )}
-        {props.idea.questions.map((question) => (
-          <QuestionAnswer key={question.id} question={question} {...props} />
+        {idea.questions.map((question) => (
+          <QuestionAnswer
+            key={question.id}
+            question={question}
+            {...suggestion}
+            onResearchQuestion={props.onResearchQuestion}
+          />
         ))}
-        <SuggestedQuestions {...props} />
+        <SuggestedQuestions {...suggestion} />
       </Stack>
     </Stack>
   )
@@ -375,21 +436,22 @@ function FindingActions({
   )
 }
 
+type FindingProps = Pick<IdeaSidebarContext, 'idea' | 'state' | 'conversations' | 'onSource'>
+
 function FindingCard({
   finding,
-  ...props
-}: { finding: Idea['findings'][number] } & IdeaSidebarContext): React.JSX.Element {
+  idea,
+  state,
+  conversations,
+  onSource
+}: { finding: Idea['findings'][number] } & FindingProps): React.JSX.Element {
   return (
     <Stack gap="xs" className="border-b border-foreground-secondary/20 pb-4">
       <Text className="whitespace-pre-wrap" size="sm">
         {finding.text}
       </Text>
-      <SourceLinks
-        sources={finding.sources}
-        conversations={props.conversations}
-        onSource={props.onSource}
-      />
-      <FindingActions finding={finding} idea={props.idea} state={props.state} />
+      <SourceLinks sources={finding.sources} conversations={conversations} onSource={onSource} />
+      <FindingActions finding={finding} idea={idea} state={state} />
     </Stack>
   )
 }
@@ -401,7 +463,7 @@ function FindingGroup({
 }: {
   status: Idea['findings'][number]['status']
   title: string
-} & IdeaSidebarContext): React.JSX.Element | null {
+} & FindingProps): React.JSX.Element | null {
   const findings = props.idea.findings.filter((finding) => finding.status === status)
   return findings.length ? (
     <Stack gap="sm">
@@ -416,33 +478,35 @@ function FindingGroup({
 }
 
 export function IdeaDecisions(props: IdeaSidebarContext): React.JSX.Element {
+  const { idea, state, conversations, discovery, onSource } = props
+  const finding = { idea, state, conversations, onSource }
   return (
     <Stack gap="lg" aria-label="Idea decisions">
-      <DiscussionRefresh {...props} />
-      {!props.idea.findings.length && (
+      <DiscussionRefresh discovery={discovery} idea={idea} />
+      {!idea.findings.length && (
         <Text size="sm">
           Findings from your discussion appear here. Keep what matters, then adopt decisions you
           agree with.
         </Text>
       )}
-      <FindingGroup {...props} status="adopted" title="Decisions" />
-      <FindingGroup {...props} status="proposed" title="Findings to review" />
-      <SuggestedFindings {...props} />
-      {props.idea.findings.some((finding) => finding.status === 'rejected') && (
+      <FindingGroup {...finding} status="adopted" title="Decisions" />
+      <FindingGroup {...finding} status="proposed" title="Findings to review" />
+      <SuggestedFindings {...finding} discovery={discovery} />
+      {idea.findings.some((finding) => finding.status === 'rejected') && (
         <details>
           <summary className="cursor-pointer text-sm text-foreground-secondary">
             Rejected findings (
-            {props.idea.findings.filter((finding) => finding.status === 'rejected').length})
+            {idea.findings.filter((finding) => finding.status === 'rejected').length})
           </summary>
-          <FindingGroup {...props} status="rejected" title="Rejected findings" />
+          <FindingGroup {...finding} status="rejected" title="Rejected findings" />
         </details>
       )}
       <Button
         variant="subtle"
         className="!text-foreground self-start hover:!bg-background-secondary"
         disabled={
-          props.idea.archived ||
-          !props.conversations.some((conversation) =>
+          idea.archived ||
+          !conversations.some((conversation) =>
             conversation.turns.some(
               (turn) =>
                 turn.status === 'completed' &&

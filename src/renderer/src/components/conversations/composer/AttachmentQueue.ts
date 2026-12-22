@@ -1,9 +1,9 @@
-import type { ConversationAttachment } from '../../../../shared/conversations.ts'
+import type { ConversationAttachment } from '../../../../../shared/conversations.ts'
 import {
   getAttachmentPolicy,
   attachmentsIssue,
   type AttachmentPolicy
-} from '../../../../shared/attachmentPolicy.ts'
+} from '../../../../../shared/attachmentPolicy.ts'
 
 export interface QueuedAttachment {
   id: string

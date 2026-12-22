@@ -10,7 +10,8 @@ import {
   getPlanningProposal,
   getSavedPlans
 } from '../../../../shared/planning'
-import { usePlanningContext } from './usePlanningContext'
+import { useConversationAction } from './useConversationAction'
+import { useLiveConversation } from './useLiveConversation'
 import { AssistantMarkdown } from '../AssistantMarkdown'
 import { ConversationActionGroup } from './ConversationActionGroup'
 import { useSupportingPanel } from '../workspace/supportingPanelContext'
@@ -36,26 +37,12 @@ function usePlanAcceptance(
 ): { accept: () => void; busy: boolean; feedback: React.ReactNode } {
   const openConversation = useOpenConversation()
   const [opened, setOpened] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useConversationAction()
   const accept = async (): Promise<void> => {
     if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      const reply = await window.api.conversations.request({
-        action: 'acceptPlanning',
-        conversationId,
-        proposalId
-      })
-      if (!reply.ok) throw new Error(reply.error)
-      if (reply.implementationTargetRequired) setOpened(true)
-      else if (reply.conversation) openConversation(reply.conversation)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Plan could not be accepted.')
-    } finally {
-      setBusy(false)
-    }
+    const reply = await run({ action: 'acceptPlanning', conversationId, proposalId })
+    if (reply?.implementationTargetRequired) setOpened(true)
+    else if (reply?.conversation) openConversation(reply.conversation)
   }
   return {
     accept: () => void accept(),
@@ -229,7 +216,7 @@ export function ImplementationPlanViewer({
   conversation: Conversation
   planId: string
 }): React.JSX.Element {
-  const { conversation, workItem } = usePlanningContext(initial)
+  const { conversation, workItem } = useLiveConversation(initial)
   const proposal = workItem ? getPlanningProposal(conversation, workItem) : null
   const versions = workItem ? getSavedPlans(workItem) : []
   const saved = versions.find((plan) => plan.id === planId) ?? (!proposal ? versions.at(-1) : null)
@@ -250,7 +237,7 @@ export function ImplementationPlanViewer({
       <div className="implementation-plan min-h-0 flex-1 overflow-auto pb-4">
         {content && <AssistantMarkdown content={content} />}
       </div>
-      {currentProposal && conversation && (
+      {currentProposal && (
         <div className="shrink-0">
           <AcceptPlanButton conversation={conversation} proposalId={currentProposal.id} />
         </div>
@@ -287,7 +274,7 @@ export function ImplementationPlans({
 }: {
   conversation: Conversation
 }): React.JSX.Element {
-  const { conversation, workItem } = usePlanningContext(initial)
+  const { conversation, workItem } = useLiveConversation(initial)
   const proposal = workItem ? getPlanningProposal(conversation, workItem) : null
   const versions = workItem ? getSavedPlans(workItem).toReversed() : []
   return (
@@ -297,18 +284,17 @@ export function ImplementationPlans({
           No implementation plans yet
         </Text>
       )}
-      {conversation && proposal && (
+      {proposal && (
         <PlanAttachment conversation={conversation} planId={proposal.id} label="Current proposal" />
       )}
-      {conversation &&
-        versions.map((plan) => (
-          <PlanAttachment
-            key={plan.id}
-            conversation={conversation}
-            planId={plan.id}
-            label={`Version ${plan.version} · ${new Date(plan.timestamp).toLocaleString()}`}
-          />
-        ))}
+      {versions.map((plan) => (
+        <PlanAttachment
+          key={plan.id}
+          conversation={conversation}
+          planId={plan.id}
+          label={`Version ${plan.version} · ${new Date(plan.timestamp).toLocaleString()}`}
+        />
+      ))}
     </Stack>
   )
 }

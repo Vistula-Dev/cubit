@@ -1,37 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type {
-  Conversation,
-  ConversationReply,
-  ConversationRequest
-} from '../../../../shared/conversations'
+import { replyError } from '../../../../shared/actionReply'
+import type { Conversation } from '../../../../shared/conversations'
 import type { ProjectsState } from '../projects/useProjects'
+import { useConversationAction } from './useConversationAction'
 
 export interface ConversationsState {
   conversations: Conversation[]
   loaded: boolean
+  error: string | null
   remember: (conversation: Conversation) => void
   rename: (conversation: Conversation, title: string) => Promise<void>
   remove: (conversation: Conversation) => Promise<void>
-}
-
-/** Sends a conversation control request, alerting the user on failure. */
-async function requestConversationControl(
-  request: ConversationRequest
-): Promise<ConversationReply | null> {
-  try {
-    const reply = await window.api.conversations.request(request)
-    if (!reply.ok) window.alert(reply.error)
-    return reply
-  } catch {
-    window.alert('Conversation controls are unavailable.')
-    return null
-  }
 }
 
 /** Lists Conversations again whenever Projects change, without losing newer events. */
 export function useConversations({ loaded: ready, projects }: ProjectsState): ConversationsState {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [loaded, setLoaded] = useState(false)
+  const [listError, setListError] = useState<string | null>(null)
+  const { error, run } = useConversationAction()
   const revision = useRef(0)
   const remember = useCallback((conversation: Conversation): void => {
     revision.current++
@@ -47,7 +34,9 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
     void window.api.conversations
       .request({ action: 'list' })
       .then((reply) => {
-        if (!active || !reply.ok) return
+        if (!active) return
+        setListError(replyError(reply))
+        if (!reply.ok) return
         const listed = reply.conversations
         setConversations((current) =>
           requestedRevision === revision.current
@@ -61,7 +50,7 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
         )
         setLoaded(true)
       })
-      .catch(() => undefined)
+      .catch(() => active && setListError('Could not load Conversations.'))
     return () => {
       active = false
     }
@@ -72,20 +61,16 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
   )
   const rename = async (conversation: Conversation, title: string): Promise<void> => {
     if (!title || title === conversation.title) return
-    const reply = await requestConversationControl({
+    const reply = await run({
       action: 'rename',
       conversationId: conversation.id,
       title
     })
-    if (reply?.ok && reply.conversation) remember(reply.conversation)
+    if (reply?.conversation) remember(reply.conversation)
   }
   const remove = async (conversation: Conversation): Promise<void> => {
-    if (!window.confirm(`Delete ${conversation.title}?`)) return
-    const reply = await requestConversationControl({
-      action: 'delete',
-      conversationId: conversation.id
-    })
-    if (reply?.ok) setConversations((current) => current.filter(({ id }) => id !== conversation.id))
+    if (await run({ action: 'delete', conversationId: conversation.id }))
+      setConversations((current) => current.filter(({ id }) => id !== conversation.id))
   }
-  return { conversations, loaded, remember, rename, remove }
+  return { conversations, loaded, error: listError ?? error, remember, rename, remove }
 }

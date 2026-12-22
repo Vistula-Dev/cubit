@@ -22,11 +22,10 @@ interface PresetStepProps {
 }
 
 function PresetSkillChoice({ step, data, busy, onSelect }: PresetStepProps): React.JSX.Element {
-  const selected = data.preset?.selections[step.slot]
-  const compatible =
-    data.compatibility?.filter(
-      ({ slots, errors }) => slots.includes(step.slot) && !errors.length
-    ) ?? []
+  const selected = data.preset.selections[step.slot]
+  const compatible = data.compatibility.filter(
+    ({ slots, errors }) => slots.includes(step.slot) && !errors.length
+  )
   const available = compatible.some(({ skill }) => skill.id === selected?.id)
   const options = compatible.map(({ skill }) => ({
     value: skill.id,
@@ -88,8 +87,8 @@ function StepField({
 }
 
 function StepHeading({ step, data, index }: PresetStepProps): React.JSX.Element {
-  const selected = data.preset?.selections[step.slot]
-  const entry = data.compatibility?.find(({ skill }) =>
+  const selected = data.preset.selections[step.slot]
+  const entry = data.compatibility.find(({ skill }) =>
     selected ? skill.id === selected.id : skill.name === step.skill
   )
   const status = entry?.errors.length
@@ -145,7 +144,7 @@ function PresetStep(props: PresetStepProps): React.JSX.Element {
 }
 
 function PresetRequirements({ data }: { data: PresetReply }): React.JSX.Element {
-  const catalog = data.compatibility ?? []
+  const catalog = data.compatibility
   const ready = catalog.filter(({ slots, errors }) => slots.length && !errors.length).length
   const blocked = catalog.filter(({ errors }) => errors.length).length
   return (
@@ -178,11 +177,11 @@ function PresetSummary({ data }: { data: PresetReply }): React.JSX.Element {
           className="!border-foreground-secondary/20 !bg-foreground/10 !text-foreground !normal-case"
           variant="outline"
         >
-          {data.preset?.name} v1
+          {data.preset.name} v1
         </Badge>
         <Text size="xs" className="!text-foreground-secondary">
           {data.presetConfigured
-            ? `Revision ${data.preset?.revision}`
+            ? `Revision ${data.preset.revision}`
             : 'Preview · choose a preset or skill to enable'}
         </Text>
       </Group>
@@ -239,10 +238,10 @@ function PresetDetails({
 }): React.JSX.Element {
   return (
     <Stack gap="md">
-      <PresetSelector name={data.preset?.name ?? 'Matt'} busy={busy} select={choosePreset} />
+      <PresetSelector name={data.preset.name} busy={busy} select={choosePreset} />
       <PresetSummary data={data} />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3">
-        {presetSteps(data.preset?.name ?? 'Matt').map((step, index) => (
+        {presetSteps(data.preset.name).map((step, index) => (
           <PresetStep
             key={step.slot}
             index={index}

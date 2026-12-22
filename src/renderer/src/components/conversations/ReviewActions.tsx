@@ -1,54 +1,27 @@
 import { reviewNeedsImplementationChanges } from '../../../../shared/review'
 import { ReviewOptions } from './ReviewChangesModal'
-import { useState } from 'react'
 import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, GitPullRequestIcon } from '@phosphor-icons/react'
 import type { Conversation } from '../../../../shared/conversations'
 import type { WorkItemData } from '../../../../shared/projects'
 import { getWorkItemLifecycle } from '../../../../shared/workItemLifecycle'
+import { useConversationAction, type ConversationActionState } from './useConversationAction'
 import { ConversationActionGroup } from './ConversationActionGroup'
 import { GitHubPullRequestPanel } from '../../integrations/github/GitHubWorkItem'
 import { useGitHubResource } from '../../integrations/github/useGitHub'
 import { useSupportingPanel } from '../workspace/supportingPanelContext'
 
-function useReviewActions(conversation: Conversation): {
-  busy: boolean
-  error: string | null
-  run: (action: 'prepareReview' | 'completeReview' | 'retryReview') => Promise<boolean>
-} {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const run = async (
-    action: 'prepareReview' | 'completeReview' | 'retryReview'
-  ): Promise<boolean> => {
-    setBusy(true)
-    setError(null)
-    try {
-      const reply = await window.api.conversations.request({
-        action,
-        conversationId: conversation.id
-      })
-      if (!reply.ok) throw new Error(reply.error)
-      return true
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Review action failed.')
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-  return { busy, error, run }
-}
-
 function useReviewCompletion(
+  conversationId: string,
   workItem: WorkItemData,
-  controls: ReturnType<typeof useReviewActions>
+  { run }: ConversationActionState
 ): { remote: boolean | null; remoteError: string | null; finish: () => Promise<void> } {
   const { reply } = useGitHubResource({ action: 'project', projectId: workItem.projectId })
   const { show } = useSupportingPanel()
   const remote = reply?.ok ? reply.remotes.length > 0 : null
   const finish = async (): Promise<void> => {
-    if ((await controls.run(remote ? 'prepareReview' : 'completeReview')) && remote)
+    const reply = await run({ action: remote ? 'prepareReview' : 'completeReview', conversationId })
+    if (reply && remote)
       show({
         title: 'Pull request details',
         content: (
@@ -98,14 +71,14 @@ function ReviewCompletion({
   conversation,
   workItem,
   active,
-  controls
+  action
 }: {
   conversation: Conversation
   workItem: WorkItemData
   active: boolean
-  controls: ReturnType<typeof useReviewActions>
+  action: ConversationActionState
 }): React.JSX.Element {
-  const { remote, finish, remoteError } = useReviewCompletion(workItem, controls)
+  const { remote, finish, remoteError } = useReviewCompletion(conversation.id, workItem, action)
 
   return (
     <>
@@ -117,14 +90,16 @@ function ReviewCompletion({
       <ConversationActionGroup label="Review actions">
         <ReviewOptions
           conversationId={conversation.id}
-          disabled={active || controls.busy}
+          disabled={active || action.busy}
           hasChanges={reviewNeedsImplementationChanges(conversation)}
-          onRetry={() => void controls.run('retryReview')}
+          onRetry={() =>
+            void action.run({ action: 'retryReview', conversationId: conversation.id })
+          }
         />
         <ReviewFinishButton
           conversation={conversation}
           active={active}
-          busy={controls.busy}
+          busy={action.busy}
           remote={remote}
           finish={finish}
         />
@@ -142,7 +117,7 @@ export function ReviewActions({
   workItem: WorkItemData
   active: boolean
 }): React.JSX.Element | null {
-  const controls = useReviewActions(conversation)
+  const action = useConversationAction()
   if (getWorkItemLifecycle(workItem.timeline, workItem.implementationRuns) !== 'review') return null
   return (
     <Stack align="center" gap="xs" className="py-2">
@@ -150,11 +125,11 @@ export function ReviewActions({
         conversation={conversation}
         workItem={workItem}
         active={active}
-        controls={controls}
+        action={action}
       />
-      {controls.error && (
+      {action.error && (
         <Text role="alert" className="text-danger">
-          {controls.error}
+          {action.error}
         </Text>
       )}
     </Stack>

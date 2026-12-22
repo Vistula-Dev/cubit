@@ -168,10 +168,8 @@ function PullRequestPickerContent(props: PickerProps & { onClose: () => void }):
         <Text>Loading repository pull requests…</Text>
       ) : !reply.ok ? (
         <Text role="alert">{reply.error}</Text>
-      ) : reply.pullRequests ? (
-        <PullRequestResults {...props} options={reply.pullRequests} />
       ) : (
-        <Text role="alert">Could not load pull requests. Refresh the list to retry.</Text>
+        <PullRequestResults {...props} options={reply.pullRequests} />
       )}
       <Group justify="space-between">
         <Button className={secondaryClass} onClick={() => void refresh()}>

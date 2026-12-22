@@ -1,14 +1,21 @@
 import { ArrowClockwiseIcon, LockSimpleIcon, PlusIcon, XIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { ActionIcon, Button, Group, Stack, Text, Tooltip } from '@mantine/core'
-import type { IdeaDiscussionSuggestions, IdeaSource } from '../../../../shared/ideas'
+import type { IdeaDiscussionSuggestions } from '../../../../shared/ideas'
 import type { IdeaSidebarContext } from './IdeaWorkspaceContext'
 import { SourceLinks } from './IdeaSources'
 import { IconButton } from '../IconButton'
 import { StageModelSelect } from '../modelTargets/StageModelSelect'
 import { buttonClass } from '../controlClasses'
 
-export function DiscussionRefresh({ discovery, idea }: IdeaSidebarContext): React.JSX.Element {
+type SourceProps = Pick<IdeaSidebarContext, 'conversations' | 'onSource'>
+type SuggestionProps = SourceProps & Pick<IdeaSidebarContext, 'idea' | 'state'>
+type SuggestionsProps = SuggestionProps & Pick<IdeaSidebarContext, 'discovery'>
+
+export function DiscussionRefresh({
+  discovery,
+  idea
+}: Pick<IdeaSidebarContext, 'discovery' | 'idea'>): React.JSX.Element {
   return (
     <Stack gap="xs">
       <Group justify="space-between">
@@ -38,36 +45,6 @@ export function DiscussionRefresh({ discovery, idea }: IdeaSidebarContext): Reac
           {discovery.error}
         </Text>
       )}
-    </Stack>
-  )
-}
-
-function DiscussionSuggestion({
-  text,
-  sources,
-  caption,
-  children,
-  ...props
-}: IdeaSidebarContext & {
-  text: string
-  caption?: string
-  sources: IdeaSource[]
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <Stack gap="xs" className="border-b border-foreground-secondary/20 pb-3">
-      {caption && (
-        <Text size="xs" className="!text-foreground-secondary">
-          {caption}
-        </Text>
-      )}
-      <Text size="sm">{text}</Text>
-      <SourceLinks
-        sources={sources}
-        conversations={props.conversations}
-        onSource={props.onSource}
-      />
-      {children}
     </Stack>
   )
 }
@@ -104,8 +81,11 @@ function SuggestionAction({
 
 function SuggestedFinding({
   finding,
-  ...props
-}: IdeaSidebarContext & {
+  idea,
+  state,
+  conversations,
+  onSource
+}: SuggestionProps & {
   finding: IdeaDiscussionSuggestions['findings'][number]
 }): React.JSX.Element {
   const [pending, setPending] = useState(false)
@@ -121,29 +101,25 @@ function SuggestedFinding({
         <IconButton
           label="Keep finding"
           icon={<PlusIcon aria-hidden size={16} />}
-          disabled={props.idea.archived || pending}
+          disabled={idea.archived || pending}
           onClick={async () => {
             setPending(true)
             try {
-              await props.state.request({ action: 'propose', ideaId: props.idea.id, ...finding })
+              await state.request({ action: 'propose', ideaId: idea.id, ...finding })
             } finally {
               setPending(false)
             }
           }}
         />
       </Group>
-      <SourceLinks
-        sources={finding.sources}
-        conversations={props.conversations}
-        onSource={props.onSource}
-      />
+      <SourceLinks sources={finding.sources} conversations={conversations} onSource={onSource} />
     </Stack>
   )
 }
 
-export function SuggestedFindings(props: IdeaSidebarContext): React.JSX.Element {
+export function SuggestedFindings({ discovery, ...props }: SuggestionsProps): React.JSX.Element {
   const findings =
-    props.discovery.suggestions?.findings.filter(
+    discovery.suggestions?.findings.filter(
       (candidate) => !props.idea.findings.some((finding) => finding.text === candidate.text)
     ) ?? []
   return (
@@ -212,18 +188,21 @@ function SuggestedQuestionActions({
 
 function SuggestedQuestion({
   question,
-  ...props
-}: IdeaSidebarContext & {
+  idea,
+  state,
+  conversations,
+  onSource
+}: SuggestionProps & {
   question: IdeaDiscussionSuggestions['questions'][number]
 }): React.JSX.Element {
   const [pending, setPending] = useState(false)
   const act = async (action: 'question' | 'dismissQuestion'): Promise<void> => {
     setPending(true)
     try {
-      await props.state.request(
+      await state.request(
         action === 'question'
-          ? { action, ideaId: props.idea.id, text: question.text, blocking: question.blocking }
-          : { action, ideaId: props.idea.id, text: question.text }
+          ? { action, ideaId: idea.id, text: question.text, blocking: question.blocking }
+          : { action, ideaId: idea.id, text: question.text }
       )
     } finally {
       setPending(false)
@@ -239,23 +218,22 @@ function SuggestedQuestion({
       <Group justify="space-between" align="start" wrap="nowrap">
         <SuggestedQuestionTitle question={question} />
         <SuggestedQuestionActions
-          disabled={props.idea.archived || pending}
+          disabled={idea.archived || pending}
           onTrack={() => void act('question')}
           onDiscard={() => void act('dismissQuestion')}
         />
       </Group>
-      <SourceLinks
-        sources={question.sources}
-        conversations={props.conversations}
-        onSource={props.onSource}
-      />
+      <SourceLinks sources={question.sources} conversations={conversations} onSource={onSource} />
     </Stack>
   )
 }
 
-export function SuggestedQuestions(props: IdeaSidebarContext): React.JSX.Element | null {
+export function SuggestedQuestions({
+  discovery,
+  ...props
+}: SuggestionsProps): React.JSX.Element | null {
   const questions =
-    props.discovery.suggestions?.questions.filter(
+    discovery.suggestions?.questions.filter(
       (candidate) =>
         !props.idea.questions.some((question) => question.text === candidate.text) &&
         !props.idea.dismissedQuestions?.includes(candidate.text)
@@ -275,23 +253,26 @@ export function SuggestedQuestions(props: IdeaSidebarContext): React.JSX.Element
 
 export function SuggestedAnswer({
   answer,
-  ...props
-}: IdeaSidebarContext & {
+  idea,
+  state,
+  conversations,
+  onSource
+}: SuggestionProps & {
   answer: IdeaDiscussionSuggestions['answers'][number]
 }): React.JSX.Element {
   return (
-    <DiscussionSuggestion {...props} text={answer.answer} sources={answer.sources}>
+    <Stack gap="xs" className="border-b border-foreground-secondary/20 pb-3">
+      <Text size="sm">{answer.answer}</Text>
+      <SourceLinks sources={answer.sources} conversations={conversations} onSource={onSource} />
       <Text size="xs">Answer found in your messages</Text>
       <Group>
         <SuggestionAction
-          disabled={props.idea.archived}
-          onConfirm={() =>
-            props.state.request({ action: 'confirmAnswer', ideaId: props.idea.id, ...answer })
-          }
+          disabled={idea.archived}
+          onConfirm={() => state.request({ action: 'confirmAnswer', ideaId: idea.id, ...answer })}
         >
           Confirm answer
         </SuggestionAction>
       </Group>
-    </DiscussionSuggestion>
+    </Stack>
   )
 }
