@@ -1,5 +1,4 @@
 import { Group, Stack, Text } from '@mantine/core'
-import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 import type { Conversation } from '../../../shared/conversations'
 import type { Project } from '../models/Project'
 import type { WorkItem } from '../models/WorkItem'
@@ -33,27 +32,20 @@ function KanbanStageCounts({ workItems }: { workItems: WorkItem[] }): React.JSX.
 export function KanbanOverview({
   project,
   workItems,
-  conversations,
-  agentRuns
+  conversations
 }: {
   project: Project
   workItems: WorkItem[]
   conversations: Conversation[]
-  agentRuns: AgentRunSnapshot[]
 }): React.JSX.Element {
-  const activeWorkItems = new Set([
-    ...agentRuns
-      .filter(
-        (run) => run.status === 'running' && workItems.some(({ id }) => id === run.workItemId)
-      )
-      .map(({ workItemId }) => workItemId),
-    ...conversations
+  const activeWorkItems = new Set(
+    conversations
       .filter(
         ({ implementationRun }) =>
           implementationRun?.status === 'active' || implementationRun?.status === 'starting'
       )
       .flatMap(({ workItemId }) => (workItemId ? [workItemId] : []))
-  ])
+  )
   return (
     <Stack gap="sm">
       <Text fw={600}>{project.name}</Text>

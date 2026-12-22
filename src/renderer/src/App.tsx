@@ -13,15 +13,13 @@ import { ClickUpNotices } from './integrations/clickup/ClickUpNotices'
 import { Project } from './models/Project'
 import { type KanbanColumnId, type KanbanItemOrder } from './models/kanban'
 import { WorkItem } from './models/WorkItem'
-import { recordDifficultyEstimateRun, recordImplementationPlanRun } from './models/agentRuns'
 import KanbanView from './views/KanbanView'
 import ProjectEditorView from './views/ProjectEditorView'
 import WorkItemView from './views/WorkItemView'
 import WorkbenchLayout from './components/WorkbenchLayout'
 import Sidebar from './components/Sidebar'
 import { RenameConversationModal } from './components/RenameConversationModal'
-import type { AgentRunSnapshot } from '../../shared/agentRuns'
-import type { Conversation, ConversationModelTarget } from '../../shared/conversations'
+import type { Conversation } from '../../shared/conversations'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import ConversationView, { type ConversationSelection } from './views/ConversationView'
 import type { CreateWorkItemRequest, ProjectReply, ProjectRequest } from '../../shared/projects'
@@ -35,8 +33,6 @@ import { workspaceSupportingSections } from './components/workspaceSupportingSec
 import { activeTabId, pruneWorkspace, type WorkspaceTab } from './models/workspaceTabs'
 
 interface AppState {
-  agentRuns: AgentRunSnapshot[]
-  cancelAgentRun: (runId: string) => void
   createProject: CreateProject
   createWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>
   deleteProject: (project: Project) => Promise<void>
@@ -74,29 +70,6 @@ function useAppState(): AppState {
   const [workItems, setWorkItems] = useState<WorkItem[]>([])
   const [isLoaded, setIsLoaded] = useState(false)
   const [persistenceError, setPersistenceError] = useState<string | null>(null)
-  const [agentRuns, setAgentRuns] = useState<AgentRunSnapshot[]>([])
-  const projectsRef = useRef(projects)
-  const workItemsRef = useRef(workItems)
-
-  const receiveAgentRun = useCallback(
-    (snapshot: AgentRunSnapshot, implementationPlanTarget?: ConversationModelTarget): void => {
-      const workItem = workItemsRef.current.find(({ id }) => id === snapshot.workItemId)
-      if (!workItem) return
-      setAgentRuns((current) => [
-        ...current.filter(({ workItemId }) => workItemId !== snapshot.workItemId),
-        snapshot
-      ])
-      const recorded =
-        snapshot.kind === 'difficulty_estimate'
-          ? recordDifficultyEstimateRun(workItem, snapshot)
-          : recordImplementationPlanRun(workItem, snapshot, implementationPlanTarget)
-      if (!recorded) return
-      const nextWorkItems = [...workItemsRef.current]
-      workItemsRef.current = nextWorkItems
-      setWorkItems(nextWorkItems)
-    },
-    []
-  )
 
   const applyReply = (reply: ProjectReply): boolean => {
     if (!reply.ok) {
@@ -159,8 +132,6 @@ function useAppState(): AppState {
             executionInput
           )
       )
-    projectsRef.current = nextProjects
-    workItemsRef.current = nextWorkItems
     setProjects(nextProjects)
     setWorkItems(nextWorkItems)
     return true
@@ -210,15 +181,6 @@ function useAppState(): AppState {
     }
   }, [])
 
-  useEffect(() => {
-    const unsubscribe = window.api.agentRuns.onEvent(receiveAgentRun)
-    if (isLoaded)
-      void window.api.agentRuns
-        .request({ action: 'status' })
-        .then(({ runs }) => runs.forEach((snapshot) => receiveAgentRun(snapshot)))
-    return unsubscribe
-  }, [isLoaded, receiveAgentRun])
-
   const createProject: CreateProject = async (request, onCreated) => {
     const reply = await sendRequest(request)
     if (reply?.ok && reply.project) onCreated?.(reply.project.id)
@@ -249,21 +211,10 @@ function useAppState(): AppState {
 
   const deleteProject = async (project: Project): Promise<void> => {
     const reply = await sendRequest({ action: 'delete', projectId: project.id })
-    if (!reply?.ok) {
-      if (reply) setPersistenceError(reply.error)
-      return
-    }
-    await Promise.all(
-      workItems
-        .filter(({ projectId }) => projectId === project.id)
-        .map(({ id: workItemId }) =>
-          window.api.agentRuns.request({ action: 'discard', workItemId })
-        )
-    )
+    if (reply && !reply.ok) setPersistenceError(reply.error)
   }
 
   const deleteWorkItem = async (workItem: WorkItem): Promise<void> => {
-    await window.api.agentRuns.request({ action: 'discard', workItemId: workItem.id })
     const reply = await sendRequest({ action: 'deleteWorkItem', workItemId: workItem.id })
     if (reply && !reply.ok) setPersistenceError(reply.error)
   }
@@ -314,23 +265,12 @@ function useAppState(): AppState {
     })
   }
 
-  const resetWorkItem = async (workItem: WorkItem): Promise<void> => {
-    await window.api.agentRuns.request({ action: 'discard', workItemId: workItem.id })
-    setAgentRuns((current) => current.filter(({ workItemId }) => workItemId !== workItem.id))
-    await sendCommand({ action: 'resetWorkItem', workItemId: workItem.id })
-  }
-
-  const cancelAgentRun = (runId: string): void => {
-    void window.api.agentRuns
-      .request({ action: 'cancel', runId })
-      .then(({ runs }) => runs.forEach((snapshot) => receiveAgentRun(snapshot)))
-  }
+  const resetWorkItem = (workItem: WorkItem): Promise<void> =>
+    sendCommand({ action: 'resetWorkItem', workItemId: workItem.id })
 
   const refresh = (): Promise<void> => sendCommand({ action: 'state' })
 
   return {
-    agentRuns,
-    cancelAgentRun,
     createProject,
     createWorkItem,
     deleteProject,
@@ -923,7 +863,6 @@ function Workspace(): React.JSX.Element {
                   projects: state.projects,
                   workItems: state.workItems,
                   conversations: conversations.conversations,
-                  runs: state.agentRuns,
                   onOpenWorkItem: (item) => tabs.open({ kind: 'workItem', entityId: item.id }, true)
                 })
           }

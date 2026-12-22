@@ -148,14 +148,6 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('deleteWorkItem'), workItemId: z.uuid() }).strict(),
   z.object({ action: z.literal('resetWorkItem'), workItemId: z.uuid() }).strict(),
-  z.object({ action: z.literal('acceptImplementationPlan'), workItemId: z.uuid() }).strict(),
-  z
-    .object({
-      action: z.literal('rejectImplementationPlan'),
-      workItemId: z.uuid(),
-      comment: z.string().trim().min(1).max(100_000)
-    })
-    .strict(),
   z
     .object({
       action: z.literal('moveWorkItem'),

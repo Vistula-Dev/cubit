@@ -1,6 +1,5 @@
 import { ImplementationPlans } from './ImplementationPlans'
 import type { Conversation } from '../../../shared/conversations'
-import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 import type { Project } from '../models/Project'
 import type { WorkItem } from '../models/WorkItem'
 import type { WorkspaceTab } from '../models/workspaceTabs'
@@ -19,12 +18,11 @@ interface WorkspaceSupportingContext {
   projects: Project[]
   workItems: WorkItem[]
   conversations: Conversation[]
-  runs: AgentRunSnapshot[]
   onOpenWorkItem: (item: WorkItem) => void
 }
 
 function conversationSections(context: WorkspaceSupportingContext): SupportingPanelSection[] {
-  const { tab, conversations, projects, workItems, runs, onOpenWorkItem } = context
+  const { tab, conversations, projects, workItems, onOpenWorkItem } = context
   if (tab?.content.kind !== 'conversation') return []
   const { entityId, projectId } = tab.content
   const conversation = conversations.find(({ id }) => id === entityId)
@@ -69,14 +67,14 @@ function conversationSections(context: WorkspaceSupportingContext): SupportingPa
         />
       )
     },
-    ...conversationToolSections({ scope, conversation, runs })
+    ...conversationToolSections({ scope, conversation })
   ]
 }
 
 export function workspaceSupportingSections(
   context: WorkspaceSupportingContext
 ): SupportingPanelSection[] {
-  const { tab, projects, conversations, workItems, runs } = context
+  const { tab, projects, conversations, workItems } = context
   if (tab?.content.kind === 'conversation') return conversationSections(context)
   if (tab?.content.kind === 'workItem') {
     const workItemId = tab.content.entityId
@@ -103,14 +101,7 @@ export function workspaceSupportingSections(
     {
       id: 'overview',
       title: 'Overview',
-      content: (
-        <KanbanOverview
-          project={project}
-          workItems={items}
-          conversations={chats}
-          agentRuns={runs}
-        />
-      )
+      content: <KanbanOverview project={project} workItems={items} conversations={chats} />
     }
   ]
 }

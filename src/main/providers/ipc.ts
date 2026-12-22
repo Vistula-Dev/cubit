@@ -2,11 +2,6 @@ import { BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron'
 import { open } from 'node:fs/promises'
 import { z } from 'zod'
 import {
-  agentRunReplySchema,
-  agentRunRequestSchema,
-  agentRunSnapshotSchema
-} from '../../shared/agentRuns.ts'
-import {
   isHostedProvider,
   providerReplySchema,
   providerRequestSchema,
@@ -118,18 +113,6 @@ export async function registerProviders(
   }
   await Promise.all(providerIds.map((id) => manager.discover(id)))
   await Promise.all(providerIds.map((id) => manager.check(id, true)))
-  manager.onAgentRun((snapshot) => {
-    const event = agentRunSnapshotSchema.parse(snapshot)
-    void projects
-      .recordAgentRun(event)
-      .then(() => {
-        BrowserWindow.getAllWindows().forEach((window) => {
-          if (!window.isDestroyed() && trusted(window, window.webContents.getURL()))
-            window.webContents.send('agent-runs:event', event)
-        })
-      })
-      .catch(() => undefined)
-  })
   const active = new Set<ProviderId>()
   ipcMain.handle('providers:request', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -235,43 +218,6 @@ export async function registerProviders(
       }
     }
     return providerReplySchema.parse({ statuses: manager.statuses(), error })
-  })
-  ipcMain.handle('agent-runs:request', async (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted Agent Run request.')
-    const request = agentRunRequestSchema.safeParse(input)
-    if (!request.success)
-      return agentRunReplySchema.parse({
-        accepted: false,
-        error: 'Invalid Agent Run request.',
-        runs: manager.agentRunSnapshots()
-      })
-    try {
-      if (
-        request.data.action === 'startDifficultyEstimate' ||
-        request.data.action === 'startImplementationPlan'
-      )
-        throw new Error('Start planning from the Work Item to choose both stage models.')
-      if (request.data.action === 'cancel') await manager.cancelAgentRun(request.data.runId)
-      else if (request.data.action === 'discard')
-        await manager.discardAgentRuns(request.data.workItemId)
-      return agentRunReplySchema.parse({
-        accepted: true,
-        error: null,
-        runs: manager.agentRunSnapshots()
-      })
-    } catch (error) {
-      return agentRunReplySchema.parse({
-        accepted: false,
-        error: error instanceof Error ? error.message.slice(0, 300) : 'Agent Run could not start.',
-        runs: manager.agentRunSnapshots()
-      })
-    }
   })
   ipcMain.handle('conversations:request', async (event, input: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender)

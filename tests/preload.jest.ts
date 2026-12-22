@@ -16,19 +16,12 @@ describe('Conversation preload boundary', () => {
   let conversations: ConversationAPI
   let editing: EditingAPI
   let github: GitHubAPI
-  const isolatedDescriptor = Object.getOwnPropertyDescriptor(process, 'contextIsolated')
 
   beforeAll(async () => {
-    Object.defineProperty(process, 'contextIsolated', { configurable: true, value: true })
     await import('../src/preload/index.ts')
     conversations = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].conversations
     editing = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].editing
     github = exposeInMainWorld.mock.calls.find(([name]) => name === 'api')![1].integrations.github
-  })
-
-  afterAll(() => {
-    if (isolatedDescriptor) Object.defineProperty(process, 'contextIsolated', isolatedDescriptor)
-    else Reflect.deleteProperty(process, 'contextIsolated')
   })
 
   beforeEach(() => invoke.mockReset())

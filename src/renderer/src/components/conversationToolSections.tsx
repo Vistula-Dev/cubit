@@ -1,5 +1,4 @@
 import type { Conversation } from '../../../shared/conversations'
-import type { AgentRunSnapshot } from '../../../shared/agentRuns'
 import { WorkspaceBrowser } from './WorkspaceBrowser'
 import { AgentsPanel } from './ConversationTools'
 import { GitHubPullRequestPanel } from '../integrations/github/GitHubWorkItem'
@@ -8,12 +7,10 @@ import type { WorkspaceScope } from './WorkspaceFiles'
 
 export function conversationToolSections({
   scope,
-  conversation,
-  runs
+  conversation
 }: {
   scope?: WorkspaceScope
   conversation?: Conversation
-  runs: AgentRunSnapshot[]
 }): SupportingPanelSection[] {
   return [
     { id: 'browser', title: 'Browser', initial: false, content: <WorkspaceBrowser /> },
@@ -29,7 +26,7 @@ export function conversationToolSections({
       title: 'Agents',
       initial: false,
       disabledReason: conversation ? undefined : 'Open a conversation first.',
-      content: <AgentsPanel conversation={conversation} runs={runs} />
+      content: <AgentsPanel conversation={conversation} />
     }
   ]
 }

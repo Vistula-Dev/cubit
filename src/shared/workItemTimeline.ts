@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import { checkResultSchema, projectCheckSchema } from './checks.ts'
-import { conversationModelTargetSchema, type ConversationModelTarget } from './conversations.ts'
-import { difficultyEstimateSchema, type DifficultyEstimate } from './difficultyEstimate.ts'
+import { conversationModelTargetSchema } from './conversations.ts'
+import { difficultyEstimateSchema } from './difficultyEstimate.ts'
 import { executionLimitsSchema } from './difficultyEstimate.ts'
-import { implementationPlanSchema, type ImplementationPlan } from './implementationPlan.ts'
+import { implementationPlanSchema } from './implementationPlan.ts'
 
 export const timelineEntryLevels = [
   'fate',
@@ -368,60 +368,6 @@ export function getCurrentWorkItemTimeline(
 ): readonly WorkItemTimelineEntry[] {
   const resetIndex = timeline.findLastIndex(({ type }) => type === 'moved_to_draft')
   return resetIndex < 0 ? timeline : timeline.slice(resetIndex)
-}
-
-export function getCurrentDifficultyEstimate(
-  timeline: readonly WorkItemTimelineEntry[]
-): DifficultyEstimate | null {
-  const entry = getCurrentWorkItemTimeline(timeline)
-    .toReversed()
-    .find(({ type }) => type === 'execution_proposal_ready')
-  return entry?.type === 'execution_proposal_ready' ? entry.payload : null
-}
-
-export interface ImplementationPlanCorrection {
-  previousPlan: ImplementationPlan
-  rejectionComment: string
-}
-
-export type ImplementationPlanVersion = Extract<
-  WorkItemTimelineEntry,
-  { type: 'implementation_plan_ready' }
->
-
-export function getCurrentImplementationPlanVersions(
-  timeline: readonly WorkItemTimelineEntry[]
-): ImplementationPlanVersion[] {
-  return getCurrentWorkItemTimeline(timeline).filter(
-    (entry): entry is ImplementationPlanVersion => entry.type === 'implementation_plan_ready'
-  )
-}
-
-export function getLatestImplementationPlanTarget(
-  timeline: readonly WorkItemTimelineEntry[]
-): ConversationModelTarget | null {
-  const request = getCurrentWorkItemTimeline(timeline)
-    .toReversed()
-    .find((entry) => entry.type === 'implementation_plan_requested' && entry.payload?.target)
-  return request?.type === 'implementation_plan_requested' && request.payload
-    ? request.payload.target
-    : null
-}
-
-export function getCurrentImplementationPlanCorrection(
-  timeline: readonly WorkItemTimelineEntry[]
-): ImplementationPlanCorrection | null {
-  const current = getCurrentWorkItemTimeline(timeline)
-  const rejectionIndex = current.findLastIndex(
-    ({ type }) => type === 'implementation_plan_rejected'
-  )
-  if (rejectionIndex < 0) return null
-  const rejection = current[rejectionIndex]
-  const plan = getCurrentImplementationPlanVersions(current.slice(0, rejectionIndex)).at(-1)
-  return rejection.type === 'implementation_plan_rejected' &&
-    plan?.type === 'implementation_plan_ready'
-    ? { previousPlan: plan.payload, rejectionComment: rejection.payload.comment }
-    : null
 }
 
 type DeliveredCommitEntry = Extract<

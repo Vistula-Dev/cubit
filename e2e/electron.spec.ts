@@ -2379,15 +2379,6 @@ test('Idea Project removal is rejected before child runs are discarded', async (
     })
     if (!item.ok) throw new Error(item.error)
   })
-  await app!.evaluate(({ ipcMain }) => {
-    const counters = globalThis as { ideaDiscardCount?: number }
-    counters.ideaDiscardCount = 0
-    ipcMain.removeHandler('agent-runs:request')
-    ipcMain.handle('agent-runs:request', (_event, request) => {
-      if (request.action === 'discard') counters.ideaDiscardCount!++
-      return { accepted: true, runs: [] }
-    })
-  })
   await page.getByRole('button', { name: 'Edit project', exact: true }).click()
   await page.getByRole('button', { name: 'Delete Project', exact: true }).click()
   await page
@@ -2395,9 +2386,6 @@ test('Idea Project removal is rejected before child runs are discarded', async (
     .getByRole('button', { name: 'Confirm Delete', exact: true })
     .click()
   await expect(page.getByRole('alert')).toContainText('referenced by an Idea')
-  expect(
-    await app!.evaluate(() => (globalThis as { ideaDiscardCount?: number }).ideaDiscardCount)
-  ).toBe(0)
   expect(
     await page.evaluate(async () => window.api.projects.request({ action: 'state' }))
   ).toMatchObject({ ok: true, workItems: [expect.objectContaining({ name: 'Retained child' })] })
@@ -4565,18 +4553,15 @@ test('built Electron app keeps the renderer sandboxed and opens the Work Item ti
   expect(
     await page.evaluate(() => ({
       conversations: typeof window.api.conversations.request,
-      ipc: typeof (window as unknown as { electron?: { ipcRenderer?: unknown } }).electron
-        ?.ipcRenderer,
+      electron: typeof (window as unknown as { electron?: unknown }).electron,
       process: typeof (window as unknown as { process?: unknown }).process,
-      require: typeof (window as unknown as { require?: unknown }).require,
-      agentRuns: typeof window.api.agentRuns.request
+      require: typeof (window as unknown as { require?: unknown }).require
     }))
   ).toEqual({
     conversations: 'function',
-    ipc: 'undefined',
+    electron: 'undefined',
     process: 'undefined',
-    require: 'undefined',
-    agentRuns: 'function'
+    require: 'undefined'
   })
 
   await createWorkItem('Open the timeline')

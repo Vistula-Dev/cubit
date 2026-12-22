@@ -18,22 +18,10 @@ import { getWorkItemLifecycle, type WorkItemLifecycle } from '../../shared/workI
 import {
   createWorkItemTimelineEntry,
   getCompletedWorkItemCommit,
-  getCurrentDifficultyEstimate,
-  getCurrentImplementationPlanCorrection,
   type WorkItemTimelineEntryInput
 } from '../../shared/workItemTimeline.ts'
 import { GitHubWorkspace } from '../integrations/github/GitHubWorkspace.ts'
-import {
-  type AgentRunSnapshot,
-  difficultyEstimateRunEntries,
-  implementationPlanRunEntries
-} from '../../shared/agentRuns.ts'
-import type { DifficultyEstimate } from '../../shared/difficultyEstimate.ts'
-import type { ImplementationPlan } from '../../shared/implementationPlan.ts'
-import {
-  isConversationTurnActive,
-  type ConversationModelTarget
-} from '../../shared/conversations.ts'
+import { isConversationTurnActive } from '../../shared/conversations.ts'
 import { isPlanningEstimatePending } from '../../shared/planning.ts'
 import {
   assertCodeDependencyBase,
@@ -355,72 +343,6 @@ export class ProjectService {
       : { path: await this.executionDirectory(projectId) }
   }
 
-  async difficultyEstimateContext(workItemId: string): Promise<{
-    cwd: string
-    workItemName: string
-    workItemDescription: string
-  }> {
-    const state = await this.persistence.load()
-    if (!state.ok) throw new Error(state.error.message)
-    const workItem = state.value.workItems.find(({ id }) => id === workItemId)
-    if (!workItem?.assistanceMode) throw new Error('Assisted Work Item was not found.')
-    return {
-      cwd: await this.executionDirectory(workItem.projectId),
-      workItemName: workItem.name,
-      workItemDescription: workItem.description
-    }
-  }
-
-  async implementationPlanContext(workItemId: string): Promise<{
-    cwd: string
-    workItemName: string
-    workItemDescription: string
-    difficultyEstimate: DifficultyEstimate
-    previousPlan?: ImplementationPlan
-    rejectionComment?: string
-  }> {
-    const state = await this.persistence.load()
-    if (!state.ok) throw new Error(state.error.message)
-    const workItem = state.value.workItems.find(({ id }) => id === workItemId)
-    if (!workItem?.assistanceMode) throw new Error('Assisted Work Item was not found.')
-    const difficultyEstimate = getCurrentDifficultyEstimate(workItem.timeline)
-    if (!difficultyEstimate) throw new Error('A valid Difficulty Estimate is required.')
-    const correction = getCurrentImplementationPlanCorrection(workItem.timeline)
-    return {
-      cwd: await this.executionDirectory(workItem.projectId),
-      workItemName: workItem.name,
-      workItemDescription: workItem.description,
-      difficultyEstimate,
-      ...(correction ?? {})
-    }
-  }
-
-  async recordAgentRun(
-    snapshot: AgentRunSnapshot,
-    implementationPlanTarget?: ConversationModelTarget
-  ): Promise<void> {
-    const saved = await this.persistence.update((state) => {
-      const workItem = state.workItems.find(({ id }) => id === snapshot.workItemId)
-      if (!workItem?.assistanceMode) return { ok: true, value: state }
-      const entries = (
-        snapshot.kind === 'difficulty_estimate'
-          ? difficultyEstimateRunEntries(workItem, snapshot)
-          : implementationPlanRunEntries(workItem, snapshot, implementationPlanTarget)
-      ).map((entry) => createWorkItemTimelineEntry(entry))
-      if (!entries.length) return { ok: true, value: state }
-      return {
-        ok: true,
-        value: {
-          ...state,
-          workItems: state.workItems.map((item) =>
-            item.id === workItem.id ? { ...item, timeline: [...item.timeline, ...entries] } : item
-          )
-        }
-      }
-    })
-    if (!saved.ok) throw new Error(saved.error.message)
-  }
-
   private async stateReply(projectId?: string): Promise<ProjectReply> {
     let state = await this.persistence.load()
     if (state.ok) {
@@ -701,18 +623,6 @@ export class ProjectService {
                 }
               : item
           )
-        }
-      }
-    }
-    if (
-      command.action === 'acceptImplementationPlan' ||
-      command.action === 'rejectImplementationPlan'
-    ) {
-      return {
-        ok: false as const,
-        error: {
-          code: 'invalid' as const,
-          message: 'Review and accept the proposal in the planning Conversation.'
         }
       }
     }

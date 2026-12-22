@@ -178,7 +178,6 @@ provider connection.
 | `src/main/conversations/CodexConversation.ts`      | Validated resumable Codex thread and Turn lifecycle                |
 | `src/main/conversations/ConversationService.ts`    | Main-owned public Conversation command and projection boundary     |
 | `src/main/providers/protocol.ts`                   | Codex, Ollama, and LM Studio message schemas                       |
-| `src/main/agents/AgentRunManager.ts`               | Detached Agent Run lifecycle and retained latest results           |
 | `src/main/agents/CodexDifficultyEstimate.ts`       | Ephemeral Codex estimate Turn, tool tracking, and inspection gate  |
 | `src/main/agents/difficultyEstimatePrompt.ts`      | Difficulty-estimate prompt, schema, and result finalization        |
 | `src/renderer/src/components/PlanningEstimate.tsx` | Difficulty estimate details and failed-estimate retry controls     |
@@ -233,9 +232,8 @@ host; the automated checks and production build still passed.
 
 ## Known gaps and review findings
 
-Difficulty-estimate Agent Runs retain their latest main-process snapshot and support one active
-run application-wide. Their durable results and failures are recorded on Work Item timelines.
-Later automation stages will need their own validated Agent Run requests and results.
+Difficulty estimates run as part of starting planning. Their durable results and failures are
+recorded on Work Item timelines.
 
 Conversations are authoritative in the main process and persist their messages, status, partial
 output, timestamps, and provider resume cursors. They are reconstructed on startup and allow one

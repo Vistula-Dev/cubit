@@ -2,68 +2,27 @@ import {
   githubIssuesRequestSchema,
   githubIssuesReplySchema
 } from '../shared/integrations/github/issues'
-import { ideaRequestSchema, ideaReplySchema, type IdeaAPI } from '../shared/ideas'
+import { ideaRequestSchema, ideaReplySchema } from '../shared/ideas'
 import { contextBridge, ipcRenderer } from 'electron'
-import {
-  appUpdateRequestSchema,
-  appUpdateStateSchema,
-  type AppUpdatesAPI
-} from '../shared/appUpdates'
-import {
-  diagnosticRequestSchema,
-  diagnosticReplySchema,
-  type DiagnosticAPI
-} from '../shared/diagnostics'
-import { editingRequestSchema, textContextMenuSchema, type EditingAPI } from '../shared/editing'
+import { appUpdateRequestSchema, appUpdateStateSchema } from '../shared/appUpdates'
+import { diagnosticRequestSchema, diagnosticReplySchema } from '../shared/diagnostics'
+import { editingRequestSchema, textContextMenuSchema } from '../shared/editing'
 import { githubRequestSchema, githubReplySchema } from '../shared/integrations/github/contracts'
-import type { IntegrationsAPI } from '../shared/integrations/contracts'
+import type { AppApi } from '../shared/appApi'
 import { clickUpReplySchema, clickUpRequestSchema } from '../shared/integrations/clickup/contracts'
-import { settingsRequestSchema, settingsReplySchema, type SettingsAPI } from '../shared/settings'
-import { workspaceWindowRequestSchema, type WorkspaceWindowAPI } from '../shared/workspaceWindows'
-import {
-  workspaceToolRequestSchema,
-  workspaceToolReplySchema,
-  type WorkspaceToolsAPI
-} from '../shared/workspaceTools'
-import {
-  agentRunReplySchema,
-  agentRunRequestSchema,
-  agentRunSnapshotSchema,
-  type AgentRunAPI
-} from '../shared/agentRuns'
-import { providerReplySchema, providerRequestSchema, type ProviderAPI } from '../shared/providers'
+import { settingsRequestSchema, settingsReplySchema } from '../shared/settings'
+import { workspaceWindowRequestSchema } from '../shared/workspaceWindows'
+import { workspaceToolRequestSchema, workspaceToolReplySchema } from '../shared/workspaceTools'
+import { providerReplySchema, providerRequestSchema } from '../shared/providers'
 import {
   conversationEventSchema,
   conversationReplySchema,
   conversationRequestSchema,
-  conversationSkillsEventSchema,
-  type ConversationAPI
+  conversationSkillsEventSchema
 } from '../shared/conversations'
-import { projectReplySchema, projectRequestSchema, type ProjectAPI } from '../shared/projects'
-import {
-  terminalEventSchema,
-  terminalReplySchema,
-  terminalRequestSchema,
-  type TerminalAPI
-} from '../shared/terminal'
+import { projectReplySchema, projectRequestSchema } from '../shared/projects'
+import { terminalEventSchema, terminalReplySchema, terminalRequestSchema } from '../shared/terminal'
 
-interface AppApi {
-  appUpdates: AppUpdatesAPI
-  diagnostics: DiagnosticAPI
-  editing: EditingAPI
-  ideas: IdeaAPI
-  integrations: IntegrationsAPI
-  settings: SettingsAPI
-  providers: ProviderAPI
-  agentRuns: AgentRunAPI
-  projects: ProjectAPI
-  conversations: ConversationAPI
-  terminal: TerminalAPI
-  workspaceTools: WorkspaceToolsAPI
-  workspace: WorkspaceWindowAPI
-}
-
-// Custom APIs for renderer
 const api: AppApi = {
   appUpdates: {
     request: async (request) =>
@@ -201,20 +160,6 @@ const api: AppApi = {
       return providerReplySchema.parse(await ipcRenderer.invoke('providers:request', input))
     }
   },
-  agentRuns: {
-    request: async (request) => {
-      const input = agentRunRequestSchema.parse(request)
-      return agentRunReplySchema.parse(await ipcRenderer.invoke('agent-runs:request', input))
-    },
-    onEvent: (listener) => {
-      const receive = (_event: Electron.IpcRendererEvent, value: unknown): void => {
-        const result = agentRunSnapshotSchema.safeParse(value)
-        if (result.success) listener(result.data)
-      }
-      ipcRenderer.on('agent-runs:event', receive)
-      return () => ipcRenderer.removeListener('agent-runs:event', receive)
-    }
-  },
   conversations: {
     request: async (request) => {
       const input = conversationRequestSchema.safeParse(request)
@@ -261,19 +206,4 @@ const api: AppApi = {
   }
 }
 
-// Use `contextBridge` APIs to expose Electron APIs to
-// renderer only if context isolation is enabled, otherwise
-// just add to the DOM global.
-if (process.contextIsolated) {
-  try {
-    contextBridge.exposeInMainWorld('electron', { process: { versions: process.versions } })
-    contextBridge.exposeInMainWorld('api', api)
-  } catch (error) {
-    console.error(error)
-  }
-} else {
-  // @ts-ignore (define in dts)
-  window.electron = { process: { versions: process.versions } }
-  // @ts-ignore (define in dts)
-  window.api = api
-}
+contextBridge.exposeInMainWorld('api', api)
