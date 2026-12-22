@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { app, type WebContents } from 'electron'
-import type { ContextMenuAction, TextContextMenu } from '../shared/editing'
+import type { ContextMenuAction, TextContextMenu } from '../shared/editing.ts'
 
 interface ActiveContextMenu {
   id: string

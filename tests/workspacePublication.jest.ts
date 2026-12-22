@@ -83,7 +83,7 @@ test('workspace-created subscribers see the persisted branch and base once, incl
     expect(item?.workspace).toMatchObject({ branch: 'cubit/publish-initial-branch', baseCommit })
     expect(item?.timeline.some((entry) => entry.type === 'git_worktree_created')).toBe(true)
   })
-  projects.setWorkspaceCreated(created)
+  projects.connect({ workspaceCreated: created })
   const workspace = await projects.prepareWorkItemExecutionDirectory(workItemId)
   expect(created).toHaveBeenCalledTimes(1)
   expect(created).toHaveBeenCalledWith(workItemId)
@@ -96,7 +96,7 @@ test('workspace-created subscribers see the persisted branch and base once, incl
 
   const restarted = new ProjectService(persistence)
   const recreated = jest.fn()
-  restarted.setWorkspaceCreated(recreated)
+  restarted.connect({ workspaceCreated: recreated })
   expect(await restarted.prepareWorkItemExecutionDirectory(workItemId)).toBe(workspace)
   expect(recreated).not.toHaveBeenCalled()
 })
@@ -104,7 +104,7 @@ test('workspace-created subscribers see the persisted branch and base once, incl
 test('workspace creation does not notify subscribers when its branch could not be recorded', async () => {
   const { persistence, projects, workItemId } = await fixture()
   const created = jest.fn()
-  projects.setWorkspaceCreated(created)
+  projects.connect({ workspaceCreated: created })
   jest.spyOn(persistence, 'update').mockResolvedValueOnce({
     ok: false,
     error: { code: 'write_failed', message: 'Disk unavailable.' }

@@ -20,7 +20,7 @@ import {
   modelsPageSchema
 } from '../src/main/providers/protocol.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
-import { ProviderStore } from '../src/main/providers/ProviderStore.ts'
+import { openProviderStore } from './support/providerStore.ts'
 import { ProviderManager } from '../src/main/providers/ProviderManager.ts'
 import { discoverExecutable, providerEnvironment } from '../src/main/providers/discovery.ts'
 
@@ -103,7 +103,7 @@ test('IPC rejects arbitrary commands and secret fields; catalogs are dynamic; mi
 
 test('difficulty estimate startup reports a safe directory error', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-run-'))
-  const manager = new ProviderManager(new ProviderStore(directory, storage))
+  const manager = new ProviderManager(await openProviderStore(directory, storage))
   try {
     await assert.rejects(
       manager.estimateDifficulty(
@@ -128,7 +128,7 @@ test('difficulty estimate startup reports a safe directory error', async () => {
 test('provider settings persist independently; credentials are encrypted and redacted, insecure storage fails closed', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-store-'))
   try {
-    const store = new ProviderStore(directory, storage)
+    const store = await openProviderStore(directory, storage)
     await store.load()
     await Promise.all([
       store.configure('codex', { ...defaultProviderConfig('codex'), enabled: false }),
@@ -141,7 +141,7 @@ test('provider settings persist independently; credentials are encrypted and red
       (await readFile(join(directory, 'providers.json'), 'utf8')).includes('secret-api-key'),
       false
     )
-    const restored = new ProviderStore(directory, storage)
+    const restored = await openProviderStore(directory, storage)
     await restored.load()
     assert.equal(restored.config('codex').enabled, false)
     assert.equal(restored.config('antigravity').enabled, false)
@@ -151,7 +151,7 @@ test('provider settings persist independently; credentials are encrypted and red
     assert.deepEqual(restored.redact({ output: 'echo secret-api-key' }), {
       output: 'echo [redacted]'
     })
-    const insecure = new ProviderStore(directory, {
+    const insecure = await openProviderStore(directory, {
       ...storage,
       getSelectedStorageBackend: () => 'basic_text'
     })
@@ -328,7 +328,7 @@ test('Ollama discovery validates HTTP models, does not invent efforts, and leave
   await once(server, 'listening')
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
-  const store = new ProviderStore(directory, storage)
+  const store = await openProviderStore(directory, storage)
   await store.configure('ollama', { ...defaultProviderConfig('ollama'), port: address.port })
   const manager = new ProviderManager(store)
   try {
@@ -416,7 +416,7 @@ test('LM Studio loads dynamic models from localhost and leaves an external serve
   await once(server, 'listening')
   const address = server.address()
   assert.ok(address && typeof address !== 'string')
-  const store = new ProviderStore(directory, storage)
+  const store = await openProviderStore(directory, storage)
   await store.configure('lmstudio', {
     ...defaultProviderConfig('lmstudio'),
     port: address.port
@@ -480,7 +480,7 @@ test('discovery accepts an absolute executable and excludes unrelated environmen
 
 test('failed Antigravity check stops its runtime process cleanly', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-agy-check-'))
-  const store = new ProviderStore(directory, storage)
+  const store = await openProviderStore(directory, storage)
   const manager = new ProviderManager(store)
   try {
     await store.configure('antigravity', {

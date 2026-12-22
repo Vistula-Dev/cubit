@@ -9,7 +9,9 @@ import { mkdir, mkdtemp, rm, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import { createConversationService } from './support/conversationService.ts'
+import { removeTemporaryPersistence, temporaryPersistence } from './support/persistence.ts'
 import { CodexConversation } from '../src/main/conversations/CodexConversation.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
@@ -206,6 +208,8 @@ const fakeServer = String.raw`
   });
 `
 
+afterAll(removeTemporaryPersistence)
+
 async function waitFor(check: () => boolean, timeout = 7_000): Promise<void> {
   const expires = Date.now() + timeout
   while (!check() && Date.now() < expires) await delay(10)
@@ -234,18 +238,16 @@ function createFixture(
   const child = new OwnedProcess(process.execPath, ['-e', fakeServer], env, repository, true, () =>
     processStopped()
   )
-  const service = new ConversationService(
-    async (requestedProjectId) => {
+  const service = createConversationService({
+    persistence: temporaryPersistence(),
+    executionDirectory: async (requestedProjectId) => {
       if (projectId) expect(requestedProjectId).toBe(projectId)
       return repository
     },
-    async () => ({ process: child, model: projectId ? 'configured-model' : undefined }),
-    (event) => events.push(event),
-    undefined,
-    undefined,
-    undefined,
-    (event) => skillEvents.push(event)
-  )
+    connect: async () => ({ process: child, model: projectId ? 'configured-model' : undefined }),
+    emit: (event) => events.push(event),
+    emitSkills: (event) => skillEvents.push(event)
+  })
   processStopped = () => service.processStopped()
   return { child, events, service, skillEvents }
 }
@@ -557,20 +559,14 @@ describe('public Conversation contract', () => {
           }))
         ).ok
       ).toBe(true)
-      const service = new ConversationService(
-        async () => repository,
-        async () => {
+      const service = createConversationService({
+        executionDirectory: async () => repository,
+        connect: async () => {
           throw new Error('Unexpected connection')
         },
-        () => {},
         persistence,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        async () => repository
-      )
+        workItemDirectory: async () => repository
+      })
       const reply = await service.request({ action: 'gitContext', projectId, workItemId: null })
       expect(reply.ok && reply.gitContext?.worktreeLabel).toBe('Current checkout')
       expect(reply.ok && reply.gitContext?.branches).toEqual(
@@ -611,12 +607,12 @@ describe('public Conversation contract', () => {
       }
     }))
     const { child, events } = createFixture(repository, projectId)
-    const service = new ConversationService(
-      async () => repository,
-      async () => ({ process: child }),
-      (event) => events.push(event),
+    const service = createConversationService({
+      executionDirectory: async () => repository,
+      connect: async () => ({ process: child }),
+      emit: (event) => events.push(event),
       persistence
-    )
+    })
 
     try {
       await service.load()
@@ -734,17 +730,17 @@ describe('public Conversation contract', () => {
         defaultEffort: 'high'
       }
     ]
-    const service = new ConversationService(
-      async () => repository,
-      async (_signal, selected) => ({
+    const service = createConversationService({
+      executionDirectory: async () => repository,
+      connect: async (_signal, selected) => ({
         process: child,
         model: selected?.modelId,
         effort: selected?.effort ?? undefined
       }),
-      (event) => events.push(event),
+      emit: (event) => events.push(event),
       persistence,
-      () => targets
-    )
+      targets: () => targets
+    })
 
     try {
       await service.load()
@@ -777,13 +773,12 @@ describe('public Conversation contract', () => {
         })
       ).toEqual({ ok: false, error: 'Choose a supported reasoning effort.' })
 
-      const restarted = new ConversationService(
-        async () => repository,
-        async () => ({ process: child }),
-        () => {},
+      const restarted = createConversationService({
+        executionDirectory: async () => repository,
+        connect: async () => ({ process: child }),
         persistence,
-        () => targets
-      )
+        targets: () => targets
+      })
       await restarted.load()
       expect(
         await restarted.request({ action: 'read', conversationId: created.conversation.id })
@@ -813,16 +808,16 @@ describe('public Conversation contract', () => {
       efforts: null,
       defaultEffort: null
     }
-    const service = new ConversationService(
-      async () => repository,
-      async () => {
+    const service = createConversationService({
+      persistence: temporaryPersistence(),
+      executionDirectory: async () => repository,
+      connect: async () => {
         connections++
         return { process: child }
       },
-      (event) => events.push(event),
-      undefined,
-      () => (available ? [target] : [])
-    )
+      emit: (event) => events.push(event),
+      targets: () => (available ? [target] : [])
+    })
 
     try {
       const created = await service.request({ action: 'send', projectId, prompt: 'immediate' })
@@ -1023,15 +1018,16 @@ describe('public Conversation contract', () => {
     const projectId = crypto.randomUUID()
     const { child, events } = createFixture(repository, projectId)
     let connections = 0
-    const service = new ConversationService(
-      async () => repository,
-      async () => {
+    const service = createConversationService({
+      persistence: temporaryPersistence(),
+      executionDirectory: async () => repository,
+      connect: async () => {
         connections++
         if (connections === 1) throw new Error('Temporary connection failure.')
         return { process: child }
       },
-      (event) => events.push(event)
-    )
+      emit: (event) => events.push(event)
+    })
 
     try {
       const reply = await service.request({ action: 'send', projectId, prompt: 'immediate' })
@@ -1191,12 +1187,12 @@ describe('public Conversation contract', () => {
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
     const { child, events } = createFixture(repository, projectId)
-    const savedService = new ConversationService(
-      async () => repository,
-      async () => ({ process: child }),
-      (event) => events.push(event),
+    const savedService = createConversationService({
+      executionDirectory: async () => repository,
+      connect: async () => ({ process: child }),
+      emit: (event) => events.push(event),
       persistence
-    )
+    })
 
     try {
       expect((await savedService.load()).ok).toBe(true)
@@ -1213,12 +1209,12 @@ describe('public Conversation contract', () => {
       await savedService.request({ action: 'rename', conversationId, title: 'Renamed' })
 
       const restartedEvents: ConversationEvent[] = []
-      const restarted = new ConversationService(
-        async () => repository,
-        async () => ({ process: child }),
-        (event) => restartedEvents.push(event),
+      const restarted = createConversationService({
+        executionDirectory: async () => repository,
+        connect: async () => ({ process: child }),
+        emit: (event) => restartedEvents.push(event),
         persistence
-      )
+      })
       expect((await restarted.load()).ok).toBe(true)
       const restored = await restarted.request({ action: 'read', conversationId })
       expect(restored).toMatchObject({
@@ -1298,12 +1294,12 @@ describe('public Conversation contract', () => {
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
     const { child, events } = createFixture(repository, projectId)
-    const savedService = new ConversationService(
-      async () => repository,
-      async () => ({ process: child }),
-      (event) => events.push(event),
+    const savedService = createConversationService({
+      executionDirectory: async () => repository,
+      connect: async () => ({ process: child }),
+      emit: (event) => events.push(event),
       persistence
-    )
+    })
 
     try {
       await savedService.load()
@@ -1312,12 +1308,11 @@ describe('public Conversation contract', () => {
       if (!created.ok || !created.conversation) return
       await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.assistantText === 'Partial')
 
-      const restarted = new ConversationService(
-        async () => repository,
-        async () => ({ process: child }),
-        () => {},
+      const restarted = createConversationService({
+        executionDirectory: async () => repository,
+        connect: async () => ({ process: child }),
         persistence
-      )
+      })
       expect((await restarted.load()).ok).toBe(true)
       expect(
         await restarted.request({ action: 'read', conversationId: created.conversation.id })
@@ -1345,12 +1340,12 @@ describe('public Conversation contract', () => {
     const projectId = crypto.randomUUID()
     const persistence = new PersistenceService(userData)
     const { child, events } = createFixture(repository, projectId)
-    const service = new ConversationService(
-      async () => repository,
-      async () => ({ process: child }),
-      (event) => events.push(event),
+    const service = createConversationService({
+      executionDirectory: async () => repository,
+      connect: async () => ({ process: child }),
+      emit: (event) => events.push(event),
       persistence
-    )
+    })
 
     try {
       await service.load()
@@ -1362,12 +1357,11 @@ describe('public Conversation contract', () => {
       await child.stop()
       await service.flush()
 
-      const restarted = new ConversationService(
-        async () => repository,
-        async () => ({ process: child }),
-        () => {},
+      const restarted = createConversationService({
+        executionDirectory: async () => repository,
+        connect: async () => ({ process: child }),
         persistence
-      )
+      })
       await restarted.load()
       expect(
         await restarted.request({ action: 'read', conversationId: created.conversation.id })
@@ -1408,8 +1402,8 @@ describe('public Conversation contract', () => {
     const { child, events, service } = createFixture(repository)
     try {
       await service.request({ action: 'send', projectId, prompt: 'malformed' })
-      await waitFor(() => !child.running)
-      expect(events.at(-1)?.conversation.turns.at(-1)?.status).toBe('interrupted')
+      await waitFor(() => events.at(-1)?.conversation.turns.at(-1)?.status === 'interrupted')
+      expect(child.running).toBe(false)
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
@@ -1482,14 +1476,14 @@ test('deleting a Work Item removes its bound conversation and attachments withou
   const projectId = crypto.randomUUID()
   const workItemId = crypto.randomUUID()
   const target = { providerId: 'codex', modelId: 'test-model', effort: null } as const
-  const conversations = new ConversationService(
-    async () => repository,
-    async () => ({ process: child }),
-    (event) => events.push(event),
+  const conversations = createConversationService({
+    executionDirectory: async () => repository,
+    connect: async () => ({ process: child }),
+    emit: (event) => events.push(event),
     persistence,
-    () => [{ ...target, name: 'Test model', efforts: null, defaultEffort: null }]
-  )
-  projects.setWorkItemDeleted((id) => conversations.deleteWorkItem(id))
+    targets: () => [{ ...target, name: 'Test model', efforts: null, defaultEffort: null }]
+  })
+  projects.connect({ workItemDeleted: (id) => conversations.deleteWorkItem(id) })
   await persistence.update((state) => ({
     ok: true,
     value: {
@@ -1642,12 +1636,11 @@ describe('conversational planning', () => {
       SUPERPOWERS: '1',
       DELEGATION_ENABLED: '1'
     })
-    const service = new ConversationService(
-      async () => repository,
-      async () => ({ process: child }),
-      () => {},
+    const service = createConversationService({
+      executionDirectory: async () => repository,
+      connect: async () => ({ process: child }),
       persistence
-    )
+    })
     try {
       await persistence.update((state) => ({
         ok: true,
@@ -1729,19 +1722,14 @@ describe('conversational planning', () => {
     const gate = new Promise<void>((resolve) => {
       releaseEstimate = resolve
     })
-    const service = new ConversationService(
-      async () => repository,
-      async () => ({ process: child }),
-      (event) => events.push(event),
+    const service = createConversationService({
+      executionDirectory: async () => repository,
+      connect: async () => ({ process: child }),
+      emit: (event) => events.push(event),
       persistence,
-      () => [{ ...target, name: 'Planner', efforts: null, defaultEffort: null }],
-      () => target,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      async () => {
+      targets: () => [{ ...target, name: 'Planner', efforts: null, defaultEffort: null }],
+      defaultTarget: () => target,
+      estimateDifficulty: async () => {
         estimating = true
         await gate
         return {
@@ -1754,7 +1742,7 @@ describe('conversational planning', () => {
           executionLimits: { wallClockMinutes: 30 }
         }
       }
-    )
+    })
     try {
       expect(
         (
@@ -1935,12 +1923,12 @@ describe('conversational planning', () => {
         ]
       }
     }))
-    const service = new ConversationService(
-      async () => repository,
-      async () => ({ process: child }),
-      (event) => events.push(event),
+    const service = createConversationService({
+      executionDirectory: async () => repository,
+      connect: async () => ({ process: child }),
+      emit: (event) => events.push(event),
       persistence,
-      () => [
+      targets: () => [
         { ...target, name: 'Planning model', efforts: ['high', 'low'], defaultEffort: 'high' },
         {
           ...estimateTarget,
@@ -1949,18 +1937,15 @@ describe('conversational planning', () => {
           defaultEffort: 'low'
         }
       ],
-      () => target,
-      undefined,
-      (id) => {
+      defaultTarget: () => target,
+      claimRun: (id) => {
         if (claimed) throw new Error('An Agent Run is already active.')
         claimed = id
       },
-      (id) => {
+      releaseRun: (id) => {
         if (claimed === id) claimed = null
       },
-      undefined,
-      undefined,
-      async (input, signal) => {
+      estimateDifficulty: async (input, signal) => {
         estimates++
         expect(input.target).toEqual(estimateTarget)
         await estimateGate
@@ -1975,7 +1960,7 @@ describe('conversational planning', () => {
           executionLimits: { wallClockMinutes: 30 }
         }
       }
-    )
+    })
     const readState = async (): Promise<ReturnType<typeof workItemSchema.parse>> => {
       const state = await persistence.load()
       if (!state.ok) throw new Error(state.error.message)
@@ -2196,25 +2181,21 @@ test('planning cancellation, estimate errors and restart recovery never start th
       ]
     }
   }))
-  const service = new ConversationService(
-    async () => process.cwd(),
-    async () => {
+  const service = createConversationService({
+    executionDirectory: async () => process.cwd(),
+    connect: async () => {
       connections++
       if (retryChild) return { process: retryChild }
       throw new Error('Must not connect.')
     },
-    (event) => events.push(event),
+    emit: (event) => events.push(event),
     persistence,
-    () => [{ ...target, name: 'Planner', efforts: null, defaultEffort: null }],
-    () => target,
-    undefined,
-    () => {},
-    () => {
+    targets: () => [{ ...target, name: 'Planner', efforts: null, defaultEffort: null }],
+    defaultTarget: () => target,
+    releaseRun: () => {
       released++
     },
-    undefined,
-    undefined,
-    async (_input, signal) => {
+    estimateDifficulty: async (_input, signal) => {
       estimates++
       if (estimates === 3)
         return {
@@ -2232,7 +2213,7 @@ test('planning cancellation, estimate errors and restart recovery never start th
       )
       throw new Error('Cancelled')
     }
-  )
+  })
   const item = async (): Promise<ReturnType<typeof workItemSchema.parse>> => {
     const state = await persistence.load()
     if (!state.ok) throw new Error(state.error.message)

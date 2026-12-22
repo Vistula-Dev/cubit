@@ -37,35 +37,43 @@ const executeFile = promisify(execFile)
 
 type RepositoryResult = { ok: true; path: string } | { ok: false; error: string }
 
+export interface ProjectHooks {
+  conversationActive: (projectId: string) => boolean
+  projectDeleted: (projectId: string) => void
+  workItemDeleted: (workItemId: string) => void
+  workspaceCreated: (workItemId: string) => void
+  beforeWorkItemExecution: (workItemId: string) => Promise<void>
+  codeDependencyEvidence: CodeDependencyEvidenceProvider
+}
+
+function notConnected(): never {
+  throw new Error('Project services are not connected.')
+}
+
 export class ProjectService {
   private readonly persistence: PersistenceService
-  private conversationActivity: (projectId: string) => Promise<boolean> | boolean = () => false
-  private projectDeleted: (projectId: string) => void = () => {}
-  private workItemDeleted: (workItemId: string) => void = () => {}
-  private workspaceCreated: (workItemId: string) => void = () => {}
-  beforeWorkItemExecution: (workItemId: string) => Promise<void> = async () => {}
-  codeDependencyEvidence: CodeDependencyEvidenceProvider = async () => {
-    throw new Error('Prerequisite delivery is unavailable. Connect GitHub and retry.')
+  private hooks: ProjectHooks = {
+    conversationActive: notConnected,
+    projectDeleted: () => {},
+    workItemDeleted: () => {},
+    workspaceCreated: () => {},
+    beforeWorkItemExecution: notConnected,
+    codeDependencyEvidence: async () => {
+      throw new Error('Prerequisite delivery is unavailable. Connect GitHub and retry.')
+    }
   }
 
   constructor(persistence: PersistenceService) {
     this.persistence = persistence
   }
 
-  setConversationActivity(callback: (projectId: string) => Promise<boolean> | boolean): void {
-    this.conversationActivity = callback
+  /** Connects the services that depend on Projects. Guards refuse until then; notifications are optional. */
+  connect(hooks: Partial<ProjectHooks>): void {
+    this.hooks = { ...this.hooks, ...hooks }
   }
 
-  setProjectDeleted(callback: (projectId: string) => void): void {
-    this.projectDeleted = callback
-  }
-
-  setWorkItemDeleted(callback: (workItemId: string) => void): void {
-    this.workItemDeleted = callback
-  }
-
-  setWorkspaceCreated(callback: (workItemId: string) => void): void {
-    this.workspaceCreated = callback
+  beforeWorkItemExecution(workItemId: string): Promise<void> {
+    return this.hooks.beforeWorkItemExecution(workItemId)
   }
 
   async request(input: unknown): Promise<ProjectReply> {
@@ -104,7 +112,7 @@ export class ProjectService {
             )
       }
 
-      if (command.action === 'delete' && (await this.conversationActivity(command.projectId)))
+      if (command.action === 'delete' && this.hooks.conversationActive(command.projectId))
         return this.failure('The Project cannot be deleted during an active Conversation Turn.')
 
       if (command.action === 'edit' && command.standardsFiles) {
@@ -119,8 +127,9 @@ export class ProjectService {
         )
       }
       const saved = await this.persistence.update((state) => this.apply(command, state))
-      if (saved.ok && command.action === 'delete') this.projectDeleted(command.projectId)
-      if (saved.ok && command.action === 'deleteWorkItem') this.workItemDeleted(command.workItemId)
+      if (saved.ok && command.action === 'delete') this.hooks.projectDeleted(command.projectId)
+      if (saved.ok && command.action === 'deleteWorkItem')
+        this.hooks.workItemDeleted(command.workItemId)
       return saved.ok
         ? this.stateReply(command.action === 'edit' ? command.projectId : undefined)
         : this.failure(saved.error.message)
@@ -206,7 +215,7 @@ export class ProjectService {
         'A code prerequisite is missing or belongs to another Project. Review the breakdown.'
       )
     if ((await new GitHubWorkspace().remotes(cwd)).length) {
-      const evidence = await this.codeDependencyEvidence(workItem.projectId, blockers)
+      const evidence = await this.hooks.codeDependencyEvidence(workItem.projectId, blockers)
       await assertCodeDependencyBase(cwd, baseCommit, blockers, evidence, requireCurrentTarget)
       return
     }
@@ -321,7 +330,7 @@ export class ProjectService {
     })
     if (!saved.ok)
       throw new Error(`Workspace was created but could not be recorded: ${saved.error.message}`)
-    this.workspaceCreated(workItemId)
+    this.hooks.workspaceCreated(workItemId)
     return this.workItemExecutionDirectory(workItemId)
   }
 

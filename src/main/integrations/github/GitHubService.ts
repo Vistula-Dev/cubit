@@ -15,7 +15,7 @@ import {
 } from '../../../shared/integrations/github/contracts.ts'
 import { isConversationTurnActive } from '../../../shared/conversations.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
-import { defaultSettings, type Preferences } from '../../../shared/settings.ts'
+import type { Preferences } from '../../../shared/settings.ts'
 import {
   createWorkItemTimelineEntry,
   workItemTimelineEntryCatalog,
@@ -34,7 +34,7 @@ import { GitHubStore } from './GitHubStore.ts'
 import type { GitHubDocument } from './GitHubStore.ts'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import type { PersistedAppState } from '../../persistence/PersistenceService.ts'
-import { GitHubWorkspace } from './GitHubWorkspace.ts'
+import type { GitHubWorkspace } from './GitHubWorkspace.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { CodeDependencyEvidence } from '../../projects/codeDependencyReadiness.ts'
 
@@ -51,6 +51,13 @@ interface WorkItemContext {
   state: PersistedAppState
 }
 
+interface GitHubServiceOptions {
+  workspace: GitHubWorkspace
+  runActive: () => boolean
+  pullRequestTarget: () => Preferences['github.pullRequestTarget']
+  summarize: (input: PullRequestSummaryInput) => Promise<PullRequestSummaries>
+}
+
 export class GitHubService {
   private readonly publishing = new Set<string>()
   private mutating = false
@@ -63,16 +70,7 @@ export class GitHubService {
     private readonly client: GitHubClient,
     private readonly projects: ProjectService,
     private readonly persistence: PersistenceService,
-    private readonly workspace = new GitHubWorkspace(),
-    private readonly runActive: () => boolean = () => false,
-    private readonly onChanged: (state: PersistedAppState) => void = () => {},
-    private readonly pullRequestTarget: () => Preferences['github.pullRequestTarget'] = () =>
-      defaultSettings['github.pullRequestTarget'],
-    private readonly summarize: (
-      input: PullRequestSummaryInput
-    ) => Promise<PullRequestSummaries> = async () => {
-      throw new GitHubError('PR summary generation is unavailable.')
-    }
+    private readonly options: GitHubServiceOptions
   ) {}
 
   async codeDependencyEvidence(
@@ -169,7 +167,7 @@ export class GitHubService {
           return {
             ok: true,
             binding: state.projects[request.projectId] ?? null,
-            remotes: await this.workspace.remotes(cwd)
+            remotes: await this.options.workspace.remotes(cwd)
           }
         }
         case 'bind':
@@ -236,7 +234,7 @@ export class GitHubService {
     request: Extract<GitHubRequest, { action: 'repository' }>
   ): Promise<GitHubReply> {
     const cwd = await this.projects.executionDirectory(request.projectId)
-    const remotes = await this.workspace.remotes(cwd)
+    const remotes = await this.options.workspace.remotes(cwd)
     const remote = remotes.find(({ name }) => name === request.remote)
     if (!remote)
       throw new GitHubError('Choose a detected GitHub repository, then refresh its branches.')
@@ -260,7 +258,7 @@ export class GitHubService {
   private async bind(request: Extract<GitHubRequest, { action: 'bind' }>): Promise<GitHubReply> {
     this.assertIdle()
     const account = await this.client.account()
-    const remotes = await this.workspace.remotes(
+    const remotes = await this.options.workspace.remotes(
       await this.projects.executionDirectory(request.projectId)
     )
     const remote = remotes.find(({ name }) => name === request.remote)
@@ -446,7 +444,6 @@ export class GitHubService {
     request: ItemRequest,
     entries: (item: WorkItemData) => WorkItemTimelineEntryInput[]
   ): Promise<void> {
-    let changed: PersistedAppState | undefined
     const result = await this.persistence.update((state) => {
       const item = state.workItems.find(
         (item) => item.id === request.workItemId && item.projectId === request.projectId
@@ -455,25 +452,21 @@ export class GitHubService {
         return { ok: false, error: { code: 'invalid', message: 'Work Item was not found.' } }
       const next = entries(item)
       if (!next.length) return { ok: true, value: state }
-      changed = {
-        ...state,
-        workItems: state.workItems.map((current) =>
-          current.id === item.id
-            ? {
-                ...current,
-                timeline: [
-                  ...current.timeline,
-                  ...next.map((entry) => createWorkItemTimelineEntry(entry))
-                ]
-              }
-            : current
-        )
-      }
-      return { ok: true, value: changed }
+      const workItems = state.workItems.map((current) =>
+        current.id === item.id
+          ? {
+              ...current,
+              timeline: [
+                ...current.timeline,
+                ...next.map((entry) => createWorkItemTimelineEntry(entry))
+              ]
+            }
+          : current
+      )
+      return { ok: true, value: { ...state, workItems } }
     })
     if (!result.ok)
       throw new GitHubError('Could not save GitHub timeline events. Refresh and retry.')
-    if (changed) this.onChanged(changed)
   }
 
   private async sync(
@@ -557,7 +550,7 @@ export class GitHubService {
     if (!item.workspace)
       throw new GitHubError('Start implementation to create this Work Item’s branch first.')
     if (
-      this.runActive() ||
+      this.options.runActive() ||
       state.conversations.some(
         (conversation) =>
           conversation.workItemId === item.id && isConversationTurnActive(conversation.turns.at(-1))
@@ -573,7 +566,7 @@ export class GitHubService {
     )
       throw new GitHubError('Accept the implementation before publishing its changes.')
     const cwd = await this.projects.workItemExecutionDirectory(item.id)
-    const inspected = await this.workspace.inspect(cwd, item.workspace.baseCommit)
+    const inspected = await this.options.workspace.inspect(cwd, item.workspace.baseCommit)
     const accepted = item.timeline.findLast((entry) => entry.type === 'implementation_accepted')
     const review = item.timeline.findLast((entry) => entry.type === 'review_prepared')
     const reviewRun = item.reviewRuns.at(-1)
@@ -598,7 +591,7 @@ export class GitHubService {
       throw new GitHubError(
         'The branch has changed since acceptance. Accept the current implementation before publishing.'
       )
-    const remotes = await this.workspace.remotes(cwd)
+    const remotes = await this.options.workspace.remotes(cwd)
     if (
       !remotes.some(
         (remote) =>
@@ -669,7 +662,7 @@ export class GitHubService {
         : '',
       commits: inspected.commits,
       defaultTargetBranch:
-        this.pullRequestTarget() === 'work-item-source'
+        this.options.pullRequestTarget() === 'work-item-source'
           ? (item.workspace.sourceBranch ?? binding.baseBranch)
           : binding.baseBranch
     }
@@ -682,7 +675,7 @@ export class GitHubService {
     const source = JSON.stringify(input)
     const current = this.summaryCache.get(workItemId)
     if (current?.source === source) return current.summaries
-    const summaries = this.summarize(input)
+    const summaries = this.options.summarize(input)
     const entry = { source, summaries }
     this.summaryCache.set(workItemId, entry)
     try {
@@ -714,7 +707,7 @@ export class GitHubService {
           'Repository identity changed. Reconnect the Project before publishing.'
         )
       if (request.action === 'publish') {
-        await this.workspace.push(
+        await this.options.workspace.push(
           await this.projects.workItemExecutionDirectory(request.workItemId),
           request.approval
         )

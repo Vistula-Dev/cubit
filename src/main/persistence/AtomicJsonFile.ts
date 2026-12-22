@@ -3,7 +3,7 @@ import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ZodType } from 'zod'
-import type { PersistenceSchemaVersion } from './schemas'
+import type { PersistenceSchemaVersion } from './schemas.ts'
 
 export type PersistenceError =
   | { code: 'corrupt'; message: string }

@@ -24,6 +24,12 @@ const summarize = jest.fn(async (): Promise<PullRequestSummaries> => ({
   implementation: 'Implemented the requested feature.',
   review: 'Reviewed compliance and fulfillment.'
 }))
+const options = {
+  workspace: new GitHubWorkspace(),
+  runActive: () => false,
+  pullRequestTarget: () => 'project-default' as const,
+  summarize
+}
 const execute = promisify(execFile)
 const account = { id: 1, login: 'octocat', avatarUrl: 'https://avatars.githubusercontent.com/u/1' }
 let directory: string
@@ -351,17 +357,7 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
   const workspace = new GitHubWorkspace()
   const push = jest.spyOn(workspace, 'push').mockResolvedValue()
   const client = new GitHubClient(fetcher)
-  const service = new GitHubService(
-    store,
-    client,
-    projects,
-    persistence,
-    workspace,
-    undefined,
-    undefined,
-    undefined,
-    summarize
-  )
+  const service = new GitHubService(store, client, projects, persistence, { ...options, workspace })
   const binding = await service.request({
     action: 'bind',
     projectId,
@@ -459,14 +455,10 @@ test('concurrent publication readiness checks do not start summary agents or cac
     preview: { body: expect.stringContaining('Implemented the requested feature.') }
   })
   expect(summarize).toHaveBeenCalledTimes(1)
-  const busy = new GitHubService(
-    f.store,
-    f.client,
-    f.projects,
-    f.persistence,
-    undefined,
-    () => true
-  )
+  const busy = new GitHubService(f.store, f.client, f.projects, f.persistence, {
+    ...options,
+    runActive: () => true
+  })
   expect(await busy.request(request)).toMatchObject({
     ok: false,
     error: expect.stringContaining('Wait for active implementation')
@@ -763,17 +755,10 @@ test('preview uses the preferred target and falls back to the Project default wi
       preview: { defaultTargetBranch: 'main' }
     })
     let preference: Preferences['github.pullRequestTarget'] = 'project-default'
-    const service = new GitHubService(
-      f.store,
-      f.client,
-      f.projects,
-      f.persistence,
-      undefined,
-      undefined,
-      undefined,
-      () => preference,
-      summarize
-    )
+    const service = new GitHubService(f.store, f.client, f.projects, f.persistence, {
+      ...options,
+      pullRequestTarget: () => preference
+    })
     for (const mode of ['project-default', 'work-item-source', 'project-default'] as const) {
       preference = mode
       expect(await service.request({ action: 'preview', ...context })).toMatchObject({
@@ -793,16 +778,7 @@ test('PR observations record draft, review, closure and merge once across refres
   expect(
     await f.service.request({ action: 'linkPullRequest', number: 42, ...context })
   ).toMatchObject({ ok: true })
-  const changed = jest.fn()
-  const service = new GitHubService(
-    f.store,
-    f.client,
-    f.projects,
-    f.persistence,
-    undefined,
-    undefined,
-    changed
-  )
+  const service = new GitHubService(f.store, f.client, f.projects, f.persistence, options)
   const refresh = async (): Promise<void> => {
     const replies = await Promise.all([
       service.request({ action: 'workItem', ...context }),
@@ -811,7 +787,10 @@ test('PR observations record draft, review, closure and merge once across refres
     expect(replies.every((reply) => reply.ok)).toBe(true)
   }
   await refresh()
-  expect(changed).not.toHaveBeenCalled()
+  const changed = jest.fn()
+  f.persistence.onSaved((state, previous) => {
+    if (state.workItems !== previous.workItems) changed(state)
+  })
   for (const draft of [false, true, false]) {
     f.setPr({ ...f.remotePr(), draft })
     await refresh()

@@ -1,5 +1,5 @@
 import { session, type BrowserWindow } from 'electron'
-import { registerSpellchecking } from '../registerSpellchecking'
+import { registerSpellchecking } from '../registerSpellchecking.ts'
 
 export function registerWorkspaceBrowser(window: BrowserWindow): void {
   const browserSession = session.fromPartition('supporting-browser')

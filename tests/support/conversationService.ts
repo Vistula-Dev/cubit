@@ -1,0 +1,40 @@
+import {
+  ConversationService,
+  type ConversationDependencies
+} from '../../src/main/conversations/ConversationService.ts'
+
+type RequiredDependencies = 'persistence' | 'executionDirectory' | 'connect'
+
+/** Creates a service whose unspecified collaborators are inert, or refuse to be used. */
+export function createConversationService(
+  dependencies: Pick<ConversationDependencies, RequiredDependencies> &
+    Partial<ConversationDependencies>
+): ConversationService {
+  const workItemDirectory =
+    dependencies.workItemDirectory ??
+    (async () => {
+      throw new Error('Work Item Workspace is unavailable.')
+    })
+  const targets = dependencies.targets ?? (() => [])
+  return new ConversationService({
+    workItemDirectory,
+    prepareWorkItemDirectory: workItemDirectory,
+    beforeWorkItemExecution: async () => {},
+    targets,
+    defaultTarget: () => {
+      const target = targets()[0]
+      return target
+        ? { providerId: target.providerId, modelId: target.modelId, effort: target.defaultEffort }
+        : null
+    },
+    preferredTarget: () => null,
+    estimateDifficulty: async () => {
+      throw new Error('Difficulty estimation is unavailable.')
+    },
+    claimRun: () => {},
+    releaseRun: () => {},
+    emit: () => {},
+    emitSkills: () => {},
+    ...dependencies
+  })
+}

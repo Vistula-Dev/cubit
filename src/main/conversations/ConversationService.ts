@@ -91,6 +91,36 @@ interface ConversationSkillCacheEntry {
   target: Conversation['target']
 }
 
+/** Everything a Conversation needs from the rest of the application. */
+export interface ConversationDependencies {
+  persistence: PersistenceService
+  executionDirectory: (projectId: string) => Promise<string>
+  workItemDirectory: (workItemId: string) => Promise<string>
+  prepareWorkItemDirectory: (workItemId: string) => Promise<string>
+  beforeWorkItemExecution: (workItemId: string) => Promise<void>
+  connect: (signal: AbortSignal, target: Conversation['target']) => Promise<CodexConnection>
+  targets: () => AvailableModelTarget[]
+  defaultTarget: () => Conversation['target']
+  preferredTarget: (
+    key: 'git.commitMessageTarget' | 'ideas.discussionTarget'
+  ) => Conversation['target']
+  estimateDifficulty: (
+    input: {
+      cwd: string
+      workItemName: string
+      workItemDescription: string
+      workItemId: string
+      runId: string
+      target: ConversationModelTarget
+    },
+    signal: AbortSignal
+  ) => Promise<DifficultyEstimate>
+  claimRun: (runId: string) => void
+  releaseRun: (runId: string) => void
+  emit: (event: ConversationEvent) => void
+  emitSkills: (event: ConversationSkillsEvent) => void
+}
+
 export class ConversationService {
   private readonly ideaGenerators = new Map<
     string,
@@ -118,51 +148,12 @@ export class ConversationService {
   private readonly skillCache = new Map<string, ConversationSkillCacheEntry>()
   private readonly skillProcesses = new WeakSet<CodexConnection['process']>()
 
-  constructor(
-    private readonly executionDirectory: (projectId: string) => Promise<string>,
-    private readonly connect: CodexConnector,
-    private readonly emit: (event: ConversationEvent) => void,
-    private readonly persistence?: PersistenceService,
-    private readonly targets: () => AvailableModelTarget[] = () => [],
-    private readonly defaultTarget: () => Conversation['target'] = () => {
-      const target = this.targets()[0]
-      return target
-        ? {
-            providerId: target.providerId,
-            modelId: target.modelId,
-            effort: target.defaultEffort
-          }
-        : null
-    },
-    private readonly emitSkills: (event: ConversationSkillsEvent) => void = () => {},
-    private readonly claimRun: (runId: string) => void = () => {},
-    private readonly releaseRun: (runId: string) => void = () => {},
-    private readonly workItemDirectory: (workItemId: string) => Promise<string> = () => {
-      throw new Error('Work Item Workspace is unavailable.')
-    },
-    private readonly prepareWorkItemDirectory: (
-      workItemId: string
-    ) => Promise<string> = workItemDirectory,
-    private readonly estimateDifficulty: (
-      input: {
-        cwd: string
-        workItemName: string
-        workItemDescription: string
-        workItemId: string
-        runId: string
-        target: ConversationModelTarget
-      },
-      signal: AbortSignal
-    ) => Promise<DifficultyEstimate> = async () => {
-      throw new Error('Difficulty estimation is unavailable.')
-    },
-    private readonly beforeWorkItemExecution: (
-      workItemId: string
-    ) => Promise<void> = async () => {},
-    private readonly preferredTarget: (
-      key: 'git.commitMessageTarget' | 'ideas.discussionTarget'
-    ) => Conversation['target'] = () => null
-  ) {}
+  private readonly persistence: PersistenceService
+  private loadFailure: string | null = null
+
+  constructor(private readonly dependencies: ConversationDependencies) {
+    this.persistence = dependencies.persistence
+  }
 
   private recoverCitations(conversation: Conversation): void {
     const threadId = conversation.provider.threadId
@@ -179,7 +170,10 @@ export class ConversationService {
     this.citationRecovery.add(conversation.id)
     void (async () => {
       try {
-        const connection = await this.connect(new AbortController().signal, conversation.target)
+        const connection = await this.dependencies.connect(
+          new AbortController().signal,
+          conversation.target
+        )
         const thread = await connection.process.request(
           'thread/read',
           { threadId, includeTurns: true },
@@ -197,8 +191,14 @@ export class ConversationService {
     })()
   }
 
+  /** Restores saved Conversations. A failure is also reported by every later request. */
   async load(): Promise<PersistenceResult<void>> {
-    if (!this.persistence) return { ok: true, value: undefined }
+    const result = await this.restore()
+    this.loadFailure = result.ok ? null : result.error.message
+    return result
+  }
+
+  private async restore(): Promise<PersistenceResult<void>> {
     const result = await this.persistence.load()
     if (!result.ok) return result
     const interruptedRunIds = new Set(
@@ -333,6 +333,8 @@ export class ConversationService {
     const parsed = conversationRequestSchema.safeParse(input)
     if (!parsed.success)
       return conversationReplySchema.parse({ ok: false, error: 'Invalid Conversation request.' })
+    if (this.loadFailure)
+      return conversationReplySchema.parse({ ok: false, error: this.loadFailure })
     const request = parsed.data
 
     if (request.action === 'listSkills') {
@@ -386,7 +388,7 @@ export class ConversationService {
         ?.projection()
         .turns.find(({ id }) => id === request.turnId)
       const name = turn?.attachmentNames[request.index]
-      if (!name || !this.persistence)
+      if (!name)
         return conversationReplySchema.parse({ ok: false, error: 'Attachment is unavailable.' })
       try {
         const data = await this.persistence.readAttachment(
@@ -406,16 +408,15 @@ export class ConversationService {
 
     if (request.action === 'gitContext') {
       try {
-        const state = await this.persistence?.load()
-        const workItem = state?.ok
-          ? state.value.workItems.find(
-              ({ id, projectId }) => id === request.workItemId && projectId === request.projectId
-            )
-          : undefined
+        const state = await this.persistence.load()
+        if (!state.ok) throw new Error(state.error.message)
+        const workItem = state.value.workItems.find(
+          ({ id, projectId }) => id === request.workItemId && projectId === request.projectId
+        )
         if (request.workItemId && !workItem) throw new Error('Work Item was not found.')
         const cwd = workItem?.workspace
-          ? await this.workItemDirectory(workItem.id)
-          : await this.executionDirectory(request.projectId)
+          ? await this.dependencies.workItemDirectory(workItem.id)
+          : await this.dependencies.executionDirectory(request.projectId)
         const currentBranch = (
           await executeFile('git', ['branch', '--show-current'], { cwd, windowsHide: true })
         ).stdout.trim()
@@ -479,7 +480,7 @@ export class ConversationService {
             : 'conversationId' in request
               ? this.conversations.get(request.conversationId)?.projection().workItemId
               : null
-        if (workItemId) await this.beforeWorkItemExecution(workItemId)
+        if (workItemId) await this.dependencies.beforeWorkItemExecution(workItemId)
       }
       if (
         request.action === 'readPreset' ||
@@ -509,7 +510,7 @@ export class ConversationService {
         const conversation = this.conversations.get(request.conversationId)?.projection()
         if (!conversation?.workItemId || conversation.purpose !== 'implementation')
           throw new Error('Implementation was not found.')
-        const cwd = await this.workItemDirectory(conversation.workItemId)
+        const cwd = await this.dependencies.workItemDirectory(conversation.workItemId)
         const item = await this.planningWorkItem(conversation.workItemId)
         const changes = await repositoryChanges(cwd, item.workspace!.baseCommit)
         return conversationReplySchema.parse({
@@ -573,10 +574,12 @@ export class ConversationService {
           const selected = governed?.profile.target ?? current.target
           const target =
             selected &&
-            this.targets().find(
-              ({ providerId, modelId }) =>
-                providerId === selected.providerId && modelId === selected.modelId
-            )
+            this.dependencies
+              .targets()
+              .find(
+                ({ providerId, modelId }) =>
+                  providerId === selected.providerId && modelId === selected.modelId
+              )
           if (selected && !target)
             throw new Error(
               'The selected Model Target is unavailable. Retry or choose another target.'
@@ -598,7 +601,7 @@ export class ConversationService {
               error: attachmentError.slice(0, 300)
             })
           const wasRegistered = this.conversations.get(conversation.id) === conversation
-          const linkedState = current.workItemId ? await this.persistence?.load() : undefined
+          const linkedState = current.workItemId ? await this.persistence.load() : undefined
           if (linkedState && !linkedState.ok) throw new Error(linkedState.error.message)
           const linkedWorkItem = linkedState?.ok
             ? linkedState.value.workItems.find(({ id }) => id === current.workItemId)
@@ -610,7 +613,7 @@ export class ConversationService {
           let cwd = governed
             ? await this.checkImplementationReadiness(current.workItemId!)
             : linkedWorkItem?.workspace
-              ? await this.workItemDirectory(current.workItemId!)
+              ? await this.dependencies.workItemDirectory(current.workItemId!)
               : await this.conversationDirectory(conversation.projection())
           const planning = Boolean(linkedWorkItem && !governed)
           const planningEstimate = linkedWorkItem?.timeline.findLast(
@@ -652,7 +655,7 @@ export class ConversationService {
               if (!owned && !request.confirmUnownedBranch)
                 throw new Error('Switching to an unowned branch requires confirmation.')
               await executeFile('git', ['switch', request.branch], { cwd, windowsHide: true })
-              if (!owned && linkedWorkItem?.workspace && this.persistence) {
+              if (!owned && linkedWorkItem?.workspace) {
                 const saved = await this.persistence.update((state) => ({
                   ok: true,
                   value: {
@@ -725,7 +728,7 @@ export class ConversationService {
           const beforeTree = permission === 'restricted' ? null : await this.snapshotTree(cwd)
           try {
             if (governed) {
-              this.claimRun(governed.id)
+              this.dependencies.claimRun(governed.id)
               await this.reopenRun(current.workItemId!, governed)
               this.scheduleDeadline(conversation, current.workItemId!, {
                 ...governed,
@@ -735,7 +738,7 @@ export class ConversationService {
             await conversation.send(
               request.prompt,
               cwd,
-              this.connect,
+              this.dependencies.connect,
               method ? methodInputs(method) : skills,
               governed ? { runId: governed.id, profile: governed.profile } : undefined,
               {
@@ -763,14 +766,14 @@ export class ConversationService {
                 attachmentPolicy,
                 saveAttachments: this.persistence
                   ? (turnId, attachments) =>
-                      this.persistence!.saveAttachments(conversation.id, turnId, attachments)
+                      this.persistence.saveAttachments(conversation.id, turnId, attachments)
                   : undefined
               }
             )
           } catch (error) {
             if (governed) {
               this.clearDeadline(governed.id)
-              this.releaseRun(governed.id)
+              this.dependencies.releaseRun(governed.id)
             }
             if (temporaryWorktree)
               await executeFile('git', ['worktree', 'remove', '--force', temporaryWorktree], {
@@ -832,10 +835,12 @@ export class ConversationService {
           )
         )
           throw new Error('Model Target cannot change during an active Run.')
-        const target = this.targets().find(
-          ({ providerId, modelId }) =>
-            providerId === request.target.providerId && modelId === request.target.modelId
-        )
+        const target = this.dependencies
+          .targets()
+          .find(
+            ({ providerId, modelId }) =>
+              providerId === request.target.providerId && modelId === request.target.modelId
+          )
         if (!target) throw new Error('Choose an available Model Target.')
         if (request.target.effort && !target.efforts?.includes(request.target.effort))
           throw new Error('Choose a supported reasoning effort.')
@@ -866,7 +871,7 @@ export class ConversationService {
           })
         this.conversations.delete(conversation.id)
         await this.persist()
-        await this.persistence?.deleteAttachments(conversation.id)
+        await this.persistence.deleteAttachments(conversation.id)
         return conversationReplySchema.parse({ ok: true, conversation: null })
       } else if (request.action === 'stop') {
         this.reviewControllers.get(conversation.id)?.abort()
@@ -887,7 +892,9 @@ export class ConversationService {
         const blocked = this.conversations.get(request.conversationId)
         if (blocked)
           void this.withRun(blocked.projection())
-            .then((conversation) => this.emit(conversationEventSchema.parse({ conversation })))
+            .then((conversation) =>
+              this.dependencies.emit(conversationEventSchema.parse({ conversation }))
+            )
             .catch(() => undefined)
       }
       return conversationReplySchema.parse({
@@ -1023,12 +1030,12 @@ export class ConversationService {
   private removeConversation(id: string, conversation: CodexConversation): void {
     conversation.dispose()
     this.conversations.delete(id)
-    if (this.persistence) void this.persistence.deleteAttachments(id).catch(() => undefined)
+    void this.persistence.deleteAttachments(id).catch(() => undefined)
   }
 
   private async loadSkills(
     projectId: string,
-    target: Conversation['target'] = this.defaultTarget(),
+    target: Conversation['target'] = this.dependencies.defaultTarget(),
     forceReload = false,
     directory?: string
   ): Promise<Array<ConversationSkill & { path: string }>> {
@@ -1036,7 +1043,7 @@ export class ConversationService {
     const key = `${skillCacheKey(projectId, target)}:${cwd}`
     const cached = this.skillCache.get(key)
     if (cached && !forceReload) return cached.skills
-    const connection = await this.connect(new AbortController().signal, target)
+    const connection = await this.dependencies.connect(new AbortController().signal, target)
     if (!this.skillProcesses.has(connection.process)) {
       this.skillProcesses.add(connection.process)
       connection.process.onMessage((message) => {
@@ -1049,7 +1056,7 @@ export class ConversationService {
           for (const cache of this.skillCache.values())
             void this.loadSkills(cache.projectId, cache.target, true, cache.directory)
               .then((skills) => {
-                this.emitSkills({
+                this.dependencies.emitSkills({
                   projectId: cache.projectId,
                   skills: publicSkills(skills),
                   target: cache.target
@@ -1137,7 +1144,6 @@ export class ConversationService {
       { action: 'readPreset' | 'selectPresetSkill' | 'selectPreset' }
     >
   ): Promise<ConversationReply> {
-    if (!this.persistence) throw new SkillMethodError('Preset persistence is unavailable.')
     const state = await this.persistence.load()
     if (!state.ok) throw new SkillMethodError(state.error.message)
     const project = state.value.projects.find(({ id }) => id === request.projectId)
@@ -1218,11 +1224,11 @@ export class ConversationService {
       if (pinned) {
         if (!pinned.selected.length && !direct.length) return { ...pinned, dispatched: [] }
         const catalog = await this.loadSkills(conversation.id, target, true, cwd)
-        const state = await this.persistence?.load()
-        if (state && !state.ok) throw new Error(state.error.message)
-        const repository = state?.ok
-          ? state.value.projects.find(({ id }) => id === conversation.projectId)?.repositoryLocation
-          : undefined
+        const state = await this.persistence.load()
+        if (!state.ok) throw new Error(state.error.message)
+        const repository = state.value.projects.find(
+          ({ id }) => id === conversation.projectId
+        )?.repositoryLocation
         const relocate = (path: string): string => {
           if (!repository) return path
           const local = relative(repository, path)
@@ -1266,18 +1272,16 @@ export class ConversationService {
           )
         return mapped
       }
-      const state = await this.persistence?.load()
-      if (state && !state.ok) throw new Error(state.error.message)
-      const project = state?.ok
-        ? state.value.projects.find(
-            ({ id }) =>
-              id ===
-              (conversation.projectId ??
-                state.value.ideas.find(({ conversationIds }) =>
-                  conversationIds.includes(conversation.id)
-                )?.projectId)
-          )
-        : undefined
+      const state = await this.persistence.load()
+      if (!state.ok) throw new Error(state.error.message)
+      const project = state.value.projects.find(
+        ({ id }) =>
+          id ===
+          (conversation.projectId ??
+            state.value.ideas.find(({ conversationIds }) =>
+              conversationIds.includes(conversation.id)
+            )?.projectId)
+      )
       const preset = project?.skillPreset
       if (!direct.length && !slot) return undefined
       if (!direct.length && !preset) return emptySkillMethod(slot)
@@ -1328,40 +1332,38 @@ export class ConversationService {
   }
 
   private async ideaForConversation(conversationId: string): Promise<Idea | undefined> {
-    const state = await this.persistence?.load()
-    if (state && !state.ok) throw new Error(state.error.message)
-    return state?.ok
-      ? state.value.ideas.find(
-          (idea) =>
-            idea.conversationIds.includes(conversationId) ||
-            idea.id === this.conversations.get(conversationId)?.projection().sourceIdeaId
-        )
-      : undefined
+    const state = await this.persistence.load()
+    if (!state.ok) throw new Error(state.error.message)
+    return state.value.ideas.find(
+      (idea) =>
+        idea.conversationIds.includes(conversationId) ||
+        idea.id === this.conversations.get(conversationId)?.projection().sourceIdeaId
+    )
   }
 
   private async scopeDirectory(scopeId: string): Promise<string> {
     const conversation = this.conversations.get(scopeId)
     if (conversation) return this.conversationDirectory(conversation.projection())
     const idea = await this.ideaForConversation(scopeId)
-    return idea ? this.ideaDirectory(idea) : this.executionDirectory(scopeId)
+    return idea ? this.ideaDirectory(idea) : this.dependencies.executionDirectory(scopeId)
   }
 
   private async ideaDirectory(idea: Idea): Promise<string> {
     return idea.projectId
-      ? this.executionDirectory(idea.projectId)
-      : this.persistence!.advisoryDirectory(idea.id)
+      ? this.dependencies.executionDirectory(idea.projectId)
+      : this.persistence.advisoryDirectory(idea.id)
   }
 
   private async conversationDirectory(
     conversation: Pick<Conversation, 'id' | 'projectId'> & Partial<Pick<Conversation, 'workItemId'>>
   ): Promise<string> {
-    if (conversation.workItemId && this.persistence) {
+    if (conversation.workItemId) {
       const state = await this.persistence.load()
       if (!state.ok) throw new Error(state.error.message)
       const item = state.value.workItems.find(({ id }) => id === conversation.workItemId)
-      if (item?.workspace) return this.workItemDirectory(item.id)
+      if (item?.workspace) return this.dependencies.workItemDirectory(item.id)
     }
-    if (conversation.projectId) return this.executionDirectory(conversation.projectId)
+    if (conversation.projectId) return this.dependencies.executionDirectory(conversation.projectId)
     const idea = await this.ideaForConversation(conversation.id)
     if (!idea) throw new Error('The Conversation has no Idea context.')
     return this.ideaDirectory(idea)
@@ -1468,10 +1470,12 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       methodGenerator = context.generator
       active.generator = context.generator
       if (active.cancelled) throw new Error('Idea generation was cancelled.')
-      const target = this.targets().find(
-        ({ providerId, modelId }) =>
-          providerId === input.target.providerId && modelId === input.target.modelId
-      )
+      const target = this.dependencies
+        .targets()
+        .find(
+          ({ providerId, modelId }) =>
+            providerId === input.target.providerId && modelId === input.target.modelId
+        )
       const content = await generate({
         ...input,
         ...context,
@@ -1511,7 +1515,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     const source = this.conversations.get(conversationId)
     if (!idea.projectId || !source || !idea.conversationIds.includes(conversationId))
       throw new Error('Attach one Project and choose a Conversation belonging to this Idea.')
-    const target = source.projection().target ?? this.defaultTarget()
+    const target = source.projection().target ?? this.dependencies.defaultTarget()
     if (!target) throw new Error('Select a Model Target before creating work.')
     this.validatePlanningTarget(target)
     const cwd = await this.ideaDirectory(idea)
@@ -1544,7 +1548,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       ...this.newAdvisoryRecord(`${slot}: ${idea.title}`.slice(0, 200)),
       projectId: idea.projectId,
       sourceIdeaId: idea.id,
-      target: target ?? source.projection().target ?? this.defaultTarget()
+      target: target ?? source.projection().target ?? this.dependencies.defaultTarget()
     }
     let generator = this.create(idea.projectId, record)
     const method = await this.prepareMethod(generator, cwd, [], slot)
@@ -1613,25 +1617,28 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       throw new Error('Choose a Conversation belonging to this Idea.')
     if (idea.conversationIds.some((id) => this.conversations.get(id)?.active))
       throw new Error('Wait for the Idea discussion to finish before drafting.')
-    const target = selectedTarget ?? conversation.projection().target ?? this.defaultTarget()
+    const target =
+      selectedTarget ?? conversation.projection().target ?? this.dependencies.defaultTarget()
     if (!target) throw new Error('Select a Model Target before drafting.')
     return {
       idea,
       conversations: records,
       cwd: await this.ideaDirectory(idea),
       target,
-      connect: this.connect
+      connect: this.dependencies.connect
     }
   }
 
   newAdvisoryRecord(title: string): ConversationRecord {
-    const preferred = this.preferredTarget('ideas.discussionTarget')
+    const preferred = this.dependencies.preferredTarget('ideas.discussionTarget')
     const available =
       preferred &&
-      this.targets().some(
-        ({ providerId, modelId }) =>
-          providerId === preferred.providerId && modelId === preferred.modelId
-      )
+      this.dependencies
+        .targets()
+        .some(
+          ({ providerId, modelId }) =>
+            providerId === preferred.providerId && modelId === preferred.modelId
+        )
     return {
       ...toRecord(this.create(null, undefined, available ? preferred : undefined).projection()),
       title,
@@ -1648,7 +1655,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         this.skillCache.delete(key)
         void this.loadSkills(record.id, cached.target, true)
           .then((skills) =>
-            this.emitSkills({
+            this.dependencies.emitSkills({
               projectId: record.id,
               skills: publicSkills(skills),
               target: cached.target
@@ -1656,13 +1663,13 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           )
           .catch(() => undefined)
       }
-    this.emit({ conversation: conversation.projection() })
+    this.dependencies.emit({ conversation: conversation.projection() })
   }
 
   private create(
     projectId: string | null,
     saved?: ConversationRecord,
-    initialTarget: Conversation['target'] = this.defaultTarget()
+    initialTarget: Conversation['target'] = this.dependencies.defaultTarget()
   ): CodexConversation {
     return new CodexConversation(
       projectId,
@@ -1670,7 +1677,9 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         await this.persist(conversation)
         await this.updateRun(conversation)
         await this.recordPlanningEvents(conversation)
-        this.emit(conversationEventSchema.parse({ conversation: await this.withRun(conversation) }))
+        this.dependencies.emit(
+          conversationEventSchema.parse({ conversation: await this.withRun(conversation) })
+        )
       },
       saved,
       initialTarget
@@ -1678,7 +1687,6 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
   private async bindWorkItem(workItemId: string): Promise<ConversationReply> {
-    if (!this.persistence) throw new Error('Conversation binding is unavailable.')
     const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     const workItem = state.value.workItems.find(({ id }) => id === workItemId)
@@ -1723,7 +1731,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     const conversation = this.create(record.projectId, record)
     this.conversations.set(record.id, conversation)
     const projection = conversation.projection()
-    this.emit(conversationEventSchema.parse({ conversation: projection }))
+    this.dependencies.emit(conversationEventSchema.parse({ conversation: projection }))
     return conversationReplySchema.parse({
       ok: true,
       conversation: projection,
@@ -1732,7 +1740,6 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
   private async promote(conversationId: string, turnId: string): Promise<ConversationReply> {
-    if (!this.persistence) throw new Error('Conversation promotion is unavailable.')
     const conversation = this.conversations.get(conversationId)?.projection()
     if (!conversation) throw new Error('Conversation was not found.')
     if (!conversation.projectId)
@@ -1805,7 +1812,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     const restored = this.create(promoted.projectId, promoted)
     this.conversations.set(promoted.id, restored)
     const projection = restored.projection()
-    this.emit(conversationEventSchema.parse({ conversation: projection }))
+    this.dependencies.emit(conversationEventSchema.parse({ conversation: projection }))
     return conversationReplySchema.parse({
       ok: true,
       conversation: projection,
@@ -1882,7 +1889,6 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     workItemId: string,
     entry: WorkItemTimelineEntryInput
   ): Promise<void> {
-    if (!this.persistence) throw new Error('Planning is unavailable.')
     const saved = await this.persistence.update((state) => ({
       ok: true,
       value: {
@@ -1910,7 +1916,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     if (entry.type === 'planning_failed' || entry.type === 'planning_requested')
       for (const conversation of this.conversations.values())
         if (conversation.projection().workItemId === workItemId)
-          this.emit(
+          this.dependencies.emit(
             conversationEventSchema.parse({
               conversation: await this.withRun(conversation.projection())
             })
@@ -1918,9 +1924,11 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
   private validatePlanningTarget(target: ConversationModelTarget): void {
-    const available = this.targets().find(
-      ({ providerId, modelId }) => providerId === target.providerId && modelId === target.modelId
-    )
+    const available = this.dependencies
+      .targets()
+      .find(
+        ({ providerId, modelId }) => providerId === target.providerId && modelId === target.modelId
+      )
     if (!available) throw new Error('Choose an available Model Target.')
     if (target.effort && !available.efforts?.includes(target.effort))
       throw new Error('Choose a supported reasoning effort.')
@@ -1942,7 +1950,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     )
       throw new Error('Planning is already starting.')
     const runId = randomUUID()
-    this.claimRun(runId)
+    this.dependencies.claimRun(runId)
     try {
       await conversation.selectTarget(request.planningTarget)
       await this.appendPlanningEvent(request.workItemId, {
@@ -1951,14 +1959,14 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         payload: { estimateTarget: request.estimateTarget, planningTarget: request.planningTarget }
       })
     } catch (error) {
-      this.releaseRun(runId)
+      this.dependencies.releaseRun(runId)
       throw error
     }
     const controller = new AbortController()
     const done = Promise.resolve()
       .then(async () => {
         try {
-          const state = await this.persistence!.load()
+          const state = await this.persistence.load()
           if (!state.ok) throw new Error(state.error.message)
           const workItem = state.value.workItems.find(({ id }) => id === request.workItemId)
           if (!workItem) throw new Error('Work Item was not found.')
@@ -1970,7 +1978,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
             'planning',
             workItem.executionInput?.methods.planning
           )
-          const estimate = await this.estimateDifficulty(
+          const estimate = await this.dependencies.estimateDifficulty(
             {
               cwd,
               workItemName: workItem.name,
@@ -1996,7 +2004,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
               initialPlan: workItem.promotion?.planningResult.content
             }),
             cwd,
-            this.connect,
+            this.dependencies.connect,
             methodInputs(method),
             undefined,
             {
@@ -2031,8 +2039,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           })
         } finally {
           this.planningTasks.delete(conversation.id)
-          this.releaseRun(runId)
-          this.emit(
+          this.dependencies.releaseRun(runId)
+          this.dependencies.emit(
             conversationEventSchema.parse({
               conversation: await this.withRun(conversation.projection())
             })
@@ -2041,7 +2049,9 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       })
       .catch(() => undefined)
     this.planningTasks.set(conversation.id, { controller, done })
-    this.emit(conversationEventSchema.parse({ conversation: conversation.projection() }))
+    this.dependencies.emit(
+      conversationEventSchema.parse({ conversation: conversation.projection() })
+    )
     return conversationReplySchema.parse({ ok: true, conversation: conversation.projection() })
   }
 
@@ -2050,7 +2060,6 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     proposalId: string,
     requestedTarget?: ConversationModelTarget
   ): Promise<ConversationReply> {
-    if (!this.persistence) throw new Error('Planning acceptance is unavailable.')
     const conversation = this.conversations.get(conversationId)?.projection()
     if (!conversation?.workItemId) throw new Error('Conversation is not bound to a Work Item.')
     if (
@@ -2103,8 +2112,10 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       }
       if (implementation) await this.turnDiffTasks.get(implementation.id)
       reservation = priorRun?.id ?? randomUUID()
-      this.claimRun(reservation)
-      const methodDirectory = await this.prepareWorkItemDirectory(conversation.workItemId)
+      this.dependencies.claimRun(reservation)
+      const methodDirectory = await this.dependencies.prepareWorkItemDirectory(
+        conversation.workItemId
+      )
       const method = await this.prepareMethod(
         this.conversations.get(conversationId)!,
         methodDirectory,
@@ -2176,7 +2187,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       })
       if (!saved.ok) throw new Error(saved.error.message)
       const latest = this.conversations.get(conversationId)!.projection()
-      this.emit(conversationEventSchema.parse({ conversation: latest }))
+      this.dependencies.emit(conversationEventSchema.parse({ conversation: latest }))
       const acceptedWorkItem = await this.planningWorkItem(conversation.workItemId)
       let next = implementation
       if (!next) {
@@ -2213,12 +2224,12 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     } finally {
       this.runTransitions.delete(conversationId)
       if (implementationId) this.runTransitions.delete(implementationId)
-      if (reservation && !started) this.releaseRun(reservation)
+      if (reservation && !started) this.dependencies.releaseRun(reservation)
     }
   }
 
   private async planningWorkItem(workItemId: string): Promise<WorkItemData> {
-    const state = await this.persistence!.load()
+    const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     const item = state.value.workItems.find(({ id }) => id === workItemId)
     if (!item) throw new Error('Work Item was not found.')
@@ -2226,7 +2237,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
   private async planningAccepted(conversation: Conversation): Promise<boolean | undefined> {
-    if (!this.persistence || !conversation.workItemId) return undefined
+    if (!conversation.workItemId) return undefined
     const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     return planningIsAccepted(
@@ -2242,7 +2253,6 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     pinnedMethod?: SkillMethod,
     pinnedInput?: ExecutionInput
   ): Promise<ConversationReply> {
-    if (!this.persistence) throw new Error('Implementation is unavailable.')
     const conversation = this.conversations.get(conversationId)
     const current = conversation?.projection()
     if (!conversation || !current?.workItemId)
@@ -2262,14 +2272,16 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       workItem.implementationRuns.at(-1)?.status === 'paused'
     )
       throw new Error('An Agent Run is already active.')
-    const target = this.targets().find(
-      ({ providerId, modelId }) =>
-        providerId === profile.target.providerId && modelId === profile.target.modelId
-    )
+    const target = this.dependencies
+      .targets()
+      .find(
+        ({ providerId, modelId }) =>
+          providerId === profile.target.providerId && modelId === profile.target.modelId
+      )
     if (!target) throw new Error('Choose an available Model Target.')
     if (profile.target.effort && !target.efforts?.includes(profile.target.effort))
       throw new Error('Choose a supported reasoning effort.')
-    const cwd = await this.prepareWorkItemDirectory(workItem.id)
+    const cwd = await this.dependencies.prepareWorkItemDirectory(workItem.id)
     const method =
       pinnedMethod ??
       (await this.prepareMethod(
@@ -2354,14 +2366,14 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         await this.failRun(workItem.id, run.id, errorMessage(error))
       } finally {
         this.clearDeadline(run.id)
-        this.releaseRun(run.id)
+        this.dependencies.releaseRun(run.id)
       }
       throw error
     }
   }
 
   private async reopenRun(workItemId: string, run: ImplementationRun): Promise<void> {
-    const saved = await this.persistence!.update((state) => ({
+    const saved = await this.persistence.update((state) => ({
       ok: true,
       value: {
         ...state,
@@ -2399,8 +2411,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
 
   private async checkImplementationReadiness(workItemId: string): Promise<string> {
     try {
-      await this.beforeWorkItemExecution(workItemId)
-      return await this.workItemDirectory(workItemId)
+      await this.dependencies.beforeWorkItemExecution(workItemId)
+      return await this.dependencies.workItemDirectory(workItemId)
     } catch (error) {
       throw new SkillMethodError(errorMessage(error))
     }
@@ -2425,7 +2437,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     await conversation.send(
       prompt,
       cwd,
-      this.connect,
+      this.dependencies.connect,
       methodInputs(method),
       {
         runId: run.id,
@@ -2472,7 +2484,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     try {
       await this.turnDiffTasks.get(conversationId)
       const current = await this.withRun(conversation.projection())
-      if (!current.workItemId || !this.persistence)
+      if (!current.workItemId)
         throw new SkillMethodError('Only Work Item methods can be restarted here.')
       const state = await this.persistence.load()
       if (!state.ok) throw new SkillMethodError(state.error.message)
@@ -2540,10 +2552,10 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         !approvedImplementationPlan(item)
       )
         throw new SkillMethodError('Implementation method cannot restart at the current Stage.')
-      const cwd = await this.workItemDirectory(current.workItemId)
+      const cwd = await this.dependencies.workItemDirectory(current.workItemId)
       const method = await this.prepareMethod(conversation, cwd, [], 'implementation')
       reservation = randomUUID()
-      this.claimRun(reservation)
+      this.dependencies.claimRun(reservation)
       const saved = await this.persistence.update((latest) => ({
         ok: true,
         value: {
@@ -2589,7 +2601,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       )
     } finally {
       this.runTransitions.delete(conversationId)
-      if (reservation && !conversation.active) this.releaseRun(reservation)
+      if (reservation && !conversation.active) this.dependencies.releaseRun(reservation)
     }
   }
 
@@ -2626,7 +2638,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     )
       throw new Error('Implementation cannot be retried now.')
     this.validatePlanningTarget(run.profile.target)
-    if (!reserved) this.claimRun(run.id)
+    if (!reserved) this.dependencies.claimRun(run.id)
     try {
       await this.reopenRun(current.workItemId, run)
       this.scheduleDeadline(conversation, current.workItemId, {
@@ -2635,7 +2647,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       })
       await this.sendImplementation(
         conversation,
-        await this.workItemDirectory(current.workItemId),
+        await this.dependencies.workItemDirectory(current.workItemId),
         run,
         followUp ??
           'Retry the interrupted turn from the current worktree and conversation state. Preserve completed work and continue the latest user request.'
@@ -2647,7 +2659,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     } catch (error) {
       await this.failRun(current.workItemId, run.id, errorMessage(error))
       this.clearDeadline(run.id)
-      this.releaseRun(run.id)
+      this.dependencies.releaseRun(run.id)
       throw error
     }
   }
@@ -2676,7 +2688,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         throw new Error('Implementation Run cannot be finished now.')
       const turns = current.turns.filter(({ runId }) => runId === run.id)
       const result = turns.at(-1)?.assistantText ?? ''
-      const workItemState = await this.persistence!.load()
+      const workItemState = await this.persistence.load()
       if (!workItemState.ok) throw new Error(workItemState.error.message)
       const baseCommit = workItemState.value.workItems.find(({ id }) => id === current.workItemId)
         ?.workspace?.baseCommit
@@ -2686,7 +2698,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         ({ id }) => id === workItem?.projectId
       )?.checks
       if (!workItem || !checks) throw new Error('Project checks are unavailable.')
-      const workingDirectory = await this.workItemDirectory(current.workItemId!)
+      const workingDirectory = await this.dependencies.workItemDirectory(current.workItemId!)
       const branch = (
         await executeFile('git', ['branch', '--show-current'], {
           cwd: workingDirectory,
@@ -2698,7 +2710,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       if (!(await repositoryChanges(workingDirectory, 'HEAD')).changedFiles.length)
         throw new Error('There are no changes to accept.')
       let commitMessage: string
-      this.claimRun(run.id)
+      this.dependencies.claimRun(run.id)
       try {
         const tree = await this.snapshotTree(workingDirectory)
         const pending = await repositoryChanges(workingDirectory, 'HEAD')
@@ -2706,10 +2718,10 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         const message = await generateCommitMessage(
           workItem.projectId,
           workingDirectory,
-          this.preferredTarget('git.commitMessageTarget') ?? run.profile.target,
+          this.dependencies.preferredTarget('git.commitMessageTarget') ?? run.profile.target,
           project.commitInstructions,
           pending.workingTreeDiff,
-          this.connect
+          this.dependencies.connect
         )
         commitMessage = message
         if (tree !== (await this.snapshotTree(workingDirectory)))
@@ -2729,7 +2741,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           throw new WorkspaceGitError('commit the implementation changes', error)
         }
       } finally {
-        this.releaseRun(run.id)
+        this.dependencies.releaseRun(run.id)
       }
       const commit = (
         await executeFile('git', ['rev-parse', 'HEAD'], {
@@ -2757,7 +2769,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
             timestamp: updatedAt
           }))
       )
-      const saved = await this.persistence!.update((state) => ({
+      const saved = await this.persistence.update((state) => ({
         ok: true,
         value: {
           ...state,
@@ -2794,13 +2806,13 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         }
       }))
       if (!saved.ok) throw new Error(saved.error.message)
-      this.emit(
+      this.dependencies.emit(
         conversationEventSchema.parse({
           conversation: await this.withRun(conversation.projection())
         })
       )
       this.clearDeadline(run.id)
-      this.releaseRun(run.id)
+      this.dependencies.releaseRun(run.id)
       const next = await this.startReview(current, reviewTarget)
       return conversationReplySchema.parse({
         ok: true,
@@ -2824,7 +2836,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   ): Promise<CodexConversation> {
     const workItemId = implementation.workItemId!
     const id = randomUUID()
-    this.claimRun(id)
+    this.dependencies.claimRun(id)
     let conversation = this.reviewConversation(workItemId)
     try {
       if (!conversation) {
@@ -2854,7 +2866,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         actionLedger: [],
         stageResult: null
       }
-      const saved = await this.persistence!.update((state) => ({
+      const saved = await this.persistence.update((state) => ({
         ok: true,
         value: {
           ...state,
@@ -2886,19 +2898,19 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       if (!saved.ok) throw new Error(saved.error.message)
       const next = conversation
       this.runTransitions.add(next.id)
-      this.emit(
+      this.dependencies.emit(
         conversationEventSchema.parse({ conversation: await this.withRun(next.projection()) })
       )
       const controller = new AbortController()
       this.reviewControllers.set(next.id, controller)
       const task = (async () => {
         try {
-          const state = await this.persistence!.load()
+          const state = await this.persistence.load()
           if (!state.ok) throw new Error(state.error.message)
           const checks = state.value.projects.find(
             ({ id }) => id === implementation.projectId
           )!.checks
-          const cwd = await this.workItemDirectory(workItemId)
+          const cwd = await this.dependencies.workItemDirectory(workItemId)
           await this.runChecks(workItemId, id, checks, cwd, controller.signal)
           if (controller.signal.aborted)
             throw new Error('Review interrupted during automated checks.')
@@ -2912,8 +2924,8 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         } catch (error) {
           await this.failRun(workItemId, id, errorMessage(error))
           this.clearDeadline(id)
-          this.releaseRun(id)
-          this.emit(
+          this.dependencies.releaseRun(id)
+          this.dependencies.emit(
             conversationEventSchema.parse({ conversation: await this.withRun(next.projection()) })
           )
         } finally {
@@ -2925,7 +2937,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       void task.finally(() => this.reviewTasks.delete(next.id)).catch(() => undefined)
       return next
     } catch (error) {
-      this.releaseRun(id)
+      this.dependencies.releaseRun(id)
       throw error
     }
   }
@@ -2936,11 +2948,11 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     request?: Extract<ConversationRequest, { action: 'send' }>
   ): Promise<void> {
     const current = conversation.projection()
-    const state = await this.persistence!.load()
+    const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     const item = state.value.workItems.find(({ id }) => id === current.workItemId)!
     const project = state.value.projects.find(({ id }) => id === current.projectId)!
-    const cwd = await this.workItemDirectory(item.id)
+    const cwd = await this.dependencies.workItemDirectory(item.id)
     const branch = (
       await executeFile('git', ['branch', '--show-current'], { cwd, windowsHide: true })
     ).stdout.trim()
@@ -2988,7 +3000,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       await conversation.send(
         prompt,
         cwd,
-        this.connect,
+        this.dependencies.connect,
         undefined,
         {
           runId: run.id,
@@ -2999,14 +3011,16 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           developerInstructions: reviewConversationInstructions,
           attachments: request?.attachments,
           attachmentPolicy: getAttachmentPolicy(
-            this.targets().find(
-              ({ providerId, modelId }) =>
-                providerId === run.profile.target.providerId &&
-                modelId === run.profile.target.modelId
-            )?.capabilities
+            this.dependencies
+              .targets()
+              .find(
+                ({ providerId, modelId }) =>
+                  providerId === run.profile.target.providerId &&
+                  modelId === run.profile.target.modelId
+              )?.capabilities
           ),
           saveAttachments: (turnId, attachments) =>
-            this.persistence!.saveAttachments(current.id, turnId, attachments)
+            this.persistence.saveAttachments(current.id, turnId, attachments)
         }
       )
       void conversation
@@ -3035,7 +3049,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     if (request.branch && request.branch !== item.workspace?.branch)
       throw new Error('Review must stay on the Work Item branch.')
     this.validatePlanningTarget(run.profile.target)
-    this.claimRun(run.id)
+    this.dependencies.claimRun(run.id)
     try {
       await this.reopenRun(current.workItemId!, run)
       this.scheduleDeadline(conversation, current.workItemId!, {
@@ -3050,7 +3064,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     } catch (error) {
       await this.failRun(current.workItemId!, run.id, errorMessage(error))
       this.clearDeadline(run.id)
-      this.releaseRun(run.id)
+      this.dependencies.releaseRun(run.id)
       throw error
     }
   }
@@ -3093,7 +3107,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       throw new Error('Finish the Review report before generating implementation changes.')
     if (!reviewNeedsImplementationChanges(current))
       throw new Error('Review has no unresolved implementation changes.')
-    const state = await this.persistence!.load()
+    const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     const item = state.value.workItems.find(({ id }) => id === current.workItemId)!
     const project = state.value.projects.find(({ id }) => id === item.projectId)!
@@ -3118,7 +3132,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       prompt === undefined ? current.reviewRun.profile.target : implementationRun.profile.target
     this.validatePlanningTarget(target)
     const reservation = prompt === undefined ? current.reviewRun.id : implementationRun.id
-    this.claimRun(reservation)
+    this.dependencies.claimRun(reservation)
     this.runTransitions.add(conversationId)
     this.runTransitions.add(implementation.id)
     const controller = new AbortController()
@@ -3133,7 +3147,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       const implementationChangePrompt = await generateReviewChanges(
         {
           projectId: item.projectId,
-          cwd: await this.workItemDirectory(item.id),
+          cwd: await this.dependencies.workItemDirectory(item.id),
           target,
           workItem: item,
           plan: approvedImplementationPlan(item),
@@ -3142,7 +3156,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           standardsFiles:
             project.standardsFiles ?? (await discoverProjectStandards(project.repositoryLocation))
         },
-        this.connect,
+        this.dependencies.connect,
         controller.signal
       )
       return conversationReplySchema.parse({
@@ -3154,7 +3168,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       this.reviewControllers.delete(conversationId)
       this.runTransitions.delete(conversationId)
       this.runTransitions.delete(implementation.id)
-      if (!started) this.releaseRun(reservation)
+      if (!started) this.dependencies.releaseRun(reservation)
     }
   }
 
@@ -3175,18 +3189,18 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       current.turns.at(-1)?.runId !== run.id
     )
       throw new Error('Finish the Review report before continuing.')
-    const state = await this.persistence!.load()
+    const state = await this.persistence.load()
     if (!state.ok) throw new Error(state.error.message)
     const item = state.value.workItems.find(({ id }) => id === current.workItemId)!
     if (getWorkItemLifecycle(item.timeline, item.implementationRuns) !== 'review')
       throw new Error('This Work Item is not in Review.')
     const project = state.value.projects.find(({ id }) => id === item.projectId)!
-    const cwd = await this.workItemDirectory(item.id)
+    const cwd = await this.dependencies.workItemDirectory(item.id)
     if (complete && (await new GitHubWorkspace().remotes(cwd)).length)
       throw new Error(
         'This Project has a valid GitHub remote. Open the pull request details instead.'
       )
-    this.claimRun(run.id)
+    this.dependencies.claimRun(run.id)
     this.runTransitions.add(conversationId)
     const controller = new AbortController()
     this.reviewControllers.set(conversationId, controller)
@@ -3202,10 +3216,10 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         const message = await generateCommitMessage(
           item.projectId,
           cwd,
-          this.preferredTarget('git.commitMessageTarget') ?? run.profile.target,
+          this.dependencies.preferredTarget('git.commitMessageTarget') ?? run.profile.target,
           project.commitInstructions,
           pending.workingTreeDiff,
-          this.connect
+          this.dependencies.connect
         )
         if (tree !== (await this.snapshotTree(cwd)))
           throw new Error(
@@ -3234,13 +3248,13 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
       const changes = await repositoryChanges(cwd, item.workspace!.baseCommit)
       if (complete)
         await mergeLocalReview(
-          await this.executionDirectory(item.projectId),
+          await this.dependencies.executionDirectory(item.projectId),
           item.workspace!.sourceBranch,
           commit
         )
       const now = new Date().toISOString()
       const output = current.turns.at(-1)!.assistantText
-      const saved = await this.persistence!.update((state) => ({
+      const saved = await this.persistence.update((state) => ({
         ok: true,
         value: {
           ...state,
@@ -3284,7 +3298,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         }
       }))
       if (!saved.ok) throw new Error(saved.error.message)
-      this.emit(
+      this.dependencies.emit(
         conversationEventSchema.parse({
           conversation: await this.withRun(conversation.projection())
         })
@@ -3296,7 +3310,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     } finally {
       this.runTransitions.delete(conversationId)
       this.reviewControllers.delete(conversationId)
-      this.releaseRun(run.id)
+      this.dependencies.releaseRun(run.id)
     }
   }
 
@@ -3346,7 +3360,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     workItemId: string,
     entry: WorkItemTimelineEntryInput
   ): Promise<void> {
-    const saved = await this.persistence!.update((state) => ({
+    const saved = await this.persistence.update((state) => ({
       ok: true,
       value: {
         ...state,
@@ -3360,7 +3374,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     if (!saved.ok) throw new Error(saved.error.message)
     for (const conversation of this.conversations.values())
       if (conversation.projection().workItemId === workItemId)
-        this.emit(
+        this.dependencies.emit(
           conversationEventSchema.parse({
             conversation: await this.withRun(conversation.projection())
           })
@@ -3392,7 +3406,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
         projection.workItemId &&
         (projection.purpose === 'planning' || projection.purpose === 'implementation')
       )
-        this.emit(
+        this.dependencies.emit(
           conversationEventSchema.parse({
             conversation: await this.withRun(projection)
           })
@@ -3441,7 +3455,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     try {
       const cwd =
         conversation.purpose === 'implementation'
-          ? await this.workItemDirectory(item.id)
+          ? await this.dependencies.workItemDirectory(item.id)
           : await this.conversationDirectory(conversation)
       return await this.skillMethods.hasChanged(
         relocateMethod(pinned, project?.repositoryLocation, cwd)
@@ -3453,7 +3467,6 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
 
   private async withRun(conversation: Conversation): Promise<Conversation> {
     if (
-      !this.persistence ||
       !conversation.workItemId ||
       !['planning', 'implementation', 'review'].includes(conversation.purpose)
     )
@@ -3478,7 +3491,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
 
   private async updateRun(conversation: Conversation): Promise<void> {
     const turn = conversation.turns.at(-1)
-    if (!this.persistence || !conversation.workItemId || !turn?.runId) return
+    if (!conversation.workItemId || !turn?.runId) return
     const current = await this.persistence.load()
     if (!current.ok) throw new Error(current.error.message)
     const run = current.value.workItems
@@ -3503,7 +3516,7 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
     if (!isConversationTurnActive(turn) && !this.settledTurns.has(turn.id)) {
       this.settledTurns.add(turn.id)
       this.clearDeadline(turn.runId)
-      this.releaseRun(turn.runId)
+      this.dependencies.releaseRun(turn.runId)
     }
     if (!events.length && run.status === runStatus && run.turnId === turn.id) return
     const saved = await this.persistence.update((state) => ({
@@ -3559,7 +3572,6 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
   private async failRun(workItemId: string, runId: string, message: string): Promise<void> {
-    if (!this.persistence) return
     const saved = await this.persistence.update((state) => {
       const workItem = state.workItems.find(({ id }) => id === workItemId)
       const run =
@@ -3617,13 +3629,13 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
           if (conversation.active) await conversation.stop(message)
           else {
             await this.failRun(workItemId, run.id, message)
-            this.emit(
+            this.dependencies.emit(
               conversationEventSchema.parse({
                 conversation: await this.withRun(conversation.projection())
               })
             )
           }
-          this.releaseRun(run.id)
+          this.dependencies.releaseRun(run.id)
           this.clearDeadline(run.id)
         })().catch(() => undefined),
       Math.max(0, this.deadline(run) - Date.now())
@@ -3639,7 +3651,6 @@ Retained source Conversation context (latest 100000 characters):\n${history}`
   }
 
   private async persist(changed?: Conversation): Promise<void> {
-    if (!this.persistence) return
     const result = await this.persistence.update((state) => {
       if (
         changed &&
@@ -3701,11 +3712,6 @@ function errorMessage(error: unknown): string {
 function skillCacheKey(projectId: string, target: Conversation['target']): string {
   return `${projectId}:${target?.providerId ?? ''}:${target?.modelId ?? ''}:${target?.effort ?? ''}`
 }
-
-type CodexConnector = (
-  signal: AbortSignal,
-  target: Conversation['target']
-) => Promise<CodexConnection>
 
 async function branchDescendsFrom(cwd: string, base: string, branch: string): Promise<boolean> {
   try {

@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
-import { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import { createConversationService } from './support/conversationService.ts'
 import { IdeaService } from '../src/main/ideas/IdeaService.ts'
 import { emptySkillMethod } from '../src/shared/skillMethods.ts'
 import type { Idea, IdeaReply, IdeaRequest } from '../src/shared/ideas.ts'
@@ -24,14 +25,13 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'cubit-delivery-'))
   persistence = new PersistenceService(directory)
   const projects = new ProjectService(persistence)
-  conversations = new ConversationService(
-    (id) => projects.executionDirectory(id),
-    async () => {
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => {
       throw Error('No runtime expected')
     },
-    () => {},
     persistence
-  )
+  })
   ideas = new IdeaService(persistence, projects, conversations)
   await persistence.update((state) => ({
     ok: true,

@@ -745,7 +745,7 @@ export class ClickUpService {
       throw new ClickUpError('Resolve this task’s ClickUp warning before continuing.')
     return item
   }
-  async checkExecution(id: string): Promise<void> {
+  async prepareTaskForExecution(id: string): Promise<void> {
     await this.exclusive(async () => {
       const item = (await this.state()).workItems.find((item) => item.id === id)
       if (!item || !this.linked(item)) return

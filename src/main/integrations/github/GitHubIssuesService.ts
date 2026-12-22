@@ -117,8 +117,8 @@ export class GitHubIssuesService {
       }
     }
   }
-  checkExecution(id: string): Promise<void> {
-    return this.tracking.checkExecution(id)
+  prepareTaskForExecution(id: string): Promise<void> {
+    return this.tracking.prepareTaskForExecution(id)
   }
   close(): Promise<void> {
     this.unsubscribe()

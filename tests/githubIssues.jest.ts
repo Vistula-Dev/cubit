@@ -449,15 +449,18 @@ test('execution rejects reassignment, transferred Issues and changed CLI account
   const f = await fixture()
   await f.importIssue(f.localId)
   f.remote.issues.get(1)!.assignees = [{ id: 8, login: 'other' }]
-  await assert.rejects(() => f.service.checkExecution(f.localId), /warning/)
+  await assert.rejects(() => f.service.prepareTaskForExecution(f.localId), /warning/)
   await f.request({ action: 'resolve', workItemId: f.localId, resolution: 'keep' })
-  await f.service.checkExecution(f.localId)
+  await f.service.prepareTaskForExecution(f.localId)
   f.remote.moved = true
-  await assert.rejects(() => f.service.checkExecution(f.localId), /moved/)
+  await assert.rejects(() => f.service.prepareTaskForExecution(f.localId), /moved/)
   f.remote.moved = false
   await f.request({ action: 'refresh', workItemId: f.localId })
   f.remote.account = 8
-  await assert.rejects(() => f.service.checkExecution(f.localId), /original tracker account/)
+  await assert.rejects(
+    () => f.service.prepareTaskForExecution(f.localId),
+    /original tracker account/
+  )
 })
 
 test('browser paginates, scopes queries and exposes only Issues from the selected repository', async () => {

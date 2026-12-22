@@ -1,20 +1,11 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { dialog } from 'electron'
 import { writeFile } from 'node:fs/promises'
 import { diagnosticRequestSchema } from '../../shared/diagnostics.ts'
+import type { TrustedIpc } from '../TrustedIpc.ts'
 import type { DiagnosticService } from './DiagnosticService.ts'
 
-export function registerDiagnostics(
-  service: DiagnosticService,
-  trusted: (window: BrowserWindow, url: string) => boolean
-): void {
-  ipcMain.handle('diagnostics:request', async (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted diagnostic request.')
+export function registerDiagnostics(ipc: TrustedIpc, service: DiagnosticService): void {
+  ipc.handle('diagnostics:request', async (input, window) => {
     try {
       const request = diagnosticRequestSchema.parse(input)
       service.rendererResponsive()

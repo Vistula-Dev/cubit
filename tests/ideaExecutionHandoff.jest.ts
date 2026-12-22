@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import { createConversationService } from './support/conversationService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { implementationPlanSections } from '../src/shared/implementationPlan.ts'
@@ -218,9 +219,9 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
         workItems: state.workItems.map((workItem) => ({ ...workItem, executionInput: input }))
       }
     }))
-    service = new ConversationService(
-      (id) => projects.executionDirectory(id),
-      async () => {
+    service = createConversationService({
+      executionDirectory: (id) => projects.executionDirectory(id),
+      connect: async () => {
         const child = new OwnedProcess(
           process.execPath,
           ['-e', runtimeScript],
@@ -232,19 +233,15 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
         children.push(child)
         return { process: child }
       },
-      () => {},
       persistence,
-      () => [{ ...target, name: 'Test', efforts: null, defaultEffort: null }],
-      () => target,
-      undefined,
-      undefined,
-      undefined,
-      async (id) => {
+      targets: () => [{ ...target, name: 'Test', efforts: null, defaultEffort: null }],
+      defaultTarget: () => target,
+      workItemDirectory: async (id) => {
         if (blocked) throw new Error('Prerequisite base is stale.')
         return projects.workItemExecutionDirectory(id)
       },
-      (id) => projects.prepareWorkItemExecutionDirectory(id),
-      async (value) => {
+      prepareWorkItemDirectory: (id) => projects.prepareWorkItemExecutionDirectory(id),
+      estimateDifficulty: async (value) => {
         estimateDescription = value.workItemDescription
         return {
           difficulty: 'easy',
@@ -256,7 +253,7 @@ test('implementation starts and fresh-session ordinary sends use the Run snapsho
           executionLimits: { wallClockMinutes: 90 }
         }
       }
-    )
+    })
     expect((await service.load()).ok).toBe(true)
     const planning = await service.request({
       action: 'startPlanning',

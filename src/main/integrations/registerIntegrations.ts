@@ -1,148 +1,125 @@
-import { GitHubIssuesService } from './github/GitHubIssuesService'
 import { randomUUID } from 'node:crypto'
-import type { ProviderManager } from '../providers/ProviderManager'
-import { generatePullRequestSummaries } from './github/generatePullRequestSummaries'
-import { app, BrowserWindow, ipcMain, safeStorage } from 'electron'
-import { ClickUpCredentials } from './clickup/ClickUpCredentials'
-import { ClickUpClient } from './clickup/ClickUpClient'
-import { ClickUpService } from './clickup/ClickUpService'
-import { GitHubService } from './github/GitHubService'
-import { GitHubStore } from './github/GitHubStore'
-import { GitHubClient } from './github/GitHubClient'
-import type { ProjectService } from '../projects/ProjectService'
-import type { PersistenceService } from '../persistence/PersistenceService'
-import type { SettingsStore } from '../settings/SettingsStore'
-import { githubRequestSchema } from '../../shared/integrations/github/contracts'
-import { GitHubBranchPublication } from './github/GitHubBranchPublication'
+import { safeStorage } from 'electron'
+import { githubRequestSchema } from '../../shared/integrations/github/contracts.ts'
+import type { WorkItemData } from '../../shared/projects.ts'
+import type { PersistenceService } from '../persistence/PersistenceService.ts'
+import type { ProjectHooks, ProjectService } from '../projects/ProjectService.ts'
+import type { ProviderManager } from '../providers/ProviderManager.ts'
+import type { SettingsStore } from '../settings/SettingsStore.ts'
+import type { TrustedIpc } from '../TrustedIpc.ts'
+import { ClickUpClient } from './clickup/ClickUpClient.ts'
+import { ClickUpCredentials } from './clickup/ClickUpCredentials.ts'
+import { ClickUpService } from './clickup/ClickUpService.ts'
+import { generatePullRequestSummaries } from './github/generatePullRequestSummaries.ts'
+import type {
+  PullRequestSummaries,
+  PullRequestSummaryInput
+} from './github/pullRequestDescription.ts'
+import { GitHubBranchPublication } from './github/GitHubBranchPublication.ts'
+import { GitHubClient } from './github/GitHubClient.ts'
+import { GitHubIssuesService } from './github/GitHubIssuesService.ts'
+import { GitHubService } from './github/GitHubService.ts'
+import { GitHubStore } from './github/GitHubStore.ts'
+import { GitHubWorkspace } from './github/GitHubWorkspace.ts'
+
+export interface Integrations {
+  projectHooks: Pick<
+    ProjectHooks,
+    'workspaceCreated' | 'beforeWorkItemExecution' | 'codeDependencyEvidence'
+  >
+  close: () => Promise<void>
+}
+
+/** The cached pull request of a Work Item, if it still belongs to its Project and branch. */
+async function linkedPullRequest(store: GitHubStore, item: WorkItemData): Promise<string | null> {
+  const { workItems, projects } = await store.read()
+  const linked = workItems[item.id]
+  return linked?.projectId === item.projectId &&
+    linked.repositoryId === projects[item.projectId]?.repositoryId &&
+    linked.cached?.headBranch === item.workspace?.branch
+    ? (linked.cached?.url ?? null)
+    : null
+}
 
 export function registerIntegrations(
+  ipc: TrustedIpc,
   directory: string,
-  trusted: (window: BrowserWindow, url: string) => boolean,
   projects: ProjectService,
   persistence: PersistenceService,
   settings: SettingsStore,
   providers: ProviderManager
-): () => Promise<void> {
+): Integrations {
   const store = new GitHubStore(directory)
   const client = new GitHubClient()
+  const workspace = new GitHubWorkspace()
+  const summarize = async (input: PullRequestSummaryInput): Promise<PullRequestSummaries> => {
+    const reservation = randomUUID()
+    providers.claimImplementationRun(reservation)
+    try {
+      return await generatePullRequestSummaries(
+        {
+          ...input,
+          target:
+            settings.snapshot().settings['git.pullRequestSummaryTarget'] ??
+            input.target ??
+            providers.defaultConversationTarget()
+        },
+        await projects.executionDirectory(input.projectId),
+        (signal, target) => providers.connectConversation(signal, target)
+      )
+    } finally {
+      providers.releaseImplementationRun(reservation)
+    }
+  }
   const publication = new GitHubBranchPublication(
     store,
     client,
     projects,
     persistence,
-    undefined,
+    workspace,
     () => settings.snapshot().settings['github.autoPublishBranches']
   )
-  projects.setWorkspaceCreated((workItemId) => publication.workspaceCreated(workItemId))
-  const github = new GitHubService(
-    store,
-    client,
-    projects,
-    persistence,
-    undefined,
-    () => providers.governedRunActive,
-    (state) => {
-      for (const window of BrowserWindow.getAllWindows())
-        if (!window.isDestroyed() && trusted(window, window.webContents.getURL()))
-          window.webContents.send('workspace:projects-changed', { ok: true, ...state })
-    },
-    () => settings.snapshot().settings['github.pullRequestTarget'],
-    async (input) => {
-      const reservation = randomUUID()
-      providers.claimImplementationRun(reservation)
-      try {
-        return await generatePullRequestSummaries(
-          {
-            ...input,
-            target:
-              settings.snapshot().settings['git.pullRequestSummaryTarget'] ??
-              input.target ??
-              providers.defaultConversationTarget()
-          },
-          await projects.executionDirectory(input.projectId),
-          (signal, target) => providers.connectConversation(signal, target)
-        )
-      } finally {
-        providers.releaseImplementationRun(reservation)
-      }
-    }
-  )
-  projects.codeDependencyEvidence = (projectId, blockers) =>
-    github.codeDependencyEvidence(projectId, blockers)
-  const broadcast = (): void => {
-    void projects
-      .request({ action: 'state' })
-      .then((reply) => {
-        for (const window of BrowserWindow.getAllWindows())
-          if (!window.isDestroyed() && trusted(window, window.webContents.getURL())) {
-            window.webContents.send('workspace:projects-changed', reply)
-            window.webContents.send('integrations:clickup-changed')
-            window.webContents.send('integrations:github-issues-changed')
-          }
-      })
-      .catch(() => undefined)
+  const github = new GitHubService(store, client, projects, persistence, {
+    workspace,
+    runActive: () => providers.implementationRunActive,
+    pullRequestTarget: () => settings.snapshot().settings['github.pullRequestTarget'],
+    summarize
+  })
+  const trackersChanged = (): void => {
+    ipc.broadcast('integrations:clickup-changed')
+    ipc.broadcast('integrations:github-issues-changed')
   }
   const credentials = new ClickUpCredentials(directory, safeStorage)
   const clickup = new ClickUpService(
     persistence,
     credentials,
     new ClickUpClient(() => credentials.token()),
-    broadcast,
-    async (item) => {
-      const state = await store.read()
-      const linked = state.workItems[item.id]
-      const binding = state.projects[item.projectId]
-      return linked?.projectId === item.projectId &&
-        linked.repositoryId === binding?.repositoryId &&
-        linked.cached?.headBranch === item.workspace?.branch
-        ? (linked.cached?.url ?? null)
-        : null
-    }
+    trackersChanged,
+    (item) => linkedPullRequest(store, item)
   )
-  const issues = new GitHubIssuesService(persistence, client, broadcast)
-  projects.beforeWorkItemExecution = async (id) => {
-    await clickup.checkExecution(id)
-    await issues.checkExecution(id)
-  }
-  ipcMain.handle('integrations:github-issues', async (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted integration request.')
-    return issues.request(input)
-  })
-  app.on('will-quit', () => {
-    void clickup.close()
-    void issues.close()
-  })
-  ipcMain.handle('integrations:clickup', async (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted integration request.')
-    return clickup.request(input)
-  })
-  ipcMain.handle('integrations:github', async (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted integration request.')
+  const issues = new GitHubIssuesService(persistence, client, trackersChanged)
+
+  ipc.handle('integrations:clickup', (input) => clickup.request(input))
+  ipc.handle('integrations:github-issues', (input) => issues.request(input))
+  ipc.handle('integrations:github', (input) => {
     const request = githubRequestSchema.safeParse(input)
-    if (request.success && ['branchStatus', 'publishBranch'].includes(request.data.action))
-      return publication.request(request.data)
-    return github.request(input)
+    return request.success && ['branchStatus', 'publishBranch'].includes(request.data.action)
+      ? publication.request(request.data)
+      : github.request(input)
   })
-  return async () => {
-    await clickup.close()
-    await issues.close()
+  return {
+    projectHooks: {
+      workspaceCreated: (workItemId) => publication.workspaceCreated(workItemId),
+      beforeWorkItemExecution: async (workItemId) => {
+        await clickup.prepareTaskForExecution(workItemId)
+        await issues.prepareTaskForExecution(workItemId)
+      },
+      codeDependencyEvidence: (projectId, blockers) =>
+        github.codeDependencyEvidence(projectId, blockers)
+    },
+    close: async () => {
+      await clickup.close()
+      await issues.close()
+    }
   }
 }

@@ -9,19 +9,12 @@ import {
   type AppSettings,
   type SettingsReply
 } from '../../shared/settings.ts'
-import { providerConfigSchema } from '../../shared/providers.ts'
 
-const legacyProvidersSchema = z
-  .object({
-    codex: providerConfigSchema,
-    // Standalone ProviderStore files include every provider known when they were written.
-    claude: providerConfigSchema.optional(),
-    antigravity: providerConfigSchema.optional(),
-    ollama: providerConfigSchema,
-    lmstudio: providerConfigSchema,
-    credential: z.string().nullable()
-  })
-  .strict()
+interface SettingsHooks {
+  /** Rejecting keeps the current settings. */
+  beforeChange: (previous: AppSettings, next: AppSettings) => Promise<void>
+  afterChange: (previous: AppSettings, next: AppSettings) => Promise<void>
+}
 
 export class SettingsStore {
   readonly path: string
@@ -33,12 +26,16 @@ export class SettingsStore {
   private watcher?: FSWatcher
   private timer?: ReturnType<typeof setTimeout>
   private listeners = new Set<(reply: SettingsReply) => void>()
-  beforeChange: (previous: AppSettings, next: AppSettings) => Promise<void> = async () => {}
-  afterChange: (previous: AppSettings, next: AppSettings) => Promise<void> = async () => {}
+  private hooks: SettingsHooks = { beforeChange: async () => {}, afterChange: async () => {} }
 
   constructor(directory: string) {
     this.directory = directory
     this.path = join(directory, 'settings.json')
+  }
+
+  /** Connects the services that must accept or react to changed settings. */
+  connect(hooks: Partial<SettingsHooks>): void {
+    this.hooks = { ...this.hooks, ...hooks }
   }
 
   snapshot(): SettingsReply {
@@ -61,26 +58,7 @@ export class SettingsStore {
       await readFile(this.path, 'utf8')
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      let providers = defaultSettings.providers
-      try {
-        const legacy = legacyProvidersSchema.parse(
-          JSON.parse(await readFile(join(this.directory, 'providers.json'), 'utf8'))
-        )
-        providers = {
-          codex: legacy.codex,
-          claude: legacy.claude ?? defaultSettings.providers.claude,
-          antigravity: legacy.antigravity ?? defaultSettings.providers.antigravity,
-          ollama: legacy.ollama,
-          lmstudio: legacy.lmstudio
-        }
-      } catch (legacyError) {
-        if ((legacyError as NodeJS.ErrnoException).code !== 'ENOENT') {
-          this.error =
-            'Existing provider settings could not be migrated. Repair providers.json and restart.'
-          return
-        }
-      }
-      await this.save({ providers })
+      await this.save({})
     }
     await this.reload()
   }
@@ -123,11 +101,11 @@ export class SettingsStore {
       if (text === this.text && !this.error) return
       this.text = text
       const next = settingsSchema.parse(JSON.parse(text))
-      await this.beforeChange(this.settings, next)
+      await this.hooks.beforeChange(this.settings, next)
       const previous = this.settings
       this.settings = next
       this.error = null
-      await this.afterChange(previous, next)
+      await this.hooks.afterChange(previous, next)
     } catch (error) {
       this.error = this.message(error)
     }
@@ -150,7 +128,7 @@ export class SettingsStore {
     expectedText?: string
   ): Promise<void> {
     const next = settingsSchema.parse(document)
-    await this.beforeChange(this.settings, next)
+    await this.hooks.beforeChange(this.settings, next)
     await writeFile(`${this.path}.tmp`, text, { mode: 0o600 })
     if (expectedText !== undefined && (await readFile(this.path, 'utf8')) !== expectedText)
       throw new Error('Settings changed while you were editing. Reload the JSON before saving.')
@@ -159,7 +137,7 @@ export class SettingsStore {
     this.settings = next
     this.text = text
     this.error = null
-    await this.afterChange(previous, next)
+    await this.hooks.afterChange(previous, next)
     this.emit()
   }
 
@@ -186,19 +164,6 @@ export class SettingsStore {
       if ((await readFile(this.path, 'utf8')) !== expectedText)
         throw new Error('Settings changed while you were editing. Reload the JSON before saving.')
       await this.save(JSON.parse(text), text, expectedText)
-    })
-  }
-
-  async migrateSidebar(grouped?: boolean, split?: number): Promise<void> {
-    await this.enqueue(async () => {
-      const text = await readFile(this.path, 'utf8')
-      const document = JSON.parse(text)
-      settingsSchema.parse(document)
-      if (document['sidebar.groupByProject'] === undefined && grouped !== undefined)
-        document['sidebar.groupByProject'] = grouped
-      if (document['sidebar.split'] === undefined && split !== undefined)
-        document['sidebar.split'] = split
-      await this.save(document, undefined, text)
     })
   }
 }

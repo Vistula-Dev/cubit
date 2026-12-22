@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { conversationModelTargetSchema } from './conversations.ts'
-import { providerDefaultsSchema, providerIds } from './providers.ts'
+import { providerConfigSchema, providerDefaultsSchema, providerIds } from './providers.ts'
 
 export const preferenceSchema = z
   .object({
@@ -63,9 +63,13 @@ const preferencePatchShape = Object.fromEntries(
     schema.removeDefault().optional()
   ])
 ) as unknown as { [Key in PreferenceKey]: z.ZodOptional<z.ZodType<Preferences[Key]>> }
-export const settingsPatchSchema = z.object(preferencePatchShape).strict().extend({
-  providers: settingsSchema.shape.providers.unwrap().partial().optional()
-})
+export const settingsPatchSchema = z
+  .object(preferencePatchShape)
+  .strict()
+  .extend({
+    // Built without defaults: a default here would reset every provider the patch leaves out.
+    providers: z.partialRecord(z.enum(providerIds), providerConfigSchema).optional()
+  })
 export const settingsRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('read') }).strict(),
   z.object({ action: z.literal('resetAll') }).strict(),
@@ -76,13 +80,6 @@ export const settingsRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('write'),
       text: z.string().max(65536),
       expectedText: z.string().max(65536)
-    })
-    .strict(),
-  z
-    .object({
-      action: z.literal('migrateSidebar'),
-      grouped: z.boolean().optional(),
-      split: z.number().min(15).max(85).optional()
     })
     .strict()
 ])

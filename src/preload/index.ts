@@ -152,7 +152,7 @@ const api: AppApi = {
       const input = projectRequestSchema.parse(request)
       return projectReplySchema.parse(await ipcRenderer.invoke('projects:request', input))
     },
-    selectRepository: () => ipcRenderer.invoke('projects:selectRepository')
+    selectRepository: () => ipcRenderer.invoke('projects:select-repository')
   },
   providers: {
     request: async (request) => {

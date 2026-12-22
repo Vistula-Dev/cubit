@@ -2,13 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { SettingsStore } from '../settings/SettingsStore.ts'
-import {
-  providerDefaultsSchema,
-  providerConfigSchema,
-  providerIds,
-  type ProviderConfig,
-  type ProviderId
-} from '../../shared/providers.ts'
+import type { ProviderConfig, ProviderId } from '../../shared/providers.ts'
 
 interface CredentialStorage {
   isEncryptionAvailable: () => boolean
@@ -16,26 +10,19 @@ interface CredentialStorage {
   encryptString: (value: string) => Buffer
   decryptString: (value: Buffer) => string
 }
-const providerShape = Object.fromEntries(
-  providerIds.map((id) => [id, providerConfigSchema])
-) as Record<ProviderId, typeof providerConfigSchema>
-const savedSchema = z
-  .object({ ...providerShape, credential: z.string().max(32768).nullable() })
-  .strict()
+const savedSchema = z.object({ credential: z.string().max(32768).nullable() }).strict()
 type SavedProviders = z.infer<typeof savedSchema>
 
+/** Reads provider configuration from settings and keeps the encrypted Codex credential beside it. */
 export class ProviderStore {
-  private data: SavedProviders = {
-    ...providerDefaultsSchema.parse({}),
-    credential: null
-  }
+  private data: SavedProviders = { credential: null }
   private writes: Promise<void> = Promise.resolve()
   private directory: string
   private storage: CredentialStorage
   private secrets = new Set<string>()
-  readonly settings?: SettingsStore
+  readonly settings: SettingsStore
 
-  constructor(directory: string, storage: CredentialStorage, settings?: SettingsStore) {
+  constructor(directory: string, storage: CredentialStorage, settings: SettingsStore) {
     this.directory = directory
     this.storage = storage
     this.settings = settings
@@ -44,8 +31,7 @@ export class ProviderStore {
   async load(): Promise<void> {
     try {
       const document = JSON.parse(await readFile(join(this.directory, 'providers.json'), 'utf8'))
-      this.data = savedSchema.parse(this.settings ? { ...this.data, ...document } : document)
-      if (this.settings && this.settings.snapshot().error === null) await this.save((data) => data)
+      this.data = savedSchema.parse(document)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
         throw new Error(
@@ -64,7 +50,7 @@ export class ProviderStore {
     return this.data.credential !== null
   }
   config(id: ProviderId): ProviderConfig {
-    return { ...(this.settings?.snapshot().settings.providers[id] ?? this.data[id]) }
+    return this.settings.snapshot().settings.providers[id]
   }
 
   credential(): string | null {
@@ -80,9 +66,8 @@ export class ProviderStore {
     }
   }
 
-  async configure(id: ProviderId, config: ProviderConfig): Promise<void> {
-    if (this.settings) return this.settings.patch({ providers: { [id]: config } })
-    await this.save((data) => ({ ...data, [id]: providerConfigSchema.parse(config) }))
+  configure(id: ProviderId, config: ProviderConfig): Promise<void> {
+    return this.settings.patch({ providers: { [id]: config } })
   }
 
   async setCredential(value: string | null): Promise<void> {
@@ -90,7 +75,7 @@ export class ProviderStore {
       throw new Error('OS credential encryption is unavailable; no credential was saved.')
     if (value) this.secrets.add(value)
     const credential = value === null ? null : this.storage.encryptString(value).toString('base64')
-    await this.save((data) => ({ ...data, credential }))
+    await this.save({ credential })
   }
 
   redact<T>(value: T): T {
@@ -100,16 +85,11 @@ export class ProviderStore {
     return JSON.parse(serialized) as T
   }
 
-  private save(update: (data: SavedProviders) => SavedProviders): Promise<void> {
+  private save(next: SavedProviders): Promise<void> {
     const write = this.writes.then(async () => {
-      const next = update(this.data)
       await mkdir(this.directory, { recursive: true })
       const file = join(this.directory, 'providers.json')
-      await writeFile(
-        `${file}.tmp`,
-        JSON.stringify(this.settings ? { credential: next.credential } : next, null, 2),
-        { mode: 0o600 }
-      )
+      await writeFile(`${file}.tmp`, JSON.stringify(next, null, 2), { mode: 0o600 })
       await rename(`${file}.tmp`, file)
       this.data = next
     })

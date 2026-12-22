@@ -191,19 +191,19 @@ test('progress survives reassignment and requires a decision before execution', 
   const f = await fixture()
   await f.service.refresh()
   const id = (await f.service.state()).workItems[0].id
-  await f.service.checkExecution(id)
+  await f.service.prepareTaskForExecution(id)
   f.remote.assigned = false
   f.remote.task.assignees = [{ id: 9, username: 'Other' }]
   await f.service.refresh()
   assert.ok((await f.service.state()).workItems[0].externalTask?.notice)
-  await assert.rejects(f.service.checkExecution(id), /Resolve/)
+  await assert.rejects(f.service.prepareTaskForExecution(id), /Resolve/)
   assert.equal(
     (await f.service.request({ action: 'resolve', workItemId: id, resolution: 'keep' })).ok,
     true
   )
-  await f.service.checkExecution(id)
+  await f.service.prepareTaskForExecution(id)
   f.remote.task.assignees = [{ id: 10 }]
-  await assert.rejects(f.service.checkExecution(id), /Resolve/)
+  await assert.rejects(f.service.prepareTaskForExecution(id), /Resolve/)
 })
 
 test('execution rechecks assignment before the next explicit refresh', async () => {
@@ -211,7 +211,7 @@ test('execution rechecks assignment before the next explicit refresh', async () 
   await f.service.refresh()
   const id = (await f.service.state()).workItems[0].id
   f.remote.task.assignees = []
-  await assert.rejects(f.service.checkExecution(id))
+  await assert.rejects(f.service.prepareTaskForExecution(id))
   assert.equal((await f.service.state()).workItems.length, 1)
 })
 
@@ -222,7 +222,7 @@ test('authentication errors never infer deletion and block starting an agent', a
   f.remote.fail = true
   await assert.rejects(f.service.refresh())
   assert.equal((await f.service.state()).workItems.length, 1)
-  await assert.rejects(f.service.checkExecution(id))
+  await assert.rejects(f.service.prepareTaskForExecution(id))
   assert.equal((await f.service.state()).workItems[0].externalTask?.availability, 'unavailable')
 })
 
@@ -413,7 +413,7 @@ test('archiving preserves history and does not reimport the assigned task', asyn
   await f.service.refresh()
   assert.equal((await f.service.state()).workItems.length, 1)
   assert.equal((await f.service.state()).workItems[0].externalTask?.archived, true)
-  await assert.rejects(f.service.checkExecution(id), /Resolve/)
+  await assert.rejects(f.service.prepareTaskForExecution(id), /Resolve/)
 })
 
 test('disconnect preserves links and blocks execution and outbound writes', async () => {
@@ -421,7 +421,7 @@ test('disconnect preserves links and blocks execution and outbound writes', asyn
   await f.service.refresh()
   const id = (await f.service.state()).workItems[0].id
   assert.equal((await f.service.request({ action: 'disconnect' })).ok, true)
-  await assert.rejects(f.service.checkExecution(id), /Reconnect/)
+  await assert.rejects(f.service.prepareTaskForExecution(id), /Reconnect/)
   assert.equal((await f.service.state()).workItems.length, 1)
   assert.equal(f.remote.updates.length, 0)
 })

@@ -1,11 +1,15 @@
-import { BrowserWindow, ipcMain, screen } from 'electron'
+import { screen, type BrowserWindow } from 'electron'
 import { z } from 'zod'
-import { AtomicJsonFile } from './persistence/AtomicJsonFile'
-import { PERSISTENCE_SCHEMA_VERSION, persistenceSchemaVersionSchema } from './persistence/schemas'
+import { AtomicJsonFile } from './persistence/AtomicJsonFile.ts'
+import {
+  PERSISTENCE_SCHEMA_VERSION,
+  persistenceSchemaVersionSchema
+} from './persistence/schemas.ts'
 import {
   workspaceWindowRequestSchema,
   type WorkspaceWindowRequest
-} from '../shared/workspaceWindows'
+} from '../shared/workspaceWindows.ts'
+import type { TrustedIpc } from './TrustedIpc.ts'
 
 const documentSchema = z.object({
   schemaVersion: persistenceSchemaVersionSchema,
@@ -22,8 +26,8 @@ export class WorkspaceWindows {
 
   constructor(
     directory: string,
-    private readonly create: (request: WorkspaceWindowRequest) => BrowserWindow,
-    private readonly trusted: (window: BrowserWindow, url: string) => boolean
+    private readonly ipc: TrustedIpc,
+    private readonly create: (request: WorkspaceWindowRequest) => BrowserWindow
   ) {
     this.file = new AtomicJsonFile(
       directory,
@@ -34,28 +38,14 @@ export class WorkspaceWindows {
   }
 
   async initialize(): Promise<void> {
-    ipcMain.handle('workspace:close-window', (event) => {
-      const window = BrowserWindow.fromWebContents(event.sender)
-      if (
-        !window ||
-        event.senderFrame !== event.sender.mainFrame ||
-        !this.trusted(window, event.senderFrame.url) ||
-        ![...this.windows.keys()].some((id) =>
-          window.webContents.getURL().endsWith(`#workspace=${id}`)
-        )
-      )
-        throw new Error('Untrusted workspace close request.')
+    this.ipc.handle('workspace:close-window', (_input, window) => {
+      const url = window.webContents.getURL()
+      if (![...this.windows.keys()].some((id) => url.endsWith(`#workspace=${id}`)))
+        throw new Error('Only a floating workspace window can close itself.')
       this.approved.add(window.id)
       window.close()
     })
-    ipcMain.handle('workspace:open-window', async (event, input: unknown) => {
-      const window = BrowserWindow.fromWebContents(event.sender)
-      if (
-        !window ||
-        event.senderFrame !== event.sender.mainFrame ||
-        !this.trusted(window, event.senderFrame.url)
-      )
-        throw new Error('Untrusted workspace request.')
+    this.ipc.handle('workspace:open-window', async (input) => {
       const request = workspaceWindowRequestSchema.parse(input)
       if (this.windows.has(request.id)) return
       if (this.windows.size >= 32)

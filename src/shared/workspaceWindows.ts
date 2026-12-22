@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { ProjectReply } from './projects'
+import type { ProjectReply } from './projects.ts'
 
 export const workspaceWindowBoundsSchema = z.object({
   x: z.number().int(),

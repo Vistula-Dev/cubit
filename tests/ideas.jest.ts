@@ -10,7 +10,8 @@ import { join } from 'node:path'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
 import { CodexConversation } from '../src/main/conversations/CodexConversation.ts'
-import { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import { createConversationService } from './support/conversationService.ts'
 import { IdeaService } from '../src/main/ideas/IdeaService.ts'
 import type { ConversationSkillsEvent } from '../src/shared/conversations.ts'
 
@@ -24,14 +25,13 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'cubit-ideas-'))
   persistence = new PersistenceService(directory)
   const projects = new ProjectService(persistence)
-  conversations = new ConversationService(
-    (id) => projects.executionDirectory(id),
-    async () => {
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => {
       throw new Error('No runtime needed for creation.')
     },
-    () => {},
     persistence
-  )
+  })
   ideas = new IdeaService(persistence, projects, conversations)
 })
 
@@ -147,12 +147,12 @@ test('personal Turns stay read-only and Project attachment replaces sessions wit
     () => {}
   )
   const projects = new ProjectService(persistence)
-  conversations = new ConversationService(
-    (id) => projects.executionDirectory(id),
-    async () => ({ process: runtime! }),
-    () => {},
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => ({ process: runtime! }),
     persistence
-  )
+  })
+  projects.connect({ conversationActive: () => conversations.hasActiveTurn() })
   ideas = new IdeaService(persistence, projects, conversations)
   const idea = await command({ action: 'create', title: 'Discovery', objective: 'Keep evidence' })
   const conversationId = idea.conversationIds[0]
@@ -307,12 +307,11 @@ test('focused findings retain evidence and conflicting proposals require explici
     () => {}
   )
   const projects = new ProjectService(persistence)
-  conversations = new ConversationService(
-    (id) => projects.executionDirectory(id),
-    async () => ({ process: runtime! }),
-    () => {},
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => ({ process: runtime! }),
     persistence
-  )
+  })
   ideas = new IdeaService(persistence, projects, conversations)
   let idea = await command({ action: 'create', title: 'Research', objective: 'Reconcile evidence' })
   idea = await command({ action: 'focus', ideaId: idea.id, title: 'Storage research' })
@@ -534,12 +533,11 @@ async function prepareDraft(
     () => {}
   )
   const projects = new ProjectService(persistence)
-  conversations = new ConversationService(
-    (id) => projects.executionDirectory(id),
-    async () => ({ process: runtime! }),
-    () => {},
+  conversations = createConversationService({
+    executionDirectory: (id) => projects.executionDirectory(id),
+    connect: async () => ({ process: runtime! }),
     persistence,
-    () => [
+    targets: () => [
       {
         providerId: 'codex',
         modelId: 'test-model',
@@ -548,9 +546,9 @@ async function prepareDraft(
         defaultEffort: null
       }
     ],
-    () => ({ providerId: 'codex', modelId: 'test-model', effort: null }),
-    (event) => skillEvents?.push(event)
-  )
+    defaultTarget: () => ({ providerId: 'codex', modelId: 'test-model', effort: null }),
+    emitSkills: (event) => skillEvents?.push(event)
+  })
   ideas = new IdeaService(persistence, projects, conversations)
   const idea = await command({ action: 'create', title, objective: 'Identify action colors' })
   await conversations.request({

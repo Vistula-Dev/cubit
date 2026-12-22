@@ -10,8 +10,8 @@ import {
   type PersistedAppState
 } from './schemas.ts'
 
-export type { PersistenceError, PersistenceResult } from './AtomicJsonFile'
-export type { PersistedAppState } from './schemas'
+export type { PersistenceError, PersistenceResult } from './AtomicJsonFile.ts'
+export type { PersistedAppState } from './schemas.ts'
 
 type SavedStateListener = (state: PersistedAppState, previous: PersistedAppState) => void
 

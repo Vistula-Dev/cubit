@@ -93,17 +93,27 @@ function runtime(id: ProviderId): Runtime {
   }
 }
 
+interface ProviderHooks {
+  conversationActive: () => boolean
+  codexExited: () => void
+  beforeShutdown: () => Promise<void>
+}
+
 export class ProviderManager {
   private runtimes = Object.fromEntries(providerIds.map((id) => [id, runtime(id)])) as Record<
     ProviderId,
     Runtime
   >
   private store: ProviderStore
-  private beforeShutdown: () => Promise<void> = async () => {}
-  private hasActiveConversation: () => boolean = () => false
+  private hooks: ProviderHooks = {
+    conversationActive: () => {
+      throw new Error('Conversations are not connected to the providers.')
+    },
+    codexExited: () => {},
+    beforeShutdown: async () => {}
+  }
   private shuttingDown = false
   private implementationRunId: string | undefined
-  private codexExitListeners = new Set<() => void>()
   private claudeCode: ClaudeCodeProcess | undefined
   private antigravityRuntime: AntigravityProcess | undefined
 
@@ -111,12 +121,9 @@ export class ProviderManager {
     this.store = store
   }
 
-  setBeforeShutdown(callback: () => Promise<void>): void {
-    this.beforeShutdown = callback
-  }
-
-  setConversationActivity(callback: () => boolean): void {
-    this.hasActiveConversation = callback
+  /** Connects the Conversations that run on these providers. */
+  connect(hooks: ProviderHooks): void {
+    this.hooks = hooks
   }
 
   statuses(): ProviderStatus[] {
@@ -163,8 +170,7 @@ export class ProviderManager {
   }
 
   defaultConversationTarget(): ConversationModelTarget | null {
-    const provider =
-      this.store.settings?.snapshot().settings['conversation.defaultProvider'] ?? 'codex'
+    const provider = this.store.settings.snapshot().settings['conversation.defaultProvider']
     const config = this.store.config(provider)
     const available = this.conversationTargets().filter(({ providerId }) => providerId === provider)
     const target = available.find(({ modelId }) => modelId === config.model) ?? available[0]
@@ -185,7 +191,6 @@ export class ProviderManager {
 
   async configure(id: ProviderId, config: ProviderConfig): Promise<void> {
     await this.validateConfiguration(id, config)
-    if (!this.store.settings) await this.prepareConfiguration(id, this.store.config(id), config)
     await this.store.configure(id, config)
     await this.discover(id)
   }
@@ -201,7 +206,7 @@ export class ProviderManager {
 
   private async validateConfiguration(id: ProviderId, config: ProviderConfig): Promise<void> {
     const runtime = this.runtimes[id]
-    if (this.shuttingDown || runtime.operation || this.governedRunActive)
+    if (this.shuttingDown || runtime.operation || this.implementationRunActive)
       throw new Error('Provider is busy. Stop it before changing settings.')
     if (
       isHostedProvider(id) &&
@@ -236,7 +241,7 @@ export class ProviderManager {
       config.executable !== previous.executable ||
       config.home !== previous.home ||
       config.port !== previous.port
-    if (reconnect && this.hasActiveConversation())
+    if (reconnect && this.hooks.conversationActive())
       throw new Error('Provider is busy while a Conversation Turn is active.')
     if (reconnect) await this.stop(id)
     // Local models run through Codex, so Codex reconnects to their new location.
@@ -254,7 +259,7 @@ export class ProviderManager {
     if (this.implementationRunId === runId) this.implementationRunId = undefined
   }
 
-  get governedRunActive(): boolean {
+  get implementationRunActive(): boolean {
     return Boolean(this.implementationRunId)
   }
 
@@ -282,11 +287,6 @@ export class ProviderManager {
       ...(target.effort ? { effort: target.effort } : {}),
       modelProvider: target.providerId === 'codex' ? 'openai' : target.providerId
     }
-  }
-
-  onCodexExit(listener: () => void): () => void {
-    this.codexExitListeners.add(listener)
-    return () => this.codexExitListeners.delete(listener)
   }
 
   async login(signal = new AbortController().signal): Promise<string> {
@@ -379,7 +379,7 @@ export class ProviderManager {
       homedir(),
       id === 'codex',
       () => {
-        if (id === 'codex') for (const listener of this.codexExitListeners) listener()
+        if (id === 'codex') this.hooks.codexExited()
         if (runtime.process !== child) return
         runtime.status.connection = 'stopped'
         if (!runtime.controller?.signal.aborted && !this.shuttingDown) {
@@ -1050,7 +1050,7 @@ export class ProviderManager {
     const runtime = this.runtimes[id]
     const update = runtime.update
     if (!update || this.shuttingDown || runtime.operation) return
-    if (this.governedRunActive || this.hasActiveConversation()) {
+    if (this.implementationRunActive || this.hooks.conversationActive()) {
       this.failure(runtime, 'Finish the active Run or Conversation Turn before updating.')
       return
     }
@@ -1087,7 +1087,7 @@ export class ProviderManager {
   async shutdown(): Promise<void> {
     this.shuttingDown = true
     await this.stopAll()
-    await this.beforeShutdown()
+    await this.hooks.beforeShutdown()
   }
 
   async stopAll(): Promise<void> {

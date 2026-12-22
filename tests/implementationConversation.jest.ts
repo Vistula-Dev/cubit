@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import type { ConversationService } from '../src/main/conversations/ConversationService.ts'
+import { createConversationService } from './support/conversationService.ts'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
 import { OwnedProcess } from '../src/main/providers/OwnedProcess.ts'
@@ -201,31 +202,29 @@ test('accepting plans starts a separate iterative implementation, commits only o
       children.push(child)
       return { process: child }
     }
-    service = new ConversationService(
-      async () => repository,
-      connector,
-      (event) => events.push(event),
+    service = createConversationService({
+      executionDirectory: async () => repository,
+      connect: connector,
+      emit: (event) => events.push(event),
       persistence,
-      () => [
+      targets: () => [
         { ...target, name: 'Test', efforts: null, defaultEffort: null },
         { ...target, modelId: 'another-model', name: 'Another', efforts: null, defaultEffort: null }
       ],
-      () => target,
-      undefined,
-      (id) => {
+      defaultTarget: () => target,
+      claimRun: (id) => {
         if (slot) throw Error('An Agent Run is already active.')
         slot = id
       },
-      (id) => {
+      releaseRun: (id) => {
         if (slot === id) slot = null
       },
-      (id) => projects.workItemExecutionDirectory(id),
-      (id) => projects.prepareWorkItemExecutionDirectory(id),
-      undefined,
-      async () => {
+      workItemDirectory: (id) => projects.workItemExecutionDirectory(id),
+      prepareWorkItemDirectory: (id) => projects.prepareWorkItemExecutionDirectory(id),
+      beforeWorkItemExecution: async () => {
         if (executionBlocked) throw new Error('Task source blocks execution.')
       }
-    )
+    })
     expect((await service.load()).ok).toBe(true)
     const methods = await service.request({ action: 'readPreset', projectId })
     if (!methods.ok) throw new Error(methods.error)

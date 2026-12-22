@@ -1,0 +1,43 @@
+import {
+  conversationEventSchema,
+  conversationReplySchema,
+  conversationSkillsEventSchema
+} from '../../shared/conversations.ts'
+import type { PersistenceService } from '../persistence/PersistenceService.ts'
+import type { ProjectService } from '../projects/ProjectService.ts'
+import type { ProviderManager } from '../providers/ProviderManager.ts'
+import type { SettingsStore } from '../settings/SettingsStore.ts'
+import type { TrustedIpc } from '../TrustedIpc.ts'
+import { ConversationService } from './ConversationService.ts'
+
+export async function registerConversations(
+  ipc: TrustedIpc,
+  persistence: PersistenceService,
+  projects: ProjectService,
+  providers: ProviderManager,
+  settings: SettingsStore
+): Promise<ConversationService> {
+  const conversations = new ConversationService({
+    persistence,
+    executionDirectory: (projectId) => projects.executionDirectory(projectId),
+    workItemDirectory: (workItemId) => projects.workItemExecutionDirectory(workItemId),
+    prepareWorkItemDirectory: (workItemId) =>
+      projects.prepareWorkItemExecutionDirectory(workItemId),
+    beforeWorkItemExecution: (workItemId) => projects.beforeWorkItemExecution(workItemId),
+    connect: (signal, target) => providers.connectConversation(signal, target),
+    targets: () => providers.conversationTargets(),
+    defaultTarget: () => providers.defaultConversationTarget(),
+    preferredTarget: (key) => settings.snapshot().settings[key],
+    estimateDifficulty: (input, signal) => providers.estimateDifficulty(input, signal),
+    claimRun: (runId) => providers.claimImplementationRun(runId),
+    releaseRun: (runId) => providers.releaseImplementationRun(runId),
+    emit: (event) => ipc.broadcast('conversations:event', conversationEventSchema.parse(event)),
+    emitSkills: (event) =>
+      ipc.broadcast('conversations:skills', conversationSkillsEventSchema.parse(event))
+  })
+  await conversations.load()
+  ipc.handle('conversations:request', async (input) =>
+    conversationReplySchema.parse(await conversations.request(input))
+  )
+  return conversations
+}

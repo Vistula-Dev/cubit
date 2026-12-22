@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { PersistenceService } from '../src/main/persistence/PersistenceService.ts'
+import { GitHubWorkspace } from '../src/main/integrations/github/GitHubWorkspace.ts'
 import { ProjectService } from '../src/main/projects/ProjectService.ts'
 import { emptySkillMethod } from '../src/shared/skillMethods.ts'
 import type { CodeDependencyEvidence } from '../src/main/projects/codeDependencyReadiness.ts'
@@ -162,7 +163,14 @@ test('code prerequisites require fresh delivery and a containing committed base 
         default_branch: 'main'
       })
     })
-    const github = new GitHubService(store, client, projects, persistence)
+    const github = new GitHubService(store, client, projects, persistence, {
+      workspace: new GitHubWorkspace(),
+      runActive: () => false,
+      pullRequestTarget: () => 'project-default',
+      summarize: async () => {
+        throw new Error('No summary expected.')
+      }
+    })
     expect(await github.codeDependencyEvidence(projectId, [blocker.id])).toEqual({
       targetCommit: prerequisite,
       mergeCommits: { [blocker.id]: prerequisite }
@@ -194,7 +202,7 @@ test('code prerequisites require fresh delivery and a containing committed base 
       targetCommit: prerequisite,
       mergeCommits: { [blocker.id]: prerequisite }
     }
-    projects.codeDependencyEvidence = async () => evidence
+    projects.connect({ codeDependencyEvidence: async () => evidence })
     await git('checkout', '--detach', original)
     await expect(projects.prepareWorkItemExecutionDirectory(dependent.id)).rejects.toThrow(
       'committed base'
@@ -269,9 +277,11 @@ test('code prerequisites require fresh delivery and a containing committed base 
         )
       }
     }))
-    projects.codeDependencyEvidence = async () => {
-      throw new Error('Refresh unavailable')
-    }
+    projects.connect({
+      codeDependencyEvidence: async () => {
+        throw new Error('Refresh unavailable')
+      }
+    })
     // With a GitHub remote configured, local ancestry must not bypass GitHub verification.
     await expect(projects.workItemExecutionDirectory(dependent.id)).rejects.toThrow(
       'Refresh unavailable'

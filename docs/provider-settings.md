@@ -166,7 +166,7 @@ provider connection.
 | -------------------------------------------------- | ------------------------------------------------------------------ |
 | `src/shared/providers.ts`                          | Zod-validated IPC contracts and renderer-safe provider state       |
 | `src/preload/index.ts`                             | The narrow, validated renderer bridge                              |
-| `src/main/providers/ipc.ts`                        | Trusted-frame checks and allowed action routing                    |
+| `src/main/providers/registerProviders.ts`          | Trusted-frame checks and allowed action routing                    |
 | `src/main/providers/ProviderStore.ts`              | Independent settings and encrypted credential persistence          |
 | `src/main/providers/ProviderManager.ts`            | Discovery, health, model, allowance, and provider coordination     |
 | `src/main/providers/OwnedProcess.ts`               | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |

@@ -104,12 +104,12 @@ test('JSON edits reject conflicts and invalid values without changing the file; 
     await assert.rejects(store.write('{', current), SyntaxError)
     await assert.rejects(store.write('{"terminal.fontSize":0}', current))
     assert.equal(await readFile(store.path, 'utf8'), current)
-    store.beforeChange = async () => {
-      await writeFile(store.path, '{"appearance.fontSize":22}')
-    }
+    store.connect({
+      beforeChange: () => writeFile(store.path, '{"appearance.fontSize":22}')
+    })
     await assert.rejects(store.write('{}', current), /changed while/)
     assert.equal(JSON.parse(await readFile(store.path, 'utf8'))['appearance.fontSize'], 22)
-    store.beforeChange = async () => {}
+    store.connect({ beforeChange: async () => {} })
     await store.refresh()
     const latest = store.snapshot().text
     await store.write('{}', latest)
@@ -147,7 +147,7 @@ test('external edits notify subscribers, keep last valid settings on errors, and
   }
 })
 
-test('migration keeps provider choices and encrypted credentials separate, with no duplicate provider settings', async () => {
+test('provider choices stay in settings and the encrypted credential stays out of them', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'cubit-settings-'))
   try {
     const storage = {
@@ -155,15 +155,11 @@ test('migration keeps provider choices and encrypted credentials separate, with 
       encryptString: (value: string) => Buffer.from(`encrypted:${value}`),
       decryptString: (value: Buffer) => value.toString().slice(10)
     }
-    const old = new ProviderStore(directory, storage)
-    await old.load()
-    await old.configure('ollama', { ...defaultProviderConfig('ollama'), port: 11436 })
-    await old.setCredential('test-secret')
     const settings = new SettingsStore(directory)
     await settings.load()
     const providers = new ProviderStore(directory, storage, settings)
     await providers.load()
-    assert.equal(providers.config('ollama').port, 11436)
+    await providers.setCredential('test-secret')
     assert.equal(providers.credential(), 'test-secret')
     assert.deepEqual(
       Object.keys(JSON.parse(await readFile(join(directory, 'providers.json'), 'utf8'))),
@@ -172,10 +168,6 @@ test('migration keeps provider choices and encrypted credentials separate, with 
     assert.equal(settings.snapshot().text.includes('test-secret'), false)
     await providers.configure('ollama', { ...providers.config('ollama'), port: 11437 })
     assert.equal(settings.snapshot().settings.providers.ollama.port, 11437)
-    await settings.migrateSidebar(false, 60)
-    await settings.migrateSidebar(true, 70)
-    assert.equal(settings.snapshot().settings['sidebar.groupByProject'], false)
-    assert.equal(settings.snapshot().settings['sidebar.split'], 60)
     const restored = new SettingsStore(directory)
     await restored.load()
     assert.equal(restored.snapshot().settings.providers.ollama.port, 11437)
@@ -189,9 +181,11 @@ test('rejected runtime changes preserve accepted settings and malformed startup 
   try {
     const store = new SettingsStore(directory)
     await store.load()
-    store.beforeChange = async () => {
-      throw new Error('Provider is busy.')
-    }
+    store.connect({
+      beforeChange: async () => {
+        throw new Error('Provider is busy.')
+      }
+    })
     const original = store.snapshot().text
     await assert.rejects(
       store.patch({ providers: { codex: { ...defaultProviderConfig('codex'), enabled: false } } }),
