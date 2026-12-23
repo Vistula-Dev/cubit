@@ -12,7 +12,7 @@ import {
   WarningCircleIcon
 } from '@phosphor-icons/react'
 import { useEffect, useMemo } from 'react'
-import type { Conversation } from '../../../../shared/conversations'
+import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
 import { useSavedState } from '../../utils/useSavedState'
@@ -30,17 +30,17 @@ import { WorkItemStage } from '../workItems/WorkItemStage'
 const savedMessagesSchema = z.record(z.string(), z.string())
 
 export interface SidebarConversationsProps {
-  conversations: Conversation[]
+  conversations: ConversationSummary[]
   currentConversationId: string | null
-  onDeleteConversation: (conversation: Conversation) => void
-  onOpenConversation: (conversation: Conversation, permanent?: boolean) => void
-  onRenameConversation: (conversation: Conversation) => void
+  onDeleteConversation: (conversation: ConversationSummary) => void
+  onOpenConversation: (conversation: ConversationSummary, permanent?: boolean) => void
+  onRenameConversation: (conversation: ConversationSummary) => void
   projects: Project[]
   workItems: WorkItem[]
 }
 
 interface ConversationRowProps {
-  conversation: Conversation
+  conversation: ConversationSummary
   grouped: boolean
   onDelete: () => void
   onOpen: (permanent?: boolean) => void
@@ -229,7 +229,7 @@ function ConversationsHeader({
 
 /** Remembers the last message read in each Conversation; the open one is always read. */
 function useSeenMessages(
-  conversations: Conversation[],
+  conversations: ConversationSummary[],
   currentId: string | null
 ): Record<string, string> {
   const [seen, setSeen] = useSavedState('sidebar-seen-messages', savedMessagesSchema, {})
@@ -259,7 +259,7 @@ export function SidebarConversations({
     () => [...conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [conversations]
   )
-  const row = (conversation: Conversation): React.JSX.Element => (
+  const row = (conversation: ConversationSummary): React.JSX.Element => (
     <ConversationRow
       conversation={conversation}
       grouped={grouped}

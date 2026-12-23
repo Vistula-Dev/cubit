@@ -78,7 +78,7 @@ export class IdeaService {
         command.action === 'generateSpecification' ? 'artifact' : 'discovery',
         (active) => this.generateOutput(command, active)
       )
-      return { ok: true, ideas: (await this.store.state()).ideas, ...output }
+      return { ok: true, ...output }
     } catch (error) {
       return { ok: false, error: userMessage(error, 'Specification generation failed.') }
     }
@@ -155,13 +155,23 @@ export class IdeaService {
 
   private async execute(command: DiscoveryRequest): Promise<IdeaReply> {
     try {
+      if (command.action === 'state') return { ok: true, ideas: (await this.store.state()).ideas }
+      if (command.action === 'saveSpecification') {
+        let revision: Idea['revisions'][number] | undefined
+        await this.store.update((state) => {
+          const next = applyIdeaEdit(command, state)
+          revision = next.ideas.find((idea) => idea.id === command.ideaId)?.revisions.at(-1)
+          return next
+        })
+        if (!revision) throw new UserFacingError('Specification revision was not found.')
+        return { ok: true, revision }
+      }
       let added = {}
       if (command.action === 'create') added = { ideaId: await this.create(command) }
       else if (command.action === 'startDiscussion')
         added = { conversationId: await this.startDiscussion(command) }
-      else if (command.action !== 'state') await this.edit(command)
-      const { ideas } = await this.store.state()
-      return { ok: true, ideas, ...added }
+      else await this.edit(command)
+      return { ok: true, ...added }
     } catch (error) {
       return { ok: false, error: userMessage(error, 'Idea operation failed.') }
     }

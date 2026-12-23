@@ -41,6 +41,7 @@ export class ConversationMethods {
   private readonly workItemDirectory: ConversationDependencies['workItemDirectory']
 
   constructor(
+    captures: ConversationDependencies['persistence']['captures'],
     catalog: SkillCatalog,
     store: SavedState,
     directories: ConversationDirectories,
@@ -50,7 +51,7 @@ export class ConversationMethods {
     this.store = store
     this.directories = directories
     this.workItemDirectory = workItemDirectory
-    this.skillMethods = new SkillMethods((skills) => catalog.toolsFor(skills))
+    this.skillMethods = new SkillMethods(captures, (skills) => catalog.toolsFor(skills))
   }
 
   block(conversationId: string): void {
@@ -154,7 +155,7 @@ export class ConversationMethods {
         ? await this.directories.forConversation(conversation)
         : await this.workItemDirectory(item.id)
       return await this.skillMethods.hasChanged(
-        relocateMethod(pinned, project?.repositoryLocation, cwd)
+        await relocateMethod(this.skillMethods.captures, pinned, project?.repositoryLocation, cwd)
       )
     } catch {
       // A package that cannot be read counts as changed.
@@ -180,7 +181,9 @@ export class ConversationMethods {
     const repository = (await this.store.state()).projects.find(
       ({ id }) => id === session.projectId
     )?.repositoryLocation
-    const selected = relocateMethod(pinned, repository, cwd).selected.map((skill, index) => {
+    const selected = (
+      await relocateMethod(this.skillMethods.captures, pinned, repository, cwd)
+    ).selected.map((skill, index) => {
       if (skill.path === pinned.selected[index].path) return skill
       const current = catalog.find(
         ({ scope, name, path }) =>

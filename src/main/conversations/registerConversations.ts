@@ -1,9 +1,5 @@
 import type { AppServices } from '../AppServices.ts'
-import {
-  conversationEventSchema,
-  conversationSkillsEventSchema,
-  conversationStreamEventSchema
-} from '../../shared/conversations.ts'
+import { ConversationSubscriptions } from './ConversationSubscriptions.ts'
 import { estimateDifficulty } from './difficultyEstimate.ts'
 import { ConversationService } from './ConversationService.ts'
 
@@ -15,6 +11,7 @@ export async function registerConversations({
   settings,
   runs
 }: Omit<AppServices, 'directory'>): Promise<ConversationService> {
+  const subscriptions = new ConversationSubscriptions(ipc)
   const conversations = new ConversationService({
     persistence,
     executionDirectory: (projectId) => projects.executionDirectory(projectId),
@@ -35,11 +32,9 @@ export async function registerConversations({
       ),
     claimRun: (runId) => runs.claim(runId),
     releaseRun: (runId) => runs.release(runId),
-    emit: (event) => ipc.broadcast('conversations:event', conversationEventSchema.parse(event)),
-    emitStream: (event) =>
-      ipc.broadcast('conversations:stream', conversationStreamEventSchema.parse(event)),
-    emitSkills: (event) =>
-      ipc.broadcast('conversations:skills', conversationSkillsEventSchema.parse(event))
+    emit: (event) => subscriptions.emit(event),
+    emitStream: (event) => subscriptions.stream(event),
+    emitSkills: (event) => ipc.broadcast('conversations:skills', event)
   })
   await conversations.load()
   ipc.handle('conversations:request', (input) => conversations.request(input))

@@ -109,7 +109,7 @@ export function useSpecificationDraft({
     if (!reply)
       return 'The specification could not be saved. Reload and compare the current revision.'
     setEditing(false)
-    reset(reply.ideas.find(({ id }) => id === idea.id)?.revisions.at(-1))
+    reset(reply.revision)
     return null
   }
   useTabGuard(`specification:${idea.id}`, {

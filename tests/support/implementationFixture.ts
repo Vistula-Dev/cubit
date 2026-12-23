@@ -267,7 +267,7 @@ export class ImplementationFixture {
       repositoryLocation: this.repository
     })
     if (!project.ok) throw new Error(project.error)
-    this.projectId = project.projects[0].id
+    this.projectId = project.project.id
     await this.setChecks(reviewChecks)
     const created = await this.projects.request({
       action: 'createWorkItem',
@@ -277,7 +277,7 @@ export class ImplementationFixture {
       assistanceMode: true
     })
     if (!created.ok) throw new Error(created.error)
-    this.workItemId = created.workItems[0].id
+    this.workItemId = (await this.state()).workItems[0].id
     this.planningId = crypto.randomUUID()
     const now = new Date().toISOString()
     const planning = conversationRecordSchema.parse({

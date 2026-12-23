@@ -1,10 +1,10 @@
 import { createContext, useContext } from 'react'
-import type { Conversation } from '../../../../shared/conversations'
+import type { ConversationSummary } from '../../../../shared/conversations'
 import type { WorkItem } from '../../models/WorkItem'
 
 /** The saved records of the workspace, which main-process events keep current. */
 export interface WorkbenchRecords {
-  conversations: Conversation[]
+  conversations: ConversationSummary[]
   workItems: WorkItem[]
 }
 

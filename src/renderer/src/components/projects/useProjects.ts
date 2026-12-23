@@ -38,7 +38,7 @@ export function useProjects(): ProjectsState {
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const applyReply = (reply: ProjectReply): void => {
+  const applyReply = (reply: ProjectReply<'state'>): void => {
     if (!reply.ok) return setError(reply.error)
     setProjects(reply.projects)
     setWorkItems(reply.workItems.filter((item) => !item.externalTask?.archived).map(toWorkItem))
@@ -50,9 +50,7 @@ export function useProjects(): ProjectsState {
     input: Request
   ): Promise<ProjectReply<Request['action']>> => {
     try {
-      const reply = await window.api.projects.request(input)
-      if (reply.ok) applyReply(reply)
-      return reply
+      return await window.api.projects.request(input)
     } catch {
       return { ok: false, error: unavailableMessage }
     }

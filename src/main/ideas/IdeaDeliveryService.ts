@@ -118,7 +118,7 @@ function acceptedInput(
     decisions: structuredClone(
       revision.decisions.filter(({ id }) => ticket.decisionIds.includes(id))
     ),
-    methods: structuredClone(methods),
+    methods,
     blockerWorkItemIds: ticket.blockers.map((edge) => {
       const id = workItemIds.get(edge.ticketId)
       if (!id) throw new UserFacingError('A code blocker no longer has a Work Item.')
@@ -261,7 +261,7 @@ export class IdeaDeliveryService {
   async request(command: DeliveryRequest): Promise<IdeaReply> {
     try {
       await this.perform(command)
-      return { ok: true, ideas: (await this.store.state()).ideas }
+      return { ok: true }
     } catch (error) {
       return { ok: false, error: userMessage(error, 'Idea delivery operation failed.') }
     }

@@ -50,7 +50,7 @@ export function IdeaForm({
   state: IdeaState
   projects: Project[]
   idea?: Idea
-  onSaved?: (idea: Idea) => void
+  onSaved?: (id: string) => void
 }): React.JSX.Element {
   return (
     <form
@@ -72,7 +72,7 @@ export function IdeaForm({
             })
         if (saved) {
           const id = 'ideaId' in saved ? saved.ideaId : idea!.id
-          onSaved?.(saved.ideas.find((record) => record.id === id)!)
+          if (typeof id === 'string') onSaved?.(id)
           if (!idea) form.reset()
         }
       }}

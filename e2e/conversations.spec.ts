@@ -877,7 +877,12 @@ test('app attachment limits apply without provider limits and accepted files sur
       projectId: state.projects[0].id
     })
     if (!listed.ok) throw new Error(listed.error)
-    const conversation = listed.conversations[0]
+    const detail = await window.api.conversations.request({
+      action: 'read',
+      conversationId: listed.conversations[0].id
+    })
+    if (!detail.ok) throw new Error(detail.error)
+    const conversation = detail.conversation
     if (!conversation) throw new Error('Missing conversation')
     return window.api.conversations.request({
       action: 'readAttachment',
@@ -1281,7 +1286,14 @@ async function readConversation(
       projectId: state.projects[0].id
     })
     if (!reply.ok) throw new Error(reply.error)
-    return reply.conversations.find((conversation) => conversation.purpose === purpose)
+    const summary = reply.conversations.find((conversation) => conversation.purpose === purpose)
+    if (!summary) return undefined
+    const detail = await window.api.conversations.request({
+      action: 'read',
+      conversationId: summary.id
+    })
+    if (!detail.ok) throw new Error(detail.error)
+    return detail.conversation ?? undefined
   }, purpose)
 }
 

@@ -1,3 +1,4 @@
+import { useConversationDetails } from './useConversationDetails'
 import type { Conversation } from '../../../../shared/conversations'
 import type { WorkItem } from '../../models/WorkItem'
 import { useWorkbenchRecords } from '../workbench/workbenchRecordsContext'
@@ -6,9 +7,9 @@ import { useWorkbenchRecords } from '../workbench/workbenchRecordsContext'
 export function useLiveConversation<Snapshot extends Conversation | null>(
   snapshot: Snapshot
 ): { conversation: Snapshot | Conversation; workItem: WorkItem | null } {
-  const { conversations, workItems } = useWorkbenchRecords()
-  const conversation: Snapshot | Conversation =
-    conversations.find(({ id }) => id === snapshot?.id) ?? snapshot
+  const { workItems } = useWorkbenchRecords()
+  const [live] = useConversationDetails(snapshot ? [snapshot.id] : [])
+  const conversation = live ?? snapshot
   const workItem = workItems.find(({ id }) => id === conversation?.workItemId) ?? null
   return { conversation, workItem }
 }

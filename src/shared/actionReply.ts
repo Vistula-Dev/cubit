@@ -31,17 +31,27 @@ export function replyError(reply: { ok: true } | { ok: false; error: string }): 
   return reply.ok ? null : reply.error
 }
 
+const schemas = new WeakMap<ReplyContract, Map<string, z.ZodType>>()
+
 /** Builds the schema that a reply to a request must match. */
 export function replySchemaFor<Contract extends ReplyContract, Request extends { action: string }>(
   contract: Contract,
   request: Request
 ): z.ZodType<ActionReply<Contract, Request['action']>> {
-  return z.discriminatedUnion('ok', [
-    z
-      .object({ ok: z.literal(true), ...contract.success, ...contract.actions[request.action] })
-      .strict(),
+  let actions = schemas.get(contract)
+  if (!actions) {
+    actions = new Map()
+    schemas.set(contract, actions)
+  }
+  const key = Object.hasOwn(contract.actions, request.action) ? request.action : ''
+  const cached = actions.get(key)
+  if (cached) return cached as z.ZodType<ActionReply<Contract, Request['action']>>
+  const schema = z.discriminatedUnion('ok', [
+    z.object({ ok: z.literal(true), ...contract.success, ...contract.actions[key] }).strict(),
     z
       .object({ ok: z.literal(false), error: z.string().min(1).max(500), ...contract.failure })
       .strict()
-  ]) as unknown as z.ZodType<ActionReply<Contract, Request['action']>>
+  ])
+  actions.set(key, schema)
+  return schema as unknown as z.ZodType<ActionReply<Contract, Request['action']>>
 }

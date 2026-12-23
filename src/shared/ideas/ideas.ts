@@ -242,9 +242,11 @@ export const ideaRequestSchema = z.discriminatedUnion('action', [
 ])
 export type IdeaRequest = z.infer<typeof ideaRequestSchema>
 const ideaReplies = {
-  success: { ideas: z.array(ideaSchema) },
+  success: {},
   failure: {},
   actions: {
+    state: { ideas: z.array(ideaSchema) },
+    saveSpecification: { revision: specificationRevisionSchema },
     create: { ideaId: id },
     startDiscussion: { conversationId: id },
     generateSpecification: { generatedContent: specificationContentSchema },

@@ -140,20 +140,34 @@ describe('public Conversation contract', () => {
         selected: [
           {
             ...selected,
-            digest: expect.stringMatching(/^[a-f0-9]{64}$/),
-            files: [
-              {
-                path: join(repository, 'personal-review/SKILL.md'),
-                content: '# Personal review\nRead [contract](contract.md).'
-              },
-              {
-                path: join(repository, 'personal-review/contract.md'),
-                content: 'Return proposed findings.'
-              }
-            ]
+            digest: expect.stringMatching(/^[a-f0-9]{64}$/)
           }
         ]
       })
+      const conversation = events.at(-1)!.conversation
+      const digest = conversation.turns.at(-1)!.method!.selected[0].digest
+      expect(await service.request({ action: 'readCapture', digest })).toEqual({
+        ok: true,
+        files: [
+          {
+            path: join(repository, 'personal-review/SKILL.md'),
+            content: '# Personal review\nRead [contract](contract.md).'
+          },
+          {
+            path: join(repository, 'personal-review/contract.md'),
+            content: 'Return proposed findings.'
+          }
+        ]
+      })
+      const listedConversations = await service.request({ action: 'list', projectId })
+      if (!listedConversations.ok) throw new Error(listedConversations.error)
+      expect(listedConversations.conversations[0]).not.toHaveProperty('turns')
+      expect(
+        await service.request({ action: 'read', conversationId: conversation.id })
+      ).toMatchObject({ ok: true, conversation: { turns: conversation.turns } })
+      expect(
+        await service.request({ action: 'search', query: 'selected', fuzzy: false })
+      ).toMatchObject({ ok: true, matches: [{ id: conversation.id }] })
     } finally {
       await child.stop()
       await rm(repository, { recursive: true, force: true })
