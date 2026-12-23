@@ -26,6 +26,7 @@ import { startCodexReadOnlyProcess } from './codex/CodexReadOnlyProcess.ts'
 import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
 import type { HostedProvider, ProviderHost } from './HostedProvider.ts'
 import { localProviders } from './local/LocalProvider.ts'
+import { offersLocalModel } from './local/localServer.ts'
 import { OpenCodeProvider } from './openCode/OpenCodeProvider.ts'
 import { readAllowance, trackAllowance, wasAllowanceReadRecently } from './providerAllowances.ts'
 import {
@@ -35,9 +36,12 @@ import {
   type ProviderRuntime
 } from './ProviderRuntime.ts'
 import { ProviderStore } from './ProviderStore.ts'
-import { findProviderUpdate, installProviderUpdate } from './ProviderUpdates.ts'
+import { findProviderUpdate, installProviderUpdate, isNewerRelease } from './ProviderUpdates.ts'
 import type { ReadOnlyConnection } from './readOnlyRun.ts'
 import type { RuntimeConnection } from './RuntimeConnection.ts'
+
+/** How long a successful check vouches for the version, sign-in and models of a provider. */
+const checkLifetimeMs = 15 * 60 * 1000
 
 function isLocalProvider(id: ProviderId): id is LocalProviderId {
   return !isHostedProvider(id)
@@ -99,9 +103,11 @@ export class ProviderManager {
           running: (runtime.process?.running ?? false) || runtime.status.connection !== 'stopped',
           busy: !!runtime.operation || (runtime.process?.busy ?? false),
           available: config.enabled && runtime.status.health === 'healthy',
-          update: runtime.update
-            ? { latest: runtime.update.latest, command: runtime.update.command }
-            : null,
+          // An offer outlives the version it was made for, such as after an update by hand.
+          update:
+            runtime.update && isNewerRelease(runtime.status.version ?? '', runtime.update.latest)
+              ? { latest: runtime.update.latest, command: runtime.update.command }
+              : null,
           hasCredential: id === 'codex' && this.store.hasCredential,
           secureStorage: this.store.secure
         }
@@ -188,7 +194,10 @@ export class ProviderManager {
     if (reconnect) await this.stop(id)
     // Local models run through Codex, so Codex reconnects to their new location.
     if (reconnect && isLocalProvider(id)) await this.stop('codex')
-    if (reconnect) runtime.status.models = []
+    if (!reconnect) return
+    runtime.status.models = []
+    // The offered command updates the previous executable.
+    runtime.update = undefined
   }
 
   async connectConversation(
@@ -243,7 +252,8 @@ export class ProviderManager {
     return { ...session, port }
   }
 
-  private async requireModel(target: ConversationModelTarget, signal?: AbortSignal): Promise<void> {
+  private async requireModel(target: ConversationModelTarget, signal: AbortSignal): Promise<void> {
+    if (await this.isReady(target, signal)) return
     await this.check(target.providerId, true, signal)
     const status = this.statuses().find(({ id }) => id === target.providerId)
     const model = status?.models.find(({ id }) => id === target.modelId)
@@ -251,6 +261,29 @@ export class ProviderManager {
       throw new UserFacingError('The selected Model Target is unavailable.')
     if (target.effort && !model.efforts?.includes(target.effort))
       throw new UserFacingError('The selected reasoning effort is unavailable.')
+  }
+
+  /** Whether a recent check still vouches for a Model Target, so that a Turn needs no other one. */
+  private async isReady(
+    { providerId, modelId, effort }: ConversationModelTarget,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    const { status, process } = this.runtimes[providerId]
+    const { enabled, port } = this.store.config(providerId)
+    const model = status.models.find(({ id }) => id === modelId)
+    if (
+      this.shuttingDown ||
+      !enabled ||
+      status.health !== 'healthy' ||
+      !status.checkedAt ||
+      Date.now() - Date.parse(status.checkedAt) >= checkLifetimeMs ||
+      !model ||
+      (effort && !model.efforts?.includes(effort))
+    )
+      return false
+    // Nothing reports the exit of a local server that Cubit does not own.
+    if (isLocalProvider(providerId)) return offersLocalModel(port, modelId, signal)
+    return process?.running ?? false
   }
 
   async login(signal = new AbortController().signal): Promise<string> {
@@ -335,8 +368,6 @@ export class ProviderManager {
         runtime.status.connection = 'stopped'
       }
     } finally {
-      // A CLI that fails its check (e.g. signed out) can still be outdated.
-      if (!signal.aborted) await this.findUpdate(id, runtime, signal)
       runtime.status.checkedAt = new Date().toISOString()
     }
   }
@@ -350,6 +381,7 @@ export class ProviderManager {
     runtime.status.plan = plan ?? null
     if (!authenticated) throw new UserFacingError(provider.signInMessage)
     runtime.status.models = models
+    if (wasAllowanceReadRecently(runtime)) return
     clearAllowance(runtime)
     await readAllowance(id, provider, runtime, signal)
   }
@@ -413,22 +445,13 @@ export class ProviderManager {
     await process?.stop()
   }
 
-  private async findUpdate(
-    id: ProviderId,
-    runtime: ProviderRuntime,
-    signal: AbortSignal
-  ): Promise<void> {
+  /** Looks for a newer CLI release. It asks a remote server, so no check or Turn may wait for it. */
+  async findUpdate(id: ProviderId): Promise<void> {
+    const runtime = this.runtimes[id]
     const { executable, version } = runtime.status
-    runtime.update =
-      isHostedProvider(id) && executable && version
-        ? ((await findProviderUpdate(
-            id,
-            executable,
-            version,
-            this.host('claude').home(),
-            signal
-          )) ?? undefined)
-        : undefined
+    if (!isHostedProvider(id) || !this.store.config(id).enabled || !executable || !version) return
+    const update = await findProviderUpdate(id, executable, version, this.host('claude').home())
+    if (runtime.status.executable === executable) runtime.update = update ?? undefined
   }
 
   /** Stops the provider, installs its offered CLI update the way it was installed, then reconnects. */

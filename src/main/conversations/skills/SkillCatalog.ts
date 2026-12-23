@@ -1,15 +1,14 @@
-import type {
-  Conversation,
-  ConversationSkill,
-  ConversationSkillsEvent
-} from '../../../shared/conversations.ts'
+import type { Conversation, ConversationSkill } from '../../../shared/conversations.ts'
 import type { InstalledSkill } from '../../../shared/skillMethods.ts'
 import type { ConversationDependencies } from '../ConversationDependencies.ts'
 import type { ConversationDirectories } from '../ConversationDirectories.ts'
+import { mapConcurrently } from '../../mapConcurrently.ts'
 import type { RuntimeConnection } from '../../providers/RuntimeConnection.ts'
 import { skillIdentity } from './SkillMethods.ts'
 
 type Runtime = RuntimeConnection['process']
+
+const concurrentReads = 4
 
 interface CatalogEntry {
   scopeId: string
@@ -23,6 +22,9 @@ export class SkillCatalog {
   private readonly entries = new Map<string, CatalogEntry>()
   private readonly tools = new WeakMap<InstalledSkill[], string[]>()
   private readonly watched = new WeakSet<Runtime>()
+  /** Whether skills changed since the last reload of every entry began. */
+  private outdated = false
+  private reloading = false
   private readonly dependencies: ConversationDependencies
   private readonly directories: ConversationDirectories
   /** Runs when the skills that a scope can use have changed. */
@@ -58,10 +60,7 @@ export class SkillCatalog {
     ])
     const known = this.entries.get(key)
     if (known && !options.reload) return known.skills
-    const { process } = await this.dependencies.connect(target, new AbortController().signal)
-    this.watch(process)
-    const skills = await this.read(process, directory, options.reload ?? false)
-    this.tools.set(skills, (await process.supportsDelegation()) ? ['delegation'] : [])
+    const skills = await this.read(target, directory, options.reload ?? false)
     this.entries.set(key, { scopeId, directory, skills, target })
     return skills
   }
@@ -90,26 +89,59 @@ export class SkillCatalog {
         message.method !== 'skills/changed'
       )
         return false
-      for (const entry of this.entries.values())
-        void this.reload(entry, entry.directory)
-          .then(() => this.changed(entry.scopeId))
-          .catch(() => undefined)
+      void this.reloadAll()
       return true
     })
   }
 
-  private async reload({ scopeId, target }: CatalogEntry, directory?: string): Promise<void> {
-    const skills = await this.load(scopeId, target, { reload: true, directory })
-    const event: ConversationSkillsEvent = { scopeId, skills: publicSkills(skills), target }
-    this.dependencies.emitSkills(event)
+  /** Reads every entry again. Changes that arrive meanwhile are read by one more round. */
+  private async reloadAll(): Promise<void> {
+    this.outdated = true
+    if (this.reloading) return
+    this.reloading = true
+    while (this.outdated) {
+      this.outdated = false
+      const shared = Map.groupBy(this.entries, ([, { directory, target }]) =>
+        JSON.stringify([directory, target])
+      )
+      await mapConcurrently([...shared.values()], concurrentReads, (entries) =>
+        this.reloadShared(entries).catch(() => undefined)
+      )
+    }
+    this.reloading = false
+  }
+
+  /** Reads the skills once for all scopes that use them from the same directory and target. */
+  private async reloadShared(entries: [key: string, entry: CatalogEntry][]): Promise<void> {
+    const { directory, target } = entries[0][1]
+    const skills = await this.read(target, directory, true)
+    for (const [key, entry] of entries) {
+      if (this.entries.get(key) !== entry) continue
+      this.entries.set(key, { ...entry, skills })
+      this.announce(entry, skills)
+      await this.changed(entry.scopeId).catch(() => undefined)
+    }
+  }
+
+  private async reload({ scopeId, target }: CatalogEntry): Promise<void> {
+    this.announce({ scopeId, target }, await this.load(scopeId, target, { reload: true }))
+  }
+
+  private announce(
+    { scopeId, target }: Pick<CatalogEntry, 'scopeId' | 'target'>,
+    skills: InstalledSkill[]
+  ): void {
+    this.dependencies.emitSkills({ scopeId, skills: publicSkills(skills), target })
   }
 
   private async read(
-    process: Runtime,
+    target: Conversation['target'],
     directory: string,
     reload: boolean
   ): Promise<InstalledSkill[]> {
-    return (await process.listSkills(directory, reload))
+    const { process } = await this.dependencies.connect(target, new AbortController().signal)
+    this.watch(process)
+    const skills = (await process.listSkills(directory, reload))
       .filter(({ enabled }) => enabled)
       .map(({ name, description, path, scope = 'unknown', userInvocable }) => ({
         name,
@@ -119,6 +151,8 @@ export class SkillCatalog {
         id: skillIdentity(scope, path),
         ...(userInvocable === undefined ? {} : { userInvocable })
       }))
+    this.tools.set(skills, (await process.supportsDelegation()) ? ['delegation'] : [])
+    return skills
   }
 }
 

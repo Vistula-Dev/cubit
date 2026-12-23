@@ -58,6 +58,21 @@ export async function requestLocalServer<T>(
   }
 }
 
+/** Whether a server still answers and offers a model, which costs far less than a full check. */
+export async function offersLocalModel(
+  port: number,
+  model: string,
+  signal: AbortSignal
+): Promise<boolean> {
+  try {
+    const { data } = await requestLocalServer(port, '/v1/models', openAiModelsSchema, { signal })
+    return data.some(({ id }) => id === model)
+  } catch {
+    signal.throwIfAborted()
+    return false
+  }
+}
+
 /** Repeats a request until a server that is starting answers it. */
 export async function waitForLocalServer<T>(
   name: string,

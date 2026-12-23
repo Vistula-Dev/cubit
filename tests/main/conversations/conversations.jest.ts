@@ -173,6 +173,7 @@ describe('public Conversation contract', () => {
       ...process.env,
       DELEGATION_ENABLED: '1'
     })
+    const listSkills = jest.spyOn(child, 'listSkills')
     try {
       const reply = await service.request({
         action: 'send',
@@ -180,6 +181,8 @@ describe('public Conversation contract', () => {
         prompt: '$review selected'
       })
       expect(reply.ok).toBe(true)
+      // The mention, the method and its last check share one read of the installed skills.
+      expect(listSkills).toHaveBeenCalledTimes(1)
       await waitFor(() => events.at(-1)?.conversation.status === 'completed')
       expect(events.at(-1)?.conversation.turns.at(-1)?.method?.dispatched).toHaveLength(1)
     } finally {

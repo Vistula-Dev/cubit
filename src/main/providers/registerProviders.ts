@@ -3,6 +3,7 @@ import { open } from 'node:fs/promises'
 import { z } from 'zod'
 import {
   hostedHomeDescriptions,
+  hostedProviderIds,
   hasProviderHome,
   providerIds,
   providerRequestSchema,
@@ -18,6 +19,7 @@ import { ProviderManager } from './ProviderManager.ts'
 import { ProviderStore } from './ProviderStore.ts'
 
 const maxCredentialBytes = 8192
+const updateLookupIntervalMs = 12 * 60 * 60 * 1000
 const credentialSchema = z.string().min(16).max(maxCredentialBytes).regex(/^\S+$/)
 
 type ProviderCommand = Exclude<ProviderRequest, { action: 'state' | 'usage' }>
@@ -89,7 +91,9 @@ async function runProviderCommand(
     case 'start':
       return manager.check(id, true)
     case 'refresh':
-      return manager.check(id, false)
+      await manager.check(id, false)
+      void manager.findUpdate(id)
+      return
     case 'login':
       requireCodex(id)
       return shell.openExternal(await manager.login())
@@ -163,8 +167,14 @@ async function readCredentialFile(path: string): Promise<string> {
   }
 }
 
-/** Finds and connects every enabled provider. Windows poll provider status, so none waits for this. */
+/**
+ * Finds and connects every enabled provider, then looks for CLI updates now and from time to time.
+ * Windows poll provider status, so none waits for this.
+ */
 export async function connectProviders(manager: ProviderManager): Promise<void> {
   await Promise.all(providerIds.map((id) => manager.discover(id)))
   await Promise.all(providerIds.map((id) => manager.check(id, true)))
+  const findUpdates = (): void => hostedProviderIds.forEach((id) => void manager.findUpdate(id))
+  findUpdates()
+  setInterval(findUpdates, updateLookupIntervalMs).unref()
 }

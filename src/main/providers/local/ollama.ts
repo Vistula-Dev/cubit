@@ -1,5 +1,6 @@
 import { UserFacingError } from '../../UserFacingError.ts'
 import type { ProviderModel } from '../../../shared/providers.ts'
+import { mapConcurrently } from '../../mapConcurrently.ts'
 import { providerEnvironment } from '../discovery.ts'
 import { OwnedProcess } from '../OwnedProcess.ts'
 import { requireExecutable } from '../ProviderRuntime.ts'
@@ -14,6 +15,7 @@ import {
   type LocalModelMetadata
 } from './localServer.ts'
 
+const concurrentInspections = 6
 const ollamaVersionSchema = z.object({ version: z.string().max(200) })
 const ollamaModelsSchema = z.object({
   models: z.array(z.object({ name: z.string().min(1).max(200) })).max(1000)
@@ -100,15 +102,14 @@ export async function checkOllama(check: LocalCheck): Promise<void> {
   runtime.status.version = version
   runtime.status.connection = runtime.process?.running ? 'owned' : 'external'
   const catalog = await requestLocalServer(port, '/api/tags', ollamaModelsSchema, { signal })
-  const models: ProviderModel[] = []
-  for (const { name } of catalog.models) {
-    signal.throwIfAborted()
-    const model = await readOllamaModel(port, name, signal)
-    if (model) models.push(model)
-  }
+  const models = await mapConcurrently(catalog.models, concurrentInspections, ({ name }) =>
+    readOllamaModel(port, name, signal)
+  )
   const executable = await requestLocalServer(port, '/v1/models', openAiModelsSchema, { signal })
   const executableIds = new Set(executable.data.map(({ id }) => id))
-  runtime.status.models = models.filter(({ id }) => executableIds.has(id))
+  runtime.status.models = models
+    .filter((model) => model !== null)
+    .filter(({ id }) => executableIds.has(id))
   runtime.status.allowanceFailure = 'Local Ollama does not expose an account allowance.'
 }
 
