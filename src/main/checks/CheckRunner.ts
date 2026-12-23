@@ -1,3 +1,4 @@
+import { BoundedTextBuffer } from '../BoundedTextBuffer.ts'
 import { errorCode } from '../errorCode.ts'
 import { join } from 'node:path'
 import { execFile, spawn } from 'node:child_process'
@@ -5,6 +6,41 @@ import type { CheckResult, ProjectCheck } from '../../shared/workItems/checks.ts
 
 const timeoutMilliseconds = 10 * 60 * 1000
 const outputLimit = 1_000_000
+const nonSecretEnvNames = new Set([
+  'COLORTERM',
+  'COMMONPROGRAMFILES',
+  'COMMONPROGRAMFILES(X86)',
+  'COMSPEC',
+  'EDITOR',
+  'LANG',
+  'LC_ALL',
+  'LC_CTYPE',
+  'NODE_ENV',
+  'OLDPWD',
+  'OS',
+  'PAGER',
+  'PATH',
+  'PATHEXT',
+  'PROCESSOR_ARCHITECTURE',
+  'PROCESSOR_IDENTIFIER',
+  'PROGRAMDATA',
+  'PROGRAMFILES',
+  'PROGRAMFILES(X86)',
+  'PSMODULEPATH',
+  'PUBLIC',
+  'PWD',
+  'SHELL',
+  'SHLVL',
+  'SYSTEMDRIVE',
+  'SYSTEMROOT',
+  'TEMP',
+  'TERM',
+  'TMP',
+  'TMPDIR',
+  'TZ',
+  'VISUAL',
+  'WINDIR'
+])
 
 export class CheckRunner {
   async run(
@@ -34,14 +70,14 @@ export class CheckRunner {
       detached: process.platform !== 'win32',
       windowsHide: true
     })
-    let stdout = ''
-    let stderr = ''
+    const stdout = new BoundedTextBuffer(outputLimit)
+    const stderr = new BoundedTextBuffer(outputLimit)
     let timedOut = false
     child.stdout.on('data', (data: Buffer) => {
-      stdout = appendOutput(stdout, data.toString())
+      stdout.append(data.toString())
     })
     child.stderr.on('data', (data: Buffer) => {
-      stderr = appendOutput(stderr, data.toString())
+      stderr.append(data.toString())
     })
     let cancelled = false
     const stop = (): void => {
@@ -87,7 +123,7 @@ export class CheckRunner {
       clearTimeout(timer)
       signal?.removeEventListener('abort', abort)
     })
-    if (error) stderr = appendOutput(stderr, error.message)
+    if (error) stderr.append(error.message)
     const outcome = timedOut
       ? 'timeout'
       : cancelled || exitSignal || code === 130 || code === 143
@@ -95,6 +131,7 @@ export class CheckRunner {
         : code === 0
           ? 'pass'
           : 'fail'
+    const pattern = compileSecretPattern(process.env)
     return {
       checkId: check.id,
       name: check.name,
@@ -103,8 +140,8 @@ export class CheckRunner {
       startedAt,
       finishedAt: new Date().toISOString(),
       exitCode: code,
-      stdout: redactSecrets(stdout),
-      stderr: redactSecrets(stderr),
+      stdout: redactWithPattern(stdout.toString(), pattern),
+      stderr: redactWithPattern(stderr.toString(), pattern),
       outcome
     }
   }
@@ -118,12 +155,28 @@ function windowsScript(script: string): string {
     .join(' && ')
 }
 
-function appendOutput(current: string, addition: string): string {
-  return (current + addition).slice(-outputLimit)
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-function redactSecrets(output: string): string {
-  return Object.values(process.env)
-    .filter((value): value is string => Boolean(value && value.length >= 8))
-    .reduce((text, secret) => text.replaceAll(secret, '[REDACTED]'), output)
+function compileSecretPattern(env: NodeJS.ProcessEnv): RegExp | null {
+  const uniqueSecrets = new Set<string>()
+  for (const [name, value] of Object.entries(env)) {
+    if (!value || value.length < 8) continue
+    if (nonSecretEnvNames.has(name.toUpperCase())) continue
+    uniqueSecrets.add(value)
+  }
+  if (uniqueSecrets.size === 0) return null
+  const ordered = [...uniqueSecrets].sort((a, b) => b.length - a.length)
+  return new RegExp(ordered.map(escapeRegExp).join('|'), 'g')
+}
+
+function redactWithPattern(output: string, pattern: RegExp | null): string {
+  if (!output || !pattern) return output
+  return output.replace(pattern, '[REDACTED]')
+}
+
+export function redactSecrets(output: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (!output) return output
+  return redactWithPattern(output, compileSecretPattern(env))
 }
