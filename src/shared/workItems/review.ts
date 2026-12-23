@@ -1,0 +1,74 @@
+import type { Conversation } from '../conversations.ts'
+import type { CheckResult, ProjectCheck } from './checks.ts'
+import type { WorkItemTimelineEntry } from './workItemTimeline.ts'
+
+export interface ReviewCheck {
+  check: ProjectCheck
+  status: 'pending' | 'running' | 'successful' | 'failed'
+  result?: CheckResult
+}
+
+export function getReviewChecks(timeline: readonly WorkItemTimelineEntry[]): ReviewCheck[] {
+  const start = timeline.findLastIndex(({ type }) => type === 'checks_started')
+  const entry = timeline[start]
+  if (entry?.type !== 'checks_started') return []
+  const events = timeline.slice(start + 1)
+  const complete = events.some(({ type }) => type === 'checks_complete')
+  return (entry.payload ?? []).map((check) => {
+    const result = events.findLast(
+      (event) =>
+        (event.type === 'check_successful' || event.type === 'check_failed') &&
+        event.payload.checkId === check.id
+    )
+    if (result?.type === 'check_successful' || result?.type === 'check_failed')
+      return {
+        check,
+        status: result.payload.outcome === 'pass' ? 'successful' : 'failed',
+        result: result.payload
+      }
+    const running = events.some(
+      (event) => event.type === 'check_started' && event.payload.id === check.id
+    )
+    return { check, status: complete ? 'failed' : running ? 'running' : 'pending' }
+  })
+}
+
+const reviewMarker = /<!--\s*cubit-review-changes:\s*(required|none)\s*-->/gi
+
+export function reviewNeedsImplementationChanges(
+  conversation: Pick<Conversation, 'purpose' | 'turns'>
+): boolean {
+  const turn = conversation.turns.at(-1)
+  if (conversation.purpose !== 'review' || turn?.status !== 'completed') return false
+  const status = [...turn.assistantText.matchAll(reviewMarker)].at(-1)?.[1]
+  if (status) return status.toLowerCase() === 'required'
+  return turn.assistantText
+    .split(/^#{1,6}[ \t]+/m)
+    .slice(1)
+    .some((section) => {
+      const newline = section.indexOf('\n')
+      if (newline < 0) return false
+      const heading = section.slice(0, newline).replaceAll('**', '').trim()
+      if (
+        !/^(?:must[ -]fix|required(?: implementation)? (?:changes|fixes)|action items|actionable findings)(?:\s*\(\d+\))?[\s:#]*$/i.test(
+          heading
+        )
+      )
+        return false
+      const content = section
+        .slice(newline + 1)
+        .trim()
+        .replace(/^(?:[-*]|\d+[.)])\s+/, '')
+        .replaceAll('**', '')
+      return (
+        Boolean(content) &&
+        !/^(?:none\b|nothing to (?:change|fix)\b|no (?:(?:actionable|required|implementation)\s+)*(?:changes|fixes|issues|findings|action items)\b)/i.test(
+          content
+        )
+      )
+    })
+}
+
+export function getReviewMessage(text: string): string {
+  return text.replace(reviewMarker, '').trimEnd()
+}

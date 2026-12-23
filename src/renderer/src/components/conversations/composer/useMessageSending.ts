@@ -1,0 +1,88 @@
+import { useRef, useState } from 'react'
+import type { ConversationPermission } from '../../../../../shared/conversations'
+import { convertHtmlToMarkdown } from '../../../utils/convertHtmlToMarkdown'
+import type { SendMessage } from '../useConversation'
+import type { MessageAttachments } from './useMessageAttachments'
+import type { MessageBranch } from './useMessageBranch'
+import type { MessageDraft } from './useMessageDraft'
+
+export interface MessageSending {
+  sending: boolean
+  error: string | null
+  /** The branch the user must agree to before the message is sent. */
+  confirming: string | null
+  send: () => Promise<void>
+  confirm: () => Promise<void>
+  cancel: () => void
+  attach: (files: Iterable<File>) => void
+}
+
+/** Sends the message being written, or says why it could not be sent. */
+export function useMessageSending({
+  unavailable,
+  draft,
+  files,
+  git,
+  permission,
+  onSend
+}: {
+  /** The Conversation does not accept a message now. */
+  unavailable: boolean
+  draft: MessageDraft
+  files: MessageAttachments
+  git: MessageBranch | null
+  permission: ConversationPermission
+  onSend: SendMessage
+}): MessageSending {
+  // A second shortcut press can arrive before the sending state is drawn.
+  const inFlight = useRef(false)
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const unowned = git?.unowned ?? null
+
+  const submit = async (confirmedBranch: string | null): Promise<void> => {
+    if (unavailable || files.pending || inFlight.current) return
+    inFlight.current = true
+    setSending(true)
+    try {
+      const prompt = await convertHtmlToMarkdown(draft.getHtml())
+      if (!prompt.trim() && !files.ready.length) return
+      if (unowned && unowned !== confirmedBranch) return setConfirming(unowned)
+      const failure = await onSend(prompt.trim() || 'Please inspect the attached files.', {
+        permission,
+        branch: git?.branch ?? undefined,
+        confirmUnownedBranch: !!unowned,
+        attachments: files.ready
+      })
+      setError(failure)
+      if (!failure) draft.clear()
+    } catch {
+      setError('Message could not be sent.')
+    } finally {
+      inFlight.current = false
+      setSending(false)
+    }
+  }
+  const attach = (added: Iterable<File>): void => {
+    if (unavailable || inFlight.current) return
+    try {
+      files.queue.add(Array.from(added), files.policy)
+      setError(null)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not attach file.')
+    }
+  }
+  return {
+    sending,
+    error,
+    confirming,
+    send: () => submit(null),
+    confirm: () => {
+      setConfirming(null)
+      return submit(confirming)
+    },
+    cancel: () => setConfirming(null),
+    attach
+  }
+}

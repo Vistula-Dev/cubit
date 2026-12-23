@@ -1,0 +1,97 @@
+import { useEditor, type Editor } from '@tiptap/react'
+import StarterKit from '@tiptap/starter-kit'
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import { registerRichEditor } from '../workbench/useWorkbenchEditing'
+import { handleSendKey, pasteMarkdown } from './editorEvents'
+import { handleMarkdownTextInput } from './MarkdownTextInput'
+import { SkillMention } from './SkillMention'
+import type { SkillContext } from './useConversationSkills'
+
+export interface DescriptionEditorHandle {
+  getHTML: () => string
+  clear: () => void
+}
+
+export interface DescriptionEditorOptions {
+  editorRef?: Ref<DescriptionEditorHandle>
+  description: string
+  onDescriptionChange: (description: string) => void
+  label?: string
+  hideToolbar?: boolean
+  placeholder?: string
+  onSendShortcut?: () => void
+  parseMarkdownPaste?: boolean
+  skillContext?: SkillContext
+}
+
+/** The editor of one description, kept in step with the text its owner holds. */
+export function useDescriptionEditor({
+  editorRef,
+  description,
+  onDescriptionChange,
+  label,
+  hideToolbar,
+  placeholder,
+  onSendShortcut,
+  parseMarkdownPaste = false,
+  skillContext
+}: DescriptionEditorOptions): Editor | null {
+  const editorContent = useRef(description)
+  const sendShortcut = useRef(onSendShortcut)
+  useEffect(() => {
+    sendShortcut.current = onSendShortcut
+  }, [onSendShortcut])
+  const editor: Editor | null = useEditor({
+    content: description,
+    editorProps: {
+      attributes: {
+        class: 'min-h-24 cursor-text outline-none',
+        role: 'textbox',
+        spellcheck: 'true',
+        autocorrect: 'off',
+        ...(label ? { 'aria-label': label } : {}),
+        ...(placeholder ? { 'aria-placeholder': placeholder } : {})
+      },
+      handleTextInput: handleMarkdownTextInput,
+      handleKeyDown: (_view, event) =>
+        !!sendShortcut.current && handleSendKey(editor, event, sendShortcut.current),
+      handlePaste: (_view, event) =>
+        parseMarkdownPaste && pasteMarkdown(editor, event.clipboardData)
+    },
+    extensions: [
+      StarterKit.configure({
+        code: { HTMLAttributes: { spellcheck: 'false' } },
+        codeBlock: { HTMLAttributes: { spellcheck: 'false' } }
+      }),
+      ...(skillContext ? [SkillMention] : [])
+    ],
+    immediatelyRender: false,
+    onUpdate: ({ editor }) => {
+      editorContent.current = editor.getHTML()
+      onDescriptionChange(editorContent.current)
+    },
+    shouldRerenderOnTransaction: !hideToolbar
+  })
+
+  useEffect(() => (editor ? registerRichEditor(editor) : undefined), [editor])
+
+  useImperativeHandle(
+    editorRef,
+    () => ({
+      getHTML: () => editor?.getHTML() ?? editorContent.current,
+      clear: () => {
+        editor?.commands.clearContent()
+      }
+    }),
+    [editor]
+  )
+
+  useEffect(() => {
+    if (editor && description !== editorContent.current) {
+      editor.commands.setContent(description, { emitUpdate: false })
+      editorContent.current = description
+    }
+  }, [description, editor])
+
+  return editor
+}

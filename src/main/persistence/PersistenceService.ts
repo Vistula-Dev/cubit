@@ -5,20 +5,19 @@ import { AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
 import {
   appStateDocumentSchema,
   PERSISTENCE_SCHEMA_VERSION,
-  persistedAppStateSchema,
   type AppStateDocument,
   type PersistedAppState
 } from './schemas.ts'
 
-export type { PersistenceError, PersistenceResult } from './AtomicJsonFile'
-export type { PersistedAppState } from './schemas'
+export type { PersistenceError, PersistenceResult } from './AtomicJsonFile.ts'
+export type { PersistedAppState } from './schemas.ts'
 
 type SavedStateListener = (state: PersistedAppState, previous: PersistedAppState) => void
 
 export class PersistenceService {
   private readonly stateFile: AtomicJsonFile<AppStateDocument>
   private readonly userDataPath: string
-  private saveQueue: Promise<void> = Promise.resolve()
+  private queue: Promise<void> = Promise.resolve()
   private readonly savedListeners = new Set<SavedStateListener>()
 
   onSaved(listener: SavedStateListener): () => void {
@@ -74,7 +73,12 @@ export class PersistenceService {
     await rm(this.attachmentDirectory(conversationId), { recursive: true, force: true })
   }
 
+  /** Waits for pending saves, because Windows cannot replace a file that is being read. */
   async load(): Promise<PersistenceResult<PersistedAppState>> {
+    return this.enqueue(() => this.loadNow())
+  }
+
+  private async loadNow(): Promise<PersistenceResult<PersistedAppState>> {
     const result = await this.stateFile.read(this.emptyDocument())
     if (!result.ok) return result
 
@@ -91,34 +95,26 @@ export class PersistenceService {
     change: (state: PersistedAppState) => PersistenceResult<PersistedAppState>
   ): Promise<PersistenceResult<void>> {
     return this.enqueue(async () => {
-      const current = await this.load()
+      const current = await this.loadNow()
       if (!current.ok) return current
       const next = change(current.value)
       return next.ok ? this.saveNow(next.value, current.value) : next
     })
   }
 
-  private async enqueue(
-    operation: () => Promise<PersistenceResult<void>>
-  ): Promise<PersistenceResult<void>> {
-    const save = this.saveQueue.then(operation)
-    this.saveQueue = save.then(
+  private async enqueue<Result>(operation: () => Promise<Result>): Promise<Result> {
+    const result = this.queue.then(operation)
+    this.queue = result.then(
       () => undefined,
       () => undefined
     )
-    return save
+    return result
   }
 
   private async saveNow(
     state: PersistedAppState,
     previous: PersistedAppState
   ): Promise<PersistenceResult<void>> {
-    if (!persistedAppStateSchema.safeParse(state).success) {
-      return {
-        ok: false,
-        error: { code: 'invalid', message: 'Refusing to save invalid application state.' }
-      }
-    }
     const result = await this.stateFile.write({
       ...state,
       schemaVersion: PERSISTENCE_SCHEMA_VERSION

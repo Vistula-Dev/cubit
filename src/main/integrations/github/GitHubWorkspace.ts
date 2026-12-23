@@ -1,27 +1,18 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import type {
   GitHubApproval,
   GitHubCommit,
   GitHubBinding
 } from '../../../shared/integrations/github/contracts.ts'
 import { parseGitNumstat } from './parseGitNumstat.ts'
+import { git, parseGitHubRemote } from '../../repository/git.ts'
 import { GitHubError } from './GitHubError.ts'
 
-const execute = promisify(execFile)
-export interface GitHubRemote {
-  name: string
-  owner: string
-  repository: string
-}
-
-export function parseGitHubRemote(url: string): { owner: string; repository: string } | null {
-  const match =
-    /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?\/?$/.exec(
-      url
-    )
-  if (!match || ['.', '..'].includes(match[1]) || ['.', '..'].includes(match[2])) return null
-  return { owner: match[1], repository: match[2] }
+/** Remote commands fail rather than wait for credentials that nobody can type. */
+function remoteOptions(timeout = 120_000): { timeout: number; env: NodeJS.ProcessEnv } {
+  return {
+    timeout,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
+  }
 }
 
 export class GitHubWorkspace {
@@ -44,23 +35,23 @@ export class GitHubWorkspace {
   async remoteHead(cwd: string, target: string, branch: string): Promise<string | null> {
     try {
       const output = (
-        await execute('git', ['ls-remote', '--heads', '--', target, `refs/heads/${branch}`], {
+        await git(
           cwd,
-          windowsHide: true,
-          timeout: 30000,
-          maxBuffer: 1_000_000,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
-        })
-      ).stdout.trim()
+          ['ls-remote', '--heads', '--', target, `refs/heads/${branch}`],
+          remoteOptions(30_000)
+        )
+      ).trim()
       if (!output) return null
       const lines = output.split(/\r?\n/)
       const [commit, ref] = lines[0].split(/\s+/)
       if (lines.length !== 1 || ref !== `refs/heads/${branch}` || !/^[0-9a-f]{40,64}$/.test(commit))
         throw new Error('Invalid remote branch response.')
       return commit
-    } catch {
+    } catch (cause) {
       throw new GitHubError(
-        'Could not verify the remote branch. Check Git credentials, repository access, and network, then refresh. Local work is preserved.'
+        'Could not verify the remote branch. Check Git credentials, repository access, and network, then refresh. Local work is preserved.',
+        'failed',
+        { cause }
       )
     }
   }
@@ -72,8 +63,8 @@ export class GitHubWorkspace {
     baseCommit: string
   ): Promise<void> {
     try {
-      await execute(
-        'git',
+      await git(
+        cwd,
         [
           'push',
           '--porcelain',
@@ -82,45 +73,27 @@ export class GitHubWorkspace {
           target,
           `${baseCommit}:refs/heads/${branch}`
         ],
-        {
-          cwd,
-          windowsHide: true,
-          timeout: 120000,
-          maxBuffer: 1_000_000,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
-        }
+        remoteOptions()
       )
-    } catch {
+    } catch (cause) {
       throw new GitHubError(
-        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Refresh before retrying; local work is preserved.'
+        'Branch publication did not complete. Check Git credentials, push hooks, network, and whether this branch already exists. For HTTPS credentials, run gh auth setup-git. Refresh before retrying; local work is preserved.',
+        'failed',
+        { cause }
       )
     }
   }
 
   async git(cwd: string, args: string[]): Promise<string> {
     try {
-      return (
-        await execute('git', args, { cwd, windowsHide: true, timeout: 20000, maxBuffer: 2_000_000 })
-      ).stdout.trim()
-    } catch {
+      return (await git(cwd, args, { timeout: 20_000, maxBuffer: 2_000_000 })).trim()
+    } catch (cause) {
       throw new GitHubError(
-        'Git operation failed. Check the workspace, branch, and repository configuration.'
+        'Git operation failed. Check the workspace, branch, and repository configuration.',
+        'failed',
+        { cause }
       )
     }
-  }
-
-  async remotes(cwd: string, push = true): Promise<GitHubRemote[]> {
-    const names = (await this.git(cwd, ['remote'])).split(/\r?\n/).filter(Boolean)
-    const remotes: GitHubRemote[] = []
-    for (const name of names) {
-      const urls = (
-        await this.git(cwd, ['remote', 'get-url', ...(push ? ['--push'] : []), '--all', name])
-      ).split(/\r?\n/)
-      if (urls.length !== 1) continue
-      const repository = parseGitHubRemote(urls[0])
-      if (repository) remotes.push({ name, ...repository })
-    }
-    return remotes
   }
 
   async inspectBranch(
@@ -179,8 +152,8 @@ export class GitHubWorkspace {
 
   async push(cwd: string, approval: GitHubApproval): Promise<void> {
     try {
-      await execute(
-        'git',
+      await git(
+        cwd,
         [
           'push',
           '--porcelain',
@@ -188,17 +161,13 @@ export class GitHubWorkspace {
           approval.binding.remote,
           `${approval.headCommit}:refs/heads/${approval.branch}`
         ],
-        {
-          cwd,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
-          windowsHide: true,
-          timeout: 120000,
-          maxBuffer: 1_000_000
-        }
+        remoteOptions()
       )
-    } catch {
+    } catch (cause) {
       throw new GitHubError(
-        'Push did not complete. Check Git credentials, local push hooks, network, and non-fast-forward changes. For GitHub CLI HTTPS credentials, run gh auth setup-git. The remote may already have received the commit; refresh before retrying. Cubit never force-pushes.'
+        'Push did not complete. Check Git credentials, local push hooks, network, and non-fast-forward changes. For GitHub CLI HTTPS credentials, run gh auth setup-git. The remote may already have received the commit; refresh before retrying. Cubit never force-pushes.',
+        'failed',
+        { cause }
       )
     }
   }

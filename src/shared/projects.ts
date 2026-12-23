@@ -1,13 +1,17 @@
 import { z } from 'zod'
+import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { repositoryNameSchema } from './repositoryCreation.ts'
-import { executionInputSchema } from './executionInput.ts'
-import { projectCheckSchema } from './checks.ts'
-import { workItemLifecycleStates } from './workItemLifecycle.ts'
-import { workItemTimelineEntrySchema } from './workItemTimeline.ts'
-import { implementationRunSchema } from './implementationRuns.ts'
+import { executionInputSchema } from './ideas/executionInput.ts'
+import { projectCheckSchema } from './workItems/checks.ts'
+import { workItemLifecycleStates } from './workItems/workItemLifecycle.ts'
+import { workItemTimelineEntrySchema } from './workItems/workItemTimeline.ts'
+import { runSchema } from './workItems/runs.ts'
 import { skillPresetSchema } from './skillMethods.ts'
-import { externalTaskSchema, taskSourceBindingSchema } from './taskSources.ts'
-import { publicationOutcomeSchema } from './integrations/clickup/publication.ts'
+import {
+  externalTaskSchema,
+  taskSourceBindingSchema
+} from './integrations/taskSources/externalTask.ts'
+import { publicationOutcomeSchema } from './integrations/taskSources/publication.ts'
 
 export const projectSchema = z
   .object({
@@ -30,7 +34,7 @@ export const projectSchema = z
       .optional()
   })
   .strict()
-export type ProjectData = z.infer<typeof projectSchema>
+export type Project = z.infer<typeof projectSchema>
 
 export const planningStageResultSchema = z
   .object({ content: z.string().max(1_000_000), acceptedAt: z.iso.datetime().nullable() })
@@ -72,8 +76,8 @@ export const workItemSchema = z
     promotion: conversationPromotionSchema.nullable().default(null),
     manualPlanningResult: planningStageResultSchema.nullable().default(null),
     workspace: workItemWorkspaceSchema.nullable().default(null),
-    implementationRuns: z.array(implementationRunSchema).default([]),
-    reviewRuns: z.array(implementationRunSchema).default([]),
+    implementationRuns: z.array(runSchema).default([]),
+    reviewRuns: z.array(runSchema).default([]),
     externalTask: externalTaskSchema.optional(),
     taskSourceHistory: z.array(externalTaskSchema).optional(),
     clickUpPublication: publicationOutcomeSchema.optional(),
@@ -106,19 +110,6 @@ const workItemFields = workItemSchema.omit({
   clickUpPublication: true,
   githubIssuePublication: true
 })
-const stateReply = {
-  projects: z.array(projectSchema),
-  workItems: z.array(workItemSchema)
-}
-
-export const workItemStartingStates = [
-  'draft',
-  'planning',
-  'implementing',
-  'review',
-  'completed'
-] as const
-
 export const projectRequestSchema = z.discriminatedUnion('action', [
   projectSchema
     .omit({
@@ -138,7 +129,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('createWorkItem'),
       projectId: z.uuid(),
-      lifecycleState: z.enum(workItemStartingStates).default('draft')
+      lifecycleState: z.enum(workItemLifecycleStates).default('draft')
     })
     .extend(workItemFields.shape)
     .strict(),
@@ -147,15 +138,6 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .extend(workItemFields.shape)
     .strict(),
   z.object({ action: z.literal('deleteWorkItem'), workItemId: z.uuid() }).strict(),
-  z.object({ action: z.literal('resetWorkItem'), workItemId: z.uuid() }).strict(),
-  z.object({ action: z.literal('acceptImplementationPlan'), workItemId: z.uuid() }).strict(),
-  z
-    .object({
-      action: z.literal('rejectImplementationPlan'),
-      workItemId: z.uuid(),
-      comment: z.string().trim().min(1).max(100_000)
-    })
-    .strict(),
   z
     .object({
       action: z.literal('moveWorkItem'),
@@ -166,23 +148,28 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('state') }).strict()
 ])
+export type CreateProjectRequest = Extract<ProjectRequest, { action: 'create' }>
 export type CreateWorkItemRequest = Extract<ProjectRequest, { action: 'createWorkItem' }>
 
 export type ProjectRequest = z.infer<typeof projectRequestSchema>
 
-export const projectReplySchema = z.discriminatedUnion('ok', [
-  z
-    .object({
-      ok: z.literal(true),
-      project: projectSchema.nullable().optional(),
-      ...stateReply
-    })
-    .strict(),
-  z.object({ ok: z.literal(false), error: z.string().min(1).max(300) }).strict()
-])
-export type ProjectReply = z.infer<typeof projectReplySchema>
+const projectReplies = {
+  success: { projects: z.array(projectSchema), workItems: z.array(workItemSchema) },
+  failure: {},
+  actions: { create: { project: projectSchema }, edit: { project: projectSchema } }
+} satisfies ReplyContract
+export type ProjectReply<Action extends ProjectRequest['action'] = ProjectRequest['action']> =
+  ActionReply<typeof projectReplies, Action>
+export function projectReplySchema<Request extends { action: string }>(
+  request: Request
+): z.ZodType<ActionReply<typeof projectReplies, Request['action']>> {
+  return replySchemaFor(projectReplies, request)
+}
 
 export interface ProjectAPI {
-  request: (request: ProjectRequest) => Promise<ProjectReply>
+  request: <Request extends ProjectRequest>(
+    request: Request
+  ) => Promise<ProjectReply<Request['action']>>
   selectRepository: () => Promise<string | null>
+  onChanged: (listener: (reply: ProjectReply<'state'>) => void) => () => void
 }

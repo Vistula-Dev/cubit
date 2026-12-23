@@ -68,6 +68,8 @@ export function DismissibleErrorNotice({
   dismissLabel?: string
 }): React.JSX.Element | null {
   const [dismissed, setDismissed] = useState<string | null>(null)
+  // Once the error clears, the same message is news again.
+  if (!message && dismissed) setDismissed(null)
   if (!message || dismissed === message) return null
   return (
     <GlobalNotice

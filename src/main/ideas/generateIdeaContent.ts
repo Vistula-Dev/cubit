@@ -1,20 +1,24 @@
+import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { z } from 'zod'
-import { CodexConversation, type CodexConnection } from '../conversations/CodexConversation.ts'
-import type { ConversationModelTarget, ConversationRecord } from '../../shared/conversations.ts'
-import type { Idea, IdeaSource } from '../../shared/ideas.ts'
-import { methodInputs, type SkillMethod } from '../../shared/skillMethods.ts'
+import { RuntimeConversation } from '../conversations/RuntimeConversation.ts'
+import type { ConnectRuntime } from '../providers/RuntimeConnection.ts'
+import type { ActiveGeneration } from './ActiveGeneration.ts'
+import type { ConversationRecord } from '../../shared/conversations.ts'
+import type { Idea, IdeaSource } from '../../shared/ideas/ideas.ts'
+import type { SkillMethod } from '../../shared/skillMethods.ts'
 
 export interface IdeaGenerationInput {
   idea: Idea
   conversations: ConversationRecord[]
   cwd: string
   target: ConversationModelTarget
-  connect: (signal: AbortSignal, target: ConversationModelTarget | null) => Promise<CodexConnection>
+  connect: ConnectRuntime
   method?: SkillMethod
-  generator?: CodexConversation
+  generator?: RuntimeConversation
   validateMethod?: () => Promise<void>
-  setActiveGenerator?: (generator: CodexConversation | undefined) => void
-  assertActive?: () => void
+  /** Learns which agent works now and refuses to go on once the user cancelled. */
+  active?: ActiveGeneration
   contextTokens?: number | null
 }
 
@@ -82,77 +86,76 @@ export const ideaPromptRetryReserveBytes = 512
 /** A response the provider can correct; thrown inside the retry loop to request another attempt. */
 export class InvalidIdeaResponse extends Error {}
 
+export interface IdeaPrompt<Result> {
+  prompt: string
+  /** Names the step in messages. */
+  stage: string
+  /** Uses the prepared agent and its method. Earlier steps get an agent of their own. */
+  final?: boolean
+  /** Throws `InvalidIdeaResponse` to ask the agent again. */
+  validate?: (result: Result) => void
+}
+
 export async function runIdeaPrompt<T extends z.ZodType>(
   input: IdeaGenerationInput,
   schema: T,
-  prompt: string,
-  stage: string,
-  final = false,
-  validate?: (result: z.output<T>) => void
+  { prompt, stage, final, validate }: IdeaPrompt<z.output<T>>
 ): Promise<z.output<T>> {
   let feedback = ''
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 1; ; attempt++) {
     try {
       const request = feedback
         ? prompt.replace('\nContext:\n', () => `${feedback}\nContext:\n`)
         : prompt
-      const result = await runIdeaPromptOnce(input, schema, request, stage, final)
+      const result = await runIdeaPromptOnce(input, schema, { prompt: request, stage, final })
       validate?.(result)
       return result
     } catch (error) {
       if (!(error instanceof InvalidIdeaResponse)) throw error
-      if (attempt === 2)
-        throw new Error(`${stage}: Invalid response after 3 attempts. ${error.message}`)
+      if (attempt === 3)
+        throw new UserFacingError(`${stage}: Invalid response after 3 attempts. ${error.message}`)
       feedback = `\nThe previous response was invalid: ${error.message.slice(0, 120)} Return a complete JSON object matching the schema exactly.`
     }
   }
-  throw new Error(`${stage}: Could not generate a valid response.`)
 }
 
 async function runIdeaPromptOnce<T extends z.ZodType>(
   input: IdeaGenerationInput,
   schema: T,
-  prompt: string,
-  stage: string,
-  final = false
+  { prompt, stage, final }: IdeaPrompt<z.output<T>>
 ): Promise<z.output<T>> {
   const generator =
     final && input.generator
       ? input.generator
-      : new CodexConversation(null, () => {}, undefined, input.target)
-  input.assertActive?.()
-  input.setActiveGenerator?.(generator)
+      : new RuntimeConversation(null, () => {}, undefined, input.target)
+  input.active?.assertActive()
+  if (input.active) input.active.generator = generator
   const timer = setTimeout(() => void generator.stop('Timed out after 90 seconds.'), 90_000)
   timer.unref()
   try {
-    await generator.send(
+    await generator.send({
       prompt,
-      input.cwd,
-      input.connect,
-      final ? methodInputs(input.method) : [],
-      undefined,
-      {
-        method: final ? input.method : undefined,
-        validateMethod: final ? input.validateMethod : undefined,
-        promptOrigin: 'injected',
-        permission: 'restricted',
-        newAttempt: true,
-        developerInstructions:
-          'Synthesize supplied discussion only. Do not use tools, write files, implement changes, publish, or cause external side effects. Produce suggestions for human review; never adopt decisions, answer questions, or mark specifications reviewed.'
-      }
-    )
+      cwd: input.cwd,
+      connect: input.connect,
+      ...(final ? { method: input.method, validateMethod: input.validateMethod } : {}),
+      promptOrigin: 'injected',
+      permission: 'restricted',
+      newAttempt: true,
+      developerInstructions:
+        'Synthesize supplied discussion only. Do not use tools, write files, implement changes, publish, or cause external side effects. Produce suggestions for human review; never adopt decisions, answer questions, or mark specifications reviewed.'
+    })
     try {
       // A cancellation requested before the turn became active could not stop it.
-      input.assertActive?.()
+      input.active?.assertActive()
     } catch (error) {
       await generator.stop('Idea generation was cancelled.')
       throw error
     }
     await generator.whenFinished()
-    input.assertActive?.()
+    input.active?.assertActive()
     const turn = generator.projection().turns.at(-1)
     if (turn?.status !== 'completed')
-      throw new Error(turn?.error ?? 'The provider did not complete the request.')
+      throw new UserFacingError(turn?.error ?? 'The provider did not complete the request.')
     let parsed: unknown
     try {
       parsed = JSON.parse(generator.finalAssistantText)
@@ -178,14 +181,12 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
     }
     return result.data
   } catch (error) {
-    input.assertActive?.()
+    input.active?.assertActive()
     if (error instanceof InvalidIdeaResponse) throw error
-    throw new Error(
-      `${stage}: ${error instanceof Error ? error.message : 'The provider request failed.'}`
-    )
+    throw new UserFacingError(`${stage}: ${userMessage(error, 'The provider request failed.')}`)
   } finally {
     clearTimeout(timer)
-    input.setActiveGenerator?.(undefined)
+    if (input.active) input.active.generator = undefined
     generator.dispose()
   }
 }
@@ -201,7 +202,7 @@ export function validateDiscussionSources(
       ?.turns.find(({ id }) => id === source.turnId)
     const message = turn?.messages.find(({ id }) => id === source.messageId)
     if (turn?.status !== 'completed' || !message || (role && message.role !== role))
-      throw new Error(
+      throw new UserFacingError(
         'Generated evidence must reference completed messages in this Idea; answers must cite human messages.'
       )
   }
@@ -214,20 +215,23 @@ export async function generateIdeaContent<T extends z.ZodType>(
   instructions: string
 ): Promise<z.output<T>> {
   const context = ideaContext(input)
-  if (!context.messages.length) throw new Error('Discuss your Idea before extracting content.')
+  if (!context.messages.length)
+    throw new UserFacingError('Discuss your Idea before extracting content.')
   if (JSON.stringify(context).length > 90_000)
-    throw new Error('This Idea exceeds the current generation limit. Your discussion is preserved.')
-  try {
-    return await runIdeaPromptOnce(
-      input,
-      schema,
-      ideaPrompt(schema, task, instructions, context),
-      'Idea content generation',
-      true
+    throw new UserFacingError(
+      'This Idea exceeds the current generation limit. Your discussion is preserved.'
     )
+  try {
+    return await runIdeaPromptOnce(input, schema, {
+      prompt: ideaPrompt(schema, task, instructions, context),
+      stage: 'Idea content generation',
+      final: true
+    })
   } catch (error) {
     if (error instanceof InvalidIdeaResponse)
-      throw new Error('The agent returned invalid content. Retry extracting from discussion.')
+      throw new UserFacingError(
+        'The agent returned invalid content. Retry extracting from discussion.'
+      )
     throw error
   }
 }

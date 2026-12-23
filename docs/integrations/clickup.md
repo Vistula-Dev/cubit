@@ -24,7 +24,7 @@ Refresh is explicit, through Refresh ClickUp board or Refresh task. There is no 
 
 ClickUp owns the linked title, priority, assignees, and business status. Cubit keeps the accepted Work Item description, specification input, lifecycle, and execution. The shared-description editor displays the cached ClickUp description; explicit uploads affect ClickUp, while the accepted local scope stays separate below. Changed remote descriptions become pending scope proposals with their baseline and accepted revision. Resolve one explicitly: attach it to the source Idea (Idea-backed Work Items) for specification amendment, review, and the existing impact/follow-up flow; create a follow-up draft Work Item (other Work Items); restore the previous description in ClickUp through a reviewed edit; or dismiss it. None of these changes accepted input or an active attempt. Remote Done/cancelled never accepts, starts, commits, merges, or deletes local work.
 
-Use Upload ClickUp changes for reviewed title/description/status edits, or Save metadata for priority and comma-separated assignee IDs. Approved commands are persisted before network access, survive restart, and show pending/error/conflict state. Retry approved edit reads current values before writing only changed fields, then reads again. A conflicting command must be discarded and reviewed again against fresh data. Unsubmitted editor drafts still use the existing tab-close guard.
+Edit the title, description, status, priority, assignees, and due date in one draft, then send them all with Upload ClickUp task changes. Approved commands are persisted before network access, survive restart, and show pending/error/conflict state. Retry approved edit reads current values before writing only changed fields, then reads again. A conflicting command must be discarded and reviewed again against fresh data. Unsubmitted editor drafts still use the existing tab-close guard.
 
 Edit approval is bound to the exact task/account/List association, so a stale editor cannot update a replacement link. A task/Project refresh only applies mappings in that scope. Mapped writes use the previously confirmed status as their baseline, retain conflicting/offline commands, and never run over another pending edit. Discarding a mapped command keeps the remote status for that lifecycle event.
 
@@ -38,7 +38,7 @@ Publication previews show the title, portable scope content, separately recorded
 
 Before each create, Cubit persists an operation identity, immutable preview, and uncertain outcome on the Work Item. A stable marker in the generated description lets Reconcile publication search all accessible destination pages, including closed/archived tasks. Repeated/concurrent requests reuse the intent. Exactly one marker match can restore an association; zero/multiple matches require manual reconciliation and never trigger another create. Use a verified existing task ID to resolve ambiguity. If creation never reached ClickUp, manually create the task with the retained reviewed content/marker, then associate its ID. Partial batch successes remain published. No remote task is deleted to compensate failures.
 
-The public `previewPublish`, `publish`, `reconcilePublication`, `previewLink`, `link`, `refresh`, `edit`, `retryEdit`, `discardEdit`, and `unlink` commands provide the seam for later specification/delivery integration. `ClickUpReply.publications` exposes durable per-item outcomes; no second identity map is needed.
+`ClickUpReply.publications` exposes durable per-item outcomes; no second identity map is needed.
 
 ## Ideas, blockers, and delivery evidence
 
@@ -60,7 +60,7 @@ Use a disposable ClickUp List and task, and a test GitHub repository for externa
 8. Configure native GitHub integration as above. Accept implementation, review/push, and create a PR whose preview includes the task reference. Verify the PR appears in the ClickUp task's native GitHub panel. Cubit does not merge it automatically.
 9. Optional fallback: enable PR comments, link a PR, and verify exactly one ClickUp comment after repeated refreshes.
 
-Automated checks: `pnpm check` and `pnpm build`. Focused suites: `pnpm exec jest --runInBand tests/clickup.jest.ts tests/clickupPublication.jest.ts`, `node --test tests/publicationDescription.test.ts`, and `pnpm exec playwright test e2e/electron.spec.ts --grep ClickUp`. The publication journey uses the real service and persistence with fake HTTP and credential encryption, without contacting real ClickUp/GitHub accounts.
+Automated checks: `pnpm check` and `pnpm build`. Focused suites: `node --test tests/main/integrations/clickup/clickup.test.ts tests/main/integrations/clickup/clickupPublication.test.ts tests/main/integrations/taskSources/publicationDescription.test.ts`, and `pnpm exec playwright test e2e/taskSources.spec.ts --grep ClickUp`. The publication journey uses the real service and persistence with fake HTTP and credential encryption, without contacting real ClickUp/GitHub accounts.
 
 ## POC limits
 

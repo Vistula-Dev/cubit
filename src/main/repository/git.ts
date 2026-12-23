@@ -1,0 +1,85 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { errorCode } from '../errorCode.ts'
+import { UserFacingError } from '../UserFacingError.ts'
+
+const executeFile = promisify(execFile)
+
+/** Runs one Git command and returns its output. */
+export async function git(
+  cwd: string,
+  args: string[],
+  options: {
+    env?: NodeJS.ProcessEnv
+    maxBuffer?: number
+    timeout?: number
+    signal?: AbortSignal
+  } = {}
+): Promise<string> {
+  return (await executeFile('git', args, { cwd, windowsHide: true, ...options })).stdout
+}
+
+export async function currentBranch(cwd: string): Promise<string> {
+  return (await git(cwd, ['branch', '--show-current'])).trim()
+}
+
+export async function headCommit(cwd: string): Promise<string> {
+  return (await git(cwd, ['rev-parse', 'HEAD'])).trim()
+}
+
+export async function localBranches(cwd: string): Promise<string[]> {
+  return (await git(cwd, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']))
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
+}
+
+/** Whether a branch or commit contains the base commit or the tip of the base branch. */
+export async function descendsFrom(cwd: string, base: string, branch: string): Promise<boolean> {
+  try {
+    await git(cwd, ['merge-base', '--is-ancestor', base, branch])
+    return true
+  } catch (error) {
+    // Git exits with 1 for "no" and with 128 when a commit is missing, which is not contained either.
+    const code = errorCode(error)
+    if (code === 1 || code === 128) return false
+    throw error
+  }
+}
+
+export interface GitHubRemote {
+  name: string
+  owner: string
+  repository: string
+}
+
+export function parseGitHubRemote(url: string): { owner: string; repository: string } | null {
+  const match =
+    /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+?)(?:\.git)?\/?$/.exec(
+      url
+    )
+  if (!match || ['.', '..'].includes(match[1]) || ['.', '..'].includes(match[2])) return null
+  return { owner: match[1], repository: match[2] }
+}
+
+/** The remotes of a repository that lead to exactly one GitHub repository. */
+export async function gitHubRemotes(cwd: string, push = true): Promise<GitHubRemote[]> {
+  const lines = async (args: string[]): Promise<string[]> =>
+    (await git(cwd, args, { timeout: 20_000 })).split(/\r?\n/).filter(Boolean)
+  try {
+    const remotes: GitHubRemote[] = []
+    for (const name of await lines(['remote'])) {
+      const urls = await lines(['remote', 'get-url', ...(push ? ['--push'] : []), '--all', name])
+      const repository = urls.length === 1 ? parseGitHubRemote(urls[0]) : null
+      if (repository) remotes.push({ name, ...repository })
+    }
+    return remotes
+  } catch (error) {
+    throw new UserFacingError(
+      'Git remotes could not be read. Check the repository configuration.',
+      {
+        cause: error
+      }
+    )
+  }
+}

@@ -1,5 +1,5 @@
 import { Button, Group, Modal, Stack, Text } from '@mantine/core'
-import { githubButtonClass, githubSecondaryButtonClass } from './useGitHub'
+import { buttonClass, secondaryClass } from '../../components/controlClasses'
 
 export function GitHubReviewOverrideModal({
   onClose,
@@ -25,10 +25,10 @@ export function GitHubReviewOverrideModal({
           a PR may include unresolved findings or unchecked requirements. Continue without review?
         </Text>
         <Group justify="flex-end">
-          <Button className={githubSecondaryButtonClass} onClick={onClose}>
+          <Button className={secondaryClass} onClick={onClose}>
             Cancel
           </Button>
-          <Button className={githubButtonClass} onClick={onConfirm}>
+          <Button className={buttonClass} onClick={onConfirm}>
             Continue without review
           </Button>
         </Group>

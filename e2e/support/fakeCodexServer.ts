@@ -1,0 +1,246 @@
+import { createHash } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { promptTasks } from '../../src/main/conversations/prompts/promptTasks.ts'
+import { reviewConversationInstructions } from '../../src/main/conversations/prompts/reviewConversationPrompt.ts'
+import { FakeRefusal, serveFakeCodex, type FakeTurn } from '../../tests/support/fakeCodex.ts'
+import {
+  draftBreakdown,
+  draftSpecification,
+  evidenceFor,
+  latestUserMessage,
+  projectDefaults,
+  type IdeaEvidence
+} from '../../tests/support/fakes/ideaReplies.ts'
+
+const home = process.env.USERPROFILE!
+const skillPath = (name: string): string => join(home, 'skills', name, 'SKILL.md')
+const citation = (...sources: string[]): string =>
+  `\uE200${['cite', ...sources].join('\uE202')}\uE201`
+const citedSources = citation('turn0search0', 'turn0search1')
+const citationAnswer = `Search evidence ${citedSources} and ${citation('turn0search2')}.\n\n\`${citedSources}\``
+
+function searchResults(): object[] {
+  let origin = 'https://example.com'
+  try {
+    origin = readFileSync(join(home, 'citation-icon-origin'), 'utf8')
+  } catch {
+    // Only the citation tests serve their own icons.
+  }
+  return [
+    {
+      ref_id: 'turn0search0',
+      title: 'First source with a very long title that should be truncated in the citation pill',
+      url: `${origin}/first`
+    },
+    { ref_id: 'turn0search1', title: 'Second source', url: 'http://127.0.0.1:1/second' },
+    { ref_id: 'turn0search2', title: 'Unsafe source', url: 'javascript:alert(1)' }
+  ]
+}
+
+const searchItem = (): Record<string, unknown> => ({
+  type: 'webSearch',
+  id: 'web-search',
+  results: searchResults()
+})
+
+function skillReference(name: string): string {
+  const identity = createHash('sha256')
+    .update(JSON.stringify(['repo', skillPath(name)]))
+    .digest('hex')
+  return `$${name}@${identity}`
+}
+
+/** A Turn that starts with a skill must name each skill natively and in its text. */
+function requireNativeSkills({ prompt, params }: FakeTurn): void {
+  if (!prompt.startsWith('$review')) return
+  const names = prompt.includes('$docs') ? ['review', 'docs'] : ['review']
+  const [review, ...others] = names.map(skillReference)
+  const expected = [
+    ...names.map((name) => ({ type: 'skill', name, path: skillPath(name) })),
+    { type: 'text', text: [review, 'inspect this', ...others].join(' ') }
+  ]
+  if (JSON.stringify(params.input) !== JSON.stringify(expected))
+    throw new FakeRefusal('wrong skill input')
+}
+
+function discoveries(evidence: IdeaEvidence): object {
+  const latest = latestUserMessage(evidence)
+  const suggested = [{ text: 'Which format?', blocking: true, sources: [latest.source] }]
+  if (evidence.title === 'Question controls')
+    suggested.push({ text: 'Which theme?', blocking: false, sources: [latest.source] })
+  const known = new Set(evidence.questions.map(({ text }) => text))
+  const unanswered = evidence.questions.filter((question) => !question.answer)
+  return {
+    title: 'Action color discovery',
+    objective: 'Use the agreed action color',
+    findings: [{ text: `Decision: ${latest.text}`, sources: [latest.source] }],
+    questions: suggested.filter(({ text }) => !known.has(text)),
+    answers: latest.text.includes('JSON')
+      ? unanswered.map(({ id }) => ({ questionId: id, answer: 'JSON', sources: [latest.source] }))
+      : []
+  }
+}
+
+function ideaReply(prompt: string): string | null {
+  const project = evidenceFor(promptTasks.projectDefaults, prompt)
+  if (project)
+    return latestUserMessage(project).text === 'FAIL_PROJECT'
+      ? 'invalid JSON'
+      : JSON.stringify(projectDefaults)
+  const breakdown = evidenceFor(promptTasks.breakdown, prompt)
+  if (breakdown)
+    return JSON.stringify(
+      draftBreakdown(breakdown, {
+        title: 'Deliver action indicators',
+        objective: breakdown.currentSpecification!.intendedBehavior,
+        criterion: 'Indicators use the reviewed color'
+      })
+    )
+  const discussion = evidenceFor(promptTasks.discoveries, prompt)
+  if (discussion) return JSON.stringify(discoveries(discussion))
+  const specification = evidenceFor(promptTasks.specification, prompt)
+  if (!specification) return null
+  return JSON.stringify(
+    latestUserMessage(specification).text === 'FAIL_SPECIFICATION'
+      ? { problem: 42 }
+      : draftSpecification(specification)
+  )
+}
+
+let workspace = ''
+let reviewing = false
+const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
+
+function reply(prompt: string): string {
+  if (prompt === 'WEB_CITATIONS') return citationAnswer
+  if (prompt.startsWith('PLAN_RESPONSE:')) return prompt.slice('PLAN_RESPONSE:'.length)
+  if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
+  const generated = ideaReply(prompt)
+  if (generated) return generated
+  if (prompt.startsWith('Generate concise pull-request summaries'))
+    return JSON.stringify({ implementation: 'Adds the example.', review: 'No Review ran.' })
+  if (!reviewing) return 'Retained response'
+  const status = prompt.includes('No implementation changes remain') ? 'none' : 'required'
+  return `Retained response\n\n<!-- cubit-review-changes: ${status} -->`
+}
+
+/** When the answer and the end of a Turn arrive, in milliseconds after it starts. */
+function timing(prompt: string): { answer: number; end: number } {
+  if (prompt.includes('MENU_WAIT')) return { answer: 500, end: 60_000 }
+  if (prompt.startsWith(promptTasks.implementation)) return { answer: 1000, end: 2000 }
+  const slowDraft = evidenceFor(promptTasks.specification, prompt)?.title === 'Discussed color'
+  return slowDraft ? { answer: 2500, end: 2700 } : { answer: 500, end: 700 }
+}
+
+function implement(turn: FakeTurn): NodeJS.Timeout {
+  writeFileSync(join(workspace, `implemented-${turn.number}.txt`), 'done')
+  return setTimeout(
+    () =>
+      turn.completeItem({
+        type: 'commandExecution',
+        id: `check-${turn.number}`,
+        command: 'pnpm test',
+        cwd: '.',
+        status: 'completed',
+        commandActions: [],
+        aggregatedOutput: 'pass',
+        exitCode: 0,
+        durationMs: 1
+      }),
+    300
+  )
+}
+
+function runTurn(turn: FakeTurn): void {
+  const { prompt } = turn
+  const { answer, end } = timing(prompt)
+  const text = reply(prompt)
+  const timers = [
+    setTimeout(() => turn.delta(text), answer),
+    setTimeout(() => {
+      running.delete(turn.id)
+      turn.finish()
+    }, end)
+  ]
+  if (prompt === 'WEB_CITATIONS')
+    timers.push(setTimeout(() => turn.completeItem(searchItem()), 100))
+  if (prompt.startsWith(promptTasks.implementation)) timers.push(implement(turn))
+  running.set(turn.id, { turn, timers })
+}
+
+const installedSkills = [
+  { name: 'review', description: 'Review this change', folder: 'review', scope: 'repo' },
+  { name: 'ask-matt', description: 'Ask Matt about this code', folder: 'ask-matt', scope: 'repo' },
+  { name: 'docs', description: 'Write documentation', folder: 'docs', scope: 'repo' },
+  {
+    name: 'suite:template-with-a-long-skill-name',
+    description: 'Requires a missing runtime capability',
+    folder: 'blocked',
+    scope: 'user'
+  }
+] as const
+
+const models = [
+  {
+    model: 'fake-model',
+    displayName: 'Fake Model',
+    inputModalities: ['text', 'image'],
+    supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+    defaultReasoningEffort: 'low'
+  },
+  {
+    model: 'text-model',
+    displayName: 'Text Only',
+    inputModalities: ['text'],
+    supportedReasoningEfforts: []
+  }
+]
+
+function rateLimits(): object {
+  const now = Math.floor(Date.now() / 1000)
+  return {
+    primary: { usedPercent: 14, windowDurationMins: 300, resetsAt: now + 7200 },
+    secondary: { usedPercent: 2, windowDurationMins: 10_080, resetsAt: now + 604_800 }
+  }
+}
+
+function openThread(params: { cwd: string; developerInstructions?: string }): void {
+  workspace = params.cwd
+  reviewing = params.developerInstructions?.includes(reviewConversationInstructions) ?? false
+}
+
+// Local model providers must stay unavailable, so the tests never reach a real one.
+if (process.argv.some((argument) => argument.startsWith('model_providers.'))) process.exit(2)
+
+serveFakeCodex({
+  skills: () =>
+    installedSkills.map(({ folder, ...skill }) => ({
+      ...skill,
+      path: skillPath(folder),
+      enabled: true
+    })),
+  startThread: openThread,
+  resumeThread: openThread,
+  acceptTurn: requireNativeSkills,
+  runTurn,
+  interruptTurn({ turnId }) {
+    const interrupted = running.get(turnId)
+    interrupted?.timers.forEach(clearTimeout)
+    running.delete(turnId)
+    // The answer to the interrupt request comes first.
+    setImmediate(() => interrupted?.turn.finish('interrupted'))
+  },
+  methods: {
+    'thread/read': () => ({
+      thread: {
+        turns: [
+          { items: [searchItem(), { type: 'agentMessage', id: 'answer', text: citationAnswer }] }
+        ]
+      }
+    }),
+    'account/read': () => ({ account: { type: 'test' }, requiresOpenaiAuth: true }),
+    'account/rateLimits/read': () => ({ rateLimits: rateLimits() }),
+    'model/list': () => ({ data: models, nextCursor: null })
+  }
+})

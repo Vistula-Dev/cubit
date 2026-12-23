@@ -1,10 +1,12 @@
+import { errorCode } from '../../errorCode.ts'
 import { z } from 'zod'
 import { GitHubError } from './GitHubError.ts'
 import { execFile } from 'node:child_process'
 import { redactDiagnostic } from '../../diagnostics/redact.ts'
 import {
   githubAccountSchema,
-  type GitHubAccount
+  type GitHubAccount,
+  type GitHubBinding
 } from '../../../shared/integrations/github/contracts.ts'
 
 export type GitHubCommand = (args: string[], input?: string) => Promise<string>
@@ -20,7 +22,7 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
           resolve(stdout)
           return
         }
-        const code = (error as NodeJS.ErrnoException).code
+        const code = errorCode(error)
         if (code === 'ENOENT')
           reject(
             new GitHubError(
@@ -44,7 +46,10 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
             new GitHubError(
               typeof detail === 'string' && detail
                 ? `GitHub CLI request failed: ${detail.slice(0, 2000)}`
-                : 'GitHub CLI request failed. Check network, repository access, and rate limits, then retry.'
+                : 'GitHub CLI request failed. Check network, repository access, and rate limits, then retry.',
+              error.killed || /error connecting to|no such host|dial tcp/i.test(stderr)
+                ? 'offline'
+                : 'failed'
             )
           )
         }
@@ -79,8 +84,38 @@ export const remotePullRequestSchema = z.object({
 })
 export type RemotePullRequest = z.infer<typeof remotePullRequestSchema>
 
+export function repositoryPath({ owner, repository }: GitHubBinding): string {
+  return `/repos/${owner}/${repository}`
+}
+
+export function assertWritable({ permissions }: z.infer<typeof remoteRepositorySchema>): void {
+  if (permissions?.push === false)
+    throw new GitHubError(
+      'Your GitHub account cannot push to this repository. Choose another repository or ask its owner for access.'
+    )
+}
+
+export function assertPullRequest(
+  pr: RemotePullRequest,
+  binding: GitHubBinding,
+  branch: string
+): void {
+  if (
+    pr.head.repo?.id !== binding.repositoryId ||
+    pr.base.repo.id !== binding.repositoryId ||
+    pr.head.ref !== branch
+  )
+    throw new GitHubError(
+      'The pull request does not belong to this Work Item’s repository and branch.'
+    )
+}
+
 export class GitHubClient {
-  constructor(private readonly execute: GitHubCommand = executeGitHub) {}
+  private readonly execute: GitHubCommand
+
+  constructor(execute: GitHubCommand = executeGitHub) {
+    this.execute = execute
+  }
 
   async status(): Promise<{
     cliStatus: 'missing' | 'signed-out' | 'connected'
@@ -94,7 +129,7 @@ export class GitHubClient {
       })
       return { cliStatus: 'connected', account: await this.account() }
     } catch (error) {
-      if (error instanceof GitHubError && error.kind !== 'failed')
+      if (error instanceof GitHubError && (error.kind === 'missing' || error.kind === 'signed-out'))
         return { cliStatus: error.kind, account: null }
       throw error
     }
@@ -144,13 +179,13 @@ export class GitHubClient {
 
   private parse<T>(output: string, schema: z.ZodType<T>): T {
     try {
-      const parsed = schema.safeParse(JSON.parse(output))
-      if (!parsed.success)
-        throw new GitHubError('GitHub returned an unexpected response. Retry later.')
-      return parsed.data
-    } catch (error) {
-      if (error instanceof GitHubError) throw error
-      throw new GitHubError('GitHub CLI returned an unexpected response. Refresh and retry.')
+      return schema.parse(JSON.parse(output))
+    } catch (cause) {
+      throw new GitHubError(
+        'GitHub CLI returned an unexpected response. Refresh and retry.',
+        'failed',
+        { cause }
+      )
     }
   }
 }

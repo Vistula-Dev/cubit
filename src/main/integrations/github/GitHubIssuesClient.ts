@@ -1,10 +1,17 @@
 import { z } from 'zod'
 import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
-import { ClickUpError } from '../clickup/ClickUpError.ts'
-import type { TaskSourceClient } from '../clickup/TaskSourceAdapter.ts'
-import type { RemoteTask, RemoteList, DiscoveredTask } from '../clickup/ClickUpClient.ts'
-import type { ClickUpTaskOptions } from '../../../shared/integrations/clickup/metadata.ts'
-import type { IssueBrowserRequest } from '../../../shared/integrations/github/issues.ts'
+import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
+import type {
+  NewTask,
+  RemoteList,
+  RemoteTask,
+  TaskSourceAccount,
+  TaskSourceClient,
+  TaskUpdate
+} from '../taskSources/TaskSourceAdapter.ts'
+import { GitHubError } from './GitHubError.ts'
+import type { TaskEditOptions } from '../../../shared/integrations/taskSources/metadata.ts'
+import type { IssueBrowserRequest, IssuePage } from '../../../shared/integrations/github/issues.ts'
 
 const userSchema = z.object({ id: z.number().int().positive(), login: z.string() })
 const issueSchema = z.object({
@@ -20,12 +27,27 @@ const issueSchema = z.object({
 type RemoteIssue = z.infer<typeof issueSchema>
 
 export class GitHubIssuesClient implements TaskSourceClient {
+  private readonly github: GitHubClient
   retryAt = 0
   private windowStart = 0
   private requests = 0
-  constructor(private readonly github: GitHubClient) {}
+  constructor(github: GitHubClient) {
+    this.github = github
+  }
 
-  private budget(): void {
+  /** Spends one request of the budget, and reports a GitHub failure as a task source failure. */
+  private async spend<T>(request: () => Promise<T>): Promise<T> {
+    this.spendRequestBudget()
+    try {
+      return await request()
+    } catch (error) {
+      if (!(error instanceof GitHubError)) throw error
+      throw new TaskSourceError(error.message, error.kind === 'offline' ? 'pending' : 'failed', {
+        cause: error
+      })
+    }
+  }
+  private spendRequestBudget(): void {
     const now = Date.now()
     if (now - this.windowStart >= 60_000) {
       this.windowStart = now
@@ -33,7 +55,7 @@ export class GitHubIssuesClient implements TaskSourceClient {
     }
     if (now < this.retryAt || this.requests >= 45) {
       this.retryAt = Math.max(this.retryAt, this.windowStart + 60_000)
-      throw new ClickUpError(
+      throw new TaskSourceError(
         'GitHub Issues request budget is resting. Retry in a minute.',
         'pending'
       )
@@ -46,67 +68,69 @@ export class GitHubIssuesClient implements TaskSourceClient {
     body?: unknown,
     method?: string
   ): Promise<T> {
-    this.budget()
-    return this.github.api(path, schema, body, method)
+    return this.spend(() => this.github.api(path, schema, body, method))
   }
   private parts(id: string): { repositoryId: string; number: string } {
     const match = /^(\d+)_(\d+)$/.exec(id)
-    if (!match || Number(match[2]) < 1) throw new ClickUpError('Invalid GitHub Issue identity.')
+    if (!match || Number(match[2]) < 1) throw new TaskSourceError('Invalid GitHub Issue identity.')
     return { repositoryId: match[1], number: match[2] }
   }
   private taskValue(repositoryId: string, issue: RemoteIssue): RemoteTask {
     if (issue.title.length > 200)
-      throw new ClickUpError(
-        'This Issue title exceeds Cubit?s 200-character limit. Shorten it in GitHub before importing.'
+      throw new TaskSourceError(
+        'This Issue title exceeds Cubit’s 200-character limit. Shorten it in GitHub before importing.'
       )
-    if (issue.pull_request) throw new ClickUpError('Select an Issue rather than a pull request.')
+    if (issue.pull_request) throw new TaskSourceError('Select an Issue rather than a pull request.')
     return {
       id: `${repositoryId}_${issue.number}`,
       name: issue.title,
-      markdown_description: issue.body ?? '',
-      status: { status: issue.state },
-      assignees: issue.assignees.map(({ id, login }) => ({ id, username: login })),
-      list: { id: repositoryId },
+      listId: repositoryId,
       url: issue.html_url,
+      description: issue.body ?? '',
+      status: issue.state,
+      assignees: issue.assignees.map(({ id, login }) => ({ id, name: login })),
+      priority: null,
+      dueDate: null,
       labels: issue.labels.map(({ name }) => name)
     }
   }
-  async account(): Promise<{ id: number; name: string }> {
-    this.budget()
-    const account = await this.github.account()
+  private paginate<T>(path: string, schema: z.ZodType<T>): Promise<T[]> {
+    return this.spend(() => this.github.paginate(path, schema))
+  }
+  async account(): Promise<TaskSourceAccount> {
+    const account = await this.spend(() => this.github.account())
     return { id: account.id, name: account.login }
   }
   async list(id: string): Promise<RemoteList> {
-    if (!/^\d+$/.test(id)) throw new ClickUpError('Invalid GitHub repository identity.')
+    if (!/^\d+$/.test(id)) throw new TaskSourceError('Invalid GitHub repository identity.')
     const repository = await this.api(`/repositories/${id}`, remoteRepositorySchema)
-    if (String(repository.id) !== id) throw new ClickUpError('GitHub repository identity changed.')
-    this.budget()
-    const labels = await this.github.paginate(
+    if (String(repository.id) !== id)
+      throw new TaskSourceError('GitHub repository identity changed.')
+    const labels = await this.paginate(
       `/repositories/${id}/labels?per_page=100`,
       z.object({ name: z.string() })
     )
     return {
       id,
       name: `${repository.owner.login}/${repository.name}`,
-      statuses: labels.map(({ name }) => ({ status: name }))
+      mappingValues: labels.map(({ name }) => name)
     }
   }
   async task(id: string): Promise<RemoteTask> {
     const { repositoryId, number } = this.parts(id)
     const issue = await this.api(`/repositories/${repositoryId}/issues/${number}`, issueSchema)
-    if (String(issue.number) !== number) throw new ClickUpError('GitHub Issue identity changed.')
+    if (String(issue.number) !== number) throw new TaskSourceError('GitHub Issue identity changed.')
     // Transfers redirect to a different repository; never silently retarget an association.
     const repository = await this.api(`/repositories/${repositoryId}`, remoteRepositorySchema)
     const expected = `https://github.com/${repository.owner.login}/${repository.name}/issues/${number}`
     if (issue.html_url.toLowerCase() !== expected.toLowerCase())
-      throw new ClickUpError(
+      throw new TaskSourceError(
         'This Issue moved repositories. Review its association before continuing.'
       )
     return this.taskValue(repositoryId, issue)
   }
-  async taskOptions(_taskId: string, listId: string): Promise<ClickUpTaskOptions> {
-    this.budget()
-    const members = await this.github.paginate(
+  async taskOptions(_taskId: string, listId: string): Promise<TaskEditOptions> {
+    const members = await this.paginate(
       `/repositories/${listId}/assignees?per_page=100`,
       userSchema
     )
@@ -116,22 +140,18 @@ export class GitHubIssuesClient implements TaskSourceClient {
       multipleAssignees: true
     }
   }
-  async create(
-    listId: string,
-    input: { name: string; markdown_content: string; parent: string | null }
-  ): Promise<RemoteTask> {
-    if (input.parent) throw new ClickUpError('Parent Issues are outside this integration.')
+  async create(listId: string, input: NewTask): Promise<RemoteTask> {
+    if (input.parentId) throw new TaskSourceError('Parent Issues are outside this integration.')
     return this.taskValue(
       listId,
       await this.api(`/repositories/${listId}/issues`, issueSchema, {
         title: input.name,
-        body: input.markdown_content
+        body: input.description
       })
     )
   }
   async markerMatches(listId: string, marker: string): Promise<RemoteTask[]> {
-    this.budget()
-    const issues = await this.github.paginate(
+    const issues = await this.paginate(
       `/repositories/${listId}/issues?state=all&per_page=100`,
       issueSchema
     )
@@ -139,65 +159,40 @@ export class GitHubIssuesClient implements TaskSourceClient {
       .filter((issue) => !issue.pull_request && issue.body?.split('\n').includes(marker))
       .map((issue) => this.taskValue(listId, issue))
   }
-  async assigned(): Promise<Map<string, DiscoveredTask>> {
-    // Refresh reads linked Issues individually; it never discovers or imports unreviewed work.
-    return new Map()
-  }
-  async update(id: string, input: Parameters<TaskSourceClient['update']>[1]): Promise<RemoteTask> {
-    const { repositoryId, number } = this.parts(id)
-    if (input.priority !== undefined || input.due_date !== undefined)
-      throw new ClickUpError('GitHub Issues have no task priority or due date in this integration.')
-    const body: {
-      title?: string
-      body?: string
-      state?: string
-      labels?: string[]
-      assignees?: string[]
-    } = {}
-    if (input.markdown_content && input.markdown_content.length > 65_000)
-      throw new ClickUpError(
+  async update(task: RemoteTask, input: TaskUpdate): Promise<RemoteTask> {
+    const { repositoryId, number } = this.parts(task.id)
+    if (input.priority !== undefined || input.dueDate !== undefined)
+      throw new TaskSourceError(
+        'GitHub Issues have no task priority or due date in this integration.'
+      )
+    if (input.description && input.description.length > 65_000)
+      throw new TaskSourceError(
         'Issue body exceeds 65000 characters. Shorten the reviewed content before uploading.'
       )
-    if (input.name !== undefined) body.title = input.name
-    if (input.markdown_content !== undefined) body.body = input.markdown_content
-    if (input.status !== undefined) body.state = z.enum(['open', 'closed']).parse(input.status)
-    if (input.labels !== undefined) body.labels = input.labels
-    if (input.assignees) {
-      const current = await this.task(id)
-      const options = await this.taskOptions(id, repositoryId)
-      const members = new Map(
-        [
-          ...options.members,
-          ...current.assignees.map(({ id, username }) => ({ id, name: username! }))
-        ].map((member) => [member.id, member.name])
-      )
-      const ids = [
-        ...new Set([
-          ...current.assignees
-            .map(({ id }) => id)
-            .filter((id) => !input.assignees!.rem.includes(id)),
-          ...input.assignees.add
-        ])
-      ]
-      body.assignees = ids.map((id) => {
-        const login = members.get(id)
-        if (!login)
-          throw new ClickUpError('Selected assignee is unavailable. Refresh before saving.')
-        return login
-      })
+    // Undefined fields are left out of the request, so GitHub keeps their values.
+    const body = {
+      title: input.name,
+      body: input.description,
+      state: z.enum(['open', 'closed']).optional().parse(input.status),
+      labels: input.labels,
+      assignees: input.assigneeIds && (await this.logins(task, input.assigneeIds))
     }
     await this.api(`/repositories/${repositoryId}/issues/${number}`, issueSchema, body, 'PATCH')
-    return this.task(id)
+    return this.task(task.id)
   }
-  async postPR(): Promise<void> {
-    throw new ClickUpError('Use the editable closing reference in the PR description.')
+  /** GitHub assigns by login. Current assignees may no longer be offered as members. */
+  private async logins(task: RemoteTask, ids: number[]): Promise<string[]> {
+    const { members } = await this.taskOptions(task.id, task.listId)
+    const logins = new Map([...members, ...task.assignees].map(({ id, name }) => [id, name]))
+    return [...new Set(ids)].map((id) => {
+      const login = logins.get(id)
+      if (!login)
+        throw new TaskSourceError('Selected assignee is unavailable. Refresh before saving.')
+      return login
+    })
   }
 
-  async browse(request: IssueBrowserRequest): Promise<{
-    issues: { id: string; number: number; title: string; url: string; state: 'open' | 'closed' }[]
-    page: number
-    hasNext: boolean
-  }> {
+  async browse(request: IssueBrowserRequest): Promise<IssuePage> {
     const repository = await this.api(
       `/repositories/${request.repositoryId}`,
       remoteRepositorySchema
@@ -228,7 +223,7 @@ export class GitHubIssuesClient implements TaskSourceClient {
       })
     )
     if (result.incomplete_results)
-      throw new ClickUpError(
+      throw new TaskSourceError(
         'GitHub returned incomplete search results. Narrow the search and retry.'
       )
     const expected =

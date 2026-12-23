@@ -1,16 +1,17 @@
 import { basename } from 'node:path'
-import { isInsideWorkspace, type RuntimeSandbox } from '../runtimeProtocol.ts'
+import type {
+  EmittedActivityItem,
+  RuntimeCommandAction,
+  RuntimeItemStatus
+} from '../runtimeMessages.ts'
+import { isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
 import type { AcpPermissionRequest, AcpToolCallUpdate } from './antigravityProtocol.ts'
-
-export type AntigravityItemStatus = 'inProgress' | 'completed' | 'failed' | 'declined'
-export type AntigravitySandbox = RuntimeSandbox
-export { isInsideWorkspace }
 
 export interface TrackedAcpToolCall {
   toolCallId: string
   title: string
   kind: string
-  status: AntigravityItemStatus
+  status: RuntimeItemStatus
   rawInput?: Record<string, unknown>
   rawOutput?: unknown
   locations: string[]
@@ -52,10 +53,7 @@ function clip(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value
 }
 
-export function mapAcpToolStatus(
-  status: string | undefined,
-  declined: boolean
-): AntigravityItemStatus {
+export function mapAcpToolStatus(status: string | undefined, declined: boolean): RuntimeItemStatus {
   if (declined) return 'declined'
   if (status === 'completed') return 'completed'
   if (status === 'failed' || status === 'cancelled' || status === 'error') return 'failed'
@@ -136,7 +134,7 @@ export function extractCommandLine(tool: TrackedAcpToolCall): string {
   return clip(path ? `${tool.title} ${path}` : tool.title, commandMax)
 }
 
-export function extractCommandActions(tool: TrackedAcpToolCall): object[] {
+export function extractCommandActions(tool: TrackedAcpToolCall): RuntimeCommandAction[] {
   const command = extractCommandLine(tool)
   const path = tool.locations[0] ?? ''
   const query = firstString(tool.rawInput, ['Query', 'query', 'pattern', 'Pattern']) || null
@@ -200,10 +198,10 @@ function extractOutputText(tool: TrackedAcpToolCall): string | undefined {
   return undefined
 }
 
-function extractFileChanges(
-  tool: TrackedAcpToolCall
-): Array<{ path: string; kind: string; diff?: string }> {
-  const changes: Array<{ path: string; kind: string; diff?: string }> = []
+type FileChange = Extract<EmittedActivityItem, { type: 'fileChange' }>['changes'][number]
+
+function extractFileChanges(tool: TrackedAcpToolCall): FileChange[] {
+  const changes: FileChange[] = []
   for (const block of tool.content ?? []) {
     const entry = asRecord(block)
     if (entry?.type !== 'diff' || typeof entry.path !== 'string') continue
@@ -214,17 +212,17 @@ function extractFileChanges(
     const diff = clip([...lines(oldText, '-'), ...lines(newText, '+')].join('\n'), outputMax)
     changes.push({
       path: entry.path,
-      kind: oldText ? 'update' : 'add',
+      kind: { type: oldText ? 'update' : 'add' },
       ...(diff ? { diff } : {})
     })
   }
   if (changes.length) return changes
-  const kind = tool.kind === 'delete' ? 'delete' : 'update'
+  const kind = { type: tool.kind === 'delete' ? 'delete' : 'update' }
   return (tool.locations.length ? tool.locations : [tool.title]).map((path) => ({ path, kind }))
 }
 
 /** Translates an ACP tool call into the matching Codex app-server Thread item. */
-export function acpToolItem(tool: TrackedAcpToolCall, cwd: string): Record<string, unknown> {
+export function acpToolItem(tool: TrackedAcpToolCall, cwd: string): EmittedActivityItem {
   const output = extractOutputText(tool)
   const outputRecord = asRecord(tool.rawOutput)
   if (tool.kind === 'execute' || tool.kind === 'read' || tool.kind === 'search') {
@@ -290,19 +288,14 @@ export function permissionPathsOutsideWorkspace(
   )
 }
 
+/** Answers a request once. Without a matching option it is cancelled, never answered otherwise. */
 export function acpPermissionOutcome(
   request: AcpPermissionRequest,
   allow: boolean
 ): { outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' } } {
-  if (allow) {
-    const option =
-      request.options.find((entry) => entry.kind === 'allow_once') ??
-      request.options.find((entry) => entry.kind === 'allow_always') ??
-      request.options[0]
-    if (option) return { outcome: { outcome: 'selected', optionId: option.optionId } }
-  } else {
-    const reject = request.options.find((entry) => entry.kind === 'reject_once')
-    if (reject) return { outcome: { outcome: 'selected', optionId: reject.optionId } }
+  const kind = allow ? 'allow_once' : 'reject_once'
+  const option = request.options.find((entry) => entry.kind === kind)
+  return {
+    outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' }
   }
-  return { outcome: { outcome: 'cancelled' } }
 }

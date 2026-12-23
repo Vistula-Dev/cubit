@@ -1,0 +1,67 @@
+import { expect } from '@playwright/test'
+import { page } from './app'
+
+export async function openProjectSection(title: string): Promise<void> {
+  await page.getByRole('region', { name: title, exact: true }).locator('summary').click()
+}
+
+export async function topMenuAction(menu: string, action: string): Promise<void> {
+  await page.getByRole('button', { name: menu, exact: true }).click()
+  await page.getByRole('menuitem', { name: action, exact: true }).click()
+}
+
+export async function editIdeaSpecification(): Promise<void> {
+  const edit = page.getByRole('button', { name: 'Edit specification', exact: true })
+  if (await edit.count()) await edit.click()
+}
+
+export async function openIdeaSpecification(edit = false): Promise<void> {
+  const sidebar = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
+  await sidebar.getByRole('tab', { name: 'Idea', exact: true }).click()
+  await sidebar.getByRole('button', { name: /^(Draft|Open) specification$/ }).click()
+  if (edit) await editIdeaSpecification()
+}
+
+export async function openIdeas(): Promise<void> {
+  await expect(page.locator('[aria-label="Workspace editors"]')).toBeAttached()
+  await page.getByRole('button', { name: 'All Ideas', exact: true }).click()
+}
+
+export async function openProjectCreation(): Promise<void> {
+  await page.getByRole('button', { name: 'Create project', exact: true }).click()
+  await page
+    .getByRole('dialog')
+    .getByRole('textbox', { name: 'Name', exact: true })
+    .fill('E2E project')
+}
+
+export async function createWorkItem(prompt: string, repository = process.cwd()): Promise<void> {
+  await openProjectCreation()
+  let dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(repository)
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await page.getByRole('button', { name: 'New Work Item' }).click()
+  dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(prompt)
+  await dialog.getByRole('button', { name: 'Create Work Item' }).click()
+  await page.getByRole('main').getByText(prompt, { exact: true }).click()
+}
+
+export async function createProject(repository = process.cwd()): Promise<void> {
+  await openProjectCreation()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('textbox', { name: 'Local repository folder' }).fill(repository)
+  await dialog.getByRole('button', { name: 'Create' }).click()
+}
+
+export async function createAndOpenProject(): Promise<void> {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+}

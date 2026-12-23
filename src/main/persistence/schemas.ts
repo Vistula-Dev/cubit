@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ideaSchema } from '../../shared/ideas.ts'
+import { ideaSchema } from '../../shared/ideas/ideas.ts'
 import { conversationRecordSchema } from '../../shared/conversations.ts'
 import { projectSchema, workItemSchema } from '../../shared/projects.ts'
 
@@ -21,12 +21,5 @@ export const appStateDocumentSchema = z.object({
   conversations: z.array(conversationRecordSchema)
 })
 
-export const persistedAppStateSchema = z.object({
-  ideas: z.array(ideaSchema),
-  projects: z.array(projectSchema),
-  workItems: z.array(workItemSchema),
-  conversations: z.array(conversationRecordSchema)
-})
-
 export type AppStateDocument = z.infer<typeof appStateDocumentSchema>
-export type PersistedAppState = z.infer<typeof persistedAppStateSchema>
+export type PersistedAppState = Omit<AppStateDocument, 'schemaVersion' | 'savedAt'>

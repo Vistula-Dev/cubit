@@ -48,7 +48,9 @@ export class GitHubStore {
     })
     if (!result.ok)
       throw new GitHubError(
-        'GitHub integration data could not be read. Restore the integration data before retrying.'
+        'GitHub integration data could not be read. Restore the integration data before retrying.',
+        'failed',
+        { cause: result.error }
       )
     return result.value
   }
@@ -58,7 +60,9 @@ export class GitHubStore {
       const result = await this.file.write(change(await this.read()))
       if (!result.ok)
         throw new GitHubError(
-          'GitHub integration data could not be saved. Retry before publishing again.'
+          'GitHub integration data could not be saved. Retry before publishing again.',
+          'failed',
+          { cause: result.error }
         )
     })
     this.queue = operation.catch(() => undefined)

@@ -1,12 +1,12 @@
-import type { WorkItemLifecycle } from './WorkItem'
+import type { WorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import type { WorkItem } from './WorkItem'
-import type { WorkItemTimelineEntryInput } from '../../../shared/workItemTimeline.ts'
 
-export type KanbanColumnId = 'backlog' | 'planning' | 'running' | 'review' | 'done'
+export const kanbanColumnIds = ['backlog', 'planning', 'running', 'review', 'done'] as const
+export type KanbanColumnId = (typeof kanbanColumnIds)[number]
 
 export interface KanbanColumn {
   id: KanbanColumnId
-  lifecycleStates: WorkItemLifecycle[]
+  lifecycleState: WorkItemLifecycle
   name: string
   color: string
   badgeColor?: string
@@ -25,67 +25,41 @@ export const kanbanColumns: KanbanColumn[] = [
     name: 'Backlog',
     color: 'var(--color-background-secondary)',
     badgeColor: 'var(--color-foreground-secondary)',
-    lifecycleStates: ['draft']
+    lifecycleState: 'draft'
   },
   {
     id: 'planning',
     name: 'Planning',
     color: 'var(--color-kanban-planning)',
-    lifecycleStates: ['planning']
+    lifecycleState: 'planning'
   },
   {
     id: 'running',
     name: 'In progress',
     color: 'var(--color-kanban-running)',
-    lifecycleStates: ['implementing']
+    lifecycleState: 'implementing'
   },
   {
     id: 'review',
     name: 'Review',
     color: 'var(--color-kanban-review)',
-    lifecycleStates: ['review']
+    lifecycleState: 'review'
   },
   {
     id: 'done',
     name: 'Done',
     color: 'var(--color-kanban-done)',
-    lifecycleStates: ['completed']
+    lifecycleState: 'completed'
   }
 ]
 
-export function getKanbanMoveEntry(
-  columnId: KanbanColumnId
-): WorkItemTimelineEntryInput | undefined {
-  const entries: Partial<Record<KanbanColumnId, WorkItemTimelineEntryInput>> = {
-    backlog: { type: 'moved_to_draft', description: 'Moved to Draft.' },
-    planning: { type: 'moved_to_planning', description: 'Moved to Planning.' },
-    running: { type: 'moved_to_implementing', description: 'Moved to Implementing.' },
-    review: { type: 'moved_to_review', description: 'Moved to Review.' },
-    done: { type: 'moved_to_complete', description: 'Moved to Complete.' }
-  }
-  return entries[columnId]
-}
-
+/** Automated Work Items change columns only through their workflow. */
 export function canMoveWorkItemToColumn(workItem: WorkItem, columnId: KanbanColumnId): boolean {
-  return workItem.assistanceMode
-    ? getKanbanColumn(workItem.lifecycleState).id === columnId
-    : Boolean(getKanbanMoveEntry(columnId))
-}
-
-export function recordKanbanMove(workItem: WorkItem, columnId: KanbanColumnId): boolean {
-  if (!canMoveWorkItemToColumn(workItem, columnId)) return false
-  if (getKanbanColumn(workItem.lifecycleState).id === columnId) return true
-  const timelineEntry = getKanbanMoveEntry(columnId)
-  if (!timelineEntry) return false
-  workItem.recordTimelineEntry(timelineEntry)
-  return true
+  return !workItem.assistanceMode || getKanbanColumn(workItem.lifecycleState).id === columnId
 }
 
 export function getKanbanColumn(lifecycleState: WorkItemLifecycle): KanbanColumn {
-  return (
-    kanbanColumns.find((column) => column.lifecycleStates.includes(lifecycleState)) ??
-    kanbanColumns[0]
-  )
+  return kanbanColumns.find((column) => column.lifecycleState === lifecycleState)!
 }
 
 export function getColumnWorkItems(workItems: WorkItem[], columnId: KanbanColumnId): WorkItem[] {

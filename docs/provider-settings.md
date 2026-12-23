@@ -116,8 +116,8 @@ are excluded from both local provider model pickers because Codex needs a comple
 
 ## Difficulty estimate flow
 
-Difficulty estimates route Ollama and LM Studio models through an isolated Codex app-server
-harness. Each run gets a temporary Codex home and an exact model-catalog entry built from the
+Difficulty estimates route Ollama and LM Studio models through an isolated Codex
+app-server. Each run gets a temporary Codex home and an exact model-catalog entry built from the
 provider's context-window metadata. Apps, plugins, skills, web search, image viewing, user-input,
 and multi-agent tools are disabled, leaving only Codex's shell execution pair. Ollama or LM Studio
 still loads and samples the model; it no longer receives a proposal request directly from Cubit.
@@ -141,11 +141,12 @@ codex --oss --local-provider lmstudio -m qwen/qwen3-vl-8b -s read-only -a never 
 
 For the Electron integration, one Codex app-server subprocess lives in the main process.
 Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts
-with `turn/start`. The main process derives the Project directory and fixes advisory authority to
-read-only with no approvals. `turn/interrupt` stops a turn, and app shutdown terminates the
+with `turn/start`. The main process derives the Project directory. It fixes Idea and
+Planning Turns to read-only with no approvals; other Project Conversations use the permission chosen
+for each Turn, in the Project checkout. `turn/interrupt` stops a turn, and app shutdown terminates the
 app-server process tree through `OwnedProcess`.
 
-The provider servers and the Codex harness have different jobs: Ollama or LM Studio loads and
+The provider servers and the Codex app-server have different jobs: Ollama or LM Studio loads and
 samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
 and turn lifecycle. No translation proxy is required for these two built-in providers.
 
@@ -153,7 +154,7 @@ Open a Project to use its Conversation. The Conversation header lists verified h
 Model Targets, retains the selected target and advertised effort per Conversation, and keeps Send
 blocked when that retained target is unavailable.
 
-Model discovery cannot guarantee harness compatibility. A completion model must also accept
+Model discovery cannot guarantee that a model works with Codex. A completion model must also accept
 Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
 completed a read-only smoke turn with Ollama `qwen3:8b` and LM Studio
 `qwen/qwen3-vl-8b`; LM Studio `mistralai/ministral-3-3b` rejected the message sequence in its
@@ -162,29 +163,15 @@ provider connection.
 
 ## Where the code lives
 
-| File                                               | Responsibility                                                     |
-| -------------------------------------------------- | ------------------------------------------------------------------ |
-| `src/shared/providers.ts`                          | Zod-validated IPC contracts and renderer-safe provider state       |
-| `src/preload/index.ts`                             | The narrow, validated renderer bridge                              |
-| `src/main/providers/ipc.ts`                        | Trusted-frame checks and allowed action routing                    |
-| `src/main/providers/ProviderStore.ts`              | Independent settings and encrypted credential persistence          |
-| `src/main/providers/ProviderManager.ts`            | Discovery, health, model, allowance, and provider coordination     |
-| `src/main/providers/OwnedProcess.ts`               | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
-| `src/main/providers/processTree.ts`                | Shared detached process spawning and process-tree termination      |
-| `src/main/providers/runtimeProtocol.ts`            | Shared Agent Runtime request schemas and workspace-path checks     |
-| `src/main/providers/skillFiles.ts`                 | Shared `SKILL.md` frontmatter and directory discovery              |
-| `src/main/providers/HarnessUpdates.ts`             | CLI install-method detection, latest-version lookup, and updating  |
-| `src/main/providers/antigravity/*`                 | Antigravity ACP transport, adapter, items, skills, and usage       |
-| `src/main/conversations/CodexConversation.ts`      | Validated resumable Codex thread and Turn lifecycle                |
-| `src/main/conversations/ConversationService.ts`    | Main-owned public Conversation command and projection boundary     |
-| `src/main/providers/protocol.ts`                   | Codex, Ollama, and LM Studio message schemas                       |
-| `src/main/agents/AgentRunManager.ts`               | Detached Agent Run lifecycle and retained latest results           |
-| `src/main/agents/CodexDifficultyEstimate.ts`       | Ephemeral Codex estimate Turn, tool tracking, and inspection gate  |
-| `src/main/agents/difficultyEstimatePrompt.ts`      | Difficulty-estimate prompt, schema, and result finalization        |
-| `src/renderer/src/components/PlanningEstimate.tsx` | Difficulty estimate details and failed-estimate retry controls     |
-| `src/renderer/src/components/ProviderSettings.tsx` | Settings and diagnostics UI                                        |
-| `src/renderer/src/views/ConversationView.tsx`      | Project Conversation timeline, composer, Send, and Stop            |
-| `tests/providers.test.ts`                          | Security-boundary and process-lifecycle tests                      |
+| Path                                                                 | Responsibility                                               |
+| -------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `src/shared/providers.ts`, `src/preload/index.ts`                    | Validated IPC contract and the narrow renderer bridge        |
+| `src/main/providers/`                                                | Provider settings, discovery, health, updates, and processes |
+| `src/main/providers/codex/`, `claudeCode/`, `antigravity/`, `local/` | What is specific to one provider                             |
+| `src/main/conversations/`                                            | Conversations, Turns, permissions, and difficulty estimates  |
+| `src/renderer/src/components/settings/ProviderSettings.tsx`          | Provider settings and diagnostics                            |
+| `src/renderer/src/components/conversations/`                         | Timeline, composer, and the actions of each stage            |
+| `tests/main/providers/`                                              | Security-boundary, protocol, and process-lifecycle tests     |
 
 ## How to test it
 
@@ -195,7 +182,7 @@ pnpm check
 ```
 
 The provider tests verify that IPC rejects arbitrary commands and secret fields,
-configuration for all three providers persists independently, unsafe credential storage fails closed,
+configuration for each provider persists independently, unsafe credential storage fails closed,
 JSON-lines handles fragmented UTF-8 and invalid or oversized messages, timeouts and
 cancellation work, child processes are terminated, external Ollama servers remain
 running, models stay dynamic, and missing usage is not presented as zero. The difficulty-estimate
@@ -233,14 +220,12 @@ host; the automated checks and production build still passed.
 
 ## Known gaps and review findings
 
-Difficulty-estimate Agent Runs retain their latest main-process snapshot and support one active
-run application-wide. Their durable results and failures are recorded on Work Item timelines.
-Later automation stages will need their own validated Agent Run requests and results.
+Difficulty estimates run as part of starting planning. Their durable results and failures are
+recorded on Work Item timelines.
 
 Conversations are authoritative in the main process and persist their messages, status, partial
 output, timestamps, and provider resume cursors. They are reconstructed on startup and allow one
-active Turn each. Interactive approval decisions belong to a later Conversation slice; until then
-approvals fail closed and only validated agent text reaches the renderer.
+active Turn each. Approval requests appear in the Conversation and are answered there.
 
 The review also found these smaller issues:
 

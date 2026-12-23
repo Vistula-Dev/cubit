@@ -1,5 +1,4 @@
-import type { z } from 'zod'
-import type { runtimeTurnParamsSchema } from '../runtimeProtocol.ts'
+import type { RuntimeInput } from '../AgentRuntimeProcess.ts'
 
 export function extractJsonText(text: string): string {
   const trimmed = text.trim()
@@ -8,9 +7,9 @@ export function extractJsonText(text: string): string {
 }
 
 export function buildAcpPrompt(
-  input: z.infer<typeof runtimeTurnParamsSchema>['input'],
+  input: RuntimeInput[],
   instructions: string | undefined,
-  outputSchema: Record<string, unknown> | undefined
+  outputSchema: object | undefined
 ): object[] {
   const blocks: object[] = []
   if (instructions) blocks.push({ type: 'text', text: instructions })

@@ -1,10 +1,11 @@
+import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 interface RepositoryBranches {
   branches: string[]
   defaultBranch: string | null
   loading: boolean
-  error: string
+  error: string | null
 }
 
 export function useGitHubRepository(
@@ -14,65 +15,53 @@ export function useGitHubRepository(
 ): RepositoryBranches & {
   refresh: () => Promise<void>
 } {
+  const key = `${projectId}:${remote}:${refreshVersion}`
   const [result, setResult] = useState<RepositoryBranches & { key: string }>({
     key: '',
     branches: [],
     defaultBranch: null,
     loading: true,
-    error: ''
+    error: null
   })
   const sequence = useRef(0)
   const invalidate = useCallback((): void => {
     sequence.current++
   }, [])
-  const refresh = useCallback(async (): Promise<void> => {
+  const load = useCallback((): Promise<void> => {
     const current = ++sequence.current
-    setResult((previous) => ({ ...previous, loading: true, error: '' }))
-    let failure = 'GitHub controls could not load. Fully close and reopen Cubit, then retry.'
-    try {
-      const reply = await window.api.integrations.github.request({
-        action: 'repository',
-        projectId,
-        remote
+    return window.api.integrations.github
+      .request({ action: 'repository', projectId, remote })
+      .catch(() => ({ ok: false, error: unavailableMessage }) as const)
+      .then((reply) => {
+        if (current !== sequence.current) return
+        if (reply.ok)
+          setResult({
+            key,
+            branches: reply.branches,
+            defaultBranch: reply.defaultBranch,
+            loading: false,
+            error: null
+          })
+        else setResult((previous) => ({ ...previous, key, loading: false, error: reply.error }))
       })
-      if (current !== sequence.current) return
-      if (!reply.ok || !reply.branches || !reply.defaultBranch) {
-        failure = !reply.ok
-          ? reply.error
-          : 'GitHub did not return the repository branches. Retry to load them.'
-        throw new Error(failure)
-      }
-      setResult({
-        key: `${projectId}:${remote}`,
-        branches: reply.branches,
-        defaultBranch: reply.defaultBranch,
-        loading: false,
-        error: ''
-      })
-    } catch {
-      if (current === sequence.current)
-        setResult((previous) => ({
-          ...previous,
-          key: `${projectId}:${remote}`,
-          loading: false,
-          error: failure
-        }))
-    }
-  }, [projectId, remote])
+  }, [key, projectId, remote])
+  const refresh = useCallback((): Promise<void> => {
+    setResult((previous) => ({ ...previous, loading: true, error: null }))
+    return load()
+  }, [load])
   useEffect(() => {
     if (!remote) return
-    const initialRefresh = setTimeout(() => void refresh(), 0)
+    void load()
     const onFocus = (): void => {
       void refresh()
     }
     window.addEventListener('focus', onFocus)
     return () => {
-      clearTimeout(initialRefresh)
       invalidate()
       window.removeEventListener('focus', onFocus)
     }
-  }, [refresh, refreshVersion, invalidate, remote])
-  return result.key === `${projectId}:${remote}`
+  }, [load, refresh, invalidate, remote])
+  return result.key === key
     ? { ...result, refresh }
-    : { branches: [], defaultBranch: null, loading: true, error: '', refresh }
+    : { branches: [], defaultBranch: null, loading: true, error: null, refresh }
 }

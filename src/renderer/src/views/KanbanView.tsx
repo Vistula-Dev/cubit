@@ -1,17 +1,18 @@
-import { TaskSourceContext } from '../integrations/TaskSourceContext'
+import { savedFlag } from '../utils/savedValues'
+import { TaskSourceContext } from '../integrations/taskSources/taskSourceContext'
 import { IssueBoardRefresh } from '../integrations/github/IssueBrowser'
 import type { CreateWorkItemRequest } from '../../../shared/projects'
 import { ClickUpBoardRefresh } from '../integrations/clickup/ClickUpBoardRefresh'
 import { ActionIcon, Box, Button, Group, Stack, Text, Title } from '@mantine/core'
 import { PencilSimpleIcon } from '@phosphor-icons/react'
-import { WorkItemCreationMenu } from '../components/WorkItemCreationMenu'
-import { CreateWorkItemModal } from '@renderer/components/CreateWorkItemModal'
-import KanbanBoard from '@renderer/components/KanbanBoard'
-import type { KanbanColumnId, KanbanItemOrder } from '@renderer/models/kanban'
-import type { Project } from '@renderer/models/Project'
-import type { WorkItem } from '@renderer/models/WorkItem'
-import { projectDescriptionLimit, truncateDescription } from '@renderer/utils/truncateDescription'
-import { useTabValue } from '../components/tabContext'
+import { WorkItemCreationMenu } from '../integrations/WorkItemCreationMenu'
+import { CreateWorkItemModal } from '../components/workItems/CreateWorkItemModal'
+import { KanbanBoard } from '../components/workItems/KanbanBoard'
+import type { KanbanColumnId, KanbanItemOrder } from '../models/kanban'
+import type { Project } from '../../../shared/projects'
+import type { WorkItem } from '../models/WorkItem'
+import { projectDescriptionLimit, truncateDescription } from '../utils/truncateDescription'
+import { useTabValue } from '../components/workbench/tabContext'
 
 interface KanbanViewProps {
   onCreateWorkItem: (request: CreateWorkItemRequest) => Promise<string | null>
@@ -33,7 +34,7 @@ interface ProjectHeaderProps {
 }
 
 function ProjectDescription({ description }: { description: string }): React.JSX.Element {
-  const [expanded, setExpanded] = useTabValue('project-description-expanded', false)
+  const [expanded, setExpanded] = useTabValue('project-description-expanded', savedFlag, false)
 
   return (
     <>
@@ -105,7 +106,11 @@ function KanbanView({
   projects,
   workItems
 }: KanbanViewProps): React.JSX.Element {
-  const [creatingWorkItem, setCreatingWorkItem] = useTabValue('creating-work-item', false)
+  const [creatingWorkItem, setCreatingWorkItem] = useTabValue(
+    'creating-work-item',
+    savedFlag,
+    false
+  )
   return (
     <main className="mx-auto w-full max-w-7xl">
       <ProjectHeader onEdit={onEditProject} project={project} />

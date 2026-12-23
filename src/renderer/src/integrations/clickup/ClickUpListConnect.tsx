@@ -1,7 +1,7 @@
 import { Button, Group, Stack, Text, TextInput } from '@mantine/core'
 import { useState } from 'react'
 import { parseClickUpLists } from './parseClickUpLists'
-import { buttonClass, inputClasses } from './useClickUp'
+import { buttonClass, inputClasses } from '../../components/controlClasses'
 
 interface ClickUpListConnectProps {
   busy: boolean

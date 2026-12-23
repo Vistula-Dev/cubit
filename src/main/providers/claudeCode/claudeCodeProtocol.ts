@@ -25,7 +25,7 @@ export const claudeToolResultBlockSchema = z.object({
 })
 export type ClaudeToolResultBlock = z.infer<typeof claudeToolResultBlockSchema>
 
-const contentBlockSchema = z.object({ type: z.string() }).passthrough()
+const contentBlockSchema = z.object({ type: z.string() }).loose()
 
 export const claudeStreamEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('message_start'), message: z.object({ id: z.string().min(1) }) }),
@@ -40,8 +40,8 @@ export const claudeStreamEventSchema = z.discriminatedUnion('type', [
     delta: z.discriminatedUnion('type', [
       z.object({ type: z.literal('text_delta'), text: z.string() }),
       z.object({ type: z.literal('thinking_delta'), thinking: z.string() }),
-      z.object({ type: z.literal('input_json_delta') }).passthrough(),
-      z.object({ type: z.literal('signature_delta') }).passthrough()
+      z.object({ type: z.literal('input_json_delta') }).loose(),
+      z.object({ type: z.literal('signature_delta') }).loose()
     ])
   })
 ])
@@ -63,7 +63,7 @@ export const claudeStreamLineSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('stream_event'),
     parent_tool_use_id: parentToolUseId,
-    event: z.object({ type: z.string() }).passthrough()
+    event: z.object({ type: z.string() }).loose()
   }),
   z.object({
     type: z.literal('assistant'),
@@ -86,7 +86,7 @@ export const claudeStreamLineSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('control_request'),
     request_id: z.string().min(1).max(200),
-    request: z.object({ subtype: z.string() }).passthrough()
+    request: z.object({ subtype: z.string() }).loose()
   }),
   z.object({
     type: z.literal('rate_limit_event'),

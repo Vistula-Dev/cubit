@@ -24,6 +24,22 @@ plan or design, binding the Conversation to that Work Item and proposing the sel
 Planning Stage Result without starting a Run.
 _Avoid_: Automatic implementation, implicit Run start
 
+**Idea**:
+A human's early objective, explored in one or more Conversations before any Work Item exists. It
+collects findings, questions, and decisions, and may be personal or attached to a Project.
+_Avoid_: Work Item, draft ticket, backlog entry
+
+**Specification**:
+The problem, intended behavior, and testable requirements of an Idea, saved as numbered revisions.
+Only a revision that a human reviewed can be broken down into work.
+_Avoid_: Implementation Plan, prompt, Conversation summary
+
+**Breakdown**:
+The proposed tickets that together cover a reviewed Specification, with their scope exclusions,
+acceptance criteria, and blockers. Approved tickets become Work Items that keep an immutable copy of
+the accepted scope.
+_Avoid_: Implementation Plan, automatic Work Item creation
+
 **Work Item**:
 A unit of project work that owns its Runs and moves through a human-guided lifecycle.
 _Avoid_: Detached prompt, card-only task
@@ -61,24 +77,18 @@ _Avoid_: Kanban column, agent session
 
 **Run**:
 A Work Item-owned execution within a Stage whose identity, state, and output survive UI closure. A
-Run pins one Execution Profile and may coordinate multiple Agent Sessions when the work exceeds one
-context window.
+Run pins one Execution Profile and spans the Conversation Turns that continue it.
 _Avoid_: Modal session, disposable command
 
 **Execution Profile**:
-The user-selected Agent Runtime, model, sandbox, and resource limits pinned to one Run. Changing
+The user-selected Agent Runtime and model, with the time limit, pinned to one Run. Changing
 profile creates another Run rather than mutating an attempt already in progress.
 _Avoid_: Provider default, automatic model switch
 
 **Agent Session**:
-A context-bounded interaction between a Run and an Agent Runtime. A Session is replaceable without
-ending the larger Run.
+The provider's own thread behind a Conversation. If the provider loses it, Cubit starts another one
+and repeats the retained Conversation history.
 _Avoid_: Run, stage
-
-**Checkpoint**:
-An automatically produced, structured transfer of a Run's current goal, decisions, verified work,
-blockers, and next action between Agent Sessions.
-_Avoid_: Full transcript, free-form recap
 
 **Action Ledger**:
 The compact retained history of a Run's commands, changed files, permission decisions, timestamps,
@@ -88,7 +98,7 @@ _Avoid_: Full transcript, agent summary
 **Stage Result**:
 The stage-specific evidence offered for progression: a plan from Planning, workspace changes and
 verification from Implementation, or findings and a verdict from Review.
-_Avoid_: Raw chat output, checkpoint
+_Avoid_: Raw chat output
 
 **Stage Acceptance**:
 The human decision that a Stage's result is acceptable and the Work Item may advance.
@@ -109,19 +119,15 @@ A model and endpoint combination that an Agent Runtime advertises as executable.
 select compatible Model Targets rather than constructing arbitrary runtime/provider combinations.
 _Avoid_: Unvalidated model pairing, display-only provider configuration
 
-**Access Scope**:
-The filesystem and machine boundary granted to a Run: read-only, workspace-write, or full-machine
-access.
-_Avoid_: Approval mode, implicit privilege
-
-**Interaction Mode**:
-Whether a Run handles actions autonomously or pauses for a human decision when its Agent Runtime
-requests additional authority.
-_Avoid_: Access scope, sandbox
+**Conversation Permission**:
+What an agent may do during one Conversation Turn, chosen when it is sent: Restricted reads only,
+Always ask and Allow safe pause for a human decision, and Allow all does not ask. The Agent Runtime
+is told to keep writes inside the Turn's working directory and enforces that itself.
+_Avoid_: Run-wide access mode, sandbox setting
 
 **Permission Request**:
-A Run-owned request for specific additional authority that pauses supervised execution until the
-human allows it once, allows it for that Run, or denies it.
+A request by an agent for one action that its Conversation Permission does not already allow. The
+Turn pauses until the human allows it once, allows it for the rest of the Run, or denies it.
 _Avoid_: Stage acceptance, generic blocker
 
 **Publication Approval**:
@@ -131,8 +137,7 @@ Explicitly enabled Project task-sync rules provide standing approval only for th
 _Avoid_: Command permission, review completion
 
 **Run Budget**:
-The user-selected limits on elapsed time, automatic Session restarts, and repeated failures. Usage
-limits apply only when an Agent Runtime reports them reliably.
+The wall-clock limit of one Run. A Turn that is still running when it passes is stopped.
 _Avoid_: Guessed monetary cost, unbounded retry loop
 
 ## Current Invariants
@@ -152,10 +157,11 @@ The human selects each Run's Execution Profile. Recommendations may be presented
 profile selection requires a future explicit allowlist.
 _Avoid_: Silent model switching, speculative smart router
 
-**Autonomous Execution**:
-In autonomous mode, a Run proceeds without command-level approval inside its Access Scope. In
-supervised mode, additional authority produces a Permission Request visible outside the Run modal.
-_Avoid_: Conflating access with interaction, silently denied request
+**Turn Authority**:
+The Conversation Permission of a Turn is the only source of what its agent may do. The first Turn of
+a Run uses Allow all, and later Turns use the permission chosen in the composer. A request that is
+not allowed becomes a visible Permission Request or a recorded refusal.
+_Avoid_: Second authority setting on the Run, silently denied request
 
 **Review Gate**:
 Human Implementation acceptance advances the Work Item to a model-confirmed Review Conversation.
@@ -176,13 +182,13 @@ states. Work Item presentation is derived from Stage and Run state rather than s
 _Avoid_: Generic failure, independently mutable Kanban status
 
 **Run Stop Conditions**:
-A Run stops for a Stage result, an exhausted user-defined budget, a repeated blocker after bounded
-recovery, or explicit cancellation. Context exhaustion creates a Checkpoint and another Session.
+A Run ends with an accepted Stage Result or a failure, including its wall-clock limit and a restart
+of the application while it was working. Stopping a Turn pauses its Run.
 _Avoid_: Treating session completion as Run completion
 
 **Run Continuity**:
-Human answers and resolved blockers resume the same Run, while context exhaustion creates another
-Session. A changed Execution Profile or Git base creates another Run.
+Human answers and resolved blockers resume the same Run. A changed Execution Profile or Git base
+creates another Run.
 _Avoid_: Mutating a terminal Run, treating every continuation as a new Run
 
 **Application Closure**:
@@ -191,7 +197,9 @@ cancel; explicit quit cleans up the Run, and renderer failure fails it safely.
 _Avoid_: Silent cancellation, MVP background service
 
 **Local Change Authority**:
-Implementation and Review Conversations may edit and test only in their Work Item Workspace.
+Implementation and Review Conversations may edit and test only in their Work Item Workspace. Idea and
+Planning Turns are read-only. A Project Conversation without a Work Item works in the Project checkout
+with the Conversation Permission chosen for each Turn.
 Agents never create commits; the application commits on human Implementation acceptance and when
 preparing Review changes for publication or local completion. For Projects without a valid GitHub
 remote, human Review completion merges the verified commit into the clean source branch in the
@@ -200,12 +208,12 @@ Approval.
 _Avoid_: Autonomous publication, unapproved modification of the primary checkout
 
 **Deterministic Coordination**:
-The MVP coordinates stages, budgets, checkpoints, execution slots, and stop conditions with
+The MVP coordinates stages, budgets, execution slots, and stop conditions with
 deterministic application logic rather than a supervisory AI model.
 _Avoid_: AI scheduler, model-selected lifecycle transitions
 
 **Domain Authority**:
-The Electron main process owns authoritative Project, Work Item, Stage, Run, Checkpoint, and
+The Electron main process owns authoritative Project, Work Item, Stage, Run, and
 Permission Request state. The renderer sends validated commands and displays queryable projections.
 _Avoid_: Renderer-owned execution state, duplicated authority
 
@@ -219,7 +227,13 @@ An active Run reserves its immutable Execution Profile and required connections.
 configuration changes wait or fail, and cancellation aborts startup as well as active Sessions.
 _Avoid_: Live profile mutation, uninterruptible discovery
 
-**Default Authority**:
-Runs default to autonomous workspace-write access. Full-machine access is selected per Run with a
-warning and is never remembered as the default.
-_Avoid_: Implicit full access, persisted dangerous default
+## Later Capabilities
+
+These were agreed in the [original design](docs/agentic-execution-design.md) and are not built. Do
+not rely on them, and move them above only together with the code.
+
+- **Checkpoint**: a structured transfer of a Run's goal, decisions, verified work, blockers, and next
+  action, so that another Agent Session can continue after one context window is exhausted.
+- **Wider Run Budgets**: limits on automatic Session restarts, repeated failures, and usage.
+- **Full-machine access**: write access outside the workspace, selected per Run with a warning and
+  never remembered as the default.

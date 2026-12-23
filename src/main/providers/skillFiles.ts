@@ -22,7 +22,6 @@ function frontmatter(source: string): Record<string, string> {
   )
 }
 
-/** Reads `SKILL.md` entries from a provider's skills directory. */
 export async function readSkillsDirectory(
   directory: string,
   scope: NativeSkill['scope'],

@@ -1,30 +1,31 @@
-import { app, dialog, shell, BrowserWindow, ipcMain, nativeTheme, session } from 'electron'
-import { join } from 'path'
-import { pathToFileURL } from 'node:url'
+import { app, BrowserWindow, dialog, nativeTheme, session, type Session } from 'electron'
 import { release } from 'node:os'
-import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import icon from '../../resources/favicon.png?asset'
-import { registerProviders } from './providers/ipc'
-import type { ProviderManager } from './providers/ProviderManager'
-import { PersistenceService } from './persistence/PersistenceService'
-import { ProjectService } from './projects/ProjectService'
-import { TerminalService } from './terminal/TerminalService'
-import { WorkspaceToolsService } from './repository/WorkspaceToolsService'
-import { registerWorkspaceBrowser } from './repository/registerWorkspaceBrowser'
-import { WorkspaceWindows } from './WorkspaceWindows'
-import type { WorkspaceWindowRequest } from '../shared/workspaceWindows'
-import { projectRequestSchema } from '../shared/projects'
-import { SettingsStore } from './settings/SettingsStore'
-import { registerSettings } from './settings/registerSettings'
-import { providerIds } from '../shared/providers'
-import { resetPersistentState } from './persistence/resetPersistentState'
-import { registerIntegrations } from './integrations/registerIntegrations'
-import { DiagnosticService } from './diagnostics/DiagnosticService'
-import { registerDiagnostics } from './diagnostics/registerDiagnostics'
-import { editingRequestSchema } from '../shared/editing'
-import { executeContextMenu, registerSpellchecking } from './registerSpellchecking'
-import { AppUpdater } from './updates/AppUpdater'
-import { appUpdateRequestSchema } from '../shared/appUpdates'
+import { join } from 'node:path'
+import { electronApp, optimizer } from '@electron-toolkit/utils'
+import { appUpdateRequestSchema, type AppUpdateReply } from '../shared/appUpdates.ts'
+import { editingRequestSchema } from '../shared/editing.ts'
+import { AgentRunSlot } from './AgentRunSlot.ts'
+import { AppLifecycle } from './AppLifecycle.ts'
+import { AppWindows } from './windows/AppWindows.ts'
+import { registerConversations } from './conversations/registerConversations.ts'
+import { DiagnosticService } from './diagnostics/DiagnosticService.ts'
+import { registerDiagnostics } from './diagnostics/registerDiagnostics.ts'
+import { registerIdeas } from './ideas/registerIdeas.ts'
+import { registerIntegrations } from './integrations/registerIntegrations.ts'
+import { broadcastSavedState } from './persistence/broadcastSavedState.ts'
+import { PersistenceService } from './persistence/PersistenceService.ts'
+import { resetPersistentState } from './persistence/resetPersistentState.ts'
+import { ProjectService, type ProjectHooks } from './projects/ProjectService.ts'
+import { connectProviders, registerProviders } from './providers/registerProviders.ts'
+import { executeContextMenu } from './windows/registerSpellchecking.ts'
+import { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
+import { registerSettings } from './settings/registerSettings.ts'
+import { SettingsStore } from './settings/SettingsStore.ts'
+import { TerminalService } from './terminal/TerminalService.ts'
+import { TrustedIpc } from './TrustedIpc.ts'
+import { AppUpdater } from './updates/AppUpdater.ts'
+import { reportUnexpectedErrors, userMessage } from './UserFacingError.ts'
+import { WorkbenchWindows } from './windows/WorkbenchWindows.ts'
 
 app.setName('Cubit')
 app.setPath(
@@ -32,30 +33,10 @@ app.setPath(
   app.commandLine.getSwitchValue('user-data-dir') || join(app.getPath('appData'), 'cubit')
 )
 
-const rendererUrl = new URL(
-  is.dev && process.env['ELECTRON_RENDERER_URL']
-    ? process.env['ELECTRON_RENDERER_URL']
-    : pathToFileURL(join(__dirname, '../renderer/index.html')).href
-).href
-let providers: ProviderManager | undefined
-let quitting = false
-let shutdownStarted = false
-let closeConfirmed = false
-let terminals: TerminalService | undefined
-let workspaceWindows: WorkspaceWindows | undefined
-let closeIntegrations: (() => Promise<void>) | undefined
 let diagnostics: DiagnosticService | undefined
-let updater: AppUpdater | undefined
-let installUpdateOnQuit = false
-const windowUrls = new Map<number, string>()
+let lifecycle: AppLifecycle | undefined
 
-interface TitleBarColors {
-  color: string
-  symbolColor: string
-}
-
-function confirmGovernedClose(window?: BrowserWindow): boolean {
-  if (closeConfirmed || !providers?.governedRunActive) return true
+function confirmStoppingRun(window?: BrowserWindow): boolean {
   const options = {
     type: 'warning' as const,
     buttons: ['Keep working', 'Stop Run and close'],
@@ -64,330 +45,214 @@ function confirmGovernedClose(window?: BrowserWindow): boolean {
     message: 'An Implementation Run is active.',
     detail: 'Closing will end the Run and save any partial activity.'
   }
-  const confirmed =
+  return (
     (window ? dialog.showMessageBoxSync(window, options) : dialog.showMessageBoxSync(options)) === 1
-  if (confirmed) closeConfirmed = true
-  return confirmed
-}
-
-function createWindow(workspace?: WorkspaceWindowRequest): BrowserWindow {
-  const url = workspace ? `${rendererUrl}#workspace=${workspace.id}` : rendererUrl
-  // Create the browser window.
-  const mainWindow = new BrowserWindow({
-    width: 900,
-    height: 670,
-    minWidth: 400,
-    minHeight: 300,
-    ...workspace?.bounds,
-    show: false,
-    autoHideMenuBar: true,
-    titleBarStyle: 'hidden',
-    ...(process.platform !== 'darwin' ? { titleBarOverlay: true } : {}),
-    icon,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      webviewTag: true
-    }
-  })
-  windowUrls.set(mainWindow.id, url)
-  mainWindow.on('closed', () => windowUrls.delete(mainWindow.id))
-
-  registerSpellchecking(mainWindow.webContents)
-  registerWorkspaceBrowser(mainWindow)
-
-  mainWindow.on('ready-to-show', () => {
-    mainWindow.show()
-  })
-  mainWindow.on('close', (event) => {
-    if (workspace) return
-    if (quitting || !providers?.governedRunActive) return
-    event.preventDefault()
-    if (confirmGovernedClose(mainWindow)) app.quit()
-  })
-
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    if (/^https?:\/\//.test(details.url)) void shell.openExternal(details.url)
-    return { action: 'deny' }
-  })
-
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url !== windowUrls.get(mainWindow.id)) event.preventDefault()
-  })
-  mainWindow.webContents.on('render-process-gone', (_event, details) => {
-    if (!quitting && !shutdownStarted && details.reason !== 'clean-exit')
-      void diagnostics?.capture(
-        'renderer-crash',
-        `Renderer process exited: ${details.reason}; exit code ${details.exitCode}.`
-      )
-    if (!workspace) {
-      void providers?.stopAll()
-      terminals?.closeAll()
-    }
-  })
-  if (process.platform !== 'darwin')
-    mainWindow.webContents.on('did-finish-load', () => {
-      void mainWindow.webContents
-        .executeJavaScript(
-          `(() => {
-          const style = getComputedStyle(document.documentElement)
-          return {
-            color: style.getPropertyValue('--color-background-secondary').trim(),
-            symbolColor: style.getPropertyValue('--color-foreground-secondary').trim()
-          }
-        })()`
-        )
-        .then((colors: TitleBarColors) => {
-          if (!mainWindow.isDestroyed() && colors.color && colors.symbolColor)
-            mainWindow.setTitleBarOverlay({ ...colors, height: 36 })
-        })
-        .catch(() => undefined)
-    })
-
-  // HMR for renderer base on electron-vite cli.
-  // Load the remote URL for development or the local html file for production.
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(url)
-  } else {
-    mainWindow.loadFile(
-      join(__dirname, '../renderer/index.html'),
-      workspace ? { hash: `workspace=${workspace.id}` } : {}
-    )
-  }
-  return mainWindow
-}
-
-// This method will be called when Electron has finished
-// initialization and is ready to create browser windows.
-// Some APIs can only be used after this event occurs.
-app.whenReady().then(async () => {
-  nativeTheme.themeSource = 'dark'
-  // Set app user model id for windows
-  electronApp.setAppUserModelId('com.cubit.app')
-
-  // Default open or close DevTools by F12 in development
-  // and ignore CommandOrControl + R in production.
-  // see https://github.com/alex8088/electron-toolkit/tree/master/packages/utils
-  app.on('browser-window-created', (_, window) => {
-    optimizer.watchWindowShortcuts(window)
-  })
-
-  const persistence = new PersistenceService(app.getPath('userData'))
-  const projects = new ProjectService(persistence)
-  const trusted = (window: BrowserWindow, url: string): boolean => url === windowUrls.get(window.id)
-  diagnostics = new DiagnosticService(
-    app.getPath('userData'),
-    persistence,
-    async (projectId, workItemId) =>
-      (await projects.supportingDirectory(projectId, workItemId)).path,
-    {
-      version: app.getVersion(),
-      electron: process.versions.electron,
-      platform: `${process.platform} ${release()} ${process.arch}`
-    }
   )
-  await diagnostics.initialize()
-  registerDiagnostics(diagnostics, trusted)
-  process.on('uncaughtExceptionMonitor', (error) => diagnostics?.captureFatal(error))
-  process.on('unhandledRejection', (error: unknown) => {
-    void diagnostics?.capture(
+}
+
+/** The web permissions the interface uses. Everything else is denied. */
+const allowedPermissions = new Set<string>([
+  'clipboard-sanitized-write',
+  'clipboard-read',
+  'local-fonts'
+])
+
+function restrictPermissions(target: Session): void {
+  target.setPermissionRequestHandler((_contents, permission, callback) =>
+    callback(allowedPermissions.has(permission))
+  )
+  target.setPermissionCheckHandler((_contents, permission) => allowedPermissions.has(permission))
+}
+
+async function startDiagnostics(
+  directory: string,
+  persistence: PersistenceService,
+  workspaceDirectory: (projectId: string, workItemId: string | null) => Promise<string>
+): Promise<DiagnosticService> {
+  const service = new DiagnosticService(directory, persistence, workspaceDirectory, {
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    platform: `${process.platform} ${release()} ${process.arch}`
+  })
+  await service.initialize()
+  process.on('uncaughtExceptionMonitor', (error) => service.captureFatal(error))
+  const capture = (error: unknown): void => {
+    void service.capture(
       'app-error',
       error instanceof Error ? (error.stack ?? error.message) : String(error)
     )
-    console.error('Unhandled application error:', error)
-  })
-  ipcMain.handle('editing:execute', (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted editing request.')
-    const action = editingRequestSchema.parse(input)
-    if (typeof action === 'string') event.sender[action]()
-    else return executeContextMenu(event.sender, action)
-  })
-  const settings = new SettingsStore(app.getPath('userData'))
-  await settings.load()
-  registerSettings(settings, trusted, async () => {
-    if (shutdownStarted) throw new Error('The application is already shutting down.')
-    if (providers?.governedRunActive)
-      throw new Error('Stop the active Implementation Run before resetting saved data.')
-    shutdownStarted = true
-    try {
-      terminals?.closeAll()
-      await closeIntegrations?.()
-      await providers?.shutdown()
-      settings.close()
-      await diagnostics?.closeClean()
-      await session.defaultSession.clearStorageData()
-      await resetPersistentState(app.getPath('userData'))
-      app.relaunch()
-      app.exit(0)
-    } catch (error) {
-      shutdownStarted = false
-      throw error
+    console.error('Unexpected application error:', error)
+  }
+  process.on('unhandledRejection', capture)
+  reportUnexpectedErrors(capture)
+  return service
+}
+
+async function start(): Promise<void> {
+  nativeTheme.themeSource = 'dark'
+  electronApp.setAppUserModelId('com.cubit.app')
+  restrictPermissions(session.defaultSession)
+  app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
+
+  const directory = app.getPath('userData')
+  const persistence = new PersistenceService(directory)
+  const projects = new ProjectService(persistence)
+  const workspaceDirectory = async (
+    projectId: string,
+    workItemId: string | null
+  ): Promise<string> => (await projects.supportingDirectory(projectId, workItemId)).path
+  diagnostics = await startDiagnostics(directory, persistence, workspaceDirectory)
+
+  const windows = new AppWindows({
+    onMainClose: (event, window) => lifecycle?.beforeMainWindowClose(event, window),
+    onRendererGone: (details, floating) => {
+      if (!lifecycle?.closing && details.reason !== 'clean-exit')
+        void diagnostics?.capture(
+          'renderer-crash',
+          `Renderer process exited: ${details.reason}; exit code ${details.exitCode}.`
+        )
+      if (floating) return
+      void providers.stopAll()
+      terminals.closeAll()
     }
   })
+  const ipc = new TrustedIpc(windows.trusted)
+  broadcastSavedState(ipc, persistence)
+
+  const settings = new SettingsStore(directory)
+  await settings.load()
+  const runs = new AgentRunSlot()
+  const providers = await registerProviders(ipc, directory, settings, runs)
+  const services = { ipc, directory, persistence, projects, settings, providers, runs }
+  const conversations = await registerConversations(services)
+  const ideas = registerIdeas(services, conversations)
+  const integrations = registerIntegrations(services)
+  providers.connect({
+    conversationActive: () => conversations.hasActiveTurn(),
+    codexExited: () => {
+      void ideas.generation.codexExited()
+      void conversations.codexExited()
+    }
+  })
+  projects.connect({
+    ...integrations.projectHooks,
+    conversationActive: (projectId) => conversations.hasActiveTurn(projectId) || runs.active,
+    projectDeleted: (projectId) => conversations.projectDeleted(projectId),
+    workItemDeleted: (workItemId) => conversations.workItemDeleted(workItemId)
+  } satisfies ProjectHooks)
+  settings.connect(providers.settingsHooks)
+
+  const terminals = new TerminalService(
+    ({ projectId, workItemId }) => workspaceDirectory(projectId, workItemId),
+    (event) => ipc.broadcast('terminal:event', event)
+  )
+  const updater = new AppUpdater((state) => ipc.broadcast('app-updates:state', state))
+  const workbenchWindows = new WorkbenchWindows(directory, ipc, windows.create)
+  lifecycle = new AppLifecycle({
+    runActive: () => runs.active,
+    confirmStoppingRun,
+    closeTerminals: () => terminals.closeAll(),
+    closeIntegrations: () => integrations.close(),
+    stopAgents: async () => {
+      runs.close()
+      await providers.shutdown()
+      await ideas.generation.cancelAll()
+      await conversations.flush()
+    },
+    preserveWindows: () => workbenchWindows.preserveForQuit(),
+    closeSettings: () => settings.close(),
+    closeDiagnostics: async () => diagnostics?.closeClean(),
+    resetSavedData: async () => {
+      await session.defaultSession.clearStorageData()
+      await resetPersistentState(directory)
+    },
+    relaunch: () => {
+      app.relaunch()
+      app.exit(0)
+    },
+    quit: () => app.quit(),
+    installUpdate: () => updater.install()
+  })
   app.on('will-quit', () => settings.close())
+
+  registerDiagnostics(ipc, diagnostics)
+  registerSettings(ipc, settings, () => lifecycle!.reset())
+  registerWorkspaceRequests(ipc, projects, terminals, updater)
+  await diagnostics.watch()
+  settings.watch()
+  updater.start()
+
+  windows.create()
+  windows.reopenOnActivate()
+  void connectProviders(providers).catch(() => undefined)
+  await workbenchWindows.initialize().catch((error: unknown) => {
+    dialog.showErrorBox(
+      'Workspace windows could not be restored',
+      userMessage(error, 'Could not restore floating windows.')
+    )
+  })
+}
+
+/** Registers the requests that need nothing beyond one service. */
+function registerWorkspaceRequests(
+  ipc: TrustedIpc,
+  projects: ProjectService,
+  terminals: TerminalService,
+  updater: AppUpdater
+): void {
   const workspaceTools = new WorkspaceToolsService((projectId, workItemId) =>
     projects.supportingDirectory(projectId, workItemId)
   )
-  ipcMain.handle('workspace-tools:request', (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted workspace request.')
-    return workspaceTools.request(input)
-  })
-  providers = await registerProviders(
-    app.getPath('userData'),
-    trusted,
-    projects,
-    persistence,
-    settings
-  )
-  await diagnostics.watch()
-  settings.beforeChange = (previous, next) => providers!.prepareSettings(previous, next)
-  closeIntegrations = registerIntegrations(
-    app.getPath('userData'),
-    trusted,
-    projects,
-    persistence,
-    settings,
-    providers
-  )
-  settings.afterChange = async (previous, next) => {
-    for (const id of providerIds)
-      if (JSON.stringify(previous.providers[id]) !== JSON.stringify(next.providers[id]))
-        await providers!.discover(id)
-  }
-  settings.watch()
-  terminals = new TerminalService(
-    async ({ projectId, workItemId }) =>
-      (await projects.supportingDirectory(projectId, workItemId)).path,
-    (terminalEvent) => {
-      for (const window of BrowserWindow.getAllWindows())
-        if (!window.webContents.isDestroyed())
-          window.webContents.send('terminal:event', terminalEvent)
-    }
-  )
-  ipcMain.handle('projects:request', async (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted Project request.')
-    const reply = await projects.request(input)
-    const request = projectRequestSchema.safeParse(input)
-    if (reply.ok && request.success && request.data.action !== 'state')
-      for (const other of BrowserWindow.getAllWindows())
-        if (other.id !== window.id && trusted(other, other.webContents.getURL()))
-          other.webContents.send('workspace:projects-changed', reply)
-    return reply
-  })
-  ipcMain.handle('projects:selectRepository', async (event) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted Project request.')
-
+  ipc.handle('workspace-tools:request', (input) => workspaceTools.request(input))
+  ipc.handle('projects:request', (input) => projects.request(input))
+  ipc.handle('projects:select-repository', async (_input, window) => {
     const result = await dialog.showOpenDialog(window, {
       properties: ['openDirectory'],
       title: 'Choose repository folder'
     })
     return result.canceled ? null : result.filePaths[0]
   })
-  ipcMain.handle('terminal:request', (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted Terminal request.')
-    return terminals!.request(input)
+  ipc.handle('terminal:request', (input) => terminals.request(input))
+  ipc.handle('editing:execute', (input, { webContents }) => {
+    const request = editingRequestSchema.parse(input)
+    if (request.action === 'command') return webContents[request.command]()
+    return executeContextMenu(webContents, request)
   })
-
-  updater = new AppUpdater((state) => {
-    for (const window of BrowserWindow.getAllWindows())
-      if (!window.webContents.isDestroyed()) window.webContents.send('app-updates:state', state)
-  })
-  ipcMain.handle('app-updates:request', async (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted update request.')
-    const request = appUpdateRequestSchema.parse(input)
-    if (request === 'check') await updater!.check()
-    if (request === 'install' && updater!.downloaded) {
-      installUpdateOnQuit = true
-      app.quit()
+  ipc.handle('app-updates:request', async (input): Promise<AppUpdateReply> => {
+    const { data: request } = appUpdateRequestSchema.safeParse(input)
+    if (!request) return { ok: false, error: 'Invalid update request.', state: updater.snapshot }
+    if (request.action === 'install') {
+      if (!updater.downloaded)
+        return { ok: false, error: 'No update is ready to install.', state: updater.snapshot }
+      lifecycle?.installUpdate()
     }
-    return updater!.snapshot
+    if (request.action === 'check') await updater.check()
+    return { ok: true, state: updater.snapshot }
   })
-  updater.start()
+}
 
-  createWindow()
-  workspaceWindows = new WorkspaceWindows(app.getPath('userData'), createWindow, trusted)
-  await workspaceWindows.initialize().catch((error: unknown) => {
+app
+  .whenReady()
+  .then(start)
+  .catch(async (error: unknown) => {
     dialog.showErrorBox(
-      'Workspace windows could not be restored',
-      error instanceof Error ? error.message : 'Could not restore floating windows.'
+      'Cubit could not start',
+      userMessage(error, 'An unexpected error occurred during startup.')
     )
+    await diagnostics?.closeClean().catch(() => undefined)
+    app.exit(1)
   })
 
-  app.on('activate', function () {
-    // On macOS it's common to re-create a window in the app when the
-    // dock icon is clicked and there are no other windows open.
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
-  })
-})
-
-// Quit when all windows are closed, except on macOS. There, it's common
-// for applications and their menu bar to stay active until the user quits
-// explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit()
-  }
+  if (process.platform !== 'darwin') app.quit()
 })
 
 app.on('before-quit', (event) => {
-  if (quitting || !providers) return
-  event.preventDefault()
-  if (!confirmGovernedClose(BrowserWindow.getFocusedWindow() ?? undefined)) {
-    installUpdateOnQuit = false
-    return
+  if (lifecycle) {
+    lifecycle.beforeQuit(event, BrowserWindow.getFocusedWindow() ?? undefined)
+  } else if (diagnostics) {
+    // Quitting during startup still ends the session cleanly, so it is not reported as a crash.
+    event.preventDefault()
+    void diagnostics.closeClean().finally(() => app.exit(0))
   }
-  if (shutdownStarted) return
-  shutdownStarted = true
-  terminals?.closeAll()
-  void Promise.all([
-    closeIntegrations?.(),
-    providers.shutdown(),
-    workspaceWindows?.preserveForQuit().catch(() => undefined)
-  ]).then(async () => {
-    await diagnostics?.closeClean()
-    quitting = true
-    if (installUpdateOnQuit && updater) updater.install()
-    else app.quit()
-  })
 })
-
-// In this file you can include the rest of your app's specific main process
-// code. You can also put them in separate files and require them here.

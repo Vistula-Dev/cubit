@@ -73,13 +73,13 @@ export function parseGitDiff(diff: string, collapseContext = false): GitDiffLine
       continue
     }
     if (/^(index |--- |\+\+\+ )/.test(content)) continue
-    if (content.startsWith('+') && !content.startsWith('+++ ')) {
+    if (content.startsWith('+')) {
       const line = { content: content.slice(1), kind: 'addition' as const, oldLine: null, newLine }
       if (newLine !== null) newLine++
       result.push(line)
       continue
     }
-    if (content.startsWith('-') && !content.startsWith('--- ')) {
+    if (content.startsWith('-')) {
       const line = { content: content.slice(1), kind: 'deletion' as const, oldLine, newLine: null }
       if (oldLine !== null) nextOldLine = ++oldLine
       result.push(line)

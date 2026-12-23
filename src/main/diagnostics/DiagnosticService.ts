@@ -1,29 +1,31 @@
+import { errorCode } from '../errorCode.ts'
+import { UserFacingError } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import {
   diagnosticReportSchema,
+  diagnosticSummarySchema,
   type DiagnosticReply,
   type DiagnosticReport,
   type DiagnosticTrigger
 } from '../../shared/diagnostics.ts'
 import { AtomicJsonFile } from '../persistence/AtomicJsonFile.ts'
+import { SavedState } from '../persistence/SavedState.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 import { collectEvidence, type DiagnosticDirectory } from './collectEvidence.ts'
 import { redactDiagnostic } from './redact.ts'
+import { replaceFile } from './replaceFile.ts'
+import { SessionMarker } from './SessionMarker.ts'
 
 const version = { major: 1, minor: 0 }
 const storeSchema = z.object({
   schemaVersion: z.object({ major: z.number(), minor: z.number() }),
   reports: z.array(diagnosticReportSchema).max(10)
 })
-const markerSchema = z.object({
-  sessionId: z.uuid(),
-  lastWorkItemId: z.uuid().nullable(),
-  crashCaptured: z.boolean()
-})
+const fatalReportName = 'fatal-report.json'
 const emptyState: PersistedAppState = { projects: [], ideas: [], workItems: [], conversations: [] }
 const limits = [
   'Redaction is best effort. Review before sharing.',
@@ -38,16 +40,17 @@ export class DiagnosticService {
   private readonly app: DiagnosticReport['app']
   private readonly file: AtomicJsonFile<z.infer<typeof storeSchema>>
   private readonly sessionId = randomUUID()
+  private readonly marker: SessionMarker
   private reports: DiagnosticReport[] = []
   private state: PersistedAppState = emptyState
-  private lastWorkItemId: string | null = null
-  private crashCaptured = false
   private queue: Promise<void> = Promise.resolve()
   private unsubscribe?: () => void
   private failedRuns = new Set<string>()
   private noticeIds = new Set<string>()
   private writable = true
-  private failure?: string
+  private failure: string | null = null
+  /** Cleared by the next successful save, unlike `failure`. */
+  private lastFailure: string | null = null
   private closing = false
   private pending = 0
   private rendererGeneration = 0
@@ -60,6 +63,7 @@ export class DiagnosticService {
     app: DiagnosticReport['app']
   ) {
     this.path = join(userData, 'diagnostics')
+    this.marker = new SessionMarker(this.path, this.sessionId)
     this.persistence = persistence
     this.directory = directory
     this.app = app
@@ -73,38 +77,46 @@ export class DiagnosticService {
       this.writable = false
       this.failure = stored.error.message
     }
-    try {
-      const fatal = diagnosticReportSchema.parse(
-        JSON.parse(readFileSync(join(this.path, 'fatal-report.json'), 'utf8'))
-      )
-      if (!this.reports.some((report) => report.id === fatal.id))
-        this.reports = [fatal, ...this.reports]
-          .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
-          .slice(0, 10)
-      if (await this.save()) rmSync(join(this.path, 'fatal-report.json'), { force: true })
-    } catch (error) {
-      if (!isMissing(error))
-        this.failure = 'The emergency diagnostic report could not be recovered.'
-    }
+    await this.recoverFatalReport()
     const state = await this.persistence.load()
     if (state.ok) this.state = state.value
     this.evidenceUnavailable = !state.ok
-    let previous: z.infer<typeof markerSchema> | undefined
+    const lastWorkItemId = await this.reportUnexpectedShutdown()
+    this.noticeIds = new Set(this.reports.filter((report) => !report.seen).map(({ id }) => id))
+    this.updateMarker({ lastWorkItemId })
+  }
+
+  /** Moves the report of a fatal error, which was saved in its own file, to the others. */
+  private async recoverFatalReport(): Promise<void> {
+    const path = join(this.path, fatalReportName)
     try {
-      previous = markerSchema.parse(
-        JSON.parse(readFileSync(join(this.path, 'session.json'), 'utf8'))
-      )
+      const fatal = diagnosticReportSchema.parse(JSON.parse(readFileSync(path, 'utf8')))
+      if (!this.reports.some((report) => report.id === fatal.id)) this.keepLatest(fatal)
+      if (await this.save()) rmSync(path, { force: true })
     } catch (error) {
-      if (!isMissing(error)) this.failure = 'The previous session marker could not be read.'
+      if (errorCode(error) !== 'ENOENT')
+        this.failure = 'The emergency diagnostic report could not be recovered.'
     }
-    this.lastWorkItemId = previous?.lastWorkItemId ?? null
-    if (previous && !previous.crashCaptured)
+  }
+
+  /** Returns the Work Item that was in use when the previous session ended without closing. */
+  private async reportUnexpectedShutdown(): Promise<string | null> {
+    let previous: ReturnType<SessionMarker['readPrevious']>
+    try {
+      previous = this.marker.readPrevious()
+    } catch {
+      this.failure = 'The previous session marker could not be read.'
+      return null
+    }
+    if (!previous) return null
+    const { crashCaptured, lastWorkItemId } = previous
+    if (!crashCaptured)
       await this.capture(
         'unexpected-shutdown',
-        'Previous session ended unexpectedly. The cause and stack trace are unavailable.'
+        'Previous session ended unexpectedly. The cause and stack trace are unavailable.',
+        lastWorkItemId ? [lastWorkItemId] : []
       )
-    this.noticeIds = new Set(this.reports.filter((report) => !report.seen).map(({ id }) => id))
-    this.writeMarker()
+    return lastWorkItemId
   }
 
   async watch(): Promise<void> {
@@ -138,16 +150,12 @@ export class DiagnosticService {
   }
 
   setContext(id: string | null): void {
-    if (!id || id === this.lastWorkItemId) return
-    this.lastWorkItemId = id
-    this.writeMarker()
+    if (id && id !== this.marker.lastWorkItemId) this.updateMarker({ lastWorkItemId: id })
   }
 
   rendererResponsive(): void {
     this.rendererGeneration++
-    if (!this.crashCaptured) return
-    this.crashCaptured = false
-    this.writeMarker()
+    if (this.marker.crashCaptured) this.updateMarker({ crashCaptured: false })
   }
 
   private ids(state: PersistedAppState, extra: string[] = []): string[] {
@@ -161,7 +169,7 @@ export class DiagnosticService {
             )
           )
           .map((item) => item.id),
-        ...(this.lastWorkItemId ? [this.lastWorkItemId] : [])
+        ...(this.marker.lastWorkItemId ? [this.marker.lastWorkItemId] : [])
       ])
     ].sort()
   }
@@ -198,7 +206,7 @@ export class DiagnosticService {
   ): Promise<void> {
     if (this.closing) return Promise.resolve()
     if (this.pending >= 20) {
-      this.failure = 'Diagnostic capture queue is full; some reports were omitted.'
+      this.lastFailure = 'Diagnostic capture queue is full; some reports were omitted.'
       return Promise.resolve()
     }
     this.pending++
@@ -230,22 +238,19 @@ export class DiagnosticService {
           ]
         this.reports.push(report)
       }
-      this.reports.sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
-      this.reports = this.reports.slice(0, 10)
+      this.keepLatest()
       const saved = await this.save()
       if (
         saved &&
         trigger === 'renderer-crash' &&
         !this.closing &&
         rendererGeneration === this.rendererGeneration
-      ) {
-        this.crashCaptured = true
-        this.writeMarker()
-      }
+      )
+        this.updateMarker({ crashCaptured: true })
     })
     this.queue = operation
       .catch(() => {
-        this.failure = 'Could not capture a diagnostic report.'
+        this.lastFailure = 'Could not capture a diagnostic report.'
       })
       .finally(() => {
         this.pending--
@@ -270,59 +275,39 @@ export class DiagnosticService {
         }
       )
       // A separate emergency file cannot be overwritten by an in-flight regular save.
-      const temp = join(this.path, 'fatal.tmp')
-      mkdirSync(this.path, { recursive: true })
-      writeFileSync(temp, JSON.stringify(report, null, 2), { mode: 0o600 })
-      renameSync(temp, join(this.path, 'fatal-report.json'))
-      this.reports = [report, ...this.reports].slice(0, 10)
-      this.crashCaptured = true
-      this.writeMarker()
+      replaceFile(this.path, fatalReportName, JSON.stringify(report, null, 2))
+      this.keepLatest(report)
+      this.updateMarker({ crashCaptured: true })
     } catch {
       this.failure = 'Could not save the fatal-error report.'
     }
   }
 
   snapshot(): DiagnosticReply {
-    return {
-      reports: this.reports.map(
-        ({
-          evidence: _evidence,
-          sessionId: _session,
-          app: _app,
-          workItemIds: _ids,
-          limitations: _limits,
-          ...summary
-        }) => {
-          void _evidence
-          void _session
-          void _app
-          void _ids
-          void _limits
-          return summary
-        }
-      ),
+    const state = {
+      reports: this.reports.map((report) => diagnosticSummarySchema.parse(report)),
       noticeCount: this.reports.filter((report) => this.noticeIds.has(report.id) && !report.seen)
-        .length,
-      ...(this.failure ? { error: this.failure } : {})
+        .length
     }
+    const error = this.failure ?? this.lastFailure
+    return error ? { ok: false, error, ...state } : { ok: true, ...state }
   }
 
   report(id: string): DiagnosticReport {
     const report = this.reports.find((report) => report.id === id)
-    if (!report) throw new Error('Diagnostic report was not found.')
+    if (!report) throw new UserFacingError('Diagnostic report was not found.')
     return report
   }
 
   async exportWorkItem(id: string): Promise<DiagnosticReport> {
-    const state = await this.persistence.load()
-    if (!state.ok) throw new Error(state.error.message)
-    if (!state.value.workItems.some((item) => item.id === id))
-      throw new Error('Work Item was not found.')
+    const state = await new SavedState(this.persistence).state()
+    if (!state.workItems.some((item) => item.id === id))
+      throw new UserFacingError('Work Item was not found.')
     return this.makeReport(
       'manual',
       'Manual Work Item export',
       [id],
-      await collectEvidence(state.value, [id], this.directory)
+      await collectEvidence(state, [id], this.directory)
     )
   }
 
@@ -333,7 +318,7 @@ export class DiagnosticService {
         await this.save()
       })
       .catch(() => {
-        this.failure = 'Could not dismiss the diagnostic notice.'
+        this.lastFailure = 'Could not dismiss the diagnostic notice.'
       })
     await this.queue
   }
@@ -345,7 +330,7 @@ export class DiagnosticService {
         await this.save()
       })
       .catch(() => {
-        this.failure = 'Could not delete the diagnostic report.'
+        this.lastFailure = 'Could not delete the diagnostic report.'
       })
     await this.queue
   }
@@ -366,7 +351,7 @@ export class DiagnosticService {
     ])
     clearTimeout(timer)
     try {
-      rmSync(join(this.path, 'session.json'), { force: true })
+      this.marker.clear()
     } catch {
       this.failure = 'Could not clear the session marker.'
     }
@@ -375,32 +360,23 @@ export class DiagnosticService {
   private async save(): Promise<boolean> {
     if (!this.writable) return false
     const result = await this.file.write({ schemaVersion: version, reports: this.reports })
-    if (!result.ok) this.failure = result.error.message
+    this.lastFailure = result.ok ? null : result.error.message
     return result.ok
   }
 
-  private writeMarker(): void {
+  private updateMarker(change: Parameters<SessionMarker['update']>[0]): void {
     try {
-      mkdirSync(this.path, { recursive: true })
-      const temp = join(this.path, 'session.tmp')
-      writeFileSync(
-        temp,
-        JSON.stringify({
-          sessionId: this.sessionId,
-          lastWorkItemId: this.lastWorkItemId,
-          crashCaptured: this.crashCaptured
-        }),
-        { mode: 0o600 }
-      )
-      renameSync(temp, join(this.path, 'session.json'))
+      this.marker.update(change)
     } catch {
-      this.failure = 'Could not save the session marker.'
+      this.lastFailure = 'Could not save the session marker.'
     }
   }
-}
 
-function isMissing(error: unknown): boolean {
-  return !!error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT'
+  private keepLatest(...added: DiagnosticReport[]): void {
+    this.reports = [...added, ...this.reports]
+      .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
+      .slice(0, 10)
+  }
 }
 
 function diagnosticError(error: string): string {

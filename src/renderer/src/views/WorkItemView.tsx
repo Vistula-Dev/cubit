@@ -1,31 +1,38 @@
-import { TaskSourceContext } from '../integrations/TaskSourceContext'
+import { TaskSourceContext } from '../integrations/taskSources/taskSourceContext'
 import { IssueBrowser } from '../integrations/github/IssueBrowser'
-import WorkItemSource from '../components/WorkItemSource'
-import { DiagnosticExport } from '../components/DiagnosticExport'
-import { StartPlanningModal } from '../components/StartPlanningModal'
+import { WorkItemSource } from '../components/workItems/WorkItemSource'
+import { DiagnosticExport } from '../components/diagnostics/DiagnosticExport'
+import { StartPlanningModal } from '../components/conversations/stages/StartPlanningModal'
 import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
-import { ClickUpPublicationControls } from '../integrations/clickup/ClickUpPublicationControls'
+import { ClickUpLinkForm } from '../integrations/clickup/ClickUpLinkForm'
+import { TaskSourceWorkItem } from '../integrations/taskSources/TaskSourceWorkItem'
+import { PublicationControls } from '../integrations/taskSources/PublicationControls'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
-import { WorkItemContentFields } from '../components/WorkItemContentFields'
+import { WorkItemContentFields } from '../components/workItems/WorkItemContentFields'
 import { Button, Stack, Text, UnstyledButton } from '@mantine/core'
-import { DeleteConfirmationControl } from '@renderer/components/DeleteConfirmationControl'
-import { WorkItemAssistanceToggle } from '@renderer/components/WorkItemAssistanceToggle'
-import { WorkItemTimeline } from '@renderer/components/WorkItemTimeline'
-import { WorkItemConversations } from '@renderer/components/WorkItemConversations'
-import type { WorkItem } from '@renderer/models/WorkItem'
+import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
+import { WorkItemAssistanceToggle } from '../components/workItems/WorkItemAssistanceToggle'
+import { WorkItemTimeline } from '../components/workItems/WorkItemTimeline'
+import {
+  WorkItemConversations,
+  type WorkItemConversationIds
+} from '../components/workItems/WorkItemConversations'
+import type { WorkItem } from '../models/WorkItem'
 import { useState } from 'react'
-import { useWorkItemEditor, type WorkItemEditor } from './useWorkItemEditor'
+import {
+  useWorkItemEditor,
+  type WorkItemDraft,
+  type WorkItemEditor
+} from '../components/workItems/useWorkItemEditor'
 
 interface WorkItemViewProps {
   onOpenIdea: (ideaId: string) => void
   ideaName?: string
   onClose: (permanent?: boolean) => void
   onDelete: () => void
-  onEdit: (name: string, description: string, assistanceMode: boolean) => Promise<string | null>
+  onEdit: (draft: WorkItemDraft) => Promise<string | null>
   onOpenConversation: (conversationId: string) => void
-  implementationConversationId: string | null
-  reviewConversationId: string | null
-  planningConversationId: string | null
+  conversationIds: WorkItemConversationIds
   projectName: string
   workItem: WorkItem
 }
@@ -56,7 +63,6 @@ function usePlanningConversation(
         if (conversationId) onOpenConversation(conversationId)
         else setModalOpened(true)
       })
-      .catch(() => setConversationError('Conversation controls are unavailable.'))
       .finally(() => setOpening(false))
   }
   return {
@@ -93,11 +99,16 @@ function WorkItemDetailsFields({
       }}
     />
   )
-  return workItem.externalTask ? (
-    <TaskSourceContext.Provider value={workItem.externalTask.vendor}>
-      <ClickUpWorkItem workItem={workItem}>{assistance}</ClickUpWorkItem>
-    </TaskSourceContext.Provider>
-  ) : (
+  const vendor = workItem.externalTask?.vendor
+  if (vendor) {
+    const LinkedWorkItem = vendor === 'clickup' ? ClickUpWorkItem : TaskSourceWorkItem
+    return (
+      <TaskSourceContext.Provider value={vendor}>
+        <LinkedWorkItem workItem={workItem}>{assistance}</LinkedWorkItem>
+      </TaskSourceContext.Provider>
+    )
+  }
+  return (
     <WorkItemContentFields
       workItem={workItem}
       editor={editor}
@@ -106,9 +117,15 @@ function WorkItemDetailsFields({
       onSave={() => void editor.save()}
     >
       {assistance}
-      <ClickUpPublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
+      <TaskSourceContext.Provider value="clickup">
+        <PublicationControls
+          projectId={workItem.projectId}
+          workItemId={workItem.id}
+          LinkForm={ClickUpLinkForm}
+        />
+      </TaskSourceContext.Provider>
       <TaskSourceContext.Provider value="github">
-        <ClickUpPublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
+        <PublicationControls projectId={workItem.projectId} workItemId={workItem.id} />
         <IssueBrowser projectId={workItem.projectId} workItemId={workItem.id} />
       </TaskSourceContext.Provider>
     </WorkItemContentFields>
@@ -192,9 +209,7 @@ function WorkItemDetails({
   ideaName,
   onDelete,
   onOpenConversation,
-  implementationConversationId,
-  reviewConversationId,
-  planningConversationId,
+  conversationIds,
   projectName,
   workItem,
   editor
@@ -218,9 +233,7 @@ function WorkItemDetails({
       />
       <WorkItemConversations
         assistanceMode={workItem.assistanceMode}
-        planningConversationId={planningConversationId}
-        implementationConversationId={implementationConversationId}
-        reviewConversationId={reviewConversationId}
+        conversationIds={conversationIds}
         onOpenConversation={(id) => void controls.openConversation(id)}
       />
       <WorkItemActions

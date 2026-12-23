@@ -1,11 +1,12 @@
 import { Button, Group, Text } from '@mantine/core'
-import type { ClickUpRequest } from '../../../../shared/integrations/clickup/contracts'
-import { buttonClass, secondaryClass, type ClickUpSnapshot, useClickUp } from './useClickUp'
+import type { TaskEdit } from '../../../../shared/integrations/taskSources/metadata'
+import { buttonClass, secondaryClass } from '../../components/controlClasses'
+import type { TaskItem } from '../taskSources/metadataDraft'
+import type { TaskPartProps } from '../taskSources/TaskSourceWorkItem'
 
-type TaskItem = ClickUpSnapshot['items'][number]
 type Proposal = NonNullable<TaskItem['task']['pendingScope']>
 
-function restoreCommand(item: TaskItem, proposal: Proposal): ClickUpRequest {
+function restoreCommand(item: TaskItem, proposal: Proposal): TaskEdit {
   return {
     action: 'edit',
     workItemId: item.id,
@@ -21,23 +22,22 @@ function restoreCommand(item: TaskItem, proposal: Proposal): ClickUpRequest {
 }
 
 export function ClickUpScopeActions({
+  workItem,
   item,
-  proposal,
-  fromIdea,
   controls
-}: {
-  item: TaskItem
-  proposal: Proposal
-  fromIdea: boolean
-  controls: ReturnType<typeof useClickUp>
-}): React.JSX.Element {
+}: TaskPartProps): React.JSX.Element | null {
+  const proposal = item.task.pendingScope
+  if (!proposal) return null
+  const fromIdea = Boolean(workItem.executionInput)
   const resolve = (resolution: 'dismiss' | 'attachToIdea' | 'followUp'): void =>
-    void controls.run({
-      action: 'resolveScope',
-      workItemId: item.id,
-      detectedAt: proposal.detectedAt,
-      resolution
-    })
+    void controls.track(() =>
+      window.api.integrations.clickup.request({
+        action: 'resolveScope',
+        workItemId: item.id,
+        detectedAt: proposal.detectedAt,
+        resolution
+      })
+    )
   return (
     <>
       <Group gap="xs">

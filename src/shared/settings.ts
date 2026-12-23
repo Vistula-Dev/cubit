@@ -1,6 +1,7 @@
+import { conversationModelTargetSchema } from './modelTargets.ts'
 import { z } from 'zod'
-import { conversationModelTargetSchema } from './conversations.ts'
-import { providerDefaultsSchema, providerIds } from './providers.ts'
+import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
+import { providerConfigSchema, providerDefaultsSchema, providerIds } from './providers.ts'
 
 export const preferenceSchema = z
   .object({
@@ -58,16 +59,17 @@ export type PreferenceKey = keyof Preferences
 export type AppSettings = z.infer<typeof settingsSchema>
 export const defaultSettings = settingsSchema.parse({})
 const preferencePatchShape = Object.fromEntries(
-  Object.entries(preferenceSchema.shape).map(([key, schema]) => [
-    key,
-    schema.removeDefault().optional()
-  ])
+  Object.entries(preferenceSchema.shape).map(([key, schema]) => [key, schema.unwrap().optional()])
 ) as unknown as { [Key in PreferenceKey]: z.ZodOptional<z.ZodType<Preferences[Key]>> }
-export const settingsPatchSchema = z.object(preferencePatchShape).strict().extend({
-  providers: settingsSchema.shape.providers.unwrap().partial().optional()
-})
+export const settingsPatchSchema = z
+  .object(preferencePatchShape)
+  .strict()
+  .extend({
+    // Built without defaults: a default here would reset every provider the patch leaves out.
+    providers: z.partialRecord(z.enum(providerIds), providerConfigSchema).optional()
+  })
 export const settingsRequestSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('read') }).strict(),
+  z.object({ action: z.literal('state') }).strict(),
   z.object({ action: z.literal('resetAll') }).strict(),
   z.object({ action: z.literal('openFile') }).strict(),
   z.object({ action: z.literal('patch'), patch: settingsPatchSchema }).strict(),
@@ -77,25 +79,18 @@ export const settingsRequestSchema = z.discriminatedUnion('action', [
       text: z.string().max(65536),
       expectedText: z.string().max(65536)
     })
-    .strict(),
-  z
-    .object({
-      action: z.literal('migrateSidebar'),
-      grouped: z.boolean().optional(),
-      split: z.number().min(15).max(85).optional()
-    })
     .strict()
 ])
-export const settingsReplySchema = z
-  .object({
-    settings: settingsSchema,
-    text: z.string(),
-    path: z.string(),
-    error: z.string().nullable()
-  })
-  .strict()
+const settingsState = { settings: settingsSchema, text: z.string(), path: z.string() }
+const settingsReplies = {
+  success: settingsState,
+  failure: settingsState,
+  actions: {}
+} satisfies ReplyContract
+export const settingsReplySchema = replySchemaFor(settingsReplies, { action: 'state' })
 export type SettingsRequest = z.infer<typeof settingsRequestSchema>
-export type SettingsReply = z.infer<typeof settingsReplySchema>
+/** The settings in effect, also when a request failed or the file holds invalid settings. */
+export type SettingsReply = ActionReply<typeof settingsReplies, SettingsRequest['action']>
 export interface SettingsAPI {
   request: (request: SettingsRequest) => Promise<SettingsReply>
   onChanged: (listener: (reply: SettingsReply) => void) => () => void

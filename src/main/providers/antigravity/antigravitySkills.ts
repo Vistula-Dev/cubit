@@ -14,7 +14,7 @@ const skillsConfigSchema = z.object({
         .object({
           path: z.unknown().optional()
         })
-        .passthrough()
+        .loose()
     )
     .optional()
 })
@@ -45,7 +45,7 @@ export async function listAntigravitySkills(
   cwd: string,
   geminiHome: string,
   userHome: string = homedir()
-): Promise<{ cwd: string; skills: AntigravitySkill[]; errors: [] }> {
+): Promise<AntigravitySkill[]> {
   const extraDirs = await configuredSkillDirs(geminiHome, userHome)
   const read = (dir: string, scope: AntigravitySkill['scope']): Promise<AntigravitySkill[]> =>
     readSkillsDirectory(dir, scope, { followSymlinks: true })
@@ -60,5 +60,5 @@ export async function listAntigravitySkills(
   ])
   // Later entries win name conflicts, so highest-priority directories come last.
   const byName = new Map(groups.flat().map((skill) => [skill.name, skill]))
-  return { cwd, skills: [...byName.values()], errors: [] }
+  return [...byName.values()]
 }

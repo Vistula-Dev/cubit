@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 
 export const diagnosticTriggerSchema = z.enum([
   'manual',
@@ -43,12 +44,18 @@ export const diagnosticRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('error'), message: z.string().min(1).max(20_000) }).strict()
 ])
 export type DiagnosticRequest = z.infer<typeof diagnosticRequestSchema>
-export const diagnosticReplySchema = z.object({
+const diagnosticState = {
   reports: z.array(diagnosticSummarySchema),
-  noticeCount: z.number().int().nonnegative(),
-  error: z.string().optional()
-})
-export type DiagnosticReply = z.infer<typeof diagnosticReplySchema>
+  noticeCount: z.number().int().nonnegative()
+}
+const diagnosticReplies = {
+  success: diagnosticState,
+  failure: diagnosticState,
+  actions: {}
+} satisfies ReplyContract
+export const diagnosticReplySchema = replySchemaFor(diagnosticReplies, { action: 'state' })
+/** The saved reports, also when a request or an earlier capture failed. */
+export type DiagnosticReply = ActionReply<typeof diagnosticReplies, DiagnosticRequest['action']>
 export interface DiagnosticAPI {
   request: (request: DiagnosticRequest) => Promise<DiagnosticReply>
 }

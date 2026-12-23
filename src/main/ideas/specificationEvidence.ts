@@ -1,3 +1,4 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import { z } from 'zod'
 import {
   discussionMessages,
@@ -6,9 +7,10 @@ import {
   InvalidIdeaResponse,
   runIdeaPrompt,
   type DiscussionMessage,
-  type IdeaGenerationInput
+  type IdeaGenerationInput,
+  type IdeaPrompt
 } from './generateIdeaContent.ts'
-import type { IdeaSource } from '../../shared/ideas.ts'
+import type { IdeaSource } from '../../shared/ideas/ideas.ts'
 
 export const evidenceLabelSchema = z.string().regex(/^S[1-9]\d*$/)
 
@@ -70,7 +72,7 @@ export function specificationBudget(input: IdeaGenerationInput): number {
 
 export function requireBudget(prompt: string, budget: number, stage: string): void {
   if (Buffer.byteLength(prompt) > budget)
-    throw new Error(
+    throw new UserFacingError(
       `${stage}: The input exceeds the safe request size. Reduce the specification or select a model with a larger context.`
     )
 }
@@ -79,7 +81,7 @@ export function requireBudget(prompt: string, budget: number, stage: string): vo
 function isContextOverflow(error: unknown): boolean {
   return (
     error instanceof Error &&
-    /context_length_exceeded|maximum context length|exceeds? the (?:available )?context (?:window|size|length)|greater than the context length|prompt is too long/i.test(
+    /context_length_exceeded|maximum context length|exceeds? the (?:available )?context (?:window|size|length)|greater than the context length|ran out of room in the model's context window|prompt is too long/i.test(
       error.message
     )
   )
@@ -94,14 +96,11 @@ export type DirectPromptOutcome<T> = { result: T } | { stagedBudget: number }
 export async function runDirectPrompt<T extends z.ZodType>(
   input: IdeaGenerationInput,
   schema: T,
-  prompt: string,
-  budget: number,
-  stage: string,
-  validate?: (result: z.output<T>) => void
+  { budget, ...request }: Omit<IdeaPrompt<z.output<T>>, 'final'> & { budget: number }
 ): Promise<DirectPromptOutcome<z.output<T>>> {
-  if (Buffer.byteLength(prompt) > budget) return { stagedBudget: budget }
+  if (Buffer.byteLength(request.prompt) > budget) return { stagedBudget: budget }
   try {
-    return { result: await runIdeaPrompt(input, schema, prompt, stage, true, validate) }
+    return { result: await runIdeaPrompt(input, schema, { ...request, final: true }) }
   } catch (error) {
     if (!isContextOverflow(error)) throw error
     return { stagedBudget: Math.floor(budget / 2) }
@@ -183,7 +182,8 @@ export async function extractSpecificationEvidence(
   budget: number
 ): Promise<SpecificationEvidence> {
   const originals = discussionMessages(input.conversations)
-  if (!originals.length) throw new Error('Discuss your Idea before drafting a specification.')
+  if (!originals.length)
+    throw new UserFacingError('Discuss your Idea before drafting a specification.')
   const labels = new Map(
     originals.map((message, index) => [JSON.stringify(message.source), `S${index + 1}`])
   )
@@ -213,13 +213,10 @@ export async function extractSpecificationEvidence(
     const shown = new Set(view.map((entry) => entry.id))
     const chunkSources = new Set(messages.filter((m) => !m.contextOnly).map(label))
     const allowed = new Set([...view.flatMap((entry) => entry.sources), ...messages.map(label)])
-    const result = await runIdeaPrompt(
-      input,
-      ledgerSchema,
-      build(view, messages),
+    const result = await runIdeaPrompt(input, ledgerSchema, {
+      prompt: build(view, messages),
       stage,
-      false,
-      (response) => {
+      validate: (response) => {
         requireSources(response.entries, allowed)
         if (response.entries.some((entry) => !entry.sources.some((s) => chunkSources.has(s))))
           throw new InvalidIdeaResponse(
@@ -231,7 +228,7 @@ export async function extractSpecificationEvidence(
           )
         requireSources(response.conflicts, chunkSources)
       }
-    )
+    })
     conflicts.push(...result.conflicts)
     ledger = [...ledger, ...qualifyEntries(result.entries, originals)]
   }

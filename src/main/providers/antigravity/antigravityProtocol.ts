@@ -62,7 +62,7 @@ export const acpInitializeResponseSchema = z
       )
       .optional()
   })
-  .passthrough()
+  .loose()
 export type AcpInitializeResponse = z.infer<typeof acpInitializeResponseSchema>
 
 const acpSelectOptionValueSchema = z
@@ -71,7 +71,7 @@ const acpSelectOptionValueSchema = z
     name: z.string().optional(),
     description: z.string().optional()
   })
-  .passthrough()
+  .loose()
 
 const acpSelectOptionGroupSchema = z
   .object({
@@ -79,7 +79,7 @@ const acpSelectOptionGroupSchema = z
     name: z.string().optional(),
     options: z.array(acpSelectOptionValueSchema)
   })
-  .passthrough()
+  .loose()
 
 export const acpConfigOptionSchema = z
   .object({
@@ -90,7 +90,7 @@ export const acpConfigOptionSchema = z
     currentValue: z.unknown().optional(),
     options: z.array(z.union([acpSelectOptionValueSchema, acpSelectOptionGroupSchema])).optional()
   })
-  .passthrough()
+  .loose()
 export type AcpConfigOption = z.infer<typeof acpConfigOptionSchema>
 
 const acpSessionCommonFields = {
@@ -105,7 +105,7 @@ const acpSessionCommonFields = {
               modelId: z.string(),
               name: z.string().optional()
             })
-            .passthrough()
+            .loose()
         )
         .optional()
     })
@@ -117,7 +117,7 @@ export const acpSessionSetupSchema = z
     sessionId: z.string().min(1),
     ...acpSessionCommonFields
   })
-  .passthrough()
+  .loose()
 export type AcpSessionSetup = z.infer<typeof acpSessionSetupSchema>
 
 export const acpSessionResumeSchema = z
@@ -125,27 +125,27 @@ export const acpSessionResumeSchema = z
     sessionId: z.string().min(1).optional(),
     ...acpSessionCommonFields
   })
-  .passthrough()
+  .loose()
 export type AcpSessionResume = z.infer<typeof acpSessionResumeSchema>
 
 export const acpSetConfigOptionResponseSchema = z
   .object({
     configOptions: z.array(acpConfigOptionSchema).optional()
   })
-  .passthrough()
+  .loose()
 
 export const acpPromptResponseSchema = z
   .object({
     stopReason: z.string().optional()
   })
-  .passthrough()
+  .loose()
 
 export const acpContentBlockSchema = z
   .object({
     type: z.string(),
     text: z.string().optional()
   })
-  .passthrough()
+  .loose()
 
 const acpToolLocationSchema = z
   .object({
@@ -153,7 +153,7 @@ const acpToolLocationSchema = z
     uri: z.string().optional(),
     line: z.number().optional()
   })
-  .passthrough()
+  .loose()
 
 export const acpToolCallUpdateSchema = z
   .object({
@@ -168,7 +168,7 @@ export const acpToolCallUpdateSchema = z
     content: z.array(z.unknown()).optional(),
     _meta: z.record(z.string(), z.unknown()).optional()
   })
-  .passthrough()
+  .loose()
 export type AcpToolCallUpdate = z.infer<typeof acpToolCallUpdateSchema>
 
 export const acpSessionUpdateNotificationSchema = z
@@ -181,9 +181,9 @@ export const acpSessionUpdateNotificationSchema = z
         messageId: z.string().optional(),
         configOptions: z.array(acpConfigOptionSchema).optional()
       })
-      .passthrough()
+      .loose()
   })
-  .passthrough()
+  .loose()
 export type AcpSessionUpdateNotification = z.infer<typeof acpSessionUpdateNotificationSchema>
 
 export const acpPermissionOptionSchema = z
@@ -192,7 +192,7 @@ export const acpPermissionOptionSchema = z
     name: z.string().optional(),
     kind: z.string().optional()
   })
-  .passthrough()
+  .loose()
 
 export const acpPermissionRequestSchema = z
   .object({
@@ -206,10 +206,10 @@ export const acpPermissionRequestSchema = z
         rawInput: z.unknown().optional(),
         locations: z.array(acpToolLocationSchema).optional()
       })
-      .passthrough(),
+      .loose(),
     options: z.array(acpPermissionOptionSchema)
   })
-  .passthrough()
+  .loose()
 export type AcpPermissionRequest = z.infer<typeof acpPermissionRequestSchema>
 
 export function parseAntigravityVersion(version: string | null | undefined): string | null {
@@ -222,16 +222,15 @@ export function parseAntigravityVersion(version: string | null | undefined): str
 export function isAntigravitySupportedVersion(version: string | null | undefined): boolean {
   const normalized = parseAntigravityVersion(version)
   if (!normalized) return true
-  const parts = /^(\d+)\.(\d+)\.(\d+)/.exec(normalized)?.slice(1).map(Number)
-  if (!parts) return true
-  for (let index = 0; index < 3; index++) {
-    const diff = (parts[index] ?? 0) - antigravityMinVersion[index]
+  const parts = normalized.split('-')[0].split('.').map(Number)
+  for (const [index, minimum] of antigravityMinVersion.entries()) {
+    const diff = parts[index] - minimum
     if (diff !== 0) return diff > 0
   }
   return true
 }
 
-export function antigravityAppendsSystemPrompt(initialize: AcpInitializeResponse): boolean {
+function antigravityAppendsSystemPrompt(initialize: AcpInitializeResponse): boolean {
   const ext = initialize.agentCapabilities?._meta?.antigravity
   if (!ext || typeof ext !== 'object') return false
   const systemPrompt = (ext as Record<string, unknown>).systemPrompt
@@ -309,7 +308,7 @@ export function extractAntigravityModels(setup: AcpSessionSetup): ProviderModel[
       id: id.slice(0, 200),
       name: name.slice(0, 200),
       efforts: thinkingValues.length ? thinkingValues : null,
-      defaultEffort: thinkingValues.length ? defaultEffort : null,
+      defaultEffort,
       thinking: thinkingValues.length ? true : null,
       capabilities: antigravityCapabilities
     })

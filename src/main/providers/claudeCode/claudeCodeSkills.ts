@@ -5,11 +5,11 @@ import { readSkillsDirectory, type NativeSkill } from '../skillFiles.ts'
 export async function listClaudeSkills(
   cwd: string,
   configDirectory: string
-): Promise<{ cwd: string; skills: NativeSkill[]; errors: [] }> {
+): Promise<NativeSkill[]> {
   const [user, repo] = await Promise.all([
     readSkillsDirectory(join(configDirectory, 'skills'), 'user'),
     readSkillsDirectory(join(cwd, '.claude', 'skills'), 'repo')
   ])
   const byName = new Map([...repo, ...user].map((skill) => [skill.name, skill]))
-  return { cwd, skills: [...byName.values()], errors: [] }
+  return [...byName.values()]
 }

@@ -4,22 +4,13 @@ import { useId, useRef, useState } from 'react'
 import { FieldAction, FieldHeader } from '../../components/FieldHeader'
 import { GitHubAccountDetails } from './GitHubAccountSettings'
 import type { GitHubReply } from '../../../../shared/integrations/github/contracts'
-import {
-  githubButtonClass,
-  githubSecondaryButtonClass,
-  githubInputClasses,
-  useGitHubResource
-} from './useGitHub'
+import { useGitHubResource } from './useGitHub'
 import { useGitHubRepository } from './useGitHubRepository'
 import { useGitHubProjectForm } from './useGitHubProjectForm'
+import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
 
-type ProjectReply = Extract<GitHubReply, { ok: true }>
+type ProjectReply = Extract<GitHubReply<'project'>, { ok: true }>
 type RepositoryForm = ReturnType<typeof useGitHubProjectForm>
-const selectClasses = {
-  ...githubInputClasses,
-  dropdown: '!bg-background !text-foreground',
-  option: '!text-foreground'
-}
 
 function BranchDiscoveryStatus({
   discovery
@@ -34,7 +25,7 @@ function BranchDiscoveryStatus({
         {discovery.error ||
           'This repository has no branches yet. Create its first commit on GitHub, then retry.'}
       </Text>
-      <Button className={githubSecondaryButtonClass} onClick={() => void discovery.refresh()}>
+      <Button className={secondaryClass} onClick={() => void discovery.refresh()}>
         Retry loading branches
       </Button>
     </Stack>
@@ -91,7 +82,7 @@ function TargetBranchFields({ form }: { form: RepositoryForm }): React.JSX.Eleme
         searchable
         allowDeselect={false}
         nothingFoundMessage="No matching branches"
-        classNames={selectClasses}
+        classNames={inputClasses}
         data={discovery.branches}
         placeholder={discovery.loading ? 'Loading branches...' : 'Choose an existing branch'}
         value={baseBranch}
@@ -118,14 +109,14 @@ function RepositoryDropdown({
         id={id}
         aria-label="Repository"
         className="min-w-0 flex-1"
-        classNames={selectClasses}
+        classNames={inputClasses}
         value={form.remote}
         onChange={form.selectRemote}
         allowDeselect={false}
         searchable
         disabled={form.busy}
         placeholder="Choose a repository"
-        data={(reply.remotes ?? []).map(({ name, owner, repository }) => ({
+        data={reply.remotes.map(({ name, owner, repository }) => ({
           value: name,
           label: `${owner}/${repository} · ${name}`
         }))}
@@ -181,7 +172,7 @@ function RepositoryFormControls({
   return (
     <>
       <RepositorySelect reply={reply} form={form} onRefresh={onRefresh} />
-      {!reply.remotes?.length && (
+      {!reply.remotes.length && (
         <Text size="sm" role="alert">
           No GitHub repository was detected. Add a github.com remote to this Project, then refresh
           repositories.
@@ -194,7 +185,7 @@ function RepositoryFormControls({
       )}
       {!autoSave && (
         <Button
-          className={githubButtonClass}
+          className={buttonClass}
           loading={form.busy}
           disabled={form.busy || !form.ready}
           onClick={() => void form.save(true)}
@@ -224,7 +215,7 @@ function RepositorySettingsForm({
   onRefresh,
   autoSave
 }: RepositorySettingsFormProps): React.JSX.Element {
-  const remotes = reply.remotes ?? []
+  const remotes = reply.remotes
   const form = useGitHubProjectForm({
     projectId,
     binding: reply.binding,
@@ -254,7 +245,7 @@ interface ProjectSettingsProps {
 
 interface ProjectRepositorySettingsProps {
   projectId: string
-  reply: GitHubReply | null
+  reply: GitHubReply<'project'> | null
   refreshVersion: number
   onSaved: (configured: boolean) => void
   onRetry: () => void
@@ -282,7 +273,7 @@ function ProjectRepositorySettings({
       ) : !reply.ok ? (
         <>
           <Text role="alert">{reply.error}</Text>
-          <Button className={githubSecondaryButtonClass} onClick={onRetry}>
+          <Button className={secondaryClass} onClick={onRetry}>
             Retry repository detection
           </Button>
         </>

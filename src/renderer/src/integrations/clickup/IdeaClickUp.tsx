@@ -1,14 +1,15 @@
 import { Anchor, Button, Group, Stack, Text, Title } from '@mantine/core'
 import { UploadSimpleIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { Idea } from '../../../../shared/ideas'
+import type { Idea } from '../../../../shared/ideas/ideas'
 import { AssistantMarkdown } from '../../components/AssistantMarkdown'
-import type { IdeaState } from '../../utils/useIdeas'
-import { PublicationModal } from './ClickUpProjectPublication'
-import { secondaryClass, useClickUp } from './useClickUp'
+import type { IdeaState } from '../../components/ideas/useIdeas'
+import { PublicationModal } from '../taskSources/ProjectPublication'
+import { secondaryClass } from '../../components/controlClasses'
+import { useTaskSourceControls } from '../taskSources/useTaskSourceControls'
 
 function IdeaBatchPublication({ idea }: { idea: Idea }): React.JSX.Element | null {
-  const controls = useClickUp('clickup')
+  const controls = useTaskSourceControls('clickup')
   const [open, setOpen] = useState(false)
   const batch = idea.breakdowns?.findLast(({ batch }) => batch)?.batch
   const snapshot = controls.snapshot
@@ -20,7 +21,7 @@ function IdeaBatchPublication({ idea }: { idea: Idea }): React.JSX.Element | nul
     return null
   const unpublished = batch
     .map(({ workItemId }) => workItemId)
-    .filter((id) => snapshot.localItems?.some((item) => item.id === id))
+    .filter((id) => snapshot.localItems.some((item) => item.id === id))
   return (
     <Stack gap="xs" aria-label="ClickUp batch publication">
       <Text size="sm">
@@ -39,7 +40,11 @@ function IdeaBatchPublication({ idea }: { idea: Idea }): React.JSX.Element | nul
         <Button
           className={secondaryClass}
           disabled={controls.busy || unpublished.length === batch.length}
-          onClick={() => void controls.run({ action: 'publishDependencies', projectId })}
+          onClick={() =>
+            void controls.track(() =>
+              window.api.integrations.clickup.request({ action: 'publishDependencies', projectId })
+            )
+          }
         >
           Link missing blockers
         </Button>
@@ -48,7 +53,7 @@ function IdeaBatchPublication({ idea }: { idea: Idea }): React.JSX.Element | nul
       <PublicationModal
         projectId={projectId}
         controls={controls}
-        modal={open ? 'publish' : null}
+        opened={open}
         onClose={() => setOpen(false)}
         initialSelection={unpublished}
       />

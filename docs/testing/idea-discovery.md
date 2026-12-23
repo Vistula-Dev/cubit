@@ -18,7 +18,7 @@ Configure an available Codex Model Target through Settings to exercise live disc
 ## Automated checks
 
 ```powershell
-pnpm exec jest --runInBand tests/ideas.jest.ts
+pnpm exec jest --runInBand tests/main/ideas/ideas.jest.ts
 pnpm typecheck
 pnpm lint
 pnpm test
@@ -28,7 +28,7 @@ pnpm exec playwright test --grep "an unedited Idea proposal"
 pnpm exec playwright test --grep "specification saves require changes|Idea specification protects structural"
 ```
 
-`tests/ideas.jest.ts` exercises public commands and persistence: repository-free creation/restoration, main-derived directories, forced read-only policy, declined external input, directory-bound session replacement with source context, evidence validation, explicit decision adoption, archive retention, derived-item association locks, immutable reviewed revisions, stale edits/reviews, blocking questions, and generated draft validation (source references, requirement identities, chronological corrections, stale input rejection, and no implicit saving or approval).
+`tests/main/ideas/ideas.jest.ts` exercises public commands and persistence: repository-free creation/restoration, main-derived directories, forced read-only policy, declined external input, directory-bound session replacement with source context, evidence validation, explicit decision adoption, archive retention, derived-item association locks, immutable reviewed revisions, stale edits/reviews, blocking questions, and generated draft validation (source references, requirement identities, chronological corrections, stale input rejection, and no implicit saving or approval).
 
 The Electron journey uses real preload/IPC and UI controls. It creates an Idea personally, discusses it, attaches a temporary Git-backed Project, creates a focused Conversation, proposes/adopts a source-linked finding, answers a blocking question, reviews the current revision, creates a subsequent draft, archives/reopens, verifies saved specifications remain readable while archived, and restarts Electron to verify the retained tab and historical review. It also attempts stale review through the public API. The generation journey drafts directly from chat without manually saving findings, edits and discards a draft, preserves requirement identities on regeneration, and checks pending close/transfer guards.
 
@@ -95,7 +95,7 @@ Ticket/skill generation, multi-Project ownership, cloud collaboration, and destr
 - **Ideas by project** shows **Personal** first for Ideas with no attached Project, then nonempty Project groups alphabetically. Ideas within each group remain ordered by recent activity. Group collapse and selected mode survive reload.
 - Attaching a Personal Idea to a Project moves the same Idea into that group. It must appear exactly once. Archived Ideas remain available in the full Ideas list with **Show archived Ideas**, rather than cluttering navigation.
 - Verify active selection, Enter/double-click permanent opening, temporary click navigation, and dragging Idea rows into the editor. At the left sidebar’s minimum width, both view controls and **New Idea** must remain inside the sidebar.
-- `tests/ideaNavigation.test.ts` covers activity ordering, grouping, archive filtering, orphan visibility, and attachment movement. The Electron navigation journey also checks bottom placement, live chat recency, persisted mode/collapse, and minimum-width controls. Inspect `output/playwright/idea-left-navigation.png` for Personal/Project grouping.
+- `tests/renderer/sidebarIdeaGroups.test.ts` covers activity ordering, grouping, archive filtering, orphan visibility, and attachment movement. The Electron navigation journey also checks bottom placement, live chat recency, persisted mode/collapse, and minimum-width controls. Inspect `output/playwright/idea-left-navigation.png` for Personal/Project grouping.
 
 ## Planning-style artifact presentation
 
@@ -109,6 +109,6 @@ This presentation follows Igor’s conversational Planning/Implementation UI in 
 
 ## Public contract for follow-on work
 
-`window.api.ideas.request` accepts validated commands defined in `src/shared/ideas.ts`; `onChanged` provides current Idea projections across windows. `state` includes archived Ideas and all specification revisions. An Idea's ordered `conversationIds` owns its Conversations; the first is main discovery. Idea Conversations keep `projectId: null`; their effective repository comes from the owning Idea in main. Project attachment always clears provider sessions while retaining durable history.
+`window.api.ideas.request` accepts validated commands defined in `src/shared/ideas/ideas.ts`; `onChanged` provides current Idea projections across windows. `state` includes archived Ideas and all specification revisions. An Idea's ordered `conversationIds` owns its Conversations; the first is main discovery. Idea Conversations keep `projectId: null`; their effective repository comes from the owning Idea in main. Project attachment always clears provider sessions while retaining durable history.
 
 `draft` requires the exact `baseRevisionId` (or null initially); `review` requires the exact current `revisionId`. Both are checked inside the serialized persistence mutation. Reviewed content, decision snapshots, and question snapshots remain historical. Work Items may identify frozen inputs through `sourceSpecification: { ideaId, revisionId }`; association changes are rejected while such derived Work Items exist. This task does not generate those Work Items.

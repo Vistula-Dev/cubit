@@ -86,7 +86,7 @@ function DiffLines({ lines }: { lines: GitDiffLine[] }): React.JSX.Element {
   )
 }
 
-export default function GitDiff({
+export function GitDiff({
   diff,
   empty,
   fileName,

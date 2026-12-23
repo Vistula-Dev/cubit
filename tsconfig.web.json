@@ -10,12 +10,9 @@
   "compilerOptions": {
     "composite": true,
     "noEmit": true,
+    "noImplicitAny": true,
     "allowImportingTsExtensions": true,
-    "jsx": "react-jsx",
-    "paths": {
-      "@renderer/*": [
-        "./src/renderer/src/*"
-      ]
-    }
+    "erasableSyntaxOnly": true,
+    "jsx": "react-jsx"
   }
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { replySchemaFor, type ActionReply, type ReplyContract } from '../../actionReply.ts'
 
 const name = z
   .string()
@@ -88,7 +89,11 @@ export const githubBranchPublicationStatusSchema = z
     error: z.string().optional()
   })
   .strict()
-export const githubRequestSchema = z.discriminatedUnion('action', [
+const githubBranchRequestSchema = z
+  .object({ action: z.literal('branchStatus'), projectId: z.uuid(), workItemId: z.uuid() })
+  .strict()
+/** Requests about the account, the connection of a Project and pull requests. */
+export const githubPullRequestRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('account') }).strict(),
   z.object({ action: z.literal('project'), projectId: z.uuid() }).strict(),
   z.object({ action: z.literal('repository'), projectId: z.uuid(), remote: name }).strict(),
@@ -96,12 +101,8 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
     .object({ action: z.literal('bind'), projectId: z.uuid(), remote: name, baseBranch: branch })
     .strict(),
   z.object({ action: z.literal('unbind'), projectId: z.uuid() }).strict(),
-  z.object({ action: z.literal('workItem'), projectId: z.uuid(), workItemId: z.uuid() }).strict(),
   z
-    .object({ action: z.literal('branchStatus'), projectId: z.uuid(), workItemId: z.uuid() })
-    .strict(),
-  z
-    .object({ action: z.literal('publishBranch'), projectId: z.uuid(), workItemId: z.uuid() })
+    .object({ action: z.literal('syncWorkItem'), projectId: z.uuid(), workItemId: z.uuid() })
     .strict(),
   z
     .object({ action: z.literal('pullRequests'), projectId: z.uuid(), workItemId: z.uuid() })
@@ -144,37 +145,44 @@ export const githubRequestSchema = z.discriminatedUnion('action', [
     })
     .strict()
 ])
-export const githubReplySchema = z.discriminatedUnion('ok', [
-  z
-    .object({
-      ok: z.literal(true),
-      account: githubAccountSchema.nullable().optional(),
-      cliStatus: z.enum(['missing', 'signed-out', 'connected']).optional(),
-      binding: githubBindingSchema.nullable().optional(),
-      connected: z.boolean().optional(),
-      publication: githubBranchPublicationStatusSchema.optional(),
-      defaultBranch: branch.optional(),
-      branches: z.array(branch).optional(),
-      remotes: z
-        .array(z.object({ name: z.string(), owner: z.string(), repository: z.string() }).strict())
-        .optional(),
-      pullRequest: githubPullRequestSchema.nullable().optional(),
-      pullRequests: z.array(githubPullRequestOptionSchema).optional(),
-      branch: z.string().nullable().optional(),
-      preview: githubPreviewSchema.optional(),
-      message: z.string().optional()
-    })
-    .strict(),
-  z
-    .object({
-      ok: z.literal(false),
-      error: z.string(),
-      reviewRequired: z.boolean().optional(),
-      publication: githubBranchPublicationStatusSchema.optional(),
-      pullRequest: githubPullRequestSchema.nullable().optional()
-    })
-    .strict()
+export const githubRequestSchema = z.discriminatedUnion('action', [
+  githubBranchRequestSchema,
+  ...githubPullRequestRequestSchema.options
 ])
+const pullRequestReply = { pullRequest: githubPullRequestSchema }
+const githubReplies = {
+  success: {},
+  // What is still known although the request failed.
+  failure: {
+    reviewRequired: z.boolean().optional(),
+    pullRequest: githubPullRequestSchema.nullable().optional()
+  },
+  actions: {
+    account: {
+      account: githubAccountSchema.nullable(),
+      cliStatus: z.enum(['missing', 'signed-out', 'connected'])
+    },
+    project: {
+      binding: githubBindingSchema.nullable(),
+      remotes: z.array(
+        z.object({ name: z.string(), owner: z.string(), repository: z.string() }).strict()
+      )
+    },
+    repository: { defaultBranch: branch, branches: z.array(branch) },
+    bind: { binding: githubBindingSchema },
+    syncWorkItem: {
+      connected: z.boolean(),
+      branch: z.string().nullable(),
+      pullRequest: githubPullRequestSchema.nullable(),
+      message: z.string().optional()
+    },
+    branchStatus: { publication: githubBranchPublicationStatusSchema },
+    pullRequests: { pullRequests: z.array(githubPullRequestOptionSchema) },
+    preview: { preview: githubPreviewSchema },
+    createPullRequest: pullRequestReply,
+    linkPullRequest: pullRequestReply
+  }
+} satisfies ReplyContract
 export type GitHubAccount = z.infer<typeof githubAccountSchema>
 export type GitHubBinding = z.infer<typeof githubBindingSchema>
 export type GitHubPullRequest = z.infer<typeof githubPullRequestSchema>
@@ -182,10 +190,21 @@ export type GitHubPullRequestOption = z.infer<typeof githubPullRequestOptionSche
 export type GitHubApproval = z.infer<typeof githubApprovalSchema>
 export type GitHubPreview = z.infer<typeof githubPreviewSchema>
 export type GitHubBranchPublicationStatus = z.infer<typeof githubBranchPublicationStatusSchema>
+export type GitHubPullRequestRequest = z.infer<typeof githubPullRequestRequestSchema>
 export type GitHubRequest = z.infer<typeof githubRequestSchema>
-export type GitHubReply = z.infer<typeof githubReplySchema>
+export type GitHubReply<Action extends GitHubRequest['action'] = GitHubRequest['action']> =
+  ActionReply<typeof githubReplies, Action>
+export function githubReplySchema<Request extends { action: string }>(
+  request: Request
+): z.ZodType<ActionReply<typeof githubReplies, Request['action']>> {
+  return replySchemaFor(githubReplies, request)
+}
 export interface GitHubAPI {
-  request: (request: GitHubRequest) => Promise<GitHubReply>
+  request: <Request extends GitHubRequest>(
+    request: Request
+  ) => Promise<GitHubReply<Request['action']>>
+  /** Reports that a connection, branch or pull request may have changed, in any window. */
+  onChanged: (listener: () => void) => () => void
 }
 
 export type GitHubCommitFile = z.infer<typeof githubCommitFileSchema>

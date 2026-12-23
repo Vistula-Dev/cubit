@@ -1,455 +1,248 @@
+import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
+import type { ActiveGeneration } from './ActiveGeneration.ts'
+import { IdeaGeneration } from './IdeaGeneration.ts'
 import { IdeaDeliveryService, isDeliveryRequest } from './IdeaDeliveryService.ts'
-import { specificationHasChanges } from '../../shared/specificationChanges.ts'
-import { validateDiscussionSources } from './generateIdeaContent.ts'
+import { addDiscussion, applyIdeaEdit, type IdeaEdit } from './ideaChanges.ts'
 import {
-  ideaSchema,
-  ideaReplySchema,
+  discussionBusyMessage,
+  discussionIsUnchanged,
+  discussionRecords
+} from './ideaDiscussion.ts'
+import {
   ideaRequestSchema,
   type Idea,
   type IdeaRequest,
-  type IdeaSource,
   type IdeaReply
-} from '../../shared/ideas.ts'
+} from '../../shared/ideas/ideas.ts'
 import { conversationTitleFromPrompt } from '../../shared/conversations.ts'
 import type { ConversationRecord } from '../../shared/conversations.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
+import { SavedState } from '../persistence/SavedState.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { ProjectService } from '../projects/ProjectService.ts'
 import type { ConversationService } from '../conversations/ConversationService.ts'
 
+type GenerationRequest = Extract<
+  IdeaRequest,
+  { action: 'generateSpecification' | 'extract' | 'projectDefaults' }
+>
+type DiscoveryRequest =
+  IdeaEdit | Extract<IdeaRequest, { action: 'state' | 'create' | 'startDiscussion' }>
+
+const busyMessage = 'Stop active Idea Turns before changing Project context.'
+
+/** Answers Idea requests: discovery here, generation and delivery through their own parts. */
 export class IdeaService {
-  constructor(
-    private readonly persistence: PersistenceService,
-    private readonly projects: ProjectService,
-    private readonly conversations: ConversationService
-  ) {
-    this.delivery = new IdeaDeliveryService(persistence, conversations)
-  }
-
+  readonly generation: IdeaGeneration
+  private readonly store: SavedState
+  private readonly projects: ProjectService
+  private readonly conversations: ConversationService
   private readonly delivery: IdeaDeliveryService
-
   private queue: Promise<unknown> = Promise.resolve()
-  private readonly generations = new Map<string, { cancelled: boolean }>()
 
-  request(input: unknown): Promise<IdeaReply> {
-    const parsed = ideaRequestSchema.safeParse(input)
-    if (parsed.success && parsed.data.action === 'cancelGeneration')
-      for (const [key, generation] of this.generations)
-        if (key.startsWith(`${parsed.data.ideaId}:`)) generation.cancelled = true
-    if (
-      parsed.success &&
-      (parsed.data.action === 'generate' ||
-        parsed.data.action === 'projectDefaults' ||
-        parsed.data.action === 'extract' ||
-        parsed.data.action === 'generateBreakdown')
-    ) {
-      const command = parsed.data
-      const key = `${command.ideaId}:${command.action === 'extract' || command.action === 'projectDefaults' ? 'discovery' : 'artifact'}`
-      if (this.generations.has(key))
-        return Promise.resolve({ ok: false, error: 'Idea generation is already active.' })
-      const generation = { cancelled: false }
-      this.generations.set(key, generation)
-      const assertActive = (): void => {
-        if (generation.cancelled) throw new Error('Idea generation was cancelled.')
-      }
-      const result =
-        command.action === 'generateBreakdown'
-          ? this.delivery.request(command, assertActive)
-          : this.generate(command, assertActive)
-      return result.finally(() => this.generations.delete(key))
-    }
-    if (parsed.success && isDeliveryRequest(parsed.data)) return this.delivery.request(parsed.data)
-    const result = this.queue.then(() => this.execute(input))
-    this.queue = result.catch(() => undefined)
-    return result
+  constructor(
+    persistence: PersistenceService,
+    projects: ProjectService,
+    conversations: ConversationService
+  ) {
+    this.store = new SavedState(persistence)
+    this.projects = projects
+    this.conversations = conversations
+    this.generation = new IdeaGeneration(conversations.ideaAgents)
+    this.delivery = new IdeaDeliveryService(this.store, conversations, this.generation)
   }
 
-  private async generate(
-    command: Extract<IdeaRequest, { action: 'generate' | 'extract' | 'projectDefaults' }>,
-    assertActive: () => void
-  ): Promise<IdeaReply> {
-    try {
-      const initial = await this.persistence.load()
-      if (!initial.ok) throw new Error(initial.error.message)
-      const owner = initial.value.ideas.find(({ id }) => id === command.ideaId)
-      if (!owner) throw new Error('Idea was not found.')
-      await this.conversations.flushIdeaConversations(owner.conversationIds)
-      const loaded = await this.persistence.load()
-      if (!loaded.ok) throw new Error(loaded.error.message)
-      const idea = loaded.value.ideas.find(({ id }) => id === command.ideaId)
-      if (!idea || idea.archived) throw new Error('Open an active Idea before drafting.')
-      if (command.action === 'projectDefaults' && idea.projectId)
-        throw new Error('This Idea already has a Project.')
-      if (
-        command.action === 'generate' &&
-        (idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId
-      )
-        throw new Error('The specification changed. Reload before drafting from discussion.')
-      const records = loaded.value.conversations.filter(({ id }) =>
-        idea.conversationIds.includes(id)
-      )
-      assertActive()
-      const generated =
-        command.action === 'generate'
-          ? await this.conversations.draftIdeaSpecification(
-              idea,
-              records,
-              command.conversationId,
-              command.target
-            )
-          : undefined
-      const output =
-        command.action === 'generate'
-          ? {
-              generatedContent: generated!.content
-            }
-          : command.action === 'projectDefaults'
-            ? {
-                projectDefaults: await this.conversations.suggestIdeaProject(
-                  idea,
-                  records,
-                  command.conversationId,
-                  command.target
-                )
-              }
-            : {
-                discussionSuggestions: await this.conversations.extractIdeaDiscussion(
-                  idea,
-                  records,
-                  command.conversationId,
-                  command.target
-                )
-              }
-      await this.conversations.flushIdeaConversations(idea.conversationIds)
-      assertActive()
-      const current = await this.persistence.load()
-      if (!current.ok) throw new Error(current.error.message)
-      if (
-        JSON.stringify(current.value.ideas.find(({ id }) => id === idea.id)) !==
-          JSON.stringify(idea) ||
-        JSON.stringify(
-          current.value.conversations.filter(({ id }) => idea.conversationIds.includes(id))
-        ) !== JSON.stringify(records)
-      )
-        throw new Error(
-          'The Idea discussion changed while drafting. Retry using the latest discussion.'
-        )
-      if (generated) {
-        const saved = await this.persistence.update((state) => {
-          assertActive()
-          if (
-            JSON.stringify(state.ideas.find(({ id }) => id === idea.id)) !== JSON.stringify(idea) ||
-            JSON.stringify(
-              state.conversations.filter(({ id }) => idea.conversationIds.includes(id))
-            ) !== JSON.stringify(records)
-          )
-            throw new Error(
-              'The Idea discussion changed while drafting. Retry using the latest discussion.'
-            )
-          return {
-            ok: true,
-            value: {
-              ...state,
-              ideas: state.ideas.map((record) =>
-                record.id === idea.id ? { ...record, generatedSpecification: generated } : record
-              )
-            }
-          }
-        })
-        if (!saved.ok) throw new Error(saved.error.message)
-      }
-      const final = await this.persistence.load()
-      if (!final.ok) throw new Error(final.error.message)
-      return ideaReplySchema.parse({ ok: true, ideas: final.value.ideas, ...output })
-    } catch (error) {
-      return {
-        ok: false,
-        error: (error instanceof Error ? error.message : 'Specification generation failed.').slice(
-          0,
-          300
-        )
-      }
-    }
-  }
-
-  private async execute(input: unknown): Promise<IdeaReply> {
+  request<Request extends IdeaRequest>(input: Request): Promise<IdeaReply<Request['action']>>
+  request(input: unknown): Promise<IdeaReply>
+  async request(input: unknown): Promise<IdeaReply> {
     const parsed = ideaRequestSchema.safeParse(input)
     if (!parsed.success) return { ok: false, error: 'Invalid Idea request.' }
     const command = parsed.data
     if (isDeliveryRequest(command)) return this.delivery.request(command)
-    try {
-      if (command.action === 'create') {
-        if (command.projectId) await this.projects.executionDirectory(command.projectId)
-        const title = command.title ?? conversationTitleFromPrompt(command.objective)
-        const record = this.conversations.newAdvisoryRecord(title)
-        const now = new Date().toISOString()
-        const idea: Idea = {
-          id: randomUUID(),
-          title,
-          objective: command.objective,
-          projectId: command.projectId ?? null,
-          archived: false,
-          conversationIds: [record.id],
-          findings: [],
-          questions: [],
-          revisions: [],
-          createdAt: now,
-          updatedAt: now
-        }
-        const saved = await this.persistence.update((state) => ({
-          ok: true,
-          value: {
-            ...state,
-            ideas: [...state.ideas, idea],
-            conversations: [...state.conversations, record]
-          }
-        }))
-        if (!saved.ok) throw new Error(saved.error.message)
-        this.conversations.restoreAdvisory(record)
-      } else if (
-        command.action !== 'state' &&
-        command.action !== 'generate' &&
-        command.action !== 'projectDefaults' &&
-        command.action !== 'extract'
-      ) {
-        if (command.action === 'attach') await this.projects.executionDirectory(command.projectId)
-        const state = await this.persistence.load()
-        if (!state.ok) throw new Error(state.error.message)
-        const idea = state.value.ideas.find(({ id }) => id === command.ideaId)
-        if (!idea) throw new Error('Idea was not found.')
-        const change = async (): Promise<void> => {
-          const focused =
-            command.action === 'focus'
-              ? {
-                  ...this.conversations.newAdvisoryRecord(
-                    this.researchTitle(idea, state.value, command.title)
-                  )
-                }
-              : undefined
-          let refreshed: ConversationRecord[] = []
-          const saved = await this.persistence.update((current) => {
-            const record = current.ideas.find(({ id }) => id === command.ideaId)
-            if (!record) throw new Error('Idea was not found.')
-            const next = structuredClone(record)
-            this.apply(command, next, current, focused)
-            next.updatedAt = new Date().toISOString()
-            const records = current.conversations.map((conversation) => {
-              if (command.action !== 'attach' || !next.conversationIds.includes(conversation.id))
-                return conversation
-              return { ...conversation, provider: { threadId: null, turnId: null } }
-            })
-            refreshed =
-              command.action === 'attach'
-                ? records.filter((record) => next.conversationIds.includes(record.id))
-                : focused
-                  ? [focused]
-                  : []
-            return {
-              ok: true,
-              value: {
-                ...current,
-                ideas: current.ideas.map((record) => (record.id === next.id ? next : record)),
-                conversations: focused ? [...records, focused] : records
-              }
-            }
-          })
-          if (!saved.ok) throw new Error(saved.error.message)
-          refreshed.forEach((record) => this.conversations.restoreAdvisory(record))
-        }
-        if (command.action === 'attach' || command.action === 'archive')
-          await this.conversations.withAdvisoryTransition(idea.conversationIds, change)
-        else await change()
-      }
-      const state = await this.persistence.load()
-      if (!state.ok) throw new Error(state.error.message)
-      return ideaReplySchema.parse({ ok: true, ideas: state.value.ideas })
-    } catch (error) {
-      return {
-        ok: false,
-        error: (error instanceof Error ? error.message : 'Idea operation failed.').slice(0, 300)
-      }
-    }
-  }
-  private researchTitle(idea: Idea, state: PersistedAppState, preferred?: string): string {
-    const titles = new Set(
-      state.conversations
-        .filter(({ id }) => idea.conversationIds.includes(id))
-        .map(({ title }) => title)
+    if (
+      command.action === 'generateSpecification' ||
+      command.action === 'extract' ||
+      command.action === 'projectDefaults'
     )
-    titles.add('Main discussion')
-    const base = preferred ?? 'Research chat'
-    let title = preferred ?? ''
-    let index = 1
-    while (!title || titles.has(title)) {
-      const suffix = ` ${index++}`
-      title = `${base.slice(0, 200 - suffix.length)}${suffix}`
-    }
-    return title
+      return this.generate(command)
+    const result = this.queue.then(() => this.execute(command))
+    this.queue = result
+    return result
   }
 
-  private apply(
-    command: Exclude<
-      IdeaRequest,
-      | { action: 'state' | 'create' | 'generate' | 'extract' | 'projectDefaults' }
-      | import('./IdeaDeliveryService.ts').DeliveryRequest
-    >,
-    idea: Idea,
-    state: PersistedAppState,
-    focused?: ConversationRecord
-  ): void {
-    if (idea.archived && command.action !== 'archive')
-      throw new Error('Reopen the Idea before editing it.')
-    switch (command.action) {
-      case 'edit':
-        idea.title = command.title
-        idea.objective = command.objective
-        break
-      case 'archive':
-        idea.archived = command.archived
-        break
-      case 'attach':
-        if (!state.projects.some(({ id }) => id === command.projectId))
-          throw new Error('Project was not found.')
-        if (idea.projectId === command.projectId) break
-        if (
-          state.workItems.some(
-            (item) =>
-              item.executionInput?.ideaId === idea.id ||
-              item.sourceSpecification?.ideaId === idea.id ||
-              (item.promotion && idea.conversationIds.includes(item.promotion.sourceConversationId))
-          )
-        )
-          throw new Error(
-            'This Idea has derived Work Items and cannot be reassociated with another Project.'
-          )
-        idea.projectId = command.projectId
-        break
-      case 'focus':
-        idea.conversationIds.push(focused!.id)
-        break
-      case 'propose':
-        this.validateSources(command.sources, idea, state)
-        idea.findings.push({
-          id: randomUUID(),
-          text: command.text,
-          sources: command.sources,
-          status: 'proposed'
-        })
-        break
-      case 'decide': {
-        const finding = idea.findings.find(({ id }) => id === command.findingId)
-        if (!finding) throw new Error('Finding was not found.')
-        finding.status = command.status
-        break
-      }
-      case 'question':
-        idea.questions.push({
-          id: randomUUID(),
-          text: command.text,
-          blocking: command.blocking,
-          answer: null
-        })
-        break
-      case 'dismissQuestion':
-        idea.dismissedQuestions = [...new Set([...(idea.dismissedQuestions ?? []), command.text])]
-        break
-      case 'dismissScopeProposal':
-        idea.scopeProposals = idea.scopeProposals?.filter(({ id }) => id !== command.proposalId)
-        break
-      case 'confirmAnswer':
-      case 'answer': {
-        const question = idea.questions.find(({ id }) => id === command.questionId)
-        if (!question) throw new Error('Question was not found.')
-        if (command.action === 'confirmAnswer') {
-          if (question.answer)
-            throw new Error(
-              'This question was already answered. Refresh the discussion suggestions.'
-            )
-          validateDiscussionSources(
-            command.sources,
-            state.conversations.filter(({ id }) => idea.conversationIds.includes(id)),
-            'user'
-          )
-        }
-        question.answer = command.answer
-        break
-      }
-      case 'draft': {
-        if ((idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId)
-          throw new Error('The specification changed. Reload before saving your draft.')
-        const ids = command.content.requirements.map(({ id }) => id)
-        if (new Set(ids).size !== ids.length)
-          throw new Error('Requirement identities must be unique.')
-        const decisions = command.content.decisionIds.map((id) => {
-          const finding = idea.findings.find(
-            (finding) => finding.id === id && finding.status === 'adopted'
-          )
-          if (!finding)
-            throw new Error('Specifications may reference only human-adopted decisions.')
-          return { id: finding.id, text: finding.text, sources: finding.sources }
-        })
-        this.validateSources(
-          [
-            ...command.content.sources,
-            ...command.content.requirements.flatMap(({ sources }) => sources)
-          ],
-          idea,
-          state
-        )
-        if (!specificationHasChanges(command.content, idea, idea.revisions.at(-1)))
-          throw new Error('No specification changes to save.')
-        idea.revisions.push({
-          id: randomUUID(),
-          number: idea.revisions.length + 1,
-          content: command.content,
-          questions: structuredClone(idea.questions),
-          decisions: structuredClone(decisions),
-          createdAt: new Date().toISOString(),
-          reviewedAt: null,
-          ...(idea.generatedSpecification?.method
-            ? { method: idea.generatedSpecification.method }
-            : {})
-        })
-        delete idea.generatedSpecification
-        break
-      }
-      case 'review': {
-        const revision = idea.revisions.at(-1)
-        if (!revision || revision.id !== command.revisionId)
-          throw new Error('The specification changed. Review the current revision.')
-        if (
-          JSON.stringify(revision.questions) !== JSON.stringify(idea.questions) ||
-          revision.decisions.some(
-            (decision) =>
-              !idea.findings.some(
-                (finding) => finding.id === decision.id && finding.status === 'adopted'
-              )
-          )
-        )
-          throw new Error(
-            'Questions or decisions changed. Save a new specification revision before reviewing.'
-          )
-        if (revision.questions.some((question) => question.blocking && !question.answer))
-          throw new Error('Answer all blocking questions before reviewing the specification.')
-        revision.reviewedAt ??= new Date().toISOString()
-        break
-      }
-    }
-    ideaSchema.parse(idea)
-  }
-
-  private validateSources(sources: IdeaSource[], idea: Idea, state: PersistedAppState): void {
-    for (const source of sources) {
-      const conversation = state.conversations.find(({ id }) => id === source.conversationId)
-      const turn = conversation?.turns.find(({ id }) => id === source.turnId)
-      const message = turn?.messages.find(({ id }) => id === source.messageId)
-      if (
-        !idea.conversationIds.includes(source.conversationId) ||
-        !message ||
-        turn?.status !== 'completed'
+  private async generate(command: GenerationRequest): Promise<IdeaReply> {
+    try {
+      const output = await this.generation.run(
+        command.ideaId,
+        command.action === 'generateSpecification' ? 'artifact' : 'discovery',
+        (active) => this.generateOutput(command, active)
       )
-        throw new Error('Evidence must reference a completed message in this Idea.')
+      return { ok: true, ideas: (await this.store.state()).ideas, ...output }
+    } catch (error) {
+      return { ok: false, error: userMessage(error, 'Specification generation failed.') }
     }
   }
+
+  private async generateOutput(
+    command: GenerationRequest,
+    active: ActiveGeneration
+  ): Promise<Partial<Extract<IdeaReply, { ok: true }>>> {
+    const { idea, records } = await this.discussion(command)
+    active.assertActive()
+    const request = {
+      idea,
+      records,
+      conversationId: command.conversationId,
+      target: command.target
+    }
+    const assertUnchanged = (state: PersistedAppState): void => {
+      active.assertActive()
+      if (!discussionIsUnchanged(state, idea, records))
+        throw new UserFacingError(
+          'The Idea discussion changed while drafting. Retry using the latest discussion.'
+        )
+    }
+    const settled = async (): Promise<void> => {
+      await this.conversations.flushIdle(idea.conversationIds, discussionBusyMessage)
+      assertUnchanged(await this.store.state())
+    }
+    if (command.action === 'projectDefaults') {
+      const projectDefaults = await this.generation.suggestProject(active, request)
+      await settled()
+      return { projectDefaults }
+    }
+    if (command.action === 'extract') {
+      const discussionSuggestions = await this.generation.extractDiscussion(active, request)
+      await settled()
+      return { discussionSuggestions }
+    }
+    const generated = await this.generation.draftSpecification(active, request)
+    await settled()
+    await this.store.update((state) => {
+      assertUnchanged(state)
+      return {
+        ...state,
+        ideas: state.ideas.map((record) =>
+          record.id === idea.id ? { ...record, generatedSpecification: generated } : record
+        )
+      }
+    })
+    return { generatedContent: generated.content }
+  }
+
+  /** The Idea and everything that was said in it, once that is saved. */
+  private async discussion(
+    command: GenerationRequest
+  ): Promise<{ idea: Idea; records: ConversationRecord[] }> {
+    const owner = (await this.store.state()).ideas.find(({ id }) => id === command.ideaId)
+    if (!owner) throw new UserFacingError('Idea was not found.')
+    await this.conversations.flushIdle(owner.conversationIds, discussionBusyMessage)
+    const state = await this.store.state()
+    const idea = state.ideas.find(({ id }) => id === command.ideaId)
+    if (!idea || idea.archived) throw new UserFacingError('Open an active Idea before drafting.')
+    if (command.action === 'projectDefaults' && idea.projectId)
+      throw new UserFacingError('This Idea already has a Project.')
+    if (
+      command.action === 'generateSpecification' &&
+      (idea.revisions.at(-1)?.id ?? null) !== command.baseRevisionId
+    )
+      throw new UserFacingError(
+        'The specification changed. Reload before drafting from discussion.'
+      )
+    return { idea, records: discussionRecords(state, idea) }
+  }
+
+  private async execute(command: DiscoveryRequest): Promise<IdeaReply> {
+    try {
+      let added = {}
+      if (command.action === 'create') added = { ideaId: await this.create(command) }
+      else if (command.action === 'startDiscussion')
+        added = { conversationId: await this.startDiscussion(command) }
+      else if (command.action !== 'state') await this.edit(command)
+      const { ideas } = await this.store.state()
+      return { ok: true, ideas, ...added }
+    } catch (error) {
+      return { ok: false, error: userMessage(error, 'Idea operation failed.') }
+    }
+  }
+
+  /** Creates an Idea with its first discussion and returns its ID. */
+  private async create(command: Extract<IdeaRequest, { action: 'create' }>): Promise<string> {
+    if (command.projectId) await this.projects.executionDirectory(command.projectId)
+    const title = command.title ?? conversationTitleFromPrompt(command.objective)
+    const record = this.conversations.newDiscussion(title)
+    const now = new Date().toISOString()
+    const idea: Idea = {
+      id: randomUUID(),
+      title,
+      objective: command.objective,
+      projectId: command.projectId ?? null,
+      archived: false,
+      conversationIds: [record.id],
+      findings: [],
+      questions: [],
+      revisions: [],
+      createdAt: now,
+      updatedAt: now
+    }
+    await this.store.update((state) => ({
+      ...state,
+      ideas: [...state.ideas, idea],
+      conversations: [...state.conversations, record]
+    }))
+    await this.conversations.open(record)
+    return idea.id
+  }
+
+  /** Applies an edit. What the discussion works on changes only while nobody is talking. */
+  private async edit(command: IdeaEdit): Promise<void> {
+    const change = (state: PersistedAppState): PersistedAppState => applyIdeaEdit(command, state)
+    if (command.action !== 'attach' && command.action !== 'archive')
+      return this.store.update(change)
+    const { conversationIds } = await this.idea(command.ideaId)
+    if (command.action === 'archive')
+      return this.conversations.whileIdle(conversationIds, busyMessage, () =>
+        this.store.update(change)
+      )
+    await this.projects.executionDirectory(command.projectId)
+    await this.conversations.changeContext(conversationIds, busyMessage, change)
+  }
+
+  /** Opens another discussion of an Idea and returns its ID. */
+  private async startDiscussion(
+    command: Extract<IdeaRequest, { action: 'startDiscussion' }>
+  ): Promise<string> {
+    const idea = await this.idea(command.ideaId)
+    const { conversations } = await this.store.state()
+    const title = researchTitle(discussionTitles(idea, conversations), command.title)
+    const record = this.conversations.newDiscussion(title, command.target)
+    await this.store.update((state) => addDiscussion(idea.id, record, state))
+    await this.conversations.open(record)
+    return record.id
+  }
+
+  private async idea(id: string): Promise<Idea> {
+    const idea = (await this.store.state()).ideas.find((candidate) => candidate.id === id)
+    if (!idea) throw new UserFacingError('Idea was not found.')
+    return idea
+  }
+}
+
+function discussionTitles(idea: Idea, conversations: ConversationRecord[]): Set<string> {
+  return new Set([
+    'Main discussion',
+    ...conversations.filter(({ id }) => idea.conversationIds.includes(id)).map(({ title }) => title)
+  ])
+}
+
+/** The preferred title or a general one, numbered if it is already taken. */
+function researchTitle(taken: Set<string>, preferred?: string): string {
+  const base = preferred ?? 'Research chat'
+  let title = preferred ?? ''
+  for (let index = 1; !title || taken.has(title); index++) {
+    const suffix = ` ${index}`
+    title = `${base.slice(0, 200 - suffix.length)}${suffix}`
+  }
+  return title
 }

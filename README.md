@@ -9,22 +9,33 @@ GitHub Actions release workflow.
 
 ## Architecture and domain context
 
-Before changing Projects, Work Items, agent execution, or provider integration, read the shared
-[domain language](CONTEXT.md) and the accepted
-[agentic execution design](docs/agentic-execution-design.md). The design also contains the proposed
-Jira replanning order and identifies which parts of the current Run prototype should be preserved or
-replaced.
+Before changing Projects, Ideas, Work Items, agent execution, or provider integration, read the
+shared [domain language](CONTEXT.md). It holds the current invariants. The
+[agentic execution design](docs/agentic-execution-design.md) is a historical record of the
+decisions behind them.
 
-## Local providers
+The source follows Electron's processes:
 
-Open **Provider Settings** to configure Codex, Ollama, and LM Studio independently. Leave the
+- `src/main` owns all authoritative state, Agent Runtimes, Git, and integrations, with one folder
+  per domain.
+- `src/preload` exposes the narrow `window.api` bridge.
+- `src/renderer` shows projections of that state. `app` composes the window: its frame, navigation,
+  and the content of each tab. Each feature has a folder under `components`, and `views` holds what a
+  tab shows. `components/workbench` holds the tabs and what features may use from the window, such as
+  commands and settings. `models` holds rules without interface code, and `integrations` one folder
+  per external service. "Workspace" always means the Git worktree of a Work Item.
+- `src/shared` holds the schemas and types that cross the process boundary.
+
+## Providers
+
+Open **Provider Settings** to configure Codex, Claude Code, Antigravity, Ollama, and LM Studio
+independently. Leave the
 executable blank for PATH/common-install discovery, or choose a native executable.
 Windows Codex npm launchers are resolved to their native binary without a shell.
 Save configuration changes, then **Refresh status and models** or **Start / connect**.
-Model and reasoning selections are saved as provider defaults. Project Conversations use
-the configured Codex model under enforced read-only repository access. Difficulty estimates use
-the selected Ollama or LM Studio model through isolated Codex inspection and estimate Turns, which must list
-and inspect relevant repository files before its JSON result is accepted; see
+Model and reasoning selections are saved as provider defaults. Each Conversation uses the Model
+Target you select for it. Difficulty estimates run in isolated inspection and estimate Turns, which
+must list and inspect relevant repository files before their JSON result is accepted; see
 [Provider Settings](docs/provider-settings.md) for the boundary and manual procedure.
 
 Codex uses your normal CLI login and optional Codex home. Sign in with `codex login`
@@ -36,7 +47,9 @@ source file or migrate an existing CLI login's credential storage.
 Ollama connects only to `127.0.0.1` on the configured port. **Start / connect** reuses
 an existing server or starts an app-owned server. **Stop / Cancel** and application
 shutdown terminate owned process trees; disconnecting never kills an external server.
-Configuration is stored in `providers.json` in Electron's user-data directory.
+
+Provider configuration is part of [`settings.json`](docs/settings.md) in Electron's user-data
+directory. `providers.json` beside it holds only the encrypted Codex credential.
 
 LM Studio uses its local `/api/v1/models` endpoint on `127.0.0.1:1234`
 by default. It discovers the `lms` CLI and can start a server when needed. Because
@@ -163,8 +176,9 @@ run `pnpm format`. TypeScript reports type errors that must be corrected in the
 listed files. Tests report the failing test and assertion. Run `pnpm check`
 again before pushing; success means all checks passed.
 
-GitHub Actions runs the same `pnpm check`, a production build, and the CI-safe
-Electron test for every pull request and when code is pushed to `dev`.
+GitHub Actions runs the same `pnpm check`, a production build, and the Electron tests for every
+pull request and when code is pushed to `dev`. A Windows job also runs the test suites, because some
+regressions only appear there.
 
 ### Testing
 
@@ -181,14 +195,18 @@ $ pnpm test:e2e
 
 ```
 
+Tests sit in the folder of the process they cover (`tests/main`, `tests/renderer`, `tests/preload`,
+`tests/shared`), and `tests/main` repeats the folders of `src/main`. A new test uses `node:test` (`*.test.ts`) unless it needs Jest's module mocks or
+spies, or extends an existing `*.jest.ts` suite.
+
 Jest tests the public Conversation contract and lifecycle: strict IPC payloads, exact Codex
 parameters, thread resume, ordered output, terminal states, fail-closed approvals,
 interruption, malformed provider data, directory isolation, and secret-safe errors.
 
-The CI-safe Playwright tests launch the built Electron app, verify the renderer sandbox,
-exercise Git-backed Project validation, open the Conversation composer, and check the Work Item
-timeline and Automation view. Playwright output is kept under ignored `output/playwright/` and is
-not uploaded by CI.
+The Playwright tests launch the built Electron app against a fake Codex app-server, with one spec
+per feature in `e2e/` and shared steps in `e2e/support/`. The fake server's protocol lives in
+`tests/support/fakeCodex.ts` and also serves the Jest suites. Playwright output is kept under
+ignored `output/playwright/`; CI uploads it only when a test fails.
 
 Husky blocks a local push when `pnpm check` fails. The GitHub Actions `required` job
 reports failures on pull requests, but this private repository cannot enforce that

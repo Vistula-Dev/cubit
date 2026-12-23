@@ -1,0 +1,28 @@
+import type { AppUpdatesAPI } from './appUpdates.ts'
+import type { IdeaAPI } from './ideas/ideas.ts'
+import type { DiagnosticAPI } from './diagnostics.ts'
+import type { EditingAPI } from './editing.ts'
+import type { IntegrationsAPI } from './integrations/contracts.ts'
+import type { SettingsAPI } from './settings.ts'
+import type { ProviderAPI } from './providers.ts'
+import type { ConversationAPI } from './conversations.ts'
+import type { ProjectAPI } from './projects.ts'
+import type { TerminalAPI } from './terminal.ts'
+import type { WorkspaceToolsAPI } from './workspaceTools.ts'
+import type { WorkbenchWindowAPI } from './workbenchWindows.ts'
+
+/** The complete API the preload script exposes as `window.api`. */
+export interface AppApi {
+  appUpdates: AppUpdatesAPI
+  diagnostics: DiagnosticAPI
+  editing: EditingAPI
+  ideas: IdeaAPI
+  integrations: IntegrationsAPI
+  settings: SettingsAPI
+  providers: ProviderAPI
+  projects: ProjectAPI
+  conversations: ConversationAPI
+  terminal: TerminalAPI
+  workspaceTools: WorkspaceToolsAPI
+  workspace: WorkbenchWindowAPI
+}

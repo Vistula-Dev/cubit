@@ -13,13 +13,6 @@ function resource(projectId: string, workItemId: string): GitHubBranchPublicatio
   return current
 }
 
-export function refreshGitHubBranchPublication(
-  projectId: string,
-  workItemId: string
-): Promise<void> {
-  return resource(projectId, workItemId).refresh()
-}
-
 export function useGitHubBranchPublication(
   projectId: string,
   workItemId: string,
@@ -27,7 +20,6 @@ export function useGitHubBranchPublication(
 ): {
   snapshot: ReturnType<GitHubBranchPublicationResource['getSnapshot']>
   refresh: () => Promise<void>
-  publish: () => Promise<void>
 } {
   const current = resource(projectId, workItemId)
   const subscribe = useCallback(
@@ -35,5 +27,5 @@ export function useGitHubBranchPublication(
     [current, visible]
   )
   const snapshot = useSyncExternalStore(subscribe, current.getSnapshot)
-  return { snapshot, refresh: current.refresh, publish: current.publish }
+  return { snapshot, refresh: current.refresh }
 }

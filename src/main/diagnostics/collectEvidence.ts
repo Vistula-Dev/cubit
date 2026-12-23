@@ -1,5 +1,6 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { UserFacingError } from '../UserFacingError.ts'
+import { errorCode } from '../errorCode.ts'
+import { git } from '../repository/git.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import type { ConversationRecord } from '../../shared/conversations.ts'
@@ -22,25 +23,20 @@ export interface DiagnosticEvidence {
 }
 
 export type DiagnosticDirectory = (projectId: string, workItemId: string) => Promise<string>
-const execute = promisify(execFile)
 
 async function gitChanges(cwd: string, base: string): Promise<GitChanges> {
   const signal = AbortSignal.timeout(3000)
-  const git = async (args: string[]): Promise<string> =>
-    (
-      await execute('git', ['-c', 'core.fsmonitor=false', ...args], {
-        cwd,
-        windowsHide: true,
-        timeout: 3000,
-        maxBuffer: 1_000_000,
-        signal
-      })
-    ).stdout
+  const read = (args: string[]): Promise<string> =>
+    git(cwd, ['-c', 'core.fsmonitor=false', ...args], {
+      timeout: 3000,
+      maxBuffer: 1_000_000,
+      signal
+    })
   const [status, committedDiff, workingTreeDiff, untracked] = await Promise.all([
-    git(['status', '--short']),
-    git(['diff', '--no-ext-diff', '--no-textconv', `${base}..HEAD`]),
-    git(['diff', '--no-ext-diff', '--no-textconv', 'HEAD']),
-    git(['ls-files', '--others', '--exclude-standard', '-z'])
+    read(['status', '--short']),
+    read(['diff', '--no-ext-diff', '--no-textconv', `${base}..HEAD`]),
+    read(['diff', '--no-ext-diff', '--no-textconv', 'HEAD']),
+    read(['ls-files', '--others', '--exclude-standard', '-z'])
   ])
   const files = untracked.split('\0').filter(Boolean)
   const untrackedDiffs: string[] = []
@@ -48,14 +44,20 @@ async function gitChanges(cwd: string, base: string): Promise<GitChanges> {
   for (const file of files.slice(0, 20)) {
     try {
       untrackedDiffs.push(
-        await git(['diff', '--no-index', '--no-ext-diff', '--no-textconv', '--', '/dev/null', file])
+        await read([
+          'diff',
+          '--no-index',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--',
+          '/dev/null',
+          file
+        ])
       )
     } catch (error) {
       if (
-        error &&
-        typeof error === 'object' &&
-        'code' in error &&
-        error.code === 1 &&
+        errorCode(error) === 1 &&
+        error instanceof Error &&
         'stdout' in error &&
         typeof error.stdout === 'string'
       )
@@ -98,7 +100,10 @@ export async function collectEvidence(
             currentGit = await Promise.race([
               changes,
               new Promise<never>((_resolve, reject) => {
-                timer = setTimeout(() => reject(new Error('Git snapshot timed out.')), 3500)
+                timer = setTimeout(
+                  () => reject(new UserFacingError('Git snapshot timed out.')),
+                  3500
+                )
               })
             ])
           } catch {

@@ -13,27 +13,17 @@ JSON** opens that file in the operating system's associated editor. The Settings
 screen displays its actual location inside Electron's application user-data
 directory. Settings are local to this installation, with no account synchronization.
 
-## Initial preferences
+## Preferences
 
-| Key                                  | Purpose                                                            |
-| ------------------------------------ | ------------------------------------------------------------------ |
-| `appearance.fontFamily`              | Interface font family and fallback fonts                           |
-| `appearance.chatFontFamily`          | Chat message and composer font                                     |
-| `appearance.codeFontFamily`          | Markdown inline code and code block font                           |
-| `appearance.fontSize`                | Base UI font size in pixels                                        |
-| `appearance.zoom`                    | Interface scale; `1` means 100%                                    |
-| `sidebar.groupByProject`             | Group conversations by project                                     |
-| `sidebar.split`                      | Percentage of sidebar space for conversations                      |
-| `terminal.fontFamily`                | Terminal font family                                               |
-| `terminal.fontSize`                  | Terminal font size in pixels                                       |
-| `terminal.cursorBlink`               | Terminal cursor blinking                                           |
-| `terminal.scrollback`                | Retained terminal history in lines                                 |
-| `conversation.defaultProvider`       | Provider for new conversations                                     |
-| `projects.defaultRepositoryLocation` | Parent folder for new Git repositories (default `~/CubitProjects`) |
-| `providers`                          | Codex, Ollama, and LM Studio configuration                         |
+`preferenceSchema` in [`settings.ts`](../src/shared/settings.ts) holds every key with its default and
+allowed values, and
+[`preferenceFields.ts`](../src/renderer/src/components/settings/preferenceFields.ts) holds its label
+and description, which the Settings screen shows. The `providers` key holds the configuration of each
+provider.
 
 Provider configuration contains `enabled`, `executable`, `home`, `port`, `model`,
-and `effort`. The home directory applies to Codex; local server ports apply to
+and `effort`. The home directory applies to Codex, Claude Code, and
+Antigravity; local server ports apply to
 Ollama and LM Studio. Choose default models and efforts from each provider's
 reported catalog. Existing conversations retain their selected Model Target.
 
@@ -73,8 +63,7 @@ Conversation Turn is active, and provider changes are rejected during governed
 Runs. After stopping active work, reload or save the file again to apply pending
 external edits.
 
-Existing provider settings migrate from `providers.json`, which then retains only
-the encrypted credential. Existing sidebar preferences migrate from localStorage.
+`providers.json` holds only the encrypted credential.
 Projects, Work Items, conversations, workspace layouts, expanded sidebar groups,
 unread state, and drafts remain in their existing stores. Credentials never belong
 in `settings.json`.
@@ -82,6 +71,6 @@ in `settings.json`.
 ## Adding a preference
 
 Define its type, validation, and default in `src/shared/settings.ts`, add its label
-and description to `SettingsContent.tsx`, and connect the consumer through
+and description to `src/renderer/src/components/settings/preferenceFields.ts`, and connect the consumer through
 `useSettings()`. Main-process consumers use `SettingsStore.snapshot()`. Add a test
 for nontrivial behavior. Older settings files inherit the new default automatically.
