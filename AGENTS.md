@@ -10,6 +10,14 @@ This list may be updated as the project develops, but the foundations will stay 
 - Packages are managed with pnpm and compilation is done with Vite.
 - The project uses Mantine components and Tailwind styles.
 
+## Repository guides
+
+- **Development and architecture.** Read [Development](docs/development.md) for setup, Electron process boundaries, test placement, and CI.
+- **Domain changes.** Before changing Projects, Ideas, Work Items, agent execution, or provider integration, read [CONTEXT.md](CONTEXT.md) for current language and invariants. The [agentic execution design](docs/agentic-execution-design.md) records the historical decisions.
+- **Providers and settings.** Read [Provider Settings](docs/provider-settings.md) for provider discovery, runtime behavior, and difficulty estimates. Read [Local application settings](docs/settings.md) for settings storage and editing.
+- **Workbench.** Read [Workbench tabs](docs/workbench-tabs.md) when changing tabs, splits, floating windows, or their shortcuts.
+- **Releases.** Read [Releasing Cubit](docs/releasing.md) for platform packages, signing credentials, and the release workflow.
+
 ## Dependencies
 
 - You **MAY ONLY** add new packages with the user's permission, or if directly prompted. If you believe a new package is necessary, ask for permission first.
