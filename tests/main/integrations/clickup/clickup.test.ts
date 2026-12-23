@@ -482,6 +482,17 @@ test('credentials are encrypted and absent from renderer replies; plaintext back
   await assert.rejects(insecure.save('secret', { id: 7, name: 'Me' }), /encryption/)
 })
 
+test('content with the connected credential is never sent', async () => {
+  const client = new ClickUpClient(
+    async () => 'secret',
+    async () => assert.fail('The request must not be sent.')
+  )
+  await assert.rejects(
+    client.api('task/1/comment', z.unknown(), { comment_text: 'token: secret' }),
+    /Remove the connected credential/
+  )
+})
+
 test('rate limits apply to manual requests and automatic requests through one client budget', async () => {
   let calls = 0
   let now = 1_000_000
@@ -496,7 +507,7 @@ test('rate limits apply to manual requests and automatic requests through one cl
     },
     () => now
   )
-  await assert.rejects(client.api('user', z.unknown()), /rate limit/)
+  await assert.rejects(client.api('user', z.unknown()), { message: /rate limit/, code: 'pending' })
   assert.equal(client.retryAt, now + 120_000)
   await assert.rejects(client.api('user', z.unknown()), /budget/)
   assert.equal(calls, 1)

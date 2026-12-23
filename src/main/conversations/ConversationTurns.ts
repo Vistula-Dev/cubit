@@ -15,7 +15,7 @@ import { ideaConversationInstructions } from './prompts/ideaConversationPrompt.t
 import { implementationConversationInstructions } from './prompts/implementationConversationPrompt.ts'
 import { planningConversationInstructions } from './prompts/planningConversationPrompt.ts'
 import { snapshotTree } from '../repository/workspaceChanges.ts'
-import { UserFacingError } from '../UserFacingError.ts'
+import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
 import type { RuntimeConversation } from './RuntimeConversation.ts'
 import { SkillMethodError } from './skills/SkillMethodError.ts'
 import { enterBranch } from './turnBranch.ts'
@@ -181,7 +181,7 @@ export class ConversationTurns {
       else await session.send(turn)
       diffs.track(session, cwd, before, discard)
     } catch (error) {
-      await discard()
+      await discard().catch(reportUnexpectedError)
       throw error
     }
   }

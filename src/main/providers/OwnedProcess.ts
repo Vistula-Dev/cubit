@@ -50,7 +50,10 @@ export class OwnedProcess implements ProviderProcess {
     if ('error' in message)
       this.child.pending.reject(
         message.id,
-        () => new UserFacingError(`Provider request failed (RPC ${message.error.code}).`)
+        () =>
+          new UserFacingError(`Provider request failed (RPC ${message.error.code}).`, {
+            cause: message.error.message
+          })
       )
     else this.child.pending.resolve(message.id, message.result)
   }

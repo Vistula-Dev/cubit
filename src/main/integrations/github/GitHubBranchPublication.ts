@@ -1,4 +1,4 @@
-import { userMessage } from '../../UserFacingError.ts'
+import { reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
 import type {
   GitHubBinding,
   GitHubBranchPublicationStatus,
@@ -98,7 +98,7 @@ export class GitHubBranchPublication {
         if (item.workspace && this.autoPublishEnabled())
           await this.publish({ projectId: item.projectId, workItemId })
       })
-      .catch(() => undefined)
+      .catch(reportUnexpectedError)
   }
 
   private key(request: PublishedWorkItem): string {

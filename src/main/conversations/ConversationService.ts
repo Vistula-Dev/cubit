@@ -240,7 +240,7 @@ export class ConversationService {
         reopened = conversations.filter(({ id }) => ids.includes(id))
         return { ...next, conversations }
       })
-      for (const record of reopened) this.open(record)
+      for (const record of reopened) await this.open(record)
     })
   }
 

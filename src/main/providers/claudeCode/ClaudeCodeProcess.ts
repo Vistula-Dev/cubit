@@ -57,6 +57,7 @@ interface ClaudeThread {
   id: string
   cwd: string
   sandbox: RuntimeSandbox
+  model?: string
   instructions?: string
   // Whether Claude Code already persisted this session, so later Turns resume it.
   started: boolean
@@ -136,6 +137,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       id,
       cwd: request.cwd,
       sandbox: request.sandbox,
+      model: request.model,
       instructions: request.developerInstructions || undefined,
       started: existing?.started ?? !!request.threadId
     })
@@ -149,6 +151,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
     if (thread.turn?.active)
       throw new UserFacingError('Claude Code Thread already has an active Turn.')
     const sandbox = params.sandbox ?? thread.sandbox
+    const model = params.model ?? thread.model
     const args = [
       ...(this.options.args ?? []),
       '--print',
@@ -168,7 +171,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       '--disallowedTools',
       unsupportedTools.join(','),
       ...(sandbox === 'read-only' ? ['--tools', readOnlyTools.join(',')] : []),
-      ...(params.model ? ['--model', params.model] : []),
+      ...(model ? ['--model', model] : []),
       ...(params.effort ? ['--effort', params.effort] : []),
       ...(thread.instructions ? ['--append-system-prompt', thread.instructions] : []),
       ...(params.outputSchema ? ['--json-schema', JSON.stringify(params.outputSchema)] : [])

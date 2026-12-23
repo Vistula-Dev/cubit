@@ -145,7 +145,7 @@ async function selectPath(
   return canceled ? undefined : filePaths[0]
 }
 
-/** Reads an API key without keeping the file content in memory. */
+/** Reads an API key from a small text file and wipes the read buffer. */
 async function readCredentialFile(path: string): Promise<string> {
   const file = await open(path, 'r')
   const buffer = Buffer.alloc(maxCredentialBytes + 1)

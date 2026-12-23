@@ -334,6 +334,7 @@ lines.on('close', () => process.exit(0))`
   try {
     const thread = await runtime.openThread({
       cwd: directory,
+      model: 'sonnet',
       approvalPolicy: 'on-request',
       sandbox: 'workspace-write'
     })
@@ -366,6 +367,7 @@ lines.on('close', () => process.exit(0))`
     assert.equal(option(first, '--tools'), 'Read,Glob,Grep,Skill,Task')
     assert.equal(option(first, '--permission-mode'), 'default')
     assert.equal(option(first, '--session-id'), thread.id)
+    assert.equal(option(first, '--model'), 'sonnet')
     assert.equal(option(second, '--tools'), undefined)
     assert.equal(option(second, '--permission-mode'), 'default')
     assert.equal(option(second, '--resume'), thread.id)

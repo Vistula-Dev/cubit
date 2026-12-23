@@ -62,10 +62,14 @@ export class ClickUpClient implements TaskSourceClient {
     if (now < this.retryAt || this.requests >= 60 || this.remaining <= 10) {
       this.retryAt = Math.max(this.retryAt, this.windowStart + 60_000)
       throw new TaskSourceError(
-        `ClickUp request budget is resting. Retry after ${new Date(this.retryAt).toLocaleTimeString()}.`
+        `ClickUp request budget is resting. Retry after ${new Date(this.retryAt).toLocaleTimeString()}.`,
+        'pending'
       )
     }
     const token = suppliedToken ?? (await this.token())
+    const content = body === undefined ? undefined : JSON.stringify(body)
+    if (token && content?.includes(token))
+      throw new TaskSourceError('Remove the connected credential from the content first.')
     this.requests++
     let response: Response
     try {
@@ -75,7 +79,7 @@ export class ClickUpClient implements TaskSourceClient {
           Authorization: token,
           'Content-Type': 'application/json'
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: content,
         signal: AbortSignal.timeout(20_000),
         redirect: 'error'
       })
@@ -97,7 +101,8 @@ export class ClickUpClient implements TaskSourceClient {
         now + (Number.isFinite(retry) ? retry : 0)
       )
       throw new TaskSourceError(
-        'ClickUp rate limit reached. Automatic refresh will slow down; manual refresh uses the same budget.'
+        'ClickUp rate limit reached. Automatic refresh will slow down; manual refresh uses the same budget.',
+        'pending'
       )
     }
     if (!response.ok)

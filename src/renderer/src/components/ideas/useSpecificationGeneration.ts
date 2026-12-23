@@ -36,7 +36,10 @@ export interface SpecificationGeneration {
   clear: () => void
 }
 
-/** Drafts a specification from the discussion, on request and once for a new Idea. */
+/**
+ * Drafts a specification from the discussion on request, and by itself once per state of the
+ * discussion while there is no revision or the shown draft is unsaved and unedited.
+ */
 export function useSpecificationGeneration({
   active,
   idea,

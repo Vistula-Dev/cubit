@@ -422,7 +422,7 @@ export class ReviewWorkflow {
       })
       void session.whenFinished().finally(discard).catch(reportUnexpectedError)
     } catch (error) {
-      await discard()
+      await discard().catch(reportUnexpectedError)
       throw error
     }
   }

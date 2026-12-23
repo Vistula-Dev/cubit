@@ -1,5 +1,5 @@
 import type { AvailableModelTarget, ConversationModelTarget } from '../../shared/modelTargets.ts'
-import { UserFacingError, userMessage } from '../UserFacingError.ts'
+import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { availableModelTargets } from '../../shared/modelTargets.ts'
 import { stat } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
@@ -219,7 +219,7 @@ export class ProviderManager {
         () => false
       ))
     if (!isDirectory) throw new UserFacingError('Choose an existing absolute project directory.')
-    await this.requireModel(target)
+    await this.requireModel(target, signal)
     const provider = target.providerId
     if (!isLocalProvider(provider)) {
       signal.throwIfAborted()
@@ -442,8 +442,10 @@ export class ProviderManager {
       () => {
         runtime.update = undefined
       },
-      () =>
+      (error) => {
+        reportUnexpectedError(error)
         this.failure(runtime, 'Update failed. Run the update command in a terminal, then refresh.')
+      }
     )
     runtime.operation = operation
     try {

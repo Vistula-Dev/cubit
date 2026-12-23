@@ -1,3 +1,4 @@
+import { reportUnexpectedError } from '../../UserFacingError.ts'
 import { answerRequest } from '../../answerRequest.ts'
 import {
   clickUpRequestSchema,
@@ -86,8 +87,8 @@ export class ClickUpService {
   private async publish(previews: PublicationPreview[]): Promise<void> {
     await this.tracking.publish(previews)
     for (const projectId of new Set(previews.map(({ projectId }) => projectId)))
-      // Edge outcomes are persisted per edge; missing edges stay retryable.
-      await this.delivery.publishDependencies(projectId).catch(() => undefined)
+      // The tasks are published either way, and links that are missing can be tried again.
+      await this.delivery.publishDependencies(projectId).catch(reportUnexpectedError)
   }
 
   prepareTaskForExecution(id: string): Promise<void> {

@@ -5,7 +5,7 @@ export class AcpRequestError extends UserFacingError {
   readonly rpcMessage: string
 
   constructor(method: string, code: number, rpcMessage: string) {
-    super(`ACP request ${method} failed (RPC ${code}).`)
+    super(`ACP request ${method} failed (RPC ${code}).`, { cause: rpcMessage })
     this.name = 'AcpRequestError'
     this.method = method
     this.code = code

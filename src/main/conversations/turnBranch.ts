@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import type { ConversationGitContext } from '../../shared/conversations.ts'
 import type { WorkItemData } from '../../shared/projects.ts'
 import { currentBranch, descendsFrom, git, localBranches } from '../repository/git.ts'
-import { UserFacingError } from '../UserFacingError.ts'
+import { WorkspaceGitError } from '../repository/WorkspaceGitError.ts'
+import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
 import type { SavedState } from '../persistence/SavedState.ts'
 
 interface BranchRequest {
@@ -54,12 +55,12 @@ export async function enterBranch(
   const previous = await currentBranch(cwd)
   // The current branch may be unborn in a repository without commits, so only others are verified.
   if (branch === previous) return { cwd, discard: async () => {} }
-  await git(cwd, ['show-ref', '--verify', `refs/heads/${branch}`])
+  await gitStep('find the branch', cwd, ['show-ref', '--verify', `refs/heads/${branch}`])
   if (readOnly) return checkOutTemporarily(cwd, branch)
   const owned = await isOwned(cwd, branch, item?.workspace?.branch ?? previous, item)
   if (!owned && !confirmed)
     throw new UserFacingError('Switching to an unowned branch requires confirmation.')
-  await git(cwd, ['switch', branch])
+  await gitStep('switch to the branch', cwd, ['switch', branch])
   if (!owned && item?.workspace)
     try {
       await store.updateItem(item.id, (current) =>
@@ -76,10 +77,16 @@ export async function enterBranch(
           : current
       )
     } catch (error) {
-      await git(cwd, ['switch', previous])
+      await git(cwd, ['switch', previous]).catch(reportUnexpectedError)
       throw error
     }
   return { cwd, discard: async () => {} }
+}
+
+async function gitStep(operation: string, cwd: string, args: string[]): Promise<void> {
+  await git(cwd, args).catch((error) => {
+    throw new WorkspaceGitError(operation, error)
+  })
 }
 
 async function isOwned(
@@ -98,7 +105,7 @@ async function checkOutTemporarily(repository: string, branch: string): Promise<
   const cwd = await mkdtemp(join(tmpdir(), 'cubit-branch-'))
   // Git only creates a worktree in a directory that does not exist.
   await rm(cwd, { recursive: true })
-  await git(repository, ['worktree', 'add', '--detach', cwd, branch])
+  await gitStep('check out the branch', repository, ['worktree', 'add', '--detach', cwd, branch])
   return {
     cwd,
     discard: async () => {

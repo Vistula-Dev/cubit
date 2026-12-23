@@ -18,6 +18,7 @@ import {
 } from '../repository/git.ts'
 import { hasUncommittedChanges } from '../repository/workspaceChanges.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
+import { WorkspaceGitError } from '../repository/WorkspaceGitError.ts'
 import {
   assertCodeDependencyBase,
   type CodeDependencyEvidenceProvider
@@ -119,7 +120,9 @@ export class WorkItemWorkspaces {
     for (let suffix = 2; branches.includes(branch); suffix++) branch = `${name}-${suffix}`
     const path = this.location(workItemId, branch)
     await mkdir(dirname(path), { recursive: true })
-    await git(cwd, ['worktree', 'add', '-b', branch, path, baseCommit])
+    await git(cwd, ['worktree', 'add', '-b', branch, path, baseCommit]).catch((error) => {
+      throw new WorkspaceGitError('create the Workspace', error)
+    })
     try {
       await this.record(workItemId, path, { baseCommit, sourceBranch, branch })
     } catch (cause) {
