@@ -63,8 +63,10 @@ test('terminal sessions support raw input, shell selection, splits, keyboard nav
   await expect(panel.locator('.xterm:visible')).toHaveCount(1)
   await expect(panel.getByRole('navigation', { name: 'Terminal sessions' })).toHaveCount(0)
   await panel.locator('span[tabindex="0"]').hover()
-  await expect(page.getByRole('tooltip')).toContainText('Starting directory:')
-  await expect(page.getByRole('tooltip')).toContainText('Rich integration:')
+  // The tooltip of the sidebar row can still be closing.
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Starting directory:' })).toContainText(
+    'Rich integration:'
+  )
   await page.mouse.move(0, 0)
   await input().pressSequentially('echo cubit_TERMINAL_FIRST')
   await input().press('Enter')
