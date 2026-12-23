@@ -26,7 +26,7 @@
     "start": "electron-vite preview",
     "test:description": "node --test tests/renderer/truncateDescription.test.ts",
     "test:work-item": "node --test tests/shared/workItemLifecycle.test.ts",
-    "test:node": "node --test \"tests/**/*.test.ts\"",
+    "test:node": "node --require ./tests/support/canonicalTemp.cjs --test \"tests/**/*.test.ts\"",
     "test:jest": "jest --runInBand --passWithNoTests",
     "test": "pnpm test:node && pnpm test:jest",
     "test:e2e": "pnpm build && playwright test",

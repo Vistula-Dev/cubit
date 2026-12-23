@@ -133,7 +133,8 @@ async function capture(
     if (errorCode(error) !== 'ENOENT') throw error
   }
   const queue = [
-    resolve(skill.path),
+    // The skill may be reached through a link, so it is read from the resolved package.
+    resolve(directory, basename(skill.path)),
     ...(declaration ? [manifest] : []),
     ...(declaration?.support ?? curated[skill.name]?.support ?? []).map((path) =>
       resolve(directory, path)

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, symlink, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SkillMethods, skillIdentity } from '../../../src/main/conversations/skills/SkillMethods.ts'
@@ -45,6 +45,33 @@ test('delegation requires runtime evidence, and example links are not dependenci
     })
     const pinned = await methods.pin([skill], [skill], 'review', 1, ['delegation'])
     await assert.rejects(methods.validate(pinned, [skill]), /delegation/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a skill reached through a linked directory is captured from its real package', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'cubit-linked-skill-'))
+  try {
+    await mkdir(join(root, 'package'))
+    await writeFile(join(root, 'package', 'SKILL.md'), '[Contract](contract.md)')
+    await writeFile(join(root, 'package', 'contract.md'), '# Contract')
+    await symlink(join(root, 'package'), join(root, 'linked'), 'junction')
+    const path = join(root, 'linked', 'SKILL.md')
+    const skill = {
+      id: skillIdentity('user', path),
+      name: 'review',
+      description: '',
+      scope: 'user',
+      path
+    }
+    const methods = new SkillMethods()
+    const pinned = await methods.pin([skill], [skill], null, null)
+    assert.deepEqual(
+      pinned.selected[0].files.map((file) => file.path),
+      [join(root, 'package', 'SKILL.md'), join(root, 'package', 'contract.md')]
+    )
+    await methods.validate(pinned, [skill])
   } finally {
     await rm(root, { recursive: true, force: true })
   }
