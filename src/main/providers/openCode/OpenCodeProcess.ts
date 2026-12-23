@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -33,11 +34,14 @@ interface OpenCodeThread {
   instructions?: string
   /** The model that the open session uses, once Cubit selected one. */
   model?: string
+  /** When the session is deleted from OpenCode's own history, if Cubit does not keep it. */
+  deleteAfter?: 'turn' | 'close'
   turn?: OpenCodeTurn
 }
 
 export interface OpenCodeProcessOptions {
   executable: string
+  /** Arguments that come before those of every command. */
   args?: string[]
   env: NodeJS.ProcessEnv
 }
@@ -78,7 +82,7 @@ export class OpenCodeProcess extends RuntimeAdapter {
 
   async openThread(request: OpenThreadRequest, signal?: AbortSignal): Promise<OpenedThread> {
     this.assertUsable(signal)
-    const { cwd, sandbox, developerInstructions, threadId } = request
+    const { cwd, sandbox, developerInstructions, threadId, singleTurn, temporary } = request
     const existing = threadId ? this.threads.get(threadId) : undefined
     if (existing?.turn?.active)
       throw new UserFacingError('OpenCode Thread already has an active Turn.')
@@ -92,7 +96,8 @@ export class OpenCodeProcess extends RuntimeAdapter {
       id,
       cwd,
       sandbox,
-      instructions: threadId ? undefined : developerInstructions
+      instructions: threadId ? undefined : developerInstructions,
+      deleteAfter: singleTurn ? 'turn' : temporary ? 'close' : undefined
     })
     return { id, cwd }
   }
@@ -129,7 +134,12 @@ export class OpenCodeProcess extends RuntimeAdapter {
       sandbox: request.sandbox ?? thread.sandbox,
       prompt,
       structuredOutput: Boolean(request.outputSchema),
-      emit: (message) => this.emit(message)
+      emit: (message) => {
+        const handled = this.emit(message)
+        if (thread.deleteAfter === 'turn' && message.method === 'turn/completed')
+          this.deleteSession(thread.id)
+        return handled
+      }
     })
     thread.turn = turn
     return { id: turn.id, status: 'inProgress' }
@@ -143,7 +153,10 @@ export class OpenCodeProcess extends RuntimeAdapter {
 
   async closeThread(threadId: string): Promise<void> {
     this.assertUsable()
-    if (!this.threads.get(threadId)?.turn?.active) this.threads.delete(threadId)
+    const thread = this.threads.get(threadId)
+    if (!thread || thread.turn?.active) return
+    if (thread.deleteAfter) this.deleteSession(threadId)
+    else this.threads.delete(threadId)
   }
 
   /** OpenCode loads the same personal and project `.claude/skills` as Claude Code. */
@@ -172,7 +185,7 @@ export class OpenCodeProcess extends RuntimeAdapter {
     const client = new AcpClient({
       name: 'OpenCode',
       executable: this.options.executable,
-      args: this.options.args ?? ['acp'],
+      args: [...(this.options.args ?? []), 'acp'],
       env: this.options.env,
       cwd: homedir(),
       onMessage: (message) => this.receive(message),
@@ -196,6 +209,19 @@ export class OpenCodeProcess extends RuntimeAdapter {
       await client.stop()
       throw error
     }
+  }
+
+  /** Removes a session from OpenCode's own history, for which ACP has no request. */
+  private deleteSession(id: string): void {
+    this.threads.delete(id)
+    const { executable, args = [], env } = this.options
+    // Best effort: after a failure, OpenCode only keeps listing the session.
+    execFile(
+      executable,
+      [...args, 'session', 'delete', id],
+      { env, cwd: homedir(), timeout: requestTimeoutMs, windowsHide: true },
+      () => {}
+    )
   }
 
   /** Resumes the given session, or creates one, and returns its id. */

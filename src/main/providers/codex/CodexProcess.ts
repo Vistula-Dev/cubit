@@ -108,7 +108,7 @@ export class CodexProcess implements AgentRuntimeProcess {
   }
 
   async openThread(
-    { threadId, temporary, ...options }: OpenThreadRequest,
+    { threadId, temporary, singleTurn, ...options }: OpenThreadRequest,
     signal?: AbortSignal
   ): Promise<OpenedThread> {
     const { thread } = await this.rpc.request(
@@ -117,6 +117,7 @@ export class CodexProcess implements AgentRuntimeProcess {
         serviceName: 'cubit',
         ...options,
         ...(threadId ? { threadId } : {}),
+        ...(singleTurn ? { ephemeral: true } : {}),
         ...(temporary
           ? {
               config: temporary.config,

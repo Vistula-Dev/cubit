@@ -21,6 +21,8 @@ export interface OpenThreadRequest {
   modelProvider?: string
   /** Makes a Thread that Codex does not keep, for work that is not part of a Conversation. */
   temporary?: { source: string; config: object }
+  /** Keeps a new Thread that holds one Turn out of the provider's own session history. */
+  singleTurn?: boolean
 }
 
 /** The Thread as the runtime reports it; adapters leave out what they do not know. */

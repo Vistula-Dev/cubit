@@ -338,9 +338,9 @@ lines.on('close', () => process.exit(0))`
       approvalPolicy: 'on-request',
       sandbox: 'workspace-write'
     })
-    const runToEnd = async (sandbox: RuntimeSandbox): Promise<void> => {
+    const runToEnd = async (sandbox: RuntimeSandbox, threadId = thread.id): Promise<void> => {
       const params = {
-        threadId: thread.id,
+        threadId,
         cwd: directory,
         input: [{ type: 'text' as const, text: 'Go' }],
         sandbox
@@ -358,7 +358,14 @@ lines.on('close', () => process.exit(0))`
     }
     await runToEnd('read-only')
     await runToEnd('workspace-write')
-    const [first, second] = (await readFile(log, 'utf8'))
+    const single = await runtime.openThread({
+      cwd: directory,
+      approvalPolicy: 'never',
+      sandbox: 'read-only',
+      singleTurn: true
+    })
+    await runToEnd('read-only', single.id)
+    const [first, second, third] = (await readFile(log, 'utf8'))
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as string[])
@@ -371,6 +378,8 @@ lines.on('close', () => process.exit(0))`
     assert.equal(option(second, '--tools'), undefined)
     assert.equal(option(second, '--permission-mode'), 'default')
     assert.equal(option(second, '--resume'), thread.id)
+    assert.ok(!first.includes('--no-session-persistence'))
+    assert.ok(third.includes('--no-session-persistence'))
     assert.ok(option(second, '--disallowedTools')?.includes('AskUserQuestion'))
   } finally {
     await runtime.stop()

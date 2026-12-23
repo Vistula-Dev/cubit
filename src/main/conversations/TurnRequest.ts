@@ -24,6 +24,8 @@ export interface TurnRequest {
   validateMethod?: () => Promise<void>
   executionInput?: ExecutionInput
   newAttempt?: boolean
+  /** Nothing continues this Conversation, so its provider does not have to remember it. */
+  singleTurn?: boolean
   planningIsAbsurd?: boolean
   developerInstructions?: string
   promptOrigin?: 'injected'

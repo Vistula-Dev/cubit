@@ -7,6 +7,9 @@ const summaries = {
 }
 
 serveFakeCodex({
+  startThread({ ephemeral }) {
+    if (ephemeral !== true) throw new Error('Summary generation must not stay in Codex history')
+  },
   runTurn(turn) {
     if (turn.params.sandboxPolicy.type !== 'readOnly')
       throw new Error('Summary generation must be read-only')

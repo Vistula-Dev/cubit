@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { buildAcpPrompt, extractJsonText } from '../../../src/main/providers/acp/acpPrompt.ts'
 import type { RuntimeSandbox } from '../../../src/main/providers/AgentRuntimeProcess.ts'
 import { openCodeShimBinaries } from '../../../src/main/providers/discovery.ts'
@@ -16,6 +17,10 @@ import { OpenCodeProcess } from '../../../src/main/providers/openCode/OpenCodePr
 
 // A stand-in for `opencode acp` that replays a scripted ACP session for one prompt.
 const fakeAgent = `
+if (process.argv[3] === 'session') {
+  require('node:fs').writeFileSync(process.env.DELETED_SESSION, process.argv.slice(4).join(' '))
+  process.exit(0)
+}
 const readline = require('node:readline')
 const write = (value) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n')
 const mode = process.argv[2]
@@ -288,4 +293,62 @@ test('an OpenCode change names every path it knows and none it does not', () => 
   assert.deepEqual(paths(toolItem(edit, '.', 'inProgress')), ['a.ts', 'b.ts'])
   const unknown = { ...edit, input: {}, locations: [] }
   assert.deepEqual(paths(toolItem(unknown, '.', 'inProgress')), [])
+})
+
+test('OpenCode forgets a single Turn after it ends and a temporary Thread once it is closed', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-opencode-test-'))
+  const script = join(directory, 'opencode.cjs')
+  const deleted = join(directory, 'deleted.txt')
+  await writeFile(script, fakeAgent)
+  const runtime = new OpenCodeProcess({
+    executable: process.execPath,
+    args: [script, 'hang'],
+    env: { ...process.env, DELETED_SESSION: deleted }
+  })
+  const request = { cwd: directory, sandbox: 'read-only', approvalPolicy: 'never' } as const
+  const runTurn = async (threadId: string): Promise<void> => {
+    const completed = new Promise<void>((done) => {
+      const unsubscribe = runtime.onMessage((message) => {
+        const { method, params } = message as Recorded
+        if (method === 'item/started') void runtime.interruptTurn(threadId, params.turnId as string)
+        if (method !== 'turn/completed') return
+        unsubscribe()
+        done()
+      })
+    })
+    await runtime.startTurn({
+      threadId,
+      cwd: directory,
+      input: [{ type: 'text', text: 'Go' }]
+    })
+    await completed
+  }
+  const deletedSession = async (): Promise<string> => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const content = await readFile(deleted, 'utf8').catch(() => '')
+      if (content) return content
+      await delay(50)
+    }
+    throw new Error('OpenCode was not asked to delete the session.')
+  }
+  try {
+    const single = await runtime.openThread({ ...request, singleTurn: true })
+    await runTurn(single.id)
+    assert.equal(await deletedSession(), 'delete s1')
+    await rm(deleted)
+
+    const temporary = await runtime.openThread({
+      ...request,
+      temporary: { source: 'test', config: {} }
+    })
+    await runTurn(temporary.id)
+    // The Thread is still open, so a second Turn can continue it.
+    await runTurn(temporary.id)
+    await assert.rejects(readFile(deleted))
+    await runtime.closeThread(temporary.id)
+    assert.equal(await deletedSession(), 'delete s1')
+  } finally {
+    await runtime.stop()
+    await rm(directory, { recursive: true, force: true })
+  }
 })
