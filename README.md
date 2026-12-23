@@ -1,230 +1,119 @@
-# Cubit
+﻿<img src="resources/banner.png" alt="Cubit logo" width="40%" />
 
-Upgrading a pre-alpha installation? Follow the [manual transition guide](docs/brand-transition.md).
+---
 
-Task management with agentic coding workflows, by Vistula Development.
+**Cubit** is an agentic software development platform with built-in ticket management, designed to integrate your human team and your AI agents in one application.
 
-See [Releasing Cubit](docs/releasing.md) for platform packages, signing credentials, and the
-GitHub Actions release workflow.
+Cubit allows you to connect your existing task management systems, coding agents, and version control, integrating seamlessly into your existing workflows. It offers structured flows for ticket creation and fulfillment, allowing human feedback at each critical point of the process.
 
-## Architecture and domain context
+## Features
 
-Before changing Projects, Ideas, Work Items, agent execution, or provider integration, read the
-shared [domain language](CONTEXT.md). It holds the current invariants. The
-[agentic execution design](docs/agentic-execution-design.md) is a historical record of the
-decisions behind them.
+### Structured development
 
-The source follows Electron's processes:
+Cubit replicates the standard flow of a coding task: planning, execution, and review. Tasks are managed in separate worktrees. Each step is highly customizable, and the human developer maintains full control of the outcome. Cubit cleanly manages state transitions, so you don't have to worry if the concept evolves as you work.
 
-- `src/main` owns all authoritative state, Agent Runtimes, Git, and integrations, with one folder
-  per domain.
-- `src/preload` exposes the narrow `window.api` bridge.
-- `src/renderer` shows projections of that state. `app` composes the window: its frame, navigation,
-  and the content of each tab. Each feature has a folder under `components`, and `views` holds what a
-  tab shows. `components/workbench` holds the tabs and what features may use from the window, such as
-  commands and settings. `models` holds rules without interface code, and `integrations` one folder
-  per external service. "Workspace" always means the Git worktree of a Work Item.
-- `src/shared` holds the schemas and types that cross the process boundary.
+### Projects
 
-## Providers
+Projects group together tasks in a single repository. Project view allows you to examine the status of all ongoing work. All projects are strongly rooted in Git and automatically support remote repositories. Projects can define automated checks, executed for all changes.
 
-Open **Provider Settings** to configure Codex, Claude Code, Antigravity, Ollama, and LM Studio
-independently. Leave the
-executable blank for PATH/common-install discovery, or choose a native executable.
-Windows Codex npm launchers are resolved to their native binary without a shell.
-Save configuration changes, then **Refresh status and models** or **Start / connect**.
-Model and reasoning selections are saved as provider defaults. Each Conversation uses the Model
-Target you select for it. Difficulty estimates run in isolated inspection and estimate Turns, which
-must list and inspect relevant repository files before their JSON result is accepted; see
-[Provider Settings](docs/provider-settings.md) for the boundary and manual procedure.
+### Idea space
 
-Codex uses your normal CLI login and optional Codex home. Sign in with `codex login`
-for that home, or import a text file containing only an API key. Imported keys are
-encrypted with Electron `safeStorage`, never returned to the renderer, and passed
-to Codex over stdin with in-memory credential storage. Import does not modify the
-source file or migrate an existing CLI login's credential storage.
+Sometimes you have a vague idea of a great new feature. Cubit offers a separate workspace to research, refine, and make decisions. It tracks findings, accepted decisions, and open questions. Once the scope is established, it splits the idea into reasonably scoped tickets for further development.
 
-Ollama connects only to `127.0.0.1` on the configured port. **Start / connect** reuses
-an existing server or starts an app-owned server. **Stop / Cancel** and application
-shutdown terminate owned process trees; disconnecting never kills an external server.
+### Modular skills
 
-Provider configuration is part of [`settings.json`](docs/settings.md) in Electron's user-data
-directory. `providers.json` beside it holds only the encrypted Codex credential.
+Many Cubit operations are based on agent skills. We provide suggestions of tested skills for each step (Matt Pocock skills and Superpowers). You are free to install the ones you prefer, or write your own.
 
-LM Studio uses its local `/api/v1/models` endpoint on `127.0.0.1:1234`
-by default. It discovers the `lms` CLI and can start a server when needed. Because
-the CLI does not expose verifiable instance ownership, servers remain running when disconnected.
+### Repository integration
 
-Models and Codex reasoning efforts come from the runtime. Ollama and LM Studio do not
-expose an effort-level catalog through the endpoints used here, so the UI labels that
-information unavailable. Missing Codex allowance is shown as unavailable, not zero.
-Diagnostics retain bounded failure messages, never raw subprocess output or secrets.
+Each project is built on top of a Git repository. Cubit automatically detects GitHub remotes, and provides an interface for the relevant operations. Cubit uses GitHub CLI, so everything works without additional authentication.
 
-The settings flow follows T3 Code's provider configuration and status probe pattern,
-using the [Codex app-server protocol](https://learn.chatgpt.com/docs/app-server),
-the [Ollama local API](https://docs.ollama.com/api/introduction), and the
-[LM Studio OpenAI-compatible API](https://lmstudio.ai/docs/developer/openai-compat).
+### Bring your agents
 
-## Workspace tabs
+Cubit connects to the coding agents already installed on your machine, with no extra setup. We currently support:
 
-Drag a Project, Work Item, Conversation, or Inbox from the sidebar into the central workspace to
-open a permanent tab. Drag tabs along a tab strip to reorder them, or into another group to move
-them. Drop near the left, right, top, or bottom edge of a view to create a 50–50 split.
-Sidebar drops open a separate view, even when that item is already open. Hold Ctrl while dragging
-a tab to copy its view. Views share the same underlying item, with separate drafts and scroll positions.
+- Codex,
+- Claude Code,
+- Antigravity,
+- OpenCode.
 
-Each group keeps its own selected tab. Resize the dividers with the mouse or arrow keys;
-double-click a divider to restore equal sizes. The **Arrange tabs** menu provides keyboard-accessible
-reordering, splitting, and moving between groups. Empty groups collapse automatically. Tab drafts,
-group selections, and split proportions are restored when the application reopens.
+### Task management
 
-Right-click a tab for pinning, closing other/right/all tabs, reopening the last closed tab,
-splitting, maximizing its group, or moving/copying it into a floating window. Pinned tabs stay
-at the front and survive bulk close commands. Ctrl-click selects multiple tabs; Shift-click
-selects a range. Drag selected tabs together, or use the group handle to drag the whole group.
-Hover over a tab while dragging to activate it.
+Cubit can integrate with your team's task management tools, providing semi-automated two-way synchronization. We currently support:
 
-Split commands copy the view, including when it is the group's only tab. **Split Editor in Group**
-shows two independent views inside one tab; its menu can change orientation or join them again.
-Joining protects the secondary view's unsaved draft and leaves the primary draft intact.
-The **Arrange tabs** menu also offers locked groups and Single, Two Columns, Two Rows,
-Three Columns, and 2×2 Grid layouts. Ordinary navigation opens elsewhere when a group is locked;
-explicit drops can still enter it. Each group has its own preview slot.
+- ClickUp,
+- GitHub Issues.
 
-Drag a tab or group outside the app to detach it, or use its window menu commands. Floating
-windows save their own tabs and drafts, restore their position after restarting, and receive
-live Conversation and Project updates. Moving a view saves it before removing the original.
+## Installation
 
-Keyboard controls (Ctrl also accepts Cmd where applicable):
-Ctrl+P opens search. Ctrl+K starts an editor-command chord when a tab is active; in an empty
-workspace, it retains the previous search shortcut.
+### Pre-built release
 
-| Shortcut                                | Action                                        |
-| --------------------------------------- | --------------------------------------------- |
-| Ctrl+W / Ctrl+F4                        | Close the current tab                         |
-| Ctrl+Shift+T                            | Reopen the last closed tab                    |
-| Ctrl+Tab / Ctrl+Shift+Tab               | Next / previous tab                           |
-| Ctrl+PageDown / Ctrl+PageUp             | Next / previous tab                           |
-| Ctrl+Shift+PageDown / Ctrl+Shift+PageUp | Move tab right / left                         |
-| Ctrl+1…9                                | Focus an editor group                         |
-| Ctrl+Alt+Arrow                          | Focus the neighboring group                   |
-| Ctrl+\\                                 | Copy the current view into a right split      |
-| Ctrl+K, Ctrl+Arrow                      | Move the current tab to the neighboring group |
-| Ctrl+K, M                               | Toggle maximized group                        |
-| Ctrl+K, W                               | Close unpinned tabs in the current group      |
-| Ctrl+K, Shift+Enter                     | Toggle pinning                                |
-| Ctrl+K, O                               | Copy the view into a floating window          |
-| Ctrl+K, Ctrl+Shift+\\                   | Toggle split inside the current tab           |
-| Ctrl+K, Left / Right                    | Focus the first / second in-tab view          |
+We offer pre-built releases for most popular platforms: Windows, Apple (Intel, Apple Silicon), Linux (x86 CPUs). Download the correct binary file from the [Releases](https://github.com/Vistula-Dev/cubit/releases) page and run it to install Cubit.
 
-## Recommended IDE Setup
+Use the following table to identify the correct file:
 
-- [VSCode](https://code.visualstudio.com/) + [ESLint](https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint) + [Prettier](https://marketplace.visualstudio.com/items?itemName=esbenp.prettier-vscode)
+| Platform            | File suffix    |
+| ------------------- | -------------- |
+| Windows 64-bit      | `win-x64`      |
+| Mac (Intel CPU)     | `mac-x64`      |
+| Mac (Apple Silicon) | `mac-arm64`    |
+| Linux (x86 CPU)     | `linux-x86_64` |
 
-## Project Setup
+### From source
 
-### Install
+The source code has a bundled build script. To download the code, use the "Code" button on the top of this page and follow the instructions. To build Cubit, you need Node and a compatible package manager (npm, yarn, pnpm, bun). Dependency installation requires internet access.
 
-```bash
-$ pnpm install
-```
-
-If an earlier install left `pnpm dev` failing with `Error: Electron uninstall`, restore
-the executable after installing the updated dependencies:
-
-```bash
-$ pnpm rebuild electron
-```
-
-### Development
-
-```bash
-$ pnpm dev
-```
-
-### Code quality before pushing
-
-Every `git push` automatically runs `pnpm check` through Husky. The push is
-stopped if formatting, linting, TypeScript validation, or tests fail.
-
-```bash
-# Run every check that must pass before pushing
-$ pnpm check
-
-# Check ESLint only
-$ pnpm lint
-
-# Fix ESLint issues that can be fixed automatically
-$ pnpm lint --fix
-
-# Check Prettier formatting only
-$ pnpm format:check
-
-# Fix Prettier formatting
-$ pnpm format
-
-# Check TypeScript only
-$ pnpm typecheck
-
-# Run tests only
-$ pnpm test
-```
-
-ESLint reports the file, line, rule, and problem to fix. Run `pnpm lint --fix`,
-then fix any remaining errors manually. Prettier reports unformatted files;
-run `pnpm format`. TypeScript reports type errors that must be corrected in the
-listed files. Tests report the failing test and assertion. Run `pnpm check`
-again before pushing; success means all checks passed.
-
-GitHub Actions runs the same `pnpm check`, a production build, and the Electron tests for every
-pull request and when code is pushed to `dev`. A Windows job also runs the test suites, because some
-regressions only appear there.
-
-### Testing
-
-```bash
-# Node suites plus the Jest Project and Conversation lifecycle suites
-$ pnpm test
-
-# Run either test lane directly
-$ pnpm test:node
-$ pnpm test:jest
-
-# Build and run the Electron E2E test
-$ pnpm test:e2e
+Once you download the code, navigate to the directory with the code and execute the following commands:
 
 ```
-
-Tests sit in the folder of the process they cover (`tests/main`, `tests/renderer`, `tests/preload`,
-`tests/shared`), and `tests/main` repeats the folders of `src/main`. A new test uses `node:test` (`*.test.ts`) unless it needs Jest's module mocks or
-spies, or extends an existing `*.jest.ts` suite.
-
-Jest tests the public Conversation contract and lifecycle: strict IPC payloads, exact Codex
-parameters, thread resume, ordered output, terminal states, fail-closed approvals,
-interruption, malformed provider data, directory isolation, and secret-safe errors.
-
-The Playwright tests launch the built Electron app against a fake Codex app-server, with one spec
-per feature in `e2e/` and shared steps in `e2e/support/`. The fake server's protocol lives in
-`tests/support/fakeCodex.ts` and also serves the Jest suites. Playwright output is kept under
-ignored `output/playwright/`; CI uploads it only when a test fails.
-
-Husky blocks a local push when `pnpm check` fails. The GitHub Actions `required` job
-reports failures on pull requests, but this private repository cannot enforce that
-status as a merge requirement on GitHub Free for organizations; protected branches
-for private repositories require a paid plan. GitHub Free still includes 2,000
-private-repository Actions minutes per month. See GitHub's
-[protected-branch availability](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches)
-and [Actions allowances](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
-
-### Build
-
-```bash
-# For windows
-$ pnpm build:win
-
-# For macOS
-$ pnpm build:mac
-
-# For Linux
-$ pnpm build:linux
+npm install
+npm run build
 ```
+
+If you are using another package manager, substitute it in place of `npm`.
+
+### Updating
+
+Cubit automatically updates when new releases become available.
+
+In the unlikely case of issues, you can download the installer for the new version and run it. Re-installing Cubit does not affect your local data.
+
+## What Cubit is not
+
+### A chatbot interface (ChatGPT, Claude, ...)
+
+Many parts of Cubit are centered around conversations, but it is not intended as an interface for arbitrary discussions.
+
+### A harness (Codex, Claude Code, ...)
+
+Cubit integrates coding agents and skills, but it is not intended for running bare LLMs.
+
+### A task management tool (ClickUp, Jira, ...)
+
+While Cubit contains some task management capabilities, we are currently not planning to introduce advanced features like time management.
+
+### An IDE (Visual Studio, PyCharm, ...)
+
+Cubit allows you to inspect and modify source code, but executing and debugging relies on external tools (similar to editors like VS Code).
+
+## Contributing
+
+We want to support as many workflows as possible, so we appreciate bug reports and feature requests through GitHub Issues. We will work on them as soon as we can, but we cannot guarantee a timeline on non-security patches.
+
+We will generally not accept external pull requests at this stage, but we might incorporate useful solutions.
+
+## Credits
+
+The following people have contributed to Cubit:
+
+- Igor Trujnara ([@itrujnara](https://github.com/itrujnara))
+- Mikołaj Kawalec ([@MikolajKawalec](https://github.com/MikolajKawalec))
+
+## Acknowledgements
+
+This project contains sections of code from the following projects:
+
+- [VS Code](https://github.com/microsoft/vscode)
+- [T3 Code](https://github.com/pingdotgg/t3code)
+
+All code is used according to the applicable license. We thank the contributors of those projects for their work.

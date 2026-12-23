@@ -9,6 +9,9 @@ to Project Conversations and Agent Runs.
 Codex, Claude Code, Antigravity, Ollama, and LM Studio have independent executable paths, enabled
 states, and provider options. Leaving an executable blank lets the main process search `PATH`
 and common installation locations; the executable picker returns only the selected path.
+On Windows, Cubit resolves Codex npm launchers to the native executable and launches it directly.
+After saving changes, select **Refresh status and models** or **Start / connect**. See
+[Local application settings](settings.md) for provider defaults and configuration storage.
 
 Each provider reports:
 
@@ -22,6 +25,7 @@ Each provider reports:
 An absent allowance means unavailable information. It never means zero remaining
 usage. Ollama reports whether a model supports thinking, but its local API does not
 publish a catalog of effort levels, so the UI leaves reasoning efforts unavailable.
+Provider diagnostics retain bounded failure messages and exclude raw subprocess output and secrets.
 
 ## CLI updates
 
@@ -69,8 +73,13 @@ narrow login operation, sent to Codex over stdin, and omitted from renderer stat
 logs, errors, and diagnostics. On platforms where `safeStorage` cannot provide
 operating-system-backed encryption, import fails closed. The source text file is
 not changed or deleted.
+Import a text file containing only the API key. Codex stores the imported key in memory for
+the session and keeps existing CLI credentials in place.
 
 ## Codex flow
+
+Cubit uses the normal Codex CLI login for the configured Codex home. Run `codex login` with that
+home selected, then refresh provider status.
 
 The main process starts `codex app-server --listen stdio://`, sends `initialize`,
 and then sends `initialized`. It can import an API key with
@@ -103,6 +112,8 @@ The main process checks `http://127.0.0.1:<port>/api/tags`. If that fails and St
 was requested, it launches `ollama serve` with local-only settings and retries the
 health check. It fetches details for the returned models to detect thinking
 capability. No cloud Ollama endpoint or renderer-selected URL is accepted.
+**Stop / Cancel** and application shutdown stop app-owned Ollama process trees. An
+existing server is reused and keeps running when disconnected. See the [Ollama local API](https://docs.ollama.com/api/introduction).
 
 ## LM Studio flow
 
