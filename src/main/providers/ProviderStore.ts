@@ -79,6 +79,7 @@ export class ProviderStore {
   }
 
   redact<T>(value: T): T {
+    if (!this.secrets.size) return value
     let serialized = JSON.stringify(value)
     for (const secret of this.secrets)
       serialized = serialized.replaceAll(JSON.stringify(secret).slice(1, -1), '[redacted]')

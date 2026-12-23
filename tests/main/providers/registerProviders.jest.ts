@@ -1,7 +1,12 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { defaultProviderConfig, type ProviderReply } from '../../../src/shared/providers.ts'
+import {
+  defaultProviderConfig,
+  hostedProviderIds,
+  providerIds,
+  type ProviderReply
+} from '../../../src/shared/providers.ts'
 import { AgentRunSlot } from '../../../src/main/AgentRunSlot.ts'
 import { openSettings } from '../../support/settings'
 import type { TrustedIpc } from '../../../src/main/TrustedIpc.ts'
@@ -17,7 +22,11 @@ jest.mock('electron', () => ({
   }
 }))
 
-import { registerProviders } from '../../../src/main/providers/registerProviders.ts'
+import type { ProviderManager } from '../../../src/main/providers/ProviderManager.ts'
+import {
+  connectProviders,
+  registerProviders
+} from '../../../src/main/providers/registerProviders.ts'
 
 let directory: string
 let request: (input: unknown) => Promise<ProviderReply>
@@ -63,4 +72,27 @@ test('only a file that holds nothing but an API key is imported', async () => {
   expect(imported.ok).toBe(true)
   expect(imported.statuses.find(({ id }) => id === 'codex')?.hasCredential).toBe(true)
   expect(JSON.stringify(imported)).not.toContain('secret-value')
+})
+
+test('CLI updates are looked up after startup and then twice a day, never by a check', async () => {
+  jest.useFakeTimers()
+  try {
+    const finished: Array<() => void> = []
+    const manager = {
+      discover: jest.fn(async () => {}),
+      check: jest.fn(() => new Promise<void>((resolve) => finished.push(resolve))),
+      findUpdate: jest.fn(async () => {})
+    }
+    const connected = connectProviders(manager as unknown as ProviderManager)
+    await jest.advanceTimersByTimeAsync(1000)
+    expect(manager.findUpdate).not.toHaveBeenCalled()
+    finished.forEach((finish) => finish())
+    await connected
+    expect(manager.findUpdate.mock.calls).toEqual(hostedProviderIds.map((id) => [id]))
+    await jest.advanceTimersByTimeAsync(12 * 60 * 60 * 1000)
+    expect(manager.findUpdate).toHaveBeenCalledTimes(2 * hostedProviderIds.length)
+    expect(manager.check).toHaveBeenCalledTimes(providerIds.length)
+  } finally {
+    jest.useRealTimers()
+  }
 })
