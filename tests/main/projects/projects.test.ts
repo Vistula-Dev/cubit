@@ -1,3 +1,5 @@
+import { broadcastSavedState } from '../../../src/main/persistence/broadcastSavedState.ts'
+import { readWorkItems } from '../../support/readWorkItems.ts'
 import { test } from 'node:test'
 import { getWorkItemLifecycle } from '../../../src/shared/workItems/workItemLifecycle.ts'
 import assert from 'node:assert/strict'
@@ -67,11 +69,59 @@ test('public Project commands reject unusable repositories and retain the canoni
       description: '',
       assistanceMode: true
     })
-    assert.equal(workItem.ok, true)
-    assert.equal(workItem.ok && workItem.workItems.length, 1)
+    assert.deepEqual(workItem, { ok: true })
+    const runId = crypto.randomUUID()
+    const now = new Date().toISOString()
+    const diff = { committedDiff: 'committed', workingTreeDiff: 'working' }
+    const messages: unknown[] = []
+    broadcastSavedState({ broadcast: (_channel, payload) => messages.push(payload) }, persistence)
+    const saved = await persistence.update((state) => ({
+      ok: true,
+      value: {
+        ...state,
+        workItems: state.workItems.map((item) => ({
+          ...item,
+          implementationRuns: [
+            {
+              id: runId,
+              status: 'completed',
+              startedAt: now,
+              finishedAt: now,
+              turnId: null,
+              actionLedger: [],
+              profile: {
+                target: { providerId: 'codex', modelId: 'test', effort: null },
+                accessScope: 'workspace-write',
+                interactionMode: 'autonomous',
+                executionLimits: { wallClockMinutes: 90 }
+              },
+              stageResult: { content: 'done', changedFiles: [], acceptedAt: now, ...diff }
+            }
+          ]
+        }))
+      }
+    }))
+    assert.ok(saved.ok)
+    const snapshot = await projects.request({ action: 'state' })
+    assert.ok(snapshot.ok)
+    assert.deepEqual(messages, [snapshot])
+    assert.deepEqual(snapshot.workItems[0].implementationRuns[0].stageResult, {
+      content: 'done',
+      changedFiles: [],
+      acceptedAt: now
+    })
+    assert.deepEqual(
+      await projects.request({
+        action: 'readRunDiff',
+        workItemId: snapshot.workItems[0].id,
+        runId
+      }),
+      { ok: true, ...diff }
+    )
+    assert.equal(workItem.ok && (await readWorkItems(projects)).length, 1)
     if (workItem.ok) {
       assert.equal(
-        await projects.executionDirectory(workItem.workItems[0].projectId),
+        await projects.executionDirectory((await readWorkItems(projects))[0].projectId),
         await realpath(validRepository)
       )
     }
@@ -112,8 +162,8 @@ test('public Project commands reject unusable repositories and retain the canoni
       assistanceMode: false
     })
     if (!otherWorkItem.ok) return
-    const workItemId = workItem.workItems[0].id
-    const otherWorkItemId = otherWorkItem.workItems.find(
+    const workItemId = (await readWorkItems(projects))[0].id
+    const otherWorkItemId = (await readWorkItems(projects)).find(
       ({ projectId }) => projectId === otherProject.project?.id
     )?.id
     assert.ok(otherWorkItemId)
@@ -135,7 +185,8 @@ test('public Project commands reject unusable repositories and retain the canoni
     assert.equal(manualMove.ok, true)
     if (manualMove.ok)
       assert.equal(
-        manualMove.workItems.find(({ id }) => id === otherWorkItemId)?.timeline.at(-1)?.type,
+        (await readWorkItems(projects)).find(({ id }) => id === otherWorkItemId)?.timeline.at(-1)
+          ?.type,
         'moved_to_planning'
       )
     const persisted = await persistence.load()
@@ -220,12 +271,12 @@ test('creation routes initial statuses to the selected project and orders items 
         })
         assert.ok(reply.ok)
         if (!reply.ok) continue
-        const item = reply.workItems.find((item) => item.name === name)!
+        const item = (await readWorkItems(projects)).find((item) => item.name === name)!
         assert.equal(item.projectId, second.project.id)
         assert.equal(getWorkItemLifecycle(item.timeline), lifecycleState)
         assert.equal(item.ordering, index)
         assert.equal(
-          reply.workItems.some((item) => item.projectId === first.project.id),
+          (await readWorkItems(projects)).some((item) => item.projectId === first.project.id),
           false
         )
       }
@@ -241,7 +292,9 @@ test('creation routes initial statuses to the selected project and orders items 
     assert.ok(assisted.ok)
     if (assisted.ok)
       assert.equal(
-        getWorkItemLifecycle(assisted.workItems.find((item) => item.name === 'Assisted')!.timeline),
+        getWorkItemLifecycle(
+          (await readWorkItems(projects)).find((item) => item.name === 'Assisted')!.timeline
+        ),
         'draft'
       )
     const defaulted = projectRequestSchema.parse({

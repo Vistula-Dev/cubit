@@ -1,6 +1,7 @@
 import type {
   Conversation,
   ConversationRecord,
+  ConversationSummary,
   OpenConversationReply
 } from '../../shared/conversations.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
@@ -59,10 +60,10 @@ export class ConversationSessions {
     })
   }
 
-  recent(projectId?: string): Conversation[] {
+  recent(projectId?: string): ConversationSummary[] {
     return this.all()
       .filter((session) => !projectId || session.projectId === projectId)
-      .map((session) => session.projection())
+      .map((session) => session.summary())
       .sort(
         (left, right) =>
           right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id)

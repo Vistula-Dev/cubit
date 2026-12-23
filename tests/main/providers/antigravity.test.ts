@@ -738,6 +738,22 @@ test('AntigravityProcess resumes via session/resume and falls back to session/lo
   })
 })
 
+test('AntigravityProcess forgets the longest unused Threads, which it can resume', async () => {
+  await withFakeAgy('ok', async (runtime, dir) => {
+    const open = (threadId: string): Promise<unknown> =>
+      runtime.openThread({ threadId, cwd: dir, approvalPolicy: 'never', sandbox: 'read-only' })
+    for (let index = 0; index < 50; index++) await open(`thread-${index}`)
+    await open('thread-0')
+    await open('latest')
+    const threads = [...runtime['threads'].keys()]
+    assert.equal(threads.length, 50)
+    assert.deepEqual(
+      ['thread-0', 'thread-1', 'latest'].map((id) => threads.includes(id)),
+      [true, false, true]
+    )
+  })
+})
+
 test('AntigravityProcess rejects requests when stopped', async () => {
   const runtime = new AntigravityProcess({
     executable: process.execPath,

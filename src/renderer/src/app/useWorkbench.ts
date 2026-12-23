@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { Conversation } from '../../../shared/conversations'
+import type { ConversationSummary } from '../../../shared/conversations'
 import type { Project } from '../../../shared/projects'
 import { activeTabId, pruneWorkbench, type WorkbenchTab } from '../models/workbenchTabs'
 import type { WorkItem } from '../models/WorkItem'
@@ -32,7 +32,7 @@ function tabExists(
   { content }: WorkbenchTab,
   projects: Project[],
   workItems: WorkItem[],
-  conversations: Conversation[]
+  conversations: ConversationSummary[]
 ): boolean {
   switch (content.kind) {
     case 'supporting':

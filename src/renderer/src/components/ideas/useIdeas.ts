@@ -28,8 +28,10 @@ export function useIdeas(): IdeaState {
         .then((reply) => {
           setError(replyError(reply))
           if (!reply.ok) return null
-          setIdeas(reply.ideas)
-          setLoaded(true)
+          if ('ideas' in reply) {
+            setIdeas(reply.ideas)
+            setLoaded(true)
+          }
           return reply as SuccessfulReply<Request>
         }),
     []

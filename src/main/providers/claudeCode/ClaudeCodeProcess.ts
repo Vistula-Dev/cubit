@@ -10,6 +10,7 @@ import type {
   StartedTurn,
   StartTurnRequest
 } from '../AgentRuntimeProcess.ts'
+import { idleThreads } from '../idleThreads.ts'
 import { RuntimeAdapter } from '../RuntimeAdapter.ts'
 import type { RuntimeSkill } from '../runtimeMessages.ts'
 import { ClaudeCodeTurn } from './ClaudeCodeTurn.ts'
@@ -88,6 +89,8 @@ const withoutAgentCredits = JSON.stringify({
 export class ClaudeCodeProcess extends RuntimeAdapter {
   private readonly options: ClaudeCodeProcessOptions
   private readonly threads = new Map<string, ClaudeThread>()
+  /** Turns whose process still runs, also after they completed. */
+  private readonly runningTurns = new Set<ClaudeCodeTurn>()
 
   constructor(options: ClaudeCodeProcessOptions) {
     super()
@@ -128,7 +131,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
 
   async stop(): Promise<void> {
     this.stopped = true
-    await Promise.all([...this.threads.values()].map(({ turn }) => turn?.stop()))
+    await Promise.all([...this.runningTurns].map((turn) => turn.stop()))
     this.threads.clear()
   }
 
@@ -142,6 +145,8 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
     const existing = this.threads.get(id)
     if (existing?.turn?.active)
       throw new UserFacingError('Claude Code Thread already has an active Turn.')
+    // Deleted first, so that the order of the Threads is the order in which they were last used.
+    this.threads.delete(id)
     this.threads.set(id, {
       id,
       cwd: request.cwd,
@@ -151,6 +156,8 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       started: existing?.started ?? !!request.threadId,
       singleTurn: request.singleTurn
     })
+    for (const idle of idleThreads(this.threads, ({ started, turn }) => started && !turn))
+      this.threads.delete(idle)
     return { id, cwd: request.cwd }
   }
 
@@ -198,11 +205,16 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       sandbox,
       content: turnContent(params.input),
       structuredOutput: Boolean(params.outputSchema),
-      emit: (message) => this.emit(message),
+      emit: (message) => {
+        if (message.method === 'turn/completed') thread.turn = undefined
+        return this.emit(message)
+      },
       onSessionStarted: () => {
         thread.started = true
-      }
+      },
+      onExit: (exited) => this.runningTurns.delete(exited)
     })
+    this.runningTurns.add(turn)
     thread.turn = turn
     return { id: turn.id, status: 'inProgress' }
   }
