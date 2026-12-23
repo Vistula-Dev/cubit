@@ -27,11 +27,22 @@ export async function headCommit(cwd: string): Promise<string> {
   return (await git(cwd, ['rev-parse', 'HEAD'])).trim()
 }
 
-export async function localBranches(cwd: string): Promise<string[]> {
-  return (await git(cwd, ['for-each-ref', '--format=%(refname:short)', 'refs/heads']))
+export async function localBranches(cwd: string, ...filter: string[]): Promise<string[]> {
+  return (await git(cwd, ['for-each-ref', ...filter, '--format=%(refname:short)', 'refs/heads']))
     .trim()
     .split(/\r?\n/)
     .filter(Boolean)
+}
+
+/** The local branches that contain the base commit or the tip of the base branch. */
+export async function branchesContaining(cwd: string, base: string): Promise<string[]> {
+  try {
+    return await localBranches(cwd, `--contains=${base}`)
+  } catch (error) {
+    // Git exits with 129 when the base is missing, which no branch contains.
+    if (errorCode(error) === 129) return []
+    throw error
+  }
 }
 
 /** Whether a branch or commit contains the base commit or the tip of the base branch. */
@@ -64,16 +75,17 @@ export function parseGitHubRemote(url: string): { owner: string; repository: str
 
 /** The remotes of a repository that lead to exactly one GitHub repository. */
 export async function gitHubRemotes(cwd: string, push = true): Promise<GitHubRemote[]> {
-  const lines = async (args: string[]): Promise<string[]> =>
-    (await git(cwd, args, { timeout: 20_000 })).split(/\r?\n/).filter(Boolean)
   try {
-    const remotes: GitHubRemote[] = []
-    for (const name of await lines(['remote'])) {
-      const urls = await lines(['remote', 'get-url', ...(push ? ['--push'] : []), '--all', name])
-      const repository = urls.length === 1 ? parseGitHubRemote(urls[0]) : null
-      if (repository) remotes.push({ name, ...repository })
+    const urls = new Map<string, string[]>()
+    // Git lists every push URL, but only the one fetch URL that it uses.
+    for (const line of (await git(cwd, ['remote', '-v'], { timeout: 20_000 })).split(/\r?\n/)) {
+      const [, name, url, use] = /^(.+?)\t(.+) \((fetch|push)\)/.exec(line) ?? []
+      if (use === (push ? 'push' : 'fetch')) urls.set(name, [...(urls.get(name) ?? []), url])
     }
-    return remotes
+    return [...urls].flatMap(([name, [url, ...others]]) => {
+      const repository = others.length ? null : parseGitHubRemote(url)
+      return repository ? [{ name, ...repository }] : []
+    })
   } catch (error) {
     throw new UserFacingError(
       'Git remotes could not be read. Check the repository configuration.',

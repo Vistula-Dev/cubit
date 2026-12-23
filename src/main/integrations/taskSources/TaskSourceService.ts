@@ -1,3 +1,5 @@
+import { ExpiringCache } from '../../ExpiringCache.ts'
+import { mapConcurrently } from '../../mapConcurrently.ts'
 import { userMessage } from '../../UserFacingError.ts'
 import type {
   TaskSourceReply,
@@ -34,6 +36,9 @@ import type {
 import type { TaskSourceDescriptor } from './TaskSourceDescriptor.ts'
 import { TaskSourceError } from './TaskSourceError.ts'
 import { TaskSourcePublication } from './TaskSourcePublication.ts'
+
+/** How many linked tasks are read at a time. */
+const concurrentReads = 6
 
 interface RefreshScope {
   projectId?: string
@@ -83,6 +88,8 @@ export class TaskSourceService {
   private readonly pullRequest: (item: WorkItemData) => Promise<string | null>
   private readonly saved: SavedState
   private readonly publication: TaskSourcePublication
+  /** Remote checks before execution, which rapid follow-up Turns on a Work Item share. */
+  private readonly checks = new ExpiringCache<void>(30_000)
   private queue: Promise<unknown> = Promise.resolve()
   private refreshing: Promise<void> | null = null
   private refreshError: string | null = null
@@ -594,17 +601,23 @@ export class TaskSourceService {
       const item = (await this.state()).workItems.find((item) => item.id === id)
       if (!item || !this.linked(item)) return
       await this.requireEditableItem(id)
-      try {
-        if ((await this.client.account()).id !== item.externalTask.accountId)
-          throw new TaskSourceError('Reconnect the original tracker account before execution.')
-        await this.reconcile(id, await this.client.task(item.externalTask.id))
-      } catch (error) {
-        await this.markUnavailable(id)
-        throw error
-      }
-      await this.requireEditableItem(id)
-      await this.updateTask(id, { touched: true })
+      const { accountId, id: taskId } = item.externalTask
+      await this.checks.get(JSON.stringify([id, accountId, taskId]), () =>
+        this.checkForExecution(item)
+      )
     })
+  }
+  private async checkForExecution({ id, externalTask }: LinkedItem): Promise<void> {
+    try {
+      if ((await this.client.account()).id !== externalTask.accountId)
+        throw new TaskSourceError('Reconnect the original tracker account before execution.')
+      await this.reconcile(id, await this.client.task(externalTask.id))
+    } catch (error) {
+      await this.markUnavailable(id)
+      throw error
+    }
+    await this.requireEditableItem(id)
+    await this.updateTask(id, { touched: true })
   }
   private async reconcile(id: string, task: RemoteTask): Promise<void> {
     await this.updateItem(id, (item) => reconcileTask(item, task))
@@ -693,27 +706,31 @@ export class TaskSourceService {
     discovered: Map<string, DiscoveredTask>,
     projectId?: string
   ): Promise<{ tasks: Map<string, RemoteTask | null>; failure: unknown }> {
+    const items = state.workItems
+      .filter(this.linked)
+      .filter(
+        ({ externalTask, projectId: owner }) =>
+          externalTask.accountId === accountId &&
+          !externalTask.archived &&
+          (!projectId || owner === projectId) &&
+          bindingCovers(this.binding(state, owner), externalTask)
+      )
     const tasks = new Map<string, RemoteTask | null>()
     let failure: unknown
-    for (const item of state.workItems.filter(this.linked)) {
-      const { externalTask } = item
-      const binding = this.binding(state, item.projectId)
-      if (
-        externalTask.accountId !== accountId ||
-        externalTask.archived ||
-        (projectId && item.projectId !== projectId) ||
-        !bindingCovers(binding, externalTask)
-      )
-        continue
+    let resting = false
+    await mapConcurrently(items, concurrentReads, async ({ id, externalTask }) => {
+      if (resting) return
       try {
         const task = discovered.get(externalTask.id)?.task
-        tasks.set(item.id, task ?? (await this.client.task(externalTask.id)))
+        tasks.set(id, task ?? (await this.client.task(externalTask.id)))
       } catch (error) {
-        tasks.set(item.id, null)
+        // Once the request budget rests, the other reads say nothing about their tasks.
+        if (resting) return
+        tasks.set(id, null)
         failure = error
-        if (this.client.retryAt > Date.now()) break
+        resting = this.client.retryAt > Date.now()
       }
-    }
+    })
     return { tasks, failure }
   }
   /** One linked Work Item after a refresh. `task` is undefined if the refresh did not read it. */

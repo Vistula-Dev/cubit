@@ -9,14 +9,19 @@ export function discussionRecords(state: PersistedAppState, idea: Idea): Convers
   return state.conversations.filter(({ id }) => idea.conversationIds.includes(id))
 }
 
-/** Whether an Idea and its discussion are still what something was generated from. */
+/** Whether an Idea and its discussion are still what something was generated from. Every change dates them. */
 export function discussionIsUnchanged(
   state: PersistedAppState,
   idea: Idea,
   records: ConversationRecord[]
 ): boolean {
+  const current = discussionRecords(state, idea)
   return (
-    JSON.stringify(state.ideas.find(({ id }) => id === idea.id)) === JSON.stringify(idea) &&
-    JSON.stringify(discussionRecords(state, idea)) === JSON.stringify(records)
+    state.ideas.find(({ id }) => id === idea.id)?.updatedAt === idea.updatedAt &&
+    current.length === records.length &&
+    records.every(
+      ({ id, updatedAt }, index) =>
+        current[index].id === id && current[index].updatedAt === updatedAt
+    )
   )
 }

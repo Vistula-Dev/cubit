@@ -9,6 +9,7 @@ import {
 } from '../../shared/projects.ts'
 import type { PersistedAppState, PersistenceService } from '../persistence/PersistenceService.ts'
 import { SavedState } from '../persistence/SavedState.ts'
+import { ExpiringCache } from '../ExpiringCache.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { applyWorkItemCommand } from '../workItems/workItemCommands.ts'
 import { WorkItemWorkspaces, type WorkspaceHooks } from '../workItems/WorkItemWorkspaces.ts'
@@ -30,6 +31,8 @@ function notConnected(): never {
 export class ProjectService {
   readonly workspaces: WorkItemWorkspaces
   private readonly store: SavedState
+  /** Directories that were verified for browsing. Agents and Git changes always verify again. */
+  private readonly browsed = new ExpiringCache<string>(10_000)
   private hooks: ProjectHooks = {
     conversationActive: notConnected,
     projectDeleted: () => {},
@@ -84,16 +87,23 @@ export class ProjectService {
     projectId: string,
     workItemId: string | null
   ): Promise<{ path: string; baseCommit?: string }> {
-    if (!workItemId) return { path: await this.executionDirectory(projectId) }
-    const item = (await this.store.state()).workItems.find(({ id }) => id === workItemId)
-    if (item?.projectId !== projectId)
+    const { projects, workItems } = await this.store.state()
+    const item = workItems.find(({ id }) => id === workItemId)
+    if (workItemId && item?.projectId !== projectId)
       throw new UserFacingError('Work Item was not found in this Project.')
-    return item.workspace
-      ? {
-          path: await this.workspaces.directory(workItemId),
-          baseCommit: item.workspace.baseCommit
-        }
-      : { path: await this.executionDirectory(projectId) }
+    const location = projects.find(({ id }) => id === projectId)?.repositoryLocation
+    if (!item?.workspace)
+      return {
+        path: await this.browsed.get(JSON.stringify([projectId, location]), () =>
+          this.executionDirectory(projectId)
+        )
+      }
+    // The record is part of the key, so a new Workspace or approved branch is verified at once.
+    const key = JSON.stringify([item.id, location, item.workspace])
+    return {
+      path: await this.browsed.get(key, () => this.workspaces.directory(item.id)),
+      baseCommit: item.workspace.baseCommit
+    }
   }
 
   /** Carries out a command and returns the Project to report with the reply, if there is one. */

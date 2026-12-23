@@ -47,6 +47,7 @@ interface BranchPublicationFixture {
   projects: ProjectService
   persistence: PersistenceService
   setEnabled: (value: boolean) => void
+  switchAccount: (id: number) => void
   request: { projectId: string; workItemId: string }
   status: () => Promise<GitHubReply>
   publish: () => Promise<GitHubReply>
@@ -105,10 +106,15 @@ async function fixture(): Promise<BranchPublicationFixture> {
     baseBranch: 'main'
   }
   await store.update((document) => ({ ...document, projects: { [projectId]: binding } }))
+  let accountId = 1
   const client = new GitHubClient(async (args) =>
     JSON.stringify(
       args[5] === '/user'
-        ? { id: 1, login: 'octocat', avatar_url: 'https://avatars.githubusercontent.com/u/1' }
+        ? {
+            id: accountId,
+            login: 'octocat',
+            avatar_url: 'https://avatars.githubusercontent.com/u/1'
+          }
         : {
             id: 5,
             name: 'repo',
@@ -145,6 +151,9 @@ async function fixture(): Promise<BranchPublicationFixture> {
     service,
     projects,
     persistence,
+    switchAccount: (id) => {
+      accountId = id
+    },
     setEnabled: (value: boolean) => {
       enabled = value
     },
@@ -327,16 +336,12 @@ test('configuration and identity failures preserve local work and never claim ve
   })
   remoteHead.mockRestore()
   const create = jest.spyOn(f.workspace, 'createBranch')
-  const account = jest.spyOn(f.client, 'account').mockResolvedValue({
-    id: 2,
-    login: 'other',
-    avatarUrl: 'https://avatars.githubusercontent.com/u/2'
-  })
+  f.switchAccount(2)
   expect(await f.publish()).toMatchObject({
     ok: false,
     publication: { state: 'failed', error: expect.stringContaining('another GitHub account') }
   })
-  account.mockRestore()
+  f.switchAccount(1)
   await f.store.update((document) => ({ ...document, projects: {} }))
   expect(await f.status()).toMatchObject({
     publication: {

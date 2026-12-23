@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   extractSpecificationEvidence,
+  fitPromptText,
   specificationBudget
 } from '../../../src/main/ideas/specificationEvidence.ts'
 import { generateSpecification } from '../../../src/main/ideas/generateSpecification.ts'
@@ -355,4 +356,45 @@ test('asks again after invalid citations on the direct drafting path', async () 
   const result = await generateSpecification({ ...input, connect })
   expect(prompts).toHaveLength(2)
   expect(result.requirements[0].sources).toEqual([source])
+})
+
+test('a text prefix counts every character as JSON writes it', () => {
+  const bytes = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2
+  const characters = [
+    ...Array.from({ length: 0x3000 }, (_, code) => String.fromCodePoint(code)),
+    ...[
+      '\ud7ff',
+      '\ud800',
+      '\udbff',
+      '\udc00',
+      '\udfff',
+      '\ue000',
+      '\uffff',
+      '\u{10000}',
+      '\u{10ffff}'
+    ]
+  ]
+  for (const character of characters) {
+    const size = bytes(character)
+    if (fitPromptText(character, size) !== character || fitPromptText(character, size - 1) !== '')
+      throw new Error(`U+${character.codePointAt(0)!.toString(16)} is not ${size} bytes`)
+  }
+  const text = 'a"\n\u{1f600}\ud83dz'
+  expect(fitPromptText(text, bytes(text))).toBe(text)
+  expect(fitPromptText(text, bytes('a"\n') + 3)).toBe('a"\n')
+  expect(fitPromptText(text, 0)).toBe('')
+})
+
+test('chunking serializes about as much as it sends', async () => {
+  const input = longDiscussion(80, 3900)
+  const { connect, prompts } = startIdeaRuntime(decideOnce)
+  const stringify = jest.spyOn(JSON, 'stringify')
+  await extractSpecificationEvidence({ ...input, connect }, 90_000)
+  const written = stringify.mock.results.reduce(
+    (total, { value }) => total + ((value as string | undefined)?.length ?? 0),
+    0
+  )
+  stringify.mockRestore()
+  const sent = prompts.reduce((total, prompt) => total + prompt.length, 0)
+  expect(written).toBeLessThan(sent * 6)
 })

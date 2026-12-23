@@ -195,6 +195,7 @@ export class GitHubBranchPublication {
 
   private async push(request: PublishedWorkItem): Promise<PublicationOutcome> {
     const key = this.key(request)
+    this.client.forget()
     try {
       const local = await this.local(request)
       if (!local)

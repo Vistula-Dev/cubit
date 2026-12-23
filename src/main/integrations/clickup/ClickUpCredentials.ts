@@ -17,6 +17,9 @@ type CredentialDocument = z.infer<typeof schema>
 export class ClickUpCredentials {
   private readonly encryption: CredentialEncryption
   private readonly file: AtomicJsonFile<CredentialDocument>
+  private document: Promise<CredentialDocument> | null = null
+  /** The token of the document it was decrypted from, so it never outlives a replacement. */
+  private decrypted: { document: CredentialDocument; token: string } | null = null
   constructor(directory: string, encryption: CredentialEncryption) {
     this.encryption = encryption
     this.file = new AtomicJsonFile(
@@ -26,7 +29,17 @@ export class ClickUpCredentials {
       { major: 1, minor: 0 }
     )
   }
-  async read(): Promise<CredentialDocument> {
+  /** The saved credentials, which are read once until they are saved again. */
+  read(): Promise<CredentialDocument> {
+    if (this.document) return this.document
+    const document = this.readFile()
+    this.document = document
+    document.catch(() => {
+      if (this.document === document) this.document = null
+    })
+    return document
+  }
+  private async readFile(): Promise<CredentialDocument> {
     const result = await this.file.read({
       schemaVersion: { major: 1, minor: 0 },
       token: null,
@@ -47,10 +60,14 @@ export class ClickUpCredentials {
   }
   async token(): Promise<string> {
     this.assertSecure()
-    const { token } = await this.read()
-    if (!token) throw new UserFacingError('Connect ClickUp in Settings → Integrations first.')
+    const document = await this.read()
+    if (this.decrypted?.document === document) return this.decrypted.token
+    if (!document.token)
+      throw new UserFacingError('Connect ClickUp in Settings → Integrations first.')
     try {
-      return this.encryption.decryptString(Buffer.from(token, 'base64'))
+      const token = this.encryption.decryptString(Buffer.from(document.token, 'base64'))
+      this.decrypted = { document, token }
+      return token
     } catch (error) {
       throw new UserFacingError('ClickUp token could not be decrypted. Enter it again.', {
         cause: error
@@ -64,6 +81,8 @@ export class ClickUpCredentials {
       account,
       token: token ? this.encryption.encryptString(token).toString('base64') : null
     })
+    this.document = null
+    this.decrypted = null
     if (!result.ok)
       throw new UserFacingError(`ClickUp credentials could not be saved: ${result.error.message}`, {
         cause: result.error

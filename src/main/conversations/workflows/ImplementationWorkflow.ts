@@ -134,7 +134,7 @@ export class ImplementationWorkflow {
     return {
       ok: true,
       diff: [changes.committedDiff, changes.workingTreeDiff].filter(Boolean).join('\n'),
-      hasChanges: await hasUncommittedChanges(cwd)
+      hasChanges: changes.workingTreeDiff !== ''
     }
   }
 
