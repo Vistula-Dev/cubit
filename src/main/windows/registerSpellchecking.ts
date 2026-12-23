@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { app, type WebContents } from 'electron'
+import { app, type Session, type WebContents } from 'electron'
 import type { ContextMenuChoice, TextContextMenu } from '../../shared/editing.ts'
 
 interface ActiveContextMenu {
@@ -10,6 +10,25 @@ interface ActiveContextMenu {
 }
 
 const contextMenus = new WeakMap<WebContents, ActiveContextMenu>()
+const configuredSessions = new WeakSet<Session>()
+
+function configureSpellcheckingSession(session: Session): void {
+  if (configuredSessions.has(session)) return
+  configuredSessions.add(session)
+  session.setSpellCheckerEnabled(true)
+  if (process.platform !== 'darwin') {
+    const available = session.availableSpellCheckerLanguages
+    const languages = app.getPreferredSystemLanguages().flatMap((preferred) => {
+      const base = preferred.split('-')[0]
+      const match =
+        available.find((language) => language.toLowerCase() === preferred.toLowerCase()) ??
+        available.find((language) => language === base) ??
+        available.find((language) => language.split('-')[0] === base)
+      return match ? [match] : []
+    })
+    if (languages.length) session.setSpellCheckerLanguages([...new Set(languages)])
+  }
+}
 
 export function executeContextMenu(
   owner: WebContents,
@@ -36,19 +55,7 @@ function dismissContextMenu(owner: WebContents, source?: WebContents): void {
 
 export function registerSpellchecking(contents: WebContents, owner = contents): void {
   const { session } = contents
-  session.setSpellCheckerEnabled(true)
-  if (process.platform !== 'darwin') {
-    const available = session.availableSpellCheckerLanguages
-    const languages = app.getPreferredSystemLanguages().flatMap((preferred) => {
-      const base = preferred.split('-')[0]
-      const match =
-        available.find((language) => language.toLowerCase() === preferred.toLowerCase()) ??
-        available.find((language) => language === base) ??
-        available.find((language) => language.split('-')[0] === base)
-      return match ? [match] : []
-    })
-    if (languages.length) session.setSpellCheckerLanguages([...new Set(languages)])
-  }
+  configureSpellcheckingSession(session)
 
   contents.on('context-menu', (_event, params) => {
     if (!params.isEditable && !params.selectionText) {
