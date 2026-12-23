@@ -2,9 +2,9 @@ import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import type { ConversationAttachment } from '../../shared/conversations.ts'
-import { AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
+import { createAppStateFile } from './appStateFile.ts'
+import { type AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
 import {
-  appStateDocumentSchema,
   PERSISTENCE_SCHEMA_VERSION,
   type AppStateDocument,
   type PersistedAppState
@@ -32,12 +32,7 @@ export class PersistenceService {
     this.stateFile =
       workerPath && existsSync(workerPath)
         ? new PersistenceWorkerClient(workerPath, userDataPath)
-        : new AtomicJsonFile(
-            join(userDataPath, 'persistence'),
-            'app-state.json',
-            appStateDocumentSchema,
-            PERSISTENCE_SCHEMA_VERSION
-          )
+        : createAppStateFile(userDataPath)
   }
 
   workspaceDirectory(workItemId: string, name: string): string {

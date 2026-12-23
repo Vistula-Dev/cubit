@@ -43,6 +43,10 @@ export function useStreamingText(
       setStream(current.current)
       return true
     }
+    const drainPending = (): void => {
+      pending.current.sort((left, right) => left.revision - right.revision)
+      pending.current = pending.current.filter((event) => !apply(event))
+    }
     const resync = (): void => {
       if (resyncing.current) return
       resyncing.current = true
@@ -60,7 +64,7 @@ export function useStreamingText(
             current.current = { revision, text: nextTurn.assistantText }
             setStream(current.current)
           }
-          pending.current = pending.current.filter((event) => !apply(event))
+          drainPending()
         })
         .finally(() => {
           resyncing.current = false
@@ -76,7 +80,7 @@ export function useStreamingText(
         pending.current.push(event)
         resync()
       } else if (pending.current.length) {
-        pending.current = pending.current.filter((item) => !apply(item))
+        drainPending()
         if (pending.current.length) resync()
       }
     })

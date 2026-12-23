@@ -632,9 +632,11 @@ export class RuntimeConversation {
 
   /** Saves progress without waiting. A Turn whose progress cannot be saved is stopped. */
   private changedInBackground(): void {
-    void this.changed().catch((error: unknown) => {
-      if (this.active) void this.stop(error).catch(() => {})
-    })
+    void this.changed().catch((error: unknown) => this.stopOnSaveError(error))
+  }
+
+  private stopOnSaveError(error: unknown): void {
+    if (this.active) void this.stop(error).catch(() => {})
   }
 
   private async changed(): Promise<void> {
@@ -654,9 +656,7 @@ export class RuntimeConversation {
       this.checkpointTimer = undefined
       this.checkpointInFlight = true
       void this.changed()
-        .catch((error: unknown) => {
-          if (this.active) void this.stop(error).catch(() => {})
-        })
+        .catch((error: unknown) => this.stopOnSaveError(error))
         .finally(() => {
           this.checkpointInFlight = false
           if (this.checkpointDirty) this.checkpoint()

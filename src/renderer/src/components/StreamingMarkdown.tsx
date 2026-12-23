@@ -38,7 +38,14 @@ export function StreamingMarkdown({
       {completed.map((part, index) => (
         <StreamingMarkdownPart key={index} content={part} citations={citations} />
       ))}
-      {current && <StreamingMarkdownPart content={current} citations={citations} fade />}
+      {current && (
+        <StreamingMarkdownPart
+          key={completed.length}
+          content={current}
+          citations={citations}
+          fade
+        />
+      )}
     </div>
   )
 }

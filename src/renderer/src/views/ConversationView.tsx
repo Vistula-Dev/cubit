@@ -1,6 +1,10 @@
 import { Stack, Text } from '@mantine/core'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
-import type { Conversation, ConversationTurn } from '../../../shared/conversations'
+import {
+  isConversationTurnActive,
+  type Conversation,
+  type ConversationTurn
+} from '../../../shared/conversations'
 import { availableModelTargets } from '../../../shared/modelTargets'
 import { canContinuePlanning, isPlanningEstimatePending } from '../../../shared/workItems/planning'
 import type { Project } from '../../../shared/projects'
@@ -108,7 +112,7 @@ function ConversationTurns({
           <TurnView
             conversation={workItem ? conversation : undefined}
             conversationId={conversation.id}
-            streamRevision={conversation.streamRevision ?? 0}
+            streamRevision={isConversationTurnActive(turn) ? (conversation.streamRevision ?? 0) : 0}
             onPermission={onPermission}
             onOpenDiff={openDiff}
             onOpenAttachment={openAttachment}

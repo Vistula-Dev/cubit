@@ -22,17 +22,12 @@ const sanitizeSchema = {
   }
 }
 
-export const AssistantMarkdown = memo(function AssistantMarkdown({
-  content,
-  citations = [],
-  className = '',
-  fade = false
-}: {
-  content: string
-  citations?: ConversationCitation[]
-  className?: string
-  fade?: boolean
-}): React.JSX.Element {
+const streamingTokenFadeMs = 180
+
+function useStreamingFadePlugin(
+  content: string,
+  fade: boolean
+): (() => (tree: Parameters<typeof fadeStreamingText>[0]) => void) | null {
   const previousText = useRef('')
   const [fadedContent, setFadedContent] = useState<string | null>(null)
   let renderedText: string | undefined
@@ -46,9 +41,24 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   })
   useEffect(() => {
     if (!fade) return
-    const timer = setTimeout(() => setFadedContent(content), 180)
+    const timer = setTimeout(() => setFadedContent(content), streamingTokenFadeMs)
     return () => clearTimeout(timer)
   }, [content, fade])
+  return fade && fadedContent !== content ? fadePlugin : null
+}
+
+export const AssistantMarkdown = memo(function AssistantMarkdown({
+  content,
+  citations = [],
+  className = '',
+  fade = false
+}: {
+  content: string
+  citations?: ConversationCitation[]
+  className?: string
+  fade?: boolean
+}): React.JSX.Element {
+  const fadePlugin = useStreamingFadePlugin(content, fade)
   return (
     <div className={`assistant-markdown ${className}`}>
       <ReactMarkdown
@@ -72,7 +82,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
         rehypePlugins={[
           rehypeRaw,
           [rehypeSanitize, sanitizeSchema],
-          ...(fade && fadedContent !== content ? [fadePlugin] : [])
+          ...(fadePlugin ? [fadePlugin] : [])
         ]}
         remarkPlugins={[remarkGfm, [remarkSearchCitations, citations]]}
         urlTransform={safeUrl}

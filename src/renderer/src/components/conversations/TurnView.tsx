@@ -179,6 +179,28 @@ function TurnActivity({
   )
 }
 
+function TurnAssistantContent({
+  assistantText,
+  active,
+  turn
+}: {
+  assistantText: string
+  active: boolean
+  turn: ConversationTurn
+}): React.JSX.Element | null {
+  if (!assistantText)
+    return active ? null : <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
+  return active ? (
+    <StreamingMarkdown content={assistantText} citations={turn.citations} />
+  ) : (
+    <AssistantMarkdown
+      className="chat-content"
+      content={assistantText}
+      citations={turn.citations}
+    />
+  )
+}
+
 function TurnResponse({
   turn,
   conversation,
@@ -204,19 +226,7 @@ function TurnResponse({
       : streamedText
   return (
     <>
-      {assistantText ? (
-        active ? (
-          <StreamingMarkdown content={assistantText} citations={turn.citations} />
-        ) : (
-          <AssistantMarkdown
-            className="chat-content"
-            content={assistantText}
-            citations={turn.citations}
-          />
-        )
-      ) : (
-        !active && <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
-      )}
+      <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       {turn.error && <Text role="alert">{turn.error}</Text>}
       {!active && assistantText && (
