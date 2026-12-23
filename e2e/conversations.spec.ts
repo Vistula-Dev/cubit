@@ -586,21 +586,23 @@ test('chat composer stays at the panel bottom while messages scroll and the term
   const composerBox = (await composer.boundingBox())!
   const terminalBox = (await page.getByRole('region', { name: 'Terminal panel' }).boundingBox())!
   expect(composerBox.y + composerBox.height).toBeLessThan(terminalBox.y)
-  await messages.evaluate((element) => {
-    element.scrollTop = 160
-  })
+  const savedOffset = 160
+  await messages.evaluate((element, offset) => {
+    element.scrollTop = offset
+  }, savedOffset)
   await expect(page.getByRole('button', { name: 'Scroll to latest message' })).toBeVisible()
-  await expect.poll(() => messages.evaluate((element) => element.scrollTop)).toBe(160)
+  await expect.poll(() => messages.evaluate((element) => element.scrollTop)).toBe(savedOffset)
   await app!.close()
   await launchApp()
   await expect(page.getByText('Retained response')).toBeVisible()
+  // Chromium can round the restored offset by one CSS pixel after layout.
   await expect
     .poll(() =>
       page
         .getByRole('region', { name: 'Conversation messages', exact: true })
-        .evaluate((element) => element.scrollTop)
+        .evaluate((element, offset) => Math.abs(element.scrollTop - offset), savedOffset)
     )
-    .toBe(160)
+    .toBeLessThanOrEqual(1)
 })
 
 test('file drag overlays only the composer input without shifting controls or reaching the editor', async () => {
