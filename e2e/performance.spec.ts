@@ -62,7 +62,19 @@ function percentile(values: number[], p: number): number {
 test('runtime performance telemetry and core user interactions stay within budgets', async () => {
   const budgets = await loadBudgets()
 
-  // 1. Cold startup milestones
+  // 1. Cold startup milestones (wait for Electron's first paint / ready-to-show under xvfb)
+  await expect
+    .poll(
+      async () => {
+        const snapshot = await flushAndSnapshot()
+        return (
+          snapshot.startupMilestones.windowReadyToShow !== undefined &&
+          snapshot.startupMilestones.rendererMounted !== undefined
+        )
+      },
+      { timeout: budgets.coldStartupMs.maxMs }
+    )
+    .toBe(true)
   const startupSnapshot = await flushAndSnapshot()
   expect(startupSnapshot.startupMilestones.appReady).toBeDefined()
   expect(startupSnapshot.startupMilestones.windowCreated).toBeDefined()
