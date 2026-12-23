@@ -2,7 +2,8 @@ import type { AvailableModelTarget, ConversationModelTarget } from '../../shared
 import type {
   Conversation,
   ConversationEvent,
-  ConversationSkillsEvent
+  ConversationSkillsEvent,
+  ConversationStreamEvent
 } from '../../shared/conversations.ts'
 import type { DifficultyEstimate } from '../../shared/workItems/difficultyEstimate.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
@@ -36,5 +37,6 @@ export interface ConversationDependencies {
   claimRun: (runId: string) => void
   releaseRun: (runId: string) => void
   emit: (event: ConversationEvent) => void
+  emitStream: (event: ConversationStreamEvent) => void
   emitSkills: (event: ConversationSkillsEvent) => void
 }

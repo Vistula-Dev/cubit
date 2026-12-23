@@ -12,7 +12,9 @@ import { getPlanningMessage } from '../../../../shared/workItems/planning'
 import { getReviewMessage } from '../../../../shared/workItems/review'
 import { formatMessageTimestamp } from '../../utils/formatMessageTimestamp'
 import { parseGitDiff } from '../../utils/parseGitDiff'
+import { useStreamingText } from '../../utils/useStreamingText'
 import { AssistantMarkdown } from '../AssistantMarkdown'
+import { StreamingMarkdown } from '../StreamingMarkdown'
 import { buttonClass } from '../controlClasses'
 import { DiffCounts } from '../DiffCounts'
 import { ConversationActivityTimeline } from './ConversationActivityTimeline'
@@ -177,35 +179,54 @@ function TurnActivity({
   )
 }
 
+function TurnAssistantContent({
+  assistantText,
+  active,
+  turn
+}: {
+  assistantText: string
+  active: boolean
+  turn: ConversationTurn
+}): React.JSX.Element | null {
+  if (!assistantText)
+    return active ? null : <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
+  return active ? (
+    <StreamingMarkdown content={assistantText} citations={turn.citations} />
+  ) : (
+    <AssistantMarkdown
+      className="chat-content"
+      content={assistantText}
+      citations={turn.citations}
+    />
+  )
+}
+
 function TurnResponse({
   turn,
   conversation,
+  conversationId,
+  streamRevision,
   onOpenDiff,
   onSaveFinding
 }: {
   onSaveFinding?: (turn: ConversationTurn) => void
   turn: ConversationTurn
   conversation?: Conversation
+  conversationId: string
+  streamRevision: number
   onOpenDiff: (diff: string, file?: string) => void
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
+  const streamedText = useStreamingText(conversationId, turn, streamRevision)
   const planning = conversation && !turn.runId
   const assistantText = planning
-    ? getPlanningMessage(turn)
+    ? getPlanningMessage({ ...turn, assistantText: streamedText })
     : conversation?.purpose === 'review'
-      ? getReviewMessage(turn.assistantText)
-      : turn.assistantText
+      ? getReviewMessage(streamedText)
+      : streamedText
   return (
     <>
-      {assistantText ? (
-        <AssistantMarkdown
-          className="chat-content"
-          content={assistantText}
-          citations={turn.citations}
-        />
-      ) : (
-        !active && <Text>{turn.status === 'failed' ? 'Turn failed.' : 'No response.'}</Text>
-      )}
+      <TurnAssistantContent active={active} assistantText={assistantText} turn={turn} />
       {!active && turn.diff && <TurnDiff diff={turn.diff} onOpen={onOpenDiff} />}
       {turn.error && <Text role="alert">{turn.error}</Text>}
       {!active && assistantText && (
@@ -229,6 +250,8 @@ export const TurnView = memo(function TurnView({
   onOpenAttachment,
   turn,
   conversation,
+  conversationId,
+  streamRevision,
   onSaveFinding,
   sourceMessageId
 }: {
@@ -238,6 +261,8 @@ export const TurnView = memo(function TurnView({
   onOpenDiff: (diff: string, file?: string) => void
   onOpenAttachment: (turnId: string, index: number, name: string) => void
   turn: ConversationTurn
+  conversationId: string
+  streamRevision: number
   conversation?: Conversation
 }): React.JSX.Element {
   const active = isConversationTurnActive(turn)
@@ -304,6 +329,8 @@ export const TurnView = memo(function TurnView({
           onSaveFinding={onSaveFinding}
           turn={turn}
           conversation={conversation}
+          conversationId={conversationId}
+          streamRevision={streamRevision}
           onOpenDiff={onOpenDiff}
         />
       </div>

@@ -1,13 +1,15 @@
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import type { ConversationAttachment } from '../../shared/conversations.ts'
-import { AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
+import { createAppStateFile } from './appStateFile.ts'
+import { type AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
 import {
-  appStateDocumentSchema,
   PERSISTENCE_SCHEMA_VERSION,
   type AppStateDocument,
   type PersistedAppState
 } from './schemas.ts'
+import { PersistenceWorkerClient } from './PersistenceWorkerClient.ts'
 
 export type { PersistenceError, PersistenceResult } from './AtomicJsonFile.ts'
 export type { PersistedAppState } from './schemas.ts'
@@ -15,7 +17,7 @@ export type { PersistedAppState } from './schemas.ts'
 type SavedStateListener = (state: PersistedAppState, previous: PersistedAppState) => void
 
 export class PersistenceService {
-  private readonly stateFile: AtomicJsonFile<AppStateDocument>
+  private readonly stateFile: AtomicJsonFile<AppStateDocument> | PersistenceWorkerClient
   private readonly userDataPath: string
   private queue: Promise<void> = Promise.resolve()
   private readonly savedListeners = new Set<SavedStateListener>()
@@ -25,14 +27,12 @@ export class PersistenceService {
     return () => this.savedListeners.delete(listener)
   }
 
-  constructor(userDataPath: string) {
+  constructor(userDataPath: string, workerPath?: string) {
     this.userDataPath = userDataPath
-    this.stateFile = new AtomicJsonFile(
-      join(userDataPath, 'persistence'),
-      'app-state.json',
-      appStateDocumentSchema,
-      PERSISTENCE_SCHEMA_VERSION
-    )
+    this.stateFile =
+      workerPath && existsSync(workerPath)
+        ? new PersistenceWorkerClient(workerPath, userDataPath)
+        : createAppStateFile(userDataPath)
   }
 
   workspaceDirectory(workItemId: string, name: string): string {

@@ -1,7 +1,8 @@
 import type { AppServices } from '../AppServices.ts'
 import {
   conversationEventSchema,
-  conversationSkillsEventSchema
+  conversationSkillsEventSchema,
+  conversationStreamEventSchema
 } from '../../shared/conversations.ts'
 import { estimateDifficulty } from './difficultyEstimate.ts'
 import { ConversationService } from './ConversationService.ts'
@@ -34,6 +35,8 @@ export async function registerConversations({
     claimRun: (runId) => runs.claim(runId),
     releaseRun: (runId) => runs.release(runId),
     emit: (event) => ipc.broadcast('conversations:event', conversationEventSchema.parse(event)),
+    emitStream: (event) =>
+      ipc.broadcast('conversations:stream', conversationStreamEventSchema.parse(event)),
     emitSkills: (event) =>
       ipc.broadcast('conversations:skills', conversationSkillsEventSchema.parse(event))
   })

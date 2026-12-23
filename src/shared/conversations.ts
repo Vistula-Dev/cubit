@@ -171,6 +171,7 @@ export type ConversationRecord = z.infer<typeof conversationRecordSchema>
 export const conversationSchema = conversationRecordSchema
   .extend({
     turns: z.array(conversationTurnSchema).max(10_000),
+    streamRevision: z.number().int().nonnegative().optional(),
     implementationRun: runSchema.nullable().optional(),
     reviewRun: runSchema.nullable().optional(),
     methodRestartAvailable: z.boolean().optional()
@@ -374,6 +375,17 @@ export function conversationReplySchema<Request extends { action: string }>(
 export const conversationEventSchema = z.object({ conversation: conversationSchema }).strict()
 export type ConversationEvent = z.infer<typeof conversationEventSchema>
 
+export const conversationStreamEventSchema = z
+  .object({
+    conversationId: id,
+    turnId: id,
+    revision: z.number().int().positive(),
+    append: z.boolean(),
+    text: z.string().max(conversationTextMax)
+  })
+  .strict()
+export type ConversationStreamEvent = z.infer<typeof conversationStreamEventSchema>
+
 export const conversationSkillsEventSchema = z
   .object({
     /** The Project or Conversation that uses these skills. */
@@ -389,5 +401,6 @@ export interface ConversationAPI {
     request: Request
   ) => Promise<ConversationReply<Request['action']>>
   onEvent: (listener: (event: ConversationEvent) => void) => () => void
+  onStream: (listener: (event: ConversationStreamEvent) => void) => () => void
   onSkills: (listener: (event: ConversationSkillsEvent) => void) => () => void
 }
