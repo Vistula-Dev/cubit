@@ -58,6 +58,8 @@ export class ActiveTurn {
   outputLimitExceeded = false
   private readonly planningIsAbsurd: boolean
   private readonly assistantItems = new Map<string, string>()
+  private lastAssistantItem?: string
+  private readonly activitiesByItem = new Map<string, ConversationActivity>()
   private readonly messagePhases = new Map<string, MessagePhase>()
   /** The files that each announced file change writes to. */
   private readonly changedPaths = new Map<string, string[]>()
@@ -87,6 +89,10 @@ export class ActiveTurn {
     }
   }
 
+  get hasAssistantMessage(): boolean {
+    return this.assistantItems.size > 0
+  }
+
   get finalAssistantText(): string {
     const id =
       this.finalItemId ??
@@ -111,23 +117,25 @@ export class ActiveTurn {
     text: string,
     append: boolean
   ): { append: boolean; text: string } | null {
-    const lastItem = [...this.assistantItems.keys()].at(-1)
-    const isAppend = append && (!this.assistantItems.has(itemId) || lastItem === itemId)
-    const next = append ? (this.assistantItems.get(itemId) ?? '') + text : text
-    const content = [...new Map(this.assistantItems).set(itemId, next).values()].join('\n\n')
-    if (content.length > conversationTextMax) {
+    const previous = this.assistantItems.get(itemId)
+    const assistant = this.assistantMessage
+    const separator = previous === undefined && assistant ? '\n\n' : ''
+    const delta = separator + text
+    const removed = append ? 0 : (previous?.length ?? 0)
+    // The saved message already tracks the combined length, including paragraph breaks.
+    if ((assistant?.content.length ?? 0) - removed + delta.length > conversationTextMax) {
       this.outputLimitExceeded = true
       return null
     }
-    this.assistantItems.set(itemId, next)
-    const assistant = this.assistantMessage
-    const previous = assistant?.content ?? ''
+    if (previous === undefined) this.lastAssistantItem = itemId
+    this.assistantItems.set(itemId, append ? (previous ?? '') + text : text)
+    const isAppend = append && this.lastAssistantItem === itemId
+    const content = isAppend
+      ? (assistant?.content ?? '') + delta
+      : [...this.assistantItems.values()].join('\n\n')
     if (assistant) assistant.content = content
     else this.record.messages.push(newMessage('assistant', content))
-    return {
-      append: isAppend,
-      text: isAppend ? content.slice(previous.length) : content
-    }
+    return { append: isAppend, text: isAppend ? delta : content }
   }
 
   recordPlan(text: string): void {
@@ -192,9 +200,10 @@ export class ActiveTurn {
     )
   }
 
-  appendActivity({ method, params }: ProgressMessage): void {
-    const text = 'delta' in params ? params.delta : `\n${params.message}`
+  appendActivity({ method, params }: ProgressMessage): boolean {
     const existing = this.findActivity(params.itemId)
+    if (existing && existing.detail.length >= conversationTextMax) return false
+    const text = 'delta' in params ? params.delta : `\n${params.message}`
     if (existing) {
       existing.detail = `${existing.detail}${text}`.slice(0, conversationTextMax)
       existing.updatedAt = new Date().toISOString()
@@ -205,6 +214,7 @@ export class ActiveTurn {
         status: 'inProgress',
         detail: text
       })
+    return true
   }
 
   addActivity({
@@ -219,6 +229,8 @@ export class ActiveTurn {
       createdAt: now,
       updatedAt: now
     }
+    if (providerItemId !== null && !this.activitiesByItem.has(providerItemId))
+      this.activitiesByItem.set(providerItemId, activity)
     this.record.activities.push(activity)
     return activity
   }
@@ -237,7 +249,7 @@ export class ActiveTurn {
   }
 
   private findActivity(providerItemId: string): ConversationActivity | undefined {
-    return this.record.activities.find((activity) => activity.providerItemId === providerItemId)
+    return this.activitiesByItem.get(providerItemId)
   }
 }
 
