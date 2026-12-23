@@ -1,6 +1,6 @@
 import { Stack, Text, Title } from '@mantine/core'
 import { useCallback } from 'react'
-import type { Conversation } from '../../../shared/conversations'
+import type { ConversationSummary } from '../../../shared/conversations'
 import type { TabContent, WorkbenchTab } from '../models/workbenchTabs'
 import type { WorkItem } from '../models/WorkItem'
 import ConversationView from '../views/ConversationView'
@@ -34,10 +34,10 @@ function openFrom(
 
 function workItemConversationIds(
   workItemId: string,
-  conversations: Conversation[]
+  conversations: ConversationSummary[]
 ): WorkItemConversationIds {
   const linked = conversations.filter((conversation) => conversation.workItemId === workItemId)
-  const idFor = (match: (purpose: Conversation['purpose']) => boolean): string | null =>
+  const idFor = (match: (purpose: ConversationSummary['purpose']) => boolean): string | null =>
     linked.find(({ purpose }) => match(purpose))?.id ?? null
   return {
     planning: idFor((purpose) => purpose !== 'implementation' && purpose !== 'review'),
@@ -65,7 +65,7 @@ function IdeaTab({
   viewId: string
   onSections: RegisterIdeaSections
 }): React.JSX.Element | null {
-  const { projects, ideas, conversations } = props.workbench
+  const { projects, ideas } = props.workbench
   const registerSections = useCallback(
     (sections: SupportingPanelSection[] | null) => onSections(viewId, sections),
     [onSections, viewId]
@@ -77,7 +77,6 @@ function IdeaTab({
       state={ideas}
       projects={projects.projects}
       workItems={projects.workItems}
-      conversations={conversations.conversations}
       onCreateProject={projects.createProject}
       onOpenWorkItem={(entityId) => openFrom(props, { kind: 'workItem', entityId }, true)}
       onSections={registerSections}

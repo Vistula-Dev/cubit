@@ -1,4 +1,4 @@
-import { isConversationTurnActive, type Conversation } from '../../../../shared/conversations.ts'
+import { type ConversationSummary } from '../../../../shared/conversations.ts'
 
 export type SidebarConversationState = 'attention' | 'working' | 'unread'
 
@@ -13,25 +13,19 @@ export function avatarTextColor(color: string): string {
   return brightness > 150 ? 'var(--color-background)' : 'var(--color-foreground)'
 }
 
-export function latestMessage(conversation: Conversation): string | null {
-  return conversation.turns.flatMap(({ messages }) => messages).at(-1)?.id ?? null
+export function latestMessage(conversation: ConversationSummary): string | null {
+  return conversation.latestMessageId
 }
-
-export function needsAttention(conversation: Conversation): boolean {
-  return (
-    conversation.status === 'failed' ||
-    conversation.turns.some(({ activities }) =>
-      activities.some(({ type, status }) => type === 'permission' && status === 'pending')
-    )
-  )
+export function needsAttention(conversation: ConversationSummary): boolean {
+  return conversation.status === 'failed' || conversation.pendingPermission
 }
 
 export function getConversationState(
-  conversation: Conversation,
+  conversation: ConversationSummary,
   seenMessageId?: string
 ): SidebarConversationState | null {
   if (needsAttention(conversation)) return 'attention'
-  if (isConversationTurnActive(conversation.turns.at(-1))) return 'working'
+  if (conversation.status === 'active' || conversation.status === 'starting') return 'working'
   const messageId = latestMessage(conversation)
   return messageId && messageId !== seenMessageId ? 'unread' : null
 }

@@ -17,15 +17,15 @@ interface WorkbenchSupportingContext {
   tab?: WorkbenchTab
   projects: Project[]
   workItems: WorkItem[]
-  conversations: Conversation[]
+
+  conversation?: Conversation
   onOpenWorkItem: (item: WorkItem) => void
 }
 
 function conversationSections(context: WorkbenchSupportingContext): SupportingPanelSection[] {
-  const { tab, conversations, projects, workItems, onOpenWorkItem } = context
+  const { tab, conversation, projects, workItems, onOpenWorkItem } = context
   if (tab?.content.kind !== 'conversation') return []
-  const { entityId, projectId } = tab.content
-  const conversation = conversations.find(({ id }) => id === entityId)
+  const { projectId } = tab.content
   const project = projects.find(({ id }) => id === projectId)
   const workItem = workItems.find(({ id }) => id === conversation?.workItemId)
   const scope = project ? { projectId: project.id, workItemId: workItem?.id ?? null } : undefined
@@ -74,7 +74,7 @@ function conversationSections(context: WorkbenchSupportingContext): SupportingPa
 export function workbenchSupportingSections(
   context: WorkbenchSupportingContext
 ): SupportingPanelSection[] {
-  const { tab, projects, conversations, workItems } = context
+  const { tab, projects, workItems } = context
   if (tab?.content.kind === 'conversation') return conversationSections(context)
   if (tab?.content.kind === 'workItem') {
     const workItemId = tab.content.entityId
@@ -96,12 +96,12 @@ export function workbenchSupportingSections(
   const project = projects.find(({ id }) => id === projectId)
   if (!project) return []
   const items = workItems.filter((item) => item.projectId === projectId)
-  const chats = conversations.filter((item) => item.projectId === projectId)
+
   return [
     {
       id: 'overview',
       title: 'Overview',
-      content: <KanbanOverview project={project} workItems={items} conversations={chats} />
+      content: <KanbanOverview project={project} workItems={items} />
     }
   ]
 }

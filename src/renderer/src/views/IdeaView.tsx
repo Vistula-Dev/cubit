@@ -1,3 +1,4 @@
+import { useConversationDetails } from '../components/conversations/useConversationDetails'
 import { replyError } from '../../../shared/actionReply'
 import { IconButton } from '../components/IconButton'
 import { z } from 'zod'
@@ -38,7 +39,7 @@ const savedConversationSchema = z.string().nullable()
 const viewModeSchema = z.enum(['discussion', 'specification'])
 type IdeaViewMode = z.infer<typeof viewModeSchema>
 
-interface IdeaViewProps extends IdeaWorkspaceProps {
+interface IdeaViewProps extends Omit<IdeaWorkspaceProps, 'conversations'> {
   onCreateProject: CreateProject
   workItems: WorkItem[]
   onOpenWorkItem: (id: string) => void
@@ -296,9 +297,7 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
   const supporting = useSupportingPanel()
   const showPanel = (id: string, title: string): void =>
     supporting.show({ id, title, content: null })
-  const conversations = props.conversations.filter((conversation) =>
-    props.idea.conversationIds.includes(conversation.id)
-  )
+  const conversations = useConversationDetails(props.idea.conversationIds)
   const conversationId =
     selected && props.idea.conversationIds.includes(selected)
       ? selected
@@ -400,11 +399,18 @@ export default function IdeaView(props: IdeaViewProps): React.JSX.Element {
   const onSpecification = (): void => workspace.setMode('specification')
   return (
     <main className="flex h-full min-h-0 flex-col gap-3">
-      <IdeaHeader {...props} onDialog={onDialog} onOverview={workspace.onOverview} />
+      <IdeaHeader
+        {...props}
+        conversations={conversations}
+        onDialog={onDialog}
+        onOverview={workspace.onOverview}
+      />
       {state.error && !workspace.dialog && <Text role="alert">{state.error}</Text>}
       {workspace.researchError && <Text role="alert">{workspace.researchError}</Text>}
       <IdeaEditor
-        delivery={<IdeaDelivery {...props} conversationId={conversationId} />}
+        delivery={
+          <IdeaDelivery {...props} conversations={conversations} conversationId={conversationId} />
+        }
         mode={workspace.mode}
         onDiscussion={() => workspace.setMode('discussion')}
         specification={

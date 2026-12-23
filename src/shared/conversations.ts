@@ -12,6 +12,8 @@ import { implementationPlanSchema } from './workItems/implementationPlan.ts'
 import {
   installedSkillSchema,
   skillMethodSchema,
+  skillFilesSchema,
+  capturedSkillSchema,
   skillPresetSchema,
   skillPresetNameSchema,
   skillSlotSchema,
@@ -179,7 +181,64 @@ export const conversationSchema = conversationRecordSchema
   .strict()
 export type Conversation = z.infer<typeof conversationSchema>
 
+export const conversationSummarySchema = conversationRecordSchema
+  .pick({
+    id: true,
+    projectId: true,
+    sourceIdeaId: true,
+    title: true,
+    titleIsCustom: true,
+    status: true,
+    createdAt: true,
+    updatedAt: true,
+    target: true,
+    workItemId: true,
+    purpose: true
+  })
+  .extend({ latestMessageId: id.nullable(), pendingPermission: z.boolean() })
+export type ConversationSummary = z.infer<typeof conversationSummarySchema>
+
+export function summarizeConversation(record: ConversationRecord): ConversationSummary {
+  const {
+    id,
+    projectId,
+    sourceIdeaId,
+    title,
+    titleIsCustom,
+    status,
+    createdAt,
+    updatedAt,
+    target,
+    workItemId,
+    purpose,
+    turns
+  } = record
+  return {
+    id,
+    projectId,
+    sourceIdeaId,
+    title,
+    titleIsCustom,
+    status,
+    createdAt,
+    updatedAt,
+    target,
+    workItemId,
+    purpose,
+    latestMessageId: turns.findLast((turn) => turn.messages.length)?.messages.at(-1)?.id ?? null,
+    pendingPermission: turns.some((turn) =>
+      turn.activities.some(
+        (activity) => activity.type === 'permission' && activity.status === 'pending'
+      )
+    )
+  }
+}
+
 export const conversationRequestSchema = z.union([
+  z
+    .object({ action: z.literal('search'), query: z.string().min(1).max(1000), fuzzy: z.boolean() })
+    .strict(),
+  z.object({ action: z.literal('readCapture'), digest: capturedSkillSchema.shape.digest }).strict(),
   z
     .object({
       action: z.literal('selectPreset'),
@@ -332,7 +391,16 @@ const conversationReplies = {
   success: {},
   failure: {},
   actions: {
-    list: { conversations: z.array(conversationSchema) },
+    list: { conversations: z.array(conversationSummarySchema) },
+    search: {
+      matches: z.array(
+        z.object({
+          id,
+          snippet: z.array(z.object({ text: z.string(), highlighted: z.boolean() })).optional()
+        })
+      )
+    },
+    readCapture: { files: skillFilesSchema },
     listSkills: { skills: z.array(conversationSkillSchema) },
     readPreset: skillPresetReply,
     selectPreset: skillPresetReply,
@@ -397,6 +465,8 @@ export const conversationSkillsEventSchema = z
 export type ConversationSkillsEvent = z.infer<typeof conversationSkillsEventSchema>
 
 export interface ConversationAPI {
+  subscribe: (conversationId: string) => () => void
+  onSummary: (listener: (summary: ConversationSummary) => void) => () => void
   request: <Request extends ConversationRequest>(
     request: Request
   ) => Promise<ConversationReply<Request['action']>>

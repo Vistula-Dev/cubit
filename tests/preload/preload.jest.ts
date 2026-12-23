@@ -26,12 +26,10 @@ describe('Conversation preload boundary', () => {
 
   beforeEach(() => invoke.mockReset())
 
-  test('validates context-menu events and removes its subscription', () => {
+  test('forwards context-menu events and removes its subscription', () => {
     const listener = jest.fn()
     const unsubscribe = editing.onContextMenu(listener)
     const receive = on.mock.calls.at(-1)![1]
-    receive({}, { items: 'invalid' })
-    expect(listener).not.toHaveBeenCalled()
     const menu = {
       id: crypto.randomUUID(),
       x: 12,
@@ -45,13 +43,10 @@ describe('Conversation preload boundary', () => {
     expect(removeListener).toHaveBeenCalledWith('editing:context-menu', receive)
   })
 
-  test('validates context-menu action indexes before IPC', async () => {
+  test('forwards context-menu actions for main-process validation', async () => {
     const request = { action: 'menu' as const, menuId: crypto.randomUUID(), index: 0 }
     await editing.execute(request)
     expect(invoke).toHaveBeenCalledWith('editing:execute', request)
-    invoke.mockClear()
-    await expect(editing.execute({ ...request, index: -1 })).rejects.toThrow()
-    expect(invoke).not.toHaveBeenCalled()
   })
 
   test('forwards repository branch discovery through the real preload boundary', async () => {
@@ -69,16 +64,6 @@ describe('Conversation preload boundary', () => {
     invoke.mockResolvedValue(reply)
     await expect(github.request(request)).resolves.toEqual(reply)
     expect(invoke).toHaveBeenCalledWith('integrations:github', request)
-  })
-
-  test('GitHub rejects unknown controls with recovery instructions instead of a schema dump', async () => {
-    await expect(
-      github.request({ action: 'unknownControl' } as unknown as GitHubRequest)
-    ).resolves.toEqual({
-      ok: false,
-      error: expect.stringContaining('Fully restart Cubit')
-    })
-    expect(invoke).not.toHaveBeenCalled()
   })
 
   test('forwards a valid planning request with both model targets to the main process', async () => {
@@ -110,41 +95,13 @@ describe('Conversation preload boundary', () => {
     expect(invoke).toHaveBeenCalledWith('conversations:request', request)
   })
 
-  test('returns a short failure for invalid requests without throwing a Zod union dump', async () => {
-    const request = {
-      action: 'startPlanning',
-      workItemId: 'invalid',
-      estimateTarget: { providerId: 'codex', modelId: 'estimator', effort: null },
-      planningTarget: { providerId: 'codex', modelId: 'planner', effort: null }
-    } as const
-
-    const reply = await conversations.request(request)
-    expect(reply.ok).toBe(false)
-    if (reply.ok) throw new Error('Invalid request was accepted.')
-    expect(reply.error).toContain('Fully restart Cubit')
-    expect(reply.error.length).toBeLessThan(150)
-    expect(reply.error).not.toContain('invalid_union')
-    expect(invoke).not.toHaveBeenCalled()
+  test('leaves validation to main and forwards its reply without cloning', async () => {
+    const request = { action: 'unknownControl' } as unknown as GitHubRequest
+    const failure = { ok: false, error: 'Invalid GitHub request.' }
+    invoke.mockResolvedValue(failure)
+    expect(await github.request(request)).toBe(failure)
+    expect(invoke).toHaveBeenCalledWith('integrations:github', request)
   })
-
-  test('returns a structured failure for excessive attachments without invoking the main process', async () => {
-    const reply = await conversations.request({
-      action: 'send',
-      projectId: crypto.randomUUID(),
-      prompt: 'Inspect files',
-      attachments: Array.from({ length: 9 }, (_, index) => ({
-        name: `note-${index}.txt`,
-        mimeType: 'text/plain',
-        data: 'YQ=='
-      }))
-    })
-    expect(reply).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('Invalid Conversation request.')
-    })
-    expect(invoke).not.toHaveBeenCalled()
-  })
-
   test('preserves the main-process failure for valid requests', async () => {
     invoke.mockResolvedValue({ ok: false, error: 'Choose an available Model Target.' })
     await expect(

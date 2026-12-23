@@ -1,3 +1,4 @@
+import { readWorkItems } from '../../support/readWorkItems.ts'
 import { UserFacingError } from '../../../src/main/UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -7,7 +8,7 @@ import { createConversationService } from '../../support/conversationService.ts'
 import { ProjectService } from '../../../src/main/projects/ProjectService.ts'
 import { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
 import { implementationPlanSections } from '../../../src/shared/workItems/implementationPlan.ts'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SkillMethods, skillIdentity } from '../../../src/main/conversations/skills/SkillMethods.ts'
@@ -154,7 +155,12 @@ describe('a Work Item from an Idea', () => {
     }
     input = executionInput()
     for (const slot of ['planning', 'implementation'] as const)
-      input.methods[slot] = await new SkillMethods().pin([skill], [skill], slot, 1)
+      input.methods[slot] = await new SkillMethods(persistence.captures).pin(
+        [skill],
+        [skill],
+        slot,
+        1
+      )
     const planning = proposedPlan(projectId)
     proposal = { conversationId: planning.id, proposalId: planning.turns[0].id }
     await persistence.update((state) => ({
@@ -227,7 +233,7 @@ describe('a Work Item from an Idea', () => {
       assistanceMode: true
     })
     if (!reply.ok) throw new Error(reply.error)
-    return reply.workItems.find((item) => item.name === name)!.id
+    return (await readWorkItems(projects)).find((item) => item.name === name)!.id
   }
 
   function proposedPlan(projectId: string): ConversationRecord {
@@ -346,6 +352,12 @@ describe('a Work Item from an Idea', () => {
       expect(turn.method?.dispatched).toEqual(input.methods.planning.inputs)
     }
     expect(turns[0].assistantText).toContain('plan-method')
+    const saved = join(directory, 'state', 'persistence')
+    const digest = input.methods.planning.selected[0].digest
+    const document = await readFile(join(saved, 'app-state.json'), 'utf8')
+    expect(document.split(digest).length).toBeGreaterThan(3)
+    expect(document).not.toContain('"files":')
+    expect(await readdir(join(saved, 'skill-captures'))).toEqual([digest + '.json'])
   })
 
   test('is implemented from the accepted input with the method of its own workspace', async () => {
@@ -400,7 +412,13 @@ describe('a Work Item from an Idea', () => {
     expect(first.executionInput).toEqual(input)
     expect(second.executionInput?.id).not.toBe(input.id)
     expect(second.executionInput?.problem).toBe('Original problem')
-    expect(second.executionInput?.methods.implementation.selected[0].files[0].content).toBe(content)
+    expect(
+      (
+        await persistence.captures.read(
+          second.executionInput!.methods.implementation.selected[0].digest
+        )
+      )[0].content
+    ).toBe(content)
   })
 
   test('takes its current scope when a changed planning method restarts planning', async () => {
@@ -422,7 +440,9 @@ describe('a Work Item from an Idea', () => {
     const next = turns.at(-1)!.executionInput!
     expect(next.id).not.toBe(input.id)
     expect(next.problem).toBe('Later accepted scope')
-    expect(next.methods.planning.selected[0].files[0].content).toBe(content)
+    expect(
+      (await persistence.captures.read(next.methods.planning.selected[0].digest))[0].content
+    ).toBe(content)
     expect(await runs()).toEqual(before)
   })
 })

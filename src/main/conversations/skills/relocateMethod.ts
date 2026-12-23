@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import type { SkillCaptures } from '../../persistence/SkillCaptures.ts'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { SkillMethod } from '../../../shared/skillMethods.ts'
 
@@ -11,22 +11,28 @@ export function pathInCheckout(repository: string, path: string, checkout: strin
 }
 
 /** Points a pinned method at another checkout of its repository, keeping the accepted contents. */
-export function relocateMethod(
+export async function relocateMethod(
+  captures: SkillCaptures,
   method: SkillMethod,
   repository: string | undefined,
   checkout: string
-): SkillMethod {
+): Promise<SkillMethod> {
   if (!repository) return method
   const relocate = (path: string): string => pathInCheckout(repository, path, checkout) ?? path
   return {
     ...method,
-    selected: method.selected.map((skill) => {
-      const path = relocate(skill.path)
-      if (path === skill.path) return skill
-      const files = skill.files.map((file) => ({ ...file, path: relocate(file.path) }))
-      // Package digests include absolute filenames.
-      const digest = createHash('sha256').update(JSON.stringify(files)).digest('hex')
-      return { ...skill, path, files, digest }
-    })
+    selected: await Promise.all(
+      method.selected.map(async (skill) => {
+        const path = relocate(skill.path)
+        if (path === skill.path) return skill
+        const files = (await captures.read(skill.digest)).map((file) => ({
+          ...file,
+          path: relocate(file.path)
+        }))
+        // Package digests include absolute filenames.
+        const digest = await captures.save(files)
+        return { ...skill, path, digest }
+      })
+    )
   }
 }

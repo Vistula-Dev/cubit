@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { Conversation } from '../../src/shared/conversations.ts'
+import { summarizeConversation, type Conversation } from '../../src/shared/conversations.ts'
 import {
   avatarTextColor,
   getConversationState,
@@ -17,7 +17,7 @@ test('project avatar initials contrast with dark and light fills', () => {
 test('sidebar searches messages but excludes intermediate activity', () => {
   const conversation = {
     title: 'Plan',
-    status: 'active',
+    status: 'completed',
     turns: [
       {
         messages: [{ id: 'message', content: 'Build the sidebar' }],
@@ -25,16 +25,16 @@ test('sidebar searches messages but excludes intermediate activity', () => {
       }
     ]
   } as Conversation
-  assert.equal(latestMessage(conversation), 'message')
-  assert.equal(needsAttention(conversation), false)
-  assert.equal(getConversationState(conversation), 'unread')
-  assert.equal(getConversationState(conversation, 'message'), null)
-  conversation.turns[0].status = 'active'
-  assert.equal(getConversationState(conversation), 'working')
+  assert.equal(latestMessage(summarizeConversation(conversation)), 'message')
+  assert.equal(needsAttention(summarizeConversation(conversation)), false)
+  assert.equal(getConversationState(summarizeConversation(conversation)), 'unread')
+  assert.equal(getConversationState(summarizeConversation(conversation), 'message'), null)
+  conversation.status = 'active'
+  assert.equal(getConversationState(summarizeConversation(conversation)), 'working')
   conversation.turns[0].activities.push({
     type: 'permission',
     status: 'pending'
   } as Conversation['turns'][number]['activities'][number])
-  assert.equal(needsAttention(conversation), true)
-  assert.equal(getConversationState(conversation), 'attention')
+  assert.equal(needsAttention(summarizeConversation(conversation)), true)
+  assert.equal(getConversationState(summarizeConversation(conversation)), 'attention')
 })
