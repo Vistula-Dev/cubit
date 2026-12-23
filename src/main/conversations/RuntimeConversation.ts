@@ -34,7 +34,10 @@ import { stringifyDetail } from './describeActivityItem.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMethods.ts'
 
-type ChangeListener = (conversation: Conversation) => Promise<void> | void
+type ChangeListener = (
+  conversation: Conversation,
+  options?: { checkpoint?: boolean }
+) => Promise<void> | void
 
 type ApprovalRequest = Extract<
   z.infer<typeof runtimeMessageSchema>,
@@ -632,19 +635,19 @@ export class RuntimeConversation {
 
   /** Saves progress without waiting. A Turn whose progress cannot be saved is stopped. */
   private changedInBackground(): void {
-    void this.changed().catch((error: unknown) => this.stopOnSaveError(error))
+    void this.changed({ checkpoint: true }).catch((error: unknown) => this.stopOnSaveError(error))
   }
 
   private stopOnSaveError(error: unknown): void {
     if (this.active) void this.stop(error).catch(() => {})
   }
 
-  private async changed(): Promise<void> {
+  private async changed(options?: { checkpoint?: boolean }): Promise<void> {
     if (this.checkpointTimer) clearTimeout(this.checkpointTimer)
     this.checkpointTimer = undefined
     this.checkpointDirty = false
     const projection = this.projection()
-    const change = this.changeQueue.then(() => this.emit(projection))
+    const change = this.changeQueue.then(() => this.emit(projection, options))
     this.changeQueue = change.catch(() => undefined)
     await change
   }
@@ -655,7 +658,7 @@ export class RuntimeConversation {
     this.checkpointTimer = setTimeout(() => {
       this.checkpointTimer = undefined
       this.checkpointInFlight = true
-      void this.changed()
+      void this.changed({ checkpoint: true })
         .catch((error: unknown) => this.stopOnSaveError(error))
         .finally(() => {
           this.checkpointInFlight = false

@@ -9,7 +9,7 @@ import {
 } from '../../shared/conversations.ts'
 import type { PersistedAppState, PersistenceResult } from '../persistence/PersistenceService.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
-import { WorkItemRuns } from '../workItems/WorkItemRuns.ts'
+import { WorkItemRuns, recoverInterruptedWorkItem } from '../workItems/WorkItemRuns.ts'
 import { SavedState } from '../persistence/SavedState.ts'
 import { CitationRecovery } from './CitationRecovery.ts'
 import { IdeaAgents } from './IdeaAgents.ts'
@@ -128,7 +128,7 @@ export class ConversationService {
       return saved
     }
     try {
-      await this.restore()
+      await this.restore(saved.value)
       this.loadFailure = null
       return { ok: true, value: undefined }
     } catch (cause) {
@@ -175,13 +175,14 @@ export class ConversationService {
 
   /** Stops everything that is running and waits until it is saved. */
   async flush(): Promise<void> {
-    const { sessions, diffs } = this.context
+    const { sessions, diffs, dependencies } = this.context
     this.planning.cancelAll()
     await this.review.flush()
     await Promise.all(sessions.all().map((session) => session.stop()))
     await this.planning.flush()
     await Promise.all(sessions.all().map((session) => session.flush()))
     await diffs.flush()
+    await dependencies.persistence.flush()
   }
 
   hasActiveTurn(projectId?: string): boolean {
@@ -324,40 +325,79 @@ export class ConversationService {
     return this.context.sessions.reply(session)
   }
 
-  private async restore(): Promise<void> {
-    const { sessions, store, runs, dependencies } = this.context
-    const state = await store.state()
+  private async restore(state: PersistedAppState): Promise<void> {
+    const { sessions, store, dependencies } = this.context
     const workItemIds = new Set(state.workItems.map(({ id }) => id))
     const projectIds = new Set(state.projects.map(({ id }) => id))
     const isOrphan = ({ workItemId }: { workItemId: string | null }): boolean =>
       workItemId !== null && !workItemIds.has(workItemId)
-    const orphans = state.conversations.filter(isOrphan)
-    if (orphans.length)
-      await store.update((current) => ({
-        ...current,
-        conversations: current.conversations.filter(
-          ({ id }) => !orphans.some((orphan) => orphan.id === id)
-        )
-      }))
-    for (const { id } of orphans)
-      void dependencies.persistence.deleteAttachments(id).catch(reportUnexpectedError)
+
+    const interruptedRunIds = new Set(
+      state.conversations.flatMap(({ turns }) => {
+        const turn = turns.at(-1)
+        return turn?.runId && isConversationTurnActive(turn) ? [turn.runId] : []
+      })
+    )
+
+    const orphanIds = new Set<string>()
+    const recoveredById = new Map<string, ConversationRecord>()
+    const planningConversationsByWorkItem = new Map<
+      string,
+      ReturnType<RuntimeConversation['projection']>[]
+    >([])
+
     for (const record of state.conversations) {
-      if (isOrphan(record)) continue
+      if (isOrphan(record)) {
+        orphanIds.add(record.id)
+        continue
+      }
       if (record.projectId && !projectIds.has(record.projectId)) continue
       const recovered = recoverRecord(record)
       const session = sessions.add(sessions.create(recovered.projectId, recovered))
-      if (recovered !== record) await sessions.save(session.projection())
-      await this.planning.recordPlan(session.projection())
+      if (recovered !== record) recoveredById.set(record.id, recovered)
+      if (recovered.workItemId) {
+        const list = planningConversationsByWorkItem.get(recovered.workItemId) ?? []
+        list.push(session.projection())
+        planningConversationsByWorkItem.set(recovered.workItemId, list)
+      }
     }
-    await runs.recoverInterrupted(
-      new Set(
-        state.conversations.flatMap(({ turns }) => {
-          const turn = turns.at(-1)
-          return turn?.runId && isConversationTurnActive(turn) ? [turn.runId] : []
-        })
-      )
-    )
-    await this.planning.recoverInterrupted(state.workItems)
+
+    const finishedAt = new Date().toISOString()
+    let workItemsChanged = false
+    const updatedWorkItems = new Map<string, PersistedAppState['workItems'][number]>()
+    for (const item of state.workItems) {
+      let next = item
+      const itemConversations = planningConversationsByWorkItem.get(item.id)
+      if (itemConversations) {
+        for (const conversation of itemConversations) {
+          next = this.planning.applyPlanToWorkItem(next, conversation)
+        }
+      }
+      next = recoverInterruptedWorkItem(next, interruptedRunIds, finishedAt)
+      next = this.planning.recoverInterruptedWorkItem(next)
+      if (next !== item) {
+        workItemsChanged = true
+        updatedWorkItems.set(item.id, next)
+      }
+    }
+
+    const conversationsChanged = orphanIds.size > 0 || recoveredById.size > 0
+    if (conversationsChanged || workItemsChanged) {
+      await store.update((current) => ({
+        ...current,
+        conversations: conversationsChanged
+          ? current.conversations
+              .filter(({ id }) => !orphanIds.has(id))
+              .map((record) => recoveredById.get(record.id) ?? record)
+          : current.conversations,
+        workItems: workItemsChanged
+          ? current.workItems.map((item) => updatedWorkItems.get(item.id) ?? item)
+          : current.workItems
+      }))
+    }
+
+    for (const id of orphanIds)
+      void dependencies.persistence.deleteAttachments(id).catch(reportUnexpectedError)
   }
 
   /** Refuses to work on a Work Item whose linked task or prerequisites are not in place. */

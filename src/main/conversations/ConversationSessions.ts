@@ -5,6 +5,7 @@ import type {
 } from '../../shared/conversations.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
 import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
+import type { PersistenceUpdateOptions } from '../persistence/PersistenceService.ts'
 import { type SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { replaceRecord, toRecord } from './conversationRecords.ts'
@@ -77,8 +78,8 @@ export class ConversationSessions {
   ): RuntimeConversation {
     return new RuntimeConversation(
       projectId,
-      async (conversation) => {
-        await this.save(conversation)
+      async (conversation, options) => {
+        await this.save(conversation, { coalesce: options?.checkpoint })
         await this.hooks.changed(conversation)
         await this.emit(conversation)
       },
@@ -131,7 +132,7 @@ export class ConversationSessions {
     await this.dependencies.persistence.deleteAttachments(id)
   }
 
-  async save(conversation: Conversation): Promise<void> {
+  async save(conversation: Conversation, options?: PersistenceUpdateOptions): Promise<void> {
     const { id, workItemId, projectId } = conversation
     await this.store.update((state) => {
       if (workItemId && !state.workItems.some((item) => item.id === workItemId)) {
@@ -146,7 +147,7 @@ export class ConversationSessions {
         ...state,
         conversations: replaceRecord(state.conversations, toRecord(conversation))
       }
-    })
+    }, options)
   }
 
   /** Adds the current Run and method state, which are stored with the Work Item. */

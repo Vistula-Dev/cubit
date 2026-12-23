@@ -1,5 +1,5 @@
 import { errorCode } from '../errorCode.ts'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ZodType } from 'zod'
 import type { PersistenceSchemaVersion } from './schemas.ts'
@@ -14,6 +14,13 @@ export type PersistenceError =
 
 export type PersistenceResult<T> = { ok: true; value: T } | { ok: false; error: PersistenceError }
 
+export interface AtomicWriteOptions {
+  /** Skips full-document Zod validation when the caller already validated changed data. */
+  skipValidation?: boolean
+}
+
+type VerifiedFileState = { exists: false } | { exists: true; size: number; mtimeMs: number }
+
 interface VersionedDocument {
   savedAt?: string
   schemaVersion: PersistenceSchemaVersion
@@ -24,6 +31,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
   private readonly filename: string
   private readonly schema: ZodType<T>
   private readonly schemaVersion: PersistenceSchemaVersion
+  private verifiedFile?: VerifiedFileState
 
   constructor(
     directory: string,
@@ -39,10 +47,17 @@ export class AtomicJsonFile<T extends VersionedDocument> {
 
   async read(defaultValue: T): Promise<PersistenceResult<T>> {
     let text: string
+    let fileStat: { size: number; mtimeMs: number }
     try {
       text = await readFile(this.path, 'utf8')
+      const info = await stat(this.path)
+      fileStat = { size: info.size, mtimeMs: info.mtimeMs }
     } catch (error) {
-      if (errorCode(error) === 'ENOENT') return { ok: true, value: defaultValue }
+      if (errorCode(error) === 'ENOENT') {
+        this.verifiedFile = { exists: false }
+        return { ok: true, value: defaultValue }
+      }
+      this.verifiedFile = undefined
       return { ok: false, error: readFailure(error) }
     }
 
@@ -50,18 +65,22 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     try {
       document = JSON.parse(text)
     } catch (cause) {
+      this.verifiedFile = undefined
       return {
         ok: false,
         error: { code: 'corrupt', message: 'Persisted data is not valid JSON.', cause }
       }
     }
 
-    if (!isRecord(document) || !isSchemaVersion(document.schemaVersion))
+    if (!isRecord(document) || !isSchemaVersion(document.schemaVersion)) {
+      this.verifiedFile = undefined
       return {
         ok: false,
         error: { code: 'corrupt', message: 'Persisted data has no valid schema version.' }
       }
+    }
     if (!isCurrentSchemaVersion(document.schemaVersion, this.schemaVersion)) {
+      this.verifiedFile = undefined
       return {
         ok: false,
         error: {
@@ -72,38 +91,48 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     }
 
     const result = this.schema.safeParse(document)
-    return result.success
-      ? { ok: true, value: result.data }
-      : {
-          ok: false,
-          error: {
-            code: 'invalid',
-            message: 'Persisted data has an invalid shape.',
-            cause: result.error
-          }
+    if (!result.success) {
+      this.verifiedFile = undefined
+      return {
+        ok: false,
+        error: {
+          code: 'invalid',
+          message: 'Persisted data has an invalid shape.',
+          cause: result.error
         }
+      }
+    }
+    this.verifiedFile = { exists: true, size: fileStat.size, mtimeMs: fileStat.mtimeMs }
+    return { ok: true, value: result.data }
   }
 
-  async write(document: T): Promise<PersistenceResult<void>> {
+  async write(document: T, options?: AtomicWriteOptions): Promise<PersistenceResult<void>> {
     const savedDocument = {
       ...document,
       savedAt: new Date().toISOString(),
       schemaVersion: this.schemaVersion
     }
-    const { error: cause } = this.schema.safeParse(savedDocument)
-    if (cause) {
-      return {
-        ok: false,
-        error: { code: 'invalid', message: 'Refusing to write an invalid document.', cause }
+    if (!options?.skipValidation) {
+      const { error: cause } = this.schema.safeParse(savedDocument)
+      if (cause) {
+        return {
+          ok: false,
+          error: { code: 'invalid', message: 'Refusing to write an invalid document.', cause }
+        }
       }
     }
 
     try {
-      const existingVersionError = await this.getExistingVersionError()
+      const existingVersionError = await this.verifyExistingVersion()
       if (existingVersionError) return { ok: false, error: existingVersionError }
       await writeFileAtomically(this.path, JSON.stringify(savedDocument))
+      const info = await stat(this.path).catch(() => undefined)
+      this.verifiedFile = info
+        ? { exists: true, size: info.size, mtimeMs: info.mtimeMs }
+        : undefined
       return { ok: true, value: undefined }
     } catch (cause) {
+      this.verifiedFile = undefined
       return {
         ok: false,
         error: { code: 'write_failed', message: 'Could not save persisted data.', cause }
@@ -113,6 +142,27 @@ export class AtomicJsonFile<T extends VersionedDocument> {
 
   private get path(): string {
     return join(this.directory, this.filename)
+  }
+
+  private async verifyExistingVersion(): Promise<PersistenceError | undefined> {
+    if (this.verifiedFile) {
+      try {
+        const info = await stat(this.path)
+        if (
+          this.verifiedFile.exists &&
+          info.size === this.verifiedFile.size &&
+          info.mtimeMs === this.verifiedFile.mtimeMs
+        ) {
+          return undefined
+        }
+      } catch (error) {
+        if (errorCode(error) === 'ENOENT' && !this.verifiedFile.exists) {
+          return undefined
+        }
+      }
+      this.verifiedFile = undefined
+    }
+    return this.getExistingVersionError()
   }
 
   private async getExistingVersionError(): Promise<PersistenceError | undefined> {

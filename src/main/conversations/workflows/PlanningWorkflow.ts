@@ -157,14 +157,22 @@ export class PlanningWorkflow {
       })
     })
     const controller = new AbortController()
-    const done = this.run(session, request, runId, controller.signal).catch(reportUnexpectedError)
-    this.tasks.set(session.id, {
+    const task: PlanningTask = {
       controller,
-      done,
+      done: Promise.resolve(),
       estimatesOn: request.estimateTarget.providerId
-    })
-    await sessions.announce(session)
-    return sessions.reply(session)
+    }
+    this.tasks.set(session.id, task)
+    try {
+      await sessions.announce(session)
+      const reply = await sessions.reply(session)
+      task.done = this.run(session, request, runId, controller.signal).catch(reportUnexpectedError)
+      return reply
+    } catch (error) {
+      this.tasks.delete(session.id)
+      runs.release(runId)
+      throw error
+    }
   }
 
   /** Starts Planning again with the method that is selected now. */
@@ -206,34 +214,28 @@ export class PlanningWorkflow {
   }
 
   async recordPlan(conversation: Conversation): Promise<void> {
-    const turn = conversation.turns.at(-1)
-    const { workItemId } = conversation
-    if (
-      !workItemId ||
-      !isPlanningConversation(conversation) ||
-      turn?.status !== 'completed' ||
-      turn.runId
-    )
-      return
-    const payload = turn.implementationPlan ?? extractImplementationPlan(turn.assistantText)
-    if (payload)
-      await this.recordOnce(workItemId, `${turn.id}:implementation_plan_ready`, {
-        type: 'implementation_plan_ready',
-        description: 'Implementation Plan is ready.',
-        conversationTurnId: turn.id,
-        payload
-      })
+    const plan = extractPlanTimelineEntry(conversation)
+    if (plan) await this.recordOnce(plan.workItemId, plan.key, plan.entry)
+  }
+
+  /** Pure helper for single-pass startup recovery; returns `item` unchanged if already recorded. */
+  applyPlanToWorkItem(item: WorkItemData, conversation: Conversation): WorkItemData {
+    const plan = extractPlanTimelineEntry(conversation)
+    if (!plan || plan.workItemId !== item.id) return item
+    this.recorded.add(plan.key)
+    return appendIfMissing(item, plan.entry)
+  }
+
+  /** Pure helper for single-pass startup recovery; returns `item` unchanged if not pending. */
+  recoverInterruptedWorkItem(item: WorkItemData): WorkItemData {
+    if (!isPlanningEstimatePending(item)) return item
+    return appendIfMissing(item, interruptedPlanningEntry)
   }
 
   /** Reports estimates that were running when the application closed as failed. */
   async recoverInterrupted(items: readonly WorkItemData[]): Promise<void> {
     for (const item of items)
-      if (isPlanningEstimatePending(item))
-        await this.record(item.id, {
-          type: 'planning_failed',
-          description: 'Planning interrupted by application restart.',
-          payload: { message: 'Start planning again to retry the difficulty estimate.' }
-        })
+      if (isPlanningEstimatePending(item)) await this.record(item.id, interruptedPlanningEntry)
   }
 
   private async bind(workItemId: string): Promise<RuntimeConversation> {
@@ -387,14 +389,48 @@ export class PlanningWorkflow {
   /** Adds an entry unless an earlier session of the application already recorded it. */
   private async record(workItemId: string, entry: WorkItemTimelineEntryInput): Promise<void> {
     const { store, sessions } = this.context
-    await store.updateItem(workItemId, (item) =>
-      item.timeline.some((existing) => reportsSame(entry, existing))
-        ? item
-        : appendToTimeline(item, entry)
-    )
+    await store.updateItem(workItemId, (item) => appendIfMissing(item, entry))
     if (entry.type === 'planning_failed' || entry.type === 'planning_requested')
       await sessions.announceWhere((conversation) => conversation.workItemId === workItemId)
   }
+}
+
+const interruptedPlanningEntry: WorkItemTimelineEntryInput = {
+  type: 'planning_failed',
+  description: 'Planning interrupted by application restart.',
+  payload: { message: 'Start planning again to retry the difficulty estimate.' }
+}
+
+function extractPlanTimelineEntry(
+  conversation: Conversation
+): { workItemId: string; key: string; entry: WorkItemTimelineEntryInput } | null {
+  const turn = conversation.turns.at(-1)
+  const { workItemId } = conversation
+  if (
+    !workItemId ||
+    !isPlanningConversation(conversation) ||
+    turn?.status !== 'completed' ||
+    turn.runId
+  )
+    return null
+  const payload = turn.implementationPlan ?? extractImplementationPlan(turn.assistantText)
+  if (!payload) return null
+  return {
+    workItemId,
+    key: `${turn.id}:implementation_plan_ready`,
+    entry: {
+      type: 'implementation_plan_ready',
+      description: 'Implementation Plan is ready.',
+      conversationTurnId: turn.id,
+      payload
+    }
+  }
+}
+
+function appendIfMissing(item: WorkItemData, entry: WorkItemTimelineEntryInput): WorkItemData {
+  return item.timeline.some((existing) => reportsSame(entry, existing))
+    ? item
+    : appendToTimeline(item, entry)
 }
 
 /** Whether two entries report the same event. One Turn can report several warnings. */
