@@ -78,6 +78,7 @@ export class RuntimeConversation {
   readonly projectId: string | null
   private readonly record: ConversationRecord
   private readonly emit: ChangeListener
+  private readonly emitStream: (event: ConversationStreamEvent) => void
   /** The latest Turn that this session started. It stays readable after it finishes. */
   private turn?: ActiveTurn
   private process?: AgentRuntimeProcess
@@ -96,7 +97,7 @@ export class RuntimeConversation {
     emit: ChangeListener,
     saved?: ConversationRecord,
     initialTarget: ConversationModelTarget | null = null,
-    private readonly emitStream: (event: ConversationStreamEvent) => void = () => {}
+    emitStream: (event: ConversationStreamEvent) => void = () => {}
   ) {
     this.record = saved ?? {
       id: randomUUID(),
@@ -117,6 +118,7 @@ export class RuntimeConversation {
     this.id = this.record.id
     this.projectId = this.record.projectId
     this.emit = emit
+    this.emitStream = emitStream
   }
 
   get active(): boolean {
