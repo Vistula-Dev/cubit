@@ -49,10 +49,11 @@ export class CodexProvider implements HostedProvider {
   async inspect(signal: AbortSignal): Promise<ProviderInspection> {
     const process = await this.connect(signal)
     signal.throwIfAborted()
-    const authenticated = await process.isSignedIn(signal)
+    const { authenticated, plan } = await process.readAccount(signal)
     return {
       version: process.version,
       authenticated,
+      plan,
       models: authenticated ? await process.listModels(signal) : []
     }
   }

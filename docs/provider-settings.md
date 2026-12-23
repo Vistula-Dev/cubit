@@ -1,12 +1,12 @@
 # Provider Settings
 
-Provider Settings configures and inspects local Codex, Claude Code, Antigravity, Ollama, and
+Provider Settings configures and inspects local Codex, Claude Code, Antigravity, OpenCode, Ollama, and
 LM Studio installations. It also owns the runtime processes it starts and connects Agent Runtimes
 to Project Conversations and Agent Runs.
 
 ## What is implemented
 
-Codex, Claude Code, Antigravity, Ollama, and LM Studio have independent executable paths, enabled
+Codex, Claude Code, Antigravity, OpenCode, Ollama, and LM Studio have independent executable paths, enabled
 states, and provider options. Leaving an executable blank lets the main process search `PATH`
 and common installation locations; the executable picker returns only the selected path.
 On Windows, Cubit resolves Codex npm launchers to the native executable and launches it directly.
@@ -106,6 +106,15 @@ via `session/cancel`. Permissions are enforced against the active sandbox and wo
 native skills are discovered from project and global Antigravity directories, and raw RPC error
 messages are never forwarded to the renderer.
 
+## OpenCode flow
+
+The main process starts `opencode acp` and speaks ACP over stdio via `AcpClient`. Each Thread is an
+OpenCode session and each Turn is one `session/prompt`. Models come from `opencode models`. They
+have no reasoning efforts and no allowance. Cubit sets `OPENCODE_CONFIG_CONTENT` so that edits,
+shell commands, web fetches and access outside the directory all ask first, and it answers those
+requests through the same sandbox and approval rules as the other runtimes. See
+`docs/specs/opencode-provider.md` for the full mapping.
+
 ## Ollama flow
 
 The main process checks `http://127.0.0.1:<port>/api/tags`. If that fails and Start
@@ -174,15 +183,15 @@ provider connection.
 
 ## Where the code lives
 
-| Path                                                                 | Responsibility                                               |
-| -------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `src/shared/providers.ts`, `src/preload/index.ts`                    | Validated IPC contract and the narrow renderer bridge        |
-| `src/main/providers/`                                                | Provider settings, discovery, health, updates, and processes |
-| `src/main/providers/codex/`, `claudeCode/`, `antigravity/`, `local/` | What is specific to one provider                             |
-| `src/main/conversations/`                                            | Conversations, Turns, permissions, and difficulty estimates  |
-| `src/renderer/src/components/settings/ProviderSettings.tsx`          | Provider settings and diagnostics                            |
-| `src/renderer/src/components/conversations/`                         | Timeline, composer, and the actions of each stage            |
-| `tests/main/providers/`                                              | Security-boundary, protocol, and process-lifecycle tests     |
+| Path                                                                              | Responsibility                                               |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `src/shared/providers.ts`, `src/preload/index.ts`                                 | Validated IPC contract and the narrow renderer bridge        |
+| `src/main/providers/`                                                             | Provider settings, discovery, health, updates, and processes |
+| `src/main/providers/codex/`, `claudeCode/`, `antigravity/`, `openCode/`, `local/` | What is specific to one provider                             |
+| `src/main/conversations/`                                                         | Conversations, Turns, permissions, and difficulty estimates  |
+| `src/renderer/src/components/settings/ProviderSettings.tsx`                       | Provider settings and diagnostics                            |
+| `src/renderer/src/components/conversations/`                                      | Timeline, composer, and the actions of each stage            |
+| `tests/main/providers/`                                                           | Security-boundary, protocol, and process-lifecycle tests     |
 
 ## How to test it
 

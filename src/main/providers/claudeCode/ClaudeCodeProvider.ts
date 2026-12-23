@@ -34,14 +34,14 @@ export class ClaudeCodeProvider implements HostedProvider {
   }
 
   async inspect(signal: AbortSignal): Promise<ProviderInspection> {
-    const { version, authenticated } = await readClaudeCodeStatus(
+    const status = await readClaudeCodeStatus(
       requireExecutable(this.host.runtime),
       this.environment(),
       signal
     )
-    if (!authenticated) return { version, authenticated, models: [] }
+    if (!status.authenticated) return { ...status, models: [] }
     await this.connect()
-    return { version, authenticated, models: claudeCodeModels }
+    return { ...status, models: claudeCodeModels }
   }
 
   readAllowance(signal: AbortSignal): Promise<Allowance | null> {

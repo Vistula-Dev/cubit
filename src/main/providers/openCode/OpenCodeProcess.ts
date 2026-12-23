@@ -1,0 +1,247 @@
+import { randomUUID } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { UserFacingError } from '../../UserFacingError.ts'
+import { AcpClient, type AcpIncomingMessage } from '../acp/AcpClient.ts'
+import { buildAcpPrompt } from '../acp/acpPrompt.ts'
+import type {
+  OpenedThread,
+  OpenThreadRequest,
+  RuntimeSandbox,
+  StartedTurn,
+  StartTurnRequest
+} from '../AgentRuntimeProcess.ts'
+import { listClaudeSkills } from '../claudeCode/claudeCodeSkills.ts'
+import { RuntimeAdapter } from '../RuntimeAdapter.ts'
+import type { RuntimeSkill } from '../runtimeMessages.ts'
+import { OpenCodeTurn } from './OpenCodeTurn.ts'
+import {
+  acpInitializeSchema,
+  acpPermissionRequestSchema,
+  acpSessionSchema,
+  acpSessionUpdateSchema
+} from './openCodeProtocol.ts'
+
+const requestTimeoutMs = 30_000
+
+interface OpenCodeThread {
+  id: string
+  cwd: string
+  sandbox: RuntimeSandbox
+  /** Sent once, ahead of the first prompt of a new session; resumed sessions already hold them. */
+  instructions?: string
+  /** The model that the open session uses, once Cubit selected one. */
+  model?: string
+  turn?: OpenCodeTurn
+}
+
+export interface OpenCodeProcessOptions {
+  executable: string
+  args?: string[]
+  env: NodeJS.ProcessEnv
+}
+
+/**
+ * Translates OpenCode for Cubit over one `opencode acp` process. Each Thread is an OpenCode
+ * session and each Turn is one ACP `session/prompt`.
+ */
+export class OpenCodeProcess extends RuntimeAdapter {
+  /** Known once the process is connected. */
+  version: string | null = null
+  private readonly options: OpenCodeProcessOptions
+  private readonly threads = new Map<string, OpenCodeThread>()
+  private client?: Promise<AcpClient>
+
+  constructor(options: OpenCodeProcessOptions) {
+    super()
+    this.options = options
+  }
+
+  // The ACP process starts on demand, also again after it exited.
+  get running(): boolean {
+    return !this.stopped
+  }
+
+  get busy(): boolean {
+    return [...this.threads.values()].some(({ turn }) => turn?.active)
+  }
+
+  /** Starts `opencode acp` once and completes the ACP handshake. */
+  connect(signal?: AbortSignal): Promise<AcpClient> {
+    this.client ??= this.launch(signal).catch((error: unknown) => {
+      this.client = undefined
+      throw error
+    })
+    return this.client
+  }
+
+  async openThread(request: OpenThreadRequest, signal?: AbortSignal): Promise<OpenedThread> {
+    this.assertUsable(signal)
+    const { cwd, sandbox, developerInstructions, threadId } = request
+    const existing = threadId ? this.threads.get(threadId) : undefined
+    if (existing?.turn?.active)
+      throw new UserFacingError('OpenCode Thread already has an active Turn.')
+    // A session this process already opened needs no resume.
+    if (existing) {
+      Object.assign(existing, { cwd, sandbox })
+      return { id: existing.id, cwd }
+    }
+    const id = await this.openSession(threadId, cwd, signal)
+    this.threads.set(id, {
+      id,
+      cwd,
+      sandbox,
+      instructions: threadId ? undefined : developerInstructions
+    })
+    return { id, cwd }
+  }
+
+  async startTurn(request: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn> {
+    this.assertUsable(signal)
+    const thread = this.threads.get(request.threadId)
+    if (!thread) throw new UserFacingError('OpenCode Thread is not open.')
+    if (thread.turn?.active)
+      throw new UserFacingError('OpenCode Thread already has an active Turn.')
+    const client = await this.connect(signal)
+    if (request.model && request.model !== thread.model) {
+      await client.request(
+        'session/set_model',
+        { sessionId: thread.id, modelId: request.model },
+        z.unknown(),
+        requestTimeoutMs,
+        signal
+      )
+      thread.model = request.model
+    }
+    const prompt = buildAcpPrompt(
+      // OpenCode loads skills by name; their files may lie outside the workspace it may read.
+      request.input.map((item) => (item.type === 'skill' ? { ...item, path: undefined } : item)),
+      thread.instructions,
+      request.outputSchema
+    )
+    thread.instructions = undefined
+    const turn = new OpenCodeTurn({
+      client,
+      sessionId: thread.id,
+      turnId: randomUUID(),
+      cwd: thread.cwd,
+      sandbox: request.sandbox ?? thread.sandbox,
+      prompt,
+      structuredOutput: Boolean(request.outputSchema),
+      emit: (message) => this.emit(message)
+    })
+    thread.turn = turn
+    return { id: turn.id, status: 'inProgress' }
+  }
+
+  async interruptTurn(threadId: string, turnId: string): Promise<void> {
+    this.assertUsable()
+    const turn = this.threads.get(threadId)?.turn
+    if (turn?.id === turnId) turn.interrupt()
+  }
+
+  async closeThread(threadId: string): Promise<void> {
+    this.assertUsable()
+    if (!this.threads.get(threadId)?.turn?.active) this.threads.delete(threadId)
+  }
+
+  /** OpenCode loads the same personal and project `.claude/skills` as Claude Code. */
+  async listSkills(cwd: string): Promise<RuntimeSkill[]> {
+    this.assertUsable()
+    return listClaudeSkills(cwd, join(homedir(), '.claude'))
+  }
+
+  approve(id: number | string): void {
+    this.respond(id, true)
+  }
+
+  decline(id: number | string): void {
+    this.respond(id, false)
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true
+    for (const { turn } of this.threads.values()) turn?.stop()
+    this.threads.clear()
+    const client = await this.client?.catch(() => undefined)
+    await client?.stop()
+  }
+
+  private async launch(signal?: AbortSignal): Promise<AcpClient> {
+    const client = new AcpClient({
+      name: 'OpenCode',
+      executable: this.options.executable,
+      args: this.options.args ?? ['acp'],
+      env: this.options.env,
+      cwd: homedir(),
+      onMessage: (message) => this.receive(message),
+      // Its pending prompts reject, which fails their Turns. Sessions resume in a new process.
+      onExit: () => {
+        this.client = undefined
+        this.threads.clear()
+      }
+    })
+    try {
+      const { agentInfo } = await client.request(
+        'initialize',
+        { protocolVersion: 1, clientCapabilities: {} },
+        acpInitializeSchema,
+        requestTimeoutMs,
+        signal
+      )
+      this.version = agentInfo?.version ?? null
+      return client
+    } catch (error) {
+      await client.stop()
+      throw error
+    }
+  }
+
+  /** Resumes the given session, or creates one, and returns its id. */
+  private async openSession(
+    resumed: string | undefined,
+    cwd: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const client = await this.connect(signal)
+    const params = { cwd, mcpServers: [] }
+    if (!resumed) {
+      const session = await client.request(
+        'session/new',
+        params,
+        acpSessionSchema,
+        requestTimeoutMs,
+        signal
+      )
+      return session.sessionId
+    }
+    await client.request(
+      'session/resume',
+      { sessionId: resumed, ...params },
+      z.unknown(),
+      requestTimeoutMs,
+      signal
+    )
+    return resumed
+  }
+
+  private receive({ method, id, params }: AcpIncomingMessage): boolean {
+    if (method === 'session/update') {
+      const parsed = acpSessionUpdateSchema.safeParse(params)
+      if (parsed.success) this.threads.get(parsed.data.sessionId)?.turn?.update(parsed.data.update)
+      return true
+    }
+    if (method !== 'session/request_permission' || id === undefined) return false
+    const parsed = acpPermissionRequestSchema.safeParse(params)
+    const turn = parsed.success && this.threads.get(parsed.data.sessionId)?.turn
+    // Without an active Turn, the client declines the request as unsupported.
+    if (!turn || !turn.active) return false
+    turn.requestPermission(id, parsed.data)
+    return true
+  }
+
+  private respond(id: number | string, allow: boolean): void {
+    for (const { turn } of this.threads.values()) if (turn?.respond(String(id), allow)) return
+  }
+}

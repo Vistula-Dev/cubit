@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { AntigravityProcess } from '../../../src/main/providers/antigravity/AntigravityProcess.ts'
+import { acpPermissionOutcome } from '../../../src/main/providers/acp/acpPermissionOutcome.ts'
 import {
-  acpPermissionOutcome,
   extractCommandActions,
   type TrackedAcpToolCall
 } from '../../../src/main/providers/antigravity/antigravityItems.ts'
@@ -903,18 +903,15 @@ test('extractCommandActions classifies directory listing tools as listFiles', ()
 })
 
 test('allowing a request once never picks a lasting permission or a rejection', () => {
-  const request = (...kinds: string[]): Parameters<typeof acpPermissionOutcome>[0] => ({
-    sessionId: 'session',
-    toolCall: { toolCallId: 'tool' },
-    options: kinds.map((kind) => ({ optionId: kind, name: kind, kind }))
-  })
+  const options = (...kinds: string[]): Parameters<typeof acpPermissionOutcome>[0] =>
+    kinds.map((kind) => ({ optionId: kind, kind }))
   const cancelled = { outcome: { outcome: 'cancelled' } }
   assert.deepEqual(
-    acpPermissionOutcome(request('reject_once', 'allow_always', 'allow_once'), true),
+    acpPermissionOutcome(options('reject_once', 'allow_always', 'allow_once'), true),
     {
       outcome: { outcome: 'selected', optionId: 'allow_once' }
     }
   )
-  assert.deepEqual(acpPermissionOutcome(request('reject_once', 'allow_always'), true), cancelled)
-  assert.deepEqual(acpPermissionOutcome(request('allow_once'), false), cancelled)
+  assert.deepEqual(acpPermissionOutcome(options('reject_once', 'allow_always'), true), cancelled)
+  assert.deepEqual(acpPermissionOutcome(options('allow_once'), false), cancelled)
 })

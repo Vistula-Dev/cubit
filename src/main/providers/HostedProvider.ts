@@ -15,6 +15,8 @@ export interface ProviderHost {
 export interface ProviderInspection {
   version: string | null
   authenticated: boolean
+  /** The subscription plan, where the CLI reports one. */
+  plan?: string | null
   /** Empty until the user is signed in. */
   models: ProviderModel[]
 }

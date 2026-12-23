@@ -287,15 +287,3 @@ export function permissionPathsOutsideWorkspace(
     (targetPath) => !isInsideWorkspace(cwd, targetPath)
   )
 }
-
-/** Answers a request once. Without a matching option it is cancelled, never answered otherwise. */
-export function acpPermissionOutcome(
-  request: AcpPermissionRequest,
-  allow: boolean
-): { outcome: { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' } } {
-  const kind = allow ? 'allow_once' : 'reject_once'
-  const option = request.options.find((entry) => entry.kind === kind)
-  return {
-    outcome: option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' }
-  }
-}

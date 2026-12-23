@@ -37,7 +37,9 @@ export async function configureFakeCodex(userData: string): Promise<void> {
         codex: config(true, executable),
         ollama: config(false),
         lmstudio: { ...config(false), port: 1234 }
-      }
+      },
+      // Tests that do not cover model recommendations start with the prompt already answered.
+      'models.recommendationKey': 'codex:unknown'
     })
   )
 }

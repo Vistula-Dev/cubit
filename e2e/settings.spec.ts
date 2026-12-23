@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { providerNames } from '../src/shared/providers'
 import { restoreProjectConversation } from './support/restoreProjectConversation'
 import { app, closeApp, launchApp, page, test } from './support/app'
 import { createAndOpenProject } from './support/steps'
@@ -278,4 +279,62 @@ test('provider settings show remaining quota, keep drafts between providers, and
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'provider-settings.png')
   })
+})
+
+test('recommended models are offered once for connected providers and fill only empty steps', async () => {
+  const manual = { providerId: 'codex', modelId: 'text-model', effort: null } as const
+  await page.evaluate(
+    (review) =>
+      window.api.settings.request({
+        action: 'patch',
+        patch: { 'models.recommendationKey': null, 'review.target': review }
+      }),
+    manual
+  )
+  const dialog = page.getByRole('dialog', { name: 'Recommended models', exact: true })
+  await expect(dialog).toBeVisible({ timeout: 20_000 })
+  const rows = dialog.getByRole('list', { name: 'Recommended models' }).getByRole('listitem')
+  await expect(rows).toHaveCount(9)
+  await expect(rows.filter({ hasText: 'Implementation model' })).toContainText(
+    'Fake Model · Codex · high effort'
+  )
+  await expect(rows.filter({ hasText: 'Review model' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  const { settings } = await page.evaluate(() => window.api.settings.request({ action: 'state' }))
+  expect(settings['implementation.target']).toEqual({
+    providerId: 'codex',
+    modelId: 'fake-model',
+    effort: 'high'
+  })
+  expect(settings['git.commitMessageTarget']?.effort).toBe('low')
+  expect(settings['review.target']).toEqual(manual)
+  expect(settings['models.recommendationKey']).toBe('codex:unknown')
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('tab', { name: 'Agents', exact: true }).click()
+  await modal.getByRole('button', { name: 'Use recommended models', exact: true }).click()
+  await expect(dialog.getByText(/Every step already has a model/)).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled()
+})
+
+test('every provider card opens its connection settings without logging an app error', async () => {
+  const appErrors = async (): Promise<number> =>
+    (await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))).reports
+      .filter(({ trigger }) => trigger === 'app-error')
+      .reduce((total, { occurrences }) => total + occurrences, 0)
+  const before = await appErrors()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
+  for (const name of Object.values(providerNames)) {
+    await modal.getByRole('tab', { name, exact: true }).click()
+    const panel = modal.getByRole('tabpanel', { name, exact: true })
+    await panel.getByText('Connection settings', { exact: true }).click()
+    await expect(panel.getByRole('textbox', { name: 'Executable path', exact: true })).toBeVisible()
+  }
+  // A render crash blanks the window and is recorded by Diagnostics as an app error.
+  expect(await appErrors()).toBe(before)
+  await page.keyboard.press('Escape')
 })

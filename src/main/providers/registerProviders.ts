@@ -3,7 +3,7 @@ import { open } from 'node:fs/promises'
 import { z } from 'zod'
 import {
   hostedHomeDescriptions,
-  isHostedProvider,
+  hasProviderHome,
   providerIds,
   providerRequestSchema,
   type ProviderId,
@@ -103,7 +103,7 @@ async function runProviderCommand(
       return
     }
     case 'selectHome': {
-      if (!isHostedProvider(id))
+      if (!hasProviderHome(id))
         throw new UserFacingError('This provider has no home directory to choose.')
       const home = await selectPath(window, `Choose ${hostedHomeDescriptions[id]}`, 'openDirectory')
       if (home) await store.configure(id, { ...store.config(id), home })

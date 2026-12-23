@@ -8,6 +8,7 @@ import type {
   StartedTurn,
   StartTurnRequest
 } from '../AgentRuntimeProcess.ts'
+import type { ProviderInspection } from '../HostedProvider.ts'
 import { OwnedProcess, type OwnedProcessOptions } from '../OwnedProcess.ts'
 import {
   accountSchema,
@@ -85,7 +86,9 @@ export class CodexProcess implements AgentRuntimeProcess {
     return authUrl
   }
 
-  async isSignedIn(signal: AbortSignal): Promise<boolean> {
+  async readAccount(
+    signal: AbortSignal
+  ): Promise<Pick<ProviderInspection, 'authenticated' | 'plan'>> {
     const { account, requiresOpenaiAuth } = await this.rpc.request(
       'account/read',
       {},
@@ -93,7 +96,7 @@ export class CodexProcess implements AgentRuntimeProcess {
       requestTimeoutMs,
       signal
     )
-    return !!account || !requiresOpenaiAuth
+    return { authenticated: !!account || !requiresOpenaiAuth, plan: account?.planType }
   }
 
   listModels(signal: AbortSignal): Promise<ProviderModel[]> {

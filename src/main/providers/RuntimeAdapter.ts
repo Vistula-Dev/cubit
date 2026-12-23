@@ -30,7 +30,7 @@ export abstract class RuntimeAdapter implements AgentRuntimeProcess {
     return () => this.listeners.delete(listener)
   }
 
-  // Both adapted runtimes start agents through a tool of their own.
+  // Adapted runtimes start agents through a tool of their own.
   async supportsDelegation(): Promise<boolean> {
     return true
   }
