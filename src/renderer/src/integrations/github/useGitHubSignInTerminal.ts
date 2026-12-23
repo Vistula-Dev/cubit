@@ -2,14 +2,14 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { terminalOptions } from '../../models/terminalOptions'
-import { useSettings } from '../../utils/useSettings'
+import { useSettings } from '../../components/workbench/useSettings'
 
 export function useGitHubSignInTerminal(onFinished: () => void): {
   host: React.RefObject<HTMLDivElement | null>
-  error: string
+  error: string | null
 } {
   const host = useRef<HTMLDivElement>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const {
     reply: { settings }
   } = useSettings()
@@ -54,24 +54,23 @@ export function useGitHubSignInTerminal(onFinished: () => void): {
     void (async () => {
       try {
         const reply = await request({ action: 'githubSignIn' })
-        if (!reply.ok || !reply.sessionId)
-          throw new Error(reply.ok ? 'Could not start GitHub sign-in.' : reply.error)
+        if (!reply.ok) {
+          if (!disposed) setError(reply.error)
+          return
+        }
         sessionId = reply.sessionId
         if (disposed) {
           await request({ action: 'close', sessionId })
           return
         }
         const attached = await request({ action: 'attach', sessionId })
-        if (!attached.ok) throw new Error(attached.error)
+        if (disposed) return
+        if (!attached.ok) return setError(attached.error)
         fit()
         terminal.focus()
-      } catch (error) {
+      } catch {
         if (!disposed)
-          setError(
-            error instanceof Error
-              ? error.message
-              : 'Could not start GitHub sign-in. Check that GitHub CLI is installed and retry.'
-          )
+          setError('Could not start GitHub sign-in. Check that GitHub CLI is installed and retry.')
       }
     })()
     return () => {

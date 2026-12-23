@@ -1,15 +1,16 @@
-import { randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
-import { basename, join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
+import { errorCode } from '../errorCode.ts'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { ZodType } from 'zod'
-import type { PersistenceSchemaVersion } from './schemas'
+import type { PersistenceSchemaVersion } from './schemas.ts'
+import { writeFileAtomically } from './writeFileAtomically.ts'
 
 export type PersistenceError =
-  | { code: 'corrupt'; message: string }
+  | { code: 'read_failed'; message: string; cause?: unknown }
+  | { code: 'corrupt'; message: string; cause?: unknown }
   | { code: 'incompatible'; message: string }
-  | { code: 'invalid'; message: string }
-  | { code: 'write_failed'; message: string }
+  | { code: 'invalid'; message: string; cause?: unknown }
+  | { code: 'write_failed'; message: string; cause?: unknown }
 
 export type PersistenceResult<T> = { ok: true; value: T } | { ok: false; error: PersistenceError }
 
@@ -41,22 +42,26 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     try {
       text = await readFile(this.path, 'utf8')
     } catch (error) {
-      if (isMissingFile(error)) return { ok: true, value: defaultValue }
-      return { ok: false, error: { code: 'corrupt', message: 'Could not read persisted data.' } }
+      if (errorCode(error) === 'ENOENT') return { ok: true, value: defaultValue }
+      return { ok: false, error: readFailure(error) }
     }
 
     let document: unknown
     try {
       document = JSON.parse(text)
-    } catch {
-      return { ok: false, error: { code: 'corrupt', message: 'Persisted data is not valid JSON.' } }
+    } catch (cause) {
+      return {
+        ok: false,
+        error: { code: 'corrupt', message: 'Persisted data is not valid JSON.', cause }
+      }
     }
 
-    if (
-      !isRecord(document) ||
-      !isSchemaVersion(document.schemaVersion) ||
-      !isCurrentSchemaVersion(document.schemaVersion, this.schemaVersion)
-    ) {
+    if (!isRecord(document) || !isSchemaVersion(document.schemaVersion))
+      return {
+        ok: false,
+        error: { code: 'corrupt', message: 'Persisted data has no valid schema version.' }
+      }
+    if (!isCurrentSchemaVersion(document.schemaVersion, this.schemaVersion)) {
       return {
         ok: false,
         error: {
@@ -69,67 +74,39 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     const result = this.schema.safeParse(document)
     return result.success
       ? { ok: true, value: result.data }
-      : { ok: false, error: { code: 'invalid', message: 'Persisted data has an invalid shape.' } }
+      : {
+          ok: false,
+          error: {
+            code: 'invalid',
+            message: 'Persisted data has an invalid shape.',
+            cause: result.error
+          }
+        }
   }
 
   async write(document: T): Promise<PersistenceResult<void>> {
-    if (!hasCurrentSchemaVersion(document, this.schemaVersion)) {
-      return {
-        ok: false,
-        error: {
-          code: 'incompatible',
-          message: 'Refusing to overwrite persisted data with an unsupported schema version.'
-        }
-      }
-    }
-
     const savedDocument = {
       ...document,
       savedAt: new Date().toISOString(),
       schemaVersion: this.schemaVersion
     }
-    if (!this.schema.safeParse(savedDocument).success) {
+    const { error: cause } = this.schema.safeParse(savedDocument)
+    if (cause) {
       return {
         ok: false,
-        error: { code: 'invalid', message: 'Refusing to write an invalid document.' }
+        error: { code: 'invalid', message: 'Refusing to write an invalid document.', cause }
       }
     }
 
-    const temporaryPath = join(this.directory, `.${basename(this.filename)}.${randomUUID()}.tmp`)
     try {
-      await mkdir(this.directory, { recursive: true })
       const existingVersionError = await this.getExistingVersionError()
       if (existingVersionError) return { ok: false, error: existingVersionError }
-      const file = await open(temporaryPath, 'wx')
-      try {
-        await file.writeFile(JSON.stringify(savedDocument))
-        await file.sync()
-      } finally {
-        await file.close()
-      }
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await rename(temporaryPath, this.path)
-          break
-        } catch (error) {
-          if (
-            process.platform !== 'win32' ||
-            attempt >= 5 ||
-            !isRecord(error) ||
-            typeof error.code !== 'string' ||
-            !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)
-          )
-            throw error
-          // Windows can briefly lock the destination while another process reads it.
-          await delay(20 * (attempt + 1))
-        }
-      }
+      await writeFileAtomically(this.path, JSON.stringify(savedDocument))
       return { ok: true, value: undefined }
-    } catch {
-      await rm(temporaryPath, { force: true }).catch(() => undefined)
+    } catch (cause) {
       return {
         ok: false,
-        error: { code: 'write_failed', message: 'Could not save persisted data.' }
+        error: { code: 'write_failed', message: 'Could not save persisted data.', cause }
       }
     }
   }
@@ -143,9 +120,7 @@ export class AtomicJsonFile<T extends VersionedDocument> {
     try {
       text = await readFile(this.path, 'utf8')
     } catch (error) {
-      return isMissingFile(error)
-        ? undefined
-        : { code: 'corrupt', message: 'Could not read persisted data.' }
+      return errorCode(error) === 'ENOENT' ? undefined : readFailure(error)
     }
 
     try {
@@ -159,14 +134,14 @@ export class AtomicJsonFile<T extends VersionedDocument> {
             code: 'incompatible',
             message: 'Refusing to overwrite persisted data with an unsupported schema version.'
           }
-    } catch {
-      return { code: 'corrupt', message: 'Persisted data is not valid JSON.' }
+    } catch (cause) {
+      return { code: 'corrupt', message: 'Persisted data is not valid JSON.', cause }
     }
   }
 }
 
-function isMissingFile(error: unknown): error is NodeJS.ErrnoException {
-  return isRecord(error) && error.code === 'ENOENT'
+function readFailure(cause: unknown): PersistenceError {
+  return { code: 'read_failed', message: 'Could not read persisted data.', cause }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -190,15 +165,4 @@ function isCurrentSchemaVersion(
   schemaVersion: PersistenceSchemaVersion
 ): boolean {
   return version.major === schemaVersion.major && version.minor === schemaVersion.minor
-}
-
-function hasCurrentSchemaVersion(
-  document: unknown,
-  schemaVersion: PersistenceSchemaVersion
-): boolean {
-  return (
-    isRecord(document) &&
-    isSchemaVersion(document.schemaVersion) &&
-    isCurrentSchemaVersion(document.schemaVersion, schemaVersion)
-  )
 }

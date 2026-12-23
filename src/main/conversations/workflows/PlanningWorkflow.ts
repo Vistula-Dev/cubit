@@ -1,0 +1,411 @@
+import { latestTimelineEntry } from '../../../shared/workItems/workItemTimeline.ts'
+import { randomUUID } from 'node:crypto'
+import {
+  conversationTitleFromPrompt,
+  type Conversation,
+  type OpenConversationReply,
+  type ConversationRequest
+} from '../../../shared/conversations.ts'
+import { executionInputContext, type ExecutionInput } from '../../../shared/ideas/executionInput.ts'
+import {
+  extractImplementationPlan,
+  isPlanningEstimatePending
+} from '../../../shared/workItems/planning.ts'
+import type { WorkItemData } from '../../../shared/projects.ts'
+import type { ProviderId } from '../../../shared/providers.ts'
+import { emptySkillMethod } from '../../../shared/skillMethods.ts'
+import type { WorkItemTimelineEntryInput } from '../../../shared/workItems/workItemTimeline.ts'
+import {
+  buildPlanningConversationPrompt,
+  planningConversationInstructions
+} from '../prompts/planningConversationPrompt.ts'
+import { repositoryStatus } from '../../repository/workspaceChanges.ts'
+import { UserFacingError, reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
+import { appendToTimeline } from '../../workItems/WorkItemRuns.ts'
+import { newWorkItem, nextOrdering } from '../../workItems/workItemCommands.ts'
+import { canRestartMethod } from '../ConversationMethods.ts'
+import { isPlanningConversation, replaceRecord, toRecord } from '../conversationRecords.ts'
+import type { RuntimeConversation } from '../RuntimeConversation.ts'
+import { SkillMethodError } from '../skills/SkillMethodError.ts'
+import type { WorkflowContext } from './WorkflowContext.ts'
+
+type StartRequest = Omit<Extract<ConversationRequest, { action: 'startPlanning' }>, 'action'>
+
+interface PlanningTask {
+  controller: AbortController
+  done: Promise<void>
+  /** Where the difficulty estimate runs, until it is ready. */
+  estimatesOn?: ProviderId
+}
+
+/** Binds Conversations to Work Items and runs the Planning Stage. */
+export class PlanningWorkflow {
+  private readonly tasks = new Map<string, PlanningTask>()
+  private readonly recorded = new Set<string>()
+  private readonly context: WorkflowContext
+
+  constructor(context: WorkflowContext) {
+    this.context = context
+  }
+
+  /** Whether an estimate or the first Planning Turn is in progress. */
+  isStarting(conversationId: string): boolean {
+    return this.tasks.has(conversationId)
+  }
+
+  assertNotStarting(conversationId: string): void {
+    if (this.isStarting(conversationId)) throw new UserFacingError('Planning is already starting.')
+  }
+
+  cancel(conversationId: string): void {
+    this.tasks.get(conversationId)?.controller.abort()
+  }
+
+  cancelAll(): void {
+    for (const { controller } of this.tasks.values()) controller.abort()
+  }
+
+  /** Ends the estimates of the Codex process that exited, which would otherwise time out. */
+  codexExited(): void {
+    for (const { controller, estimatesOn } of this.tasks.values())
+      if (estimatesOn === 'codex') controller.abort()
+  }
+
+  async flush(): Promise<void> {
+    await Promise.all([...this.tasks.values()].map(({ done }) => done))
+  }
+
+  /** Creates a Work Item from a Conversation and one of its completed designs. */
+  async promote(conversationId: string, turnId: string): Promise<OpenConversationReply> {
+    const { sessions, store, directories } = this.context
+    const conversation = sessions.require(conversationId).projection()
+    const { projectId } = conversation
+    if (!projectId)
+      throw new UserFacingError(
+        'Idea discovery cannot be promoted directly. Review its specification first.'
+      )
+    if (conversation.workItemId)
+      throw new UserFacingError('Conversation is already bound to a Work Item.')
+    const objective = conversation.turns[0]?.messages.find(({ role }) => role === 'user')
+    const turn = conversation.turns.find(({ id }) => id === turnId)
+    const design = turn?.messages.find(({ role }) => role === 'assistant')
+    if (!objective || turn?.status !== 'completed' || !design?.content.trim())
+      throw new UserFacingError('Choose a completed assistant design.')
+    const dirtyFiles = await repositoryStatus(await directories.forConversation(conversation))
+    const workItemId = randomUUID()
+    const promoted = {
+      ...toRecord(conversation),
+      workItemId,
+      updatedAt: new Date().toISOString()
+    }
+    await store.update((state) => {
+      if (!state.projects.some(({ id }) => id === projectId))
+        throw new UserFacingError('Project was not found.')
+      if (state.conversations.find(({ id }) => id === conversationId)?.workItemId)
+        throw new UserFacingError('Conversation is already bound to a Work Item.')
+      const item = newWorkItem(
+        {
+          id: workItemId,
+          projectId,
+          name: conversationTitleFromPrompt(objective.content),
+          description: `## Objective\n\n${objective.content}\n\n## Design\n\n${design.content}`,
+          assistanceMode: true,
+          ordering: nextOrdering(state.workItems.filter((other) => other.projectId === projectId)),
+          promotion: {
+            sourceConversationId: conversation.id,
+            sourceObjectiveMessageId: objective.id,
+            sourceDesignMessageId: design.id,
+            dirtyFiles,
+            planningResult: { content: design.content, acceptedAt: null }
+          }
+        },
+        'Work Item promoted from Conversation.'
+      )
+      return {
+        ...state,
+        conversations: replaceRecord(state.conversations, promoted),
+        workItems: [...state.workItems, item]
+      }
+    })
+    const session = sessions.add(sessions.create(projectId, promoted))
+    await sessions.announce(session)
+    return sessions.reply(session)
+  }
+
+  /**
+   * Estimates the difficulty and opens the Planning Conversation in the background. A restart
+   * already holds the Conversation, so only then may it be changing.
+   */
+  async start(request: StartRequest, restarting = false): Promise<OpenConversationReply> {
+    const { models, sessions, runs } = this.context
+    models.require(request.estimateTarget)
+    models.require(request.planningTarget)
+    const session = await this.bind(request.workItemId)
+    if (
+      session.active ||
+      this.isStarting(session.id) ||
+      (!restarting && sessions.isChanging(session.id))
+    )
+      throw new UserFacingError('Planning is already starting.')
+    const runId = randomUUID()
+    await runs.claimFor(runId, async () => {
+      await session.selectTarget(request.planningTarget)
+      await this.record(request.workItemId, {
+        type: 'planning_requested',
+        description: 'Planning requested.',
+        payload: { estimateTarget: request.estimateTarget, planningTarget: request.planningTarget }
+      })
+    })
+    const controller = new AbortController()
+    const done = this.run(session, request, runId, controller.signal).catch(reportUnexpectedError)
+    this.tasks.set(session.id, {
+      controller,
+      done,
+      estimatesOn: request.estimateTarget.providerId
+    })
+    await sessions.announce(session)
+    return sessions.reply(session)
+  }
+
+  /** Starts Planning again with the method that is selected now. */
+  async restart(session: RuntimeConversation, workItemId: string): Promise<OpenConversationReply> {
+    const { store, methods } = this.context
+    const conversation = session.projection()
+    const item = await store.item(workItemId)
+    const previous = latestTimelineEntry(item.timeline, 'planning_requested')
+    if (!canRestartMethod(conversation, item) || !previous)
+      throw new SkillMethodError('Planning cannot restart at the current Stage.')
+    methods.unblock(session.id)
+    if (item.executionInput) await this.replacePlanningMethod(session, item.id, item.executionInput)
+    return this.start({ workItemId: item.id, ...previous.payload }, true)
+  }
+
+  /** Records the outcome of the latest Planning Turn in the timeline of the Work Item. */
+  async recordTurn(conversation: Conversation): Promise<void> {
+    const turn = conversation.turns.at(-1)
+    const { workItemId } = conversation
+    if (!workItemId || !isPlanningConversation(conversation) || !turn || turn.runId) return
+    await this.recordPlan(conversation)
+    if (turn.status === 'failed' || turn.status === 'interrupted')
+      await this.recordOnce(workItemId, `${turn.id}:${turn.status}`, {
+        agentRunId: turn.id,
+        type: 'planning_failed',
+        description: 'Planning conversation interrupted.',
+        payload: {
+          message: turn.error ?? 'Planning was interrupted. Continue the conversation to retry.'
+        }
+      })
+    for (const activity of turn.activities)
+      if (activity.type === 'failure' && activity.status === 'failed')
+        await this.recordOnce(workItemId, activity.id, {
+          agentRunId: turn.id,
+          type: 'planning_warning',
+          description: 'Planning agent reported a warning.',
+          payload: { message: (activity.detail || activity.title).slice(0, 300) }
+        })
+  }
+
+  async recordPlan(conversation: Conversation): Promise<void> {
+    const turn = conversation.turns.at(-1)
+    const { workItemId } = conversation
+    if (
+      !workItemId ||
+      !isPlanningConversation(conversation) ||
+      turn?.status !== 'completed' ||
+      turn.runId
+    )
+      return
+    const payload = turn.implementationPlan ?? extractImplementationPlan(turn.assistantText)
+    if (payload)
+      await this.recordOnce(workItemId, `${turn.id}:implementation_plan_ready`, {
+        type: 'implementation_plan_ready',
+        description: 'Implementation Plan is ready.',
+        conversationTurnId: turn.id,
+        payload
+      })
+  }
+
+  /** Reports estimates that were running when the application closed as failed. */
+  async recoverInterrupted(items: readonly WorkItemData[]): Promise<void> {
+    for (const item of items)
+      if (isPlanningEstimatePending(item))
+        await this.record(item.id, {
+          type: 'planning_failed',
+          description: 'Planning interrupted by application restart.',
+          payload: { message: 'Start planning again to retry the difficulty estimate.' }
+        })
+  }
+
+  private async bind(workItemId: string): Promise<RuntimeConversation> {
+    const { store, sessions } = this.context
+    const state = await store.state()
+    const item = state.workItems.find(({ id }) => id === workItemId)
+    if (!item?.assistanceMode)
+      throw new UserFacingError('Only assisted Work Items can open an implementation Conversation.')
+    const bound = state.conversations.find(
+      (record) => record.workItemId === workItemId && isPlanningConversation(record)
+    )
+    if (bound) return sessions.require(bound.id)
+    const record = {
+      ...toRecord(sessions.create(item.projectId).projection()),
+      title: item.name,
+      titleIsCustom: true,
+      workItemId,
+      purpose: 'planning' as const
+    }
+    await store.update((current) => {
+      if (!current.workItems.some(({ id, assistanceMode }) => id === workItemId && assistanceMode))
+        throw new UserFacingError('Work Item was not found.')
+      if (
+        current.conversations.some(
+          (other) => other.workItemId === workItemId && isPlanningConversation(other)
+        )
+      )
+        throw new UserFacingError('Work Item already has a Conversation.')
+      return { ...current, conversations: [...current.conversations, record] }
+    })
+    const session = sessions.add(sessions.create(record.projectId, record))
+    await sessions.announce(session)
+    return session
+  }
+
+  private async run(
+    session: RuntimeConversation,
+    request: StartRequest,
+    runId: string,
+    signal: AbortSignal
+  ): Promise<void> {
+    const { runs, sessions } = this.context
+    try {
+      await this.estimateAndSend(session, request, runId, signal)
+      if (signal.aborted) await session.stop()
+      await session.whenFinished()
+    } catch (error) {
+      await this.record(request.workItemId, {
+        type: 'planning_failed',
+        description: 'Planning could not complete.',
+        payload: {
+          message: signal.aborted
+            ? 'Planning was cancelled.'
+            : userMessage(error, 'The Planning agent could not start. Check its provider.'),
+          ...(error instanceof SkillMethodError ? { methodError: true } : {})
+        }
+      })
+    } finally {
+      this.tasks.delete(session.id)
+      runs.release(runId)
+      await sessions.announce(session)
+    }
+  }
+
+  private async estimateAndSend(
+    session: RuntimeConversation,
+    request: StartRequest,
+    runId: string,
+    signal: AbortSignal
+  ): Promise<void> {
+    const { store, directories, methods, dependencies } = this.context
+    const item = await store.item(request.workItemId)
+    const cwd = await directories.forConversation(session.projection())
+    const method = await methods.prepare(session, {
+      cwd,
+      slot: 'planning',
+      pinned: item.executionInput?.methods.planning
+    })
+    const estimate = await dependencies.estimateDifficulty(
+      {
+        cwd,
+        workItemName: item.name,
+        workItemDescription: item.description + executionInputContext(item.executionInput),
+        workItemId: item.id,
+        runId,
+        target: request.estimateTarget
+      },
+      signal
+    )
+    signal.throwIfAborted()
+    const task = this.tasks.get(session.id)
+    if (task) task.estimatesOn = undefined
+    await this.record(item.id, {
+      type: 'planning_started',
+      description: 'Difficulty estimate ready; planning conversation started.',
+      payload: estimate
+    })
+    await session.send({
+      prompt: buildPlanningConversationPrompt({
+        name: item.name,
+        description: item.description,
+        estimate,
+        initialPlan: item.promotion?.planningResult.content
+      }),
+      cwd,
+      connect: dependencies.connect,
+      ...methods.turnOptions(session, method, cwd),
+      permission: 'restricted',
+      newAttempt: true,
+      executionInput: item.executionInput,
+      promptOrigin: 'injected',
+      planningIsAbsurd: estimate.difficulty === 'absurd',
+      developerInstructions: planningConversationInstructions
+    })
+  }
+
+  /** A changed method makes a new execution input, so that earlier plans no longer match it. */
+  private async replacePlanningMethod(
+    session: RuntimeConversation,
+    workItemId: string,
+    input: ExecutionInput
+  ): Promise<void> {
+    const { store, methods, directories } = this.context
+    const planning = await methods.prepare(session, {
+      cwd: await directories.forConversation(session.projection()),
+      slot: 'planning'
+    })
+    const executionInput = {
+      ...input,
+      id: randomUUID(),
+      createdAt: new Date().toISOString(),
+      methods: { ...input.methods, planning: planning ?? emptySkillMethod('planning') }
+    }
+    await store.updateItem(workItemId, (current) => {
+      if (current.executionInput?.id !== input.id)
+        throw new SkillMethodError('The accepted Idea input changed. Retry restarting planning.')
+      return { ...current, executionInput }
+    })
+  }
+
+  private async recordOnce(
+    workItemId: string,
+    key: string,
+    entry: WorkItemTimelineEntryInput
+  ): Promise<void> {
+    if (this.recorded.has(key)) return
+    await this.record(workItemId, entry)
+    this.recorded.add(key)
+  }
+
+  /** Adds an entry unless an earlier session of the application already recorded it. */
+  private async record(workItemId: string, entry: WorkItemTimelineEntryInput): Promise<void> {
+    const { store, sessions } = this.context
+    await store.updateItem(workItemId, (item) =>
+      item.timeline.some((existing) => reportsSame(entry, existing))
+        ? item
+        : appendToTimeline(item, entry)
+    )
+    if (entry.type === 'planning_failed' || entry.type === 'planning_requested')
+      await sessions.announceWhere((conversation) => conversation.workItemId === workItemId)
+  }
+}
+
+/** Whether two entries report the same event. One Turn can report several warnings. */
+function reportsSame(
+  entry: WorkItemTimelineEntryInput,
+  existing: WorkItemData['timeline'][number]
+): boolean {
+  if (entry.type === 'implementation_plan_ready' && existing.type === 'implementation_plan_ready')
+    return entry.conversationTurnId === existing.conversationTurnId
+  if (!entry.agentRunId || entry.agentRunId !== existing.agentRunId) return false
+  return entry.type === 'planning_warning' && existing.type === 'planning_warning'
+    ? entry.payload.message === existing.payload.message
+    : entry.type === existing.type
+}

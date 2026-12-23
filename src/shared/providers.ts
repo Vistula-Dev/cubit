@@ -1,13 +1,30 @@
 import { z } from 'zod'
+import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 
-export const providerIds = ['codex', 'claude', 'opencode', 'ollama', 'lmstudio'] as const
+export const hostedProviderIds = ['codex', 'claude', 'antigravity'] as const
+export type HostedProviderId = (typeof hostedProviderIds)[number]
+export const hostedHomeDescriptions: Record<HostedProviderId, string> = {
+  codex: 'Codex home',
+  claude: 'Claude Code configuration directory',
+  antigravity: 'Antigravity home directory'
+}
+export const localProviderIds = ['ollama', 'lmstudio'] as const
+export type LocalProviderId = (typeof localProviderIds)[number]
+export const providerIds = [...hostedProviderIds, ...localProviderIds] as const
 export const providerIdSchema = z.enum(providerIds)
 export type ProviderId = z.infer<typeof providerIdSchema>
+export function isHostedProvider(id: ProviderId): id is HostedProviderId {
+  return (hostedProviderIds as readonly string[]).includes(id)
+}
+/** Local models run through Codex, so only the other hosted providers have a runtime of their own. */
+export function runsOnCodex(id: ProviderId): boolean {
+  return id !== 'claude' && id !== 'antigravity'
+}
 export const providerNames: Record<ProviderId, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
-  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
   ollama: 'Ollama',
   lmstudio: 'LM Studio'
 }
@@ -35,6 +52,10 @@ export const defaultProviderConfig = (id: ProviderId): ProviderConfig => ({
   model: '',
   effort: ''
 })
+const providerDefaults = Object.fromEntries(
+  providerIds.map((id) => [id, providerConfigSchema.default(() => defaultProviderConfig(id))])
+) as Record<ProviderId, z.ZodDefault<typeof providerConfigSchema>>
+export const providerDefaultsSchema = z.strictObject(providerDefaults)
 export const providerModelSchema = z
   .object({
     id: label,
@@ -72,8 +93,6 @@ export const providerStatusSchema = z
     connection: z.enum(['stopped', 'owned', 'external']),
     version: z.string().max(200).nullable(),
     authenticated: z.boolean().nullable(),
-    /** The subscription plan the CLI reports, such as `pro` or `plus`. */
-    plan: z.string().max(100).nullable(),
     models: z.array(providerModelSchema).max(10000),
     allowance: allowanceSchema.nullable(),
     allowanceFailure: z.string().max(300).nullable(),
@@ -94,7 +113,7 @@ export const providerStatusSchema = z
   .strict()
 export type ProviderStatus = z.infer<typeof providerStatusSchema>
 export const providerRequestSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('status') }).strict(),
+  z.object({ action: z.literal('state') }).strict(),
   z.object({ action: z.literal('usage') }).strict(),
   z
     .object({
@@ -118,13 +137,15 @@ export const providerRequestSchema = z.discriminatedUnion('action', [
     .strict()
 ])
 export type ProviderRequest = z.infer<typeof providerRequestSchema>
-export const providerReplySchema = z
-  .object({
-    statuses: z.array(providerStatusSchema).length(providerIds.length),
-    error: z.string().max(300).nullable()
-  })
-  .strict()
-export type ProviderReply = z.infer<typeof providerReplySchema>
+const providerState = { statuses: z.array(providerStatusSchema).length(providerIds.length) }
+const providerReplies = {
+  success: providerState,
+  failure: providerState,
+  actions: {}
+} satisfies ReplyContract
+export const providerReplySchema = replySchemaFor(providerReplies, { action: 'state' })
+/** The current provider statuses, also when a request failed. */
+export type ProviderReply = ActionReply<typeof providerReplies, ProviderRequest['action']>
 export interface ProviderAPI {
   request: (request: ProviderRequest) => Promise<ProviderReply>
 }

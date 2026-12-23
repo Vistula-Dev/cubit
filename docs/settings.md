@@ -13,28 +13,17 @@ JSON** opens that file in the operating system's associated editor. The Settings
 screen displays its actual location inside Electron's application user-data
 directory. Settings are local to this installation, with no account synchronization.
 
-## Initial preferences
+## Preferences
 
-| Key                                  | Purpose                                                            |
-| ------------------------------------ | ------------------------------------------------------------------ |
-| `appearance.fontFamily`              | Interface font family and fallback fonts                           |
-| `appearance.chatFontFamily`          | Chat message and composer font                                     |
-| `appearance.codeFontFamily`          | Markdown inline code and code block font                           |
-| `appearance.fontSize`                | Base UI font size in pixels                                        |
-| `appearance.zoom`                    | Interface scale; `1` means 100%                                    |
-| `sidebar.groupByProject`             | Group conversations by project                                     |
-| `sidebar.split`                      | Percentage of sidebar space for conversations                      |
-| `terminal.fontFamily`                | Terminal font family                                               |
-| `terminal.fontSize`                  | Terminal font size in pixels                                       |
-| `terminal.cursorBlink`               | Terminal cursor blinking                                           |
-| `terminal.scrollback`                | Retained terminal history in lines                                 |
-| `conversation.defaultProvider`       | Provider for new conversations                                     |
-| `projects.defaultRepositoryLocation` | Parent folder for new Git repositories (default `~/CubitProjects`) |
-| `providers`                          | Codex, Ollama, and LM Studio configuration                         |
-| `models.recommendationKey`           | Providers and plans whose recommended models were last answered    |
+`preferenceSchema` in [`settings.ts`](../src/shared/settings.ts) holds every key with its default and
+allowed values, and
+[`preferenceFields.ts`](../src/renderer/src/components/settings/preferenceFields.ts) holds its label
+and description, which the Settings screen shows. The `providers` key holds the configuration of each
+provider.
 
 Provider configuration contains `enabled`, `executable`, `home`, `port`, `model`,
-and `effort`. The home directory applies to Codex; local server ports apply to
+and `effort`. The home directory applies to Codex, Claude Code, and
+Antigravity; local server ports apply to
 Ollama and LM Studio. Choose default models and efforts from each provider's
 reported catalog. Existing conversations retain their selected Model Target.
 
@@ -46,30 +35,6 @@ manual entry remain available. Google Fonts require network access; otherwise
 installed fonts and the configured fallbacks apply. Interface and code fonts
 default to JetBrains Mono, chat defaults to Inter, and the terminal independently
 defaults to monospace.
-
-## Recommended models
-
-Cubit can fill the per-step model settings (planning, implementation, review, Git and
-Ideas) from the connected Claude Code and Codex providers. It reads each plan from
-`claude auth status` (`planTier`) and from Codex `account/read` (`planType`).
-
-| Step weight                                                      | Claude Pro, API key or unknown | Claude Max, Team, Enterprise | Codex Plus or unknown | Codex Pro, Business, Enterprise |
-| ---------------------------------------------------------------- | ------------------------------ | ---------------------------- | --------------------- | ------------------------------- |
-| Heavy: planning, implementation, Idea specification              | Opus, high                     | Opus, high                   | high                  | xhigh                           |
-| Medium: review, Idea discussion, discovery and breakdown         | Opus, medium                   | Opus, high                   | medium                | high                            |
-| Light: difficulty estimate, commit message, pull request summary | Haiku, low                     | Haiku, low                   | low                   | low                             |
-
-Codex always uses the model it marks as its default, because its model names do not
-show a size. Only the reasoning effort scales. With both providers, Claude Code takes the
-heavy and Idea steps, while Codex takes review, so a different model checks Claude's work,
-and the light steps, which spares Claude limits. OpenCode and local models are never
-recommended.
-
-When the set of connected providers or plans changes, a **Recommended models** dialog
-previews the steps that have no model yet. **Apply** fills only those steps. Either button
-records `models.recommendationKey`, so the dialog returns only after another change.
-**Settings → Agents → Use recommended models** opens the same preview at any time and
-fills the unsaved draft.
 
 ## Editing and recovery
 
@@ -98,8 +63,7 @@ Conversation Turn is active, and provider changes are rejected during governed
 Runs. After stopping active work, reload or save the file again to apply pending
 external edits.
 
-Existing provider settings migrate from `providers.json`, which then retains only
-the encrypted credential. Existing sidebar preferences migrate from localStorage.
+`providers.json` holds only the encrypted credential.
 Projects, Work Items, conversations, workspace layouts, expanded sidebar groups,
 unread state, and drafts remain in their existing stores. Credentials never belong
 in `settings.json`.
@@ -107,6 +71,6 @@ in `settings.json`.
 ## Adding a preference
 
 Define its type, validation, and default in `src/shared/settings.ts`, add its label
-and description to `SettingsContent.tsx`, and connect the consumer through
+and description to `src/renderer/src/components/settings/preferenceFields.ts`, and connect the consumer through
 `useSettings()`. Main-process consumers use `SettingsStore.snapshot()`. Add a test
 for nontrivial behavior. Older settings files inherit the new default automatically.

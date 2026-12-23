@@ -34,14 +34,13 @@ export interface AttachmentFile {
 }
 
 export interface AttachmentPolicy {
-  maxFiles: number | null
+  maxFiles: number
   maxImageBytes: number
-  maxFileBytes: number | null
+  maxFileBytes: number
   maxTotalBytes: number | null
   images: boolean | null
   fileReferences: boolean | null
-  imageMimeTypes: string[] | null
-  audio: boolean
+  imageMimeTypes: string[]
 }
 
 export function getAttachmentPolicy(capabilities?: ModelCapabilities): AttachmentPolicy {
@@ -61,41 +60,27 @@ export function getAttachmentPolicy(capabilities?: ModelCapabilities): Attachmen
     fileReferences: capabilities?.fileReferences ?? null,
     imageMimeTypes: supportedImageMimeTypes.filter(
       (mimeType) => !capabilities?.imageMimeTypes || capabilities.imageMimeTypes.includes(mimeType)
-    ),
-    audio: false
+    )
   }
 }
 
 export function attachmentIssue(file: AttachmentFile, policy: AttachmentPolicy): string | null {
   if (file.size === 0) return 'The file is empty.'
   const maxBytes = file.mimeType.startsWith('image/') ? policy.maxImageBytes : policy.maxFileBytes
-  if (maxBytes !== null && file.size > maxBytes)
-    return `File exceeds ${maxBytes / (1024 * 1024)} MiB.`
+  if (file.size > maxBytes) return `File exceeds ${maxBytes / (1024 * 1024)} MiB.`
   if (file.mimeType.startsWith('image/') && policy.images === false)
     return 'This model does not support images. Choose an image-capable model or remove this file.'
-  if (
-    file.mimeType.startsWith('image/') &&
-    policy.imageMimeTypes &&
-    !policy.imageMimeTypes.includes(file.mimeType)
-  )
+  if (file.mimeType.startsWith('image/') && !policy.imageMimeTypes.includes(file.mimeType))
     return `This provider does not support ${file.mimeType} images. Supported types: ${policy.imageMimeTypes.join(', ')}.`
-  if (file.mimeType.startsWith('audio/') && !policy.audio)
-    return 'Audio attachments are not supported by this harness. Remove this file or attach a transcript.'
-  if (
-    !file.mimeType.startsWith('image/') &&
-    !file.mimeType.startsWith('audio/') &&
-    policy.fileReferences === false
-  )
+  if (file.mimeType.startsWith('audio/'))
+    return 'Audio attachments are not supported by this provider. Remove this file or attach a transcript.'
+  if (!file.mimeType.startsWith('image/') && policy.fileReferences === false)
     return 'This model does not support filesystem tools to read attached files. Choose a tool-capable model or paste text into your message.'
   return null
 }
 
-export function validateAttachments(
-  files: AttachmentFile[],
-  policy: AttachmentPolicy
-): string | null {
-  if (policy.maxFiles !== null && files.length > policy.maxFiles)
-    return `Attach at most ${policy.maxFiles} files.`
+export function attachmentsIssue(files: AttachmentFile[], policy: AttachmentPolicy): string | null {
+  if (files.length > policy.maxFiles) return `Attach at most ${policy.maxFiles} files.`
   if (
     policy.maxTotalBytes !== null &&
     files.reduce((size, file) => size + file.size, 0) > policy.maxTotalBytes

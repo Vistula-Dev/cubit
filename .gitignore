@@ -9,4 +9,8 @@ out/
 !.env.example
 
 # Generated test artifacts
-/output/playwright/
+/output/
+.idea/
+
+# Desloppify local state
+.desloppify/

@@ -1,21 +1,29 @@
-import type { Root, PhrasingContent } from 'mdast'
 import type { ConversationCitation } from '../../../shared/conversations'
+
+/** The parts of a Markdown syntax tree node that citations touch. */
+interface MarkdownNode {
+  type: string
+  value?: string
+  url?: string
+  data?: { hProperties: { className: string[] } }
+  children?: MarkdownNode[]
+}
 
 export function remarkSearchCitations(
   citations: ConversationCitation[] = []
-): (tree: Root) => void {
+): (tree: MarkdownNode) => void {
   const sources = new Map(citations.map((citation) => [citation.refId, citation]))
   const marker = /\uE200cite\uE202([^\uE201]+)\uE201/g
   return (tree) => {
-    const visit = (node: { type: string; children?: unknown[] }): void => {
+    const visit = (node: MarkdownNode): void => {
       if (!node.children || node.type === 'link' || node.type === 'linkReference') return
       for (let index = 0; index < node.children.length; index++) {
-        const child = node.children[index] as { type: string; value?: string; children?: unknown[] }
+        const child = node.children[index]
         if (child.type !== 'text' || !child.value) {
           visit(child)
           continue
         }
-        const parts: PhrasingContent[] = []
+        const parts: MarkdownNode[] = []
         let start = 0
         for (const match of child.value.matchAll(marker)) {
           if (match.index > start)

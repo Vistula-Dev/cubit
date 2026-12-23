@@ -1,7 +1,8 @@
 import { Button, Modal, Stack, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
 import type { GitHubPreview } from '../../../../shared/integrations/github/contracts'
-import { githubButtonClass, useGitHubResource } from './useGitHub'
+import { useGitHubResource } from './useGitHub'
+import { buttonClass } from '../../components/controlClasses'
 
 export interface GitHubPublicationModalProps {
   projectId: string
@@ -45,12 +46,12 @@ export function GitHubActionModal({
       ) : !reply.ok ? (
         <Stack gap="xs">
           <Text role="alert">{reply.error}</Text>
-          <Button className={githubButtonClass} onClick={() => void refresh()}>
+          <Button className={buttonClass} onClick={() => void refresh()}>
             Check again
           </Button>
         </Stack>
       ) : (
-        reply.preview && children(reply.preview)
+        children(reply.preview)
       )}
     </Modal>
   )

@@ -1,13 +1,8 @@
 import { Button, Group, Modal, Select, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
 import type { GitHubPullRequestOption } from '../../../../shared/integrations/github/contracts'
-import {
-  githubButtonClass,
-  githubInputClasses,
-  githubSecondaryButtonClass,
-  useGitHubAction,
-  useGitHubResource
-} from './useGitHub'
+import { useGitHubAction, useGitHubResource } from './useGitHub'
+import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
 
 interface PickerProps {
   projectId: string
@@ -40,11 +35,7 @@ function PullRequestSelection({
       disabled={disabled}
       placeholder="Search pull requests…"
       nothingFoundMessage="No matching pull requests"
-      classNames={{
-        ...githubInputClasses,
-        dropdown: '!bg-background !text-foreground',
-        option: '!text-foreground'
-      }}
+      classNames={inputClasses}
       value={value}
       onChange={onChange}
       data={options.map((pr) => ({
@@ -72,12 +63,12 @@ function SelectedPullRequest({
           href={pr.url}
           target="_blank"
           rel="noreferrer"
-          className={githubSecondaryButtonClass}
+          className={secondaryClass}
         >
           Open selected PR
         </Button>
         <Button
-          className={githubButtonClass}
+          className={buttonClass}
           disabled={busy || !pr.linkable}
           loading={busy}
           onClick={onLink}
@@ -111,7 +102,7 @@ function NewPullRequest({
           No pull requests in this repository yet. Publish the task branch, then create a new PR.
         </Text>
       )}
-      <Button className={githubSecondaryButtonClass} disabled={busy} onClick={onCreate}>
+      <Button className={secondaryClass} disabled={busy} onClick={onCreate}>
         Create a new PR for this task
       </Button>
     </>
@@ -133,7 +124,7 @@ function PullRequestResults({
       workItemId: props.workItemId,
       number: selected.number
     })
-    if (reply.ok) {
+    if (reply) {
       props.onLinked()
       props.onClose()
     }
@@ -177,16 +168,14 @@ function PullRequestPickerContent(props: PickerProps & { onClose: () => void }):
         <Text>Loading repository pull requests…</Text>
       ) : !reply.ok ? (
         <Text role="alert">{reply.error}</Text>
-      ) : reply.pullRequests ? (
-        <PullRequestResults {...props} options={reply.pullRequests} />
       ) : (
-        <Text role="alert">Could not load pull requests. Refresh the list to retry.</Text>
+        <PullRequestResults {...props} options={reply.pullRequests} />
       )}
       <Group justify="space-between">
-        <Button className={githubSecondaryButtonClass} onClick={() => void refresh()}>
+        <Button className={secondaryClass} onClick={() => void refresh()}>
           Refresh PR list
         </Button>
-        <Button className={githubSecondaryButtonClass} onClick={props.onClose}>
+        <Button className={secondaryClass} onClick={props.onClose}>
           Cancel
         </Button>
       </Group>
@@ -217,7 +206,7 @@ export function GitHubPullRequestPicker(props: PickerProps): React.JSX.Element {
   const [opened, setOpened] = useState(false)
   return (
     <>
-      <Button className={githubSecondaryButtonClass} onClick={() => setOpened(true)}>
+      <Button className={secondaryClass} onClick={() => setOpened(true)}>
         Link existing pull request
       </Button>
       {opened && <PullRequestPickerDialog {...props} onClose={() => setOpened(false)} />}

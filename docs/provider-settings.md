@@ -1,15 +1,17 @@
 # Provider Settings
 
-Provider Settings configures and inspects local Codex, Ollama, and LM Studio
-installations. It also owns the runtime processes it starts and connects Codex to
-read-only Project Conversations.
+Provider Settings configures and inspects local Codex, Claude Code, Antigravity, Ollama, and
+LM Studio installations. It also owns the runtime processes it starts and connects Agent Runtimes
+to Project Conversations and Agent Runs.
 
 ## What is implemented
 
-Codex, Ollama, and LM Studio have independent executable paths, enabled states, and
-provider options. Leaving an executable blank lets the main process search `PATH`
-and common installation locations; the executable picker returns only the selected
-path.
+Codex, Claude Code, Antigravity, Ollama, and LM Studio have independent executable paths, enabled
+states, and provider options. Leaving an executable blank lets the main process search `PATH`
+and common installation locations; the executable picker returns only the selected path.
+On Windows, Cubit resolves Codex npm launchers to the native executable and launches it directly.
+After saving changes, select **Refresh status and models** or **Start / connect**. See
+[Local application settings](settings.md) for provider defaults and configuration storage.
 
 Each provider reports:
 
@@ -23,14 +25,16 @@ Each provider reports:
 An absent allowance means unavailable information. It never means zero remaining
 usage. Ollama reports whether a model supports thinking, but its local API does not
 publish a catalog of effort levels, so the UI leaves reasoning efforts unavailable.
+Provider diagnostics retain bounded failure messages and exclude raw subprocess output and secrets.
 
 ## CLI updates
 
-Codex and Claude Code CLIs can be updated from their provider card or from **Settings → Updates** (**Update all**). This follows T3 Code's approach: after each health check, Cubit works out how the discovered executable was installed from its resolved path. It looks up the newest release, then offers the command that updates that same installation:
+Codex, Claude Code, and Antigravity CLIs can be updated from their provider card or from **Settings → Updates** (**Update all**). This follows T3 Code's approach: after each health check, Cubit works out how the discovered executable was installed from its resolved path. It looks up the newest release, then offers the command that updates that same installation:
 
 | Installed with               | Latest version from                                  | Update command                                  |
 | ---------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
 | Claude Code native installer | `downloads.claude.ai/claude-code-releases/<channel>` | `claude update`                                 |
+| Antigravity native installer | Antigravity Cloud Run updater release manifest       | `agy update`                                    |
 | npm global                   | npm registry `latest`                                | `npm install -g --prefix <prefix> <pkg>@latest` |
 | pnpm / bun global            | npm registry `latest`                                | `pnpm add -g` / `bun add -g`                    |
 
@@ -69,8 +73,13 @@ narrow login operation, sent to Codex over stdin, and omitted from renderer stat
 logs, errors, and diagnostics. On platforms where `safeStorage` cannot provide
 operating-system-backed encryption, import fails closed. The source text file is
 not changed or deleted.
+Import a text file containing only the API key. Codex stores the imported key in memory for
+the session and keeps existing CLI credentials in place.
 
 ## Codex flow
+
+Cubit uses the normal Codex CLI login for the configured Codex home. Run `codex login` with that
+home selected, then refresh provider status.
 
 The main process starts `codex app-server --listen stdio://`, sends `initialize`,
 and then sends `initialized`. It can import an API key with
@@ -82,14 +91,20 @@ Codex model and effort options therefore follow the installed Codex version and
 account instead of a hard-coded profile. Allowance remains unavailable when the
 server omits it or the account type does not expose it.
 
-## OpenCode flow
+## Antigravity flow
 
-The main process starts `opencode acp` and speaks the Agent Client Protocol over stdio. Each
-Thread is an OpenCode session and each Turn is one `session/prompt`. Models come from
-`opencode models`. They have no reasoning efforts and no allowance. Cubit sets
-`OPENCODE_CONFIG_CONTENT` so that edits, shell commands, web fetches and access outside the
-directory all ask first, and it answers those requests through the same sandbox and approval
-rules as Claude Code. See `docs/specs/opencode-provider.md` for the full mapping.
+The main process discovers `agy` (`%LOCALAPPDATA%\agy\bin`, `~/.local/bin`, `PATH`), launches
+`agy acp` (passing `--gemini-dir` when a custom home directory is configured), and speaks
+JSON-RPC 2.0 ACP over stdio via `AcpClient`. It verifies version `1.5.1+` during `initialize`,
+authenticates with `authenticate`, discovers models and `thought_level` options from
+`session/new`, and reads account limits via `agy usage --json`.
+
+Conversations and read-only Agent Runs open sessions with `session/new`, resume via
+`session/resume` (falling back to `session/load`), apply selected `model` and `thought_level`
+config options via `session/set_config_option`, stream updates from `session/prompt`, and cancel
+via `session/cancel`. Permissions are enforced against the active sandbox and workspace root,
+native skills are discovered from project and global Antigravity directories, and raw RPC error
+messages are never forwarded to the renderer.
 
 ## Ollama flow
 
@@ -97,6 +112,8 @@ The main process checks `http://127.0.0.1:<port>/api/tags`. If that fails and St
 was requested, it launches `ollama serve` with local-only settings and retries the
 health check. It fetches details for the returned models to detect thinking
 capability. No cloud Ollama endpoint or renderer-selected URL is accepted.
+**Stop / Cancel** and application shutdown stop app-owned Ollama process trees. An
+existing server is reused and keeps running when disconnected. See the [Ollama local API](https://docs.ollama.com/api/introduction).
 
 ## LM Studio flow
 
@@ -110,8 +127,8 @@ are excluded from both local provider model pickers because Codex needs a comple
 
 ## Difficulty estimate flow
 
-Difficulty estimates route Ollama and LM Studio models through an isolated Codex app-server
-harness. Each run gets a temporary Codex home and an exact model-catalog entry built from the
+Difficulty estimates route Ollama and LM Studio models through an isolated Codex
+app-server. Each run gets a temporary Codex home and an exact model-catalog entry built from the
 provider's context-window metadata. Apps, plugins, skills, web search, image viewing, user-input,
 and multi-agent tools are disabled, leaving only Codex's shell execution pair. Ollama or LM Studio
 still loads and samples the model; it no longer receives a proposal request directly from Cubit.
@@ -135,11 +152,12 @@ codex --oss --local-provider lmstudio -m qwen/qwen3-vl-8b -s read-only -a never 
 
 For the Electron integration, one Codex app-server subprocess lives in the main process.
 Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts
-with `turn/start`. The main process derives the Project directory and fixes advisory authority to
-read-only with no approvals. `turn/interrupt` stops a turn, and app shutdown terminates the
+with `turn/start`. The main process derives the Project directory. It fixes Idea and
+Planning Turns to read-only with no approvals; other Project Conversations use the permission chosen
+for each Turn, in the Project checkout. `turn/interrupt` stops a turn, and app shutdown terminates the
 app-server process tree through `OwnedProcess`.
 
-The provider servers and the Codex harness have different jobs: Ollama or LM Studio loads and
+The provider servers and the Codex app-server have different jobs: Ollama or LM Studio loads and
 samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
 and turn lifecycle. No translation proxy is required for these two built-in providers.
 
@@ -147,7 +165,7 @@ Open a Project to use its Conversation. The Conversation header lists verified h
 Model Targets, retains the selected target and advertised effort per Conversation, and keeps Send
 blocked when that retained target is unavailable.
 
-Model discovery cannot guarantee harness compatibility. A completion model must also accept
+Model discovery cannot guarantee that a model works with Codex. A completion model must also accept
 Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
 completed a read-only smoke turn with Ollama `qwen3:8b` and LM Studio
 `qwen/qwen3-vl-8b`; LM Studio `mistralai/ministral-3-3b` rejected the message sequence in its
@@ -156,25 +174,15 @@ provider connection.
 
 ## Where the code lives
 
-| File                                               | Responsibility                                                     |
-| -------------------------------------------------- | ------------------------------------------------------------------ |
-| `src/shared/providers.ts`                          | Zod-validated IPC contracts and renderer-safe provider state       |
-| `src/preload/index.ts`                             | The narrow, validated renderer bridge                              |
-| `src/main/providers/ipc.ts`                        | Trusted-frame checks and allowed action routing                    |
-| `src/main/providers/ProviderStore.ts`              | Independent settings and encrypted credential persistence          |
-| `src/main/providers/ProviderManager.ts`            | Discovery, health, model, allowance, and provider coordination     |
-| `src/main/providers/OwnedProcess.ts`               | JSON-lines stdio, timeouts, cancellation, and process-tree cleanup |
-| `src/main/providers/HarnessUpdates.ts`             | CLI install-method detection, latest-version lookup, and updating  |
-| `src/main/conversations/CodexConversation.ts`      | Validated resumable Codex thread and Turn lifecycle                |
-| `src/main/conversations/ConversationService.ts`    | Main-owned public Conversation command and projection boundary     |
-| `src/main/providers/protocol.ts`                   | Codex, Ollama, and LM Studio message schemas                       |
-| `src/main/agents/AgentRunManager.ts`               | Detached Agent Run lifecycle and retained latest results           |
-| `src/main/agents/CodexDifficultyEstimate.ts`       | Ephemeral Codex estimate Turn, tool tracking, and inspection gate  |
-| `src/main/agents/difficultyEstimatePrompt.ts`      | Difficulty-estimate prompt, schema, and result finalization        |
-| `src/renderer/src/components/PlanningEstimate.tsx` | Difficulty estimate details and failed-estimate retry controls     |
-| `src/renderer/src/components/ProviderSettings.tsx` | Settings and diagnostics UI                                        |
-| `src/renderer/src/views/ConversationView.tsx`      | Project Conversation timeline, composer, Send, and Stop            |
-| `tests/providers.test.ts`                          | Security-boundary and process-lifecycle tests                      |
+| Path                                                                 | Responsibility                                               |
+| -------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `src/shared/providers.ts`, `src/preload/index.ts`                    | Validated IPC contract and the narrow renderer bridge        |
+| `src/main/providers/`                                                | Provider settings, discovery, health, updates, and processes |
+| `src/main/providers/codex/`, `claudeCode/`, `antigravity/`, `local/` | What is specific to one provider                             |
+| `src/main/conversations/`                                            | Conversations, Turns, permissions, and difficulty estimates  |
+| `src/renderer/src/components/settings/ProviderSettings.tsx`          | Provider settings and diagnostics                            |
+| `src/renderer/src/components/conversations/`                         | Timeline, composer, and the actions of each stage            |
+| `tests/main/providers/`                                              | Security-boundary, protocol, and process-lifecycle tests     |
 
 ## How to test it
 
@@ -185,7 +193,7 @@ pnpm check
 ```
 
 The provider tests verify that IPC rejects arbitrary commands and secret fields,
-configuration for all three providers persists independently, unsafe credential storage fails closed,
+configuration for each provider persists independently, unsafe credential storage fails closed,
 JSON-lines handles fragmented UTF-8 and invalid or oversized messages, timeouts and
 cancellation work, child processes are terminated, external Ollama servers remain
 running, models stay dynamic, and missing usage is not presented as zero. The difficulty-estimate
@@ -223,14 +231,12 @@ host; the automated checks and production build still passed.
 
 ## Known gaps and review findings
 
-Difficulty-estimate Agent Runs retain their latest main-process snapshot and support one active
-run application-wide. Their durable results and failures are recorded on Work Item timelines.
-Later automation stages will need their own validated Agent Run requests and results.
+Difficulty estimates run as part of starting planning. Their durable results and failures are
+recorded on Work Item timelines.
 
 Conversations are authoritative in the main process and persist their messages, status, partial
 output, timestamps, and provider resume cursors. They are reconstructed on startup and allow one
-active Turn each. Interactive approval decisions belong to a later Conversation slice; until then
-approvals fail closed and only validated agent text reaches the renderer.
+active Turn each. Approval requests appear in the Conversation and are answered there.
 
 The review also found these smaller issues:
 

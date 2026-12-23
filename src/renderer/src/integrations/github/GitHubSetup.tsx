@@ -1,7 +1,7 @@
 import { Button, Group, Modal, Stack } from '@mantine/core'
 import { useState } from 'react'
 import { GitHubProjectSettings } from './GitHubProjectSettings'
-import { githubButtonClass, githubSecondaryButtonClass } from './useGitHub'
+import { buttonClass, secondaryClass } from '../../components/controlClasses'
 
 interface GitHubSetupProps {
   projectId: string
@@ -26,7 +26,7 @@ function GitHubSetupDialog({ projectId, onClose }: GitHubSetupProps): React.JSX.
       <Stack gap="md">
         <GitHubProjectSettings projectId={projectId} onConfigured={onClose} />
         <Group justify="flex-end" className="border-t border-foreground-secondary/20 pt-4">
-          <Button className={githubSecondaryButtonClass} onClick={onClose}>
+          <Button className={secondaryClass} onClick={onClose}>
             Cancel
           </Button>
         </Group>
@@ -43,7 +43,7 @@ export function GitHubSetup({ projectId, onClose }: GitHubSetupProps): React.JSX
   }
   return (
     <>
-      <Button className={githubButtonClass} onClick={() => setOpened(true)}>
+      <Button className={buttonClass} onClick={() => setOpened(true)}>
         Set up pull requests
       </Button>
       {opened && <GitHubSetupDialog projectId={projectId} onClose={close} />}

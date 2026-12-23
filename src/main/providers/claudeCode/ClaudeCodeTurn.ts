@@ -1,4 +1,12 @@
+import { reportUnexpectedError } from '../../UserFacingError.ts'
 import { OwnedProcess } from '../OwnedProcess.ts'
+import type {
+  EmittedRuntimeMessage,
+  FinishedTurnStatus,
+  TurnNotification
+} from '../runtimeMessages.ts'
+import type { RuntimeSandbox } from '../AgentRuntimeProcess.ts'
+import { isInsideWorkspace } from '../../repository/isInsideWorkspace.ts'
 import {
   claudeCanUseToolSchema,
   claudeStreamEventSchema,
@@ -13,15 +21,11 @@ import {
 import {
   commandActions,
   isHiddenTool,
-  isInside,
   toolFilePath,
   toolItem,
   toolKind
 } from './claudeCodeItems.ts'
 import { claudeCodeRateLimitUpdate } from './claudeCodeUsage.ts'
-
-export type ClaudeSandbox = 'read-only' | 'workspace-write' | 'danger-full-access'
-type TurnStatus = 'completed' | 'interrupted' | 'failed'
 
 export interface ClaudeCodeTurnOptions {
   executable: string
@@ -30,11 +34,11 @@ export interface ClaudeCodeTurnOptions {
   cwd: string
   threadId: string
   turnId: string
-  sandbox: ClaudeSandbox
+  sandbox: RuntimeSandbox
   content: object[]
   structuredOutput: boolean
   // Returns whether a listener handled the message, mirroring the Codex app-server contract.
-  emit: (message: object) => boolean
+  emit: (message: EmittedRuntimeMessage) => boolean
   onSessionStarted: () => void
 }
 
@@ -70,18 +74,19 @@ export class ClaudeCodeTurn {
   constructor(options: ClaudeCodeTurnOptions) {
     this.id = options.turnId
     this.options = options
-    this.child = new OwnedProcess(
-      options.executable,
-      options.args,
-      options.env,
-      options.cwd,
-      (value) => this.receive(value),
-      () =>
+    const { executable, args, env, cwd } = options
+    this.child = new OwnedProcess({
+      executable,
+      args,
+      env,
+      cwd,
+      output: (value) => this.receive(value),
+      onExit: () =>
         this.finish(
           this.interruptRequested ? 'interrupted' : 'failed',
           this.interruptRequested ? undefined : 'Claude Code exited before completing the Turn.'
         )
-    )
+    })
     try {
       this.child.send({ type: 'user', message: { role: 'user', content: options.content } })
     } catch (error) {
@@ -99,15 +104,11 @@ export class ClaudeCodeTurn {
     if (this.finished || this.interruptRequested) return
     this.interruptRequested = true
     for (const id of [...this.permissions.keys()]) this.respond(id, false)
-    try {
-      this.child.send({
-        type: 'control_request',
-        request_id: `interrupt-${this.id}`,
-        request: { subtype: 'interrupt' }
-      })
-    } catch {
-      void this.child.stop()
-    }
+    this.child.reply({
+      type: 'control_request',
+      request_id: `interrupt-${this.id}`,
+      request: { subtype: 'interrupt' }
+    })
     this.interruptTimer = setTimeout(() => void this.child.stop(), 5000)
   }
 
@@ -132,22 +133,21 @@ export class ClaudeCodeTurn {
   }
 
   private control(requestId: string, response: object): void {
-    try {
-      this.child.send({
-        type: 'control_response',
-        response: { subtype: 'success', request_id: requestId, response }
-      })
-    } catch {
-      /* The process already exited; its exit finishes the Turn. */
-    }
+    this.child.reply({
+      type: 'control_response',
+      response: { subtype: 'success', request_id: requestId, response }
+    })
   }
 
   private ids(): { threadId: string; turnId: string } {
     return { threadId: this.options.threadId, turnId: this.id }
   }
 
-  private notify(method: string, params: object): boolean {
-    return this.options.emit({ method, params: { ...this.ids(), ...params } })
+  private notify(message: TurnNotification): boolean {
+    return this.options.emit({
+      ...message,
+      params: { ...this.ids(), ...message.params }
+    } as EmittedRuntimeMessage)
   }
 
   private receive(value: unknown): void {
@@ -155,8 +155,9 @@ export class ClaudeCodeTurn {
     if (!parsed.success || this.finished) return
     try {
       this.handle(parsed.data)
-    } catch {
+    } catch (error) {
       // Listener failures must not be mistaken for invalid provider output.
+      reportUnexpectedError(error)
     }
   }
 
@@ -177,11 +178,14 @@ export class ClaudeCodeTurn {
         ? (line.errors?.join(' ') || line.result || 'Claude Code Turn failed.').slice(0, failureMax)
         : undefined
       if (!this.interruptRequested && !line.is_error && this.options.structuredOutput)
-        this.notify('item/completed', {
-          item: {
-            id: `${this.id}:structured-output`,
-            type: 'agentMessage',
-            text: JSON.stringify(line.structured_output ?? null)
+        this.notify({
+          method: 'item/completed',
+          params: {
+            item: {
+              id: `${this.id}:structured-output`,
+              type: 'agentMessage',
+              text: JSON.stringify(line.structured_output ?? null)
+            }
           }
         })
       this.child.endInput()
@@ -206,7 +210,7 @@ export class ClaudeCodeTurn {
         this.declined.has(tool.id) ? 'declined' : result.data.is_error ? 'failed' : 'completed',
         result.data
       )
-      if (item) this.notify('item/completed', { item })
+      if (item) this.notify({ method: 'item/completed', params: { item } })
     }
   }
 
@@ -241,12 +245,18 @@ export class ClaudeCodeTurn {
     const block = message.blocks.get(event.index)
     if (!block) return
     if (event.delta.type === 'text_delta' && event.delta.text)
-      this.notify('item/agentMessage/delta', { itemId: block.itemId, delta: event.delta.text })
+      this.notify({
+        method: 'item/agentMessage/delta',
+        params: { itemId: block.itemId, delta: event.delta.text }
+      })
     else if (event.delta.type === 'thinking_delta' && event.delta.thinking)
-      this.notify('item/reasoning/summaryTextDelta', {
-        itemId: block.itemId,
-        delta: event.delta.thinking,
-        summaryIndex: 0
+      this.notify({
+        method: 'item/reasoning/summaryTextDelta',
+        params: {
+          itemId: block.itemId,
+          delta: event.delta.thinking,
+          summaryIndex: 0
+        }
       })
   }
 
@@ -257,8 +267,11 @@ export class ClaudeCodeTurn {
       if (text.success) {
         const id = streamed.pending.text.shift() ?? `${message.id}:text-${index}`
         if (text.data.text)
-          this.notify('item/completed', {
-            item: { id, type: 'agentMessage', text: text.data.text }
+          this.notify({
+            method: 'item/completed',
+            params: {
+              item: { id, type: 'agentMessage', text: text.data.text }
+            }
           })
         return
       }
@@ -266,8 +279,11 @@ export class ClaudeCodeTurn {
       if (thinking.success) {
         const id = streamed.pending.thinking.shift() ?? `${message.id}:thinking-${index}`
         if (thinking.data.thinking)
-          this.notify('item/completed', {
-            item: { id, type: 'reasoning', summary: [thinking.data.thinking] }
+          this.notify({
+            method: 'item/completed',
+            params: {
+              item: { id, type: 'reasoning', summary: [thinking.data.thinking] }
+            }
           })
         return
       }
@@ -275,25 +291,17 @@ export class ClaudeCodeTurn {
       if (!tool.success || this.tools.has(tool.data.id)) return
       this.tools.set(tool.data.id, tool.data)
       const item = toolItem(tool.data, this.options.cwd, 'inProgress')
-      if (item) this.notify('item/started', { item })
+      if (item) this.notify({ method: 'item/started', params: { item } })
     })
   }
 
   private controlRequest(line: Extract<ClaudeStreamLine, { type: 'control_request' }>): void {
     const request = claudeCanUseToolSchema.safeParse(line.request)
     if (!request.success) {
-      try {
-        this.child.send({
-          type: 'control_response',
-          response: {
-            subtype: 'error',
-            request_id: line.request_id,
-            error: 'Unsupported request'
-          }
-        })
-      } catch {
-        /* The process already exited. */
-      }
+      this.child.reply({
+        type: 'control_response',
+        response: { subtype: 'error', request_id: line.request_id, error: 'Unsupported request' }
+      })
       return
     }
     const { tool_name: name, input, tool_use_id: toolUseId, description } = request.data
@@ -303,17 +311,14 @@ export class ClaudeCodeTurn {
       if (toolUseId) this.declined.add(toolUseId)
       this.control(line.request_id, { behavior: 'deny', message: declinedMessage })
     }
-    if (this.interruptRequested || isHiddenTool(name)) {
-      if (isHiddenTool(name))
-        return this.control(line.request_id, { behavior: 'allow', updatedInput: input })
-      return deny()
-    }
+    if (isHiddenTool(name))
+      return this.control(line.request_id, { behavior: 'allow', updatedInput: input })
+    if (this.interruptRequested) return deny()
     // Mirrors the Codex sandboxes: read-only never writes, workspace-write only writes inside cwd.
     if (
       kind === 'fileChange' &&
       (this.options.sandbox === 'read-only' ||
-        (this.options.sandbox === 'workspace-write' &&
-          !isInside(this.options.cwd, toolFilePath(block))))
+        !isInsideWorkspace(this.options.cwd, toolFilePath(block)))
     )
       return deny()
     const id = `claude:${this.id}:${++this.permissionSequence}`
@@ -340,12 +345,13 @@ export class ClaudeCodeTurn {
     if (!handled) this.respond(id, false)
   }
 
-  private finish(status: TurnStatus, failure?: string): void {
+  private finish(status: FinishedTurnStatus, failure?: string): void {
     if (this.finished) return
     this.finished = true
     if (this.interruptTimer) clearTimeout(this.interruptTimer)
     for (const id of [...this.permissions.keys()]) this.respond(id, false)
-    if (failure) this.notify('error', { error: { message: failure }, willRetry: false })
+    if (failure)
+      this.notify({ method: 'error', params: { error: { message: failure }, willRetry: false } })
     this.options.emit({
       method: 'turn/completed',
       params: {

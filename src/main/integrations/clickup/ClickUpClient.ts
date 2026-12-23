@@ -1,35 +1,24 @@
 import { z } from 'zod'
-import { ClickUpError } from './ClickUpError.ts'
-import type { ClickUpTaskOptions } from '../../../shared/integrations/clickup/metadata.ts'
+import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
+import type {
+  DiscoveredTask,
+  NewTask,
+  RemoteList,
+  RemoteTask,
+  TaskSourceClient,
+  TaskUpdate
+} from '../taskSources/TaskSourceAdapter.ts'
+import {
+  clickUpListSchema,
+  clickUpTaskSchema,
+  clickUpUpdate,
+  remoteList,
+  remoteTask,
+  type ClickUpList,
+  type ClickUpTask
+} from './clickUpTask.ts'
+import type { TaskEditOptions } from '../../../shared/integrations/taskSources/metadata.ts'
 
-export const remoteTaskSchema = z.object({
-  id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
-  name: z.string().trim().min(1).max(200),
-  description: z.string().max(100_000).optional(),
-  markdown_description: z.string().max(100_000).optional(),
-  status: z.object({ status: z.string() }),
-  assignees: z.array(z.object({ id: z.number(), username: z.string().nullable().optional() })),
-  priority: z.object({ priority: z.string() }).nullable().optional(),
-  due_date: z.string().nullable().optional(),
-  list: z.object({ id: z.string() }),
-  team_id: z.string().optional(),
-  url: z.url().optional(),
-  labels: z.array(z.string()).optional(),
-  dependencies: z.array(z.object({ task_id: z.string(), depends_on: z.string() })).optional()
-})
-export type RemoteTask = z.infer<typeof remoteTaskSchema>
-export const remoteListSchema = z.object({
-  id: z.string().regex(/^\d+$/),
-  name: z.string(),
-  permission_level: z.string().optional(),
-  statuses: z.array(z.object({ status: z.string() })),
-  space: z.object({ id: z.string() }).optional()
-})
-export type RemoteList = z.infer<typeof remoteListSchema>
-export interface DiscoveredTask {
-  task: RemoteTask
-  listIds: string[]
-}
 interface TaskDiscovery {
   key: string
   listIndex: number
@@ -37,17 +26,25 @@ interface TaskDiscovery {
   tasks: Map<string, DiscoveredTask>
 }
 
-export class ClickUpClient {
+export class ClickUpClient implements TaskSourceClient {
+  private readonly token: () => Promise<string>
+  private readonly fetcher: typeof fetch
+  private readonly now: () => number
   private discovery: TaskDiscovery | null = null
   private windowStart = 0
   private requests = 0
   private remaining = 100
   retryAt = 0
   constructor(
-    private readonly token: () => Promise<string>,
-    private readonly fetcher: typeof fetch = fetch,
-    private readonly now: () => number = Date.now
-  ) {}
+    token: () => Promise<string>,
+    // Reads the global at each call, which is where end-to-end tests stand in for ClickUp.
+    fetcher: typeof fetch = (input, init) => fetch(input, init),
+    now: () => number = Date.now
+  ) {
+    this.token = token
+    this.fetcher = fetcher
+    this.now = now
+  }
 
   async api<T>(
     path: string,
@@ -64,27 +61,33 @@ export class ClickUpClient {
     }
     if (now < this.retryAt || this.requests >= 60 || this.remaining <= 10) {
       this.retryAt = Math.max(this.retryAt, this.windowStart + 60_000)
-      throw new ClickUpError(
-        `ClickUp request budget is resting. Retry after ${new Date(this.retryAt).toLocaleTimeString()}.`
+      throw new TaskSourceError(
+        `ClickUp request budget is resting. Retry after ${new Date(this.retryAt).toLocaleTimeString()}.`,
+        'pending'
       )
     }
+    const token = suppliedToken ?? (await this.token())
+    const content = body === undefined ? undefined : JSON.stringify(body)
+    if (token && content?.includes(token))
+      throw new TaskSourceError('Remove the connected credential from the content first.')
     this.requests++
     let response: Response
     try {
       response = await this.fetcher(`https://api.clickup.com/api/v2/${path}`, {
         method,
         headers: {
-          Authorization: suppliedToken ?? (await this.token()),
+          Authorization: token,
           'Content-Type': 'application/json'
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: content,
         signal: AbortSignal.timeout(20_000),
         redirect: 'error'
       })
-    } catch {
-      throw new ClickUpError(
+    } catch (error) {
+      throw new TaskSourceError(
         'ClickUp could not be reached. Local work was preserved; refresh before retrying.',
-        'pending'
+        'pending',
+        { cause: error }
       )
     }
     const remaining = response.headers.get('X-RateLimit-Remaining')
@@ -97,20 +100,25 @@ export class ClickUpClient {
         Number.isFinite(reset) ? reset : 0,
         now + (Number.isFinite(retry) ? retry : 0)
       )
-      throw new ClickUpError(
-        'ClickUp rate limit reached. Automatic refresh will slow down; manual refresh uses the same budget.'
+      throw new TaskSourceError(
+        'ClickUp rate limit reached. Automatic refresh will slow down; manual refresh uses the same budget.',
+        'pending'
       )
     }
     if (!response.ok)
-      throw new ClickUpError(
+      throw new TaskSourceError(
         response.status === 401 || response.status === 403
           ? 'ClickUp access denied. Check the token and task permissions.'
           : `ClickUp request failed (${response.status}). Refresh before retrying.`
       )
     try {
       return schema.parse(await response.json())
-    } catch {
-      throw new ClickUpError('ClickUp returned unsupported task data. Local work was preserved.')
+    } catch (error) {
+      throw new TaskSourceError(
+        'ClickUp returned unsupported task data. Local work was preserved.',
+        'failed',
+        { cause: error }
+      )
     }
   }
 
@@ -124,27 +132,33 @@ export class ClickUpClient {
     )
     return { id: user.id, name: user.username }
   }
-  async list(id: string): Promise<RemoteList> {
-    const list = await this.api(`list/${id}`, remoteListSchema)
+  private async readList(id: string): Promise<ClickUpList> {
+    const list = await this.api(`list/${id}`, clickUpListSchema)
     if (list.id !== id || ['read', 'comment'].includes(list.permission_level ?? ''))
-      throw new ClickUpError('ClickUp destination is mismatched or does not allow task editing.')
+      throw new TaskSourceError('ClickUp destination is mismatched or does not allow task editing.')
     if (!list.statuses.length)
-      throw new ClickUpError('ClickUp destination has no available statuses.')
+      throw new TaskSourceError('ClickUp destination has no available statuses.')
     return list
   }
-  async task(id: string): Promise<RemoteTask> {
+  async list(id: string): Promise<RemoteList> {
+    return remoteList(await this.readList(id))
+  }
+  private async readTask(id: string): Promise<ClickUpTask> {
     const task = await this.api(
       `task/${encodeURIComponent(id)}?include_markdown_description=true`,
-      remoteTaskSchema
+      clickUpTaskSchema
     )
-    if (task.id !== id) throw new ClickUpError('ClickUp returned a mismatched task identity.')
+    if (task.id !== id) throw new TaskSourceError('ClickUp returned a mismatched task identity.')
     return task
   }
-  async taskOptions(taskId: string, listId: string): Promise<ClickUpTaskOptions> {
-    const task = await this.task(taskId)
-    const list = await this.list(listId)
+  async task(id: string): Promise<RemoteTask> {
+    return remoteTask(await this.readTask(id))
+  }
+  async taskOptions(taskId: string, listId: string): Promise<TaskEditOptions> {
+    const task = await this.readTask(taskId)
+    const list = await this.readList(listId)
     if (!task.team_id || !list.space)
-      throw new ClickUpError(
+      throw new TaskSourceError(
         'ClickUp did not return the task Workspace and Space. Refresh before editing metadata.'
       )
     const { teams } = await this.api(
@@ -168,7 +182,7 @@ export class ClickUpClient {
     )
     const workspace = teams.find(({ id }) => id === task.team_id)
     if (!workspace)
-      throw new ClickUpError('The task Workspace is unavailable to this ClickUp account.')
+      throw new TaskSourceError('The task Workspace is unavailable to this ClickUp account.')
     const space = await this.api(
       `space/${list.space.id}`,
       z.object({
@@ -184,11 +198,15 @@ export class ClickUpClient {
       multipleAssignees: space.features.multiple_assignees.enabled
     }
   }
-  create(
-    listId: string,
-    input: { name: string; markdown_content: string; parent: string | null }
-  ): Promise<RemoteTask> {
-    return this.api(`list/${listId}/task`, remoteTaskSchema, { ...input, notify_all: false })
+  async create(listId: string, input: NewTask): Promise<RemoteTask> {
+    return remoteTask(
+      await this.api(`list/${listId}/task`, clickUpTaskSchema, {
+        name: input.name,
+        markdown_content: input.description,
+        parent: input.parentId,
+        notify_all: false
+      })
+    )
   }
   async markerMatches(listId: string, marker: string): Promise<RemoteTask[]> {
     const matches = new Map<string, RemoteTask>()
@@ -204,10 +222,10 @@ export class ClickUpClient {
         })
         const result = await this.api(
           `list/${listId}/task?${query}`,
-          z.object({ tasks: z.array(remoteTaskSchema), last_page: z.boolean().optional() })
+          z.object({ tasks: z.array(clickUpTaskSchema), last_page: z.boolean().optional() })
         )
-        for (const task of result.tasks)
-          if (taskContent(task).description.split('\n').includes(marker)) matches.set(task.id, task)
+        for (const task of result.tasks.map(remoteTask))
+          if (task.description.split('\n').includes(marker)) matches.set(task.id, task)
         if (result.last_page === true || result.tasks.length < 100) break
       }
     }
@@ -232,9 +250,9 @@ export class ClickUpClient {
           })
           const result = await this.api(
             `list/${listId}/task?${query}`,
-            z.object({ tasks: z.array(remoteTaskSchema), last_page: z.boolean().optional() })
+            z.object({ tasks: z.array(clickUpTaskSchema), last_page: z.boolean().optional() })
           )
-          for (const task of result.tasks) {
+          for (const task of result.tasks.map(remoteTask)) {
             const previous = progress.tasks.get(task.id)
             progress.tasks.set(task.id, {
               task,
@@ -256,21 +274,19 @@ export class ClickUpClient {
       throw error
     }
   }
-  async update(
-    id: string,
-    body: {
-      name?: string
-      markdown_content?: string
-      status?: string
-      priority?: number | null
-      due_date?: number | null
-      due_date_time?: boolean
-      assignees?: { add: number[]; rem: number[] }
-      labels?: string[]
-    }
-  ): Promise<RemoteTask> {
-    await this.api(`task/${encodeURIComponent(id)}`, z.unknown(), body, 'PUT')
-    return this.task(id)
+  async update(task: RemoteTask, update: TaskUpdate): Promise<RemoteTask> {
+    await this.api(
+      `task/${encodeURIComponent(task.id)}`,
+      z.unknown(),
+      clickUpUpdate(task, update),
+      'PUT'
+    )
+    return this.task(task.id)
+  }
+  /** The ids of the tasks this one waits for. */
+  async dependencies(id: string): Promise<string[]> {
+    const { dependencies = [] } = await this.readTask(id)
+    return dependencies.filter((link) => link.task_id === id).map((link) => link.depends_on)
   }
   async addDependency(id: string, dependsOn: string): Promise<void> {
     await this.api(`task/${encodeURIComponent(id)}/dependency`, z.unknown(), {
@@ -298,7 +314,7 @@ export class ClickUpClient {
       if (comments.length < 25) break
       const last = comments.at(-1)!
       if (cursor?.start_id === last.id)
-        throw new ClickUpError(
+        throw new TaskSourceError(
           'ClickUp comment history did not advance. Retry before posting a PR link.'
         )
       cursor = { start: last.date, start_id: last.id }
@@ -308,8 +324,4 @@ export class ClickUpClient {
       notify_all: false
     })
   }
-}
-
-export function taskContent(task: RemoteTask): { name: string; description: string } {
-  return { name: task.name, description: task.markdown_description ?? task.description ?? '' }
 }

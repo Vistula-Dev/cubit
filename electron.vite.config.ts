@@ -1,17 +1,21 @@
-import { resolve } from 'path'
+import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
-  main: {},
+  main: {
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve('src/main/index.ts'),
+          'persistence-worker': resolve('src/main/persistence/persistenceWorker.ts')
+        }
+      }
+    }
+  },
   preload: { build: { externalizeDeps: false } },
   renderer: {
-    resolve: {
-      alias: {
-        '@renderer': resolve('src/renderer/src')
-      }
-    },
     plugins: [react({ babel: { plugins: ['babel-plugin-react-compiler'] } }), tailwindcss()]
   }
 })

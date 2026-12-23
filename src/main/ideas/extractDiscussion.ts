@@ -1,12 +1,14 @@
+import { UserFacingError } from '../UserFacingError.ts'
 import {
   ideaDiscussionSuggestionsSchema,
   type IdeaDiscussionSuggestions
-} from '../../shared/ideas.ts'
+} from '../../shared/ideas/ideas.ts'
 import {
   generateIdeaContent,
   validateDiscussionSources,
   type IdeaGenerationInput
 } from './generateIdeaContent.ts'
+import { promptTasks } from '../conversations/prompts/promptTasks.ts'
 
 export async function extractDiscussion(
   input: IdeaGenerationInput
@@ -14,7 +16,7 @@ export async function extractDiscussion(
   const suggestions = await generateIdeaContent(
     input,
     ideaDiscussionSuggestionsSchema,
-    'Extract Idea discoveries',
+    promptTasks.discoveries,
     'Suggest a concise title and objective, useful findings, genuinely unresolved questions, and answers the human already supplied to existing unanswered question IDs. Cite source messages for every finding/question/answer. Answers must cite human messages only; never infer an answer from agent suggestions. Omit findings already retained and questions already tracked or answered in the discussion. Do not adopt decisions or overwrite human answers. Use the latest human corrections across all chats. Return empty arrays when nothing new is supported.'
   )
   for (const finding of [...suggestions.findings, ...suggestions.questions])
@@ -27,7 +29,9 @@ export async function extractDiscussion(
       ) ||
       questionIds.has(answer.questionId)
     )
-      throw new Error('A suggested answer must refer to one existing unanswered question.')
+      throw new UserFacingError(
+        'A suggested answer must refer to one existing unanswered question.'
+      )
     questionIds.add(answer.questionId)
     validateDiscussionSources(answer.sources, input.conversations, 'user')
   }

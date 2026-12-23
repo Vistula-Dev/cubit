@@ -1,3 +1,4 @@
+import { UserFacingError } from '../../UserFacingError.ts'
 import { homedir } from 'node:os'
 import { z } from 'zod'
 import type { Allowance } from '../../../shared/providers.ts'
@@ -78,7 +79,8 @@ export function claudeCodeUsageReply(value: unknown): Allowance | null | Error |
   const line = usageResponseSchema.safeParse(value)
   if (!line.success) return undefined
   const reply = line.data.response
-  if (reply.subtype === 'error') return new Error('Claude Code could not read usage limits.')
+  if (reply.subtype === 'error')
+    return new UserFacingError('Claude Code could not read usage limits.')
   const limits = reply.response.rate_limits
   if (!reply.response.rate_limits_available || !limits) return null
   const main: RateLimits = {
@@ -154,20 +156,27 @@ export function readClaudeCodeUsage(
       void child.stop()
       finish()
     }
-    const fail = (message: string): void => settle(() => reject(new Error(message)))
+    const fail = (message: string): void => settle(() => reject(new UserFacingError(message)))
     const abort = (): void => fail('Usage request cancelled.')
-    const child = new OwnedProcess(
+    const child = new OwnedProcess({
       executable,
-      ['--print', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json'],
+      args: [
+        '--print',
+        '--verbose',
+        '--input-format',
+        'stream-json',
+        '--output-format',
+        'stream-json'
+      ],
       env,
-      homedir(),
-      (value) => {
+      cwd: homedir(),
+      output: (value) => {
         const reply = claudeCodeUsageReply(value)
         if (reply instanceof Error) fail(reply.message)
         else if (reply !== undefined) settle(() => resolve(reply))
       },
-      () => fail('Claude Code exited before reporting usage limits.')
-    )
+      onExit: () => fail('Claude Code exited before reporting usage limits.')
+    })
     const timer = setTimeout(
       () => fail('Claude Code did not report usage limits in time.'),
       timeout

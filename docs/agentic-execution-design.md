@@ -1,8 +1,12 @@
 # Agentic Execution Design
 
-Status: accepted product direction, pre-implementation  
+Status: historical; written before implementation and kept for its reasoning  
 Recorded: 12 September 2026  
 Scope: replacement design for the `Agent-Runtimes` branch
+
+> [`CONTEXT.md`](../CONTEXT.md) holds the current invariants and wins wherever this document differs.
+> In particular, agents never create commits, Claude Code and Antigravity are supported runtimes, and
+> a Review can end in a merged Pull Request.
 
 ## Purpose
 

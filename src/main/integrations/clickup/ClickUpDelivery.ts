@@ -1,18 +1,21 @@
+import { userMessage } from '../../UserFacingError.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { WorkItemData } from '../../../shared/projects.ts'
-import type { ExternalTask } from '../../../shared/taskSources.ts'
+import type { ExternalTask } from '../../../shared/integrations/taskSources/externalTask.ts'
 import {
   deliveryPreviewSchema,
   type DeliveryPreview,
   type DependencyLink
-} from '../../../shared/integrations/clickup/publication.ts'
-import type { ClickUpEdit } from '../../../shared/integrations/clickup/metadata.ts'
-import { createWorkItemTimelineEntry } from '../../../shared/workItemTimeline.ts'
-import type { PersistedAppState, PersistenceService } from '../../persistence/PersistenceService.ts'
-import { ClickUpError } from './ClickUpError.ts'
-import type { TaskSourceClient, TaskSourceCredentials } from './TaskSourceAdapter.ts'
-
-type LinkedItem = WorkItemData & { externalTask: ExternalTask }
+} from '../../../shared/integrations/taskSources/publication.ts'
+import type { TaskEdit } from '../../../shared/integrations/taskSources/metadata.ts'
+import { latestTimelineEntry } from '../../../shared/workItems/workItemTimeline.ts'
+import { SavedState } from '../../persistence/SavedState.ts'
+import type { PersistenceService } from '../../persistence/PersistenceService.ts'
+import { newWorkItem, nextOrdering } from '../../workItems/workItemCommands.ts'
+import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
+import { isLinkedTo, type LinkedItem } from '../taskSources/externalTask.ts'
+import type { TaskSourceCredentials } from '../taskSources/TaskSourceAdapter.ts'
+import type { ClickUpClient } from './ClickUpClient.ts'
 
 /**
  * Joins accepted local delivery to linked ClickUp tasks: blocker edges, reviewed delivery
@@ -20,55 +23,46 @@ type LinkedItem = WorkItemData & { externalTask: ExternalTask }
  * accepted execution input.
  */
 export class ClickUpDelivery {
-  constructor(
-    private readonly persistence: PersistenceService,
-    private readonly credentials: TaskSourceCredentials,
-    private readonly client: TaskSourceClient,
-    private readonly pullRequest: (item: WorkItemData) => Promise<string | null>,
-    private readonly edit: (command: ClickUpEdit) => Promise<void>
-  ) {}
+  private readonly credentials: TaskSourceCredentials
+  private readonly client: ClickUpClient
+  private readonly pullRequest: (item: WorkItemData) => Promise<string | null>
+  private readonly edit: (command: TaskEdit) => Promise<void>
+  private readonly saved: SavedState
 
-  private async state(): Promise<PersistedAppState> {
-    const result = await this.persistence.load()
-    if (!result.ok) throw new ClickUpError('Local state could not be read. Refresh and retry.')
-    return result.value
+  constructor(
+    persistence: PersistenceService,
+    credentials: TaskSourceCredentials,
+    client: ClickUpClient,
+    pullRequest: (item: WorkItemData) => Promise<string | null>,
+    edit: (command: TaskEdit) => Promise<void>
+  ) {
+    this.credentials = credentials
+    this.client = client
+    this.pullRequest = pullRequest
+    this.edit = edit
+    this.saved = new SavedState(persistence)
   }
-  private async updateItem(
-    id: string,
-    update: (item: LinkedItem) => WorkItemData[]
-  ): Promise<void> {
-    const result = await this.persistence.update((state) => ({
-      ok: true,
-      value: {
-        ...state,
-        workItems: state.workItems.flatMap((item) =>
-          item.id === id && item.externalTask?.vendor === 'clickup'
-            ? update(item as LinkedItem)
-            : [item]
-        )
-      }
-    }))
-    if (!result.ok) throw new ClickUpError('Local state could not be saved. Refresh and retry.')
+
+  private updateItem(id: string, update: (item: LinkedItem) => WorkItemData): Promise<void> {
+    return this.saved.updateItem(id, (item) => (isLinkedTo(item, 'clickup') ? update(item) : item))
   }
   private async account(): Promise<number> {
     const account = (await this.credentials.read()).account
     if (!account || (await this.client.account()).id !== account.id)
-      throw new ClickUpError('Reconnect the original ClickUp identity before continuing.')
+      throw new TaskSourceError('Reconnect the original ClickUp identity before continuing.')
     return account.id
   }
   private async linked(id: string): Promise<LinkedItem> {
-    const item = (await this.state()).workItems.find((item) => item.id === id)
-    if (item?.externalTask?.vendor !== 'clickup')
-      throw new ClickUpError('This Work Item is not linked to ClickUp.')
-    return item as LinkedItem
+    const item = await this.saved.item(id)
+    if (!isLinkedTo(item, 'clickup'))
+      throw new TaskSourceError('This Work Item is not linked to ClickUp.')
+    return item
   }
 
   /** Links missing blocker edges whose tasks both exist remotely; each edge outcome is kept. */
   async publishDependencies(projectId: string): Promise<void> {
-    const { addDependency } = this.client
-    if (!addDependency) throw new ClickUpError('Dependencies are unavailable for this tracker.')
     const accountId = await this.account()
-    const state = await this.state()
+    const state = await this.saved.state()
     const remote = (id: string): ExternalTask | undefined => {
       const task = state.workItems.find((item) => item.id === id)?.externalTask
       return task?.vendor === 'clickup' && task.accountId === accountId ? task : undefined
@@ -90,66 +84,60 @@ export class ClickUpDelivery {
       })
       if (!edges.length) continue
       const outcomes: DependencyLink[] = []
-      let existing: { task_id: string; depends_on: string }[] | null = null
+      let existing: string[] | null = null
       for (const edge of edges) {
         try {
           // A previous attempt may have reached ClickUp without a usable response.
-          existing ??= (await this.client.task(task.id)).dependencies ?? []
-          if (
-            !existing.some(
-              (link) => link.task_id === task.id && link.depends_on === edge.blockerTaskId
-            )
-          )
-            await addDependency.call(this.client, task.id, edge.blockerTaskId)
+          existing ??= await this.client.dependencies(task.id)
+          if (!existing.includes(edge.blockerTaskId))
+            await this.client.addDependency(task.id, edge.blockerTaskId)
           outcomes.push({ ...edge, state: 'linked', error: null })
         } catch (error) {
           outcomes.push({
             ...edge,
             state: 'failed',
-            error: error instanceof Error ? error.message.slice(0, 500) : 'Dependency failed.'
+            error: userMessage(error, 'Dependency failed.')
           })
         }
       }
-      await this.updateItem(item.id, (current) => [
-        {
-          ...current,
-          externalTask: {
-            ...current.externalTask,
-            dependencyLinks: [
-              ...(current.externalTask.dependencyLinks ?? []).filter(
-                (link) =>
-                  !outcomes.some(
-                    ({ blockerWorkItemId }) => blockerWorkItemId === link.blockerWorkItemId
-                  )
-              ),
-              ...outcomes
-            ]
-          }
+      await this.updateItem(item.id, (current) => ({
+        ...current,
+        externalTask: {
+          ...current.externalTask,
+          dependencyLinks: [
+            ...(current.externalTask.dependencyLinks ?? []).filter(
+              (link) =>
+                !outcomes.some(
+                  ({ blockerWorkItemId }) => blockerWorkItemId === link.blockerWorkItemId
+                )
+            ),
+            ...outcomes
+          ]
         }
-      ])
+      }))
     }
   }
 
   async previewDelivery(workItemId: string, status: string | null): Promise<DeliveryPreview> {
     const accountId = await this.account()
-    const state = await this.state()
+    const state = await this.saved.state()
     const item = await this.linked(workItemId)
     if (item.externalTask.accountId !== accountId)
-      throw new ClickUpError('Reconnect the account that owns this ClickUp task.')
-    const accepted = item.timeline.findLast((entry) => entry.type === 'implementation_accepted')
-    if (accepted?.type !== 'implementation_accepted' || !accepted.payload)
-      throw new ClickUpError('Accept an implementation before publishing delivery evidence.')
+      throw new TaskSourceError('Reconnect the account that owns this ClickUp task.')
+    const accepted = latestTimelineEntry(item.timeline, 'implementation_accepted')
+    if (!accepted?.payload)
+      throw new TaskSourceError('Accept an implementation before publishing delivery evidence.')
     const list = state.projects
       .find(({ id }) => id === item.projectId)
       ?.taskSource?.lists.find(({ id }) => id === item.externalTask.listId)
     if (status && !list?.statuses.includes(status))
-      throw new ClickUpError('Choose a status available in the connected List.')
-    const checks = item.timeline.findLast((entry) => entry.type === 'checks_complete')
+      throw new TaskSourceError('Choose a status available in the connected List.')
+    const checks = latestTimelineEntry(item.timeline, 'checks_complete')
     const pr = await this.pullRequest(item)
     const body = [
       '## Cubit delivery evidence',
       `Accepted result: commit \`${accepted.payload.commit.slice(0, 12)}\` — ${accepted.payload.message.split('\n')[0]}`,
-      `Checks: ${checks?.type === 'checks_complete' ? `${checks.payload.successful} passed, ${checks.payload.failed} failed, ${checks.payload.cancelled} cancelled` : 'no completed check run recorded'}.`,
+      `Checks: ${checks ? `${checks.payload.successful} passed, ${checks.payload.failed} failed, ${checks.payload.cancelled} cancelled` : 'no completed check run recorded'}.`,
       `Pull request: ${pr ?? 'none recorded'}.`,
       ...(status ? [`Business status: ${status}.`] : []),
       'Posting this evidence does not merge, accept, or close any work.'
@@ -166,26 +154,22 @@ export class ClickUpDelivery {
   }
 
   async publishDelivery(preview: DeliveryPreview): Promise<void> {
-    const { postOnce } = this.client
-    if (!postOnce) throw new ClickUpError('Delivery comments are unavailable for this tracker.')
     const fresh = await this.previewDelivery(preview.workItemId, preview.status)
     if (JSON.stringify(fresh) !== JSON.stringify(preview))
-      throw new ClickUpError('Delivery evidence changed. Review the new preview.')
+      throw new TaskSourceError('Delivery evidence changed. Review the new preview.')
     const record = (state: 'uncertain' | 'posted', error: string | null): Promise<void> =>
-      this.updateItem(preview.workItemId, (item) => [
-        {
-          ...item,
-          externalTask: {
-            ...item.externalTask,
-            deliveries: [
-              ...(item.externalTask.deliveries ?? []).filter(
-                (outcome) => outcome.preview.marker !== preview.marker
-              ),
-              { preview, state, error }
-            ].slice(-100)
-          }
+      this.updateItem(preview.workItemId, (item) => ({
+        ...item,
+        externalTask: {
+          ...item.externalTask,
+          deliveries: [
+            ...(item.externalTask.deliveries ?? []).filter(
+              (outcome) => outcome.preview.marker !== preview.marker
+            ),
+            { preview, state, error }
+          ].slice(-100)
         }
-      ])
+      }))
     const item = await this.linked(preview.workItemId)
     if (
       !item.externalTask.deliveries?.some(
@@ -195,12 +179,9 @@ export class ClickUpDelivery {
       await record('uncertain', null)
       try {
         // Scans existing comments for the marker, so an uncertain retry cannot duplicate it.
-        await postOnce.call(this.client, preview.taskId, preview.text, preview.marker)
+        await this.client.postOnce(preview.taskId, preview.text, preview.marker)
       } catch (error) {
-        await record(
-          'uncertain',
-          error instanceof Error ? error.message.slice(0, 500) : 'Delivery comment failed.'
-        )
+        await record('uncertain', userMessage(error, 'Delivery comment failed.'))
         throw error
       }
       await record('posted', null)
@@ -224,11 +205,15 @@ export class ClickUpDelivery {
     detectedAt: string,
     resolution: 'dismiss' | 'attachToIdea' | 'followUp'
   ): Promise<void> {
-    const result = await this.persistence.update((state) => {
+    await this.saved.update((state) => {
       const item = state.workItems.find(({ id }) => id === workItemId)
-      const proposal = item?.externalTask?.vendor === 'clickup' && item.externalTask.pendingScope
-      if (!item?.externalTask || !proposal || proposal.detectedAt !== detectedAt)
-        throw new ClickUpError('The ClickUp description changed again. Review the current change.')
+      if (!item || !isLinkedTo(item, 'clickup'))
+        throw new TaskSourceError('This Work Item is not linked to ClickUp.')
+      const proposal = item.externalTask.pendingScope
+      if (proposal?.detectedAt !== detectedAt)
+        throw new TaskSourceError(
+          'The ClickUp description changed again. Review the current change.'
+        )
       const resolved: WorkItemData = {
         ...item,
         externalTask: { ...item.externalTask, pendingScope: undefined }
@@ -238,7 +223,7 @@ export class ClickUpDelivery {
       if (resolution === 'attachToIdea') {
         const idea = ideas.find(({ id }) => id === item.executionInput?.ideaId)
         if (!idea)
-          throw new ClickUpError(
+          throw new TaskSourceError(
             'Only Work Items created from an Idea can amend its specification.'
           )
         ideas = ideas.map((current) =>
@@ -250,7 +235,7 @@ export class ClickUpDelivery {
                   {
                     id: randomUUID(),
                     workItemId: item.id,
-                    taskUrl: item.externalTask!.url,
+                    taskUrl: item.externalTask.url,
                     content: proposal.content,
                     acceptedRevisionId: proposal.acceptedRevisionId,
                     detectedAt
@@ -262,40 +247,26 @@ export class ClickUpDelivery {
         )
       } else if (resolution === 'followUp') {
         if (item.executionInput)
-          throw new ClickUpError(
+          throw new TaskSourceError(
             'Attach the change to its Idea; the specification impact review creates follow-up work.'
           )
         workItems = [
           ...workItems,
-          {
-            id: randomUUID(),
-            projectId: item.projectId,
-            name: `Follow-up: ${item.name}`.slice(0, 200),
-            description: proposal.content,
-            assistanceMode: true,
-            ordering:
-              Math.max(
-                -1,
-                ...workItems
-                  .filter(({ projectId }) => projectId === item.projectId)
-                  .map(({ ordering }) => ordering)
-              ) + 1,
-            timeline: [
-              createWorkItemTimelineEntry({
-                type: 'work_item_created',
-                description: `Follow-up created from a reviewed ClickUp description change on ${item.externalTask.url}.`
-              })
-            ],
-            promotion: null,
-            manualPlanningResult: null,
-            workspace: null,
-            implementationRuns: [],
-            reviewRuns: []
-          }
+          newWorkItem(
+            {
+              projectId: item.projectId,
+              name: `Follow-up: ${item.name}`.slice(0, 200),
+              description: proposal.content,
+              assistanceMode: true,
+              ordering: nextOrdering(
+                workItems.filter(({ projectId }) => projectId === item.projectId)
+              )
+            },
+            `Follow-up created from a reviewed ClickUp description change on ${item.externalTask.url}.`
+          )
         ]
       }
-      return { ok: true, value: { ...state, ideas, workItems } }
+      return { ...state, ideas, workItems }
     })
-    if (!result.ok) throw new ClickUpError(result.error.message)
   }
 }

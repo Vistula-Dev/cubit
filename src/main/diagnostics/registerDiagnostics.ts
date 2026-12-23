@@ -1,22 +1,15 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { dialog } from 'electron'
 import { writeFile } from 'node:fs/promises'
-import { diagnosticRequestSchema } from '../../shared/diagnostics.ts'
+import { diagnosticRequestSchema, type DiagnosticReply } from '../../shared/diagnostics.ts'
+import { userMessage } from '../UserFacingError.ts'
+import type { TrustedIpc } from '../TrustedIpc.ts'
 import type { DiagnosticService } from './DiagnosticService.ts'
 
-export function registerDiagnostics(
-  service: DiagnosticService,
-  trusted: (window: BrowserWindow, url: string) => boolean
-): void {
-  ipcMain.handle('diagnostics:request', async (event, input: unknown) => {
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (
-      !window ||
-      event.senderFrame !== event.sender.mainFrame ||
-      !trusted(window, event.senderFrame.url)
-    )
-      throw new Error('Untrusted diagnostic request.')
+export function registerDiagnostics(ipc: TrustedIpc, service: DiagnosticService): void {
+  ipc.handle('diagnostics:request', async (input, window): Promise<DiagnosticReply> => {
+    const { data: request } = diagnosticRequestSchema.safeParse(input)
+    if (!request) return { ...service.snapshot(), ok: false, error: 'Invalid diagnostic request.' }
     try {
-      const request = diagnosticRequestSchema.parse(input)
       service.rendererResponsive()
       switch (request.action) {
         case 'context':
@@ -61,11 +54,14 @@ export function registerDiagnostics(
         }
       }
       return service.snapshot()
-    } catch {
+    } catch (error) {
       return {
         ...service.snapshot(),
-        error:
+        ok: false,
+        error: userMessage(
+          error,
           'Diagnostic request could not be completed. Check local storage access and try again.'
+        )
       }
     }
   })

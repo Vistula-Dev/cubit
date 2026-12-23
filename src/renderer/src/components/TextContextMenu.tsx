@@ -1,5 +1,7 @@
 import { Menu } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
+import { DismissibleErrorNotice } from './GlobalNoticeStack'
+import { useEditingRequest } from './workbench/useEditingRequest'
 import type { TextContextMenu as ContextMenuData } from '../../../shared/editing'
 
 interface ContextMenuState {
@@ -10,10 +12,12 @@ interface ContextMenuState {
 
 function useTextContextMenu(): {
   menu: ContextMenuState | null
+  error: string | null
   close: () => void
   execute: (index: number) => void
 } {
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
+  const editing = useEditingRequest()
   const restoreFocus = useRef<() => boolean>(() => false)
   useEffect(
     () =>
@@ -60,13 +64,13 @@ function useTextContextMenu(): {
     if (!menu) return
     const restored = restoreFocus.current()
     setMenu(null)
-    void window.api.editing
-      .execute({ menuId: menu.data.id, index: restored ? index : undefined })
-      .catch(() => {
-        window.alert('The editing action could not be completed.')
-      })
+    editing.execute({
+      action: 'menu',
+      menuId: menu.data.id,
+      index: restored ? index : undefined
+    })
   }
-  return { menu, close: () => execute(), execute }
+  return { menu, error: editing.error, close: () => execute(), execute }
 }
 
 function ContextMenuItems({
@@ -96,9 +100,9 @@ function ContextMenuItems({
   )
 }
 
-export function TextContextMenu(): React.JSX.Element | null {
-  const { menu, close, execute } = useTextContextMenu()
-  if (!menu) return null
+export function TextContextMenu(): React.JSX.Element {
+  const { menu, error, close, execute } = useTextContextMenu()
+  if (!menu) return <DismissibleErrorNotice message={error} />
   return (
     <Menu
       opened

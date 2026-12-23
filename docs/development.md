@@ -1,0 +1,29 @@
+# Developing Cubit
+
+## Local setup
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+If Electron's executable is missing after an earlier install, run `pnpm rebuild electron` after installing the current dependencies. The extractor override in [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) fixes an issue that could truncate extracted files.
+
+See [`package.json`](../package.json) for the available scripts and pnpm version. See [Releasing Cubit](releasing.md) for platform packaging.
+
+## Source layout
+
+- `src/main` owns authoritative application state, Agent Runtimes, Git, and integrations. Its folders follow the application domains.
+- `src/preload` exposes the narrow `window.api` bridge.
+- `src/renderer/src` renders projections of application state. `app` composes the window frame, navigation, and tab content. `views` holds the contents of individual tabs, `components` groups UI by feature, and `components/workbench` handles tabs and shared window features such as commands and settings. `models` holds logic independent of the UI, and `integrations` groups renderer-side code by external service.
+- `src/shared` holds schemas and types used across the process boundary.
+
+## Checks and tests
+
+Husky runs `pnpm check-fast` before commits and `pnpm check` before pushes. The fast check covers formatting, lint, and TypeScript. The full check also runs the Node and Jest suites. For individual checks, use the scripts in [`package.json`](../package.json).
+
+Place tests under `tests/main`, `tests/renderer`, `tests/preload`, or `tests/shared`, according to the process they cover. Under `tests/main`, mirror the domain folders in `src/main`. Use `node:test` (`*.test.ts`) for new tests. Use Jest (`*.jest.ts`) when a test needs Jest's module mocks or spies, or when extending an existing Jest suite. The Conversation lifecycle suite covers IPC validation, Codex request parameters, thread resume, ordered output, terminal states, approvals, interruption, directory isolation, and safe handling of malformed data and errors.
+
+Playwright launches the built Electron app. Put feature specs in `e2e/` and shared steps in `e2e/support/`. The fake Codex app-server protocol in `tests/support/fakeCodex.ts` serves both Playwright and Jest. Run `pnpm test:e2e` to build and run the Electron suite, or use `pnpm exec playwright test e2e/<feature>.spec.ts` to run a single spec against a current build. Failed runs retain output under `output/playwright/`.
+
+The [quality workflow](../.github/workflows/quality.yml) runs on pull requests and pushes to `dev`. The `required` job runs the full check, production build, and Electron tests, and uploads Playwright artifacts on failure. The Windows job runs the Node and Jest suites, builds the app, and runs the terminal and Work Item Electron specs. Both jobs exclude local-model Playwright tests.

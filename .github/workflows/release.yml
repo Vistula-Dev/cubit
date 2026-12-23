@@ -64,6 +64,8 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libopenjp2-tools
       - run: pnpm install --frozen-lockfile
+      # A tag can point at a commit the Quality workflow never ran on.
+      - run: pnpm test
       - run: pnpm build
       - name: Check application branding and startup
         run: |

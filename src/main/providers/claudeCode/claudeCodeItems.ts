@@ -1,13 +1,19 @@
-import { basename, isAbsolute, relative, resolve } from 'node:path'
+import { basename } from 'node:path'
+import { z } from 'zod'
+import type {
+  EmittedActivityItem,
+  RuntimeCommandAction,
+  RuntimeItemStatus
+} from '../runtimeMessages.ts'
 import type { ClaudeToolResultBlock, ClaudeToolUseBlock } from './claudeCodeProtocol.ts'
 
-export type ClaudeItemStatus = 'inProgress' | 'completed' | 'failed' | 'declined'
 export type ClaudeToolKind = 'command' | 'fileChange' | 'other'
 
 const commandTools = new Set(['Bash', 'PowerShell', 'Read', 'Glob', 'Grep'])
 const fileChangeTools = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
 // Internal plumbing of Claude Code that has no user-facing activity.
 const hiddenTools = new Set(['StructuredOutput'])
+const editsSchema = z.array(z.record(z.string(), z.unknown()))
 const outputMax = 100_000
 const commandMax = 10_000
 
@@ -31,13 +37,10 @@ export function toolFilePath(block: Pick<ClaudeToolUseBlock, 'input'>): string {
   return text(block.input.file_path) || text(block.input.notebook_path)
 }
 
-export function isInside(cwd: string, path: string): boolean {
-  const fromRoot = relative(resolve(cwd), resolve(cwd, path))
-  return !fromRoot.startsWith('..') && !isAbsolute(fromRoot)
-}
-
 /** Codex `commandActions` for a command-like Claude Code tool, used for permission decisions. */
-export function commandActions(block: Pick<ClaudeToolUseBlock, 'name' | 'input'>): object[] {
+export function commandActions(
+  block: Pick<ClaudeToolUseBlock, 'name' | 'input'>
+): RuntimeCommandAction[] {
   const command = commandTitle(block)
   if (block.name === 'Read') {
     const path = toolFilePath(block)
@@ -72,12 +75,9 @@ function fileChangeDiff({ name, input }: ClaudeToolUseBlock): string {
     value ? value.split('\n').map((line) => `${prefix}${line}`) : []
   if (name === 'Write') return clip(lines(text(input.content), '+').join('\n'), outputMax)
   if (name === 'NotebookEdit') return clip(lines(text(input.new_source), '+').join('\n'), outputMax)
-  const edits =
-    name === 'MultiEdit' && Array.isArray(input.edits)
-      ? (input.edits as Array<Record<string, unknown>>)
-      : [input]
+  const edits = editsSchema.safeParse(input.edits)
   return clip(
-    edits
+    (name === 'MultiEdit' && edits.success ? edits.data : [input])
       .flatMap((edit) => [
         ...lines(text(edit.old_string), '-'),
         ...lines(text(edit.new_string), '+')
@@ -100,9 +100,9 @@ export function toolResultText(result: ClaudeToolResultBlock | undefined): strin
 export function toolItem(
   block: ClaudeToolUseBlock,
   cwd: string,
-  status: ClaudeItemStatus,
+  status: RuntimeItemStatus,
   result?: ClaudeToolResultBlock
-): Record<string, unknown> | null {
+): EmittedActivityItem | null {
   if (isHiddenTool(block.name)) return null
   const output = result ? toolResultText(result) : undefined
   const kind = toolKind(block.name)
@@ -125,7 +125,7 @@ export function toolItem(
       changes: [
         {
           path: toolFilePath(block),
-          kind: block.name === 'Write' ? 'add' : 'update',
+          kind: { type: block.name === 'Write' ? 'add' : 'update' },
           diff: fileChangeDiff(block)
         }
       ]

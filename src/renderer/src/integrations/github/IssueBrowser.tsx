@@ -1,3 +1,4 @@
+import { IconButton } from '../../components/IconButton'
 import {
   ActionIcon,
   Button,
@@ -7,8 +8,7 @@ import {
   Select,
   Stack,
   Text,
-  TextInput,
-  Tooltip
+  TextInput
 } from '@mantine/core'
 import {
   ArrowClockwiseIcon,
@@ -18,17 +18,20 @@ import {
   MagnifyingGlassIcon
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
-import type { LinkPreview } from '../../../../shared/integrations/clickup/publication'
+import type { LinkPreview } from '../../../../shared/integrations/taskSources/publication'
 import {
   parseIssueReference,
-  type GitHubIssuesReply,
+  type IssuePage,
   type IssueBrowserRequest
 } from '../../../../shared/integrations/github/issues'
-import { useTabActive } from '../../components/tabContext'
-import { LinkReview } from '../clickup/ClickUpPublicationControls'
-import { buttonClass, inputClasses, secondaryClass, useClickUp } from '../clickup/useClickUp'
+import { useTabActive } from '../../components/workbench/tabContext'
+import { LinkReview } from '../taskSources/PublicationControls'
+import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
+import {
+  useTaskSourceControls,
+  type TaskSourceControls
+} from '../taskSources/useTaskSourceControls'
 
-type BrowserPage = NonNullable<Extract<GitHubIssuesReply, { ok: true }>['browser']>
 type BrowserFilters = Pick<IssueBrowserRequest, 'query' | 'state' | 'mine'>
 
 function SearchFilters({
@@ -104,7 +107,7 @@ function BrowserPagination({
   busy,
   onPage
 }: {
-  page: BrowserPage
+  page: IssuePage
   busy: boolean
   onPage: (page: number) => void
 }): React.JSX.Element {
@@ -136,7 +139,7 @@ function BrowserIssueRow({
   busy,
   onSelect
 }: {
-  issue: BrowserPage['issues'][number]
+  issue: IssuePage['issues'][number]
   busy: boolean
   onSelect: (id: string) => void
 }): React.JSX.Element {
@@ -145,16 +148,13 @@ function BrowserIssueRow({
       <Text size="sm">
         #{issue.number} · {issue.title} · {issue.state}
       </Text>
-      <Tooltip label={`Preview Issue #${issue.number}`}>
-        <ActionIcon
-          aria-label={`Preview Issue #${issue.number}`}
-          className={secondaryClass}
-          disabled={busy}
-          onClick={() => onSelect(issue.id)}
-        >
-          <DownloadSimpleIcon size={16} />
-        </ActionIcon>
-      </Tooltip>
+      <IconButton
+        label={`Preview Issue #${issue.number}`}
+        icon={<DownloadSimpleIcon size={16} />}
+        className={secondaryClass}
+        disabled={busy}
+        onClick={() => onSelect(issue.id)}
+      />
     </Group>
   )
 }
@@ -165,7 +165,7 @@ function BrowserResults({
   onSelect,
   onPage
 }: {
-  page: BrowserPage
+  page: IssuePage
   busy: boolean
   onSelect: (id: string) => void
   onPage: (page: number) => void
@@ -219,17 +219,17 @@ interface IssueBrowserProps {
 }
 interface BrowserResponse {
   key: string
-  result: BrowserPage | null
-  error: string
+  result: IssuePage | null
+  error: string | null
 }
 interface BrowserSession {
-  controls: ReturnType<typeof useClickUp>
+  controls: TaskSourceControls
   lists: { id: string; name: string }[]
   selected: { id: string; name: string } | undefined
-  result: BrowserPage | null
+  result: IssuePage | null
   preview: LinkPreview | null
   busy: boolean
-  error: string
+  error: string | null
   selectRepository: (id: string | null) => void
   search: (filters: BrowserFilters) => void
   selectPage: (page: number) => void
@@ -238,7 +238,7 @@ interface BrowserSession {
 }
 
 function useIssueBrowserSession({ projectId, workItemId }: IssueBrowserProps): BrowserSession {
-  const controls = useClickUp()
+  const controls = useTaskSourceControls()
   const lists = controls.snapshot?.projects.find(({ id }) => id === projectId)?.binding?.lists ?? []
   const [repositoryId, setRepositoryId] = useState<string | null>(null)
   const selected = lists.find(({ id }) => id === (repositoryId ?? lists[0]?.id))
@@ -247,7 +247,7 @@ function useIssueBrowserSession({ projectId, workItemId }: IssueBrowserProps): B
   const [page, setPage] = useState(1)
   const [response, setResponse] = useState<BrowserResponse | null>(null)
   const [preview, setPreview] = useState<LinkPreview | null>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string | null>(null)
   const key = JSON.stringify([projectId, selectedId, filters, page])
   useEffect(() => {
     if (!selectedId) return
@@ -257,13 +257,9 @@ function useIssueBrowserSession({ projectId, workItemId }: IssueBrowserProps): B
       .then((reply) => {
         if (!active) return
         setResponse(
-          reply.ok && reply.browser
-            ? { key, result: reply.browser, error: '' }
-            : {
-                key,
-                result: null,
-                error: reply.ok ? 'No browser results were returned.' : reply.error
-              }
+          reply.ok
+            ? { key, result: reply.browser, error: null }
+            : { key, result: null, error: reply.error }
         )
       })
       .catch(() => {
@@ -280,9 +276,9 @@ function useIssueBrowserSession({ projectId, workItemId }: IssueBrowserProps): B
   }, [projectId, selectedId, filters, page, key])
   const loadPreview = async (id: string): Promise<void> => {
     setPreview(null)
-    setError('')
+    setError(null)
     const reply = await controls.run({ action: 'previewLink', projectId, workItemId, taskId: id })
-    if (reply.ok && reply.linkPreview) setPreview(reply.linkPreview)
+    if (reply.ok) setPreview(reply.linkPreview)
   }
   return {
     controls,
@@ -291,7 +287,7 @@ function useIssueBrowserSession({ projectId, workItemId }: IssueBrowserProps): B
     preview,
     busy: Boolean(selectedId && response?.key !== key) || controls.busy,
     result: response?.key === key ? response.result : null,
-    error: error || controls.error || (response?.key === key ? response.error : ''),
+    error: error ?? controls.error ?? (response?.key === key ? response.error : null),
     selectRepository: (id) => {
       setRepositoryId(id)
       setPage(1)
@@ -422,7 +418,7 @@ export function IssueBrowser({
 }
 
 export function IssueBoardRefresh({ projectId }: { projectId: string }): React.JSX.Element | null {
-  const controls = useClickUp()
+  const controls = useTaskSourceControls()
   if (!controls.snapshot?.projects.find(({ id }) => id === projectId)?.binding) return null
   return (
     <Group>

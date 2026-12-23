@@ -1,0 +1,52 @@
+import { randomUUID } from 'node:crypto'
+import { expect, type Page } from '@playwright/test'
+import { activeTabId, openTab, restoreWorkbench } from '../../src/renderer/src/models/workbenchTabs'
+
+export async function restoreProjectConversation(page: Page): Promise<void> {
+  const saved = await page.evaluate(async () => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('workspace', 1)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    try {
+      return await new Promise<unknown>((resolve, reject) => {
+        const request = database.transaction('session').objectStore('session').get('current')
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+    } finally {
+      database.close()
+    }
+  })
+  const session = restoreWorkbench(saved)
+  const source = session.tabs.find(({ id }) => id === activeTabId(session))
+  if (source?.content.kind !== 'project')
+    throw new Error('Open a project before restoring its Conversation')
+  const next = openTab(
+    session,
+    { kind: 'conversation', entityId: null, projectId: source.content.entityId },
+    randomUUID(),
+    { sourceId: source.id }
+  )
+  await page.evaluate(async (session) => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('workspace', 1)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const transaction = database.transaction('session', 'readwrite')
+        transaction.objectStore('session').put(session, 'current')
+        transaction.oncomplete = () => resolve()
+        transaction.onerror = () => reject(transaction.error)
+        transaction.onabort = () => reject(transaction.error)
+      })
+    } finally {
+      database.close()
+    }
+  }, next)
+  await page.reload()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
+}

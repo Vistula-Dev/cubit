@@ -1,0 +1,267 @@
+import { conversationModelTargetSchema } from '../modelTargets.ts'
+import { replySchemaFor, type ActionReply, type ReplyContract } from '../actionReply.ts'
+import { z } from 'zod'
+import { breakdownContentSchema, breakdownRevisionSchema } from './ideaDelivery.ts'
+import { skillMethodSchema } from '../skillMethods.ts'
+import { ideaRequirementSchema, ideaSourceSchema, ideaText as text } from './ideaEvidence.ts'
+
+const id = z.uuid()
+export type IdeaSource = z.infer<typeof ideaSourceSchema>
+const sources = z.array(ideaSourceSchema).max(1000)
+export const ideaDiscussionSuggestionsSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    objective: text,
+    findings: z.array(z.object({ text, sources: sources.min(1) }).strict()).max(20),
+    questions: z
+      .array(z.object({ text, blocking: z.boolean(), sources: sources.min(1) }).strict())
+      .max(20),
+    answers: z
+      .array(z.object({ questionId: id, answer: text, sources: sources.min(1) }).strict())
+      .max(20)
+  })
+  .strict()
+export type IdeaDiscussionSuggestions = z.infer<typeof ideaDiscussionSuggestionsSchema>
+export const specificationContentSchema = z
+  .object({
+    problem: text,
+    intendedBehavior: text,
+    requirements: z.array(ideaRequirementSchema).min(1).max(1000),
+    constraints: z.string().max(100_000),
+    nonGoals: z.string().max(100_000),
+    decisionIds: z.array(id).max(1000),
+    sources
+  })
+  .strict()
+export type SpecificationContent = z.infer<typeof specificationContentSchema>
+export const specificationRevisionSchema = z
+  .object({
+    id,
+    number: z.number().int().positive(),
+    content: specificationContentSchema,
+    questions: z.array(
+      z
+        .object({ id, text, blocking: z.boolean(), answer: z.string().max(100_000).nullable() })
+        .strict()
+    ),
+    decisions: z.array(z.object({ id, text, sources }).strict()),
+    createdAt: z.iso.datetime(),
+    reviewedAt: z.iso.datetime().nullable(),
+    method: skillMethodSchema.optional()
+  })
+  .strict()
+export type SpecificationRevision = z.infer<typeof specificationRevisionSchema>
+export const ideaSchema = z
+  .object({
+    id,
+    title: z.string().trim().min(1).max(200),
+    objective: text,
+    projectId: id.nullable(),
+    archived: z.boolean(),
+    conversationIds: z.array(id).min(1).max(1000),
+    findings: z
+      .array(
+        z
+          .object({
+            id,
+            text,
+            sources: sources.min(1),
+            status: z.enum(['proposed', 'adopted', 'rejected'])
+          })
+          .strict()
+      )
+      .max(1000),
+    dismissedQuestions: z.array(text).max(1000).optional(),
+    scopeProposals: z
+      .array(
+        z
+          .object({
+            id,
+            workItemId: id,
+            taskUrl: z.url(),
+            content: z.string().max(100_000),
+            acceptedRevisionId: id.nullable(),
+            detectedAt: z.iso.datetime()
+          })
+          .strict()
+      )
+      .max(1000)
+      .optional(),
+    questions: z
+      .array(
+        z
+          .object({
+            id,
+            text,
+            blocking: z.boolean(),
+            answer: z.string().trim().min(1).max(100_000).nullable()
+          })
+          .strict()
+      )
+      .max(1000),
+    revisions: z.array(specificationRevisionSchema).max(1000),
+    breakdowns: z.array(breakdownRevisionSchema).max(1000).optional(),
+    generatedSpecification: z
+      .object({ content: specificationContentSchema, method: skillMethodSchema.optional() })
+      .strict()
+      .optional(),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime()
+  })
+  .strict()
+export type Idea = z.infer<typeof ideaSchema>
+
+export const ideaProjectDefaultsSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    description: z.string().trim().min(1).max(100_000)
+  })
+  .strict()
+export type IdeaProjectDefaults = z.infer<typeof ideaProjectDefaultsSchema>
+
+const generationTarget = conversationModelTargetSchema.optional()
+export const ideaRequestSchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('projectDefaults'),
+      ideaId: id,
+      conversationId: id,
+      target: generationTarget
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('generateBreakdown'),
+      ideaId: id,
+      conversationId: id,
+      revisionId: id,
+      baseBreakdownId: id.nullable(),
+      target: generationTarget
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('saveBreakdown'),
+      ideaId: id,
+      revisionId: id,
+      baseBreakdownId: id.nullable(),
+      content: breakdownContentSchema
+    })
+    .strict(),
+  z.object({ action: z.literal('reviewBreakdown'), ideaId: id, breakdownId: id }).strict(),
+  z
+    .object({ action: z.literal('createBatch'), ideaId: id, breakdownId: id, conversationId: id })
+    .strict(),
+  z
+    .object({
+      action: z.literal('adoptSpecification'),
+      ideaId: id,
+      workItemId: id,
+      revisionId: id,
+      inputId: id,
+      mode: z.enum(['adopt', 'followUp']),
+      conversationId: id
+    })
+    .strict(),
+  z.object({ action: z.literal('cancelGeneration'), ideaId: id }).strict(),
+  z.object({ action: z.literal('state') }).strict(),
+  z
+    .object({
+      action: z.literal('create'),
+      title: ideaSchema.shape.title.optional(),
+      objective: text,
+      projectId: id.optional()
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('edit'),
+      ideaId: id,
+      title: ideaSchema.shape.title,
+      objective: text
+    })
+    .strict(),
+  z.object({ action: z.literal('archive'), ideaId: id, archived: z.boolean() }).strict(),
+  z.object({ action: z.literal('attach'), ideaId: id, projectId: id }).strict(),
+  z
+    .object({
+      action: z.literal('startDiscussion'),
+      ideaId: id,
+      title: ideaSchema.shape.title.optional(),
+      target: conversationModelTargetSchema.optional()
+    })
+    .strict(),
+  z.object({ action: z.literal('propose'), ideaId: id, text, sources: sources.min(1) }).strict(),
+  z
+    .object({
+      action: z.literal('decide'),
+      ideaId: id,
+      findingId: id,
+      status: z.enum(['adopted', 'rejected', 'proposed'])
+    })
+    .strict(),
+  z.object({ action: z.literal('addQuestion'), ideaId: id, text, blocking: z.boolean() }).strict(),
+  z.object({ action: z.literal('dismissQuestion'), ideaId: id, text }).strict(),
+  z.object({ action: z.literal('dismissScopeProposal'), ideaId: id, proposalId: id }).strict(),
+  z.object({ action: z.literal('answer'), ideaId: id, questionId: id, answer: text }).strict(),
+  z
+    .object({
+      action: z.literal('confirmAnswer'),
+      ideaId: id,
+      questionId: id,
+      answer: text,
+      sources: sources.min(1)
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('extract'),
+      ideaId: id,
+      conversationId: id,
+      target: generationTarget
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('generateSpecification'),
+      ideaId: id,
+      conversationId: id,
+      baseRevisionId: id.nullable(),
+      target: generationTarget
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('saveSpecification'),
+      ideaId: id,
+      baseRevisionId: id.nullable(),
+      content: specificationContentSchema
+    })
+    .strict(),
+  z.object({ action: z.literal('reviewSpecification'), ideaId: id, revisionId: id }).strict()
+])
+export type IdeaRequest = z.infer<typeof ideaRequestSchema>
+const ideaReplies = {
+  success: { ideas: z.array(ideaSchema) },
+  failure: {},
+  actions: {
+    create: { ideaId: id },
+    startDiscussion: { conversationId: id },
+    generateSpecification: { generatedContent: specificationContentSchema },
+    extract: { discussionSuggestions: ideaDiscussionSuggestionsSchema },
+    projectDefaults: { projectDefaults: ideaProjectDefaultsSchema }
+  }
+} satisfies ReplyContract
+export type IdeaReply<Action extends IdeaRequest['action'] = IdeaRequest['action']> = ActionReply<
+  typeof ideaReplies,
+  Action
+>
+export function ideaReplySchema<Request extends { action: string }>(
+  request: Request
+): z.ZodType<ActionReply<typeof ideaReplies, Request['action']>> {
+  return replySchemaFor(ideaReplies, request)
+}
+export interface IdeaAPI {
+  request: <Request extends IdeaRequest>(input: Request) => Promise<IdeaReply<Request['action']>>
+  onChanged: (listener: (reply: IdeaReply<'state'>) => void) => () => void
+}

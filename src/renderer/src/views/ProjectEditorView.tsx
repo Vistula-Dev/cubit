@@ -1,7 +1,7 @@
 import { GitHubIssuesProjectSettings } from '../integrations/github/GitHubIssuesProjectSettings'
-import { ProjectStandardsInput } from '../components/ProjectStandardsInput'
-import { WorkItemNameInput } from '../components/WorkItemNameInput'
-import { ProjectSkillPreset } from '../components/ProjectSkillPreset'
+import { ProjectStandardsInput } from '../components/projects/ProjectStandardsInput'
+import { WorkItemNameInput } from '../components/workItems/WorkItemNameInput'
+import { ProjectSkillPreset } from '../components/projects/ProjectSkillPreset'
 import { FieldHeader } from '../components/FieldHeader'
 import { CollapsibleCard } from '../components/CollapsibleCard'
 import { useId, type ReactNode } from 'react'
@@ -9,12 +9,16 @@ import { GitHubProjectSettings } from '../integrations/github/GitHubProjectSetti
 import { ClickUpProjectSettings } from '../integrations/clickup/ClickUpProjectSettings'
 import { Divider, Group, Stack, Text, Textarea, UnstyledButton } from '@mantine/core'
 import { DeleteConfirmationControl } from '../components/DeleteConfirmationControl'
-import { ProjectChecksInput } from '../components/ProjectChecksInput'
-import { ProjectColorInput } from '../components/ProjectColorInput'
-import { WorkItemDescriptionEditor } from '../components/WorkItemDescriptionEditor'
-import type { Project } from '../models/Project'
-import { useSettings } from '../utils/useSettings'
-import { useProjectEditor, type EditProject, type ProjectEditor } from './useProjectEditor'
+import { ProjectChecksInput } from '../components/projects/ProjectChecksInput'
+import { ProjectColorInput } from '../components/projects/ProjectColorInput'
+import { RichTextEditor } from '../components/richTextEditor/RichTextEditor'
+import type { Project } from '../../../shared/projects'
+import { useSettings } from '../components/workbench/useSettings'
+import {
+  useProjectEditor,
+  type EditProject,
+  type ProjectEditor
+} from '../components/projects/useProjectEditor'
 
 interface ProjectEditorViewProps {
   project: Project
@@ -103,7 +107,7 @@ function ProjectGeneralFields({ editor }: { editor: ProjectEditor }): React.JSX.
     <CollapsibleCard title="General" defaultOpen>
       <ProjectIdentityFields editor={editor} />
       <ProjectEditorSection editor={editor}>
-        <WorkItemDescriptionEditor
+        <RichTextEditor
           description={editor.draft.description}
           onDescriptionChange={(description) => editor.update({ description })}
           hideLabel

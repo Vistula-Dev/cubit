@@ -1,20 +1,18 @@
-import { ActionIcon, Button, Group, Modal, Stack, Table, Text, Tooltip } from '@mantine/core'
+import { Button, Group, Modal, Stack, Table, Text } from '@mantine/core'
 import { PlusIcon, TrashIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { TaskSourceBinding } from '../../../../shared/taskSources'
+import type {
+  TaskSourceBinding,
+  TaskSourceList
+} from '../../../../shared/integrations/taskSources/externalTask'
 import { ClickUpListConnect } from './ClickUpListConnect'
-import { buttonClass, secondaryClass, type ClickUpSnapshot, type useClickUp } from './useClickUp'
-
-export interface ClickUpProjectBindingProps {
-  projectId: string
-  snapshot: ClickUpSnapshot
-  run: ReturnType<typeof useClickUp>['run']
-  busy: boolean
-}
+import { buttonClass, secondaryClass } from '../../components/controlClasses'
+import type { ProjectBindingProps } from '../taskSources/ListSyncFields'
+import { IconButton } from '../../components/IconButton'
 
 async function addLists(
   ids: string[],
-  { projectId, snapshot, run }: ClickUpProjectBindingProps
+  { projectId, snapshot, run }: ProjectBindingProps
 ): Promise<string | null> {
   if (!snapshot.account) return 'Connect your ClickUp account before adding a List.'
   const saved = snapshot.projects.find(({ id }) => id === projectId)?.binding
@@ -22,7 +20,6 @@ async function addLists(
     return 'Connect up to 50 Lists per Project.'
   const loaded = await run({ action: 'lists', ids })
   if (!loaded.ok) return loaded.error
-  if (!loaded.lists) return 'ClickUp did not return the requested Lists. Try again.'
   const lists = new Map(saved?.lists.map((list) => [list.id, list]))
   for (const list of loaded.lists) if (!lists.has(list.id)) lists.set(list.id, list)
   const binding: TaskSourceBinding = {
@@ -37,7 +34,7 @@ async function addLists(
   return refreshed.ok ? null : refreshed.error
 }
 
-function AddList(props: ClickUpProjectBindingProps): React.JSX.Element {
+function AddList(props: ProjectBindingProps): React.JSX.Element {
   const [opened, setOpened] = useState(false)
   return (
     <>
@@ -130,7 +127,7 @@ function RemoveListModal({
 function RemoveList({
   list,
   ...props
-}: ClickUpProjectBindingProps & { list: TaskSourceBinding['lists'][number] }): React.JSX.Element {
+}: ProjectBindingProps & { list: TaskSourceList }): React.JSX.Element {
   const [opened, setOpened] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const remove = async (): Promise<void> => {
@@ -148,22 +145,16 @@ function RemoveList({
   }
   return (
     <>
-      <Tooltip
+      <IconButton
         label={`Remove ${list.name}`}
-        classNames={{ tooltip: '!bg-background-secondary !text-foreground' }}
-      >
-        <ActionIcon
-          aria-label={`Remove ${list.name}`}
-          className={secondaryClass}
-          disabled={props.busy}
-          onClick={() => {
-            setError(null)
-            setOpened(true)
-          }}
-        >
-          <TrashIcon size={18} />
-        </ActionIcon>
-      </Tooltip>
+        icon={<TrashIcon size={18} />}
+        className={secondaryClass}
+        disabled={props.busy}
+        onClick={() => {
+          setError(null)
+          setOpened(true)
+        }}
+      />
       <RemoveListModal
         name={list.name}
         opened={opened}
@@ -179,7 +170,7 @@ function RemoveList({
 function ListRow({
   list,
   ...props
-}: ClickUpProjectBindingProps & { list: TaskSourceBinding['lists'][number] }): React.JSX.Element {
+}: ProjectBindingProps & { list: TaskSourceList }): React.JSX.Element {
   const count = props.snapshot.items.filter(
     (item) =>
       item.projectId === props.projectId && item.task.listId === list.id && !item.task.archived
@@ -196,7 +187,7 @@ function ListRow({
   )
 }
 
-export function ClickUpProjectLists(props: ClickUpProjectBindingProps): React.JSX.Element {
+export function ClickUpProjectLists(props: ProjectBindingProps): React.JSX.Element {
   const lists =
     props.snapshot.projects.find(({ id }) => id === props.projectId)?.binding?.lists ?? []
   return (

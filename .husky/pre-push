@@ -1,3 +1,1 @@
-# Hooks export GIT_DIR and friends; tests that run git in temp repos would otherwise write to this one.
-unset $(git rev-parse --local-env-vars)
 pnpm check

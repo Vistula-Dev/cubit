@@ -1,24 +1,25 @@
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import type { ConversationAttachment } from '../../shared/conversations.ts'
-import { AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
+import { createAppStateFile } from './appStateFile.ts'
+import { type AtomicJsonFile, type PersistenceResult } from './AtomicJsonFile.ts'
 import {
-  appStateDocumentSchema,
   PERSISTENCE_SCHEMA_VERSION,
-  persistedAppStateSchema,
   type AppStateDocument,
   type PersistedAppState
 } from './schemas.ts'
+import { PersistenceWorkerClient } from './PersistenceWorkerClient.ts'
 
-export type { PersistenceError, PersistenceResult } from './AtomicJsonFile'
-export type { PersistedAppState } from './schemas'
+export type { PersistenceError, PersistenceResult } from './AtomicJsonFile.ts'
+export type { PersistedAppState } from './schemas.ts'
 
 type SavedStateListener = (state: PersistedAppState, previous: PersistedAppState) => void
 
 export class PersistenceService {
-  private readonly stateFile: AtomicJsonFile<AppStateDocument>
+  private readonly stateFile: AtomicJsonFile<AppStateDocument> | PersistenceWorkerClient
   private readonly userDataPath: string
-  private saveQueue: Promise<void> = Promise.resolve()
+  private queue: Promise<void> = Promise.resolve()
   private readonly savedListeners = new Set<SavedStateListener>()
 
   onSaved(listener: SavedStateListener): () => void {
@@ -26,14 +27,12 @@ export class PersistenceService {
     return () => this.savedListeners.delete(listener)
   }
 
-  constructor(userDataPath: string) {
+  constructor(userDataPath: string, workerPath?: string) {
     this.userDataPath = userDataPath
-    this.stateFile = new AtomicJsonFile(
-      join(userDataPath, 'persistence'),
-      'app-state.json',
-      appStateDocumentSchema,
-      PERSISTENCE_SCHEMA_VERSION
-    )
+    this.stateFile =
+      workerPath && existsSync(workerPath)
+        ? new PersistenceWorkerClient(workerPath, userDataPath)
+        : createAppStateFile(userDataPath)
   }
 
   workspaceDirectory(workItemId: string, name: string): string {
@@ -74,12 +73,12 @@ export class PersistenceService {
     await rm(this.attachmentDirectory(conversationId), { recursive: true, force: true })
   }
 
-  // Reads share the save queue: on Windows, replacing the file fails while it is open for reading.
-  load(): Promise<PersistenceResult<PersistedAppState>> {
-    return this.enqueue(() => this.read())
+  /** Waits for pending saves, because Windows cannot replace a file that is being read. */
+  async load(): Promise<PersistenceResult<PersistedAppState>> {
+    return this.enqueue(() => this.loadNow())
   }
 
-  private async read(): Promise<PersistenceResult<PersistedAppState>> {
+  private async loadNow(): Promise<PersistenceResult<PersistedAppState>> {
     const result = await this.stateFile.read(this.emptyDocument())
     if (!result.ok) return result
 
@@ -96,32 +95,26 @@ export class PersistenceService {
     change: (state: PersistedAppState) => PersistenceResult<PersistedAppState>
   ): Promise<PersistenceResult<void>> {
     return this.enqueue(async () => {
-      const current = await this.read()
+      const current = await this.loadNow()
       if (!current.ok) return current
       const next = change(current.value)
       return next.ok ? this.saveNow(next.value, current.value) : next
     })
   }
 
-  private async enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const save = this.saveQueue.then(operation)
-    this.saveQueue = save.then(
+  private async enqueue<Result>(operation: () => Promise<Result>): Promise<Result> {
+    const result = this.queue.then(operation)
+    this.queue = result.then(
       () => undefined,
       () => undefined
     )
-    return save
+    return result
   }
 
   private async saveNow(
     state: PersistedAppState,
     previous: PersistedAppState
   ): Promise<PersistenceResult<void>> {
-    if (!persistedAppStateSchema.safeParse(state).success) {
-      return {
-        ok: false,
-        error: { code: 'invalid', message: 'Refusing to save invalid application state.' }
-      }
-    }
     const result = await this.stateFile.write({
       ...state,
       schemaVersion: PERSISTENCE_SCHEMA_VERSION

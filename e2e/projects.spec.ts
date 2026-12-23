@@ -1,0 +1,267 @@
+import { mkdir, readdir, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import type { Project } from '../src/shared/projects'
+import { app, page, test, userData } from './support/app'
+import { createAndOpenProject, openProjectCreation, openProjectSection } from './support/steps'
+
+test('project creator initializes an opt-in repository using the saved parent location and editable kebab name', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await settings
+    .getByRole('textbox', { name: 'Search settings' })
+    .fill('Default repository location')
+  const preference = settings.getByRole('textbox', {
+    name: 'Default repository location',
+    exact: true
+  })
+  await expect(preference).toHaveValue('~/CubitProjects')
+  const parent = join(userData, 'new repositories')
+  await preference.fill(parent)
+  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(settings.getByRole('button', { name: 'Save', exact: true })).not.toHaveAttribute(
+    'data-loading'
+  )
+  await page.keyboard.press('Escape')
+  await expect(settings).not.toBeVisible()
+
+  await openProjectCreation()
+  const dialog = page.getByRole('dialog', { name: 'New Project', exact: true })
+  const optIn = dialog.getByRole('checkbox', { name: 'Create a new Git repository' })
+  await expect(optIn).not.toBeChecked()
+  await expect(
+    dialog.getByRole('textbox', { name: 'Local repository folder', exact: true })
+  ).toHaveValue('')
+  await expect(dialog.getByRole('textbox', { name: 'Repository name', exact: true })).toHaveCount(0)
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Python calculator')
+  await optIn.check()
+  await expect(
+    dialog.getByRole('textbox', { name: 'Repository location', exact: true })
+  ).toHaveValue(parent)
+  const name = dialog.getByRole('textbox', { name: 'Repository name', exact: true })
+  await expect(name).toHaveValue('python-calculator')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Python tools')
+  await expect(name).toHaveValue('python-tools')
+  await name.fill('../escape')
+  expect(await name.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(false)
+  await name.fill('custom-tools')
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('My Python tools')
+  await expect(name).toHaveValue('custom-tools')
+  await mkdir(join(process.cwd(), 'output', 'playwright'), { recursive: true })
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'repository-creation.png')
+  })
+  await mkdir(join(parent, 'custom-tools'), { recursive: true })
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('already exists')
+  await name.fill('python-tools')
+  await dialog.getByRole('button', { name: 'Create', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  const destination = join(parent, 'python-tools')
+  expect(await readdir(destination)).toEqual(['.git'])
+  const state = await page.evaluate(() => window.api.projects.request({ action: 'state' }))
+  expect(state.ok && state.projects[0].name).toBe('My Python tools')
+  expect(state.ok && state.projects[0].repositoryLocation).toBe(await realpath(destination))
+})
+
+test('Project creation keeps an actionable repository failure open for correction', async () => {
+  await openProjectCreation()
+  const dialog = page.getByRole('dialog')
+  await expect(
+    dialog.getByRole('button', { name: 'Browse local repository folders' })
+  ).toBeVisible()
+  const repository = dialog.getByRole('textbox', { name: 'Local repository folder' })
+  await repository.fill(join(userData, 'missing'))
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('does not exist')
+
+  await repository.fill(process.cwd())
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(
+    page
+      .getByRole('region', { name: 'Projects', exact: true })
+      .getByRole('button', { name: 'E2E project', exact: true })
+  ).toBeVisible()
+})
+
+test('project editor saves GitHub settings on blur, resets the target and disconnects beside the repository', async () => {
+  await createAndOpenProject()
+  await app!.evaluate(({ ipcMain }) => {
+    let binding: {
+      accountId: number
+      repositoryId: number
+      owner: string
+      repository: string
+      remote: string
+      baseBranch: string
+    } | null = null
+    let rejectSave = true
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', (_event, request) => {
+      if (request.action === 'project')
+        return {
+          ok: true,
+          binding,
+          remotes: [{ name: 'origin', owner: 'octocat', repository: 'repo' }]
+        }
+      if (request.action === 'repository')
+        return { ok: true, defaultBranch: 'main', branches: ['main', 'release'] }
+      if (request.action === 'bind') {
+        if (rejectSave) {
+          rejectSave = false
+          return { ok: false, error: 'Cannot save repository. Retry.' }
+        }
+        binding = {
+          accountId: 1,
+          repositoryId: 5,
+          owner: 'octocat',
+          repository: 'repo',
+          remote: request.remote,
+          baseBranch: request.baseBranch
+        }
+        return { ok: true, binding }
+      }
+      if (request.action === 'unbind') {
+        binding = null
+        return { ok: true }
+      }
+      return { ok: false, error: 'Unexpected account request' }
+    })
+  })
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  await openProjectSection('GitHub')
+  await openProjectSection('Agent instructions')
+  const details = page.getByRole('region', { name: 'Project details', exact: true })
+  const github = details.getByRole('region', { name: 'Project GitHub connection', exact: true })
+  const repository = github.getByRole('combobox', { name: 'Repository', exact: true })
+  const target = github.getByRole('combobox', { name: 'Pull request target branch', exact: true })
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  const saved = async (): Promise<string | null> =>
+    page.evaluate(async () => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      const reply = await window.api.integrations.github.request({
+        action: 'project',
+        projectId: state.projects[0].id
+      })
+      return reply.ok ? (reply.binding?.baseBranch ?? null) : null
+    })
+  await expect(github.getByRole('button', { name: 'Save settings', exact: true })).toHaveCount(0)
+  await expect(github.getByText('Account', { exact: true })).toHaveCount(0)
+  await repository.click()
+  await page.getByRole('option', { name: /octocat\/repo/ }).click()
+  await expect(target).toHaveValue('main')
+  await target.click()
+  await page.getByRole('option', { name: 'release', exact: true }).click()
+  expect(await saved()).toBeNull()
+  await name.focus()
+  await expect(github.getByRole('alert')).toHaveText('Cannot save repository. Retry.')
+  await expect(target).toHaveValue('release')
+  await target.focus()
+  await name.focus()
+  await expect.poll(saved).toBe('release')
+  await github
+    .getByRole('button', { name: 'Reset Pull request target branch to default', exact: true })
+    .click()
+  await name.focus()
+  await expect.poll(saved).toBe('main')
+  await expect(github.getByText('Repository default: main', { exact: true })).toBeVisible()
+  await github.scrollIntoViewIfNeeded()
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'project-editor-github.png'),
+    fullPage: true
+  })
+  await github.getByRole('button', { name: 'Disconnect repository', exact: true }).click()
+  await expect.poll(saved).toBeNull()
+  await expect(repository).toHaveValue('')
+  await name.focus()
+  await expect(
+    github.getByRole('button', { name: 'Disconnect repository', exact: true })
+  ).toBeDisabled()
+  const instructions = details.getByRole('textbox', {
+    name: 'Commit message instructions',
+    exact: true
+  })
+  await instructions.fill('Use a short summary')
+  await name.focus()
+  await details
+    .getByRole('button', { name: 'Reset Commit message instructions to default', exact: true })
+    .click()
+  await expect(instructions).toHaveValue('')
+  await page.mouse.move(0, 0)
+  await instructions.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  await expect(page.getByRole('tooltip', { name: /Overrides the repository/ })).toContainText(
+    'Leave empty to use the repository instructions'
+  )
+})
+
+test('project editor opens a tab, autosaves fields and checks, and protects invalid drafts', async () => {
+  await createAndOpenProject()
+  await page.getByRole('button', { name: 'Edit project', exact: true }).click()
+  const details = page.getByRole('region', { name: 'Project details', exact: true })
+  const name = details.getByRole('textbox', { name: 'Name', exact: true })
+  const description = details.getByRole('textbox', { name: 'Description', exact: true })
+  const persisted = async (): Promise<Project> =>
+    page.evaluate(async () => {
+      const reply = await window.api.projects.request({ action: 'state' })
+      if (!reply.ok) throw new Error(reply.error)
+      return reply.projects[0]
+    })
+  await expect(page.getByRole('tab', { name: 'Edit E2E project', exact: true })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Edit Project' })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Work item timeline' })).toHaveCount(0)
+  await name.fill('  Updated project  ')
+  await description.focus()
+  await expect.poll(async () => (await persisted()).name).toBe('Updated project')
+  await expect(name).toHaveValue('Updated project')
+  await description.fill('Project description')
+  await name.focus()
+  await expect.poll(async () => (await persisted()).description).toContain('Project description')
+  await openProjectSection('Agent instructions')
+  await details.getByRole('button', { name: 'New check', exact: true }).click()
+  const checkModal = page.getByRole('dialog', { name: 'New check', exact: true })
+  await checkModal.getByRole('textbox', { name: 'Name', exact: true }).fill('  Typecheck  ')
+  await checkModal
+    .getByRole('textbox', { name: 'Command / script', exact: true })
+    .fill('  pnpm typecheck  ')
+  await checkModal.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(async () => (await persisted()).checks[0]?.name).toBe('Typecheck')
+  await expect.poll(async () => (await persisted()).checks[0]?.script).toBe('pnpm typecheck')
+  await details.getByRole('button', { name: 'Edit Typecheck', exact: true }).click()
+  const checkEditor = page.getByRole('dialog', { name: 'Edit check', exact: true })
+  await checkEditor.getByRole('textbox', { name: 'Name', exact: true }).fill('Unwanted edit')
+  await checkEditor.getByRole('button', { name: 'Cancel', exact: true }).click()
+  const discardCheck = page.getByRole('dialog', { name: 'Discard unsaved changes?', exact: true })
+  await discardCheck.getByRole('button', { name: 'Keep editing', exact: true }).click()
+  await expect(checkEditor.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(
+    'Unwanted edit'
+  )
+  await checkEditor.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await discardCheck.getByRole('button', { name: 'Discard', exact: true }).click()
+  expect((await persisted()).checks[0].name).toBe('Typecheck')
+  await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'project-editor.png') })
+  await name.fill('')
+  await description.focus()
+  await expect(details.getByRole('alert')).toHaveText('Project name is required')
+  await page.getByRole('button', { name: 'Close Edit Updated project', exact: true }).click()
+  const unsaved = page.getByRole('dialog', { name: 'Unsaved changes', exact: true })
+  await expect(unsaved).toBeVisible()
+  await unsaved.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(name).toHaveValue('')
+  expect((await persisted()).name).toBe('Updated project')
+  await name.fill('Updated project')
+  await name.blur()
+  await expect(details.getByRole('alert')).toHaveCount(0)
+  await details.getByRole('button', { name: 'Delete Typecheck' }).click()
+  await name.focus()
+  await expect.poll(async () => (await persisted()).checks.length).toBe(0)
+  await details.getByRole('button', { name: 'Delete Project', exact: true }).click()
+  const deletion = page.getByRole('dialog', { name: 'Delete Project', exact: true })
+  await expect(deletion).toContainText('all associated work items and runs')
+  await deletion.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await details.getByRole('button', { name: 'Updated project', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Updated project', exact: true })).toBeVisible()
+})

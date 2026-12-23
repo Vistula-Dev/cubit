@@ -1,11 +1,11 @@
-import { access, readFile, realpath, stat } from 'node:fs/promises'
+import { access, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
+import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { homedir } from 'node:os'
 import type { ProviderId } from '../../shared/providers.ts'
 
-export function expandPath(value: string): string {
-  return value === '~' ? homedir() : /^~[/\\]/.test(value) ? join(homedir(), value.slice(2)) : value
+export function expandPath(value: string, userHome: string = homedir()): string {
+  return value === '~' ? userHome : /^~[/\\]/.test(value) ? join(userHome, value.slice(2)) : value
 }
 
 function codexNpmBinaries(directory: string): string[] {
@@ -37,28 +37,21 @@ function codexNpmBinaries(directory: string): string[] {
   ]
 }
 
-// npm and pnpm install OpenCode on Windows as a `.cmd` shim that names the real executable.
-export async function openCodeShimBinaries(shim: string): Promise<string[]> {
-  const source = await readFile(shim, 'utf8').catch(() => '')
-  const target = source.match(/"%(?:~dp0|dp0%)\\?([^"%]+\.exe)"/i)?.[1]
-  return [
-    ...(target ? [resolve(dirname(shim), target.replaceAll('\\', '/'))] : []),
-    join(dirname(shim), 'node_modules', 'opencode-ai', 'bin', 'opencode.exe')
-  ]
-}
-
 export async function discoverExecutable(
   id: ProviderId,
   configured: string
 ): Promise<string | null> {
   const windows = process.platform === 'win32'
   const candidate = expandPath(configured)
-  const executable = id === 'lmstudio' ? 'lms' : id
+  const executable = id === 'lmstudio' ? 'lms' : id === 'antigravity' ? 'agy' : id
   const directories = (process.env.PATH ?? '').split(delimiter).filter((path) => isAbsolute(path))
   if (windows) {
     if (process.env.APPDATA) directories.push(join(process.env.APPDATA, 'npm'))
-    if (process.env.LOCALAPPDATA)
+    if (process.env.LOCALAPPDATA) {
       directories.push(join(process.env.LOCALAPPDATA, 'Programs', 'Ollama'))
+      // The native Antigravity CLI installer on Windows.
+      directories.push(join(process.env.LOCALAPPDATA, 'agy', 'bin'))
+    }
     directories.push(join(homedir(), '.lmstudio', 'bin'))
     // The native Claude Code installer.
     directories.push(join(homedir(), '.local', 'bin'))
@@ -66,8 +59,6 @@ export async function discoverExecutable(
     directories.push(
       join(homedir(), '.local', 'bin'),
       join(homedir(), '.lmstudio', 'bin'),
-      // The OpenCode install script.
-      join(homedir(), '.opencode', 'bin'),
       '/usr/local/bin',
       '/opt/homebrew/bin'
     )
@@ -76,22 +67,12 @@ export async function discoverExecutable(
         candidate,
         ...(windows && id === 'codex' && /codex\.(cmd|ps1)$/i.test(candidate)
           ? codexNpmBinaries(dirname(candidate))
-          : []),
-        ...(windows && id === 'opencode' && /\.cmd$/i.test(candidate)
-          ? await openCodeShimBinaries(candidate)
           : [])
       ]
-    : (
-        await Promise.all(
-          directories.map(async (directory) => [
-            join(directory, windows ? `${executable}.exe` : executable),
-            ...(windows && id === 'codex' ? codexNpmBinaries(directory) : []),
-            ...(windows && id === 'opencode'
-              ? await openCodeShimBinaries(join(directory, 'opencode.cmd'))
-              : [])
-          ])
-        )
-      ).flat()
+    : directories.flatMap((directory) => [
+        join(directory, windows ? `${executable}.exe` : executable),
+        ...(windows && id === 'codex' ? codexNpmBinaries(directory) : [])
+      ])
   for (const file of candidates) {
     if (!isAbsolute(file) || (windows && !file.toLowerCase().endsWith('.exe'))) continue
     try {
@@ -122,5 +103,22 @@ export function claudeCodeEnvironment(configDirectory: string | null): NodeJS.Pr
       )
     ),
     ...(configDirectory ? { CLAUDE_CONFIG_DIR: configDirectory } : {})
+  }
+}
+
+// Antigravity reads Google/Gemini credentials and optional GEMINI_HOME; auto-update stays disabled during sessions.
+export function antigravityEnvironment(homeDirectory: string | null): NodeJS.ProcessEnv {
+  return {
+    ...providerEnvironment(),
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([name]) =>
+        /^(gemini_api_key|google_api_key|google_application_credentials|google_cloud_.*|google_genai_use_vertexai|gcloud_project|cloudsdk_core_project|ssh_connection)$/i.test(
+          name
+        )
+      )
+    ),
+    AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+    PYTHONUNBUFFERED: '1',
+    ...(homeDirectory ? { GEMINI_HOME: homeDirectory } : {})
   }
 }

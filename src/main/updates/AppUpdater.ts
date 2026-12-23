@@ -1,5 +1,6 @@
 import { app } from 'electron'
 import { autoUpdater } from 'electron-updater'
+import { reportUnexpectedError } from '../UserFacingError.ts'
 import type { AppUpdateState } from '../../shared/appUpdates.ts'
 
 const checkIntervalMs = 4 * 60 * 60 * 1000
@@ -49,13 +50,15 @@ export class AppUpdater {
     autoUpdater.on('update-downloaded', ({ version }) =>
       this.set({ status: 'downloaded', version, percent: 100 })
     )
-    autoUpdater.on('error', (error) =>
+    autoUpdater.on('error', (error) => {
+      // Being offline is not a defect worth a diagnostic report.
+      if (!error.message.startsWith('net::')) reportUnexpectedError(error)
       this.set({
         status: 'error',
         percent: null,
-        message: (error?.message || 'Update check failed.').slice(0, 300)
+        message: 'Could not update Cubit. Check your internet connection and try again.'
       })
-    )
+    })
     this.set({ status: 'idle' })
     void this.check()
     setInterval(() => void this.check(), checkIntervalMs).unref()

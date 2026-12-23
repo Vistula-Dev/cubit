@@ -1,23 +1,23 @@
 import { Button, Checkbox, Group, MultiSelect, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
-import type { TaskSourceBinding } from '../../../../shared/taskSources'
-import type { GitHubIssuesReply } from '../../../../shared/integrations/github/issues'
-import { TaskSourceContext } from '../TaskSourceContext'
-import { ClickUpListSyncCard } from '../clickup/ClickUpListSyncCard'
-import { ClickUpProjectPublication } from '../clickup/ClickUpProjectPublication'
-import { buttonClass, inputClasses, useClickUp } from '../clickup/useClickUp'
+import type { TaskSourceBinding } from '../../../../shared/integrations/taskSources/externalTask'
+import type { IssueRemote } from '../../../../shared/integrations/github/issues'
+import { TaskSourceContext } from '../taskSources/taskSourceContext'
+import { CollapsibleCard } from '../../components/CollapsibleCard'
+import { ListSyncFields } from '../taskSources/ListSyncFields'
+import { ProjectPublication } from '../taskSources/ProjectPublication'
+import { buttonClass, inputClasses } from '../../components/controlClasses'
+import {
+  useTaskSourceControls,
+  type TaskSourceControls
+} from '../taskSources/useTaskSourceControls'
 import { FieldAction, FieldHeader } from '../../components/FieldHeader'
 import { IssueBrowser } from './IssueBrowser'
-
-type Controls = ReturnType<typeof useClickUp>
-type Remote = NonNullable<Extract<GitHubIssuesReply, { ok: true }>['remotes']>[number]
 
 interface RepositoryControls {
   selected: string[]
   setSelected: (value: string[]) => void
-  busy: boolean
-  error: string
   options: { value: string; label: string }[]
   load: () => Promise<void>
   save: (reviewed: boolean) => Promise<void>
@@ -29,34 +29,22 @@ function useRepositorySelection({
   controls
 }: {
   projectId: string
-  controls: Controls
+  controls: TaskSourceControls
 }): RepositoryControls {
   const saved = controls.snapshot?.projects.find(({ id }) => id === projectId)?.binding
-  const [remotes, setRemotes] = useState<Remote[]>([])
+  const [remotes, setRemotes] = useState<IssueRemote[]>([])
   const [selected, setSelected] = useState(saved?.lists.map(({ id }) => id) ?? [])
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const load = async (): Promise<void> => {
-    setBusy(true)
-    setError('')
-    try {
-      const reply = await window.api.integrations.githubIssues.request({
-        action: 'remotes',
-        projectId
-      })
-      if (reply.ok) setRemotes(reply.remotes ?? [])
-      else setError(reply.error)
-    } catch {
-      setError('Could not load GitHub remotes. Check GitHub CLI sign-in and repository access.')
-    } finally {
-      setBusy(false)
-    }
+    const reply = await controls.track(() =>
+      window.api.integrations.githubIssues.request({ action: 'remotes', projectId })
+    )
+    if (reply.ok) setRemotes(reply.remotes)
   }
   const save = async (reviewed: boolean): Promise<void> => {
     if (!controls.snapshot?.account) return
     const reply = selected.length ? await controls.run({ action: 'lists', ids: selected }) : null
     if (reply && !reply.ok) return
-    const lists = reply?.ok ? (reply.lists ?? []) : []
+    const lists = reply?.lists ?? []
     const binding: TaskSourceBinding | null = lists.length
       ? {
           vendor: 'github',
@@ -94,8 +82,6 @@ function useRepositorySelection({
   return {
     selected,
     setSelected,
-    busy: busy || controls.busy,
-    error,
     options,
     load,
     save,
@@ -146,13 +132,12 @@ function RepositorySelection({
   controls
 }: {
   projectId: string
-  controls: Controls
+  controls: TaskSourceControls
 }): React.JSX.Element {
-  const { selected, setSelected, busy, error, options, load, save, affected } =
-    useRepositorySelection({
-      projectId,
-      controls
-    })
+  const { selected, setSelected, options, load, save, affected } = useRepositorySelection({
+    projectId,
+    controls
+  })
   return (
     <Stack component="section" aria-label="Repositories" gap="sm">
       <Group justify="space-between" wrap="nowrap">
@@ -162,7 +147,7 @@ function RepositorySelection({
         />
         <FieldAction
           label="Load repository remotes"
-          disabled={busy || controls.busy}
+          disabled={controls.busy}
           onClick={() => void load()}
         >
           <ArrowClockwiseIcon size={16} aria-hidden />
@@ -174,15 +159,14 @@ function RepositorySelection({
         data={options}
         value={selected}
         onChange={setSelected}
-        disabled={busy || controls.busy}
+        disabled={controls.busy}
       />
       <RepositorySave
         key={JSON.stringify(affected)}
-        busy={busy || !controls.snapshot?.account}
+        busy={controls.busy || !controls.snapshot?.account}
         affected={affected}
         onSave={save}
       />
-      {error && <Text role="alert">{error}</Text>}
     </Stack>
   )
 }
@@ -192,7 +176,7 @@ function IssueProgressLabels({
   controls
 }: {
   projectId: string
-  controls: Controls
+  controls: TaskSourceControls
 }): React.JSX.Element {
   const snapshot = controls.snapshot
   const binding = snapshot?.projects.find(({ id }) => id === projectId)?.binding
@@ -204,16 +188,15 @@ function IssueProgressLabels({
       />
       {snapshot && binding ? (
         binding.lists.map((list) => (
-          <ClickUpListSyncCard
-            key={JSON.stringify(list)}
-            projectId={projectId}
-            snapshot={snapshot}
-            busy={controls.busy}
-            run={controls.run}
-            list={list}
-            commentFallback={false}
-            onCommentFallbackChange={() => {}}
-          />
+          <CollapsibleCard key={JSON.stringify(list)} title={list.name}>
+            <ListSyncFields
+              projectId={projectId}
+              snapshot={snapshot}
+              busy={controls.busy}
+              run={controls.run}
+              list={list}
+            />
+          </CollapsibleCard>
         ))
       ) : (
         <Text size="sm" className="!text-foreground-secondary">
@@ -237,13 +220,13 @@ function IssueExport({ projectId }: { projectId: string }): React.JSX.Element {
   return (
     <Stack component="section" aria-label="Export Work Items as Issues" gap="sm">
       <FieldHeader label="Export Work Items as Issues" />
-      <ClickUpProjectPublication projectId={projectId} />
+      <ProjectPublication projectId={projectId} />
     </Stack>
   )
 }
 
 function IssueSettings({ projectId }: { projectId: string }): React.JSX.Element {
-  const controls = useClickUp()
+  const controls = useTaskSourceControls()
   const snapshot = controls.snapshot
   const binding = snapshot?.projects.find(({ id }) => id === projectId)?.binding
   return (
@@ -259,8 +242,8 @@ function IssueSettings({ projectId }: { projectId: string }): React.JSX.Element 
       <IssueProgressLabels projectId={projectId} controls={controls} />
       <IssueImport projectId={projectId} />
       <IssueExport projectId={projectId} />
-      {(controls.error || snapshot?.error) && (
-        <Text role="alert">{controls.error || snapshot?.error}</Text>
+      {(controls.error || snapshot?.refreshError) && (
+        <Text role="alert">{controls.error || snapshot?.refreshError}</Text>
       )}
     </Stack>
   )

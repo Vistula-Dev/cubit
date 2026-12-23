@@ -1,34 +1,45 @@
+import type { z } from 'zod'
+import { answerRequest } from '../../answerRequest.ts'
+import { UserFacingError } from '../../UserFacingError.ts'
 import {
   githubIssuesRequestSchema,
-  type GitHubIssuesReply
+  type GitHubIssuesReply,
+  type GitHubIssuesRequest,
+  type IssueRemote
 } from '../../../shared/integrations/github/issues.ts'
 import type { PersistenceService } from '../../persistence/PersistenceService.ts'
-import { ClickUpService } from '../clickup/ClickUpService.ts'
+import { githubIssuesSource } from '../taskSources/TaskSourceDescriptor.ts'
+import { TaskSourceService } from '../taskSources/TaskSourceService.ts'
 import { GitHubIssuesCredentials } from './GitHubIssuesCredentials.ts'
 import { GitHubIssuesClient } from './GitHubIssuesClient.ts'
 import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
-import { GitHubWorkspace } from './GitHubWorkspace.ts'
-import { getWorkItemLifecycle } from '../../../shared/workItemLifecycle.ts'
-import { mappedTaskStatus } from '../../../shared/taskSources.ts'
+import { gitHubRemotes } from '../../repository/git.ts'
+import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
+import { mappedTaskStatus } from '../../../shared/integrations/taskSources/externalTask.ts'
 
 export class GitHubIssuesService {
-  private readonly tracking: ClickUpService
+  private readonly github: GitHubClient
+  private readonly repositoryRemotes: typeof gitHubRemotes
+  private readonly tracking: TaskSourceService
   private readonly client: GitHubIssuesClient
   private readonly unsubscribe: () => void
   constructor(
     persistence: PersistenceService,
-    private readonly github: GitHubClient,
+    github: GitHubClient,
     changed: () => void,
-    private readonly workspace = new GitHubWorkspace()
+    repositoryRemotes = gitHubRemotes
   ) {
+    this.github = github
+    this.repositoryRemotes = repositoryRemotes
     this.client = new GitHubIssuesClient(github)
-    this.tracking = new ClickUpService(
+    this.tracking = new TaskSourceService(
+      githubIssuesSource,
       persistence,
       new GitHubIssuesCredentials(this.client),
       this.client,
       changed,
-      undefined,
-      'github'
+      // Pull requests refer to the Issue themselves, so no comments are posted.
+      async () => null
     )
     this.unsubscribe = persistence.onSaved((state, previous) => {
       const priorItems = new Map(previous.workItems.map((item) => [item.id, item]))
@@ -53,14 +64,12 @@ export class GitHubIssuesService {
       }
     })
   }
-  private async remotes(
-    projectId: string
-  ): Promise<{ id: string; name: string; remote: string }[]> {
+  private async remotes(projectId: string): Promise<IssueRemote[]> {
     const state = await this.tracking.state()
     const project = state.projects.find(({ id }) => id === projectId)
-    if (!project) throw new Error('Project was not found.')
-    const remotes = await this.workspace.remotes(project.repositoryLocation, false)
-    const repositories: { id: string; name: string; remote: string }[] = []
+    if (!project) throw new UserFacingError('Project was not found.')
+    const remotes = await this.repositoryRemotes(project.repositoryLocation, false)
+    const repositories: IssueRemote[] = []
     for (const remote of remotes) {
       const repository = await this.github.api(
         `/repos/${remote.owner}/${remote.repository}`,
@@ -74,51 +83,51 @@ export class GitHubIssuesService {
     }
     return repositories
   }
+  request<Request extends GitHubIssuesRequest>(
+    input: Request
+  ): Promise<GitHubIssuesReply<Request['action']>>
+  request(input: unknown): Promise<GitHubIssuesReply>
   async request(input: unknown): Promise<GitHubIssuesReply> {
-    const parsed = githubIssuesRequestSchema.safeParse(input)
-    if (!parsed.success) return { ok: false, error: 'Invalid GitHub Issues request.' }
-    try {
-      const command = parsed.data
-      if (command.action === 'remotes') {
-        const remotes = await this.remotes(command.projectId)
-        const state = await this.tracking.request({ action: 'state' })
-        return state.ok ? { ...state, remotes } : state
-      }
-      if (command.action === 'browse') {
-        const state = await this.tracking.state()
-        const binding = state.projects.find(
-          ({ id }) => id === command.projectId
-        )?.githubIssuesSource
-        if (!binding?.lists.some(({ id }) => id === command.repositoryId))
-          throw new Error('Select a connected Issue repository first.')
-        if (binding.accountId !== (await this.client.account()).id)
-          throw new Error('Reconnect the original GitHub account.')
-        const browser = await this.client.browse(command)
-        const snapshot = await this.tracking.request({ action: 'state' })
-        return snapshot.ok ? { ...snapshot, browser } : snapshot
-      }
-      if (command.action === 'bind' && command.binding) {
-        const remotes = await this.remotes(command.projectId)
-        if (
-          command.binding.commentFallback ||
-          command.binding.vendor !== 'github' ||
-          command.binding.lists.some((list) => !remotes.some(({ id }) => id === list.id))
-        )
-          throw new Error(
-            'Select Issue repositories from this Project’s GitHub remotes. PR-comment fallback is unavailable.'
-          )
-      }
-      return await this.tracking.request(command)
-    } catch (error) {
-      return {
-        ok: false,
-        error:
-          error instanceof Error ? error.message.slice(0, 500) : 'GitHub Issues operation failed.'
-      }
-    }
+    return answerRequest(
+      githubIssuesRequestSchema,
+      input,
+      { invalid: 'Invalid GitHub Issues request.', failed: 'GitHub Issues operation failed.' },
+      (command) => this.answer(command)
+    )
   }
-  checkExecution(id: string): Promise<void> {
-    return this.tracking.checkExecution(id)
+
+  private async answer(
+    command: z.infer<typeof githubIssuesRequestSchema>
+  ): Promise<GitHubIssuesReply> {
+    if (command.action === 'remotes') {
+      const remotes = await this.remotes(command.projectId)
+      return { ...(await this.tracking.snapshot()), remotes }
+    }
+    if (command.action === 'browse') {
+      const state = await this.tracking.state()
+      const binding = state.projects.find(({ id }) => id === command.projectId)?.githubIssuesSource
+      if (!binding?.lists.some(({ id }) => id === command.repositoryId))
+        throw new UserFacingError('Select a connected Issue repository first.')
+      if (binding.accountId !== (await this.client.account()).id)
+        throw new UserFacingError('Reconnect the original GitHub account.')
+      const browser = await this.client.browse(command)
+      return { ...(await this.tracking.snapshot()), browser }
+    }
+    if (command.action === 'bind' && command.binding) {
+      const remotes = await this.remotes(command.projectId)
+      if (
+        command.binding.commentFallback ||
+        command.binding.vendor !== 'github' ||
+        command.binding.lists.some((list) => !remotes.some(({ id }) => id === list.id))
+      )
+        throw new UserFacingError(
+          'Select Issue repositories from this Project’s GitHub remotes. PR-comment fallback is unavailable.'
+        )
+    }
+    return await this.tracking.answer(command)
+  }
+  prepareTaskForExecution(id: string): Promise<void> {
+    return this.tracking.prepareTaskForExecution(id)
   }
   close(): Promise<void> {
     this.unsubscribe()

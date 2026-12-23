@@ -1,30 +1,16 @@
-import { Button, Group, Select, Stack, Switch, Text, Tooltip } from '@mantine/core'
-import {
-  githubMergeMethods,
-  type GitHubMergeMethod
-} from '../../../../shared/integrations/github/contracts'
-import { githubMergeMethodLabels } from '../../../../shared/integrations/github/mergeReadiness'
+import { Button, Group, Select, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon, XIcon } from '@phosphor-icons/react'
 import { useId, useRef, useState } from 'react'
 import { FieldAction, FieldHeader } from '../../components/FieldHeader'
 import { GitHubAccountDetails } from './GitHubAccountSettings'
 import type { GitHubReply } from '../../../../shared/integrations/github/contracts'
-import {
-  githubButtonClass,
-  githubSecondaryButtonClass,
-  githubInputClasses,
-  useGitHubResource
-} from './useGitHub'
+import { useGitHubResource } from './useGitHub'
 import { useGitHubRepository } from './useGitHubRepository'
 import { useGitHubProjectForm } from './useGitHubProjectForm'
+import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
 
-type ProjectReply = Extract<GitHubReply, { ok: true }>
+type ProjectReply = Extract<GitHubReply<'project'>, { ok: true }>
 type RepositoryForm = ReturnType<typeof useGitHubProjectForm>
-const selectClasses = {
-  ...githubInputClasses,
-  dropdown: '!bg-background !text-foreground',
-  option: '!text-foreground'
-}
 
 function BranchDiscoveryStatus({
   discovery
@@ -39,7 +25,7 @@ function BranchDiscoveryStatus({
         {discovery.error ||
           'This repository has no branches yet. Create its first commit on GitHub, then retry.'}
       </Text>
-      <Button className={githubSecondaryButtonClass} onClick={() => void discovery.refresh()}>
+      <Button className={secondaryClass} onClick={() => void discovery.refresh()}>
         Retry loading branches
       </Button>
     </Stack>
@@ -96,7 +82,7 @@ function TargetBranchFields({ form }: { form: RepositoryForm }): React.JSX.Eleme
         searchable
         allowDeselect={false}
         nothingFoundMessage="No matching branches"
-        classNames={selectClasses}
+        classNames={inputClasses}
         data={discovery.branches}
         placeholder={discovery.loading ? 'Loading branches...' : 'Choose an existing branch'}
         value={baseBranch}
@@ -104,73 +90,6 @@ function TargetBranchFields({ form }: { form: RepositoryForm }): React.JSX.Eleme
         disabled={form.busy || discovery.loading || Boolean(discovery.error)}
       />
       <TargetBranchStatus form={form} />
-    </Stack>
-  )
-}
-
-function MergeMethodField({ form }: { form: RepositoryForm }): React.JSX.Element {
-  const id = useId()
-  const allowed = form.discovery.mergeOptions?.methods ?? githubMergeMethods
-  return (
-    <Stack gap="xs">
-      <FieldHeader
-        id={id}
-        label="Default merge method"
-        description="Preselected by the Merge button and used by auto-merge. Only methods the repository allows can be chosen."
-        onReset={() => form.selectMergeMethod('squash')}
-        resetDisabled={form.busy || form.mergeMethod === 'squash' || !allowed.includes('squash')}
-      />
-      <Select
-        id={id}
-        aria-label="Default merge method"
-        allowDeselect={false}
-        classNames={selectClasses}
-        data={githubMergeMethods.map((method) => ({
-          value: method,
-          label: githubMergeMethodLabels[method],
-          disabled: !allowed.includes(method)
-        }))}
-        value={form.mergeMethod}
-        onChange={(value) => value && form.selectMergeMethod(value as GitHubMergeMethod)}
-        disabled={form.busy || form.discovery.loading || Boolean(form.discovery.error)}
-      />
-    </Stack>
-  )
-}
-
-function AutoMergeField({ form }: { form: RepositoryForm }): React.JSX.Element {
-  const id = useId()
-  const allowed = form.discovery.mergeOptions?.autoMergeAllowed === true
-  return (
-    <Stack gap="xs">
-      <FieldHeader
-        id={id}
-        label="Auto-merge after successful Review"
-        description="Enable GitHub auto-merge on pull requests opened after a successful Review. GitHub merges once required checks and reviewers pass."
-      />
-      <Tooltip
-        label="Turn on “Allow auto-merge” in the GitHub repository settings first."
-        disabled={allowed || form.autoMerge}
-      >
-        <span className="self-start">
-          <Switch
-            id={id}
-            aria-label="Auto-merge after successful Review"
-            checked={form.autoMerge}
-            disabled={form.busy || (!allowed && !form.autoMerge)}
-            onChange={(event) => form.setAutoMerge(event.currentTarget.checked)}
-            styles={{
-              track: {
-                backgroundColor: form.autoMerge
-                  ? 'var(--color-foreground-secondary)'
-                  : 'var(--color-background-secondary)',
-                borderColor: 'var(--color-foreground-secondary)'
-              },
-              thumb: { backgroundColor: 'var(--color-foreground)' }
-            }}
-          />
-        </span>
-      </Tooltip>
     </Stack>
   )
 }
@@ -190,14 +109,14 @@ function RepositoryDropdown({
         id={id}
         aria-label="Repository"
         className="min-w-0 flex-1"
-        classNames={selectClasses}
+        classNames={inputClasses}
         value={form.remote}
         onChange={form.selectRemote}
         allowDeselect={false}
         searchable
         disabled={form.busy}
         placeholder="Choose a repository"
-        data={(reply.remotes ?? []).map(({ name, owner, repository }) => ({
+        data={reply.remotes.map(({ name, owner, repository }) => ({
           value: name,
           label: `${owner}/${repository} · ${name}`
         }))}
@@ -253,24 +172,20 @@ function RepositoryFormControls({
   return (
     <>
       <RepositorySelect reply={reply} form={form} onRefresh={onRefresh} />
-      {!reply.remotes?.length && (
+      {!reply.remotes.length && (
         <Text size="sm" role="alert">
           No GitHub repository was detected. Add a github.com remote to this Project, then refresh
           repositories.
         </Text>
       )}
       {form.remote ? (
-        <>
-          <TargetBranchFields form={form} />
-          <MergeMethodField form={form} />
-          <AutoMergeField form={form} />
-        </>
+        <TargetBranchFields form={form} />
       ) : (
         <Text size="sm">Choose a repository to load its branches.</Text>
       )}
       {!autoSave && (
         <Button
-          className={githubButtonClass}
+          className={buttonClass}
           loading={form.busy}
           disabled={form.busy || !form.ready}
           onClick={() => void form.save(true)}
@@ -300,7 +215,7 @@ function RepositorySettingsForm({
   onRefresh,
   autoSave
 }: RepositorySettingsFormProps): React.JSX.Element {
-  const remotes = reply.remotes ?? []
+  const remotes = reply.remotes
   const form = useGitHubProjectForm({
     projectId,
     binding: reply.binding,
@@ -330,7 +245,7 @@ interface ProjectSettingsProps {
 
 interface ProjectRepositorySettingsProps {
   projectId: string
-  reply: GitHubReply | null
+  reply: GitHubReply<'project'> | null
   refreshVersion: number
   onSaved: (configured: boolean) => void
   onRetry: () => void
@@ -358,7 +273,7 @@ function ProjectRepositorySettings({
       ) : !reply.ok ? (
         <>
           <Text role="alert">{reply.error}</Text>
-          <Button className={githubSecondaryButtonClass} onClick={onRetry}>
+          <Button className={secondaryClass} onClick={onRetry}>
             Retry repository detection
           </Button>
         </>

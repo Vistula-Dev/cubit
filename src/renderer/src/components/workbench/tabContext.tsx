@@ -1,0 +1,60 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import type { z } from 'zod'
+
+export interface TabGuard {
+  dirty: boolean
+  saveLabel?: 'Upload'
+  transferError?: string
+  save?: () => Promise<string | null>
+  discard: () => void
+}
+
+export interface TabControls {
+  active: boolean
+  focused: boolean
+  getDraft: () => string
+  setDraft: (html: string) => void
+  values: Record<string, unknown>
+  setValue: (key: string, value: unknown | ((current: unknown) => unknown)) => void
+  registerGuard: (key: string, guard: TabGuard) => () => void
+}
+
+export const TabContext = createContext<TabControls | null>(null)
+
+export function useTabActive(): boolean {
+  return useContext(TabContext)?.active ?? true
+}
+
+/** State kept with the tab across restarts. Restored values that do not match the schema reset. */
+export function useTabValue<T>(
+  key: string,
+  schema: z.ZodType<T>,
+  fallback: T
+): [T, (value: T | ((current: T) => T)) => void] {
+  const context = useContext(TabContext)
+  const [local, setLocal] = useState(fallback)
+  const stored = context?.values[key]
+  const valid = useMemo(() => schema.safeParse(stored).success, [schema, stored])
+  // The stored object itself is returned so that callers can compare drafts by identity.
+  const value = !context ? local : valid ? (stored as T) : fallback
+  const setContextValue = context?.setValue
+  const setValue = useCallback(
+    (next: T | ((current: T) => T)): void => {
+      if (!setContextValue) return setLocal(next)
+      setContextValue(key, (current: unknown) =>
+        typeof next === 'function'
+          ? (next as (current: T) => T)(
+              schema.safeParse(current).success ? (current as T) : fallback
+            )
+          : next
+      )
+    },
+    [setContextValue, schema, fallback, key]
+  )
+  return [value, setValue]
+}
+
+export function useTabGuard(key: string, guard: TabGuard): void {
+  const context = useContext(TabContext)
+  useEffect(() => context?.registerGuard(key, guard), [context, key, guard])
+}

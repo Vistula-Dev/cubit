@@ -6,15 +6,14 @@ import type {
   GitHubPullRequest,
   GitHubReply
 } from '../../../../shared/integrations/github/contracts'
-import { githubButtonClass, githubSecondaryButtonClass } from './useGitHub'
 import { GitHubCreatePullRequestModal } from './GitHubCreatePullRequestModal'
 import { GitHubPublishModal } from './GitHubPublishModal'
 import { GitHubReviewOverrideModal } from './GitHubReviewOverrideModal'
 import { GitHubPullRequestPicker } from './GitHubPullRequestPicker'
-import { GitHubMergeControls } from './GitHubMergeControls'
 import { usePublicationReadiness } from './usePublicationReadiness'
 import type { useGitHubBranchPublication } from './useGitHubBranchPublication'
 import { GitHubBranchStatusBadge } from './GitHubStatusBadge'
+import { buttonClass, secondaryClass } from '../../components/controlClasses'
 
 interface GitHubWorkItemSummaryProps {
   projectId: string
@@ -56,7 +55,7 @@ export function GitHubStatusRow({
       <ActionIcon
         aria-label={refreshLabel}
         title={refreshLabel}
-        className={`ml-auto shrink-0 ${githubSecondaryButtonClass}`}
+        className={`ml-auto shrink-0 ${secondaryClass}`}
         onClick={() => void onRefresh()}
       >
         <ArrowClockwiseIcon size={16} />
@@ -105,13 +104,13 @@ function PrimaryAction({
       href={pr.url}
       target="_blank"
       rel="noreferrer"
-      className={githubButtonClass}
+      className={buttonClass}
       rightSection={<ArrowSquareOutIcon size={16} />}
     >
       View pull request
     </Button>
   ) : (
-    <Button className={githubButtonClass} disabled={Boolean(blocker)} onClick={onPublish}>
+    <Button className={buttonClass} disabled={Boolean(blocker)} onClick={onPublish}>
       {published ? 'Open Pull Request' : 'Publish branch'}
     </Button>
   )
@@ -145,7 +144,7 @@ function PublishedActions({
   blocker,
   onPublish
 }: {
-  reply: GitHubReply | null
+  reply: GitHubReply<'syncWorkItem'> | null
   publication: GitHubBranchPublicationStatus | null
   blocker: string | null
   onPublish: () => void
@@ -159,11 +158,7 @@ function PublishedActions({
         </Text>
       )}
       {reply?.pullRequest && (
-        <Button
-          className={githubSecondaryButtonClass}
-          disabled={Boolean(blocker)}
-          onClick={onPublish}
-        >
+        <Button className={secondaryClass} disabled={Boolean(blocker)} onClick={onPublish}>
           Review and push changes
         </Button>
       )}
@@ -176,7 +171,7 @@ type PublicationMode =
 
 interface PublicationProps {
   scope: GitHubWorkItemSummaryProps
-  reply: GitHubReply | null
+  reply: GitHubReply<'syncWorkItem'> | null
   branch: ReturnType<typeof useGitHubBranchPublication>
   refresh: () => Promise<void>
   details?: ReactNode
@@ -238,7 +233,7 @@ function ReviewOverrideAction({
 }): React.JSX.Element {
   return (
     <Stack gap={4}>
-      <Button className={githubSecondaryButtonClass} disabled={!published} onClick={onClick}>
+      <Button className={secondaryClass} disabled={!published} onClick={onClick}>
         Open PR without review
       </Button>
       {!published && (
@@ -282,7 +277,6 @@ function PublicationActions({
         blocker={blocker}
         onPublish={onPublish}
       />
-      <GitHubMergeControls {...scope} reply={reply} refresh={refresh} />
       {reviewRequired && !pr && <ReviewOverrideAction published={published} onClick={onOverride} />}
       {detailed && (
         <PublishedActions

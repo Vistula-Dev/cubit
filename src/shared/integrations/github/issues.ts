@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { clickUpRequestSchema, clickUpReplySchema } from '../clickup/contracts.ts'
+import { replySchemaFor, type ActionReply, type ReplyContract } from '../../actionReply.ts'
+import {
+  taskSourceReplies,
+  taskSourceRequestSchema,
+  type TaskSourceAPI
+} from '../taskSources/contracts.ts'
 
 export const issueBrowserRequestSchema = z
   .object({
@@ -12,10 +17,13 @@ export const issueBrowserRequestSchema = z
     page: z.number().int().min(1).max(1000).default(1)
   })
   .strict()
-export const githubIssuesRequestSchema = z.union([
-  clickUpRequestSchema,
+const issuesOnlyRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remotes'), projectId: z.uuid() }).strict(),
   issueBrowserRequestSchema
+])
+export const githubIssuesRequestSchema = z.discriminatedUnion('action', [
+  ...taskSourceRequestSchema.options,
+  ...issuesOnlyRequestSchema.options
 ])
 export const issueSummarySchema = z.object({
   id: z.string(),
@@ -24,21 +32,38 @@ export const issueSummarySchema = z.object({
   url: z.url(),
   state: z.enum(['open', 'closed'])
 })
-export const githubIssuesReplySchema = z.discriminatedUnion('ok', [
-  clickUpReplySchema.options[0].extend({
-    remotes: z.array(z.object({ id: z.string(), name: z.string(), remote: z.string() })).optional(),
-    browser: z
-      .object({ issues: z.array(issueSummarySchema), page: z.number(), hasNext: z.boolean() })
-      .optional()
-  }),
-  clickUpReplySchema.options[1]
-])
+const issueRemoteSchema = z.object({ id: z.string(), name: z.string(), remote: z.string() })
+export type IssueRemote = z.infer<typeof issueRemoteSchema>
+const issuePageSchema = z.object({
+  issues: z.array(issueSummarySchema),
+  page: z.number(),
+  hasNext: z.boolean()
+})
+export type IssuePage = z.infer<typeof issuePageSchema>
+const githubIssuesReplies = {
+  ...taskSourceReplies,
+  actions: {
+    ...taskSourceReplies.actions,
+    remotes: { remotes: z.array(issueRemoteSchema) },
+    browse: { browser: issuePageSchema }
+  }
+} satisfies ReplyContract
+type IssuesOnlyRequest = z.input<typeof issuesOnlyRequestSchema>
 export type GitHubIssuesRequest = z.input<typeof githubIssuesRequestSchema>
-export type GitHubIssuesReply = z.infer<typeof githubIssuesReplySchema>
+export type GitHubIssuesReply<
+  Action extends GitHubIssuesRequest['action'] = GitHubIssuesRequest['action']
+> = ActionReply<typeof githubIssuesReplies, Action>
+export function githubIssuesReplySchema<Request extends { action: string }>(
+  request: Request
+): z.ZodType<ActionReply<typeof githubIssuesReplies, Request['action']>> {
+  return replySchemaFor(githubIssuesReplies, request)
+}
 export type IssueBrowserRequest = z.infer<typeof issueBrowserRequestSchema>
-export interface GitHubIssuesAPI {
-  request: (request: GitHubIssuesRequest) => Promise<GitHubIssuesReply>
-  onChanged: (listener: () => void) => () => void
+export interface GitHubIssuesAPI extends TaskSourceAPI {
+  request: TaskSourceAPI['request'] &
+    (<Request extends IssuesOnlyRequest>(
+      request: Request
+    ) => Promise<GitHubIssuesReply<Request['action']>>)
 }
 
 export function parseIssueReference(

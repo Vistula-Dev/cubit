@@ -1,7 +1,6 @@
 import { Button, Stack, Text } from '@mantine/core'
-import { useIntersection } from '@mantine/hooks'
 import { GitPullRequestIcon } from '@phosphor-icons/react'
-import { useSupportingPanel } from '../../components/supportingPanelContext'
+import { useSupportingPanel } from '../../components/workbench/supportingPanelContext'
 import { GitHubPullRequestStatusBadge } from './GitHubStatusBadge'
 import { GitHubPullRequestPanel } from './GitHubWorkItem'
 import {
@@ -9,14 +8,10 @@ import {
   GitHubPublicationControls,
   GitHubStatusRow
 } from './GitHubWorkItemControls'
-import { githubSecondaryButtonClass, useGitHubResource } from './useGitHub'
 import { useGitHubBranchPublication } from './useGitHubBranchPublication'
 import type { GitHubReply } from '../../../../shared/integrations/github/contracts'
-
-interface GitHubWorkItemSummaryProps {
-  projectId: string
-  workItemId: string
-}
+import { secondaryClass } from '../../components/controlClasses'
+import { useGitHubWorkItem, type GitHubWorkItemScope } from './useGitHubWorkItem'
 
 function SummaryStatus({
   reply,
@@ -24,7 +19,7 @@ function SummaryStatus({
   refresh,
   refreshBranch
 }: {
-  reply: GitHubReply | null
+  reply: GitHubReply<'syncWorkItem'> | null
   publication: ReturnType<typeof useGitHubBranchPublication>['snapshot']['publication']
   refresh: () => Promise<void>
   refreshBranch: () => Promise<void>
@@ -45,11 +40,11 @@ function SummaryStatus({
   )
 }
 
-function OpenDetailsButton({ scope }: { scope: GitHubWorkItemSummaryProps }): React.JSX.Element {
+function OpenDetailsButton({ scope }: { scope: GitHubWorkItemScope }): React.JSX.Element {
   const { show } = useSupportingPanel()
   return (
     <Button
-      className={githubSecondaryButtonClass}
+      className={secondaryClass}
       onClick={() =>
         show({
           id: 'pull-request',
@@ -63,16 +58,8 @@ function OpenDetailsButton({ scope }: { scope: GitHubWorkItemSummaryProps }): Re
   )
 }
 
-export function GitHubWorkItemSummary(scope: GitHubWorkItemSummaryProps): React.JSX.Element {
-  const { projectId, workItemId } = scope
-  const { ref, entry } = useIntersection<HTMLDivElement>()
-  const visible = !!entry?.isIntersecting
-  const { reply, refresh } = useGitHubResource(
-    { action: 'workItem', projectId, workItemId },
-    60000,
-    visible
-  )
-  const branch = useGitHubBranchPublication(projectId, workItemId, visible)
+export function GitHubWorkItemSummary(scope: GitHubWorkItemScope): React.JSX.Element {
+  const { ref, reply, refresh, branch } = useGitHubWorkItem(scope)
   return (
     <Stack ref={ref} gap="xs" component="section" aria-label="Work Item GitHub">
       <Text fw={600}>GitHub</Text>
