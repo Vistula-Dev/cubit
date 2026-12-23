@@ -345,7 +345,7 @@ export class RuntimeConversation {
               .join('\n\n'),
             ...(connection.model ? { model: connection.model } : {}),
             ...(connection.modelProvider ? { modelProvider: connection.modelProvider } : {}),
-            ...(threadId ? { threadId } : {})
+            ...(threadId ? { threadId } : { singleTurn: request.singleTurn })
           },
           signal
         )

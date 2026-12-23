@@ -11,7 +11,7 @@ interface CommitRequest {
   cwd: string
   project: Project
   target: ConversationModelTarget
-  connect: ConversationDependencies['connect']
+  dependencies: Pick<ConversationDependencies, 'connect' | 'removeAgentCredits'>
   /** What is committed, for error messages. */
   subject: string
   /** What the user does if files change while the message is written. */
@@ -20,13 +20,14 @@ interface CommitRequest {
 
 /** Commits everything in a Workspace under a generated message, which is returned. */
 export async function commitWorkspace(request: CommitRequest): Promise<string> {
-  const { cwd, project, target, connect, subject, retry } = request
+  const { cwd, project, target, dependencies, subject, retry } = request
   const tree = await snapshotTree(cwd)
   const { workingTreeDiff } = await repositoryChanges(cwd, 'HEAD')
   const message = await generateCommitMessage(
-    { projectId: project.id, cwd, target, connect },
+    { projectId: project.id, cwd, target, connect: dependencies.connect },
     project.commitInstructions,
-    workingTreeDiff
+    workingTreeDiff,
+    dependencies.removeAgentCredits()
   )
   if (tree !== (await snapshotTree(cwd)))
     throw new UserFacingError(`Files changed while generating the commit message. ${retry}`)

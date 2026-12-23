@@ -33,6 +33,8 @@ export interface AcpIncomingMessage {
 export type AcpMessageHandler = (message: AcpIncomingMessage) => boolean | void
 
 export interface AcpClientOptions {
+  /** Names the agent in error messages. */
+  name: string
   executable: string
   args: string[]
   env: NodeJS.ProcessEnv
@@ -42,7 +44,7 @@ export interface AcpClientOptions {
   onExit: () => void
 }
 
-/** JSON-RPC 2.0 stdio transport for Antigravity (`agy acp`). */
+/** JSON-RPC 2.0 stdio transport for agents that speak the Agent Client Protocol. */
 export class AcpClient {
   private readonly child: ProviderChild
   private readonly onMessage: AcpMessageHandler
@@ -53,7 +55,6 @@ export class AcpClient {
     this.onAuthBanner = onAuthBanner
     this.child = new ProviderChild({
       ...launch,
-      name: 'Antigravity',
       envelope: { jsonrpc: '2.0' },
       maxLineLength: 16 * 1024 * 1024,
       onLine: (line) => this.readLine(line)

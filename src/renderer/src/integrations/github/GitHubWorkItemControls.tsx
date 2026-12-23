@@ -9,6 +9,7 @@ import type {
 import { GitHubCreatePullRequestModal } from './GitHubCreatePullRequestModal'
 import { GitHubPublishModal } from './GitHubPublishModal'
 import { GitHubReviewOverrideModal } from './GitHubReviewOverrideModal'
+import { GitHubMergeControls } from './GitHubMergeControls'
 import { GitHubPullRequestPicker } from './GitHubPullRequestPicker'
 import { usePublicationReadiness } from './usePublicationReadiness'
 import type { useGitHubBranchPublication } from './useGitHubBranchPublication'
@@ -277,6 +278,9 @@ function PublicationActions({
         blocker={blocker}
         onPublish={onPublish}
       />
+      {reply?.ok && pr && reply.merge && (
+        <GitHubMergeControls scope={scope} pr={pr} options={reply.merge} refresh={refresh} />
+      )}
       {reviewRequired && !pr && <ReviewOverrideAction published={published} onClick={onOverride} />}
       {detailed && (
         <PublishedActions

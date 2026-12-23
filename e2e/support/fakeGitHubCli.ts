@@ -51,6 +51,7 @@ function createPullRequest(state: FakeGitHubState): PullRequest {
     html_url: `https://github.com/${owner.login}/${name}/pull/${number}`,
     state: 'open',
     draft: input.draft,
+    node_id: 'PR_node42',
     merged_at: null,
     head: { ref: input.head, sha: commitOf(state, input.head)!, repo: { id } },
     base: { ref: input.base, repo: { id } }

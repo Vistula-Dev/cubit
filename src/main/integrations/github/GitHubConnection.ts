@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type {
   GitHubBinding,
+  GitHubMergeOptions,
   GitHubPullRequestRequest,
   GitHubReply
 } from '../../../shared/integrations/github/contracts.ts'
@@ -9,13 +10,13 @@ import { gitHubRemotes } from '../../repository/git.ts'
 import {
   assertWritable,
   remoteRepositorySchema,
+  repositoryMergeOptions,
   repositoryPath,
-  type GitHubClient
+  type GitHubClient,
+  type RemoteRepository
 } from './GitHubClient.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { GitHubStore } from './GitHubStore.ts'
-
-type Repository = z.infer<typeof remoteRepositorySchema>
 
 /** Connects Projects to GitHub repositories, and confirms that a connection still holds. */
 export class GitHubConnection {
@@ -54,7 +55,12 @@ export class GitHubConnection {
       throw new GitHubError(
         'GitHub account changed while loading branches. Refresh and choose the repository again.'
       )
-    return { ok: true, defaultBranch: repository.default_branch, branches }
+    return {
+      ok: true,
+      defaultBranch: repository.default_branch,
+      branches,
+      mergeOptions: repositoryMergeOptions(repository)
+    }
   }
 
   async bind(
@@ -69,6 +75,13 @@ export class GitHubConnection {
       remoteRepositorySchema
     )
     assertWritable(repository)
+    const { methods, autoMergeAllowed } = repositoryMergeOptions(repository)
+    if (!methods.includes(request.mergeMethod))
+      throw new GitHubError('This repository does not allow that merge method. Choose another.')
+    if (request.autoMerge && !autoMergeAllowed)
+      throw new GitHubError(
+        'Turn on “Allow auto-merge” in the GitHub repository settings before enabling auto-merge.'
+      )
     await this.client.api(
       `/repos/${remote.owner}/${remote.repository}/branches/${encodeURIComponent(request.baseBranch)}`,
       z.object({ name: z.string() })
@@ -79,7 +92,9 @@ export class GitHubConnection {
       owner: repository.owner.login,
       repository: repository.name,
       remote: request.remote,
-      baseBranch: request.baseBranch
+      baseBranch: request.baseBranch,
+      mergeMethod: request.mergeMethod,
+      autoMerge: request.autoMerge
     }
     if ((await this.client.account()).id !== account.id)
       throw new GitHubError('GitHub CLI account changed. Connect the repository again.')
@@ -113,25 +128,29 @@ export class GitHubConnection {
 
   /** The connection of a Project whose repository is still the one that was connected. */
   async verifiedBinding(projectId: string): Promise<GitHubBinding> {
-    return (await this.verify(projectId)).binding
+    const binding = await this.binding(projectId)
+    await this.repositoryOf(binding)
+    return binding
   }
 
   /** The verified connection of a Project whose repository accepts pushes. */
   async writableBinding(projectId: string): Promise<GitHubBinding> {
-    const { binding, repository } = await this.verify(projectId)
-    assertWritable(repository)
+    const binding = await this.binding(projectId)
+    assertWritable(await this.repositoryOf(binding))
     return binding
   }
 
-  private async verify(
-    projectId: string
-  ): Promise<{ binding: GitHubBinding; repository: Repository }> {
-    const binding = await this.binding(projectId)
+  async mergeOptions(binding: GitHubBinding): Promise<GitHubMergeOptions> {
+    return repositoryMergeOptions(await this.repositoryOf(binding))
+  }
+
+  /** The repository of a connection, if it is still the one that was connected. */
+  private async repositoryOf(binding: GitHubBinding): Promise<RemoteRepository> {
     const repository = await this.client.api(repositoryPath(binding), remoteRepositorySchema)
     if (repository.id !== binding.repositoryId)
       throw new GitHubError(
         'The GitHub repository changed. Reconnect this Project in Project settings.'
       )
-    return { binding, repository }
+    return repository
   }
 }

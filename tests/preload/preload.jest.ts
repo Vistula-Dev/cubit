@@ -60,7 +60,12 @@ describe('Conversation preload boundary', () => {
       projectId: crypto.randomUUID(),
       remote: 'origin'
     } as const
-    const reply = { ok: true, defaultBranch: 'dev', branches: ['dev', 'main'] }
+    const reply = {
+      ok: true,
+      defaultBranch: 'dev',
+      branches: ['dev', 'main'],
+      mergeOptions: { methods: ['squash'], autoMergeAllowed: false }
+    }
     invoke.mockResolvedValue(reply)
     await expect(github.request(request)).resolves.toEqual(reply)
     expect(invoke).toHaveBeenCalledWith('integrations:github', request)

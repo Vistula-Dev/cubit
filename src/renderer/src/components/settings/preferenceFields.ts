@@ -63,6 +63,12 @@ export const preferenceFields: PreferenceField[] = [
       'Model target and reasoning effort for generated pull request descriptions. When unset, the review or implementation model is used.'
   },
   {
+    key: 'git.removeAgentCredits',
+    label: 'Remove agent credits',
+    description:
+      'Remove agent co-author trailers and “generated with” footers from commit messages, pull request descriptions, and squash or merge commit messages. GitHub auto-merge and rebase merges keep GitHub’s own message.'
+  },
+  {
     key: 'ideas.discussionTarget',
     label: 'Idea discussion model',
     description:

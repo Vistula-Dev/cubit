@@ -4,6 +4,7 @@ import type { Conversation } from '../../shared/conversations'
 import { ConversationNavigationContext } from './components/conversations/conversationNavigationContext'
 import { useReportDiagnosticContext } from './components/diagnostics/useReportDiagnosticContext'
 import { DismissibleErrorNotice } from './components/GlobalNoticeStack'
+import { ModelRecommendationPrompt } from './components/settings/ModelRecommendationPrompt'
 import { NewProjectModal } from './components/projects/NewProjectModal'
 import type { SupportingPanelSection } from './components/workbench/supportingPanelContext'
 import {
@@ -137,6 +138,7 @@ export default function App(): React.JSX.Element {
       />
       <UnsavedTabModal tabs={tabs} />
       <WorkbenchNotices workbench={workbench} />
+      <ModelRecommendationPrompt />
     </WorkbenchRecordsContext.Provider>
   )
 }

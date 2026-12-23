@@ -20,6 +20,8 @@ interface ReviewEvidence {
   prepared: TimelineEntry<'review_prepared'> | undefined
   conversation: ConversationRecord | undefined
   required: boolean
+  /** The commit that a successful Review covers. */
+  reviewedCommit: string | null
 }
 
 /** A Work Item whose accepted implementation is what its branch contains. */
@@ -48,7 +50,13 @@ export function reviewEvidence(
     prepared.agentRunId === run.id &&
     run.stageResult?.acceptedAt === prepared.timestamp &&
     conversation?.turns.at(-1)?.id === run.turnId
-  return { run, prepared, conversation, required: item.assistanceMode && !current }
+  return {
+    run,
+    prepared,
+    conversation,
+    required: item.assistanceMode && !current,
+    reviewedCommit: current ? prepared.payload.commit : null
+  }
 }
 
 function transcript(

@@ -106,7 +106,12 @@ test('project editor saves GitHub settings on blur, resets the target and discon
           remotes: [{ name: 'origin', owner: 'octocat', repository: 'repo' }]
         }
       if (request.action === 'repository')
-        return { ok: true, defaultBranch: 'main', branches: ['main', 'release'] }
+        return {
+          ok: true,
+          defaultBranch: 'main',
+          branches: ['main', 'release'],
+          mergeOptions: { methods: ['squash'], autoMergeAllowed: false }
+        }
       if (request.action === 'bind') {
         if (rejectSave) {
           rejectSave = false

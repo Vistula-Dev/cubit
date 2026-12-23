@@ -27,21 +27,22 @@ export class ClaudeCodeProvider implements HostedProvider {
     const process = new ClaudeCodeProcess({
       executable: requireExecutable(runtime),
       env: this.environment(),
-      configDirectory: this.host.home() ?? join(homedir(), '.claude')
+      configDirectory: this.host.home() ?? join(homedir(), '.claude'),
+      removeAgentCredits: this.host.removeAgentCredits
     })
     this.host.adopt(process)
     return process
   }
 
   async inspect(signal: AbortSignal): Promise<ProviderInspection> {
-    const { version, authenticated } = await readClaudeCodeStatus(
+    const status = await readClaudeCodeStatus(
       requireExecutable(this.host.runtime),
       this.environment(),
       signal
     )
-    if (!authenticated) return { version, authenticated, models: [] }
+    if (!status.authenticated) return { ...status, models: [] }
     await this.connect()
-    return { version, authenticated, models: claudeCodeModels }
+    return { ...status, models: claudeCodeModels }
   }
 
   readAllowance(signal: AbortSignal): Promise<Allowance | null> {

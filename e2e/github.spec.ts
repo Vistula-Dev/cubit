@@ -314,7 +314,12 @@ for (const { needsPush, skipReview } of [
             case 'repository':
               return ++fixture.attempts === 1
                 ? { ok: false, error: 'Could not load target branches.' }
-                : { ok: true, branches: [approval.branch, 'dev'], defaultBranch: 'dev' }
+                : {
+                    ok: true,
+                    branches: [approval.branch, 'dev'],
+                    defaultBranch: 'dev',
+                    mergeOptions: { methods: ['squash'], autoMergeAllowed: false }
+                  }
             case 'createPullRequest':
               if (skipReview && !request.approval.skipReview)
                 throw new Error('Review override approval missing')
@@ -437,6 +442,8 @@ test('GitHub PR picker searches repository PRs, explains unrelated branches and 
       headBranch: 'cubit/pr-search',
       baseBranch: 'dev',
       headCommit: 'a'.repeat(40),
+      mergeState: null,
+      autoMerge: false,
       syncedAt: new Date().toISOString()
     }
     const option = {
@@ -537,6 +544,92 @@ test('GitHub PR picker searches repository PRs, explains unrelated branches and 
   await expect(github.getByLabel('PR status', { exact: true })).toHaveText('draft')
 })
 
+test('an open pull request explains why it cannot merge, toggles auto-merge and merges', async () => {
+  await app!.evaluate(({ ipcMain }) => {
+    const pr: GitHubPullRequest = {
+      number: 42,
+      title: 'Mergeable change',
+      body: '',
+      url: 'https://github.com/octocat/repo/pull/42',
+      state: 'open',
+      draft: false,
+      headBranch: 'cubit/merge',
+      baseBranch: 'dev',
+      headCommit: 'a'.repeat(40),
+      mergeState: 'blocked',
+      autoMerge: false,
+      syncedAt: new Date().toISOString()
+    }
+    const fixture = { pr, method: '' }
+    ;(globalThis as unknown as { mergeFixture: typeof fixture }).mergeFixture = fixture
+    ipcMain.removeHandler('integrations:github')
+    ipcMain.handle('integrations:github', (_event, request: GitHubRequest) => {
+      switch (request.action) {
+        case 'syncWorkItem':
+          return {
+            ok: true,
+            connected: true,
+            branch: pr.headBranch,
+            pullRequest: pr,
+            ...(pr.state === 'open'
+              ? {
+                  merge: {
+                    methods: ['squash', 'rebase'],
+                    autoMergeAllowed: true,
+                    defaultMethod: 'squash',
+                    reviewedCommit: pr.headCommit
+                  }
+                }
+              : {})
+          }
+        case 'setAutoMerge':
+          pr.autoMerge = request.enabled
+          return { ok: true, pullRequest: pr, message: 'Auto-merge changed.' }
+        case 'mergePullRequest':
+          fixture.method = request.method
+          pr.state = 'merged'
+          return { ok: true, pullRequest: pr, message: 'Pull request merged.' }
+        default:
+          return { ok: false, error: 'Not part of this test.' }
+      }
+    })
+  })
+  await createWorkItem('GitHub merge')
+  const summary = page
+    .getByRole('main')
+    .getByRole('region', { name: 'Work Item GitHub', exact: true })
+  const squash = summary.getByRole('button', { name: 'Squash and merge', exact: true })
+  await expect(squash).toBeDisabled()
+  await squash.hover({ force: true })
+  await expect(page.getByRole('tooltip')).toContainText('Branch protection requirements')
+
+  await summary.getByRole('button', { name: 'Enable auto-merge', exact: true }).click()
+  await expect(summary.getByRole('status')).toContainText('Auto-merge is enabled')
+  await summary.getByRole('button', { name: 'Cancel auto-merge', exact: true }).click()
+  await app!.evaluate(() => {
+    ;(
+      globalThis as unknown as { mergeFixture: { pr: GitHubPullRequest } }
+    ).mergeFixture.pr.mergeState = 'clean'
+  })
+  await summary.getByRole('button', { name: 'Refresh PR status', exact: true }).click()
+  await expect(squash).toBeEnabled()
+  await summary.getByRole('button', { name: 'Choose merge method', exact: true }).click()
+  await page.screenshot({
+    path: join(process.cwd(), 'output', 'playwright', 'github-merge.png')
+  })
+  await page.getByRole('menuitem', { name: 'Rebase and merge', exact: true }).click()
+  await summary.getByRole('button', { name: 'Rebase and merge', exact: true }).click()
+  await expect(summary.getByLabel('PR status', { exact: true })).toHaveText('merged')
+  await expect(
+    summary.getByRole('button', { name: 'Choose merge method', exact: true })
+  ).toHaveCount(0)
+  expect(
+    await app!.evaluate(
+      () => (globalThis as unknown as { mergeFixture: { method: string } }).mergeFixture.method
+    )
+  ).toBe('rebase')
+})
+
 test('GitHub setup recovers discovery and save failures, resets branches per repository, and cancels safely', async () => {
   await app!.evaluate(({ ipcMain }) => {
     let connected = false
@@ -580,8 +673,18 @@ test('GitHub setup recovers discovery and save failures, resets branches per rep
               }
           }
           return request.remote === 'origin'
-            ? { ok: true, defaultBranch: 'dev', branches: ['dev', 'release'] }
-            : { ok: true, defaultBranch: 'main', branches: ['main', 'stable'] }
+            ? {
+                ok: true,
+                defaultBranch: 'dev',
+                branches: ['dev', 'release'],
+                mergeOptions: { methods: ['squash'], autoMergeAllowed: false }
+              }
+            : {
+                ok: true,
+                defaultBranch: 'main',
+                branches: ['main', 'stable'],
+                mergeOptions: { methods: ['squash'], autoMergeAllowed: false }
+              }
         case 'bind':
           if (request.remote !== 'upstream' || request.baseBranch !== 'main')
             return { ok: false, error: 'The selected branch belongs to a different repository.' }
@@ -724,7 +827,12 @@ test('GitHub setup shows sign-in before loading repository branches', async () =
           }
         case 'repository':
           if (accountChecks < 2) return { ok: false, error: 'Branches must wait for sign-in.' }
-          return { ok: true, defaultBranch: 'dev', branches: ['dev', 'main'] }
+          return {
+            ok: true,
+            defaultBranch: 'dev',
+            branches: ['dev', 'main'],
+            mergeOptions: { methods: ['squash'], autoMergeAllowed: false }
+          }
         case 'branchStatus':
           return {
             ok: true,
@@ -796,7 +904,9 @@ test('GitHub branch status follows the remote branch in the main window and side
       action: 'bind',
       projectId: state.projects[0].id,
       remote: 'origin',
-      baseBranch: 'dev'
+      baseBranch: 'dev',
+      mergeMethod: 'squash',
+      autoMerge: false
     })
     if (!bound.ok) throw new Error(bound.error)
   })

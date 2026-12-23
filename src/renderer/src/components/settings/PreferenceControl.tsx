@@ -1,9 +1,10 @@
 import type { ConversationModelTarget } from '../../../../shared/modelTargets'
 import { FieldAction, FieldHeader } from '../FieldHeader'
+import { SettingSwitch } from '../SettingSwitch'
 import { FontPreference } from './FontPreference'
 import { ModelTargetSelect } from '../modelTargets/ModelTargetSelect'
 import { useModelTargets } from '../modelTargets/useModelTargets'
-import { Box, NumberInput, Select, Switch, Text, TextInput } from '@mantine/core'
+import { Box, NumberInput, Select, Text, TextInput } from '@mantine/core'
 import { BracketsCurlyIcon } from '@phosphor-icons/react'
 import { useId } from 'react'
 import { z } from 'zod'
@@ -21,31 +22,6 @@ interface PreferenceInputProps {
   field: PreferenceField
   value: Preferences[PreferenceKey]
   onChange: (value: Preferences[PreferenceKey]) => void
-}
-
-function BooleanPreference({
-  id,
-  field,
-  value,
-  onChange
-}: PreferenceInputProps): React.JSX.Element {
-  return (
-    <Switch
-      id={id}
-      aria-label={field.label}
-      checked={value === true}
-      onChange={(event) => onChange(event.currentTarget.checked)}
-      styles={{
-        track: {
-          backgroundColor: value
-            ? 'var(--color-foreground-secondary)'
-            : 'var(--color-background-secondary)',
-          borderColor: 'var(--color-foreground-secondary)'
-        },
-        thumb: { backgroundColor: 'var(--color-foreground)' }
-      }}
-    />
-  )
 }
 
 function StageModelPreference({
@@ -104,7 +80,9 @@ function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): 
   const props = { id, 'aria-label': field.label }
   const constraints = z.toJSONSchema(preferenceSchema.shape[field.key])
   if (constraints.type === 'boolean' || typeof value === 'boolean')
-    return <BooleanPreference id={id} field={field} value={value} onChange={onChange} />
+    return (
+      <SettingSwitch id={id} label={field.label} checked={value === true} onChange={onChange} />
+    )
   if (typeof value === 'number')
     return (
       <NumberInput

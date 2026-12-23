@@ -18,12 +18,14 @@ import { UsageLimit } from './UsageLimit'
 import { usageWindows } from './usageWindows'
 import { useState, type ReactNode } from 'react'
 import {
+  hasProviderHome,
   hostedHomeDescriptions,
   isHostedProvider,
   providerNames,
   defaultProviderConfig,
   type ProviderConfig,
-  type ProviderStatus
+  type ProviderStatus,
+  type ProviderWithHome
 } from '../../../../shared/providers'
 import { buttonClass } from '../controlClasses'
 import { type ProviderStatuses } from '../modelTargets/useProviderStatuses'
@@ -148,7 +150,7 @@ function ProviderDisclosure({
   )
 }
 
-const homeLabels = {
+const homeLabels: Record<ProviderWithHome, Record<'placeholder' | 'description', string>> = {
   codex: {
     placeholder: 'Use default Codex home',
     description: 'Leave empty to use your normal Codex login and configuration.'
@@ -178,6 +180,7 @@ function ProviderLocation({ status, draft, setDraft, send }: ConfigProps): React
       />
     )
   }
+  if (!hasProviderHome(status.id)) return <></>
   const home = homeLabels[status.id]
   return (
     <Stack gap="xs">

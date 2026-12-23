@@ -1,4 +1,5 @@
 import { DiagnosticsContent } from '../diagnostics/DiagnosticsContent'
+import type { ProviderStatus } from '../../../../shared/providers'
 import { replyError } from '../../../../shared/actionReply'
 import { IntegrationSettings } from '../../integrations/IntegrationSettings'
 import { Box, Button, Divider, Group, Modal, Stack, Tabs, Text, TextInput } from '@mantine/core'
@@ -10,6 +11,7 @@ import { DeleteConfirmationControl } from '../DeleteConfirmationControl'
 import { usePreferenceDraft, type PreferenceDraft } from './usePreferenceDraft'
 import { PreferenceControl } from './PreferenceControl'
 import { preferenceFields, type PreferenceField } from './preferenceFields'
+import { RecommendedModelsAction } from './RecommendedModelsAction'
 import { SettingsJson, settingsButtonClass as buttonClass } from './SettingsJson'
 
 type PreferenceCategory = 'general' | 'appearance' | 'agents' | 'terminal'
@@ -58,6 +60,7 @@ interface SettingsContentProps {
   initialTab?: 'general' | 'diagnostics'
   providers: ReactNode
   updates: ReactNode
+  statuses: ProviderStatus[]
   search: string
   onSearch: (value: string) => void
   onClose: () => void
@@ -130,14 +133,19 @@ function PreferenceList({
 function PreferencePanel({
   category,
   search,
-  draft
+  draft,
+  statuses
 }: {
   category: PreferenceCategory
   search: string
   draft: PreferenceDraft
+  statuses: ProviderStatus[]
 }): React.JSX.Element {
   return (
     <Stack>
+      {category === 'agents' && !search && (
+        <RecommendedModelsAction statuses={statuses} draft={draft} />
+      )}
       <PreferenceList category={category} search={search} draft={draft} />
       <Group justify="flex-end">
         <Button
@@ -176,7 +184,8 @@ function SettingsPanels({
   providers,
   updates,
   search,
-  draft
+  draft,
+  statuses
 }: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
   const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'general')
   useEffect(() => {
@@ -198,7 +207,7 @@ function SettingsPanels({
       <SettingsTabList />
       {preferenceCategories.map(({ value }) => (
         <Tabs.Panel key={value} value={value}>
-          <PreferencePanel category={value} search={search} draft={draft} />
+          <PreferencePanel category={value} search={search} draft={draft} statuses={statuses} />
         </Tabs.Panel>
       ))}
       <Tabs.Panel value="providers">{providers}</Tabs.Panel>

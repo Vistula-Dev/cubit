@@ -441,7 +441,7 @@ export class ImplementationWorkflow {
         cwd,
         project,
         target: models.commitMessages ?? run.profile.target,
-        connect: dependencies.connect,
+        dependencies,
         subject: 'implementation changes',
         retry: 'Review the changes and accept again.'
       })

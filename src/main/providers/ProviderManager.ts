@@ -7,6 +7,7 @@ import type { AppSettings } from '../../shared/settings.ts'
 import type { SettingsHooks } from '../settings/SettingsStore.ts'
 import {
   hostedProviderIds,
+  hasProviderHome,
   hostedHomeDescriptions,
   isHostedProvider,
   providerIds,
@@ -25,6 +26,7 @@ import { startCodexReadOnlyProcess } from './codex/CodexReadOnlyProcess.ts'
 import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
 import type { HostedProvider, ProviderHost } from './HostedProvider.ts'
 import { localProviders } from './local/LocalProvider.ts'
+import { OpenCodeProvider } from './openCode/OpenCodeProvider.ts'
 import { readAllowance, trackAllowance, wasAllowanceReadRecently } from './providerAllowances.ts'
 import {
   clearAllowance,
@@ -65,7 +67,7 @@ export class ProviderManager {
     codexExited: () => {}
   }
   private shuttingDown = false
-  private readonly hosted: Record<'claude' | 'antigravity', HostedProvider> & {
+  private readonly hosted: Record<Exclude<HostedProviderId, 'codex'>, HostedProvider> & {
     codex: CodexProvider
   }
 
@@ -75,7 +77,8 @@ export class ProviderManager {
     this.hosted = {
       codex: new CodexProvider(this.host('codex'), () => store.credential()),
       claude: new ClaudeCodeProvider(this.host('claude')),
-      antigravity: new AntigravityProvider(this.host('antigravity'))
+      antigravity: new AntigravityProvider(this.host('antigravity')),
+      opencode: new OpenCodeProvider(this.host('opencode'))
     }
   }
 
@@ -148,7 +151,7 @@ export class ProviderManager {
     if (this.shuttingDown || runtime.operation || this.runs.active)
       throw new UserFacingError('Provider is busy. Stop it before changing settings.')
     if (
-      isHostedProvider(id) &&
+      hasProviderHome(id) &&
       config.home &&
       (!isAbsolute(expandPath(config.home)) || !(await stat(expandPath(config.home))).isDirectory())
     )
@@ -341,9 +344,10 @@ export class ProviderManager {
   private async checkHosted(id: HostedProviderId, signal: AbortSignal): Promise<void> {
     const runtime = this.runtimes[id]
     const provider = this.hosted[id]
-    const { version, authenticated, models } = await provider.inspect(signal)
+    const { version, authenticated, plan, models } = await provider.inspect(signal)
     runtime.status.version = version
     runtime.status.authenticated = authenticated
+    runtime.status.plan = plan ?? null
     if (!authenticated) throw new UserFacingError(provider.signInMessage)
     runtime.status.models = models
     clearAllowance(runtime)
@@ -385,6 +389,7 @@ export class ProviderManager {
         const { home } = this.store.config(id)
         return home ? expandPath(home) : null
       },
+      removeAgentCredits: () => this.store.settings.snapshot().settings['git.removeAgentCredits'],
       adopt: (process) => {
         trackAllowance(id, runtime, process)
         runtime.process = process

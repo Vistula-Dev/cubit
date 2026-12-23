@@ -18,10 +18,11 @@ import type {
   RuntimeSkill,
   TurnNotification
 } from '../runtimeMessages.ts'
-import { AcpClient, type AcpIncomingMessage } from './AcpClient.ts'
-import { AcpRequestError } from './AcpRequestError.ts'
+import { AcpClient, type AcpIncomingMessage } from '../acp/AcpClient.ts'
+import { acpPermissionOutcome } from '../acp/acpPermissionOutcome.ts'
+import { buildAcpPrompt, extractJsonText } from '../acp/acpPrompt.ts'
+import { AcpRequestError } from '../acp/AcpRequestError.ts'
 import {
-  acpPermissionOutcome,
   acpToolItem,
   extractCommandActions,
   extractToolCwd,
@@ -31,7 +32,6 @@ import {
   permissionToolCall,
   type TrackedAcpToolCall
 } from './antigravityItems.ts'
-import { buildAcpPrompt, extractJsonText } from './antigravityPrompt.ts'
 import {
   acpContentBlockSchema,
   acpInitializeParams,
@@ -175,6 +175,7 @@ export class AntigravityProcess extends RuntimeAdapter {
       ...(this.options.homeDirectory ? ['--gemini-dir', this.options.homeDirectory] : [])
     ]
     const client = new AcpClient({
+      name: 'Antigravity',
       executable: this.options.executable,
       args,
       env: this.options.env,
@@ -573,7 +574,7 @@ export class AntigravityProcess extends RuntimeAdapter {
     const thread = this.threads.get(request.sessionId)
     const turn = thread?.turn
     if (!thread || !turn || turn.interruptRequested) {
-      this.client?.respondResult(rpcId, acpPermissionOutcome(request, false))
+      this.client?.respondResult(rpcId, acpPermissionOutcome(request.options, false))
       return
     }
     const kind = request.toolCall.kind
@@ -586,11 +587,11 @@ export class AntigravityProcess extends RuntimeAdapter {
     const writesReadOnly = turn.sandbox === 'read-only' && !isReadOnly && kind !== 'execute'
     if (outsideWorkspace || writesReadOnly) {
       turn.declinedTools.add(request.toolCall.toolCallId)
-      this.client?.respondResult(rpcId, acpPermissionOutcome(request, false))
+      this.client?.respondResult(rpcId, acpPermissionOutcome(request.options, false))
       return
     }
     if (isReadOnly) {
-      this.client?.respondResult(rpcId, acpPermissionOutcome(request, true))
+      this.client?.respondResult(rpcId, acpPermissionOutcome(request.options, true))
       return
     }
 
@@ -632,7 +633,7 @@ export class AntigravityProcess extends RuntimeAdapter {
         .get(pending.sessionId)
         ?.turn?.declinedTools.add(pending.request.toolCall.toolCallId)
     }
-    this.client?.respondResult(pending.rpcId, acpPermissionOutcome(pending.request, allow))
+    this.client?.respondResult(pending.rpcId, acpPermissionOutcome(pending.request.options, allow))
   }
 
   private clearSessionPermissions(sessionId: string): void {

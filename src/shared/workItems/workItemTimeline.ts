@@ -90,7 +90,9 @@ export const workItemTimelineEntrySchema = z.discriminatedUnion('type', [
         'pull_request_moved_to_draft',
         'pull_request_ready_for_review',
         'pull_request_merged',
-        'pull_request_closed'
+        'pull_request_closed',
+        'pull_request_auto_merge_enabled',
+        'pull_request_auto_merge_disabled'
       ]),
       payload: z
         .object({
@@ -285,6 +287,8 @@ export const workItemTimelineEntryCatalog = {
   pull_request_ready_for_review: { label: 'Pull Request Ready for Review', level: 'info' },
   pull_request_merged: { label: 'Pull Request Merged', level: 'decision' },
   pull_request_closed: { label: 'Pull Request Closed', level: 'decision' },
+  pull_request_auto_merge_enabled: { label: 'Auto-merge Enabled', level: 'decision' },
+  pull_request_auto_merge_disabled: { label: 'Auto-merge Cancelled', level: 'decision' },
   task_completed: { label: 'Task Completed', level: 'fate' },
   review_requested: { label: 'Review Requested', level: 'decision' },
   review_started: { label: 'Review Started', level: 'info' },

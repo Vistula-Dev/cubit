@@ -27,6 +27,7 @@ export function newProviderRuntime(id: ProviderId): ProviderRuntime {
       connection: 'stopped',
       version: null,
       authenticated: null,
+      plan: null,
       models: [],
       allowance: null,
       allowanceFailure: null,

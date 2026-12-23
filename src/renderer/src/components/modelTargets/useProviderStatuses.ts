@@ -11,7 +11,7 @@ export interface ProviderStatuses {
 }
 
 /** Polls provider status while enabled. The main process does not announce its changes. */
-export function useProviderStatuses(enabled = true): ProviderStatuses {
+export function useProviderStatuses(enabled = true, pollMs = 1000): ProviderStatuses {
   const [statuses, setStatuses] = useState<ProviderStatus[]>([])
   const [error, setError] = useState<string | null>(null)
   const [pollError, setPollError] = useState<string | null>(null)
@@ -33,8 +33,8 @@ export function useProviderStatuses(enabled = true): ProviderStatuses {
     // A poll must not clear the error of the last command.
     const poll = (): void => void request({ action: 'state' }).then(setPollError)
     poll()
-    const timer = setInterval(poll, 1000)
+    const timer = setInterval(poll, pollMs)
     return () => clearInterval(timer)
-  }, [enabled, request])
+  }, [enabled, pollMs, request])
   return { statuses, error: error ?? pollError, send }
 }

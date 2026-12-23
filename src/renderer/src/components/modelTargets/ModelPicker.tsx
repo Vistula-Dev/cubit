@@ -32,6 +32,7 @@ import {
 import { modelTargetName } from './modelTargetName'
 import { useSavedState } from '../../utils/useSavedState'
 import { conversationSelectOpenClassName } from './conversationSelectAppearance'
+import { OpenCodeIcon } from './OpenCodeIcon'
 
 const savedProvidersSchema = z.array(providerIdSchema)
 
@@ -45,10 +46,12 @@ interface ModelPickerProps {
   onSelect: (target: ConversationModelTarget) => void
 }
 
-const providerIcons: Record<ProviderId, Icon> = {
+// Phosphor icons and the OpenCode mark share these props.
+const providerIcons: Record<ProviderId, Icon | typeof OpenCodeIcon> = {
   codex: OpenAiLogoIcon,
   claude: AsteriskIcon,
   antigravity: GoogleLogoIcon,
+  opencode: OpenCodeIcon,
   ollama: CpuIcon,
   lmstudio: CpuIcon
 }
