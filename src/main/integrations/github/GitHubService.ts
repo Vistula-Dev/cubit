@@ -6,6 +6,7 @@ import { userMessage } from '../../UserFacingError.ts'
 import type { GitHubClient } from './GitHubClient.ts'
 import type { GitHubConnection } from './GitHubConnection.ts'
 import { GitHubError } from './GitHubError.ts'
+import type { GitHubMerging } from './GitHubMerging.ts'
 import type { GitHubPullRequests } from './GitHubPullRequests.ts'
 
 const exclusiveActions: ReadonlySet<GitHubPullRequestRequest['action']> = new Set([
@@ -13,7 +14,9 @@ const exclusiveActions: ReadonlySet<GitHubPullRequestRequest['action']> = new Se
   'unbind',
   'linkPullRequest',
   'publish',
-  'createPullRequest'
+  'createPullRequest',
+  'mergePullRequest',
+  'setAutoMerge'
 ])
 
 /** Answers the requests about the GitHub account, Project connections and pull requests. */
@@ -21,6 +24,7 @@ export class GitHubService {
   private readonly client: GitHubClient
   private readonly connection: GitHubConnection
   private readonly pullRequests: GitHubPullRequests
+  private readonly merging: GitHubMerging
   /** Called after every action that may have changed what the interface shows. */
   private readonly changed: () => void
   private changing = false
@@ -29,11 +33,13 @@ export class GitHubService {
     client: GitHubClient,
     connection: GitHubConnection,
     pullRequests: GitHubPullRequests,
+    merging: GitHubMerging,
     changed: () => void = () => {}
   ) {
     this.client = client
     this.connection = connection
     this.pullRequests = pullRequests
+    this.merging = merging
     this.changed = changed
   }
 
@@ -83,6 +89,10 @@ export class GitHubService {
           return await pullRequests.publish(request)
         case 'createPullRequest':
           return await pullRequests.create(request)
+        case 'mergePullRequest':
+          return await this.merging.merge(request)
+        case 'setAutoMerge':
+          return await this.merging.setAutoMerge(request)
       }
     } catch (error) {
       return {

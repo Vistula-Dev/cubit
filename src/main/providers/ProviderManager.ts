@@ -389,6 +389,7 @@ export class ProviderManager {
         const { home } = this.store.config(id)
         return home ? expandPath(home) : null
       },
+      removeAgentCredits: () => this.store.settings.snapshot().settings['git.removeAgentCredits'],
       adopt: (process) => {
         trackAllowance(id, runtime, process)
         runtime.process = process

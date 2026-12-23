@@ -27,7 +27,8 @@ export class ClaudeCodeProvider implements HostedProvider {
     const process = new ClaudeCodeProcess({
       executable: requireExecutable(runtime),
       env: this.environment(),
-      configDirectory: this.host.home() ?? join(homedir(), '.claude')
+      configDirectory: this.host.home() ?? join(homedir(), '.claude'),
+      removeAgentCredits: this.host.removeAgentCredits
     })
     this.host.adopt(process)
     return process

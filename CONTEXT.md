@@ -134,7 +134,31 @@ _Avoid_: Stage acceptance, generic blocker
 The human decision authorizing reviewed local changes to affect external or shared systems, such as
 push, pull-request creation, merge, deployment, or release.
 Explicitly enabled Project task-sync rules provide standing approval only for their configured external task updates.
+An explicitly enabled Project Auto-merge setting provides standing approval only to merge pull requests whose Review succeeded.
 _Avoid_: Command permission, review completion
+
+**Merge**:
+The human-approved integration of a Work Item's pull request into its target branch using a Merge
+Method. A merge observed on the repository host completes the Work Item regardless of who performed it.
+_Avoid_: Push, local completion
+
+**Merge Method**:
+How a pull request's commits enter the target branch: squash, merge commit, or rebase. Each Project
+has a default, squash unless changed, which a single Merge may override among methods the repository allows.
+_Avoid_: Merge strategy, update method
+
+**Auto-merge**:
+Merging a pull request without a further human action once its requirements pass, performed by the
+repository host's native auto-merge; Cubit only enables or cancels it. Required human reviewers belong
+in the host's branch protection. It is off by default, may be requested per pull request, and never
+applies to a pull request opened without a successful Review.
+_Avoid_: Merge queue, automatic Review acceptance, Cubit-performed merging
+
+**Agent Credits**:
+Attribution that names an agent or its harness as an author, such as co-author trailers and
+"generated with" footers. Cubit removes them by default from text it publishes: commit messages,
+pull request descriptions, and merge messages.
+_Avoid_: Human co-author, provenance record
 
 **Run Budget**:
 The wall-clock limit of one Run. A Turn that is still running when it passes is stopped.

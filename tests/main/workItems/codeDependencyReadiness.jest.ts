@@ -167,6 +167,7 @@ test('GitHub proves delivery only by a merge that is still in the configured tar
     html_url: 'https://github.com/owner/repo/pull/3',
     state: 'closed',
     draft: false,
+    node_id: 'PR_node3',
     merged_at: new Date().toISOString() as string | null,
     merge_commit_sha: prerequisite as string | null,
     head: {

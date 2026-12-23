@@ -25,6 +25,7 @@ export interface FakeGitHubState {
     assignees: Array<{ id: number; login: string }>
   }>
   pullRequests: Array<{
+    node_id: string
     number: number
     title: string
     body: string

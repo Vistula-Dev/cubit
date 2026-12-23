@@ -5,8 +5,10 @@ import { execFile } from 'node:child_process'
 import { redactDiagnostic } from '../../diagnostics/redact.ts'
 import {
   githubAccountSchema,
+  githubMergeMethods,
   type GitHubAccount,
-  type GitHubBinding
+  type GitHubBinding,
+  type GitHubMergeOptions
 } from '../../../shared/integrations/github/contracts.ts'
 
 export type GitHubCommand = (args: string[], input?: string) => Promise<string>
@@ -65,9 +67,15 @@ export const remoteRepositorySchema = z.object({
   name: z.string(),
   owner: z.object({ login: z.string() }),
   default_branch: z.string(),
-  permissions: z.object({ push: z.boolean() }).optional()
+  permissions: z.object({ push: z.boolean() }).optional(),
+  allow_squash_merge: z.boolean().optional(),
+  allow_merge_commit: z.boolean().optional(),
+  allow_rebase_merge: z.boolean().optional(),
+  allow_auto_merge: z.boolean().optional()
 })
+export type RemoteRepository = z.infer<typeof remoteRepositorySchema>
 export const remotePullRequestSchema = z.object({
+  node_id: z.string(),
   number: z.number().int().positive(),
   title: z.string(),
   body: z.string().nullable(),
@@ -75,6 +83,9 @@ export const remotePullRequestSchema = z.object({
   state: z.enum(['open', 'closed']),
   draft: z.boolean(),
   merged_at: z.string().nullable(),
+  // Only the response for a single pull request says whether it can merge.
+  mergeable_state: z.string().optional(),
+  auto_merge: z.looseObject({}).nullable().optional(),
   head: z.object({
     ref: z.string(),
     sha: z.string(),
@@ -88,7 +99,23 @@ export function repositoryPath({ owner, repository }: GitHubBinding): string {
   return `/repos/${owner}/${repository}`
 }
 
-export function assertWritable({ permissions }: z.infer<typeof remoteRepositorySchema>): void {
+const mergeMethodSettings = {
+  squash: 'allow_squash_merge',
+  merge: 'allow_merge_commit',
+  rebase: 'allow_rebase_merge'
+} as const
+
+/** How a repository lets its pull requests merge. GitHub omits settings the account may not see. */
+export function repositoryMergeOptions(repository: RemoteRepository): GitHubMergeOptions {
+  return {
+    methods: githubMergeMethods.filter(
+      (method) => repository[mergeMethodSettings[method]] !== false
+    ),
+    autoMergeAllowed: repository.allow_auto_merge === true
+  }
+}
+
+export function assertWritable({ permissions }: RemoteRepository): void {
   if (permissions?.push === false)
     throw new GitHubError(
       'Your GitHub account cannot push to this repository. Choose another repository or ask its owner for access.'
