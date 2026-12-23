@@ -19,11 +19,13 @@ import { GitHubBranchPublication } from './github/GitHubBranchPublication.ts'
 import { GitHubClient } from './github/GitHubClient.ts'
 import { GitHubConnection } from './github/GitHubConnection.ts'
 import { GitHubIssuesService } from './github/GitHubIssuesService.ts'
+import { GitHubMerging } from './github/GitHubMerging.ts'
 import { GitHubPrerequisites } from './github/GitHubPrerequisites.ts'
 import { GitHubPullRequests } from './github/GitHubPullRequests.ts'
 import { GitHubService } from './github/GitHubService.ts'
 import { GitHubStore } from './github/GitHubStore.ts'
 import { GitHubWorkspace } from './github/GitHubWorkspace.ts'
+import { PullRequestLinks } from './github/PullRequestLinks.ts'
 
 export interface Integrations {
   projectHooks: Pick<
@@ -90,13 +92,17 @@ export function registerIntegrations({
       changed: githubChanged
     }
   )
-  const pullRequests = new GitHubPullRequests(store, client, connection, projects, persistence, {
+  const links = new PullRequestLinks(store, client, connection, persistence)
+  const removeCredits = (): boolean => settings.snapshot().settings['git.removeAgentCredits']
+  const merging = new GitHubMerging(client, connection, links, removeCredits)
+  const pullRequests = new GitHubPullRequests(store, client, connection, links, merging, projects, {
     workspace,
     runActive: () => runs.active,
     pullRequestTarget: () => settings.snapshot().settings['github.pullRequestTarget'],
+    removeCredits,
     summarize
   })
-  const github = new GitHubService(client, connection, pullRequests, githubChanged)
+  const github = new GitHubService(client, connection, pullRequests, merging, githubChanged)
   const answerGitHub = async (input: unknown): Promise<GitHubReply> => {
     const { data: request } = githubRequestSchema.safeParse(input)
     if (!request) return { ok: false, error: 'Invalid GitHub integration request.' }

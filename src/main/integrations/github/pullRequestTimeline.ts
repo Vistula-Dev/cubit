@@ -16,7 +16,7 @@ export function pullRequestTimelineEntries(
   repositoryId: number,
   pullRequest: GitHubPullRequest
 ): WorkItemTimelineEntryInput[] {
-  const previous = timeline.findLast(
+  const recorded = timeline.filter(
     (entry): entry is PullRequestTimelineEntry =>
       'payload' in entry &&
       typeof entry.payload === 'object' &&
@@ -40,21 +40,28 @@ export function pullRequestTimelineEntries(
       payload
     })
   }
-  const last = previous?.payload
-  if (
-    last?.state === pullRequest.state &&
-    (pullRequest.state !== 'open' || last.draft === pullRequest.draft)
-  )
-    return []
+  const last = recorded.at(-1)?.payload
+  const changed =
+    last?.state !== pullRequest.state ||
+    (pullRequest.state === 'open' && last.draft !== pullRequest.draft)
   if (!last) add('pull_request_created')
-  if (pullRequest.state === 'merged') {
+  if (changed && pullRequest.state === 'merged') {
     add('pull_request_merged')
     entries.push({
       type: 'task_completed',
       description: 'Task completed after pull request merge.'
     })
-  } else if (pullRequest.state === 'closed') add('pull_request_closed')
-  else if (last)
+  } else if (changed && pullRequest.state === 'closed') add('pull_request_closed')
+  else if (changed && last)
     add(pullRequest.draft ? 'pull_request_moved_to_draft' : 'pull_request_ready_for_review')
+  const autoMerge =
+    recorded.findLast(
+      ({ type }) =>
+        type === 'pull_request_auto_merge_enabled' || type === 'pull_request_auto_merge_disabled'
+    )?.type === 'pull_request_auto_merge_enabled'
+  if (pullRequest.state === 'open' && pullRequest.autoMerge !== autoMerge)
+    add(
+      pullRequest.autoMerge ? 'pull_request_auto_merge_enabled' : 'pull_request_auto_merge_disabled'
+    )
   return entries
 }

@@ -23,6 +23,8 @@ export interface ConversationDependencies {
   preferredTarget: (
     key: 'git.commitMessageTarget' | 'ideas.discussionTarget'
   ) => Conversation['target']
+  /** Whether generated commit messages lose text that credits an agent. */
+  removeAgentCredits: () => boolean
   estimateDifficulty: (
     input: {
       cwd: string

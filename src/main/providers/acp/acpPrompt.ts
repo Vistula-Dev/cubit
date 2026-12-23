@@ -1,11 +1,15 @@
 import type { RuntimeInput } from '../AgentRuntimeProcess.ts'
 
+/** Extracts the JSON value from a reply that may wrap it in prose or a code fence. */
 export function extractJsonText(text: string): string {
-  const trimmed = text.trim()
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
-  return (fenced ? fenced[1] : trimmed).trim()
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]
+  const body = (fenced ?? text).trim()
+  const start = body.search(/[{[]/)
+  const end = Math.max(body.lastIndexOf('}'), body.lastIndexOf(']'))
+  return start >= 0 && end > start ? body.slice(start, end + 1) : body
 }
 
+/** Builds an ACP prompt: instructions, skills, user content, then the output contract. */
 export function buildAcpPrompt(
   input: RuntimeInput[],
   instructions: string | undefined,

@@ -50,7 +50,7 @@ The target defaults to the Project's configured target. In Settings, the GitHub 
 Work Items without a recorded source branch fall back to the Project default. When only one target is available it is shown as text. Selecting
 a PR target does not change the Project binding. Existing PRs retain **Review and push changes** for
 later accepted changes. Initial branch publication never creates a PR. Implementation acceptance,
-branch publication, and code review/PR approval remain separate; no automatic merge was added. Existing PRs
+branch publication, and code review/PR approval remain separate. Existing PRs
 can be found through **Link existing pull request**, which searches the current Project repository's
 open, closed, and merged PRs by number, title, or branch. Discovery reads every API page on
 demand and provides refresh/retry. Any listed PR can be opened on GitHub; linking requires
@@ -71,6 +71,25 @@ records Pull Request Merged and Task Completed and moves the Work Item to Comple
 creation, draft/review transitions, and closure are recorded in the Work Item timeline. Repeated
 refreshes do not duplicate events. Closing a PR without merging leaves the Work Item in Review.
 This release supports same-repository PRs on github.com.
+
+## Merging
+
+An open PR has a merge button with the methods that the repository allows. The Project's **Default
+merge method** (squash unless changed) is preselected. A disabled button says in its tooltip what
+GitHub still requires. Cubit sends the head commit that you saw, so GitHub refuses the merge if the
+branch has changed.
+
+**Enable auto-merge** uses GitHub's own auto-merge, which has to be allowed in the repository
+settings. It requires a successful Review of the PR's current commit. GitHub then merges once
+required checks and reviewers pass, or Cubit merges right away if GitHub has nothing to wait for.
+**Auto-merge after successful Review** in the Project settings does the same for every PR opened
+after a successful Review. It is off by default and skips drafts and PRs opened without Review.
+Enabling and cancelling auto-merge, also on GitHub, appears in the Work Item timeline.
+
+**Remove agent credits** (`git.removeAgentCredits`, on by default) removes agent co-author trailers
+and "generated with" footers from generated commit messages, PR descriptions, and the messages of
+squash and merge commits. It also tells Claude Code not to add them. Human co-authors stay. GitHub
+writes the messages of auto-merges and rebases itself.
 
 ## Integration boundaries
 

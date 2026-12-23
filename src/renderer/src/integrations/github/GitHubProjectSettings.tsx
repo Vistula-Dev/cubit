@@ -1,9 +1,14 @@
-import { Button, Group, Select, Stack, Text } from '@mantine/core'
+import { Button, Group, Select, Stack, Text, Tooltip } from '@mantine/core'
 import { ArrowClockwiseIcon, XIcon } from '@phosphor-icons/react'
 import { useId, useRef, useState } from 'react'
 import { FieldAction, FieldHeader } from '../../components/FieldHeader'
 import { GitHubAccountDetails } from './GitHubAccountSettings'
-import type { GitHubReply } from '../../../../shared/integrations/github/contracts'
+import {
+  githubMergeMethods,
+  type GitHubReply
+} from '../../../../shared/integrations/github/contracts'
+import { githubMergeMethodLabels } from '../../../../shared/integrations/github/mergeReadiness'
+import { SettingSwitch } from '../../components/SettingSwitch'
 import { useGitHubResource } from './useGitHub'
 import { useGitHubRepository } from './useGitHubRepository'
 import { useGitHubProjectForm } from './useGitHubProjectForm'
@@ -94,6 +99,67 @@ function TargetBranchFields({ form }: { form: RepositoryForm }): React.JSX.Eleme
   )
 }
 
+function MergeMethodField({ form }: { form: RepositoryForm }): React.JSX.Element {
+  const id = useId()
+  const { discovery, mergeMethod } = form
+  const allowed = discovery.mergeOptions?.methods ?? githubMergeMethods
+  return (
+    <Stack gap="xs">
+      <FieldHeader
+        id={id}
+        label="Default merge method"
+        description="Preselected by the merge button and used by auto-merge. Only methods that the repository allows can be chosen."
+        onReset={() => form.selectMergeMethod('squash')}
+        resetDisabled={form.busy || mergeMethod === 'squash' || !allowed.includes('squash')}
+      />
+      <Select
+        id={id}
+        aria-label="Default merge method"
+        allowDeselect={false}
+        classNames={inputClasses}
+        data={githubMergeMethods.map((method) => ({
+          value: method,
+          label: githubMergeMethodLabels[method],
+          disabled: !allowed.includes(method)
+        }))}
+        value={mergeMethod}
+        onChange={(value) => value && form.selectMergeMethod(value)}
+        disabled={form.busy || discovery.loading || Boolean(discovery.error)}
+      />
+    </Stack>
+  )
+}
+
+function AutoMergeField({ form }: { form: RepositoryForm }): React.JSX.Element {
+  const id = useId()
+  const label = 'Auto-merge after successful Review'
+  // Without repository support, an enabled setting can still be turned off.
+  const unavailable = !form.discovery.mergeOptions?.autoMergeAllowed && !form.autoMerge
+  return (
+    <Stack gap="xs">
+      <FieldHeader
+        id={id}
+        label={label}
+        description="Enable GitHub auto-merge on pull requests opened after a successful Review. GitHub merges once required checks and reviewers pass."
+      />
+      <Tooltip
+        label="Turn on “Allow auto-merge” in the GitHub repository settings first."
+        disabled={!unavailable}
+      >
+        <span className="self-start">
+          <SettingSwitch
+            id={id}
+            label={label}
+            checked={form.autoMerge}
+            disabled={form.busy || unavailable}
+            onChange={form.setAutoMerge}
+          />
+        </span>
+      </Tooltip>
+    </Stack>
+  )
+}
+
 function RepositoryDropdown({
   id,
   reply,
@@ -179,7 +245,11 @@ function RepositoryFormControls({
         </Text>
       )}
       {form.remote ? (
-        <TargetBranchFields form={form} />
+        <>
+          <TargetBranchFields form={form} />
+          <MergeMethodField form={form} />
+          <AutoMergeField form={form} />
+        </>
       ) : (
         <Text size="sm">Choose a repository to load its branches.</Text>
       )}

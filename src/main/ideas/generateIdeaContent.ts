@@ -124,10 +124,8 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
   schema: T,
   { prompt, stage, final }: IdeaPrompt<z.output<T>>
 ): Promise<z.output<T>> {
-  const generator =
-    final && input.generator
-      ? input.generator
-      : new RuntimeConversation(null, () => {}, undefined, input.target)
+  const kept = final ? input.generator : undefined
+  const generator = kept ?? new RuntimeConversation(null, () => {}, undefined, input.target)
   input.active?.assertActive()
   if (input.active) input.active.generator = generator
   const timer = setTimeout(() => void generator.stop('Timed out after 90 seconds.'), 90_000)
@@ -141,6 +139,8 @@ async function runIdeaPromptOnce<T extends z.ZodType>(
       promptOrigin: 'injected',
       permission: 'restricted',
       newAttempt: true,
+      // The user may continue the Conversation that the caller supplied.
+      singleTurn: !kept,
       developerInstructions:
         'Synthesize supplied discussion only. Do not use tools, write files, implement changes, publish, or cause external side effects. Produce suggestions for human review; never adopt decisions, answer questions, or mark specifications reviewed.'
     })

@@ -1,5 +1,6 @@
 import { Button, Checkbox, Stack, Text, Textarea, TextInput } from '@mantine/core'
 import type { GitHubPreview } from '../../../../shared/integrations/github/contracts'
+import { useState } from 'react'
 import { GitHubActionModal, type GitHubPublicationModalProps } from './GitHubActionModal'
 import { GitHubPullRequestTarget } from './GitHubPullRequestTarget'
 import { useGitHubAction, useGitHubResource } from './useGitHub'
@@ -51,11 +52,14 @@ interface PullRequestFormProps extends CreatePullRequestProps {
 interface PullRequestCreation {
   busy: boolean
   error: string | null
+  /** What the user must know about the pull request that was created. */
+  message: string | null
   create: (form: HTMLFormElement) => Promise<void>
 }
 
 function usePullRequestCreation(props: PullRequestFormProps): PullRequestCreation {
   const action = useGitHubAction()
+  const [message, setMessage] = useState<string | null>(null)
   const create = async (form: HTMLFormElement): Promise<void> => {
     const fields = new FormData(form)
     if (props.publishedCommit !== props.preview.approval.headCommit) {
@@ -78,12 +82,12 @@ function usePullRequestCreation(props: PullRequestFormProps): PullRequestCreatio
       body: String(fields.get('body') ?? ''),
       draft: fields.has('draft')
     })
-    if (result) {
-      props.onPublished()
-      props.onClose()
-    }
+    if (!result) return
+    props.onPublished()
+    if (result.message) setMessage(result.message)
+    else props.onClose()
   }
-  return { busy: action.busy, error: action.error, create }
+  return { busy: action.busy, error: action.error, message, create }
 }
 
 function TargetBranches({
@@ -112,6 +116,23 @@ function TargetBranches({
   )
 }
 
+function CreatedPullRequest({
+  message,
+  onClose
+}: {
+  message: string
+  onClose: () => void
+}): React.JSX.Element {
+  return (
+    <Stack gap="xs">
+      <Text role="status">{message}</Text>
+      <Button className={buttonClass} onClick={onClose}>
+        Close
+      </Button>
+    </Stack>
+  )
+}
+
 function PullRequestForm({ preview, ...props }: PullRequestFormProps): React.JSX.Element {
   const resource = useGitHubResource({
     action: 'repository',
@@ -122,6 +143,7 @@ function PullRequestForm({ preview, ...props }: PullRequestFormProps): React.JSX
   const targets = resource.reply?.ok
     ? resource.reply.branches.filter((branch) => branch !== preview.approval.branch)
     : []
+  if (action.message) return <CreatedPullRequest message={action.message} onClose={props.onClose} />
   return (
     <form
       onSubmit={(event) => {

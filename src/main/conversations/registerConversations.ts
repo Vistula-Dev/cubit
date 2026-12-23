@@ -26,6 +26,7 @@ export async function registerConversations({
     targets: () => providers.conversationTargets(),
     defaultTarget: () => providers.defaultConversationTarget(),
     preferredTarget: (key) => settings.snapshot().settings[key],
+    removeAgentCredits: () => settings.snapshot().settings['git.removeAgentCredits'],
     estimateDifficulty: (input, signal) =>
       estimateDifficulty(
         (target, cwd, signal) => providers.connectReadOnly(target, cwd, signal),

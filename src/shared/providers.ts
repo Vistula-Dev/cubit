@@ -2,13 +2,15 @@ import { z } from 'zod'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 
-export const hostedProviderIds = ['codex', 'claude', 'antigravity'] as const
+export const hostedProviderIds = ['codex', 'claude', 'antigravity', 'opencode'] as const
 export type HostedProviderId = (typeof hostedProviderIds)[number]
-export const hostedHomeDescriptions: Record<HostedProviderId, string> = {
+/** The hosted providers whose home directory can be chosen. */
+export const hostedHomeDescriptions = {
   codex: 'Codex home',
   claude: 'Claude Code configuration directory',
   antigravity: 'Antigravity home directory'
-}
+} satisfies Partial<Record<HostedProviderId, string>>
+export type ProviderWithHome = keyof typeof hostedHomeDescriptions
 export const localProviderIds = ['ollama', 'lmstudio'] as const
 export type LocalProviderId = (typeof localProviderIds)[number]
 export const providerIds = [...hostedProviderIds, ...localProviderIds] as const
@@ -17,14 +19,18 @@ export type ProviderId = z.infer<typeof providerIdSchema>
 export function isHostedProvider(id: ProviderId): id is HostedProviderId {
   return (hostedProviderIds as readonly string[]).includes(id)
 }
+export function hasProviderHome(id: ProviderId): id is ProviderWithHome {
+  return id in hostedHomeDescriptions
+}
 /** Local models run through Codex, so only the other hosted providers have a runtime of their own. */
 export function runsOnCodex(id: ProviderId): boolean {
-  return id !== 'claude' && id !== 'antigravity'
+  return id === 'codex' || !isHostedProvider(id)
 }
 export const providerNames: Record<ProviderId, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
   antigravity: 'Antigravity',
+  opencode: 'OpenCode',
   ollama: 'Ollama',
   lmstudio: 'LM Studio'
 }
@@ -93,6 +99,8 @@ export const providerStatusSchema = z
     connection: z.enum(['stopped', 'owned', 'external']),
     version: z.string().max(200).nullable(),
     authenticated: z.boolean().nullable(),
+    /** The subscription plan the CLI reports, such as `pro` or `plus`. */
+    plan: z.string().max(100).nullable(),
     models: z.array(providerModelSchema).max(10000),
     allowance: allowanceSchema.nullable(),
     allowanceFailure: z.string().max(300).nullable(),

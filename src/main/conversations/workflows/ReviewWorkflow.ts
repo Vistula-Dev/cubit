@@ -359,7 +359,7 @@ export class ReviewWorkflow {
         cwd,
         project,
         target: models.commitMessages ?? run.profile.target,
-        connect: dependencies.connect,
+        dependencies,
         subject: 'Review changes',
         retry: 'Retry Review completion.'
       })

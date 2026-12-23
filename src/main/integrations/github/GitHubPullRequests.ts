@@ -4,25 +4,17 @@ import type {
   GitHubApproval,
   GitHubBinding,
   GitHubPreview,
-  GitHubPullRequest,
   GitHubPullRequestRequest,
   GitHubReply
 } from '../../../shared/integrations/github/contracts.ts'
-import type { WorkItemData } from '../../../shared/projects.ts'
 import type { Preferences } from '../../../shared/settings.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
-import {
-  createWorkItemTimelineEntry,
-  latestTimelineEntry,
-  type WorkItemTimelineEntryInput
-} from '../../../shared/workItems/workItemTimeline.ts'
-import type { PersistedAppState, PersistenceService } from '../../persistence/PersistenceService.ts'
-import { SavedState } from '../../persistence/SavedState.ts'
+import { latestTimelineEntry } from '../../../shared/workItems/workItemTimeline.ts'
 import type { ProjectService } from '../../projects/ProjectService.ts'
 import { gitHubRemotes } from '../../repository/git.ts'
+import { removeAgentCredits } from '../../repository/removeAgentCredits.ts'
 import { userMessage } from '../../UserFacingError.ts'
 import {
-  assertPullRequest,
   remotePullRequestSchema,
   repositoryPath,
   type GitHubClient,
@@ -30,7 +22,8 @@ import {
 } from './GitHubClient.ts'
 import type { GitHubConnection } from './GitHubConnection.ts'
 import { GitHubError } from './GitHubError.ts'
-import type { GitHubDocument, GitHubStore } from './GitHubStore.ts'
+import type { GitHubMerging } from './GitHubMerging.ts'
+import type { GitHubStore } from './GitHubStore.ts'
 import type { GitHubWorkspace } from './GitHubWorkspace.ts'
 import { reviewEvidence, summaryInput, type PublishableWork } from './publishableWork.ts'
 import {
@@ -38,30 +31,14 @@ import {
   type PullRequestSummaries,
   type PullRequestSummaryInput
 } from './pullRequestDescription.ts'
-import { pullRequestTimelineEntries } from './pullRequestTimeline.ts'
-
-type ItemRequest = Extract<GitHubPullRequestRequest, { workItemId: string }>
-
-interface WorkItemContext {
-  item: WorkItemData
-  binding: GitHubBinding
-  linked: GitHubDocument['workItems'][string] | undefined
-  state: PersistedAppState
-}
+import type { ItemRequest, PullRequestLinks, WorkItemContext } from './PullRequestLinks.ts'
 
 export interface PullRequestOptions {
   workspace: GitHubWorkspace
   runActive: () => boolean
   pullRequestTarget: () => Preferences['github.pullRequestTarget']
+  removeCredits: () => boolean
   summarize: (input: PullRequestSummaryInput) => Promise<PullRequestSummaries>
-}
-
-function projectWorkItem(state: PersistedAppState, request: ItemRequest): WorkItemData {
-  const item = state.workItems.find(
-    ({ id, projectId }) => id === request.workItemId && projectId === request.projectId
-  )
-  if (!item) throw new GitHubError('Work Item was not found in this Project.')
-  return item
 }
 
 /** Publishes the accepted work of Work Items and follows their pull requests. */
@@ -69,9 +46,10 @@ export class GitHubPullRequests {
   private readonly store: GitHubStore
   private readonly client: GitHubClient
   private readonly connection: GitHubConnection
+  private readonly links: PullRequestLinks
+  private readonly merging: GitHubMerging
   private readonly projects: ProjectService
   private readonly options: PullRequestOptions
-  private readonly saved: SavedState
   private readonly summaryCache = new Map<
     string,
     { source: string; summaries: Promise<PullRequestSummaries> }
@@ -81,20 +59,22 @@ export class GitHubPullRequests {
     store: GitHubStore,
     client: GitHubClient,
     connection: GitHubConnection,
+    links: PullRequestLinks,
+    merging: GitHubMerging,
     projects: ProjectService,
-    persistence: PersistenceService,
     options: PullRequestOptions
   ) {
     this.store = store
     this.client = client
     this.connection = connection
+    this.links = links
+    this.merging = merging
     this.projects = projects
     this.options = options
-    this.saved = new SavedState(persistence)
   }
 
   async list(request: ItemRequest): Promise<GitHubReply<'pullRequests'>> {
-    const { item, binding } = await this.context(request)
+    const { item, binding } = await this.links.context(request)
     const pullRequests = await this.client.paginate(
       `${repositoryPath(binding)}/pulls?state=all&sort=updated&direction=desc&per_page=100`,
       remotePullRequestSchema
@@ -124,15 +104,11 @@ export class GitHubPullRequests {
   async link(
     request: Extract<GitHubPullRequestRequest, { action: 'linkPullRequest' }>
   ): Promise<GitHubReply<'linkPullRequest'>> {
-    const { item, binding } = await this.context(request)
+    const { item, binding } = await this.links.context(request)
     if (!item.workspace)
       throw new GitHubError('Start implementation to create this Work Item’s branch first.')
-    const pr = await this.client.api(
-      `${repositoryPath(binding)}/pulls/${request.number}`,
-      remotePullRequestSchema
-    )
-    assertPullRequest(pr, binding, item.workspace.branch)
-    return { ok: true, pullRequest: await this.save(request, binding, pr) }
+    const pr = await this.links.read(binding, item.workspace.branch, request.number)
+    return { ok: true, pullRequest: await this.links.save(request, binding, pr) }
   }
 
   async sync(
@@ -140,7 +116,7 @@ export class GitHubPullRequests {
   ): Promise<GitHubReply<'syncWorkItem'>> {
     const connection = await this.store.read()
     if (!connection.projects[request.projectId]) {
-      const item = projectWorkItem(await this.saved.state(), request)
+      const item = await this.links.workItem(request)
       return {
         ok: true,
         connected: false,
@@ -152,24 +128,29 @@ export class GitHubPullRequests {
     }
     let linked: WorkItemContext['linked']
     try {
-      const context = await this.context(request)
-      const { item, binding } = context
+      const context = await this.links.context(request)
+      const { item, binding, state } = context
       linked = context.linked
       if (!item.workspace) return { ok: true, connected: true, branch: null, pullRequest: null }
-      const pr = linked
-        ? await this.client.api(
-            `${repositoryPath(binding)}/pulls/${linked.number}`,
-            remotePullRequestSchema
-          )
-        : await this.find(binding, item.workspace.branch)
-      if (!pr)
-        return { ok: true, connected: true, branch: item.workspace.branch, pullRequest: null }
-      assertPullRequest(pr, binding, item.workspace.branch)
+      const { branch } = item.workspace
+      const number = linked?.number ?? (await this.links.find(binding, branch))?.number
+      if (!number) return { ok: true, connected: true, branch, pullRequest: null }
+      const pr = await this.links.read(binding, branch, number)
+      const pullRequest = await this.links.save(request, binding, pr)
       return {
         ok: true,
         connected: true,
-        branch: item.workspace.branch,
-        pullRequest: await this.save(request, binding, pr)
+        branch,
+        pullRequest,
+        ...(pullRequest.state === 'open'
+          ? {
+              merge: {
+                ...(await this.connection.mergeOptions(binding)),
+                defaultMethod: binding.mergeMethod,
+                reviewedCommit: reviewEvidence(item, state.conversations).reviewedCommit
+              }
+            }
+          : {})
       }
     } catch (error) {
       return {
@@ -185,7 +166,7 @@ export class GitHubPullRequests {
     request: ItemRequest,
     skipReview: boolean
   ): Promise<PublishableWork> {
-    const { item, binding, state } = await this.context(request)
+    const { item, binding, state } = await this.links.context(request)
     const { workspace } = item
     if (!workspace)
       throw new GitHubError('Start implementation to create this Work Item’s branch first.')
@@ -331,7 +312,33 @@ export class GitHubPullRequests {
     request: Extract<GitHubPullRequestRequest, { action: 'createPullRequest' }>
   ): Promise<GitHubReply<'createPullRequest'>> {
     const binding = await this.approvedBinding(request)
-    return { ok: true, pullRequest: await this.createPullRequest(request, binding) }
+    const { branch } = request.approval
+    const existing = await this.links.find(binding, branch)
+    if (existing)
+      return { ok: true, pullRequest: await this.links.save(request, binding, existing) }
+    const autoMerge = await this.mergesAutomatically(request, binding)
+    const created = await this.createPullRequest(request, binding)
+    const pullRequest = await this.links.save(request, binding, created)
+    if (!autoMerge) return { ok: true, pullRequest }
+    try {
+      await this.merging.enableAutoMerge(binding, branch, created)
+    } catch (error) {
+      const reason = userMessage(error, 'Enable it from the pull request.')
+      return { ok: true, pullRequest, message: `Created without auto-merge. ${reason}` }
+    }
+    const current = await this.links.read(binding, branch, created.number)
+    return { ok: true, pullRequest: await this.links.save(request, binding, current) }
+  }
+
+  /** Whether the Project merges what would be published without asking again. */
+  private async mergesAutomatically(
+    request: Extract<GitHubPullRequestRequest, { action: 'createPullRequest' }>,
+    binding: GitHubBinding
+  ): Promise<boolean> {
+    const { approval, draft } = request
+    if (!binding.autoMerge || draft || approval.skipReview) return false
+    const { item, state } = await this.links.context(request)
+    return reviewEvidence(item, state.conversations).reviewedCommit === approval.headCommit
   }
 
   /** The connection to publish to, once the approval still describes what would be published. */
@@ -352,7 +359,7 @@ export class GitHubPullRequests {
       request.approval
     )
     const payload = { repositoryId: binding.repositoryId, branch, commit: headCommit }
-    await this.record(request, (item) =>
+    await this.links.record(request, (item) =>
       item.timeline.some(
         (entry) =>
           entry.type === 'changes_pushed_to_github' &&
@@ -375,10 +382,8 @@ export class GitHubPullRequests {
   private async createPullRequest(
     request: Extract<GitHubPullRequestRequest, { action: 'createPullRequest' }>,
     binding: GitHubBinding
-  ): Promise<GitHubPullRequest> {
+  ): Promise<RemotePullRequest> {
     const { branch, headCommit } = request.approval
-    const existing = await this.find(binding, branch)
-    if (existing) return this.save(request, binding, existing)
     const remote = await this.client.api(
       `${repositoryPath(binding)}/git/ref/heads/${encodeURIComponent(branch)}`,
       z.object({ object: z.object({ sha: z.string() }) })
@@ -391,107 +396,19 @@ export class GitHubPullRequests {
       `${repositoryPath(binding)}/branches/${encodeURIComponent(request.baseBranch)}`,
       z.object({ name: z.string() })
     )
-    const created = await this.client
+    return this.client
       .api(`${repositoryPath(binding)}/pulls`, remotePullRequestSchema, {
         title: request.title,
-        body: request.body,
+        body: this.options.removeCredits() ? removeAgentCredits(request.body) : request.body,
         head: branch,
         base: request.baseBranch,
         draft: request.draft
       })
       .catch(async (error: unknown) => {
         // A timed-out creation may have succeeded on GitHub; reconcile before allowing a retry.
-        const recovered = await this.find(binding, branch).catch(() => null)
+        const recovered = await this.links.find(binding, branch).catch(() => null)
         if (!recovered) throw error
         return recovered
       })
-    return this.save(request, binding, created)
-  }
-  private async context(request: ItemRequest): Promise<WorkItemContext> {
-    const state = await this.saved.state()
-    const item = projectWorkItem(state, request)
-    const binding = await this.connection.binding(request.projectId)
-    const record = (await this.store.read()).workItems[item.id]
-    const linked =
-      record?.projectId === item.projectId && record.repositoryId === binding.repositoryId
-        ? record
-        : undefined
-    return { item, binding, linked, state }
-  }
-
-  private async find(binding: GitHubBinding, branch: string): Promise<RemotePullRequest | null> {
-    const query = new URLSearchParams({
-      state: 'all',
-      head: `${binding.owner}:${branch}`,
-      per_page: '100',
-      sort: 'created',
-      direction: 'desc'
-    })
-    const prs = await this.client.api(
-      `${repositoryPath(binding)}/pulls?${query}`,
-      z.array(remotePullRequestSchema)
-    )
-    return (
-      prs.find(
-        (pr) =>
-          pr.head.ref === branch &&
-          pr.head.repo?.id === binding.repositoryId &&
-          pr.base.repo.id === binding.repositoryId
-      ) ?? null
-    )
-  }
-
-  private async save(
-    request: ItemRequest,
-    binding: GitHubBinding,
-    pr: RemotePullRequest
-  ): Promise<GitHubPullRequest> {
-    const cached: GitHubPullRequest = {
-      number: pr.number,
-      title: pr.title,
-      body: pr.body ?? '',
-      url: pr.html_url,
-      state: pr.merged_at ? 'merged' : pr.state,
-      draft: pr.draft,
-      headBranch: pr.head.ref,
-      baseBranch: pr.base.ref,
-      headCommit: pr.head.sha,
-      syncedAt: new Date().toISOString()
-    }
-    await this.record(request, ({ timeline }) =>
-      pullRequestTimelineEntries(timeline, binding.repositoryId, cached)
-    )
-    await this.store.update((state) => ({
-      ...state,
-      workItems: {
-        ...state.workItems,
-        [request.workItemId]: {
-          projectId: request.projectId,
-          repositoryId: binding.repositoryId,
-          number: pr.number,
-          cached
-        }
-      }
-    }))
-    return cached
-  }
-
-  private async record(
-    request: ItemRequest,
-    entries: (item: WorkItemData) => WorkItemTimelineEntryInput[]
-  ): Promise<void> {
-    await this.saved.update((state) => {
-      const item = projectWorkItem(state, request)
-      const added = entries(item).map((entry) => createWorkItemTimelineEntry(entry))
-      if (!added.length) return state
-      return {
-        ...state,
-        workItems: state.workItems.map((current) =>
-          current.id === item.id
-            ? { ...current, timeline: [...current.timeline, ...added] }
-            : current
-        )
-      }
-    })
   }
 }

@@ -1,6 +1,6 @@
-import { access, realpath, stat } from 'node:fs/promises'
+import { access, readFile, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import type { ProviderId } from '../../shared/providers.ts'
 
@@ -37,6 +37,24 @@ function codexNpmBinaries(directory: string): string[] {
   ]
 }
 
+/** npm and pnpm install OpenCode on Windows as a `.cmd` shim that names the real executable. */
+export async function openCodeShimBinaries(shim: string): Promise<string[]> {
+  const source = await readFile(shim, 'utf8').catch(() => '')
+  const target = source.match(/"%(?:~dp0|dp0%)\\?([^"%]+\.exe)"/i)?.[1]
+  return [
+    ...(target ? [resolve(dirname(shim), target.replaceAll('\\', '/'))] : []),
+    join(dirname(shim), 'node_modules', 'opencode-ai', 'bin', 'opencode.exe')
+  ]
+}
+
+/** Executables that a package manager hides behind a script, which Cubit cannot launch. */
+async function packagedBinaries(id: ProviderId, directory: string): Promise<string[]> {
+  if (process.platform !== 'win32') return []
+  if (id === 'codex') return codexNpmBinaries(directory)
+  if (id === 'opencode') return openCodeShimBinaries(join(directory, 'opencode.cmd'))
+  return []
+}
+
 export async function discoverExecutable(
   id: ProviderId,
   configured: string
@@ -59,20 +77,26 @@ export async function discoverExecutable(
     directories.push(
       join(homedir(), '.local', 'bin'),
       join(homedir(), '.lmstudio', 'bin'),
+      // The OpenCode install script.
+      join(homedir(), '.opencode', 'bin'),
       '/usr/local/bin',
       '/opt/homebrew/bin'
     )
   const candidates = configured
     ? [
         candidate,
-        ...(windows && id === 'codex' && /codex\.(cmd|ps1)$/i.test(candidate)
-          ? codexNpmBinaries(dirname(candidate))
+        ...(/(codex\.(cmd|ps1)|opencode\.cmd)$/i.test(candidate)
+          ? await packagedBinaries(id, dirname(candidate))
           : [])
       ]
-    : directories.flatMap((directory) => [
-        join(directory, windows ? `${executable}.exe` : executable),
-        ...(windows && id === 'codex' ? codexNpmBinaries(directory) : [])
-      ])
+    : (
+        await Promise.all(
+          directories.map(async (directory) => [
+            join(directory, windows ? `${executable}.exe` : executable),
+            ...(await packagedBinaries(id, directory))
+          ])
+        )
+      ).flat()
   for (const file of candidates) {
     if (!isAbsolute(file) || (windows && !file.toLowerCase().endsWith('.exe'))) continue
     try {
@@ -120,5 +144,15 @@ export function antigravityEnvironment(homeDirectory: string | null): NodeJS.Pro
     AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
     PYTHONUNBUFFERED: '1',
     ...(homeDirectory ? { GEMINI_HOME: homeDirectory } : {})
+  }
+}
+
+/** Inline config overrides a project's `opencode.json`, which would otherwise allow every write. */
+export function openCodeEnvironment(): NodeJS.ProcessEnv {
+  return {
+    ...providerEnvironment(),
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      permission: { edit: 'ask', bash: 'ask', webfetch: 'ask', external_directory: 'ask' }
+    })
   }
 }

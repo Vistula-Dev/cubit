@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
-import type { GitHubBinding } from '../../../../shared/integrations/github/contracts'
+import type {
+  GitHubBinding,
+  GitHubMergeMethod
+} from '../../../../shared/integrations/github/contracts'
 import { useGitHubAction } from './useGitHub'
 import { useGitHubRepository } from './useGitHubRepository'
 
@@ -14,12 +17,16 @@ interface GitHubProjectFormProps {
 export interface GitHubProjectForm {
   remote: string | null
   baseBranch: string | null
+  mergeMethod: GitHubMergeMethod
+  autoMerge: boolean
   discovery: ReturnType<typeof useGitHubRepository>
   ready: boolean
   busy: boolean
   error: string | null
   selectRemote: (value: string | null) => void
   selectBranch: (value: string | null) => void
+  selectMergeMethod: (value: GitHubMergeMethod) => void
+  setAutoMerge: (value: boolean) => void
   requestSave: () => void
   save: (force?: boolean) => Promise<void>
   disconnect: () => Promise<void>
@@ -34,10 +41,13 @@ export function useGitHubProjectForm({
 }: GitHubProjectFormProps): GitHubProjectForm {
   const [remote, setRemote] = useState(initialRemote)
   const [selection, setSelection] = useState<string | null>(binding?.baseBranch ?? null)
+  const [chosenMethod, setChosenMethod] = useState(binding?.mergeMethod ?? null)
+  const [autoMerge, setAutoMerge] = useState(binding?.autoMerge ?? false)
   const [requested, setRequested] = useState(false)
   const discovery = useGitHubRepository(projectId, remote ?? '', refreshVersion)
   const action = useGitHubAction()
   const baseBranch = selection ?? discovery.defaultBranch
+  const mergeMethod = chosenMethod ?? discovery.mergeOptions?.methods[0] ?? 'squash'
   const ready = Boolean(
     remote &&
     !discovery.loading &&
@@ -49,14 +59,20 @@ export function useGitHubProjectForm({
     if (
       action.busy ||
       !ready ||
-      (!force && binding?.remote === remote && binding.baseBranch === baseBranch)
+      (!force &&
+        binding?.remote === remote &&
+        binding.baseBranch === baseBranch &&
+        binding.mergeMethod === mergeMethod &&
+        binding.autoMerge === autoMerge)
     )
       return
     const result = await action.run({
       action: 'bind',
       projectId,
       remote: remote!,
-      baseBranch: baseBranch!
+      baseBranch: baseBranch!,
+      mergeMethod,
+      autoMerge
     })
     if (result) onSaved(true)
   }
@@ -80,6 +96,8 @@ export function useGitHubProjectForm({
   return {
     remote,
     baseBranch,
+    mergeMethod,
+    autoMerge,
     discovery,
     ready,
     busy: action.busy,
@@ -88,8 +106,12 @@ export function useGitHubProjectForm({
       setRequested(false)
       setRemote(value)
       setSelection(null)
+      setChosenMethod(null)
+      setAutoMerge(false)
     },
     selectBranch: setSelection,
+    selectMergeMethod: setChosenMethod,
+    setAutoMerge,
     requestSave: (): void => {
       if (remote) setRequested(true)
     },

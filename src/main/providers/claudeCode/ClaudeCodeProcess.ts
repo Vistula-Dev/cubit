@@ -61,6 +61,7 @@ interface ClaudeThread {
   instructions?: string
   // Whether Claude Code already persisted this session, so later Turns resume it.
   started: boolean
+  singleTurn?: boolean
   turn?: ClaudeCodeTurn
 }
 
@@ -70,7 +71,15 @@ export interface ClaudeCodeProcessOptions {
   args?: string[]
   env: NodeJS.ProcessEnv
   configDirectory: string
+  /** Read for every Turn, so a changed setting applies to the next one. */
+  removeAgentCredits: () => boolean
 }
+
+// `attribution` replaced `includeCoAuthoredBy`, which older versions still need.
+const withoutAgentCredits = JSON.stringify({
+  attribution: { commit: '', pr: '' },
+  includeCoAuthoredBy: false
+})
 
 /**
  * Translates Claude Code for Cubit. Each Thread is a Claude Code session and
@@ -139,7 +148,8 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       sandbox: request.sandbox,
       model: request.model,
       instructions: request.developerInstructions || undefined,
-      started: existing?.started ?? !!request.threadId
+      started: existing?.started ?? !!request.threadId,
+      singleTurn: request.singleTurn
     })
     return { id, cwd: request.cwd }
   }
@@ -168,6 +178,8 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       '--permission-mode',
       'default',
       ...(thread.started ? ['--resume', thread.id] : ['--session-id', thread.id]),
+      ...(thread.singleTurn ? ['--no-session-persistence'] : []),
+      ...(this.options.removeAgentCredits() ? ['--settings', withoutAgentCredits] : []),
       '--disallowedTools',
       unsupportedTools.join(','),
       ...(sandbox === 'read-only' ? ['--tools', readOnlyTools.join(',')] : []),

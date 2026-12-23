@@ -11,6 +11,7 @@ import { z } from 'zod'
 import { GitHubClient } from '../../../../src/main/integrations/github/GitHubClient'
 import { GitHubConnection } from '../../../../src/main/integrations/github/GitHubConnection'
 import { GitHubError } from '../../../../src/main/integrations/github/GitHubError'
+import { GitHubMerging } from '../../../../src/main/integrations/github/GitHubMerging'
 import {
   GitHubPullRequests,
   type PullRequestOptions
@@ -18,6 +19,7 @@ import {
 import { GitHubService } from '../../../../src/main/integrations/github/GitHubService'
 import { GitHubStore } from '../../../../src/main/integrations/github/GitHubStore'
 import { GitHubWorkspace } from '../../../../src/main/integrations/github/GitHubWorkspace.ts'
+import { PullRequestLinks } from '../../../../src/main/integrations/github/PullRequestLinks'
 import { parseGitHubRemote } from '../../../../src/main/repository/git.ts'
 import { PersistenceService } from '../../../../src/main/persistence/PersistenceService'
 import { ProjectService } from '../../../../src/main/projects/ProjectService'
@@ -37,6 +39,7 @@ const options = {
   workspace: new GitHubWorkspace(),
   runActive: () => false,
   pullRequestTarget: () => 'project-default' as const,
+  removeCredits: () => true,
   summarize
 }
 const execute = promisify(execFile)
@@ -190,6 +193,10 @@ interface GitHubFixture {
   timeoutCreation: () => void
   postCount: () => number
   switchAccount: (id: number) => void
+  setRepository: (flags: Record<string, unknown>) => void
+  /** Makes GitHub refuse auto-merge, as it does for a pull request that can already merge. */
+  refuseAutoMerge: () => void
+  writes: { path: string; method: string; body: Record<string, unknown> }[]
 }
 
 function createService(
@@ -198,10 +205,13 @@ function createService(
 ): GitHubService {
   const { store, client, projects, persistence } = parts
   const connection = new GitHubConnection(store, client, projects)
+  const links = new PullRequestLinks(store, client, connection, persistence)
+  const merging = new GitHubMerging(client, connection, links, pullRequestOptions.removeCredits)
   return new GitHubService(
     client,
     connection,
-    new GitHubPullRequests(store, client, connection, projects, persistence, pullRequestOptions)
+    new GitHubPullRequests(store, client, connection, links, merging, projects, pullRequestOptions),
+    merging
   )
 }
 
@@ -332,8 +342,12 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
   let postCount = 0
   let failRead = false
   let timeoutCreation = false
+  let repositoryFlags: Record<string, unknown> = {}
+  let refuseAutoMerge = false
+  const writes: GitHubFixture['writes'] = []
   const remotePr = (): Record<string, unknown> => ({
     number: 42,
+    node_id: 'PR_node42',
     title: 'Feature',
     body: 'Description',
     html_url: 'https://github.com/octocat/repo/pull/42',
@@ -343,8 +357,35 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
     head: { ref: 'cubit/feature', sha: head, repo: { id: 5 } },
     base: { ref: 'main', repo: { id: 5 } }
   })
-  const fetcher = jest.fn(async (args: string[]): Promise<string> => {
+  const graphql = (query: string): unknown => {
+    if (query.includes('viewerMergeBodyText'))
+      return {
+        data: {
+          repository: {
+            pullRequest: {
+              viewerMergeHeadlineText: 'Feature (#42)',
+              viewerMergeBodyText:
+                '* implementation\n\nCo-authored-by: Alice <alice@example.com>\nCo-authored-by: Claude <noreply@anthropic.com>'
+            }
+          }
+        }
+      }
+    const enable = query.includes('enablePullRequestAutoMerge')
+    if (enable && refuseAutoMerge) throw new GitHubError('Pull request is in clean status')
+    pr = { ...pr, auto_merge: enable ? { merge_method: 'squash' } : null }
+    return { data: {} }
+  }
+  const fetcher = jest.fn(async (args: string[], input?: string): Promise<string> => {
     if (args[0] !== 'api') return ''
+    if (args[4] !== 'GET') {
+      const body = JSON.parse(input ?? '{}')
+      writes.push({ path: args[5], method: args[4], body })
+      if (args[5] === 'graphql') return JSON.stringify(graphql(body.query))
+      if (args[5].endsWith('/pulls/42/merge')) {
+        pr = { ...pr, state: 'closed', merged_at: new Date().toISOString() }
+        return JSON.stringify({ merged: true })
+      }
+    }
     const path = new URL(args[5], 'https://api.github.com').pathname
     if (path === '/user')
       return JSON.stringify({
@@ -372,7 +413,8 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
         name: 'repo',
         owner: { login: 'octocat' },
         default_branch: defaultBranch,
-        permissions: { push: true }
+        permissions: { push: true },
+        ...repositoryFlags
       }
     return JSON.stringify(response)
   })
@@ -384,7 +426,9 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
     action: 'bind',
     projectId,
     remote: 'origin',
-    baseBranch: 'main'
+    baseBranch: 'main',
+    mergeMethod: 'squash',
+    autoMerge: false
   })
   expect(binding.ok).toBe(true)
   return {
@@ -412,7 +456,14 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
     postCount: () => postCount,
     switchAccount: (id) => {
       currentAccount = { ...account, id }
-    }
+    },
+    setRepository: (flags) => {
+      repositoryFlags = flags
+    },
+    refuseAutoMerge: () => {
+      refuseAutoMerge = true
+    },
+    writes
   }
 }
 
@@ -423,7 +474,8 @@ test('repository setup discovers its actual default branch without saving a bind
   expect(githubReplySchema(request).parse(await f.service.request(request))).toEqual({
     ok: true,
     defaultBranch: 'dev',
-    branches: ['dev', 'release/next']
+    branches: ['dev', 'release/next'],
+    mergeOptions: { methods: ['squash', 'merge', 'rebase'], autoMergeAllowed: false }
   })
   expect((await f.store.read()).projects[f.projectId]).toBeUndefined()
   expect(await f.service.request({ ...request, remote: 'unrecognized' })).toMatchObject({
@@ -982,4 +1034,189 @@ test('review override cannot bypass an unpublished branch or unaccepted local ed
   })
   expect(f.push).not.toHaveBeenCalled()
   expect(f.postCount()).toBe(0)
+})
+
+async function timelineTypes(f: GitHubFixture, count: number): Promise<string[]> {
+  const state = await f.persistence.load()
+  if (!state.ok) throw new Error('Missing state')
+  return state.value.workItems[0].timeline.slice(-count).map(({ type }) => type)
+}
+
+test('Merge uses GitHub’s message without agent credits, pins the head, and completes the Work Item', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  f.setPr({ ...f.remotePr(), draft: false, mergeable_state: 'blocked' })
+  await f.service.request({ action: 'linkPullRequest', number: 42, ...context })
+  const merge = {
+    action: 'mergePullRequest' as const,
+    ...context,
+    method: 'squash' as const,
+    headCommit: f.head
+  }
+  expect(await f.service.request(merge)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Branch protection')
+  })
+  f.setPr({ ...f.remotePr(), draft: false, mergeable_state: 'clean' })
+  expect(await f.service.request({ ...merge, headCommit: 'b'.repeat(40) })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('changed')
+  })
+  expect(await f.service.request(merge)).toMatchObject({
+    ok: true,
+    pullRequest: { state: 'merged' }
+  })
+  expect(f.writes.find(({ path }) => path.endsWith('/merge'))).toEqual({
+    path: '/repos/octocat/repo/pulls/42/merge',
+    method: 'PUT',
+    body: {
+      merge_method: 'squash',
+      sha: f.head,
+      commit_title: 'Feature (#42)',
+      commit_message: '* implementation\n\nCo-authored-by: Alice <alice@example.com>'
+    }
+  })
+  expect(await timelineTypes(f, 2)).toEqual(['pull_request_merged', 'task_completed'])
+})
+
+test('Merge keeps GitHub’s message when credit removal is off and rejects disallowed methods', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const service = createService(f, { ...options, removeCredits: () => false })
+  f.setRepository({ allow_rebase_merge: false })
+  f.setPr({ ...f.remotePr(), draft: false, mergeable_state: 'unstable' })
+  await service.request({ action: 'linkPullRequest', number: 42, ...context })
+  const merge = { action: 'mergePullRequest' as const, ...context, headCommit: f.head }
+  expect(await service.request({ ...merge, method: 'rebase' })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('does not allow')
+  })
+  expect(await service.request({ ...merge, method: 'merge' })).toMatchObject({ ok: true })
+  expect(f.writes.find(({ path }) => path.endsWith('/merge'))?.body).toEqual({
+    merge_method: 'merge',
+    sha: f.head
+  })
+  expect(f.writes.some(({ path }) => path === 'graphql')).toBe(false)
+})
+
+test('per-PR auto-merge requires repository support and a Review of the current head', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  f.setPr({ ...f.remotePr(), draft: false, mergeable_state: 'blocked' })
+  await f.service.request({ action: 'linkPullRequest', number: 42, ...context })
+  const toggle = { action: 'setAutoMerge' as const, ...context, headCommit: f.head }
+  expect(await f.service.request({ ...toggle, enabled: true })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Allow auto-merge')
+  })
+  f.setRepository({ allow_auto_merge: true })
+  const unreviewed = 'c'.repeat(40)
+  f.setPr({
+    ...f.remotePr(),
+    draft: false,
+    mergeable_state: 'blocked',
+    head: { ref: 'cubit/feature', sha: unreviewed, repo: { id: 5 } }
+  })
+  expect(
+    await f.service.request({ ...toggle, enabled: true, headCommit: unreviewed })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('successful Review') })
+  f.setPr({ ...f.remotePr(), draft: false, mergeable_state: 'blocked' })
+  expect(await f.service.request({ action: 'syncWorkItem', ...context })).toMatchObject({
+    ok: true,
+    merge: { autoMergeAllowed: true, defaultMethod: 'squash', reviewedCommit: f.head }
+  })
+  expect(await f.service.request({ ...toggle, enabled: true })).toMatchObject({
+    ok: true,
+    pullRequest: { autoMerge: true }
+  })
+  expect(await f.service.request({ ...toggle, enabled: false })).toMatchObject({
+    ok: true,
+    pullRequest: { autoMerge: false }
+  })
+  expect(await timelineTypes(f, 2)).toEqual([
+    'pull_request_auto_merge_enabled',
+    'pull_request_auto_merge_disabled'
+  ])
+  f.refuseAutoMerge()
+  f.setPr({ ...f.remotePr(), draft: false, mergeable_state: 'clean' })
+  expect(await f.service.request({ ...toggle, enabled: true })).toMatchObject({
+    ok: true,
+    pullRequest: { state: 'merged' },
+    message: expect.stringContaining('merged')
+  })
+})
+
+test('Project auto-merge is enabled on reviewed PRs, PR bodies lose agent credits, and GitHub cancellation is recorded', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const bind = {
+    action: 'bind',
+    projectId: f.projectId,
+    remote: 'origin',
+    baseBranch: 'main',
+    mergeMethod: 'squash',
+    autoMerge: true
+  } as const
+  expect(await f.service.request(bind)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('Allow auto-merge')
+  })
+  f.setRepository({ allow_auto_merge: true })
+  expect(await f.service.request(bind)).toMatchObject({
+    ok: true,
+    binding: { autoMerge: true, mergeMethod: 'squash' }
+  })
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  expect(
+    await f.service.request({
+      action: 'createPullRequest',
+      ...context,
+      approval: preview.preview.approval,
+      baseBranch: 'main',
+      title: 'Feature',
+      body: 'Description\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)',
+      draft: false
+    })
+  ).toMatchObject({ ok: true, pullRequest: { autoMerge: true } })
+  expect(f.writes.find(({ path }) => path.endsWith('/pulls'))?.body.body).toBe('Description')
+  f.setPr({ ...f.remotePr(), auto_merge: null })
+  await f.service.request({ action: 'syncWorkItem', ...context })
+  expect(await timelineTypes(f, 3)).toEqual([
+    'pull_request_created',
+    'pull_request_auto_merge_enabled',
+    'pull_request_auto_merge_disabled'
+  ])
+})
+
+test('a PR that cannot be merged automatically is created with an explanation', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  f.setRepository({ allow_auto_merge: true })
+  await f.service.request({
+    action: 'bind',
+    projectId: f.projectId,
+    remote: 'origin',
+    baseBranch: 'main',
+    mergeMethod: 'squash',
+    autoMerge: true
+  })
+  f.refuseAutoMerge()
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok) throw new Error('Missing preview')
+  expect(
+    await f.service.request({
+      action: 'createPullRequest',
+      ...context,
+      approval: preview.preview.approval,
+      baseBranch: 'main',
+      title: 'Feature',
+      body: '',
+      draft: false
+    })
+  ).toMatchObject({
+    ok: true,
+    pullRequest: { state: 'open', autoMerge: false },
+    message: 'Created without auto-merge. Pull request is in clean status'
+  })
 })

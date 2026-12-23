@@ -3,7 +3,7 @@ import { UserFacingError } from '../../UserFacingError.ts'
 import type { OwnedProcess } from '../OwnedProcess.ts'
 import { modelsPageSchema } from '../runtimeMessages.ts'
 
-/** Reads every page of the Codex model catalog. */
+/** Reads every page of the Codex model catalog and lists its default model first. */
 export async function listCodexModels(
   process: Pick<OwnedProcess, 'request'>,
   signal: AbortSignal
@@ -11,6 +11,7 @@ export async function listCodexModels(
   const models = new Map<string, ProviderModel>()
   const cursors = new Set<string>()
   let count = 0
+  let defaultModel: string | undefined
   let cursor: string | null | undefined
   do {
     signal.throwIfAborted()
@@ -21,6 +22,7 @@ export async function listCodexModels(
       15000,
       signal
     )
+    defaultModel ??= page.data.find(({ isDefault }) => isDefault)?.model
     for (const model of page.data)
       models.set(model.model, {
         id: model.model,
@@ -43,5 +45,7 @@ export async function listCodexModels(
       throw new UserFacingError('Provider model pagination exceeded its limit.')
     if (cursor) cursors.add(cursor)
   } while (cursor)
-  return [...models.values()]
+  return [...models.values()].sort(
+    (a, b) => Number(b.id === defaultModel) - Number(a.id === defaultModel)
+  )
 }

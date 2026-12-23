@@ -180,6 +180,8 @@ export class ImplementationFixture {
 
   /** Changes saved state as if the application had been closed, and opens it again. */
   async reopenWith(change: (state: PersistedAppState) => PersistedAppState): Promise<void> {
+    // A pending save of the last Turn would otherwise overwrite the changed state.
+    await this.service.flush()
     const saved = await this.persistence.update((state) => ({ ok: true, value: change(state) }))
     if (!saved.ok) throw new Error(saved.error.message)
     const loaded = await this.service.load()

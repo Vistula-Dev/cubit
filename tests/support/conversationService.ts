@@ -26,6 +26,7 @@ export function createConversationService(
         : null
     },
     preferredTarget: () => null,
+    removeAgentCredits: () => true,
     estimateDifficulty: async () => {
       throw new Error('Difficulty estimation is unavailable.')
     },

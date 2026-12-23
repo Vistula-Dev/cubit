@@ -1,0 +1,169 @@
+import { z } from 'zod'
+import type {
+  GitHubBinding,
+  GitHubPullRequest,
+  GitHubPullRequestRequest
+} from '../../../shared/integrations/github/contracts.ts'
+import type { WorkItemData } from '../../../shared/projects.ts'
+import {
+  createWorkItemTimelineEntry,
+  type WorkItemTimelineEntryInput
+} from '../../../shared/workItems/workItemTimeline.ts'
+import type { PersistedAppState, PersistenceService } from '../../persistence/PersistenceService.ts'
+import { SavedState } from '../../persistence/SavedState.ts'
+import {
+  assertPullRequest,
+  remotePullRequestSchema,
+  repositoryPath,
+  type GitHubClient,
+  type RemotePullRequest
+} from './GitHubClient.ts'
+import type { GitHubConnection } from './GitHubConnection.ts'
+import { GitHubError } from './GitHubError.ts'
+import type { GitHubDocument, GitHubStore } from './GitHubStore.ts'
+import { pullRequestTimelineEntries } from './pullRequestTimeline.ts'
+
+export type ItemRequest = Extract<GitHubPullRequestRequest, { workItemId: string }>
+
+export interface WorkItemContext {
+  item: WorkItemData
+  binding: GitHubBinding
+  linked: GitHubDocument['workItems'][string] | undefined
+  state: PersistedAppState
+}
+
+function projectWorkItem(state: PersistedAppState, request: ItemRequest): WorkItemData {
+  const item = state.workItems.find(
+    ({ id, projectId }) => id === request.workItemId && projectId === request.projectId
+  )
+  if (!item) throw new GitHubError('Work Item was not found in this Project.')
+  return item
+}
+
+export function describePullRequest(pr: RemotePullRequest): GitHubPullRequest {
+  return {
+    number: pr.number,
+    title: pr.title,
+    body: pr.body ?? '',
+    url: pr.html_url,
+    state: pr.merged_at ? 'merged' : pr.state,
+    draft: pr.draft,
+    headBranch: pr.head.ref,
+    baseBranch: pr.base.ref,
+    headCommit: pr.head.sha,
+    mergeState: pr.mergeable_state ?? null,
+    autoMerge: Boolean(pr.auto_merge),
+    syncedAt: new Date().toISOString()
+  }
+}
+
+/** Finds the pull request of a Work Item and records what GitHub says about it. */
+export class PullRequestLinks {
+  private readonly store: GitHubStore
+  private readonly client: GitHubClient
+  private readonly connection: GitHubConnection
+  private readonly saved: SavedState
+
+  constructor(
+    store: GitHubStore,
+    client: GitHubClient,
+    connection: GitHubConnection,
+    persistence: PersistenceService
+  ) {
+    this.store = store
+    this.client = client
+    this.connection = connection
+    this.saved = new SavedState(persistence)
+  }
+
+  async workItem(request: ItemRequest): Promise<WorkItemData> {
+    return projectWorkItem(await this.saved.state(), request)
+  }
+
+  async context(request: ItemRequest): Promise<WorkItemContext> {
+    const state = await this.saved.state()
+    const item = projectWorkItem(state, request)
+    const binding = await this.connection.binding(request.projectId)
+    const record = (await this.store.read()).workItems[item.id]
+    const linked =
+      record?.projectId === item.projectId && record.repositoryId === binding.repositoryId
+        ? record
+        : undefined
+    return { item, binding, linked, state }
+  }
+
+  /** Reads one pull request, which also says whether it can merge. Lists leave that out. */
+  async read(binding: GitHubBinding, branch: string, number: number): Promise<RemotePullRequest> {
+    const pr = await this.client.api(
+      `${repositoryPath(binding)}/pulls/${number}`,
+      remotePullRequestSchema
+    )
+    assertPullRequest(pr, binding, branch)
+    return pr
+  }
+
+  async find(binding: GitHubBinding, branch: string): Promise<RemotePullRequest | null> {
+    const query = new URLSearchParams({
+      state: 'all',
+      head: `${binding.owner}:${branch}`,
+      per_page: '100',
+      sort: 'created',
+      direction: 'desc'
+    })
+    const prs = await this.client.api(
+      `${repositoryPath(binding)}/pulls?${query}`,
+      z.array(remotePullRequestSchema)
+    )
+    return (
+      prs.find(
+        (pr) =>
+          pr.head.ref === branch &&
+          pr.head.repo?.id === binding.repositoryId &&
+          pr.base.repo.id === binding.repositoryId
+      ) ?? null
+    )
+  }
+
+  async save(
+    request: ItemRequest,
+    binding: GitHubBinding,
+    pr: RemotePullRequest
+  ): Promise<GitHubPullRequest> {
+    const cached = describePullRequest(pr)
+    await this.record(request, ({ timeline }) =>
+      pullRequestTimelineEntries(timeline, binding.repositoryId, cached)
+    )
+    await this.store.update((state) => ({
+      ...state,
+      workItems: {
+        ...state.workItems,
+        [request.workItemId]: {
+          projectId: request.projectId,
+          repositoryId: binding.repositoryId,
+          number: pr.number,
+          cached
+        }
+      }
+    }))
+    return cached
+  }
+
+  async record(
+    request: ItemRequest,
+    entries: (item: WorkItemData) => WorkItemTimelineEntryInput[]
+  ): Promise<void> {
+    await this.saved.update((state) => {
+      const item = projectWorkItem(state, request)
+      const added = entries(item).map((entry) => createWorkItemTimelineEntry(entry))
+      if (!added.length) return state
+      return {
+        ...state,
+        workItems: state.workItems.map((current) =>
+          current.id === item.id
+            ? { ...current, timeline: [...current.timeline, ...added] }
+            : current
+        )
+      }
+    })
+  }
+}

@@ -2,16 +2,17 @@ import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { UserFacingError } from '../../UserFacingError.ts'
+import type { ProviderInspection } from '../HostedProvider.ts'
 import { claudeAuthStatusSchema } from './claudeCodeProtocol.ts'
 
 const executeFile = promisify(execFile)
 
-/** Asks the Claude Code CLI for its version and sign-in state. */
+/** Asks the Claude Code CLI for its version, sign-in state and plan. */
 export async function readClaudeCodeStatus(
   executable: string,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal
-): Promise<{ version: string | null; authenticated: boolean }> {
+): Promise<Omit<ProviderInspection, 'models'>> {
   const run = async (args: string[]): Promise<string> =>
     (
       await executeFile(executable, args, {
@@ -25,12 +26,13 @@ export async function readClaudeCodeStatus(
     ).stdout
   try {
     const version = await run(['--version'])
-    const { loggedIn } = claudeAuthStatusSchema.parse(
+    const { loggedIn, planTier, subscriptionType } = claudeAuthStatusSchema.parse(
       JSON.parse(await run(['auth', 'status', '--json']))
     )
     return {
       version: version.trim().split(/\s/)[0]?.slice(0, 200) || null,
-      authenticated: loggedIn
+      authenticated: loggedIn,
+      plan: planTier ?? subscriptionType
     }
   } catch (error) {
     signal.throwIfAborted()

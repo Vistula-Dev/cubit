@@ -27,7 +27,7 @@ export async function runRestrictedPrompt(request: RestrictedPrompt): Promise<st
   signal?.addEventListener('abort', cancel, { once: true })
   try {
     if (signal?.aborted) throw new UserFacingError(`${subject} cancelled.`)
-    await generator.send({ prompt, cwd, connect, permission: 'restricted' })
+    await generator.send({ prompt, cwd, connect, permission: 'restricted', singleTurn: true })
     await generator.whenFinished()
     const turn = generator.projection().turns.at(-1)
     if (turn?.status !== 'completed') throw new UserFacingError(turn?.error ?? `${subject} failed.`)
