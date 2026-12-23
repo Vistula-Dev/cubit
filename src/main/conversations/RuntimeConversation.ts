@@ -399,6 +399,11 @@ export class RuntimeConversation {
     )
     this.record.provider.turnId = started.id
     if (turn.record.method) turn.record.method.dispatched = skills.map(({ id }) => id)
+    if (started.status === 'inProgress' && turn.record.status === 'starting') {
+      turn.record.status = 'active'
+      this.record.status = 'active'
+      this.touch()
+    }
     await this.changed()
     turn.ready.resolve()
     if (started.status !== 'inProgress')
@@ -406,12 +411,6 @@ export class RuntimeConversation {
         started.status,
         started.status === 'failed' ? turnFailure(started.error) : null
       )
-    else if (turn.record.status === 'starting') {
-      turn.record.status = 'active'
-      this.record.status = 'active'
-      this.touch()
-      await this.changed()
-    }
   }
 
   private attachProcess(process: AgentRuntimeProcess): void {
@@ -595,6 +594,7 @@ export class RuntimeConversation {
     reportedError: unknown
   ): Promise<void> {
     try {
+      await turn.ready.promise
       this.closePendingActivity(turn, reported)
       await this.changeQueue
       const planError =
