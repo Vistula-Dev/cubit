@@ -15,6 +15,7 @@ import { AtomicJsonFile } from '../persistence/AtomicJsonFile.ts'
 import { SavedState } from '../persistence/SavedState.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
+import type { PerformanceSnapshot } from '../../shared/performance.ts'
 import { collectEvidence, type DiagnosticDirectory } from './collectEvidence.ts'
 import { redactDiagnostic } from './redact.ts'
 import { replaceFile } from './replaceFile.ts'
@@ -38,6 +39,7 @@ export class DiagnosticService {
   private readonly persistence: PersistenceService
   private readonly directory: DiagnosticDirectory
   private readonly app: DiagnosticReport['app']
+  private readonly performanceSnapshot?: () => PerformanceSnapshot
   private readonly file: AtomicJsonFile<z.infer<typeof storeSchema>>
   private readonly sessionId = randomUUID()
   private readonly marker: SessionMarker
@@ -60,13 +62,15 @@ export class DiagnosticService {
     userData: string,
     persistence: PersistenceService,
     directory: DiagnosticDirectory,
-    app: DiagnosticReport['app']
+    app: DiagnosticReport['app'],
+    performanceSnapshot?: () => PerformanceSnapshot
   ) {
     this.path = join(userData, 'diagnostics')
     this.marker = new SessionMarker(this.path, this.sessionId)
     this.persistence = persistence
     this.directory = directory
     this.app = app
+    this.performanceSnapshot = performanceSnapshot
     this.file = new AtomicJsonFile(this.path, 'reports.json', storeSchema, version)
   }
 
@@ -229,7 +233,12 @@ export class DiagnosticService {
         previous.lastSeenAt = new Date().toISOString()
         previous.seen = false
       } else {
-        const evidence = await collectEvidence(snapshot, ids, this.directory)
+        const evidence = await collectEvidence(
+          snapshot,
+          ids,
+          this.directory,
+          this.performanceSnapshot
+        )
         const report = this.makeReport(trigger, error, ids, evidence)
         if (evidenceUnavailable)
           report.limitations = [
@@ -307,7 +316,7 @@ export class DiagnosticService {
       'manual',
       'Manual Work Item export',
       [id],
-      await collectEvidence(state, [id], this.directory)
+      await collectEvidence(state, [id], this.directory, this.performanceSnapshot)
     )
   }
 

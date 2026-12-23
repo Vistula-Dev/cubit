@@ -10,6 +10,7 @@ import {
   type PersistedAppState
 } from './schemas.ts'
 import { PersistenceWorkerClient } from './PersistenceWorkerClient.ts'
+import type { PerformanceTracker } from '../performance/PerformanceTracker.ts'
 
 export type { PersistenceError, PersistenceResult } from './AtomicJsonFile.ts'
 export type { PersistedAppState } from './schemas.ts'
@@ -19,6 +20,7 @@ type SavedStateListener = (state: PersistedAppState, previous: PersistedAppState
 export class PersistenceService {
   private readonly stateFile: AtomicJsonFile<AppStateDocument> | PersistenceWorkerClient
   private readonly userDataPath: string
+  private readonly performance?: PerformanceTracker
   private queue: Promise<void> = Promise.resolve()
   private readonly savedListeners = new Set<SavedStateListener>()
 
@@ -27,8 +29,9 @@ export class PersistenceService {
     return () => this.savedListeners.delete(listener)
   }
 
-  constructor(userDataPath: string, workerPath?: string) {
+  constructor(userDataPath: string, workerPath?: string, performance?: PerformanceTracker) {
     this.userDataPath = userDataPath
+    this.performance = performance
     this.stateFile =
       workerPath && existsSync(workerPath)
         ? new PersistenceWorkerClient(workerPath, userDataPath)
@@ -79,16 +82,22 @@ export class PersistenceService {
   }
 
   private async loadNow(): Promise<PersistenceResult<PersistedAppState>> {
-    const result = await this.stateFile.read(this.emptyDocument())
-    if (!result.ok) return result
+    this.performance?.increment('persistence.read')
+    const run = async (): Promise<PersistenceResult<PersistedAppState>> => {
+      const result = await this.stateFile.read(this.emptyDocument())
+      if (!result.ok) return result
 
-    const state: PersistedAppState = {
-      ideas: result.value.ideas,
-      projects: result.value.projects,
-      conversations: result.value.conversations,
-      workItems: result.value.workItems
+      const state: PersistedAppState = {
+        ideas: result.value.ideas,
+        projects: result.value.projects,
+        conversations: result.value.conversations,
+        workItems: result.value.workItems
+      }
+      return { ok: true, value: state }
     }
-    return { ok: true, value: state }
+    return this.performance
+      ? this.performance.measure('persistence', 'persistence.load', run)
+      : run()
   }
 
   async update(
@@ -115,10 +124,15 @@ export class PersistenceService {
     state: PersistedAppState,
     previous: PersistedAppState
   ): Promise<PersistenceResult<void>> {
-    const result = await this.stateFile.write({
-      ...state,
-      schemaVersion: PERSISTENCE_SCHEMA_VERSION
-    })
+    this.performance?.increment('persistence.write')
+    const run = (): Promise<PersistenceResult<void>> =>
+      this.stateFile.write({
+        ...state,
+        schemaVersion: PERSISTENCE_SCHEMA_VERSION
+      })
+    const result = this.performance
+      ? await this.performance.measure('persistence', 'persistence.write', run)
+      : await run()
     if (result.ok) for (const listener of this.savedListeners) listener(state, previous)
     return result
   }

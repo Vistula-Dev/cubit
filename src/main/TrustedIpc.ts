@@ -1,13 +1,28 @@
 import { BrowserWindow, ipcMain } from 'electron'
+import type { PerformanceTracker } from './performance/PerformanceTracker.ts'
 
 export type TrustedWindow = (window: BrowserWindow, url: string) => boolean
+
+function ipcMetricName(channel: string, input: unknown): string {
+  if (
+    input &&
+    typeof input === 'object' &&
+    'action' in input &&
+    typeof (input as { action?: unknown }).action === 'string'
+  ) {
+    return `${channel}.${(input as { action: string }).action}`
+  }
+  return channel
+}
 
 /** The only IPC boundary: every request and broadcast is limited to Cubit's own windows. */
 export class TrustedIpc {
   private readonly trusted: TrustedWindow
+  private readonly performance?: PerformanceTracker
 
-  constructor(trusted: TrustedWindow) {
+  constructor(trusted: TrustedWindow, performance?: PerformanceTracker) {
     this.trusted = trusted
+    this.performance = performance
   }
 
   /** Registers a handler that only the top frame of a trusted window can reach. */
@@ -20,11 +35,15 @@ export class TrustedIpc {
         !this.trusted(window, event.senderFrame.url)
       )
         throw new Error(`Untrusted ${channel} request.`)
-      return handler(input, window)
+      if (!this.performance || channel === 'performance:request') return handler(input, window)
+      const metric = ipcMetricName(channel, input)
+      this.performance.increment(`ipc.request.${metric}`)
+      return this.performance.measure('ipc', metric, () => handler(input, window))
     })
   }
 
   broadcast(channel: string, payload?: unknown): void {
+    this.performance?.increment(`ipc.broadcast.${channel}`)
     for (const window of BrowserWindow.getAllWindows())
       if (!window.isDestroyed() && this.trusted(window, window.webContents.getURL()))
         window.webContents.send(channel, payload)

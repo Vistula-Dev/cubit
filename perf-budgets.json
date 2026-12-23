@@ -1,0 +1,78 @@
+{
+  "$comment": "Single authoritative source for Cubit performance budgets. Tighten ceilings as linked optimization issues (#95-#106) land.",
+  "bundles": {
+    "rendererEntryJs": {
+      "maxBytes": 6750000,
+      "targetBytes": 1600000,
+      "targetIssue": "#106",
+      "description": "Initial renderer JS bundle (currently unminified single chunk on dev)"
+    },
+    "rendererEntryCss": {
+      "maxBytes": 380000,
+      "targetBytes": 300000,
+      "targetIssue": "#106",
+      "description": "Initial renderer CSS bundle"
+    },
+    "preloadJs": {
+      "maxBytes": 280000,
+      "targetBytes": 60000,
+      "targetIssue": "#97",
+      "description": "Preload script loaded synchronously into every BrowserWindow"
+    },
+    "mainJs": {
+      "maxBytes": 800000,
+      "targetBytes": 650000,
+      "targetIssue": "#96",
+      "description": "Main-process entry bundle"
+    },
+    "persistenceWorkerJs": {
+      "maxBytes": 10000,
+      "targetBytes": 10000,
+      "targetIssue": "#96",
+      "description": "Persistence worker bootstrap bundle"
+    }
+  },
+  "reactCompiler": {
+    "maxBailouts": 29,
+    "targetBailouts": 0,
+    "targetIssue": "#106",
+    "description": "Maximum allowed babel-plugin-react-compiler CompileError bailouts across src/renderer/src"
+  },
+  "runtime": {
+    "slowThresholdsMs": {
+      "ipc": 50,
+      "persistence": 40,
+      "git": 150,
+      "provider": 500,
+      "rendererCommit": 16,
+      "rendererLongTask": 50
+    },
+    "e2eBudgets": {
+      "coldStartupMs": {
+        "maxMs": 12000,
+        "targetMs": 2500,
+        "targetIssue": "#96"
+      },
+      "tabSwitchMs": {
+        "maxMs": 1000,
+        "targetMs": 100,
+        "targetIssue": "#104"
+      },
+      "typingP95Ms": {
+        "maxMs": 250,
+        "targetMs": 32,
+        "targetIssue": "#102"
+      },
+      "streamingFirstTokenMs": {
+        "maxMs": 5000,
+        "targetMs": 500,
+        "targetIssue": "#98"
+      },
+      "streamingCompleteMs": {
+        "maxMs": 10000,
+        "targetMs": 2500,
+        "targetIssue": "#105"
+      }
+    }
+  }
+}

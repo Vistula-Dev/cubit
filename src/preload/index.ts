@@ -26,6 +26,7 @@ import {
   type GitHubIssuesRequest
 } from '../shared/integrations/github/issues'
 import { projectReplySchema, projectRequestSchema } from '../shared/projects'
+import { performanceReplySchema } from '../shared/performance'
 import { providerReplySchema } from '../shared/providers'
 import { settingsReplySchema } from '../shared/settings'
 import { terminalEventSchema, terminalReplySchema, terminalRequestSchema } from '../shared/terminal'
@@ -136,6 +137,9 @@ const api: AppApi = {
   settings: {
     request: (request) => invoke('settings:request', settingsReplySchema, request),
     onChanged: (listener) => listen('settings:changed', settingsReplySchema, listener)
+  },
+  performance: {
+    request: (request) => invoke('performance:request', performanceReplySchema, request)
   },
   workspaceTools: {
     request: (request) =>
