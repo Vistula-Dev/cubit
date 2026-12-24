@@ -96,6 +96,34 @@ Codex model and effort options therefore follow the installed Codex version and
 account instead of a hard-coded profile. Allowance remains unavailable when the
 server omits it or the account type does not expose it.
 
+## Network access
+
+Codex is the only agent whose network Cubit turns off. It depends on the permission of the Turn:
+
+| Permission | Codex network | Reason                                                              |
+| ---------- | ------------- | ------------------------------------------------------------------- |
+| Restricted | Off           | The Turn is read-only. This includes Ideas, Planning, and estimates |
+| Always ask | On            | Codex asks before it runs a command that it does not trust          |
+| Allow safe | Off           | Codex would go online inside its sandbox without asking             |
+| Allow all  | On            | The user chose not to be asked                                      |
+
+Cubit sets no network block for Claude Code, OpenCode, or Antigravity at any level. Their commands
+follow the same approval rules online and offline.
+
+With the network on, an installed package can run scripts, a web page can contain instructions for
+the agent, and the agent can send any file that it can read. The Codex sandbox still blocks writes
+outside the Workspace.
+
+Package managers normally keep caches in the user's home folder, where the sandbox cannot write.
+Cubit therefore points npm, pnpm, pip, cargo, and the temporary folder to `.cubit-cache` in the
+Workspace. That folder hides itself from Git and can be deleted when no Turn is running.
+
+Two package managers still fail in the Codex sandbox on Windows (Codex 0.180.0):
+
+- pnpm 12 locks a file in `%LOCALAPPDATA%` that no setting can move. pnpm 10 and 11 work.
+- cargo cannot download, because the sandbox cannot use the Windows TLS library (Schannel). The
+  `curl.exe` that comes with Windows fails for the same reason. Node.js can reach HTTPS sites.
+
 ## Antigravity flow
 
 The main process discovers `agy` (`%LOCALAPPDATA%\agy\bin`, `~/.local/bin`, `PATH`), launches
