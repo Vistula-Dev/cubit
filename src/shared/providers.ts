@@ -140,5 +140,6 @@ export const providerReplySchema = replySchemaFor(providerReplies, { action: 'st
 /** The current provider statuses, also when a request failed. */
 export type ProviderReply = ActionReply<typeof providerReplies, ProviderRequest['action']>
 export interface ProviderAPI {
+  onChanged: (listener: (reply: ProviderReply) => void) => () => void
   request: (request: ProviderRequest) => Promise<ProviderReply>
 }

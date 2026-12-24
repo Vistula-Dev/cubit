@@ -148,13 +148,17 @@ export class OpenCodeProcess extends RuntimeAdapter {
       structuredOutput: Boolean(request.outputSchema),
       emit: (message) => {
         const completed = message.method === 'turn/completed'
-        if (completed) thread.turn = undefined
+        if (completed) {
+          thread.turn = undefined
+          this.onBusyChanged?.()
+        }
         const handled = this.emit(message)
         if (completed && thread.deleteAfter === 'turn') this.deleteSession(thread.id)
         return handled
       }
     })
     thread.turn = turn
+    this.onBusyChanged?.()
     return { id: turn.id, status: 'inProgress' }
   }
 

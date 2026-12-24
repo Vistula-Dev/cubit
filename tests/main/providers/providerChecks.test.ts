@@ -1,3 +1,5 @@
+import { snapshotPublisher } from '../../../src/main/snapshotPublisher.ts'
+import { providerReplySchema } from '../../../src/shared/providers.ts'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -70,6 +72,25 @@ async function claudeFixture(t: TestContext): Promise<ClaudeFixture> {
     lookups: () => lookup.mock.callCount()
   }
 }
+
+test('provider events publish busy and settled snapshots once per observable change', async (t) => {
+  const { manager } = await claudeFixture(t)
+  const events: ProviderStatus[] = []
+  manager.onChanged = snapshotPublisher(
+    () => ({ ok: true as const, statuses: manager.statuses() }),
+    providerReplySchema,
+    (reply) => events.push(reply.statuses.find((status) => status.id === 'claude')!)
+  )
+  await manager.check('claude')
+  assert.ok(events.some((status) => status.busy))
+  assert.equal(events.at(-1)?.busy, false)
+  assert.equal(events.at(-1)?.health, 'healthy')
+  const count = events.length
+  manager.onChanged()
+  assert.equal(events.length, count)
+  await manager.stop('claude')
+  assert.equal(events.at(-1)?.connection, 'stopped')
+})
 
 test('a healthy provider connects Conversations without another check or update lookup', async (t) => {
   const { manager, inspections, allowanceReads, lookups } = await claudeFixture(t)

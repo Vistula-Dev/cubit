@@ -1,18 +1,20 @@
 import { Anchor, Button, PasswordInput, Stack, Text } from '@mantine/core'
 import { CheckCircleIcon } from '@phosphor-icons/react'
-import { useState } from 'react'
 import { buttonClass, inputClasses, secondaryClass } from '../../components/controlClasses'
 import { useTaskSourceControls } from '../taskSources/useTaskSourceControls'
 import { IntegrationAccountCard } from '../IntegrationAccountCard'
 
-function TokenForm({
-  busy,
-  onConnect
-}: {
+interface TokenDraft {
+  token: string
+  setToken: (token: string) => void
+}
+
+interface ConnectProps extends TokenDraft {
   busy: boolean
   onConnect: (token: string) => Promise<boolean>
-}): React.JSX.Element {
-  const [token, setToken] = useState('')
+}
+
+function TokenForm({ token, setToken, busy, onConnect }: ConnectProps): React.JSX.Element {
   return (
     <Stack gap="xs">
       <PasswordInput
@@ -66,13 +68,7 @@ function ClickUpConnectedAccount({
   )
 }
 
-function ClickUpConnectForm({
-  busy,
-  onConnect
-}: {
-  busy: boolean
-  onConnect: (token: string) => Promise<boolean>
-}): React.JSX.Element {
+function ClickUpConnectForm(props: ConnectProps): React.JSX.Element {
   return (
     <Stack gap="sm">
       <Text size="sm" className="!text-foreground-secondary">
@@ -87,12 +83,12 @@ function ClickUpConnectForm({
       >
         Get a personal API token in ClickUp
       </Anchor>
-      <TokenForm busy={busy} onConnect={onConnect} />
+      <TokenForm {...props} />
     </Stack>
   )
 }
 
-export function ClickUpAccountSettings(): React.JSX.Element {
+export function ClickUpAccountSettings({ token, setToken }: TokenDraft): React.JSX.Element {
   const { snapshot, busy, error, track } = useTaskSourceControls('clickup')
   const { clickup } = window.api.integrations
   return (
@@ -110,6 +106,8 @@ export function ClickUpAccountSettings(): React.JSX.Element {
         />
       ) : (
         <ClickUpConnectForm
+          token={token}
+          setToken={setToken}
           busy={busy}
           onConnect={async (token) =>
             (await track(() => clickup.request({ action: 'connect', token }))).ok

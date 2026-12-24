@@ -76,6 +76,7 @@ export class DiagnosticService {
   private noticeIds = new Set<string>()
   private writable = true
   private failure: string | null = null
+  onChanged: () => void = () => {}
   /** Cleared by the next successful save, unlike `failure`. */
   private lastFailure: string | null = null
   private closing = false
@@ -96,6 +97,7 @@ export class DiagnosticService {
     this.marker = new SessionMarker(this.path, this.sessionId, {
       onWriteError: () => {
         this.lastFailure = 'Could not save the session marker.'
+        this.onChanged()
       }
     })
     this.persistence = persistence
@@ -267,6 +269,7 @@ export class DiagnosticService {
     if (this.closing) return Promise.resolve()
     if (this.pending >= 20) {
       this.lastFailure = 'Diagnostic capture queue is full; some reports were omitted.'
+      this.onChanged()
       return Promise.resolve()
     }
     this.pending++
@@ -324,6 +327,7 @@ export class DiagnosticService {
       })
       .finally(() => {
         this.pending--
+        this.onChanged()
       })
     return this.queue
   }
@@ -406,6 +410,7 @@ export class DiagnosticService {
         this.lastFailure = 'Could not dismiss the diagnostic notice.'
       })
     await this.queue
+    this.onChanged()
   }
 
   async remove(id: string): Promise<void> {
@@ -418,6 +423,7 @@ export class DiagnosticService {
         this.lastFailure = 'Could not delete the diagnostic report.'
       })
     await this.queue
+    this.onChanged()
   }
 
   async settle(): Promise<void> {
@@ -469,6 +475,7 @@ export class DiagnosticService {
   private updateMarker(change: Parameters<SessionMarker['update']>[0]): void {
     void this.marker.update(change).catch(() => {
       this.lastFailure = 'Could not save the session marker.'
+      this.onChanged()
     })
   }
 
@@ -479,6 +486,7 @@ export class DiagnosticService {
       await this.marker.update(change, { immediate: true })
     } catch {
       this.lastFailure = 'Could not save the session marker.'
+      this.onChanged()
     }
   }
 

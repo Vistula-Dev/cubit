@@ -29,7 +29,23 @@ test('uncommitted changes are found with one status command and no diffs', async
   const commands = await gitCommands(async () =>
     assert.equal(await hasUncommittedChanges(cwd), true)
   )
-  assert.deepEqual(commands, ['status --porcelain=v1 --untracked-files=normal'])
+  assert.deepEqual(commands, [
+    '--no-optional-locks status --porcelain=v1 --untracked-files=normal --ignore-submodules=untracked'
+  ])
+})
+
+test('new files inside a submodule are not uncommitted changes', async (t) => {
+  const library = await temporaryRepository(t)
+  await library.write('library.txt', 'base\n')
+  await library.commit('base')
+  const repository = await temporaryRepository(t)
+  const { cwd } = repository
+  await repository.git('-c', 'protocol.file.allow=always', 'submodule', 'add', library.cwd, 'sub')
+  await repository.commit('add submodule')
+  await repository.write('sub/artifact.txt', 'built')
+  assert.equal(await hasUncommittedChanges(cwd), false)
+  await repository.write('sub/library.txt', 'changed\n')
+  assert.equal(await hasUncommittedChanges(cwd), true)
 })
 
 test('new files appear as diffs, and oversized ones are listed without their content', async (t) => {

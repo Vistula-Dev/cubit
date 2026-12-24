@@ -1,3 +1,4 @@
+import { snapshotPublisher } from '../snapshotPublisher.ts'
 import { dialog, safeStorage, shell, type BrowserWindow } from 'electron'
 import { open } from 'node:fs/promises'
 import { z } from 'zod'
@@ -6,6 +7,7 @@ import {
   providerHomeDescriptions,
   providerIds,
   providerRequestSchema,
+  providerReplySchema,
   type ProviderId,
   type ProviderReply,
   type ProviderRequest
@@ -45,6 +47,11 @@ export async function registerProviders(
     return error ? { ok: false, error, statuses } : { ok: true, statuses }
   }
 
+  manager.onChanged = snapshotPublisher(
+    () => reply(loadFailure ?? undefined),
+    providerReplySchema,
+    (value) => ipc.broadcast('providers:changed', value)
+  )
   ipc.handle('providers:request', async (input, window) => {
     const request = providerRequestSchema.safeParse(input)
     if (!request.success) return reply('Invalid provider request.')
@@ -72,6 +79,7 @@ export async function registerProviders(
       )
     } finally {
       if (ownsLock) active.delete(command.id)
+      manager.onChanged()
     }
   })
   return manager
@@ -174,7 +182,6 @@ async function readCredentialFile(path: string): Promise<string> {
 
 /**
  * Finds and connects every enabled provider, then looks for CLI updates now and from time to time.
- * Windows poll provider status, so none waits for this.
  */
 export async function connectProviders(manager: ProviderManager): Promise<void> {
   await Promise.all(providerIds.map((id) => manager.discover(id)))

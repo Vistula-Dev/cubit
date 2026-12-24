@@ -122,14 +122,30 @@ export class ImplementationWorkflow {
     )
   }
 
-  async changes(conversationId: string): Promise<ConversationReply<'implementationChanges'>> {
-    const { sessions, store, dependencies } = this.context
+  private implementationItem(conversationId: string): string {
+    const { sessions } = this.context
     const session = sessions.get(conversationId)
     const conversation = session?.projection()
     if (!session || !conversation?.workItemId || conversation.purpose !== 'implementation')
       throw new UserFacingError('Implementation was not found.')
-    const cwd = await dependencies.workItemDirectory(conversation.workItemId)
-    const item = await store.item(conversation.workItemId)
+    return conversation.workItemId
+  }
+
+  async status(conversationId: string): Promise<ConversationReply<'implementationStatus'>> {
+    const id = this.implementationItem(conversationId)
+    const cwd = await this.context.dependencies.workItemDirectory(id)
+    const hasChanges = await hasUncommittedChanges(cwd)
+    // A clean worktree can still have commits to inspect from an earlier review.
+    const hasDiff =
+      hasChanges ||
+      (await headCommit(cwd)) !== (await this.context.store.item(id)).workspace!.baseCommit
+    return { ok: true, hasChanges, hasDiff }
+  }
+
+  async changes(conversationId: string): Promise<ConversationReply<'implementationChanges'>> {
+    const id = this.implementationItem(conversationId)
+    const cwd = await this.context.dependencies.workItemDirectory(id)
+    const item = await this.context.store.item(id)
     const changes = await repositoryChanges(cwd, item.workspace!.baseCommit)
     return {
       ok: true,

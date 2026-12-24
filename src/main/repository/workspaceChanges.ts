@@ -73,7 +73,17 @@ export async function repositoryChanges(
 
 export async function hasUncommittedChanges(cwd: string): Promise<boolean> {
   try {
-    return (await git(cwd, ['status', '--porcelain=v1', '--untracked-files=normal'])) !== ''
+    // Polled while an agent works here, so it must not take the index lock from the agent's own Git.
+    return (
+      (await git(cwd, [
+        '--no-optional-locks',
+        'status',
+        '--porcelain=v1',
+        '--untracked-files=normal',
+        // A commit cannot include new files inside a submodule.
+        '--ignore-submodules=untracked'
+      ])) !== ''
+    )
   } catch (error) {
     throw new WorkspaceGitError('inspect repository status', error)
   }

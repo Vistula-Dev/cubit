@@ -1,43 +1,38 @@
 import { unavailableMessage } from '../../utils/useTrackedRequest'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useSyncExternalStore, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
-import type { ProviderRequest, ProviderStatus } from '../../../../shared/providers'
+import type { ProviderReply, ProviderRequest, ProviderStatus } from '../../../../shared/providers'
 
+import { snapshotStore } from '../../utils/snapshotStore'
+import { providerRequests } from './providerRequests'
+
+const store = snapshotStore<ProviderReply>(
+  { ok: true, statuses: [] },
+  (listener) => window.api.providers.onChanged(listener),
+  () => window.api.providers.request({ action: 'state' }),
+  ({ statuses }) => ({ ok: false, error: unavailableMessage, statuses })
+)
+const command = providerRequests((input) => window.api.providers.request(input))
+const disabled = (): (() => void) => () => {}
 export interface ProviderStatuses {
   statuses: ProviderStatus[]
   error: string | null
-  /** Sends a provider request and shows the statuses and error it returns. */
+  /** Sends a command and keeps its error local to the caller. */
   send: (request: ProviderRequest) => Promise<void>
   /** Forgets the error of the last command. */
   clearError: () => void
 }
 
-/** Polls provider status while enabled. The main process does not announce its changes. */
-export function useProviderStatuses(enabled = true, pollMs = 1000): ProviderStatuses {
-  const [statuses, setStatuses] = useState<ProviderStatus[]>([])
+export function useProviderStatuses(enabled = true): ProviderStatuses {
+  const reply = useSyncExternalStore(enabled ? store.subscribe : disabled, store.getSnapshot)
   const [error, setError] = useState<string | null>(null)
-  const [pollError, setPollError] = useState<string | null>(null)
-  const request = useCallback(async (input: ProviderRequest): Promise<string | null> => {
+  const send = useCallback(async (input: ProviderRequest): Promise<void> => {
     try {
-      const reply = await window.api.providers.request(input)
-      setStatuses(reply.statuses)
-      return replyError(reply)
+      setError(replyError(await command(input)))
     } catch {
-      return unavailableMessage
+      setError(unavailableMessage)
     }
   }, [])
-  const send = useCallback(
-    async (input: ProviderRequest): Promise<void> => setError(await request(input)),
-    [request]
-  )
   const clearError = useCallback(() => setError(null), [])
-  useEffect(() => {
-    if (!enabled) return
-    // A poll must not clear the error of the last command.
-    const poll = (): void => void request({ action: 'state' }).then(setPollError)
-    poll()
-    const timer = setInterval(poll, pollMs)
-    return () => clearInterval(timer)
-  }, [enabled, pollMs, request])
-  return { statuses, error: error ?? pollError, send, clearError }
+  return { statuses: reply.statuses, error: error ?? replyError(reply), send, clearError }
 }
