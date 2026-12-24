@@ -135,6 +135,11 @@ export class AttachmentQueue {
     this.publish(this.items.filter((item) => item.id !== id))
   }
 
+  /** Puts back files that were taken out to be sent. */
+  restore(items: QueuedAttachment[]): void {
+    this.publish([...items, ...this.items])
+  }
+
   clear(): void {
     this.items.forEach(({ id }) => this.remove(id))
   }

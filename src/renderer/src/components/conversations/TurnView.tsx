@@ -120,6 +120,32 @@ function TurnDiff({
   )
 }
 
+const slowStartSeconds = 10
+
+function StartingStatus({
+  elapsed,
+  elapsedLabel
+}: {
+  elapsed: number
+  elapsedLabel: string
+}): React.JSX.Element {
+  const slow = elapsed >= slowStartSeconds
+  return (
+    <Group gap="xs" wrap="nowrap">
+      <Loader size="xs" color="var(--color-foreground-secondary)" aria-hidden />
+      <Text className="!text-foreground-secondary" size="sm">
+        {slow ? 'Still starting. This can take a while.' : 'Starting agent...'}
+      </Text>
+      {slow && (
+        // Hidden so that the live region does not announce every second.
+        <Text aria-hidden className="!text-foreground-secondary tabular-nums" size="sm">
+          {elapsedLabel}
+        </Text>
+      )}
+    </Group>
+  )
+}
+
 function TurnTimer({ elapsedLabel }: { elapsedLabel: string }): React.JSX.Element {
   return (
     <Group gap="xs" wrap="nowrap">
@@ -134,14 +160,15 @@ function TurnTimer({ elapsedLabel }: { elapsedLabel: string }): React.JSX.Elemen
 function TurnActivity({
   turn,
   active,
-  elapsedLabel,
+  elapsed,
   onPermission
 }: {
   turn: ConversationTurn
   active: boolean
-  elapsedLabel: string
+  elapsed: number
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
 }): React.JSX.Element {
+  const elapsedLabel = `${Math.floor(elapsed / 60)}min ${elapsed % 60}s`
   const activities = turn.activities
     .filter(({ type }) => type !== 'reasoning')
     .map((activity) =>
@@ -155,10 +182,16 @@ function TurnActivity({
     <>
       {active ? (
         <>
-          <TurnTimer elapsedLabel={elapsedLabel} />
-          <Text className="animate-pulse text-foreground-secondary" size="sm">
-            {status}
-          </Text>
+          {turn.status === 'starting' ? (
+            <StartingStatus elapsed={elapsed} elapsedLabel={elapsedLabel} />
+          ) : (
+            <>
+              <TurnTimer elapsedLabel={elapsedLabel} />
+              <Text className="animate-pulse text-foreground-secondary" size="sm">
+                {status}
+              </Text>
+            </>
+          )}
           <ConversationActivityTimeline
             allowForRun={Boolean(turn.runId)}
             activities={activities.filter(({ status }) => status === 'pending')}
@@ -248,6 +281,7 @@ export const TurnView = memo(function TurnView({
   onPermission,
   onOpenDiff,
   onOpenAttachment,
+  sentAt,
   turn,
   conversation,
   conversationId,
@@ -259,7 +293,10 @@ export const TurnView = memo(function TurnView({
   onSaveFinding?: (turn: ConversationTurn) => void
   onPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   onOpenDiff: (diff: string, file?: string) => void
-  onOpenAttachment: (turnId: string, index: number, name: string) => void
+  /** Missing until the attachments are saved with the Turn. */
+  onOpenAttachment?: (turnId: string, index: number, name: string) => void
+  /** When the user sent the message, which is before the Turn was created. */
+  sentAt?: string
   turn: ConversationTurn
   conversationId: string
   streamRevision: number
@@ -273,11 +310,11 @@ export const TurnView = memo(function TurnView({
     const timer = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [active])
+  const startedAt = (turn.status === 'starting' && sentAt) || turn.createdAt
   const elapsed = Math.max(
     0,
-    Math.floor(((active ? now : Date.parse(turn.updatedAt)) - Date.parse(turn.createdAt)) / 1000)
+    Math.floor(((active ? now : Date.parse(turn.updatedAt)) - Date.parse(startedAt)) / 1000)
   )
-  const elapsedLabel = `${Math.floor(elapsed / 60)}min ${elapsed % 60}s`
   return (
     <Stack gap="md">
       <div className="group ml-auto max-w-[85%]">
@@ -294,7 +331,8 @@ export const TurnView = memo(function TurnView({
                 key={`${index}-${name}`}
                 className="!max-w-full !text-foreground-secondary hover:!text-foreground"
                 component="button"
-                onClick={() => onOpenAttachment(turn.id, index, name)}
+                disabled={!onOpenAttachment}
+                onClick={() => onOpenAttachment?.(turn.id, index, name)}
                 size="xs"
               >
                 <span className="inline-flex items-center gap-1 break-all text-left">
@@ -319,12 +357,7 @@ export const TurnView = memo(function TurnView({
         data-source-message={sourceRole === 'assistant' ? sourceMessageId : undefined}
       >
         <ConversationMethod method={turn.method} />
-        <TurnActivity
-          active={active}
-          elapsedLabel={elapsedLabel}
-          onPermission={onPermission}
-          turn={turn}
-        />
+        <TurnActivity active={active} elapsed={elapsed} onPermission={onPermission} turn={turn} />
         <TurnResponse
           onSaveFinding={onSaveFinding}
           turn={turn}
