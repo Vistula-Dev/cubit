@@ -26,6 +26,7 @@
       this.rows = rows
       this.resizeListener?.({ cols, rows })
     }
+    loadAddon = jest.fn()
     dispose = jest.fn()
   }
 }))
@@ -71,7 +72,7 @@ test('starts at measured dimensions and synchronizes a resize during startup bef
   const instance = new TerminalInstance(scope, shell, {})
   const starting = instance.start()
   expect(request).not.toHaveBeenCalled()
-  instance.mount(host as HTMLElement)
+  instance.mount(host as HTMLElement, jest.fn())
   await Promise.resolve()
   expect(request).toHaveBeenCalledWith({
     action: 'open',
@@ -102,7 +103,7 @@ test('does not start a shell if disposed before a measurable pane exists', async
   const instance = new TerminalInstance(scope, shell, {})
   const starting = instance.start()
   host.clientWidth = 0
-  instance.mount(host as HTMLElement)
+  instance.mount(host as HTMLElement, jest.fn())
   instance.dispose()
   await starting
   expect(request).not.toHaveBeenCalled()
@@ -126,7 +127,7 @@ test('guards input and synchronizes resizes that occur while attach is in flight
   })
   const instance = new TerminalInstance(scope, shell, {})
   const starting = instance.start()
-  instance.mount(host as HTMLElement)
+  instance.mount(host as HTMLElement, jest.fn())
   await waitingForAttach
   expect(request.mock.calls.map(([value]) => value.action)).toEqual(['open', 'attach'])
   host.clientWidth = 1016
