@@ -111,7 +111,7 @@ export default function IdeasView({ state, projects, onOpen }: IdeasViewProps): 
       <Stack>
         <Title order={1}>Ideas</Title>
         <Text>Explore an objective, gather evidence, and review a specification.</Text>
-        <IdeaForm state={state} projects={projects} onSaved={(idea) => onOpen(idea.id)} />
+        <IdeaForm state={state} projects={projects} onSaved={onOpen} />
         <Divider className="!border-foreground-secondary/20" />
         <Title order={2}>Your Ideas</Title>
         <IdeaList

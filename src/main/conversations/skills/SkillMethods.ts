@@ -1,3 +1,4 @@
+import type { SkillCaptures } from '../../persistence/SkillCaptures.ts'
 import { errorCode } from '../../errorCode.ts'
 import { UserFacingError, userMessage } from '../../UserFacingError.ts'
 import { createHash } from 'node:crypto'
@@ -9,6 +10,7 @@ import {
   skillSlotSchema,
   type InstalledSkill,
   type CapturedSkill,
+  type SkillFiles,
   type SkillSlot,
   type SkillMethod
 } from '../../../shared/skillMethods.ts'
@@ -110,12 +112,16 @@ async function boundedRead(
   }
 }
 
+interface SkillPackage extends CapturedSkill {
+  files: SkillFiles
+}
+
 async function capture(
   skill: InstalledSkill
-): Promise<{ captured: CapturedSkill; declaration: Declaration | null }> {
+): Promise<{ captured: SkillPackage; declaration: Declaration | null }> {
   const directory = await realpath(dirname(skill.path))
   let root = directory
-  let pluginManifest: CapturedSkill['files'][number] | undefined
+  let pluginManifest: SkillFiles[number] | undefined
   // Native plugin catalogs place sibling skills under one declared package.
   if (skill.name.startsWith('superpowers:') && dirname(directory).endsWith(`${sep}skills`)) {
     const packageRoot = dirname(dirname(directory))
@@ -140,7 +146,7 @@ async function capture(
       resolve(directory, path)
     )
   ]
-  const files: CapturedSkill['files'] = pluginManifest ? [pluginManifest] : []
+  const files: SkillFiles = pluginManifest ? [pluginManifest] : []
   const visited = new Set<string>(files.map(({ path }) => path))
   let remaining =
     262_144 - files.reduce((bytes, { content }) => bytes + Buffer.byteLength(content), 0)
@@ -171,10 +177,15 @@ async function capture(
 }
 
 export class SkillMethods {
+  readonly captures: SkillCaptures
   private readonly runtimeTools: (catalog: InstalledSkill[]) => string[]
 
-  constructor(runtimeTools: (catalog: InstalledSkill[]) => string[] = () => []) {
+  constructor(
+    captures: SkillCaptures,
+    runtimeTools: (catalog: InstalledSkill[]) => string[] = () => []
+  ) {
     this.runtimeTools = runtimeTools
+    this.captures = captures
   }
 
   async inspect(
@@ -197,8 +208,8 @@ export class SkillMethods {
     skill: InstalledSkill,
     catalog: InstalledSkill[],
     tools: string[]
-  ): Promise<{ selected: CapturedSkill[]; slots: SkillSlot[] }> {
-    const selected: CapturedSkill[] = []
+  ): Promise<{ selected: SkillPackage[]; slots: SkillSlot[] }> {
+    const selected: SkillPackage[] = []
     const visited = new Set<string>()
     let slots: SkillSlot[] = []
     const visit = async (current: InstalledSkill): Promise<void> => {
@@ -258,7 +269,7 @@ export class SkillMethods {
     presetRevision: number | null,
     tools: string[] = this.runtimeTools(catalog)
   ): Promise<SkillMethod> {
-    const selected: CapturedSkill[] = []
+    const selected: SkillPackage[] = []
     for (const skill of skills) {
       const captured = await this.collect(skill, catalog, tools)
       if (slot && !captured.slots.includes(slot))
@@ -279,7 +290,12 @@ export class SkillMethods {
     return {
       slot,
       presetRevision,
-      selected,
+      selected: await Promise.all(
+        selected.map(async ({ files, ...skill }) => {
+          await this.captures.save(files)
+          return skill
+        })
+      ),
       inputs: [...new Set(skills.map(({ id }) => id))],
       dispatched: []
     }

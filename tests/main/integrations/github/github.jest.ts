@@ -1,3 +1,4 @@
+import { readWorkItems } from '../../../support/readWorkItems.ts'
 import type { PullRequestSummaries } from '../../../../src/main/integrations/github/pullRequestDescription'
 import { conversationRecordSchema } from '../../../../src/shared/conversations'
 import { runSchema } from '../../../../src/shared/workItems/runs'
@@ -252,7 +253,7 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
     assistanceMode: true
   })
   if (!result.ok) throw new Error('Fixture work item failed')
-  const workItemId = result.workItems[0].id
+  const workItemId = (await readWorkItems(projects))[0].id
   const cwd = await projects.workspaces.prepare(workItemId)
   await writeFile(join(cwd, 'example.txt'), 'implemented')
   await git(cwd, 'add', '.')

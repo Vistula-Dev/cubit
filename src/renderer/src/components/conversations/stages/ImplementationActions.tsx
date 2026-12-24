@@ -8,7 +8,11 @@ import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, GitDiffIcon } from '@phosphor-icons/react'
 import { useEffect, useState } from 'react'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
-import { isConversationTurnActive, type Conversation } from '../../../../../shared/conversations'
+import {
+  isConversationTurnActive,
+  type Conversation,
+  type ConversationSummary
+} from '../../../../../shared/conversations'
 import { ConversationActionGroup } from './ConversationActionGroup'
 import { RetryConversationButton } from './ImplementationPlans'
 import { buttonClass } from '../../controlClasses'
@@ -59,7 +63,7 @@ function useImplementationActions(conversation: Conversation): {
   changes: ImplementationChanges | null
   finish: (target?: ConversationModelTarget) => Promise<boolean>
   resume: () => Promise<void>
-  review: Conversation | undefined
+  review: ConversationSummary | undefined
 } {
   const openConversation = useOpenConversation()
   const { conversations } = useWorkbenchRecords()

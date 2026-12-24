@@ -11,6 +11,7 @@ import type {
   StartTurnRequest
 } from '../AgentRuntimeProcess.ts'
 import type { ProviderInspection } from '../HostedProvider.ts'
+import { idleThreads } from '../idleThreads.ts'
 import { RuntimeAdapter } from '../RuntimeAdapter.ts'
 import type {
   EmittedRuntimeMessage,
@@ -329,6 +330,8 @@ export class AntigravityProcess extends RuntimeAdapter {
       sessionId = setup.sessionId
       configOptions = setup.configOptions ?? []
     }
+    // Deleted first, so that the order of the Threads is the order in which they were last used.
+    this.threads.delete(sessionId)
     this.threads.set(sessionId, {
       id: sessionId,
       cwd: params.cwd,
@@ -337,6 +340,13 @@ export class AntigravityProcess extends RuntimeAdapter {
       configOptions,
       pendingInstructions: meta ? undefined : params.developerInstructions
     })
+    for (const idle of idleThreads(
+      this.threads,
+      ({ turn, pendingInstructions }) => !turn && !pendingInstructions
+    )) {
+      this.threads.delete(idle)
+      this.closeSession(idle)
+    }
     return { id: sessionId, cwd: params.cwd }
   }
 

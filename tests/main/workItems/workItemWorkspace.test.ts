@@ -1,3 +1,4 @@
+import { readWorkItems } from '../../support/readWorkItems.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -46,7 +47,7 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
     })
     assert.equal(created.ok, true)
     if (!created.ok) return
-    const workItemId = created.workItems[0].id
+    const workItemId = (await readWorkItems(projects))[0].id
 
     assert.deepEqual(await projects.supportingDirectory(project.project!.id, null), {
       path: repository
@@ -114,7 +115,7 @@ test('Implementation creates one Work Item Workspace from a clean canonical HEAD
     })
     assert.equal(duplicate.ok, true)
     if (!duplicate.ok) return
-    const secondId = duplicate.workItems.find(({ id }) => id !== workItemId)!.id
+    const secondId = (await readWorkItems(projects)).find(({ id }) => id !== workItemId)!.id
     const secondWorkspace = await projects.workspaces.prepare(secondId)
     assert.equal(
       (await execute('git', ['branch', '--show-current'], { cwd: secondWorkspace })).stdout.trim(),
@@ -168,7 +169,7 @@ test('browsing a Workspace verifies it once until its record changes or some tim
     assistanceMode: true
   })
   assert.ok(created.ok)
-  const workItemId = created.workItems[0].id
+  const workItemId = (await readWorkItems(projects))[0].id
   const tools = new WorkspaceToolsService((...ids) => projects.supportingDirectory(...ids))
   const context = { projectId, workItemId }
   const browse = (): Promise<string[]> =>

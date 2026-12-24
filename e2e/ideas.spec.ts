@@ -411,7 +411,7 @@ test('Ideas creator separates active entries and opens archived entries in a mod
       if (title.includes('archived')) {
         await window.api.ideas.request({
           action: 'archive',
-          ideaId: reply.ideas.at(-1)!.id,
+          ideaId: reply.ideaId,
           archived: true
         })
       }
@@ -587,7 +587,7 @@ test('navigation lists Ideas in Personal and project groups or by recent activit
         ...(projectId ? { projectId } : {})
       })
       if (!reply.ok) throw new Error(reply.error)
-      return reply.ideas.at(-1)!.id
+      return reply.ideaId
     }
     const personal = await create('Personal exploration')
     const attached = await create('Project exploration', projects.projects[0].id)
@@ -860,10 +860,12 @@ test('specification saves require changes and reverting edits restores the uncha
       blocking: true
     })
     if (!question.ok) throw new Error(question.error)
+    const updated = await window.api.ideas.request({ action: 'state' })
+    if (!updated.ok) throw new Error(updated.error)
     const answer = await window.api.ideas.request({
       action: 'answer',
       ideaId,
-      questionId: question.ideas[0].questions[0].id,
+      questionId: updated.ideas[0].questions[0].id,
       answer: '#4338CA'
     })
     if (!answer.ok) throw new Error(answer.error)
@@ -1210,7 +1212,7 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
       objective: 'Preserve unsaved work'
     })
     if (!created.ok) throw new Error(created.error)
-    const idea = created.ideas[0]
+    const idea = { id: created.ideaId }
     const content = {
       problem: 'Evidence is fragile',
       intendedBehavior: 'Retain drafts',
@@ -1238,7 +1240,9 @@ test('Idea specification protects structural edits, evidence edits, stale drafts
       content
     })
     if (!draft.ok) throw new Error(draft.error)
-    return draft.ideas[0]
+    const saved = await window.api.ideas.request({ action: 'state' })
+    if (!saved.ok) throw new Error(saved.error)
+    return saved.ideas[0]
   })
   await page.getByRole('button', { name: 'All Ideas', exact: true }).click()
   await page.getByRole('main').getByRole('button', { name: 'Draft safety', exact: true }).click()

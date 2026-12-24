@@ -40,6 +40,8 @@ export interface ClaudeCodeTurnOptions {
   // Returns whether a listener handled the message, mirroring the Codex app-server contract.
   emit: (message: EmittedRuntimeMessage) => boolean
   onSessionStarted: () => void
+  /** Runs when the process is gone, which can be some time after the Turn completed. */
+  onExit: (turn: ClaudeCodeTurn) => void
 }
 
 interface PendingPermission {
@@ -81,11 +83,13 @@ export class ClaudeCodeTurn {
       env,
       cwd,
       output: (value) => this.receive(value),
-      onExit: () =>
+      onExit: () => {
+        options.onExit(this)
         this.finish(
           this.interruptRequested ? 'interrupted' : 'failed',
           this.interruptRequested ? undefined : 'Claude Code exited before completing the Turn.'
         )
+      }
     })
     try {
       this.child.send({ type: 'user', message: { role: 'user', content: options.content } })
@@ -350,6 +354,8 @@ export class ClaudeCodeTurn {
     this.finished = true
     if (this.interruptTimer) clearTimeout(this.interruptTimer)
     for (const id of [...this.permissions.keys()]) this.respond(id, false)
+    this.tools.clear()
+    this.messages.clear()
     if (failure)
       this.notify({ method: 'error', params: { error: { message: failure }, willRetry: false } })
     this.options.emit({

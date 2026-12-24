@@ -1,3 +1,4 @@
+import { projectWorkItems } from '../persistence/broadcastSavedState.ts'
 import { answerRequest } from '../answerRequest.ts'
 import { randomUUID } from 'node:crypto'
 import {
@@ -70,12 +71,26 @@ export class ProjectService {
   }
 
   private async answer(request: ProjectRequest): Promise<ProjectReply> {
-    const projectId = await this.execute(request)
-    const { projects, workItems } = await this.store.state()
-    if (!projectId) return { ok: true, projects, workItems }
-    const project = projects.find(({ id }) => id === projectId)
-    if (!project) throw new UserFacingError('Project was not found.')
-    return { ok: true, project, projects, workItems }
+    if (request.action === 'state') {
+      const { projects, workItems } = await this.store.state()
+      return { ok: true, projects, workItems: projectWorkItems(workItems) }
+    }
+    if (request.action === 'readRunDiff') {
+      const item = (await this.store.state()).workItems.find(
+        (item) => item.id === request.workItemId
+      )
+      const result =
+        item &&
+        [...item.implementationRuns, ...item.reviewRuns].find((run) => run.id === request.runId)
+          ?.stageResult
+      if (!result) throw new UserFacingError('Stage result was not found.')
+      return {
+        ok: true,
+        committedDiff: result.committedDiff ?? '',
+        workingTreeDiff: result.workingTreeDiff ?? ''
+      }
+    }
+    return this.execute(request)
   }
 
   async executionDirectory(projectId: string): Promise<string> {
@@ -107,15 +122,14 @@ export class ProjectService {
   }
 
   /** Carries out a command and returns the Project to report with the reply, if there is one. */
-  private async execute(command: ProjectRequest): Promise<string | undefined> {
+  private async execute(
+    command: Exclude<ProjectRequest, { action: 'state' | 'readRunDiff' }>
+  ): Promise<ProjectReply> {
     switch (command.action) {
-      case 'state':
-        return undefined
       case 'create':
-        return this.create(command)
+        return { ok: true, project: await this.create(command) }
       case 'edit':
-        await this.edit(command)
-        return command.projectId
+        return { ok: true, project: await this.edit(command) }
       case 'delete':
         if (this.hooks.conversationActive(command.projectId))
           throw new UserFacingError(
@@ -123,15 +137,15 @@ export class ProjectService {
           )
         await this.store.update((state) => withoutProject(command.projectId, state))
         this.hooks.projectDeleted(command.projectId)
-        return undefined
+        return { ok: true }
       default:
         await this.store.update((state) => applyWorkItemCommand(command, state))
         if (command.action === 'deleteWorkItem') this.hooks.workItemDeleted(command.workItemId)
-        return undefined
+        return { ok: true }
     }
   }
 
-  private async create(command: CreateProjectRequest): Promise<string> {
+  private async create(command: CreateProjectRequest): Promise<Project> {
     const repositoryLocation = command.newRepositoryName
       ? await initializeRepository(command.repositoryLocation, command.newRepositoryName)
       : await resolveRepository(command.repositoryLocation)
@@ -154,35 +168,36 @@ export class ProjectService {
         { cause }
       )
     }
-    return project.id
+    return project
   }
 
-  private async edit(command: EditRequest): Promise<void> {
+  private async edit(command: EditRequest): Promise<Project> {
     const { projectId, name, description, color, checks, commitInstructions } = command
     const { repositoryLocation } = await this.store.project(projectId)
     await Promise.all(
       (command.standardsFiles ?? []).map((path) => resolveStandardFile(repositoryLocation, path))
     )
+    let edited: Project | undefined
     await this.store.update((state) => {
-      if (!state.projects.some(({ id }) => id === projectId))
-        throw new UserFacingError('Project was not found.')
+      const project = state.projects.find(({ id }) => id === projectId)
+      if (!project) throw new UserFacingError('Project was not found.')
+      edited = {
+        ...project,
+        name,
+        description,
+        color,
+        checks,
+        commitInstructions,
+        standardsFiles: command.standardsFiles ?? project.standardsFiles
+      }
+      const replacement = edited
       return {
         ...state,
-        projects: state.projects.map((project) =>
-          project.id === projectId
-            ? {
-                ...project,
-                name,
-                description,
-                color,
-                checks,
-                commitInstructions,
-                standardsFiles: command.standardsFiles ?? project.standardsFiles
-              }
-            : project
-        )
+        projects: state.projects.map((item) => (item === project ? replacement : item))
       }
     })
+    if (!edited) throw new UserFacingError('Project was not found.')
+    return edited
   }
 }
 

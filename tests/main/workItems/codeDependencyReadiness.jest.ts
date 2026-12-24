@@ -1,3 +1,4 @@
+import { readWorkItems } from '../../support/readWorkItems.ts'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -49,7 +50,7 @@ async function createWorkItem(name: string): Promise<string> {
     assistanceMode: true
   })
   expect(reply.ok).toBe(true)
-  return reply.workItems.find((item) => item.name === name)!.id
+  return (await readWorkItems(projects)).find((item) => item.name === name)!.id
 }
 
 async function workItem(id: string): Promise<WorkItemData> {

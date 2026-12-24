@@ -1,11 +1,11 @@
 import { Button, Modal, Stack, TextInput } from '@mantine/core'
 import { useState } from 'react'
-import type { Conversation } from '../../../../shared/conversations'
+import type { ConversationSummary } from '../../../../shared/conversations'
 
 interface RenameConversationModalProps {
-  conversation: Conversation
+  conversation: ConversationSummary
   onClose: () => void
-  onRename: (conversation: Conversation, title: string) => Promise<void>
+  onRename: (conversation: ConversationSummary, title: string) => Promise<void>
 }
 
 export function RenameConversationModal({

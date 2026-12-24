@@ -1,26 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { replyError } from '../../../../shared/actionReply'
-import type { Conversation } from '../../../../shared/conversations'
+import {
+  summarizeConversation,
+  type Conversation,
+  type ConversationSummary
+} from '../../../../shared/conversations'
 import type { ProjectsState } from '../projects/useProjects'
 import { useConversationAction } from './useConversationAction'
 
 export interface ConversationsState {
-  conversations: Conversation[]
+  conversations: ConversationSummary[]
   loaded: boolean
   error: string | null
   remember: (conversation: Conversation) => void
-  rename: (conversation: Conversation, title: string) => Promise<void>
-  remove: (conversation: Conversation) => Promise<void>
+  rename: (conversation: ConversationSummary, title: string) => Promise<void>
+  remove: (conversation: ConversationSummary) => Promise<void>
 }
 
 /** Lists Conversations again whenever Projects change, without losing newer events. */
 export function useConversations({ loaded: ready, projects }: ProjectsState): ConversationsState {
-  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [loaded, setLoaded] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const { error, run } = useConversationAction()
   const revision = useRef(0)
-  const remember = useCallback((conversation: Conversation): void => {
+  const receive = useCallback((conversation: ConversationSummary): void => {
     revision.current++
     setConversations((current) => [
       conversation,
@@ -55,11 +59,10 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
       active = false
     }
   }, [ready, projects])
-  useEffect(
-    () => window.api.conversations.onEvent(({ conversation }) => remember(conversation)),
-    [remember]
-  )
-  const rename = async (conversation: Conversation, title: string): Promise<void> => {
+  useEffect(() => window.api.conversations.onSummary(receive), [receive])
+  const remember = (conversation: Conversation): void =>
+    receive(summarizeConversation(conversation))
+  const rename = async (conversation: ConversationSummary, title: string): Promise<void> => {
     if (!title || title === conversation.title) return
     const reply = await run({
       action: 'rename',
@@ -68,7 +71,7 @@ export function useConversations({ loaded: ready, projects }: ProjectsState): Co
     })
     if (reply) remember(reply.conversation)
   }
-  const remove = async (conversation: Conversation): Promise<void> => {
+  const remove = async (conversation: ConversationSummary): Promise<void> => {
     if (await run({ action: 'delete', conversationId: conversation.id }))
       setConversations((current) => current.filter(({ id }) => id !== conversation.id))
   }
