@@ -214,11 +214,7 @@ function useConversationMatches(
   query: string,
   fuzzy: boolean
 ): Map<string, { snippet?: SearchFragment[] }> {
-  const [result, setResult] = useState<{
-    query: string
-    fuzzy: boolean
-    matches: Map<string, { snippet?: SearchFragment[] }>
-  } | null>(null)
+  const [matches, setMatches] = useState<Map<string, { snippet?: SearchFragment[] }>>(new Map())
   useEffect(() => {
     let current = true
     if (!query.trim()) return
@@ -226,12 +222,10 @@ function useConversationMatches(
       void window.api.conversations
         .request({ action: 'search', query, fuzzy })
         .then((reply) => {
-          if (current && reply.ok)
-            setResult({
-              query,
-              fuzzy,
-              matches: new Map(reply.matches.map(({ id, snippet }) => [id, { snippet }]))
-            })
+          if (current)
+            setMatches(
+              new Map(reply.ok ? reply.matches.map(({ id, snippet }) => [id, { snippet }]) : [])
+            )
         })
         .catch(() => {})
     }, 100)
@@ -240,7 +234,8 @@ function useConversationMatches(
       clearTimeout(timer)
     }
   }, [query, fuzzy])
-  return result?.query === query && result.fuzzy === fuzzy ? result.matches : new Map()
+  // The previous matches stay until the reply arrives, so that rows do not move at each key.
+  return query.trim() ? matches : new Map()
 }
 
 export function SearchModal(props: SearchModalProps): React.JSX.Element {

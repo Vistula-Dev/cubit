@@ -16,7 +16,13 @@ export interface MessageDraft {
 }
 
 /** The text of the message being written, kept with its tab and guarded against being lost. */
-export function useMessageDraft({ items, queue, restore }: MessageAttachments): MessageDraft {
+export function useMessageDraft({
+  items,
+  queue,
+  pending,
+  restore,
+  transferError
+}: MessageAttachments): MessageDraft {
   const tab = useContext(TabContext)
   const [initialHtml] = useState(() => tab?.getDraft() ?? '')
   const editor = useRef<DescriptionEditorHandle>(null)
@@ -38,11 +44,9 @@ export function useMessageDraft({ items, queue, restore }: MessageAttachments): 
     }
   }
   useTabGuard('message-draft', {
-    transferError: items.some(({ attachment }) => !attachment)
-      ? 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
-      : undefined,
+    transferError,
     get dirty() {
-      return hasText(getHtml()) || !!items.length
+      return hasText(getHtml()) || !!items.length || pending
     },
     discard: clear
   })

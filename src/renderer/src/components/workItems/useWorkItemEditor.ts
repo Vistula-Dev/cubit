@@ -1,6 +1,6 @@
 import { savedFlag, savedText } from '../../utils/savedValues'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { useTabGuard, useTabValue } from '../workbench/tabContext'
+import { useTabGuard, useTabDraft } from '../workbench/tabContext'
 import type { WorkItem } from '../../models/WorkItem'
 
 export interface WorkItemDraft {
@@ -21,13 +21,13 @@ export function useWorkItemEditor(
   workItem: WorkItem,
   onEdit: (draft: WorkItemDraft) => Promise<string | null>
 ): WorkItemEditor {
-  const [name, setNameValue] = useTabValue('work-item-name', savedText, workItem.name)
-  const [description, setDescriptionValue] = useTabValue(
+  const [name, setNameValue] = useTabDraft('work-item-name', savedText, workItem.name)
+  const [description, setDescriptionValue] = useTabDraft(
     'work-item-description',
     savedText,
     workItem.description
   )
-  const [assistanceMode, setAssistanceModeValue] = useTabValue(
+  const [assistanceMode, setAssistanceModeValue] = useTabDraft(
     'work-item-assistance',
     savedFlag,
     workItem.assistanceMode

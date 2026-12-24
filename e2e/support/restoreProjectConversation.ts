@@ -10,7 +10,7 @@ import {
 async function openConversation(page: Page): Promise<WorkbenchSession> {
   const saved = await page.evaluate(async () => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('workspace', 1)
+      const request = indexedDB.open('workspace')
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
@@ -44,7 +44,7 @@ export async function restoreProjectConversation(page: Page): Promise<void> {
   }).toPass({ timeout: 5_000 })
   await page.evaluate(async (session) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('workspace', 1)
+      const request = indexedDB.open('workspace')
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })

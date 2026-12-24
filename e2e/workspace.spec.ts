@@ -602,7 +602,7 @@ test('floating windows move drafts, share project changes, restore sessions and 
   await expect.poll(() => app!.windows().length).toBe(1)
   const savedName = await page.evaluate(async (id) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('workspace', 1)
+      const request = indexedDB.open('workspace')
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
@@ -823,6 +823,30 @@ test('conversation drafts and attachments survive restart and offer discard with
     .click()
   await dialog.getByRole('button', { name: 'Discard', exact: true }).click()
   await expect(strip.getByRole('tab')).toHaveCount(1)
+  await expect(dialog).toHaveCount(0)
+  await page.keyboard.press('ControlOrMeta+Shift+T')
+  await expect(strip.getByRole('tab', { name: /New conversation/ })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
+  await expect(page.getByText('draft.txt', { exact: true })).toHaveCount(0)
+  await page.reload()
+  await expect(strip.getByRole('tab', { name: /New conversation/ })).toBeVisible()
+  const storedAttachments = await page.evaluate(async () => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('workspace')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    try {
+      return await new Promise<number>((resolve, reject) => {
+        const request = database.transaction('attachments').objectStore('attachments').count()
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+    } finally {
+      database.close()
+    }
+  })
+  expect(storedAttachments).toBe(0)
 })
 
 test('restoration removes tabs for deleted entities and preserves the remaining selection', async () => {

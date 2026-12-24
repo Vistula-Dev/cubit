@@ -78,3 +78,38 @@ test('restoring the saved workspace keeps tabs opened before it loaded', () => {
   store.restore(emptyWorkbench)
   assert.equal(store.getSession().tabs.length, 0)
 })
+
+test('quiet values survive restoration and subsequent structural changes', () => {
+  const store = new WorkbenchSessionStore()
+  store.setSession((session) =>
+    openTab(session, { kind: 'ideas', entityId: 'all' }, 'early', { permanent: true })
+  )
+  let renders = 0
+  let values = 0
+  store.subscribe(() => renders++)
+  store.subscribeValues(() => values++)
+  const snapshot = store.getSnapshot()
+  store.setValue('early', false, 'scrollTop', 42)
+  assert.equal(store.getSnapshot(), snapshot)
+  assert.equal(renders, 0)
+  assert.equal(values, 1)
+  store.restore(emptyWorkbench)
+  assert.equal(store.getValue('early', false, 'scrollTop'), 42)
+  store.setSession((session) => ({ ...session, innerFocusedId: 'early' }))
+  assert.equal(store.getValue('early', false, 'scrollTop'), 42)
+})
+
+test('queued values flush before structural close and before the current session is read', () => {
+  const store = new WorkbenchSessionStore()
+  store.setSession((session) =>
+    openTab(session, { kind: 'ideas', entityId: 'all' }, 'tab', { permanent: true })
+  )
+  store.queueValue('tab', false, 'scrollTop', 12)
+  store.queueValue('tab', false, 'scrollTop', 24)
+  assert.equal(store.getValue('tab', false, 'scrollTop'), undefined)
+  assert.equal(store.getLatestValue('tab', false, 'scrollTop'), 24)
+  assert.equal(store.getSession().tabs[0].values.scrollTop, 24)
+  store.queueValue('tab', false, 'scrollTop', 48)
+  store.setSession((session) => ({ ...session, closedTabs: session.tabs, tabs: [] }))
+  assert.equal(store.getSession().closedTabs?.[0].values.scrollTop, 48)
+})

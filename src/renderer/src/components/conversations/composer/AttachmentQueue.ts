@@ -4,6 +4,7 @@ import {
   attachmentsIssue,
   type AttachmentPolicy
 } from '../../../../../shared/attachmentPolicy.ts'
+import type { StoredAttachment } from '../../workbench/workbenchStorage.ts'
 
 export interface QueuedAttachment {
   id: string
@@ -18,9 +19,9 @@ export interface QueuedAttachment {
 export class AttachmentQueue {
   private items: QueuedAttachment[] = []
 
-  constructor(attachments: ConversationAttachment[] = []) {
-    this.items = attachments.map((attachment) => ({
-      id: crypto.randomUUID(),
+  constructor(attachments: StoredAttachment[] = []) {
+    this.items = attachments.map(({ id, attachment }) => ({
+      id,
       file: new File(
         [Uint8Array.from(atob(attachment.data), (character) => character.charCodeAt(0))],
         attachment.name,
@@ -32,6 +33,7 @@ export class AttachmentQueue {
       remainingSeconds: 0
     }))
   }
+
   private readers = new Map<string, FileReader>()
   private listeners = new Set<() => void>()
 
@@ -135,7 +137,7 @@ export class AttachmentQueue {
     this.publish(this.items.filter((item) => item.id !== id))
   }
 
-  /** Puts back files that were taken out to be sent. */
+  /** Puts files before the queued ones, when read from storage or not sent after all. */
   restore(items: QueuedAttachment[]): void {
     this.publish([...items, ...this.items])
   }

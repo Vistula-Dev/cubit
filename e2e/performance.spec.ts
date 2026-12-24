@@ -79,6 +79,7 @@ test('runtime performance telemetry and core user interactions stay within budge
   expect(startupSnapshot.startupMilestones.appReady).toBeDefined()
   expect(startupSnapshot.startupMilestones.windowCreated).toBeDefined()
   expect(startupSnapshot.startupMilestones.windowReadyToShow).toBeDefined()
+  expect(JSON.stringify(startupSnapshot)).toContain('commit.CubitApp')
   const startupMs = startupSnapshot.startupMilestones.windowReadyToShow
   expect(startupMs).toBeLessThanOrEqual(budgets.coldStartupMs.maxMs)
 

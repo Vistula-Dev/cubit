@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { useLayoutEffect, useRef, useState } from 'react'
-import { useTabGuard, useTabValue } from '../workbench/tabContext'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTabGuard, useTabDraft } from '../workbench/tabContext'
 import type { Project } from '../../../../shared/projects'
 
 // Drafts may be incomplete, so this is looser than the saved Project.
@@ -23,16 +23,35 @@ export interface ProjectEditor {
   save: () => Promise<string | null>
 }
 
+function sameDraft(a: ProjectDraft, b: ProjectDraft): boolean {
+  return (
+    a.name === b.name &&
+    a.description === b.description &&
+    a.color === b.color &&
+    a.commitInstructions === b.commitInstructions &&
+    a.standardsFiles.length === b.standardsFiles.length &&
+    a.standardsFiles.every((file, index) => file === b.standardsFiles[index]) &&
+    a.checks.length === b.checks.length &&
+    a.checks.every((check, index) => {
+      const other = b.checks[index]
+      return check.id === other.id && check.name === other.name && check.script === other.script
+    })
+  )
+}
+
 export function useProjectEditor(project: Project, onEdit: EditProject): ProjectEditor {
-  const original: ProjectDraft = {
-    name: project.name,
-    description: project.description,
-    color: project.color,
-    checks: project.checks,
-    standardsFiles: project.standardsFiles ?? [],
-    commitInstructions: project.commitInstructions
-  }
-  const [draft, setDraft] = useTabValue('project-draft', projectDraftSchema, original)
+  const original: ProjectDraft = useMemo(
+    () => ({
+      name: project.name,
+      description: project.description,
+      color: project.color,
+      checks: project.checks,
+      standardsFiles: project.standardsFiles ?? [],
+      commitInstructions: project.commitInstructions
+    }),
+    [project]
+  )
+  const [draft, setDraft] = useTabDraft('project-draft', projectDraftSchema, original)
   const current = useRef(draft)
   useLayoutEffect(() => {
     current.current = draft
@@ -54,9 +73,9 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
         script: check.script.trim()
       }))
     }
-    if (!queue.current && JSON.stringify(next) === JSON.stringify(original)) {
+    if (!queue.current && sameDraft(next, original)) {
       setError(null)
-      if (JSON.stringify(snapshot) !== JSON.stringify(next)) {
+      if (!sameDraft(snapshot, next)) {
         current.current = next
         setDraft(next)
       }
@@ -84,7 +103,7 @@ export function useProjectEditor(project: Project, onEdit: EditProject): Project
     return result
   }
   useTabGuard('project-edit', {
-    dirty: JSON.stringify(draft) !== JSON.stringify(original),
+    dirty: !sameDraft(draft, original),
     save,
     discard: () => {
       current.current = original

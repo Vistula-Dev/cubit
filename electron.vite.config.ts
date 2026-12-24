@@ -37,6 +37,8 @@ export default defineConfig({
     ]
   },
   renderer: {
+    // The regular production build of React never reports commit durations to <Profiler>.
+    resolve: { alias: { 'react-dom/client': 'react-dom/profiling' } },
     plugins: [react({ babel: { plugins: ['babel-plugin-react-compiler'] } }), tailwindcss()]
   }
 })
