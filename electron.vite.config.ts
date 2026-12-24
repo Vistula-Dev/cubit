@@ -21,9 +21,10 @@ export default defineConfig({
       {
         name: 'preload-size-budget',
         generateBundle(_, bundle) {
-          const { preloadBytes } = JSON.parse(
-            readFileSync(resolve('perf-budgets.json'), 'utf8')
-          ) as { preloadBytes: number }
+          const { bundles } = JSON.parse(readFileSync(resolve('perf-budgets.json'), 'utf8')) as {
+            bundles: { preloadJs: { maxBytes: number } }
+          }
+          const preloadBytes = bundles.preloadJs.maxBytes
           const bytes = Object.values(bundle).reduce(
             (total, output) =>
               total + (output.type === 'chunk' ? Buffer.byteLength(output.code) : 0),

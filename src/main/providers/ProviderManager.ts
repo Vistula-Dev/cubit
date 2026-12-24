@@ -14,6 +14,7 @@ import {
   type ProviderStatus
 } from '../../shared/providers.ts'
 import type { AgentRunSlot } from '../AgentRunSlot.ts'
+import type { PerformanceTracker } from '../performance/PerformanceTracker.ts'
 import type { AgentRuntimeProcess, ProviderProcess } from './AgentRuntimeProcess.ts'
 import { AntigravityProvider } from './antigravity/AntigravityProvider.ts'
 import { ClaudeCodeProvider } from './claudeCode/ClaudeCodeProvider.ts'
@@ -47,6 +48,7 @@ export class ProviderManager {
   ) as Record<ProviderId, ProviderRuntime>
   private store: ProviderStore
   private runs: AgentRunSlot
+  private readonly performance?: PerformanceTracker
   private hooks: ProviderHooks = {
     conversationActive: () => {
       throw new UserFacingError('Conversations are not connected to the providers.')
@@ -58,9 +60,10 @@ export class ProviderManager {
     codex: CodexProvider
   }
 
-  constructor(store: ProviderStore, runs: AgentRunSlot) {
+  constructor(store: ProviderStore, runs: AgentRunSlot, performance?: PerformanceTracker) {
     this.store = store
     this.runs = runs
+    this.performance = performance
     this.providers = {
       codex: new CodexProvider(this.host('codex'), () => store.credential()),
       claude: new ClaudeCodeProvider(this.host('claude')),
@@ -275,7 +278,11 @@ export class ProviderManager {
     if (!this.store.config(id).enabled) return
     const controller = new AbortController()
     runtime.controller = controller
-    const operation = this.performCheck(id, controller.signal, externalSignal)
+    this.performance?.increment(`provider.check.${id}`)
+    const run = (): Promise<void> => this.performCheck(id, controller.signal, externalSignal)
+    const operation = this.performance
+      ? this.performance.measure('provider', `provider.check.${id}`, run)
+      : run()
     runtime.operation = operation
     try {
       await operation

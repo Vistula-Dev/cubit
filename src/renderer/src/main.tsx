@@ -13,7 +13,7 @@ import {
   TextInput,
   Tooltip
 } from '@mantine/core'
-import { StrictMode } from 'react'
+import { Profiler, StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { SettingsProvider } from './components/settings/SettingsProvider'
@@ -21,8 +21,13 @@ import { GlobalNoticeHost } from './components/GlobalNoticeStack'
 import { DiagnosticNotice } from './components/diagnostics/DiagnosticNotice'
 import { installDiagnosticErrors } from './components/diagnostics/diagnosticErrors'
 import { TextContextMenu } from './components/TextContextMenu'
+import {
+  installRendererPerformanceTelemetry,
+  recordReactCommit
+} from './utils/performanceTelemetry'
 
 installDiagnosticErrors()
+installRendererPerformanceTelemetry()
 
 const theme = createTheme({
   black: 'var(--color-background)',
@@ -59,7 +64,9 @@ createRoot(document.getElementById('root')!).render(
     <MantineProvider forceColorScheme="dark" theme={theme}>
       <GlobalNoticeHost>
         <SettingsProvider>
-          <App />
+          <Profiler id="CubitApp" onRender={recordReactCommit}>
+            <App />
+          </Profiler>
           <DiagnosticNotice />
           <TextContextMenu />
         </SettingsProvider>

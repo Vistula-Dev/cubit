@@ -28,6 +28,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: pnpm build
+      - run: pnpm perf:bundles
       - name: Playwright Electron smoke test
         run: xvfb-run --auto-servernum pnpm exec playwright test --grep-invert @local-model
       - name: Upload Playwright failure artifacts
@@ -54,6 +55,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm perf:bundles
       # ConPTY redraws can arrive late, so these terminal tests may need another attempt.
       - name: Windows terminal and Agent Run tests
         run: pnpm exec playwright test e2e/terminal.spec.ts e2e/workItems.spec.ts --grep-invert @local-model --retries 2
