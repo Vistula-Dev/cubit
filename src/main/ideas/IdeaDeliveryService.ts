@@ -387,8 +387,8 @@ export class IdeaDeliveryService {
       const batch = items.map(({ id }, index) => ({ ticketId: tickets[index].id, workItemId: id }))
       return {
         ...replaceIdea(state, {
-          ...idea,
-          breakdowns: idea.breakdowns?.map((other) =>
+          ...current,
+          breakdowns: current.breakdowns?.map((other) =>
             other.id === proposal.id ? { ...other, batch } : other
           )
         }),

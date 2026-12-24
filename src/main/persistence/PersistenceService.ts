@@ -22,6 +22,7 @@ import {
   type PersistedAppState
 } from './schemas.ts'
 import { PersistenceWorkerClient } from './PersistenceWorkerClient.ts'
+import { reportUnexpectedError } from '../UserFacingError.ts'
 import type { PerformanceTracker } from '../performance/PerformanceTracker.ts'
 
 export type { PersistenceError, PersistenceResult } from './AtomicJsonFile.ts'
@@ -267,15 +268,23 @@ export class PersistenceService {
         const previous = this.lastNotified ?? target
         this.lastPersisted = target
         this.lastNotified = target
-        for (const listener of this.savedListeners) listener(target, previous)
+        for (const listener of this.savedListeners)
+          try {
+            listener(target, previous)
+          } catch (error) {
+            // The state is saved, so its waiters must still hear about it.
+            reportUnexpectedError(error)
+          }
         for (const resolve of finishedWaiters) resolve(result)
         if (this.dirty && this.pendingWaiters.length === 0) break
       } else {
-        if (this.cache === target && waiters.length > 0 && this.lastPersisted) {
+        if (waiters.length > 0) {
+          // Changes made during the write build on the one that failed, so they fail with it.
           this.cache = this.lastPersisted
-        } else if (this.cache === target && waiters.length === 0) {
-          this.dirty = true
-        }
+          this.dirty = false
+          finishedWaiters.push(...this.pendingWaiters)
+          this.pendingWaiters = []
+        } else this.dirty = true
         for (const resolve of finishedWaiters) resolve(result)
         if (!this.pendingWaiters.length) break
       }

@@ -43,6 +43,7 @@ interface ProviderHooks {
 }
 
 export class ProviderManager {
+  onChanged: () => void = () => {}
   private runtimes = Object.fromEntries(
     providerIds.map((id) => [id, newProviderRuntime(id)])
   ) as Record<ProviderId, ProviderRuntime>
@@ -134,6 +135,7 @@ export class ProviderManager {
         await this.prepareConfiguration(id, previous.providers[id], next.providers[id])
     },
     afterChange: async (previous, next) => {
+      this.onChanged()
       for (const id of changedProviders(previous, next)) await this.discover(id)
     }
   }
@@ -258,6 +260,7 @@ export class ProviderManager {
       runtime.status.health = 'unavailable'
       this.failure(runtime, 'Executable not found. Install the provider or select its executable.')
     } else if (runtime.status.health === 'unavailable') runtime.status.health = 'unchecked'
+    this.onChanged()
   }
 
   /**
@@ -284,11 +287,13 @@ export class ProviderManager {
       ? this.performance.measure('provider', `provider.check.${id}`, run)
       : run()
     runtime.operation = operation
+    this.onChanged()
     try {
       await operation
       externalSignal?.throwIfAborted()
     } finally {
       runtime.operation = undefined
+      this.onChanged()
       runtime.controller = undefined
     }
   }
@@ -363,7 +368,9 @@ export class ProviderManager {
           wasAllowanceReadRecently(runtime)
         )
           return undefined
-        return readAllowance(id, this.providers[id], runtime, signal).catch(() => undefined)
+        return readAllowance(id, this.providers[id], runtime, signal)
+          .finally(() => this.onChanged())
+          .catch(() => undefined)
       })
     )
   }
@@ -379,13 +386,16 @@ export class ProviderManager {
       },
       removeAgentCredits: () => this.store.settings.snapshot().settings['git.removeAgentCredits'],
       adopt: (process) => {
-        trackAllowance(id, runtime, process)
+        trackAllowance(id, runtime, process, () => this.onChanged())
         runtime.process = process
         runtime.status.connection = 'owned'
+        process.onBusyChanged = () => this.onChanged()
+        this.onChanged()
       },
       exited: (process) => {
         if (id === 'codex') this.hooks.codexExited()
         this.processExited(runtime, process)
+        this.onChanged()
       }
     }
   }
@@ -403,6 +413,7 @@ export class ProviderManager {
     if (!this.store.config(id).enabled || !executable || !version) return
     const update = await findProviderUpdate(id, executable, version, this.host('claude').home())
     if (runtime.status.executable === executable) runtime.update = update ?? undefined
+    this.onChanged()
   }
 
   /** Stops the provider, installs its offered CLI update the way it was installed, then reconnects. */
@@ -412,6 +423,7 @@ export class ProviderManager {
     if (!update || this.shuttingDown || runtime.operation) return
     if (this.runs.active || this.hooks.conversationActive()) {
       this.failure(runtime, 'Finish the active Run or Conversation Turn before updating.')
+      this.onChanged()
       return
     }
     // Windows locks a running executable, so the CLI must not be in use while it is replaced.
@@ -426,10 +438,12 @@ export class ProviderManager {
       }
     )
     runtime.operation = operation
+    this.onChanged()
     try {
       await operation
     } finally {
       runtime.operation = undefined
+      this.onChanged()
     }
     await this.check(id)
   }
@@ -442,6 +456,7 @@ export class ProviderManager {
     runtime.status.connection = 'stopped'
     runtime.status.health = 'unchecked'
     clearAllowance(runtime)
+    this.onChanged()
   }
 
   async shutdown(): Promise<void> {

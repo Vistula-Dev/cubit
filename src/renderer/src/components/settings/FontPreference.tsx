@@ -1,6 +1,6 @@
-import { Autocomplete, type OptionsFilter } from '@mantine/core'
+import { Autocomplete } from '@mantine/core'
 import { useState } from 'react'
-import { builtInFonts } from './fonts'
+import { fontOptions, fontOptionLimit } from './fonts'
 import { useSystemFonts } from './useSystemFonts'
 
 interface FontPreferenceProps {
@@ -18,27 +18,13 @@ export function FontPreference({
 }: FontPreferenceProps): React.JSX.Element {
   const fonts = useSystemFonts()
   const [filtering, setFiltering] = useState(false)
-  const filter: OptionsFilter = ({ options, search }) => {
-    const query = filtering ? search.toLowerCase().trim() : ''
-    return options
-      .filter((option) => 'group' in option)
-      .map((group) => ({
-        ...group,
-        items: group.items.filter((item) => item.label.toLowerCase().includes(query))
-      }))
-  }
   return (
     <Autocomplete
       id={id}
       aria-label={label}
-      data={[
-        { group: 'Built-in fonts', items: builtInFonts },
-        { group: 'System fonts', items: fonts }
-      ]}
-      filter={filter}
-      renderOption={({ option }) => (
-        <span style={{ fontFamily: JSON.stringify(option.value) }}>{option.value}</span>
-      )}
+      data={fontOptions(fonts, filtering ? value : '')}
+      filter={({ options }) => options}
+      limit={fontOptionLimit}
       value={value}
       onFocus={() => setFiltering(false)}
       onClick={() => setFiltering(false)}

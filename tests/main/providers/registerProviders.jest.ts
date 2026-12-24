@@ -34,7 +34,8 @@ beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'cubit-providers-ipc-'))
   const settings = await openSettings(directory)
   const ipc = {
-    handle: (_channel: string, handler: typeof request) => (request = handler)
+    handle: (_channel: string, handler: typeof request) => (request = handler),
+    broadcast: jest.fn()
   } as unknown as TrustedIpc
   const manager = await registerProviders(ipc, directory, settings, new AgentRunSlot())
   settings.connect(manager.settingsHooks)

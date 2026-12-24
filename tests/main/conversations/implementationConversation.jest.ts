@@ -111,6 +111,11 @@ test('implementation changes that are too large to show are reported', async () 
   )
   await fixture.git(['reset', '--', 'oversized.txt'], workspace)
   await rm(oversized)
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toEqual({
+    ok: true,
+    hasChanges: true,
+    hasDiff: true
+  })
   expect(await fixture.run({ action: 'implementationChanges', conversationId: id })).toMatchObject({
     hasChanges: true
   })

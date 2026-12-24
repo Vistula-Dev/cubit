@@ -373,6 +373,7 @@ export class AntigravityProcess extends RuntimeAdapter {
       declinedTools: new Set()
     }
     thread.turn = turn
+    this.onBusyChanged?.()
     void this.runTurn(client, thread, turn, params)
     return { id: turnId, status: 'inProgress' }
   }
@@ -455,6 +456,7 @@ export class AntigravityProcess extends RuntimeAdapter {
     errorMessage?: string
   ): void {
     thread.turn = undefined
+    this.onBusyChanged?.()
     this.clearSessionPermissions(thread.id)
     if (turn.thoughtText) {
       this.notify(thread.id, turn.id, {

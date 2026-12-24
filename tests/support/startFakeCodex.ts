@@ -8,6 +8,7 @@ type FakeScenario =
   | 'ideas'
   | 'implementation'
   | 'pullRequestSummaries'
+  | 'sandboxPolicy'
 
 interface FakeOptions {
   env?: NodeJS.ProcessEnv

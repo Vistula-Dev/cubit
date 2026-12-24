@@ -187,3 +187,65 @@ test('coalesced updates batch rapid non-critical mutations into a single disk wr
     await rm(directory, { recursive: true, force: true, maxRetries: 5 })
   }
 })
+
+test('a failed save also fails the changes made during it and leaves none of them behind', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-failed-write-'))
+  try {
+    const persistence = new PersistenceService(directory)
+    const add = (project: Project): ReturnType<PersistenceService['update']> =>
+      persistence.update((state) => ({
+        ok: true,
+        value: { ...state, projects: [...state.projects, project] }
+      }))
+    const kept = makeProject()
+    assert.equal((await add(kept)).ok, true)
+
+    // Only the first write fails.
+    context.mock.method(fs, 'open').mock.mockImplementationOnce(async () => {
+      throw new Error('locked')
+    })
+    syncBuiltinESMExports()
+    const failed = await Promise.all([add(makeProject()), add(makeProject())])
+    assert.deepEqual(
+      failed.map(({ ok }) => ok),
+      [false, false]
+    )
+
+    const retried = makeProject()
+    assert.equal((await add(retried)).ok, true)
+    const reopened = await new PersistenceService(directory).load()
+    assert.ok(reopened.ok)
+    assert.deepEqual(
+      reopened.value.projects.map(({ id }) => id),
+      [kept.id, retried.id]
+    )
+  } finally {
+    context.mock.restoreAll()
+    syncBuiltinESMExports()
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('a listener that throws neither fails a save nor hides it from the others', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-listener-'))
+  const errors = context.mock.method(console, 'error', () => undefined)
+  try {
+    const persistence = new PersistenceService(directory)
+    let heard = 0
+    persistence.onSaved(() => {
+      throw new Error('Window is gone.')
+    })
+    persistence.onSaved(() => {
+      heard++
+    })
+    const saved = await persistence.update((state) => ({
+      ok: true,
+      value: { ...state, projects: [makeProject()] }
+    }))
+    assert.equal(saved.ok, true)
+    assert.equal(heard, 1)
+    assert.equal(errors.mock.callCount(), 1)
+  } finally {
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  }
+})

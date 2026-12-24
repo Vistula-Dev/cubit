@@ -6,6 +6,7 @@ import { workbenchCommands } from '../components/workbench/WorkbenchCommands'
 import type { TerminalScope } from '../../../shared/terminal'
 import {
   SupportingPanelContext,
+  SupportingPanelVisible,
   type SupportingPanelSection
 } from '../components/workbench/supportingPanelContext'
 import { PanelResizeHandles } from './PanelResizeHandles'
@@ -166,7 +167,7 @@ export function WorkbenchLayout({
             {children}
           </section>
           <SupportingPanel column={editorColumn + 1} hidden={!panels.support.open}>
-            {tabs}
+            <SupportingPanelVisible value={panels.support.open}>{tabs}</SupportingPanelVisible>
           </SupportingPanel>
           <TerminalRow terminal={panels.terminal} scope={terminalScope} column={editorColumn} />
           <PanelResizeHandles panels={panels} layout={layout} />

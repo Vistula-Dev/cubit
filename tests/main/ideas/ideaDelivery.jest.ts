@@ -185,6 +185,27 @@ test('separate exact revision reviews precede one atomic repeat-safe batch and r
   expect((await state()).workItems).toHaveLength(1)
 })
 
+test('creating Work Items keeps a specification draft that was saved in the meantime', async () => {
+  let idea = await savedBreakdown(await reviewedIdea())
+  idea = await request({
+    action: 'reviewBreakdown',
+    ideaId: idea.id,
+    breakdownId: idea.breakdowns![0].id
+  })
+  const { content } = idea.revisions[0]
+  jest.spyOn(conversations.ideaAgents, 'captureExecutionMethods').mockImplementation(async () => {
+    await persistence.update((s) => ({
+      ok: true,
+      value: { ...s, ideas: s.ideas.map((i) => ({ ...i, generatedSpecification: { content } })) }
+    }))
+    return methods
+  })
+  expect(await createBatch(idea)).toMatchObject({ ok: true })
+  const saved = (await state()).ideas.find(({ id }) => id === idea.id)
+  expect(saved?.generatedSpecification?.content).toEqual(content)
+  expect(saved?.breakdowns?.[0].batch).toHaveLength(1)
+})
+
 test('stale reviews, invalid graphs, uncovered scope, and incompatible attachment cannot create work', async () => {
   let idea = await reviewedIdea()
   const invalid = breakdown(idea)

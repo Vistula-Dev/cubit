@@ -206,7 +206,10 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       content: turnContent(params.input),
       structuredOutput: Boolean(params.outputSchema),
       emit: (message) => {
-        if (message.method === 'turn/completed') thread.turn = undefined
+        if (message.method === 'turn/completed') {
+          thread.turn = undefined
+          this.onBusyChanged?.()
+        }
         return this.emit(message)
       },
       onSessionStarted: () => {
@@ -216,6 +219,7 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
     })
     this.runningTurns.add(turn)
     thread.turn = turn
+    this.onBusyChanged?.()
     return { id: turn.id, status: 'inProgress' }
   }
 }

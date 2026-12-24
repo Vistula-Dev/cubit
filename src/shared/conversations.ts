@@ -336,6 +336,7 @@ export const conversationRequestSchema = z.union([
   z.object({ action: z.literal('generateReviewChanges'), conversationId: id }).strict(),
   z.object({ action: z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
   z.object({ action: z.literal('implementationChanges'), conversationId: id }).strict(),
+  z.object({ action: z.literal('implementationStatus'), conversationId: id }).strict(),
   z.object({ action: z.literal('promote'), conversationId: id, turnId: id }).strict(),
   z
     .object({
@@ -409,6 +410,7 @@ const conversationReplies = {
     gitContext: { gitContext: conversationGitContextSchema },
     acceptPlan: { ...openConversation, implementationTargetRequired: z.boolean() },
     implementationChanges: { diff: z.string().max(10_000_000), hasChanges: z.boolean() },
+    implementationStatus: { hasChanges: z.boolean(), hasDiff: z.boolean() },
     generateReviewChanges: { implementationChangePrompt: prompt },
     read: { conversation: conversationSchema.nullable() },
     startPlanning: openConversation,

@@ -60,6 +60,16 @@ function createPullRequest(state: FakeGitHubState): PullRequest {
   return created
 }
 
+/** Answers the only GraphQL query that the tests need. */
+function pullRequestStates({ pullRequests }: FakeGitHubState): Record<string, unknown> {
+  return Object.fromEntries(
+    pullRequests.map(({ number, state, merged_at }) => [
+      `pr${number}`,
+      { number, state: merged_at ? 'MERGED' : state.toUpperCase() }
+    ])
+  )
+}
+
 /** The API response, or undefined when GitHub has no such resource. */
 function answer(state: FakeGitHubState, method: string, url: URL): unknown {
   const { repository } = state
@@ -67,6 +77,7 @@ function answer(state: FakeGitHubState, method: string, url: URL): unknown {
     return { id: 7, login: 'alex', avatar_url: 'https://github.com/alex.png' }
   if (url.pathname === '/search/issues')
     return { total_count: state.issues.length, incomplete_results: false, items: state.issues }
+  if (url.pathname === '/graphql') return { data: { repository: pullRequestStates(state) } }
   const root = [
     `/repos/${repository.owner.login}/${repository.name}`,
     `/repositories/${repository.id}`
@@ -116,7 +127,8 @@ if (isGitHubCli) {
       process.stderr.write(`gh: Not Found: ${method} ${path} (HTTP 404)\n`)
       process.exit(1)
     }
-    if (method !== 'GET') writeFileSync(statePath, JSON.stringify(state))
+    // A query changes nothing, and writing its state back could undo a newer change.
+    if (method !== 'GET' && path !== 'graphql') writeFileSync(statePath, JSON.stringify(state))
     writeFileSync(1, JSON.stringify(args.includes('--slurp') ? [result] : result))
   }
   process.exit(0)
