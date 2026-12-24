@@ -149,33 +149,16 @@ export class WorkItemRuns {
 
   /** Fails the Runs that were working when the application closed. */
   async recoverInterrupted(interruptedRunIds: ReadonlySet<string>): Promise<void> {
-    const wasInterrupted = (run: Run): boolean =>
-      run.status === 'starting' || (run.status === 'active' && interruptedRunIds.has(run.id))
     const finishedAt = new Date().toISOString()
-    const recover = (run: Run): Run =>
-      wasInterrupted(run) ? { ...run, status: 'failed', finishedAt } : run
-    await this.store.update((state) => ({
-      ...state,
-      workItems: state.workItems.map((item) => {
-        const interrupted = item.implementationRuns.find(wasInterrupted)
-        const recovered = {
-          ...item,
-          reviewRuns: item.reviewRuns.map(recover),
-          implementationRuns: item.implementationRuns.map(recover)
-        }
-        return interrupted
-          ? appendToTimeline(recovered, {
-              agentRunId: interrupted.id,
-              type: 'implementation_error',
-              description: 'Run failed after application restart.',
-              payload: {
-                message: 'Run interrupted by application restart.',
-                terminal: true
-              }
-            })
-          : recovered
+    await this.store.update((state) => {
+      let changed = false
+      const workItems = state.workItems.map((item) => {
+        const recovered = recoverInterruptedWorkItem(item, interruptedRunIds, finishedAt)
+        if (recovered !== item) changed = true
+        return recovered
       })
-    }))
+      return changed ? { ...state, workItems } : state
+    })
   }
 
   private async fail(workItemId: string, runId: string, message: string): Promise<void> {
@@ -228,6 +211,40 @@ export class WorkItemRuns {
         }
       })
   }
+}
+
+/** Fails any Runs on one Work Item that were working when the application closed. */
+export function recoverInterruptedWorkItem(
+  item: WorkItemData,
+  interruptedRunIds: ReadonlySet<string>,
+  finishedAt = new Date().toISOString()
+): WorkItemData {
+  const wasInterrupted = (run: Run): boolean =>
+    run.status === 'starting' || (run.status === 'active' && interruptedRunIds.has(run.id))
+  const hasInterruptedReview = item.reviewRuns.some(wasInterrupted)
+  const interruptedImplementation = item.implementationRuns.find(wasInterrupted)
+  if (!hasInterruptedReview && !interruptedImplementation) return item
+
+  const recover = (run: Run): Run =>
+    wasInterrupted(run) ? { ...run, status: 'failed', finishedAt } : run
+  const recovered: WorkItemData = {
+    ...item,
+    reviewRuns: hasInterruptedReview ? item.reviewRuns.map(recover) : item.reviewRuns,
+    implementationRuns: interruptedImplementation
+      ? item.implementationRuns.map(recover)
+      : item.implementationRuns
+  }
+  return interruptedImplementation
+    ? appendToTimeline(recovered, {
+        agentRunId: interruptedImplementation.id,
+        type: 'implementation_error',
+        description: 'Run failed after application restart.',
+        payload: {
+          message: 'Run interrupted by application restart.',
+          terminal: true
+        }
+      })
+    : recovered
 }
 
 /** A Run that may write to the Work Item Workspace without asking. */
