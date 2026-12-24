@@ -69,8 +69,10 @@ requests `gh auth token` or stores CLI credentials.
 
 PR creation checks for an existing PR before creating one and reconciles an uncertain response
 before retrying. Linked PR state refreshes on opening, focus, manually, and every minute while
-the view is visible. A failed PR refresh retains its last saved result and timestamp. GitHub
-remains authoritative for PR state. Accepted implementation enters Review; detecting a merged PR
+the view is visible. While any tab of a Project is open and the window is visible, one request every
+45 seconds, and on focus, also checks all its linked PRs that are not merged, so merges on GitHub
+complete their Work Items with only the board open. A merge from Cubit completes the Work Item right away. A failed PR
+refresh retains its last saved result and timestamp. GitHub remains authoritative for PR state. Accepted implementation enters Review; detecting a merged PR
 records Pull Request Merged and Task Completed and moves the Work Item to Completed. Pushes, PR
 creation, draft/review transitions, and closure are recorded in the Work Item timeline. Repeated
 refreshes do not duplicate events. Closing a PR without merging leaves the Work Item in Review.

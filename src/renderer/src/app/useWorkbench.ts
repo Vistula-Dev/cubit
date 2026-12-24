@@ -76,12 +76,11 @@ export function useWorkbench(): Workbench {
   return { projects, ideas, conversations, tabs, ready }
 }
 
-/** The Project and Work Item that the focused tab belongs to. */
-export function activeContext({ projects, conversations, tabs }: Workbench): ActiveContext {
-  const { session } = tabs
-  const tab = session.tabs.find(({ id }) => id === activeTabId(session))
-  if (!tab) return {}
-  const { content } = tab
+/** The Project and Work Item that a tab belongs to. */
+function tabContext(
+  { content }: WorkbenchTab,
+  { projects, conversations }: Workbench
+): Pick<ActiveContext, 'project' | 'workItem'> {
   const conversation =
     content.kind === 'conversation'
       ? conversations.conversations.find(({ id }) => id === content.entityId)
@@ -94,12 +93,27 @@ export function activeContext({ projects, conversations, tabs }: Workbench): Act
       : content.kind === 'conversation'
         ? content.projectId
         : workItem?.projectId
+  return { workItem, project: projects.projects.find(({ id }) => id === projectId) }
+}
+
+/** The Project and Work Item that the focused tab belongs to. */
+export function activeContext(workbench: Workbench): ActiveContext {
+  const { session } = workbench.tabs
+  const tab = session.tabs.find(({ id }) => id === activeTabId(session))
+  if (!tab) return {}
   return {
     tab,
     viewId: tab.innerView && session.innerFocusedId === tab.id ? `${tab.id}:inner` : tab.id,
-    workItem,
-    project: projects.projects.find(({ id }) => id === projectId)
+    ...tabContext(tab, workbench)
   }
+}
+
+/** The Projects that any open tab belongs to, each once. */
+export function openProjectIds(workbench: Workbench): string[] {
+  const ids = workbench.tabs.session.tabs.flatMap(
+    (tab) => tabContext(tab, workbench).project?.id ?? []
+  )
+  return [...new Set(ids)]
 }
 
 export function tabTitle({ content }: WorkbenchTab, workbench: Workbench): string {

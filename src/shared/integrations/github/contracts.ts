@@ -119,6 +119,7 @@ export const githubPullRequestRequestSchema = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('unbind'), projectId: z.uuid() }).strict(),
+  z.object({ action: z.literal('syncProject'), projectId: z.uuid() }).strict(),
   z
     .object({ action: z.literal('syncWorkItem'), projectId: z.uuid(), workItemId: z.uuid() })
     .strict(),
@@ -211,6 +212,7 @@ const githubReplies = {
       mergeOptions: githubMergeOptionsSchema
     },
     bind: { binding: githubBindingSchema },
+    syncProject: {},
     syncWorkItem: {
       connected: z.boolean(),
       branch: z.string().nullable(),

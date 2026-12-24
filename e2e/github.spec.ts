@@ -942,6 +942,86 @@ test('GitHub branch status follows the remote branch in the main window and side
   expect(git(bare, 'rev-parse', `refs/heads/${branch}`)).toBe(published)
 })
 
+/** Lets IntersectionObserver tell views that they are hidden, after which they send no requests. */
+async function hiddenViewsStop(): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  )
+}
+
+test('a merge on GitHub completes the Work Item with only the board open', async () => {
+  test.setTimeout(60_000)
+  const repository = await createRepository({ 'README.md': 'Example\n' })
+  const bare = connectGitHubRemote(repository, 'octocat/repo', ['main', 'dev'])
+  await createWorkItem('Merged elsewhere', repository)
+  await closeApp()
+  const sha = await acceptImplementation({ 'README.md': 'Changed\n' }, 'Change')
+  await launchApp()
+  const pullRequest: FakeGitHubState['pullRequests'][number] = {
+    node_id: 'PR_node42',
+    number: 42,
+    title: 'Change',
+    body: '',
+    html_url: 'https://github.com/octocat/repo/pull/42',
+    state: 'open',
+    draft: false,
+    merged_at: null,
+    head: { ref: '', sha, repo: { id: 5 } },
+    base: { ref: 'dev', repo: { id: 5 } }
+  }
+  await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await expect(
+    page.getByRole('main').getByRole('region', { name: 'Work Item GitHub', exact: true })
+  ).toBeHidden()
+  await hiddenViewsStop()
+  await installFakeGitHub(app!, { ...emptyGitHub, bare })
+  const branch = await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    return state.workItems[0].workspace!.branch
+  })
+  pullRequest.head.ref = branch
+  await changeFakeGitHub((state) => state.pullRequests.push(pullRequest))
+  await page.evaluate(async () => {
+    const state = await window.api.projects.request({ action: 'state' })
+    if (!state.ok) throw new Error(state.error)
+    const projectId = state.projects[0].id
+    const { github } = window.api.integrations
+    const bound = await github.request({
+      action: 'bind',
+      projectId,
+      remote: 'origin',
+      baseBranch: 'dev',
+      mergeMethod: 'squash',
+      autoMerge: false
+    })
+    if (!bound.ok) throw new Error(bound.error)
+    const linked = await github.request({
+      action: 'linkPullRequest',
+      projectId,
+      workItemId: state.workItems[0].id,
+      number: 42
+    })
+    if (!linked.ok) throw new Error(linked.error)
+  })
+  const completions = (): Promise<number> =>
+    page.evaluate(async () => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) throw new Error(state.error)
+      return state.workItems[0].timeline.filter(({ type }) => type === 'task_completed').length
+    })
+  expect(await completions()).toBe(0)
+  await changeFakeGitHub(({ pullRequests: [pr] }) => {
+    pr.state = 'closed'
+    pr.merged_at = new Date().toISOString()
+  })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect.poll(completions, { timeout: 15_000 }).toBe(1)
+})
+
 test('GitHub shows a running and a failed automatic branch publication in both views', async () => {
   // Automatic publication starts with an implementation, so its two brief states are given here.
   await app!.evaluate(({ ipcMain }) => {
@@ -1017,13 +1097,7 @@ test('GitHub hidden task views stop background requests and visible views poll a
     }))
   await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
   await expect(publication).toBeHidden()
-  // Let IntersectionObserver deliver the hidden-view notification before advancing timers.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-      )
-  )
+  await hiddenViewsStop()
   const hidden = await counts()
   await page.clock.runFor(120000)
   expect(await counts()).toEqual(hidden)
