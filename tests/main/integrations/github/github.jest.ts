@@ -359,6 +359,17 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
     base: { ref: 'main', repo: { id: 5 } }
   })
   const graphql = (query: string): unknown => {
+    const numbers = [...query.matchAll(/pullRequest\(number: (\d+)\)/g)].map(([, number]) => number)
+    if (numbers.length) {
+      const state = pr?.merged_at ? 'MERGED' : String(pr?.state).toUpperCase()
+      return {
+        data: {
+          repository: Object.fromEntries(
+            numbers.map((number) => [`pr${number}`, { number: Number(number), state }])
+          )
+        }
+      }
+    }
     if (query.includes('viewerMergeBodyText'))
       return {
         data: {
@@ -1172,6 +1183,80 @@ test('Merge uses GitHub’s message without agent credits, pins the head, and co
     }
   })
   expect(await timelineTypes(f, 2)).toEqual(['pull_request_merged', 'task_completed'])
+})
+
+test('a merge completes the Work Item once although GitHub still reports the PR as open', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const open = { ...f.remotePr(), draft: false, mergeable_state: 'clean' }
+  f.setPr(open)
+  await f.service.request({ action: 'linkPullRequest', number: 42, ...context })
+  const api = f.client.api.bind(f.client)
+  jest.spyOn(f.client, 'api').mockImplementation(async (path, schema, body, method) => {
+    const reply = await api(path, schema, body, method)
+    if (path.endsWith('/merge')) f.setPr(open)
+    return reply
+  })
+  expect(
+    await f.service.request({
+      action: 'mergePullRequest',
+      ...context,
+      method: 'squash',
+      headCommit: f.head
+    })
+  ).toMatchObject({ ok: true, pullRequest: { state: 'merged' } })
+  expect(await timelineTypes(f, 2)).toEqual(['pull_request_merged', 'task_completed'])
+  expect(await f.service.request({ action: 'syncWorkItem', ...context })).toMatchObject({
+    ok: true,
+    pullRequest: { state: 'merged' }
+  })
+  f.setPr({ ...open, state: 'closed', merged_at: new Date().toISOString() })
+  await f.service.request({ action: 'syncWorkItem', ...context })
+  expect(await timelineTypes(f, 2)).toEqual(['pull_request_merged', 'task_completed'])
+})
+
+test('a Project check finds merges with one request for all open PRs and records them once', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const request = { action: 'syncProject', projectId: f.projectId } as const
+  const api = jest.spyOn(f.client, 'api')
+  expect(await f.service.request(request)).toEqual({ ok: true })
+  expect(api).not.toHaveBeenCalled()
+
+  f.setPr({ ...f.remotePr(), draft: false })
+  await f.service.request({ action: 'linkPullRequest', number: 42, ...context })
+  // Further cards with an open pull request.
+  const others = [43, 44].map((number) => ({ id: randomUUID(), number }))
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: [
+        ...state.workItems,
+        ...others.map(({ id }) => ({ ...state.workItems[0], id, workspace: null }))
+      ]
+    }
+  }))
+  await f.store.update((state) => {
+    const link = state.workItems[f.workItemId]
+    const added = others.map(({ id, number }) => [
+      id,
+      { ...link, number, cached: { ...link.cached!, number } }
+    ])
+    return { ...state, workItems: { ...state.workItems, ...Object.fromEntries(added) } }
+  })
+  api.mockClear()
+  expect(await f.service.request(request)).toEqual({ ok: true })
+  expect(api.mock.calls.map(([path]) => path)).toEqual(['graphql'])
+
+  f.setPr({ ...f.remotePr(), draft: false, state: 'closed', merged_at: new Date().toISOString() })
+  await Promise.all([f.service.request(request), f.service.request(request)])
+  await f.service.request(request)
+  const state = await f.persistence.load()
+  if (!state.ok) throw new Error('Missing state')
+  const { timeline } = state.value.workItems.find(({ id }) => id === f.workItemId)!
+  expect(getWorkItemLifecycle(timeline)).toBe('completed')
+  expect(timeline.filter(({ type }) => type === 'task_completed')).toHaveLength(1)
 })
 
 test('Merge keeps GitHub’s message when credit removal is off and rejects disallowed methods', async () => {

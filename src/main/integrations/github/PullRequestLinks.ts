@@ -92,6 +92,22 @@ export class PullRequestLinks {
     return { item, binding, linked, state }
   }
 
+  /** The Work Items of a connected Project whose pull request was open when last seen. */
+  async open(projectId: string): Promise<{ workItemId: string; number: number }[]> {
+    const { projects, workItems } = await this.store.read()
+    const binding = projects[projectId]
+    if (!binding) return []
+    return (await this.saved.state()).workItems.flatMap((item) => {
+      const link = workItems[item.id]
+      return item.projectId === projectId &&
+        link?.projectId === projectId &&
+        link.repositoryId === binding.repositoryId &&
+        link.cached?.state === 'open'
+        ? [{ workItemId: item.id, number: link.number }]
+        : []
+    })
+  }
+
   /** Reads one pull request, which also says whether it can merge. Lists leave that out. */
   async read(binding: GitHubBinding, branch: string, number: number): Promise<RemotePullRequest> {
     const pr = await this.client.api(
@@ -129,22 +145,33 @@ export class PullRequestLinks {
     binding: GitHubBinding,
     pr: RemotePullRequest
   ): Promise<GitHubPullRequest> {
-    const cached = describePullRequest(pr)
+    let cached = describePullRequest(pr)
     await this.record(request, ({ timeline }) =>
       pullRequestTimelineEntries(timeline, binding.repositoryId, cached)
     )
-    await this.store.update((state) => ({
-      ...state,
-      workItems: {
-        ...state.workItems,
-        [request.workItemId]: {
-          projectId: request.projectId,
-          repositoryId: binding.repositoryId,
-          number: pr.number,
-          cached
+    await this.store.update((state) => {
+      const previous = state.workItems[request.workItemId]
+      // A merge is final, so a later answer that says otherwise is out of date.
+      if (
+        previous?.cached?.state === 'merged' &&
+        previous.repositoryId === binding.repositoryId &&
+        previous.number === pr.number &&
+        cached.state !== 'merged'
+      )
+        cached = previous.cached
+      return {
+        ...state,
+        workItems: {
+          ...state.workItems,
+          [request.workItemId]: {
+            projectId: request.projectId,
+            repositoryId: binding.repositoryId,
+            number: pr.number,
+            cached
+          }
         }
       }
-    }))
+    })
     return cached
   }
 

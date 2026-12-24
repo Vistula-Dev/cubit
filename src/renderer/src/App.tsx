@@ -10,6 +10,7 @@ import { NewProjectModal } from './components/projects/NewProjectModal'
 import type { SupportingPanelSection } from './components/workbench/supportingPanelContext'
 import {
   activeContext,
+  openProjectIds,
   tabTitle,
   useIdeaSections,
   useWorkbench,
@@ -25,6 +26,7 @@ import { WorkbenchRecordsContext } from './components/workbench/workbenchRecords
 import { workbenchSupportingSections } from './app/workbenchSupportingSections'
 import { WorkbenchTabContent } from './app/WorkbenchTabContent'
 import { UnsavedTabModal } from './components/workbench/UnsavedTabModal'
+import { GitHubProjectSync } from './integrations/github/GitHubProjectSync'
 import { TaskSourceNotices } from './integrations/taskSources/TaskSourceNotices'
 import { TaskSourceContext } from './integrations/taskSources/taskSourceContext'
 import { activeTabId } from './models/workbenchTabs'
@@ -143,6 +145,7 @@ export default function App(): React.JSX.Element {
       />
       <UnsavedTabModal tabs={tabs} />
       <WorkbenchNotices workbench={workbench} />
+      <GitHubProjectSync projectIds={openProjectIds(workbench)} />
       <ModelRecommendationPrompt />
     </WorkbenchRecordsContext.Provider>
   )

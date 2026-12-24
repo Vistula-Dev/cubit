@@ -41,6 +41,15 @@ export interface PullRequestOptions {
   summarize: (input: PullRequestSummaryInput) => Promise<PullRequestSummaries>
 }
 
+const pullRequestStatesSchema = z.object({
+  data: z.object({
+    repository: z.record(
+      z.string(),
+      z.object({ number: z.number(), state: z.enum(['OPEN', 'CLOSED', 'MERGED']) })
+    )
+  })
+})
+
 /** Publishes the accepted work of Work Items and follows their pull requests. */
 export class GitHubPullRequests {
   private readonly store: GitHubStore
@@ -162,6 +171,34 @@ export class GitHubPullRequests {
         pullRequest: linked?.cached ?? null
       }
     }
+  }
+
+  /** Finds the open pull requests of a Project that were merged or closed, in one request. */
+  async syncProject(projectId: string): Promise<GitHubReply<'syncProject'>> {
+    const open = await this.links.open(projectId)
+    if (!open.length) return { ok: true }
+    const binding = await this.connection.binding(projectId)
+    const numbers = new Set(open.map(({ number }) => number))
+    const fields = [...numbers].map(
+      (number) => `pr${number}: pullRequest(number: ${number}) { number state }`
+    )
+    const { data } = await this.client.api('graphql', pullRequestStatesSchema, {
+      query: `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { ${fields.join(' ')} }
+}`,
+      variables: { owner: binding.owner, name: binding.repository }
+    })
+    const finished = new Set(
+      Object.values(data.repository)
+        .filter(({ state }) => state !== 'OPEN')
+        .map(({ number }) => number)
+    )
+    await Promise.all(
+      open
+        .filter(({ number }) => finished.has(number))
+        .map(({ workItemId }) => this.sync({ action: 'syncWorkItem', projectId, workItemId }))
+    )
+    return { ok: true }
   }
 
   /** Refuses to publish anything but the clean, accepted and reviewed state of a branch. */
@@ -323,13 +360,14 @@ export class GitHubPullRequests {
     const created = await this.createPullRequest(request, binding)
     const pullRequest = await this.links.save(request, binding, created)
     if (!autoMerge) return { ok: true, pullRequest }
+    let merged: RemotePullRequest | undefined
     try {
-      await this.merging.enableAutoMerge(binding, branch, created)
+      ;({ merged } = await this.merging.enableAutoMerge(binding, branch, created))
     } catch (error) {
       const reason = userMessage(error, 'Enable it from the pull request.')
       return { ok: true, pullRequest, message: `Created without auto-merge. ${reason}` }
     }
-    const current = await this.links.read(binding, branch, created.number)
+    const current = merged ?? (await this.links.read(binding, branch, created.number))
     return { ok: true, pullRequest: await this.links.save(request, binding, current) }
   }
 
