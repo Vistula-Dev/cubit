@@ -91,7 +91,7 @@ test('DiagnosticService includes performance telemetry snapshot inside captured 
     const tracker = new PerformanceTracker({ logSlowEvents: false })
     tracker.markStartup('appReady')
     tracker.recordMain('ipc', 'projects:request.state', 12)
-    const persistence = new PersistenceService(dir, undefined, tracker)
+    const persistence = new PersistenceService(dir, undefined, { performance: tracker })
     const diagnostics = new DiagnosticService(
       dir,
       persistence,
@@ -103,7 +103,7 @@ test('DiagnosticService includes performance telemetry snapshot inside captured 
     await diagnostics.capture('app-error', 'Simulated error for perf evidence check')
     const summary = diagnostics.snapshot().reports[0]
     assert.ok(summary)
-    const report = diagnostics.report(summary.id)
+    const report = await diagnostics.report(summary.id)
     const evidence = report.evidence as {
       performance?: {
         startupMilestones: Record<string, number>

@@ -1,9 +1,42 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
+import { SavedState } from '../../../src/main/persistence/SavedState.ts'
+import {
+  projectSchema,
+  workItemSchema,
+  type Project,
+  type WorkItemData
+} from '../../../src/shared/projects.ts'
+import { createWorkItemTimelineEntry } from '../../../src/shared/workItems/workItemTimeline.ts'
+
+function makeProject(id = randomUUID(), name = 'Project'): Project {
+  return projectSchema.parse({
+    id,
+    name,
+    description: '',
+    color: 'var(--color-project-1)',
+    repositoryLocation: process.cwd()
+  })
+}
+
+function makeWorkItem(projectId: string, name = 'Task'): WorkItemData {
+  return workItemSchema.parse({
+    id: randomUUID(),
+    projectId,
+    name,
+    description: '',
+    assistanceMode: true,
+    ordering: 0,
+    timeline: [createWorkItemTimelineEntry({ type: 'work_item_created', description: 'Created.' })]
+  })
+}
 
 // Windows refuses to replace a file that is being read.
 test('saves succeed while the state is read constantly', async () => {
@@ -11,18 +44,146 @@ test('saves succeed while the state is read constantly', async () => {
   const persistence = new PersistenceService(directory)
   let saving = true
   const readConstantly = async (): Promise<void> => {
-    while (saving) assert.equal((await persistence.load()).ok, true)
+    while (saving) {
+      assert.equal((await persistence.load()).ok, true)
+      await new Promise(setImmediate)
+    }
   }
   try {
     const readers = Array.from({ length: 8 }, readConstantly)
     const saves: boolean[] = []
+    const project = makeProject()
     for (let save = 0; save < 20; save++)
-      saves.push((await persistence.update((state) => ({ ok: true, value: state }))).ok)
+      saves.push(
+        (
+          await persistence.update((state) => ({
+            ok: true,
+            value: { ...state, projects: [{ ...project, name: `Project ${save}` }] }
+          }))
+        ).ok
+      )
     saving = false
     await Promise.all(readers)
     assert.deepEqual(new Set(saves), new Set([true]))
   } finally {
     saving = false
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('serves load and SavedState reads from memory with zero disk reads after initial load and isolates caller mutations', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-cache-reads-'))
+  try {
+    const writer = new PersistenceService(directory)
+    const project = makeProject()
+    const item = makeWorkItem(project.id, 'Cached item')
+    assert.equal(
+      (
+        await writer.update((state) => ({
+          ok: true,
+          value: { ...state, projects: [project], workItems: [item] }
+        }))
+      ).ok,
+      true
+    )
+
+    const reader = new PersistenceService(directory)
+    const store = new SavedState(reader)
+    const readSpy = context.mock.method(fs, 'readFile')
+    syncBuiltinESMExports()
+
+    const first = await reader.load()
+    assert.equal(first.ok, true)
+    assert.equal(readSpy.mock.callCount(), 1)
+
+    // Mutating the returned object must not corrupt the cached state.
+    if (first.ok) first.value.workItems[0].name = 'Mutated externally'
+
+    const second = await store.state()
+    const loadedItem = await store.item(item.id)
+    const loadedProject = await store.project(project.id)
+    assert.equal(readSpy.mock.callCount(), 1)
+    assert.equal(second.workItems[0].name, 'Cached item')
+    assert.equal(loadedItem.name, 'Cached item')
+    assert.equal(loadedProject.id, project.id)
+  } finally {
+    context.mock.restoreAll()
+    syncBuiltinESMExports()
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('no-op update and SavedState.updateItem perform zero disk writes and zero onSaved broadcasts', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-noop-writes-'))
+  try {
+    const persistence = new PersistenceService(directory)
+    const store = new SavedState(persistence)
+    const project = makeProject()
+    const item = makeWorkItem(project.id, 'Stable item')
+    await store.update((state) => ({ ...state, projects: [project], workItems: [item] }))
+
+    let broadcasts = 0
+    persistence.onSaved(() => {
+      broadcasts++
+    })
+    const renameSpy = context.mock.method(fs, 'rename')
+    syncBuiltinESMExports()
+
+    await persistence.update((state) => ({ ok: true, value: state }))
+    await persistence.update((state) => ({
+      ok: true,
+      value: { ...state, workItems: state.workItems.slice() }
+    }))
+    await store.updateItem(item.id, (current) => current)
+    await store.updateItem(randomUUID(), (current) => ({ ...current, name: 'Missing' }))
+
+    assert.equal(renameSpy.mock.callCount(), 0)
+    assert.equal(broadcasts, 0)
+  } finally {
+    context.mock.restoreAll()
+    syncBuiltinESMExports()
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 })
+  }
+})
+
+test('coalesced updates batch rapid non-critical mutations into a single disk write on flush', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-coalesce-writes-'))
+  try {
+    const persistence = new PersistenceService(directory, undefined, { coalesceMs: 500 })
+    const project = makeProject()
+    assert.equal((await persistence.load()).ok, true)
+
+    const renameSpy = context.mock.method(fs, 'rename')
+    syncBuiltinESMExports()
+
+    for (let i = 0; i < 5; i++) {
+      const result = await persistence.update(
+        (state) => ({
+          ok: true,
+          value: { ...state, projects: [{ ...project, name: `Rev ${i}` }] }
+        }),
+        { coalesce: true }
+      )
+      assert.equal(result.ok, true)
+    }
+
+    // Cache immediately reflects the latest state before disk flush.
+    const cached = await persistence.load()
+    assert.equal(cached.ok, true)
+    if (cached.ok) assert.equal(cached.value.projects[0].name, 'Rev 4')
+    assert.equal(renameSpy.mock.callCount(), 0)
+
+    const flushed = await persistence.flush()
+    assert.equal(flushed.ok, true)
+    assert.equal(renameSpy.mock.callCount(), 1)
+
+    const persisted = JSON.parse(
+      await readFile(join(directory, 'persistence', 'app-state.json'), 'utf8')
+    )
+    assert.equal(persisted.projects[0].name, 'Rev 4')
+  } finally {
+    context.mock.restoreAll()
+    syncBuiltinESMExports()
     await rm(directory, { recursive: true, force: true, maxRetries: 5 })
   }
 })

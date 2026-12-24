@@ -13,6 +13,7 @@ export interface PersistenceWorkerRequest {
   id: number
   action: PersistenceWorkerAction
   document: AppStateDocument
+  skipValidation?: boolean
 }
 
 export interface PersistenceWorkerResponse {

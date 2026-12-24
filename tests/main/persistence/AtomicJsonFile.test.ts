@@ -99,3 +99,44 @@ test(
     }
   }
 )
+
+test('skips re-reading and re-parsing the existing file on subsequent writes while catching external edits', async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-atomic-noread-'))
+  const schemaVersion = { major: 1, minor: 1 }
+  const schema = z.object({
+    schemaVersion: z.object({ major: z.number(), minor: z.number() }),
+    savedAt: z.iso.datetime().optional(),
+    count: z.number()
+  })
+  const file = new AtomicJsonFile(directory, 'state.json', schema, schemaVersion)
+  const filePath = join(directory, 'state.json')
+  try {
+    assert.equal((await file.read({ schemaVersion, count: 0 })).ok, true)
+
+    const readSpy = context.mock.method(fs, 'readFile')
+    syncBuiltinESMExports()
+
+    assert.equal((await file.write({ schemaVersion, count: 1 })).ok, true)
+    assert.equal((await file.write({ schemaVersion, count: 2 })).ok, true)
+    assert.equal((await file.write({ schemaVersion, count: 3 }, { skipValidation: true })).ok, true)
+    assert.equal(readSpy.mock.callCount(), 0)
+
+    // External incompatible write changes file size/mtime and is still caught.
+    await writeFile(
+      filePath,
+      JSON.stringify({
+        schemaVersion: { major: 99, minor: 0 },
+        count: 999,
+        extra: 'external-modification'
+      })
+    )
+    const refused = await file.write({ schemaVersion, count: 4 })
+    assert.equal(refused.ok, false)
+    if (!refused.ok) assert.equal(refused.error.code, 'incompatible')
+    assert.equal(readSpy.mock.callCount(), 1)
+  } finally {
+    context.mock.restoreAll()
+    syncBuiltinESMExports()
+    await rm(directory, { recursive: true, force: true })
+  }
+})

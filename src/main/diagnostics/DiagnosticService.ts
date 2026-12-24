@@ -1,7 +1,7 @@
 import { errorCode } from '../errorCode.ts'
 import { UserFacingError } from '../UserFacingError.ts'
 import { randomUUID } from 'node:crypto'
-import { readFileSync, rmSync } from 'node:fs'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import {
@@ -16,17 +16,27 @@ import { SavedState } from '../persistence/SavedState.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import type { PersistedAppState } from '../persistence/schemas.ts'
 import type { PerformanceSnapshot } from '../../shared/performance.ts'
+import { writeFileAtomically } from '../persistence/writeFileAtomically.ts'
 import { collectEvidence, type DiagnosticDirectory } from './collectEvidence.ts'
 import { redactDiagnostic } from './redact.ts'
 import { replaceFile } from './replaceFile.ts'
 import { SessionMarker } from './SessionMarker.ts'
 
 const version = { major: 1, minor: 0 }
-const storeSchema = z.object({
+const diagnosticIndexEntrySchema = diagnosticReportSchema.omit({
+  evidence: true,
+  app: true,
+  limitations: true
+})
+type DiagnosticIndexEntry = z.infer<typeof diagnosticIndexEntrySchema>
+
+const indexStoreSchema = z.object({
   schemaVersion: z.object({ major: z.number(), minor: z.number() }),
-  reports: z.array(diagnosticReportSchema).max(10)
+  reports: z.array(diagnosticIndexEntrySchema).max(10)
 })
 const fatalReportName = 'fatal-report.json'
+const indexFileName = 'reports-index.json'
+const reportsDirectoryName = 'reports'
 const emptyState: PersistedAppState = { projects: [], ideas: [], workItems: [], conversations: [] }
 const limits = [
   'Redaction is best effort. Review before sharing.',
@@ -34,17 +44,32 @@ const limits = [
   'Oversized content is replaced by explicit truncation markers.'
 ]
 
+export interface DiagnosticInitializeOptions {
+  /** Defers unexpected-shutdown Git evidence collection until after the main window is shown. */
+  deferUnexpectedShutdown?: boolean
+}
+
+interface PendingUnexpectedShutdown {
+  snapshot: PersistedAppState
+  lastWorkItemId: string | null
+  evidenceUnavailable: boolean
+}
+
+interface CaptureOptions {
+  markNotice?: boolean
+  evidenceUnavailable?: boolean
+}
+
 export class DiagnosticService {
   private readonly path: string
   private readonly persistence: PersistenceService
   private readonly directory: DiagnosticDirectory
   private readonly app: DiagnosticReport['app']
   private readonly performanceSnapshot?: () => PerformanceSnapshot
-  private readonly file: AtomicJsonFile<z.infer<typeof storeSchema>>
+  private readonly indexFile: AtomicJsonFile<z.infer<typeof indexStoreSchema>>
   private readonly sessionId = randomUUID()
   private readonly marker: SessionMarker
-  private reports: DiagnosticReport[] = []
-  private state: PersistedAppState = emptyState
+  private reports: DiagnosticIndexEntry[] = []
   private queue: Promise<void> = Promise.resolve()
   private unsubscribe?: () => void
   private failedRuns = new Set<string>()
@@ -57,6 +82,8 @@ export class DiagnosticService {
   private pending = 0
   private rendererGeneration = 0
   private evidenceUnavailable = false
+  private pendingUnexpectedShutdown?: PendingUnexpectedShutdown
+  private unexpectedShutdownPromise?: Promise<void>
 
   constructor(
     userData: string,
@@ -66,16 +93,20 @@ export class DiagnosticService {
     performanceSnapshot?: () => PerformanceSnapshot
   ) {
     this.path = join(userData, 'diagnostics')
-    this.marker = new SessionMarker(this.path, this.sessionId)
+    this.marker = new SessionMarker(this.path, this.sessionId, {
+      onWriteError: () => {
+        this.lastFailure = 'Could not save the session marker.'
+      }
+    })
     this.persistence = persistence
     this.directory = directory
     this.app = app
     this.performanceSnapshot = performanceSnapshot
-    this.file = new AtomicJsonFile(this.path, 'reports.json', storeSchema, version)
+    this.indexFile = new AtomicJsonFile(this.path, indexFileName, indexStoreSchema, version)
   }
 
-  async initialize(): Promise<void> {
-    const stored = await this.file.read({ schemaVersion: version, reports: [] })
+  async initialize(options?: DiagnosticInitializeOptions): Promise<void> {
+    const stored = await this.indexFile.read({ schemaVersion: version, reports: [] })
     if (stored.ok) this.reports = stored.value.reports
     else {
       this.writable = false
@@ -83,59 +114,83 @@ export class DiagnosticService {
     }
     await this.recoverFatalReport()
     const state = await this.persistence.load()
-    if (state.ok) this.state = state.value
     this.evidenceUnavailable = !state.ok
-    const lastWorkItemId = await this.reportUnexpectedShutdown()
+
+    let previous: Awaited<ReturnType<SessionMarker['readPrevious']>> = null
+    try {
+      previous = await this.marker.readPrevious()
+    } catch {
+      this.failure = 'The previous session marker could not be read.'
+    }
+    const lastWorkItemId = previous?.lastWorkItemId ?? null
+
     this.noticeIds = new Set(this.reports.filter((report) => !report.seen).map(({ id }) => id))
-    this.updateMarker({ lastWorkItemId })
+    await this.updateMarkerImmediate({ lastWorkItemId })
+
+    if (previous && !previous.crashCaptured) {
+      this.pendingUnexpectedShutdown = {
+        snapshot: state.ok ? state.value : emptyState,
+        lastWorkItemId,
+        evidenceUnavailable: !state.ok
+      }
+      if (!options?.deferUnexpectedShutdown) {
+        await this.collectUnexpectedShutdown()
+      }
+    }
+  }
+
+  /** Runs deferred unexpected-shutdown evidence collection once after window creation. */
+  collectUnexpectedShutdown(): Promise<void> {
+    if (this.unexpectedShutdownPromise) return this.unexpectedShutdownPromise
+    const pending = this.pendingUnexpectedShutdown
+    if (!pending) return Promise.resolve()
+    this.pendingUnexpectedShutdown = undefined
+    this.unexpectedShutdownPromise = this.capture(
+      'unexpected-shutdown',
+      'Previous session ended unexpectedly. The cause and stack trace are unavailable.',
+      pending.lastWorkItemId ? [pending.lastWorkItemId] : [],
+      pending.snapshot,
+      { markNotice: true, evidenceUnavailable: pending.evidenceUnavailable }
+    ).finally(() => {
+      this.unexpectedShutdownPromise = undefined
+    })
+    return this.unexpectedShutdownPromise
   }
 
   /** Moves the report of a fatal error, which was saved in its own file, to the others. */
   private async recoverFatalReport(): Promise<void> {
     const path = join(this.path, fatalReportName)
     try {
-      const fatal = diagnosticReportSchema.parse(JSON.parse(readFileSync(path, 'utf8')))
-      if (!this.reports.some((report) => report.id === fatal.id)) this.keepLatest(fatal)
-      if (await this.save()) rmSync(path, { force: true })
+      const text = await readFile(path, 'utf8')
+      const fatal = diagnosticReportSchema.parse(JSON.parse(text))
+      if (!this.writable) return
+      await this.writeReportFile(fatal)
+      let evicted: string[] = []
+      if (!this.reports.some((report) => report.id === fatal.id)) {
+        evicted = this.keepLatest(toIndexEntry(fatal))
+      }
+      if (await this.saveIndex()) {
+        await rm(path, { force: true })
+        await this.deleteReportFiles(evicted)
+      }
     } catch (error) {
       if (errorCode(error) !== 'ENOENT')
         this.failure = 'The emergency diagnostic report could not be recovered.'
     }
   }
 
-  /** Returns the Work Item that was in use when the previous session ended without closing. */
-  private async reportUnexpectedShutdown(): Promise<string | null> {
-    let previous: ReturnType<SessionMarker['readPrevious']>
-    try {
-      previous = this.marker.readPrevious()
-    } catch {
-      this.failure = 'The previous session marker could not be read.'
-      return null
-    }
-    if (!previous) return null
-    const { crashCaptured, lastWorkItemId } = previous
-    if (!crashCaptured)
-      await this.capture(
-        'unexpected-shutdown',
-        'Previous session ended unexpectedly. The cause and stack trace are unavailable.',
-        lastWorkItemId ? [lastWorkItemId] : []
-      )
-    return lastWorkItemId
-  }
-
   async watch(): Promise<void> {
     const current = await this.persistence.load()
-    if (current.ok) this.state = current.value
     this.evidenceUnavailable = !current.ok
+    const workItems = current.ok ? current.value.workItems : []
     this.failedRuns = new Set(
-      this.state.workItems.flatMap((item) =>
+      workItems.flatMap((item) =>
         [...item.implementationRuns, ...item.reviewRuns]
           .filter((run) => run.status === 'failed')
           .map((run) => run.id)
       )
     )
     this.unsubscribe = this.persistence.onSaved((state) => {
-      this.state = state
       this.evidenceUnavailable = false
       for (const item of state.workItems)
         for (const run of [...item.implementationRuns, ...item.reviewRuns]) {
@@ -206,7 +261,8 @@ export class DiagnosticService {
     trigger: DiagnosticTrigger,
     error: string,
     extra: string[] = [],
-    state?: PersistedAppState
+    state?: PersistedAppState,
+    options?: CaptureOptions
   ): Promise<void> {
     if (this.closing) return Promise.resolve()
     if (this.pending >= 20) {
@@ -215,9 +271,9 @@ export class DiagnosticService {
     }
     this.pending++
     const rendererGeneration = this.rendererGeneration
-    const snapshot = state ?? this.state
+    const snapshot = state ?? this.persistence.cachedState() ?? emptyState
     const ids = this.ids(snapshot, extra)
-    const evidenceUnavailable = !state && this.evidenceUnavailable
+    const evidenceUnavailable = options?.evidenceUnavailable ?? (!state && this.evidenceUnavailable)
     const operation = this.queue.then(async () => {
       if (this.closing) return
       const sanitized = diagnosticError(error)
@@ -228,10 +284,12 @@ export class DiagnosticService {
           report.error === sanitized &&
           report.workItemIds.join() === ids.join()
       )
+      let evicted: string[] = []
       if (previous) {
         previous.occurrences++
         previous.lastSeenAt = new Date().toISOString()
         previous.seen = false
+        evicted = this.keepLatest()
       } else {
         const evidence = await collectEvidence(
           snapshot,
@@ -245,17 +303,20 @@ export class DiagnosticService {
             ...report.limitations,
             'Persisted state unavailable; Work Item evidence may be incomplete.'
           ]
-        this.reports.push(report)
+        if (!this.writable) return
+        await this.writeReportFile(report)
+        evicted = this.keepLatest(toIndexEntry(report))
+        if (options?.markNotice) this.noticeIds.add(report.id)
       }
-      this.keepLatest()
-      const saved = await this.save()
+      const saved = await this.saveIndex()
+      if (saved) await this.deleteReportFiles(evicted)
       if (
         saved &&
         trigger === 'renderer-crash' &&
         !this.closing &&
         rendererGeneration === this.rendererGeneration
       )
-        this.updateMarker({ crashCaptured: true })
+        await this.updateMarkerImmediate({ crashCaptured: true })
     })
     this.queue = operation
       .catch(() => {
@@ -270,14 +331,15 @@ export class DiagnosticService {
   /** An exception observer must not suppress the exception or depend on async I/O. */
   captureFatal(error: unknown): void {
     try {
-      const ids = this.ids(this.state)
+      const state = this.persistence.cachedState() ?? emptyState
+      const ids = this.ids(state)
       const report = this.makeReport(
         'app-error',
         error instanceof Error ? (error.stack ?? error.message) : String(error),
         ids,
         {
-          workItems: this.state.workItems.filter((item) => ids.includes(item.id)),
-          conversations: this.state.conversations.filter(
+          workItems: state.workItems.filter((item) => ids.includes(item.id)),
+          conversations: state.conversations.filter(
             (record) => record.workItemId && ids.includes(record.workItemId)
           ),
           currentGit: { unavailable: 'Fatal error: live Git collection skipped.' }
@@ -285,8 +347,8 @@ export class DiagnosticService {
       )
       // A separate emergency file cannot be overwritten by an in-flight regular save.
       replaceFile(this.path, fatalReportName, JSON.stringify(report, null, 2))
-      this.keepLatest(report)
-      this.updateMarker({ crashCaptured: true })
+      this.keepLatest(toIndexEntry(report))
+      this.marker.updateSync({ crashCaptured: true })
     } catch {
       this.failure = 'Could not save the fatal-error report.'
     }
@@ -302,10 +364,24 @@ export class DiagnosticService {
     return error ? { ok: false, error, ...state } : { ok: true, ...state }
   }
 
-  report(id: string): DiagnosticReport {
-    const report = this.reports.find((report) => report.id === id)
-    if (!report) throw new UserFacingError('Diagnostic report was not found.')
-    return report
+  /** Lazily loads the full diagnostic report (including evidence) from its per-report file. */
+  async report(id: string): Promise<DiagnosticReport> {
+    const entry = this.reports.find((report) => report.id === id)
+    if (!entry) throw new UserFacingError('Diagnostic report was not found.')
+    try {
+      const text = await readFile(this.reportPath(id), 'utf8')
+      const loaded = diagnosticReportSchema.parse(JSON.parse(text))
+      return {
+        ...loaded,
+        occurrences: entry.occurrences,
+        lastSeenAt: entry.lastSeenAt,
+        seen: entry.seen
+      }
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT')
+        throw new UserFacingError('Diagnostic report was not found.')
+      throw new UserFacingError('Diagnostic report could not be read.', { cause: error })
+    }
   }
 
   async exportWorkItem(id: string): Promise<DiagnosticReport> {
@@ -324,7 +400,7 @@ export class DiagnosticService {
     this.queue = this.queue
       .then(async () => {
         for (const report of this.reports) if (this.noticeIds.has(report.id)) report.seen = true
-        await this.save()
+        await this.saveIndex()
       })
       .catch(() => {
         this.lastFailure = 'Could not dismiss the diagnostic notice.'
@@ -336,7 +412,7 @@ export class DiagnosticService {
     this.queue = this.queue
       .then(async () => {
         this.reports = this.reports.filter((report) => report.id !== id)
-        await this.save()
+        if (await this.saveIndex()) await this.deleteReportFiles([id])
       })
       .catch(() => {
         this.lastFailure = 'Could not delete the diagnostic report.'
@@ -345,46 +421,88 @@ export class DiagnosticService {
   }
 
   async settle(): Promise<void> {
+    await this.unexpectedShutdownPromise
     await this.queue
+    await this.marker.flush()
   }
 
   async closeClean(): Promise<void> {
     this.closing = true
+    this.pendingUnexpectedShutdown = undefined
     this.unsubscribe?.()
     let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
-      this.settle(),
+      this.queue,
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, 4000)
       })
     ])
     clearTimeout(timer)
     try {
-      this.marker.clear()
+      await this.marker.clear()
     } catch {
       this.failure = 'Could not clear the session marker.'
     }
   }
 
-  private async save(): Promise<boolean> {
+  private reportPath(id: string): string {
+    return join(this.path, reportsDirectoryName, `${id}.json`)
+  }
+
+  private async writeReportFile(report: DiagnosticReport): Promise<void> {
+    await writeFileAtomically(this.reportPath(report.id), JSON.stringify(report))
+  }
+
+  private async deleteReportFiles(ids: readonly string[]): Promise<void> {
+    await Promise.all(
+      ids.map((id) => rm(this.reportPath(id), { force: true }).catch(() => undefined))
+    )
+  }
+
+  private async saveIndex(): Promise<boolean> {
     if (!this.writable) return false
-    const result = await this.file.write({ schemaVersion: version, reports: this.reports })
+    const result = await this.indexFile.write({ schemaVersion: version, reports: this.reports })
     this.lastFailure = result.ok ? null : result.error.message
     return result.ok
   }
 
   private updateMarker(change: Parameters<SessionMarker['update']>[0]): void {
+    void this.marker.update(change).catch(() => {
+      this.lastFailure = 'Could not save the session marker.'
+    })
+  }
+
+  private async updateMarkerImmediate(
+    change: Parameters<SessionMarker['update']>[0]
+  ): Promise<void> {
     try {
-      this.marker.update(change)
+      await this.marker.update(change, { immediate: true })
     } catch {
       this.lastFailure = 'Could not save the session marker.'
     }
   }
 
-  private keepLatest(...added: DiagnosticReport[]): void {
-    this.reports = [...added, ...this.reports]
-      .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt))
-      .slice(0, 10)
+  private keepLatest(...added: DiagnosticIndexEntry[]): string[] {
+    const sorted = [...added, ...this.reports].sort((a, b) =>
+      b.lastSeenAt.localeCompare(a.lastSeenAt)
+    )
+    this.reports = sorted.slice(0, 10)
+    return sorted.slice(10).map(({ id }) => id)
+  }
+}
+
+function toIndexEntry(report: DiagnosticReport): DiagnosticIndexEntry {
+  return {
+    id: report.id,
+    formatVersion: report.formatVersion,
+    sessionId: report.sessionId,
+    trigger: report.trigger,
+    capturedAt: report.capturedAt,
+    lastSeenAt: report.lastSeenAt,
+    occurrences: report.occurrences,
+    seen: report.seen,
+    error: report.error,
+    workItemIds: report.workItemIds
   }
 }
 

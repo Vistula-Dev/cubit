@@ -84,7 +84,7 @@ async function startDiagnostics(
     },
     () => performance.snapshot()
   )
-  await service.initialize()
+  await service.initialize({ deferUnexpectedShutdown: true })
   process.on('uncaughtExceptionMonitor', (error) => service.captureFatal(error))
   const capture = (error: unknown): void => {
     void service.capture(
@@ -111,11 +111,9 @@ async function start(): Promise<void> {
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
 
   const directory = app.getPath('userData')
-  const persistence = new PersistenceService(
-    directory,
-    join(__dirname, 'persistence-worker.js'),
-    performanceTracker
-  )
+  const persistence = new PersistenceService(directory, join(__dirname, 'persistence-worker.js'), {
+    performance: performanceTracker
+  })
   const projects = new ProjectService(persistence)
   const workspaceDirectory = async (
     projectId: string,
@@ -187,6 +185,7 @@ async function start(): Promise<void> {
       await providers.shutdown()
       await ideas.generation.cancelAll()
       await conversations.flush()
+      await persistence.flush()
     },
     preserveWindows: () => workbenchWindows.preserveForQuit(),
     closeSettings: () => settings.close(),
@@ -210,11 +209,18 @@ async function start(): Promise<void> {
   registerWorkspaceRequests(ipc, projects, terminals, updater)
   await diagnostics.watch()
   settings.watch()
-  updater.start()
 
-  windows.create()
+  const mainWindow = windows.create()
   performanceTracker.markStartup('windowCreated')
   windows.reopenOnActivate()
+  let deferredStarted = false
+  const startDeferredWork = (): void => {
+    if (deferredStarted) return
+    deferredStarted = true
+    updater.start()
+    void diagnostics?.collectUnexpectedShutdown()
+  }
+  mainWindow.once('ready-to-show', startDeferredWork)
   void connectProviders(providers).catch(() => undefined)
   await workbenchWindows.initialize().catch((error: unknown) => {
     dialog.showErrorBox(

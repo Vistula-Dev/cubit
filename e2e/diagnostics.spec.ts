@@ -125,11 +125,13 @@ test('diagnostic reports survive renderer crashes and unexpected application exi
     .toMatch(/"lastWorkItemId":\s*"/)
   // Abruptly terminate the renderer without waiting for a native crash dump.
   process.kill(rendererPid, 'SIGKILL')
-  const reportsPath = join(userData, 'diagnostics', 'reports.json')
+  const indexPath = join(userData, 'diagnostics', 'reports-index.json')
+  const reportFilePath = (id: string): string =>
+    join(userData, 'diagnostics', 'reports', `${id}.json`)
   await expect
     .poll(
       async () => {
-        const text = await readFile(reportsPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        const text = await readFile(indexPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'ENOENT') throw error
           return null
         })
@@ -140,8 +142,9 @@ test('diagnostic reports survive renderer crashes and unexpected application exi
       { message: 'Cubit persists a report after the renderer process is killed' }
     )
     .toContain('renderer-crash')
+  const crashId = JSON.parse(await readFile(indexPath, 'utf8')).reports[0].id as string
   const crashReport = diagnosticReportSchema.parse(
-    JSON.parse(await readFile(reportsPath, 'utf8')).reports[0]
+    JSON.parse(await readFile(reportFilePath(crashId), 'utf8'))
   )
   expect(JSON.stringify(crashReport.evidence)).toContain('Crash evidence')
   await writeFile(
@@ -153,7 +156,9 @@ test('diagnostic reports survive renderer crashes and unexpected application exi
   const afterCrash = await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))
   expect(afterCrash.reports).toHaveLength(1)
   expect(afterCrash.reports[0].trigger).toBe('renderer-crash')
-  expect(await readFile(reportsPath, 'utf8')).toContain('Crash evidence')
+  expect(await readFile(reportFilePath(afterCrash.reports[0].id), 'utf8')).toContain(
+    'Crash evidence'
+  )
   await page.getByRole('main').getByText('Crash evidence', { exact: true }).click()
   await expect
     .poll(
@@ -171,10 +176,9 @@ test('diagnostic reports survive renderer crashes and unexpected application exi
     const afterExit = await page.evaluate(() => window.api.diagnostics.request({ action: 'state' }))
     expect(afterExit.reports).toHaveLength(2)
     expect(afterExit.reports[0].trigger).toBe('unexpected-shutdown')
-    expect(await readFile(reportsPath, 'utf8')).toContain('Crash evidence')
-    const shutdownReport = diagnosticReportSchema.parse(
-      JSON.parse(await readFile(reportsPath, 'utf8')).reports[0]
-    )
+    const shutdownReportText = await readFile(reportFilePath(afterExit.reports[0].id), 'utf8')
+    expect(shutdownReportText).toContain('Crash evidence')
+    const shutdownReport = diagnosticReportSchema.parse(JSON.parse(shutdownReportText))
     expect(JSON.stringify(shutdownReport.evidence)).toContain('Crash evidence')
     await writeFile(
       join(diagnosticArtifacts, 'unexpected-shutdown-report.json'),
