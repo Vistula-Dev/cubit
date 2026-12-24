@@ -261,7 +261,7 @@ export class GitHubPullRequests {
 
   private async description(work: PublishableWork, skipReview: boolean): Promise<string> {
     const { item, review, accepted } = work
-    const summaries = await this.pullRequestSummaries(item.id, summaryInput(work))
+    const summaries = await this.pullRequestSummaries(item.id, await summaryInput(work))
     return buildPullRequestDescription(
       item,
       skipReview

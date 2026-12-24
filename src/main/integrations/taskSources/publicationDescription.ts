@@ -1,7 +1,8 @@
 import type { WorkItemData } from '../../../shared/projects.ts'
 
 export async function publicationDescription(description: string): Promise<string> {
-  if (!/^\s*<(?:p|div|h[1-6]|ul|ol|blockquote|pre)(?:\s|>)/i.test(description)) return description
+  if (!/^\s*<(?:p|div|h[1-6]|ul|ol|blockquote|pre|hr)(?:\s|>)/i.test(description))
+    return description
   const { toMarkdown } = await import('@mdgate/html')
   return toMarkdown(new TextEncoder().encode(description), { path: 'content.html' })
 }
