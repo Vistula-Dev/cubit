@@ -290,10 +290,10 @@ export class ConversationService {
         )
       case 'retryImplementation':
         return this.implementation.retry(request.conversationId)
-      case 'implementationDiff':
-        return this.implementation.diff(request.conversationId)
       case 'implementationChanges':
         return this.implementation.changes(request.conversationId)
+      case 'implementationStatus':
+        return this.implementation.status(request.conversationId)
       case 'finishImplementation':
         return this.implementation.finish(request.conversationId, request.target)
       case 'applyReviewChanges':

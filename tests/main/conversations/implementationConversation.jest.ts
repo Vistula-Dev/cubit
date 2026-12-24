@@ -98,19 +98,23 @@ test('a Run keeps the method it started with until the method is restarted', asy
 
 test('implementation changes that are too large to show are reported', async () => {
   const id = await fixture.implement()
-  const oversized = join(await fixture.workspace(), 'oversized.txt')
+  const workspace = await fixture.workspace()
+  const oversized = join(workspace, 'oversized.txt')
   await writeFile(oversized, 'large line of text\n'.repeat(600_000))
-  expect(await fixture.run({ action: 'implementationChanges', conversationId: id })).toEqual({
+  // A large new file is only named, so that the other changes can still be reviewed.
+  const { diff } = await fixture.run({ action: 'implementationChanges', conversationId: id })
+  expect(diff).toContain('new file: oversized.txt')
+  expect(diff).not.toContain('large line of text')
+  await fixture.git(['add', 'oversized.txt'], workspace)
+  expect(await fixture.refusal({ action: 'implementationChanges', conversationId: id })).toContain(
+    'Git returned too much data'
+  )
+  await fixture.git(['reset', '--', 'oversized.txt'], workspace)
+  await rm(oversized)
+  expect(await fixture.run({ action: 'implementationStatus', conversationId: id })).toEqual({
     ok: true,
     hasChanges: true,
     hasDiff: true
-  })
-  expect(await fixture.refusal({ action: 'implementationDiff', conversationId: id })).toContain(
-    'Git returned too much data'
-  )
-  await rm(oversized)
-  expect(await fixture.run({ action: 'implementationDiff', conversationId: id })).toMatchObject({
-    diff: expect.stringContaining('diff --git')
   })
   expect(await fixture.run({ action: 'implementationChanges', conversationId: id })).toMatchObject({
     hasChanges: true

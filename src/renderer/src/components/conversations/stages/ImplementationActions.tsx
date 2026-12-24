@@ -28,7 +28,7 @@ interface ImplementationActionsProps {
   onError: ReportError
 }
 
-type ImplementationChanges = Extract<ConversationReply<'implementationChanges'>, { ok: true }>
+type ImplementationChanges = Extract<ConversationReply<'implementationStatus'>, { ok: true }>
 
 function useImplementationChanges({ id, turns }: Conversation): {
   changes: ImplementationChanges | null
@@ -41,7 +41,7 @@ function useImplementationChanges({ id, turns }: Conversation): {
     JSON.stringify([id, active, revision]),
     () =>
       window.api.conversations
-        .request({ action: 'implementationChanges', conversationId: id })
+        .request({ action: 'implementationStatus', conversationId: id })
         .catch(() => ({ ok: false as const, error: 'Changes unavailable.' })),
     useTabActive(),
     3000
@@ -115,7 +115,7 @@ function ViewChanges({
         loading={diff.busy}
         onClick={async () => {
           const result = await diff.run({
-            action: 'implementationDiff',
+            action: 'implementationChanges',
             conversationId
           })
           if (result) onOpenDiff(result.diff)

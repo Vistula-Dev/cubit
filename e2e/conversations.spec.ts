@@ -1441,8 +1441,8 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
       if (!reply.ok) throw new Error(reply.error)
       const { counters } = reply.snapshot.main
       return {
-        status: counters['ipc.request.conversations:request.implementationChanges'] ?? 0,
-        diff: counters['ipc.request.conversations:request.implementationDiff'] ?? 0,
+        status: counters['ipc.request.conversations:request.implementationStatus'] ?? 0,
+        diff: counters['ipc.request.conversations:request.implementationChanges'] ?? 0,
         providers: counters['ipc.request.providers:request.state'] ?? 0
       }
     })
