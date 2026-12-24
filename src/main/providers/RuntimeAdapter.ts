@@ -15,6 +15,7 @@ export abstract class RuntimeAdapter implements AgentRuntimeProcess {
   private readonly listeners = new Set<RuntimeMessageListener>()
 
   abstract readonly running: boolean
+  onBusyChanged?: () => void
   abstract readonly busy: boolean
   abstract openThread(request: OpenThreadRequest, signal?: AbortSignal): Promise<OpenedThread>
   abstract startTurn(request: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn>

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useSyncExternalStore, useState } from 'react'
 import type { DiagnosticReply, DiagnosticRequest } from '../../../../shared/diagnostics'
 
+import { snapshotStore } from '../../utils/snapshotStore'
 export interface DiagnosticControls {
   reply: DiagnosticReply
   busy: boolean
@@ -13,41 +14,26 @@ const unavailable = (current: DiagnosticReply): DiagnosticReply => ({
   error: 'Diagnostic controls are unavailable.'
 })
 
+const store = snapshotStore<DiagnosticReply>(
+  { ok: true, reports: [], noticeCount: 0 },
+  (listener) => window.api.diagnostics.onChanged(listener),
+  () => window.api.diagnostics.request({ action: 'state' }),
+  unavailable
+)
 export function useDiagnostics(): DiagnosticControls {
-  const [reply, setReply] = useState<DiagnosticReply>({
-    ok: true,
-    reports: [],
-    noticeCount: 0
-  })
+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const request = useCallback(async (input: DiagnosticRequest): Promise<void> => {
     setBusy(true)
     try {
-      setReply(await window.api.diagnostics.request(input))
+      const result = await window.api.diagnostics.request(input)
+      setError(result.ok ? null : result.error)
     } catch {
-      setReply(unavailable)
+      setError('Diagnostic controls are unavailable.')
     } finally {
       setBusy(false)
     }
   }, [])
-  useEffect(() => {
-    let active = true
-    const refresh = (): void => {
-      void window.api.diagnostics
-        .request({ action: 'state' })
-        .then((next) => {
-          if (active) setReply(next)
-        })
-        .catch(() => {
-          if (active) setReply(unavailable)
-        })
-    }
-    refresh()
-    const timer = setInterval(refresh, 5000)
-    return () => {
-      active = false
-      clearInterval(timer)
-    }
-  }, [])
-  return { reply, busy, request }
+  return { reply: error ? { ...state, ok: false, error } : state, busy, request }
 }

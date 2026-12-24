@@ -1433,7 +1433,32 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
   await expect(
     page.getByRole('button', { name: 'Accept implementation', exact: true })
   ).toBeVisible()
-  await expect(page.getByRole('button', { name: 'View all changes', exact: true })).toBeEnabled()
+  const viewChanges = page.getByRole('button', { name: 'View all changes', exact: true })
+  await expect(viewChanges).toBeEnabled()
+  const counts = (): Promise<{ status: number; diff: number; providers: number }> =>
+    page.evaluate(async () => {
+      const reply = await window.api.performance.request({ action: 'snapshot' })
+      if (!reply.ok) throw new Error(reply.error)
+      const { counters } = reply.snapshot.main
+      return {
+        status: counters['ipc.request.conversations:request.implementationChanges'] ?? 0,
+        diff: counters['ipc.request.conversations:request.implementationDiff'] ?? 0,
+        providers: counters['ipc.request.providers:request.state'] ?? 0
+      }
+    })
+  await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
+  await expect(viewChanges).toBeHidden()
+  const hidden = await counts()
+  expect(hidden.status).toBeGreaterThan(0)
+  expect(hidden.diff).toBe(0)
+  await page.waitForTimeout(3300)
+  expect(await counts()).toEqual(hidden)
+  await implementationTab().click()
+  await expect.poll(async () => (await counts()).status).toBeGreaterThan(hidden.status)
+  expect((await counts()).diff).toBe(0)
+  await viewChanges.click()
+  await expect.poll(async () => (await counts()).diff).toBe(1)
+  await expect(page.getByRole('tab', { name: 'Worktree changes', exact: true })).toBeVisible()
   const permissions = page.getByRole('combobox', { name: 'Permission level', exact: true })
   await permissions.click()
   await expect(page.getByRole('option', { name: 'Restricted', exact: true })).toHaveCount(0)

@@ -7,11 +7,14 @@ import { StartReviewModal } from './StartReviewModal'
 import { useOpenConversation } from '../conversationNavigationContext'
 import { Button, Stack, Text } from '@mantine/core'
 import { ArrowRightIcon, GitDiffIcon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
+import { useVisibleQuery } from '../../../utils/useVisibleQuery'
+import { useTabActive } from '../../workbench/tabContext'
+import { useState } from 'react'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
 import {
   isConversationTurnActive,
   type Conversation,
+  type ConversationReply,
   type ConversationSummary
 } from '../../../../../shared/conversations'
 import { ConversationActionGroup } from './ConversationActionGroup'
@@ -25,10 +28,7 @@ interface ImplementationActionsProps {
   onError: ReportError
 }
 
-interface ImplementationChanges {
-  diff: string
-  hasChanges: boolean
-}
+type ImplementationChanges = Extract<ConversationReply<'implementationChanges'>, { ok: true }>
 
 function useImplementationChanges({ id, turns }: Conversation): {
   changes: ImplementationChanges | null
@@ -36,26 +36,21 @@ function useImplementationChanges({ id, turns }: Conversation): {
   clear: () => void
 } {
   const active = isConversationTurnActive(turns.at(-1))
-  const [changes, setChanges] = useState<ImplementationChanges | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    let disposed = false
-    const refresh = async (): Promise<void> => {
-      const reply = await window.api.conversations
+  const [revision, setRevision] = useState(0)
+  const reply = useVisibleQuery(
+    JSON.stringify([id, active, revision]),
+    () =>
+      window.api.conversations
         .request({ action: 'implementationChanges', conversationId: id })
-        .catch(() => ({ ok: false as const, error: 'Changes unavailable.' }))
-      if (disposed) return
-      setChanges(reply.ok ? { diff: reply.diff, hasChanges: reply.hasChanges } : null)
-      setError(replyError(reply))
-    }
-    void refresh()
-    const timer = setInterval(() => void refresh(), 3000)
-    return () => {
-      disposed = true
-      clearInterval(timer)
-    }
-  }, [id, active])
-  return { changes, error, clear: () => setChanges(null) }
+        .catch(() => ({ ok: false as const, error: 'Changes unavailable.' })),
+    useTabActive(),
+    3000
+  )
+  return {
+    changes: reply?.ok ? reply : null,
+    error: reply ? replyError(reply) : null,
+    clear: () => setRevision((value) => value + 1)
+  }
 }
 
 function useImplementationActions(
@@ -101,6 +96,42 @@ function useImplementationActions(
   }
 }
 
+function ViewChanges({
+  conversationId,
+  enabled,
+  onOpenDiff
+}: Pick<ImplementationActionsProps, 'onOpenDiff'> & {
+  conversationId: string
+  enabled: boolean
+}): React.JSX.Element {
+  const diff = useConversationAction()
+  return (
+    <>
+      <Button
+        radius="xl"
+        className="!bg-background-secondary !text-foreground hover:!bg-foreground/10"
+        leftSection={<GitDiffIcon aria-hidden />}
+        disabled={!enabled || diff.busy}
+        loading={diff.busy}
+        onClick={async () => {
+          const result = await diff.run({
+            action: 'implementationDiff',
+            conversationId
+          })
+          if (result) onOpenDiff(result.diff)
+        }}
+      >
+        View all changes
+      </Button>
+      {diff.error && (
+        <Text role="alert" className="text-danger">
+          {diff.error}
+        </Text>
+      )}
+    </>
+  )
+}
+
 function ImplementationButtons({
   onOpenDiff,
   controls,
@@ -119,15 +150,11 @@ function ImplementationButtons({
   ])
   return (
     <ConversationActionGroup label="Implementation actions">
-      <Button
-        radius="xl"
-        className="!bg-background-secondary !text-foreground hover:!bg-foreground/10"
-        leftSection={<GitDiffIcon aria-hidden />}
-        disabled={!changes?.diff}
-        onClick={() => onOpenDiff(changes?.diff ?? '')}
-      >
-        View all changes
-      </Button>
+      <ViewChanges
+        conversationId={conversation.id}
+        enabled={!!changes?.hasDiff}
+        onOpenDiff={onOpenDiff}
+      />
       <Button
         radius="xl"
         className={buttonClass}

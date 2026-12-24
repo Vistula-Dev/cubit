@@ -19,6 +19,35 @@ test('app windows are granted only the web permissions the interface uses', asyn
   expect(outcome).toEqual({ copied: true, geolocation: 'denied', notifications: 'denied' })
 })
 
+test('settings mounts selected controls and caps font results after filtering', async () => {
+  await page.evaluate(() =>
+    Object.defineProperty(window, 'queryLocalFonts', {
+      configurable: true,
+      value: async () => Array.from({ length: 100 }, (_, i) => ({ family: 'Test Font ' + i }))
+    })
+  )
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const font = modal.getByRole('combobox', {
+    name: 'Interface font',
+    exact: true,
+    includeHidden: true
+  })
+  await expect(font).toHaveCount(0)
+  await modal.getByRole('tab', { name: 'Appearance', exact: true }).click()
+  await font.click()
+  await expect(page.getByRole('option')).toHaveCount(50)
+  await expect(page.locator('[role="option"] [style*="font-family"]')).toHaveCount(0)
+  await font.fill('Test Font 99')
+  await expect(page.getByRole('option')).toHaveText(['Test Font 99'])
+  await modal.getByRole('textbox', { name: 'Search settings' }).fill('UI font size')
+  await expect(modal.locator('[aria-label="UI font size"]')).toHaveCount(1)
+  await expect(
+    modal.getByRole('button', { name: 'Save', exact: true, includeHidden: true })
+  ).toHaveCount(1)
+  await expect(font).toHaveCount(0)
+})
+
 test('font selectors group built-ins before system fonts and apply independent preferences', async () => {
   const nativeFonts = await page.evaluate(async () => {
     const source = window as Window & { queryLocalFonts?: () => Promise<{ family: string }[]> }

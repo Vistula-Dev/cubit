@@ -58,6 +58,7 @@ export interface ProviderProcess {
   readonly running: boolean
   /** Whether a Turn is running, where the runtime can tell. */
   readonly busy?: boolean
+  onBusyChanged?: () => void
   stop: () => Promise<void>
 }
 

@@ -15,7 +15,7 @@ import {
   type Preferences
 } from '../../../../shared/settings'
 import { providerNames } from '../../../../shared/providers'
-import type { PreferenceField } from './preferenceFields'
+import { preferenceFields, type PreferenceField } from './preferenceFields'
 
 interface PreferenceInputProps {
   id: string
@@ -59,6 +59,9 @@ const modelTargetPreferenceKeys = new Set<PreferenceKey>([
   'ideas.breakdownTarget'
 ])
 
+const constraintsByKey = Object.fromEntries(
+  preferenceFields.map(({ key }) => [key, z.toJSONSchema(preferenceSchema.shape[key])])
+)
 function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): React.JSX.Element {
   if (field.section === 'fonts')
     return (
@@ -78,7 +81,7 @@ function PreferenceInput({ id, field, value, onChange }: PreferenceInputProps): 
       />
     )
   const props = { id, 'aria-label': field.label }
-  const constraints = z.toJSONSchema(preferenceSchema.shape[field.key])
+  const constraints = constraintsByKey[field.key]
   if (constraints.type === 'boolean' || typeof value === 'boolean')
     return (
       <SettingSwitch id={id} label={field.label} checked={value === true} onChange={onChange} />

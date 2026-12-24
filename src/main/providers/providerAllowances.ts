@@ -36,7 +36,8 @@ export async function readAllowance(
 export function trackAllowance(
   id: ProviderId,
   { status }: ProviderRuntime,
-  process: AgentRuntimeProcess
+  process: AgentRuntimeProcess,
+  changed?: () => void
 ): void {
   process.onMessage((message) => {
     const update = rateLimitsUpdatedSchema.safeParse(message)
@@ -44,5 +45,6 @@ export function trackAllowance(
     status.allowance = mergeAllowance(status.allowance, update.data.params.rateLimits, id)
     status.allowanceFailure = null
     status.allowanceCheckedAt = new Date().toISOString()
+    changed?.()
   })
 }

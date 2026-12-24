@@ -12,7 +12,7 @@ import { usePreferenceDraft, type PreferenceDraft } from './usePreferenceDraft'
 import { PreferenceControl } from './PreferenceControl'
 import { preferenceFields, type PreferenceField } from './preferenceFields'
 import { RecommendedModelsAction } from './RecommendedModelsAction'
-import { SettingsJson, settingsButtonClass as buttonClass } from './SettingsJson'
+import { SettingsJson, type JsonDraft, settingsButtonClass as buttonClass } from './SettingsJson'
 
 type PreferenceCategory = 'general' | 'appearance' | 'agents' | 'terminal'
 type SettingsTab =
@@ -101,7 +101,7 @@ function PreferenceList({
   search,
   draft
 }: {
-  category: PreferenceCategory
+  category?: PreferenceCategory
   search: string
   draft: PreferenceDraft
 }): React.JSX.Element {
@@ -136,7 +136,7 @@ function PreferencePanel({
   draft,
   statuses
 }: {
-  category: PreferenceCategory
+  category?: PreferenceCategory
   search: string
   draft: PreferenceDraft
   statuses: ProviderStatus[]
@@ -179,25 +179,44 @@ function SettingsTabList(): React.JSX.Element {
   )
 }
 
+function useSelectedTab(
+  initialTab: SettingsContentProps['initialTab'],
+  onSearch: SettingsContentProps['onSearch']
+): { value: string; onChange: (next: string | null) => void } {
+  const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'general')
+  const select = (next: string | null): void => {
+    if (next) {
+      onSearch('')
+      setTab(next as SettingsTab)
+    }
+  }
+  useEffect(() => {
+    const open = (): void => {
+      onSearch('')
+      setTab('diagnostics')
+    }
+    window.addEventListener('open-diagnostics-settings', open)
+    return () => window.removeEventListener('open-diagnostics-settings', open)
+  }, [onSearch])
+  return { value: tab, onChange: select }
+}
 function SettingsPanels({
   initialTab,
+  onSearch,
   providers,
   updates,
   search,
   draft,
   statuses
 }: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
-  const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'general')
-  useEffect(() => {
-    const open = (): void => setTab('diagnostics')
-    window.addEventListener('open-diagnostics-settings', open)
-    return () => window.removeEventListener('open-diagnostics-settings', open)
-  }, [])
+  const [edit, setEdit] = useState<JsonDraft | null>(null)
+  const tab = useSelectedTab(initialTab, onSearch)
   return (
     <Tabs
       orientation="vertical"
-      value={tab}
-      onChange={(next) => next && setTab(next as SettingsTab)}
+      keepMounted={false}
+      value={search ? 'search' : tab.value}
+      onChange={tab.onChange}
       classNames={{
         tab: '!justify-start !text-foreground data-[active]:!border-foreground-secondary',
         list: '!border-foreground-secondary/30',
@@ -205,6 +224,10 @@ function SettingsPanels({
       }}
     >
       <SettingsTabList />
+      <Tabs.Panel value="search">
+        <PreferencePanel search={search} draft={draft} statuses={statuses} />
+        {providers}
+      </Tabs.Panel>
       {preferenceCategories.map(({ value }) => (
         <Tabs.Panel key={value} value={value}>
           <PreferencePanel category={value} search={search} draft={draft} statuses={statuses} />
@@ -216,7 +239,7 @@ function SettingsPanels({
         <IntegrationSettings />
       </Tabs.Panel>
       <Tabs.Panel value="json">
-        <SettingsJson />
+        <SettingsJson edit={edit} setEdit={setEdit} />
       </Tabs.Panel>
       <Tabs.Panel value="diagnostics">
         <DiagnosticsContent />

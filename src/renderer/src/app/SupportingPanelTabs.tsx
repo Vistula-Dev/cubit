@@ -2,9 +2,11 @@ import { ActionIcon, Menu, Text } from '@mantine/core'
 import { PlusIcon } from '@phosphor-icons/react'
 import { workbenchGroups } from '../models/workbenchTabs'
 import { WorkbenchTabStrip, type TabStripControls } from '../components/workbench/WorkbenchTabStrip'
-import type {
-  SupportingPanelContent,
-  SupportingPanelSection
+import { useContext } from 'react'
+import {
+  SupportingPanelVisible,
+  type SupportingPanelContent,
+  type SupportingPanelSection
 } from '../components/workbench/supportingPanelContext'
 
 interface PanelTabsProps {
@@ -57,6 +59,7 @@ export function SupportingPanelTabs({
   sections,
   onAdd
 }: PanelTabsProps): React.JSX.Element {
+  const open = useContext(SupportingPanelVisible)
   const group = workbenchGroups(tabs.session.layout)[0]
   return (
     <>
@@ -84,7 +87,9 @@ export function SupportingPanelTabs({
             hidden={group.activeId !== id}
             className="h-full min-h-0 pt-2"
           >
-            {content}
+            <SupportingPanelVisible value={open && group.activeId === id}>
+              {content}
+            </SupportingPanelVisible>
           </div>
         ))}
         {!panels.length && (

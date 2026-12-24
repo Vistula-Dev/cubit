@@ -490,23 +490,22 @@ export function ProviderCards({
   error: string | null
   search: string
   send: ProviderStatuses['send']
-}): React.JSX.Element {
+}): React.JSX.Element | null {
+  const matches = statuses.filter(
+    (status) =>
+      !search ||
+      `providers ${providerNames[status.id]} enabled executable path home default model reasoning effort`
+        .toLowerCase()
+        .includes(search.toLowerCase())
+  )
+  if (search && !matches.length) return null
   return (
     <Stack>
       <Text size="sm" c="dimmed">
         Configure each runtime independently. Refresh connects to inspect models and health.
       </Text>
       {error && <Text role="alert">{error}</Text>}
-      <ProviderTabs
-        statuses={statuses.filter(
-          (status) =>
-            !search ||
-            `providers ${providerNames[status.id]} enabled executable path home default model reasoning effort`
-              .toLowerCase()
-              .includes(search.toLowerCase())
-        )}
-        send={send}
-      />
+      <ProviderTabs statuses={matches} send={send} />
     </Stack>
   )
 }

@@ -1,6 +1,7 @@
 import { ActionIcon, Group, Select, Stack, Text } from '@mantine/core'
 import { ArrowClockwiseIcon } from '@phosphor-icons/react'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
+import { SupportingPanelVisible } from '../workbench/supportingPanelContext'
 import type { DiffScope } from '../../../../shared/workspaceTools'
 import { useWorkspaceQuery, type WorkspaceScope } from './useWorkspaceQuery'
 import { GitDiff } from '../GitDiff'
@@ -12,15 +13,19 @@ function RepositoryDiff({ diff }: { diff: string }): React.JSX.Element {
       {diff
         .split(/(?=^diff --git )/m)
         .filter(Boolean)
-        .map((section, index) => (
-          <GitDiff
-            key={index}
-            diff={section}
-            empty="No changes."
-            fileName={section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? 'File'}
-            initiallyOpen={false}
-          />
-        ))}
+        .map((section) => {
+          const path =
+            section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? section.split('\n', 1)[0]
+          return (
+            <GitDiff
+              key={path}
+              diff={section}
+              empty="No changes."
+              fileName={path || 'File'}
+              initiallyOpen={false}
+            />
+          )
+        })}
     </>
   )
 }
@@ -76,7 +81,13 @@ export function WorkspaceDiff({
 }): React.JSX.Element {
   const [selected, setSelected] = useState<DiffScope>('unstaged')
   const [revision, setRevision] = useState(0)
-  const reply = useWorkspaceQuery({ ...scope, action: 'diff', scope: selected }, revision, 3000)
+  const visible = useContext(SupportingPanelVisible)
+  const reply = useWorkspaceQuery(
+    { ...scope, action: 'diff', scope: selected },
+    revision,
+    3000,
+    visible
+  )
   return (
     <Stack gap="xs">
       <DiffControls
