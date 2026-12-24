@@ -51,8 +51,9 @@ function TerminalPane({
   onFocus: () => void
 }): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
+  const [linkHint, setLinkHint] = useState<string | null>(null)
   useEffect(() => {
-    if (host.current) instance.mount(host.current)
+    if (host.current) instance.mount(host.current, setLinkHint)
     return () => instance.unmount()
   }, [instance])
   useEffect(() => {
@@ -62,13 +63,20 @@ function TerminalPane({
     }
   }, [instance, active, visible])
   return (
-    <div
-      aria-label={`${instance.shell.name} terminal`}
-      data-terminal-id={instance.id}
-      className="min-h-0 min-w-0 flex-1 overflow-hidden p-2"
-      onFocusCapture={onFocus}
-      ref={host}
-    />
+    <Tooltip.Floating
+      label={linkHint}
+      disabled={!visible || !linkHint}
+      multiline
+      className="max-w-md break-all !bg-background-secondary !text-foreground"
+    >
+      <div
+        aria-label={`${instance.shell.name} terminal`}
+        data-terminal-id={instance.id}
+        className="min-h-0 min-w-0 flex-1 overflow-hidden p-2"
+        onFocusCapture={onFocus}
+        ref={host}
+      />
+    </Tooltip.Floating>
   )
 }
 

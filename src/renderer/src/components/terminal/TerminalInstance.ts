@@ -1,5 +1,14 @@
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal, type IMarker, type ITerminalOptions } from '@xterm/xterm'
 import type { TerminalScope, TerminalShell } from '../../../../shared/terminal'
+import { isMac } from '../../utils/platform'
+
+const linkHint = `${isMac ? 'Cmd' : 'Ctrl'}+click to open`
+
+/** The main process sends http and https addresses to the system browser and drops all others. */
+function openLink(event: MouseEvent, url: string): void {
+  if (isMac ? event.metaKey : event.ctrlKey) window.open(url)
+}
 
 export class TerminalInstance {
   readonly id = crypto.randomUUID()
@@ -24,12 +33,26 @@ export class TerminalInstance {
     return () => this.integrationListeners.delete(listener)
   }
   private host?: HTMLElement
+  private onLinkHint?: (hint: string | null) => void
   private observer?: ResizeObserver
 
   constructor(scope: TerminalScope, shell: TerminalShell, options: ITerminalOptions) {
     this.scope = scope
     this.shell = shell
-    this.terminal = new Terminal({ ...options, allowProposedApi: true })
+    const leave = (): void => this.onLinkHint?.(null)
+    this.terminal = new Terminal({
+      ...options,
+      allowProposedApi: true,
+      // Links a program labels itself (OSC 8) can hide their address, so the hint shows it.
+      linkHandler: {
+        activate: openLink,
+        hover: (_event, url) => this.onLinkHint?.(`${linkHint} ${url}`),
+        leave
+      }
+    })
+    this.terminal.loadAddon(
+      new WebLinksAddon(openLink, { hover: () => this.onLinkHint?.(linkHint), leave })
+    )
     this.unsubscribe = window.api.terminal.onEvent((event) => {
       if (event.sessionId !== this.sessionId) return
       this.terminal.write(event.data)
@@ -127,8 +150,9 @@ export class TerminalInstance {
     return null
   }
 
-  mount(host: HTMLElement): void {
+  mount(host: HTMLElement, onLinkHint: (hint: string | null) => void): void {
     this.host = host
+    this.onLinkHint = onLinkHint
     if (this.terminal.element) host.append(this.terminal.element)
     else this.terminal.open(host)
     this.observer?.disconnect()
@@ -142,6 +166,7 @@ export class TerminalInstance {
   unmount(): void {
     this.observer?.disconnect()
     this.host = undefined
+    this.onLinkHint = undefined
   }
 
   fit(): void {
