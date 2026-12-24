@@ -6,14 +6,12 @@ import {
   getAttachmentPolicy,
   type AttachmentPolicy
 } from '../../../../../shared/attachmentPolicy'
-import {
-  conversationAttachmentSchema,
-  type ConversationAttachment
-} from '../../../../../shared/conversations'
+import type { ConversationAttachment } from '../../../../../shared/conversations'
 import { useTabValue } from '../../workbench/tabContext'
+import { readAttachments, writeAttachments } from '../../workbench/workbenchStorage'
 import { AttachmentQueue, type QueuedAttachment } from './AttachmentQueue'
 
-const savedAttachmentsSchema = z.array(conversationAttachmentSchema)
+const savedAttachmentsSchema = z.array(z.string())
 
 export interface MessageAttachments {
   queue: AttachmentQueue
@@ -25,6 +23,7 @@ export interface MessageAttachments {
   ready: ConversationAttachment[]
   /** Whether a file still blocks sending. */
   pending: boolean
+  storageError: boolean
 }
 
 function toAttachments(items: QueuedAttachment[]): ConversationAttachment[] {
@@ -45,13 +44,63 @@ export function useMessageAttachments(
   capabilities: AvailableModelTarget['capabilities'] | undefined
 ): MessageAttachments {
   const [saved, setSaved] = useTabValue('message-attachments', savedAttachmentsSchema, [])
-  const [queue] = useState(() => new AttachmentQueue(saved))
-  const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
+  const [queue] = useState(() => new AttachmentQueue())
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [storageError, setStorageError] = useState(false)
+  const initial = useRef(saved)
   const save = useRef(setSaved)
+  const revision = useRef(0)
+  const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
   useEffect(() => {
     save.current = setSaved
   }, [setSaved])
-  useEffect(() => queue.subscribe(() => save.current(toAttachments(queue.getSnapshot()))), [queue])
+  useEffect(() => {
+    let cancelled = false
+    void readAttachments(initial.current)
+      .then((records) => {
+        if (cancelled) return
+        queue.restore(records)
+        setLoading(false)
+      })
+      .catch(() => {
+        if (!cancelled) setStorageError(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [queue])
+  useEffect(() => {
+    if (loading || storageError) return
+    let cancelled = false
+    let signature = initial.current.join('\0')
+    const persist = (): void => {
+      const records = queue
+        .getSnapshot()
+        .flatMap(({ id, attachment }) => (attachment ? [{ id, attachment }] : []))
+      const ids = records.map(({ id }) => id)
+      const next = ids.join('\0')
+      if (next === signature) return
+      signature = next
+      const version = ++revision.current
+      setSaving(true)
+      void writeAttachments(records)
+        .then(() => {
+          if (version !== revision.current) return
+          save.current(ids)
+          if (!cancelled) setSaving(false)
+        })
+        .catch(() => {
+          if (!cancelled && version === revision.current) setStorageError(true)
+        })
+    }
+    const unsubscribe = queue.subscribe(persist)
+    persist()
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
+  }, [queue, loading, storageError])
   useEffect(() => () => queue.clear(), [queue])
   const policy = getAttachmentPolicy(capabilities)
   const issue = attachmentsIssue(
@@ -61,9 +110,11 @@ export function useMessageAttachments(
   return {
     queue,
     items,
+    storageError,
     policy,
-    available: acceptsFiles(policy),
+    available: !loading && !storageError && acceptsFiles(policy),
     ready: toAttachments(items),
-    pending: !!issue || items.some(({ status }) => status !== 'ready')
+    pending:
+      loading || saving || storageError || !!issue || items.some(({ status }) => status !== 'ready')
   }
 }

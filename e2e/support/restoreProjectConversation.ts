@@ -5,7 +5,7 @@ import { activeTabId, openTab, restoreWorkbench } from '../../src/renderer/src/m
 export async function restoreProjectConversation(page: Page): Promise<void> {
   const saved = await page.evaluate(async () => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('workspace', 1)
+      const request = indexedDB.open('workspace')
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
@@ -31,7 +31,7 @@ export async function restoreProjectConversation(page: Page): Promise<void> {
   )
   await page.evaluate(async (session) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('workspace', 1)
+      const request = indexedDB.open('workspace')
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })

@@ -58,3 +58,13 @@ test('attachments report progress, fail independently, retain files for retry, a
     globalThis.FileReader = original
   }
 })
+
+test('restored attachments keep their storage identifiers and file data', async () => {
+  const attachment = { name: 'note.txt', mimeType: 'text/plain', data: 'YWJj' }
+  const queue = new AttachmentQueue()
+  queue.restore([{ id: 'stored-id', attachment }])
+  const [item] = queue.getSnapshot()
+  assert.equal(item.id, 'stored-id')
+  assert.equal(await item.file.text(), 'abc')
+  assert.deepEqual(item.attachment, attachment)
+})

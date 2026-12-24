@@ -6,14 +6,72 @@ export class WorkbenchSessionStore {
   private current = emptyWorkbench
   private rendered = this.current
   private readonly listeners = new Set<() => void>()
+  private readonly pendingValues = new Map<
+    string,
+    { id: string; inner: boolean; key: string; value: unknown }
+  >()
+  private valueTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly valueListeners = new Set<() => void>()
   private readonly writers = new Set<(structural: boolean) => void>()
 
-  getSession = (): WorkbenchSession => this.current
+  getSession = (): WorkbenchSession => {
+    this.flushValues()
+    return this.current
+  }
   // Draft changes notify persistence without invalidating the workspace render snapshot.
   getSnapshot = (): WorkbenchSession => this.rendered
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+  subscribeValues = (listener: () => void): (() => void) => {
+    this.valueListeners.add(listener)
+    return () => this.valueListeners.delete(listener)
+  }
+  getValue = (id: string, inner: boolean, key: string): unknown => {
+    const tab = this.current.tabs.find((item) => item.id === id)
+    return (inner ? tab?.innerView?.values : tab?.values)?.[key]
+  }
+  setValue = (
+    id: string,
+    inner: boolean,
+    key: string,
+    value: unknown | ((current: unknown) => unknown)
+  ): void => {
+    const change: SessionChange = (session) => {
+      const tab = session.tabs.find((item) => item.id === id)
+      if (!tab || (inner && !tab.innerView)) return session
+      const values = inner ? tab.innerView!.values : tab.values
+      const next =
+        typeof value === 'function' ? (value as (current: unknown) => unknown)(values[key]) : value
+      if (Object.is(next, values[key])) return session
+      return {
+        ...session,
+        tabs: session.tabs.map((item) =>
+          item !== tab
+            ? item
+            : inner
+              ? { ...tab, innerView: { ...tab.innerView!, values: { ...values, [key]: next } } }
+              : { ...tab, values: { ...values, [key]: next } }
+        )
+      }
+    }
+    const next = change(this.current)
+    if (next === this.current) return
+    this.beforeRestore?.push(change)
+    this.update(next, false)
+  }
+  queueValue = (id: string, inner: boolean, key: string, value: unknown): void => {
+    this.pendingValues.set(JSON.stringify([id, inner, key]), { id, inner, key, value })
+    clearTimeout(this.valueTimer)
+    this.valueTimer = setTimeout(this.flushValues, 150)
+  }
+  flushValues = (): void => {
+    clearTimeout(this.valueTimer)
+    this.valueTimer = undefined
+    const pending = [...this.pendingValues.values()]
+    this.pendingValues.clear()
+    for (const { id, inner, key, value } of pending) this.setValue(id, inner, key, value)
   }
   onChange = (listener: (structural: boolean) => void): (() => void) => {
     this.writers.add(listener)
@@ -22,6 +80,7 @@ export class WorkbenchSessionStore {
   // Changes made before the saved session loads, replayed on top of it so early clicks survive.
   private beforeRestore: SessionChange[] | null = []
   setSession = (change: SessionChange): void => {
+    this.flushValues()
     this.beforeRestore?.push(change)
     this.update(typeof change === 'function' ? change(this.current) : change, true)
   }
@@ -42,23 +101,9 @@ export class WorkbenchSessionStore {
     return typeof value === 'string' ? value : ''
   }
   setDraft = (id: string, inner: boolean, html: string): void => {
-    const tab = this.current.tabs.find((tab) => tab.id === id)
-    if (!tab || (inner && !tab.innerView) || this.getDraft(id, inner) === html) return
-    const values = { ...(inner ? tab.innerView!.values : tab.values), 'message-html': html }
-    this.update(
-      {
-        ...this.current,
-        tabs: this.current.tabs.map((item) =>
-          item !== tab
-            ? item
-            : inner
-              ? { ...tab, innerView: { ...tab.innerView!, values } }
-              : { ...tab, values }
-        )
-      },
-      false
-    )
+    this.setValue(id, inner, 'message-html', html)
   }
+
   private update(next: WorkbenchSession, render: boolean): void {
     if (next === this.current) return
     this.current = next
@@ -66,6 +111,7 @@ export class WorkbenchSessionStore {
       this.rendered = next
       for (const listener of this.listeners) listener()
     }
+    for (const listener of this.valueListeners) listener()
     for (const writer of this.writers) writer(render)
   }
 }

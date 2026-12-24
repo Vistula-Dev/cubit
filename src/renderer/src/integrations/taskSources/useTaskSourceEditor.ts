@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useTabGuard, useTabValue } from '../../components/workbench/tabContext'
+import { useTabGuard, useTabDraft } from '../../components/workbench/tabContext'
 import { convertHtmlToMarkdown } from '../../utils/convertHtmlToMarkdown'
 import type { WorkItemContentEditor } from '../../components/workItems/WorkItemContentFields'
 import {
@@ -85,7 +85,7 @@ export function useTaskSourceEditor(
 ): TaskSourceEditor {
   const current = useMemo(() => remoteDraft(item), [item])
   const fallback = useMemo(() => pendingDraft(item, current), [item, current])
-  const [stored, setStored] = useTabValue(
+  const [stored, setStored] = useTabDraft(
     `tracker-content:${item.task.vendor}:${item.task.accountId}:${item.task.listId}:${item.task.id}`,
     editorDraftSchema,
     fallback

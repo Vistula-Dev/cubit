@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { TerminalPanel } from '../components/terminal/TerminalPanel'
 import type { TerminalScope } from '../../../shared/terminal'
 import {
@@ -88,7 +88,27 @@ export function WorkbenchLayout({
   supportingSections = []
 }: WorkbenchLayoutProps): React.JSX.Element {
   const layout = useRef<HTMLDivElement>(null)
-  const panels = useWorkbenchPanels(!!terminalScope)
+  const savedPanels = useWorkbenchPanels(!!terminalScope)
+  const [preview, setPreview] = useState<{
+    side: 'left' | 'right' | 'bottom'
+    open: boolean
+    size: number
+  } | null>(null)
+  const panels = preview
+    ? {
+        ...savedPanels,
+        navigation:
+          preview.side === 'left'
+            ? { ...savedPanels.navigation, ...preview }
+            : savedPanels.navigation,
+        support:
+          preview.side === 'right' ? { ...savedPanels.support, ...preview } : savedPanels.support,
+        terminal:
+          preview.side === 'bottom'
+            ? { ...savedPanels.terminal, ...preview, maximized: false }
+            : savedPanels.terminal
+      }
+    : savedPanels
   const { controls, tabs } = useSupportingTabs(supportingContextKey, supportingSections, () =>
     panels.support.setOpen(true)
   )
@@ -119,7 +139,12 @@ export function WorkbenchLayout({
             {tabs}
           </SupportingPanel>
           <TerminalRow terminal={panels.terminal} scope={terminalScope} column={editorColumn} />
-          <PanelResizeHandles panels={panels} layout={layout} />
+          <PanelResizeHandles
+            panels={panels}
+            layout={layout}
+            onPreview={(side, open, size) => setPreview({ side, open, size })}
+            onCancel={() => setPreview(null)}
+          />
         </div>
       </div>
     </SupportingPanelContext.Provider>

@@ -1,4 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 import type { z } from 'zod'
 
 export interface TabGuard {
@@ -14,6 +23,9 @@ export interface TabControls {
   focused: boolean
   getDraft: () => string
   setDraft: (html: string) => void
+  queueValue: (key: string, value: unknown) => void
+  getValue: (key: string) => unknown
+  subscribeValues: (listener: () => void) => () => void
   values: Record<string, unknown>
   setValue: (key: string, value: unknown | ((current: unknown) => unknown)) => void
   registerGuard: (key: string, guard: TabGuard) => () => void
@@ -33,7 +45,9 @@ export function useTabValue<T>(
 ): [T, (value: T | ((current: T) => T)) => void] {
   const context = useContext(TabContext)
   const [local, setLocal] = useState(fallback)
-  const stored = context?.values[key]
+  const subscribe = context?.subscribeValues ?? (() => () => {})
+  const getSnapshot = useCallback(() => context?.getValue(key), [context, key])
+  const stored = useSyncExternalStore(subscribe, getSnapshot)
   const valid = useMemo(() => schema.safeParse(stored).success, [schema, stored])
   // The stored object itself is returned so that callers can compare drafts by identity.
   const value = !context ? local : valid ? (stored as T) : fallback
@@ -52,6 +66,47 @@ export function useTabValue<T>(
     [setContextValue, schema, fallback, key]
   )
   return [value, setValue]
+}
+
+/** Local form state, mirrored to its tab after typing settles. */
+export function useTabDraft<T>(
+  key: string,
+  schema: z.ZodType<T>,
+  fallback: T
+): [T, (value: T | ((current: T) => T)) => void] {
+  const context = useContext(TabContext)
+  const subscribe = context?.subscribeValues ?? (() => () => {})
+  const getSnapshot = useCallback(() => context?.getValue(key), [context, key])
+  const stored = useSyncExternalStore(subscribe, getSnapshot)
+  const initial = schema.safeParse(stored).success ? (stored as T) : fallback
+  const [local, setLocal] = useState(initial)
+  const latest = useRef(local)
+  const pending = useRef(false)
+  const currentKey = useRef(key)
+  useEffect(() => {
+    if (!context) return
+    if (currentKey.current !== key) {
+      currentKey.current = key
+      pending.current = false
+    }
+    const value = schema.safeParse(stored).success ? (stored as T) : fallback
+    if (pending.current && !Object.is(value, latest.current)) return
+    pending.current = false
+    latest.current = value
+    setLocal(value)
+  }, [context, key, schema, stored, fallback])
+  const queueValue = context?.queueValue
+  const setValue = useCallback(
+    (next: T | ((current: T) => T)): void => {
+      const value = typeof next === 'function' ? (next as (current: T) => T)(latest.current) : next
+      latest.current = value
+      pending.current = !!queueValue && !Object.is(value, stored)
+      setLocal(value)
+      queueValue?.(key, value)
+    },
+    [key, queueValue, stored]
+  )
+  return [local, setValue]
 }
 
 export function useTabGuard(key: string, guard: TabGuard): void {

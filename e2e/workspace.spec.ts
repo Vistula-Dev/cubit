@@ -602,7 +602,7 @@ test('floating windows move drafts, share project changes, restore sessions and 
   await expect.poll(() => app!.windows().length).toBe(1)
   const savedName = await page.evaluate(async (id) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('workspace', 1)
+      const request = indexedDB.open('workspace')
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })

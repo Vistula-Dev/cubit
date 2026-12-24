@@ -40,7 +40,10 @@ function useTabControls(
   inner = false
 ): TabControls {
   const {
-    setSession,
+    getValue: readValue,
+    setValue: writeValue,
+    queueValue: queueTabValue,
+    subscribeValues,
     getDraft: readDraft,
     setDraft: writeDraft,
     registerGuard: registerTabGuard
@@ -52,25 +55,9 @@ function useTabControls(
   )
   const setValue = useCallback<TabControls['setValue']>(
     (key, value) => {
-      setSession((current) => {
-        const target = current.tabs.find(({ id }) => id === tab.id)
-        if (!target) return current
-        const values = inner ? (target.innerView?.values ?? {}) : target.values
-        const next = typeof value === 'function' ? value(values[key]) : value
-        if (Object.is(next, values[key])) return current
-        return {
-          ...current,
-          tabs: current.tabs.map((item) =>
-            item.id === tab.id
-              ? inner && item.innerView
-                ? { ...item, innerView: { ...item.innerView, values: { ...values, [key]: next } } }
-                : { ...item, values: { ...values, [key]: next } }
-              : item
-          )
-        }
-      })
+      writeValue(tab.id, inner, key, value)
     },
-    [tab.id, setSession, inner]
+    [tab.id, writeValue, inner]
   )
   const registerGuard = useCallback<TabControls['registerGuard']>(
     (key, guard) => registerTabGuard(tab.id, inner ? `inner:${key}` : key, guard),
@@ -82,6 +69,9 @@ function useTabControls(
       focused,
       getDraft,
       setDraft,
+      queueValue: (key: string, value: unknown) => queueTabValue(tab.id, inner, key, value),
+      getValue: (key: string) => readValue(tab.id, inner, key),
+      subscribeValues,
       values: inner ? (tab.innerView?.values ?? {}) : tab.values,
       setValue,
       registerGuard
@@ -91,6 +81,10 @@ function useTabControls(
       focused,
       getDraft,
       setDraft,
+      readValue,
+      queueTabValue,
+      subscribeValues,
+      tab.id,
       tab.values,
       tab.innerView?.values,
       setValue,
@@ -124,10 +118,12 @@ export function WorkbenchTabPane({
   const controls = useTabControls(tab, tabs, active, focused, inner)
   const pane = useRef<HTMLDivElement>(null)
   const restored = useRef(false)
+  const scrollPosition = useRef(0)
   useEffect(() => {
     if (!active || !pane.current || restored.current) return
     pane.current.scrollTop =
       typeof controls.values.scrollTop === 'number' ? controls.values.scrollTop : 0
+    scrollPosition.current = pane.current.scrollTop
     restored.current = true
   }, [active, controls.values.scrollTop])
   return (
@@ -150,8 +146,10 @@ export function WorkbenchTabPane({
           role="tabpanel"
           tabIndex={0}
           onScroll={(event) => {
-            if (event.target === event.currentTarget)
-              controls.setValue('scrollTop', event.currentTarget.scrollTop)
+            if (event.target === event.currentTarget) {
+              scrollPosition.current = event.currentTarget.scrollTop
+              controls.queueValue('scrollTop', scrollPosition.current)
+            }
           }}
         >
           {children}
