@@ -9,7 +9,7 @@ export interface OwnedProcessOptions extends Pick<
   'executable' | 'args' | 'env' | 'cwd' | 'onExit'
 > {
   /** What happens to the JSON lines the process prints: a function receives each parsed line. */
-  output: 'rpc' | 'ignore' | ((value: unknown) => void)
+  output: 'rpc' | ((value: unknown) => void)
 }
 
 /** A provider that speaks JSON lines. Its raw output is never logged or persisted. */
@@ -22,16 +22,12 @@ export class OwnedProcess implements ProviderProcess {
     this.child = new ProviderChild({
       ...launch,
       name: 'Provider',
-      onLine: read === 'ignore' ? undefined : (line) => read(JSON.parse(line))
+      onLine: (line) => read(JSON.parse(line))
     })
   }
 
   get running(): boolean {
     return this.child.running
-  }
-
-  wait(): Promise<void> {
-    return this.child.wait()
   }
 
   private receive(value: unknown): void {

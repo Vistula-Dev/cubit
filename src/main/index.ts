@@ -74,7 +74,7 @@ async function startDiagnostics(
     electron: process.versions.electron,
     platform: `${process.platform} ${release()} ${process.arch}`
   })
-  await service.initialize()
+  await service.initialize({ deferUnexpectedShutdown: true })
   process.on('uncaughtExceptionMonitor', (error) => service.captureFatal(error))
   const capture = (error: unknown): void => {
     void service.capture(
@@ -157,6 +157,7 @@ async function start(): Promise<void> {
       await providers.shutdown()
       await ideas.generation.cancelAll()
       await conversations.flush()
+      await persistence.flush()
     },
     preserveWindows: () => workbenchWindows.preserveForQuit(),
     closeSettings: () => settings.close(),
@@ -179,10 +180,17 @@ async function start(): Promise<void> {
   registerWorkspaceRequests(ipc, projects, terminals, updater)
   await diagnostics.watch()
   settings.watch()
-  updater.start()
 
-  windows.create()
+  const mainWindow = windows.create()
   windows.reopenOnActivate()
+  let deferredStarted = false
+  const startDeferredWork = (): void => {
+    if (deferredStarted) return
+    deferredStarted = true
+    updater.start()
+    void diagnostics?.collectUnexpectedShutdown()
+  }
+  mainWindow.once('ready-to-show', startDeferredWork)
   void connectProviders(providers).catch(() => undefined)
   await workbenchWindows.initialize().catch((error: unknown) => {
     dialog.showErrorBox(

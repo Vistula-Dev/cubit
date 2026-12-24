@@ -3,7 +3,6 @@ import { ArrowCircleUpIcon, ArrowClockwiseIcon } from '@phosphor-icons/react'
 import { useAppUpdate } from './useAppUpdate'
 import { settingsButtonClass } from './SettingsJson'
 import {
-  isHostedProvider,
   providerNames,
   type ProviderRequest,
   type ProviderStatus
@@ -119,9 +118,7 @@ function ProviderUpdateSection({
   statuses: ProviderStatus[]
   send: SendRequest
 }): React.JSX.Element {
-  const installed = statuses.filter(
-    (status) => isHostedProvider(status.id) && status.config.enabled
-  )
+  const installed = statuses.filter((status) => status.config.enabled)
   const outdated = installed.filter((status) => status.update && !status.busy)
   return (
     <Stack

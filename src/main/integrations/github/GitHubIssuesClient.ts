@@ -11,7 +11,10 @@ import type {
 } from '../taskSources/TaskSourceAdapter.ts'
 import { GitHubError } from './GitHubError.ts'
 import type { TaskEditOptions } from '../../../shared/integrations/taskSources/metadata.ts'
-import type { IssueBrowserRequest, IssuePage } from '../../../shared/integrations/github/issues.ts'
+import type {
+  IssueBrowserRequest,
+  RemoteIssuePage
+} from '../../../shared/integrations/github/issues.ts'
 
 const userSchema = z.object({ id: z.number().int().positive(), login: z.string() })
 const issueSchema = z.object({
@@ -206,7 +209,7 @@ export class GitHubIssuesClient implements TaskSourceClient {
     })
   }
 
-  async browse(request: IssueBrowserRequest): Promise<IssuePage> {
+  async browse(request: IssueBrowserRequest): Promise<RemoteIssuePage> {
     const repository = await this.repository(request.repositoryId)
     const account = request.mine ? await this.account() : null
     const query = [

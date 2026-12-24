@@ -506,6 +506,54 @@ test('browser paginates, scopes queries and exposes only Issues from the selecte
   )
 })
 
+test('browser marks linked Issues, including archived ones and other Projects, until they are unlinked', async () => {
+  const f = await fixture()
+  f.remote.search.push({
+    ...f.remote.issues.get(1)!,
+    number: 2,
+    html_url: 'https://github.com/owner/repo/issues/2'
+  })
+  const imported = async (): Promise<boolean[] | undefined> =>
+    (
+      await f.request({ action: 'browse', projectId: f.projectId, repositoryId: '42' })
+    ).browser?.issues.map((issue) => issue.imported)
+  // The fixture's ClickUp task has the same ID as Issue #1.
+  assert.deepEqual(await imported(), [false, false])
+  await f.importIssue(f.localId)
+  assert.deepEqual(await imported(), [true, false])
+  const otherProjectId = randomUUID()
+  const saved = await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      projects: [
+        ...state.projects,
+        {
+          ...state.projects[0],
+          id: otherProjectId,
+          name: 'Other',
+          repositoryLocation: `${state.projects[0].repositoryLocation}-other`
+        }
+      ],
+      workItems: state.workItems.map((item) =>
+        item.id === f.localId
+          ? {
+              ...item,
+              projectId: otherProjectId,
+              externalTask: { ...item.externalTask!, archived: true }
+            }
+          : item
+      )
+    }
+  }))
+  assert.ok(saved.ok)
+  assert.deepEqual(await imported(), [true, false])
+  await f.request({ action: 'unlink', workItemId: f.localId })
+  assert.deepEqual(await imported(), [false, false])
+  await f.importIssue()
+  assert.deepEqual(await imported(), [true, false])
+})
+
 test('Issue references validate repository scope and closing text is editable without duplicate references', () => {
   assert.equal(parseIssueReference('#12', '42', 'owner/repo'), '42_12')
   assert.equal(parseIssueReference('#0012', '42', 'owner/repo'), '42_12')

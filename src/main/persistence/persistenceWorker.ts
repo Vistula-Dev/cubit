@@ -22,16 +22,22 @@ function sanitizeResult(result: PersistenceWorkerResult): PersistenceWorkerResul
   return { ok: false, error: { code, message } }
 }
 
-parentPort?.on('message', async ({ id, action, document }: PersistenceWorkerRequest) => {
-  let result: PersistenceWorkerResult
-  try {
-    result = action === 'read' ? await file.read(document) : await file.write(document)
-  } catch (error) {
-    result = workerFailure(
-      action,
-      error instanceof Error ? error.message : 'Persistence worker operation failed.'
-    )
+parentPort?.on(
+  'message',
+  async ({ id, action, document, skipValidation }: PersistenceWorkerRequest) => {
+    let result: PersistenceWorkerResult
+    try {
+      result =
+        action === 'read'
+          ? await file.read(document)
+          : await file.write(document, { skipValidation })
+    } catch (error) {
+      result = workerFailure(
+        action,
+        error instanceof Error ? error.message : 'Persistence worker operation failed.'
+      )
+    }
+    const response: PersistenceWorkerResponse = { id, result: sanitizeResult(result) }
+    parentPort?.postMessage(response)
   }
-  const response: PersistenceWorkerResponse = { id, result: sanitizeResult(result) }
-  parentPort?.postMessage(response)
-})
+)

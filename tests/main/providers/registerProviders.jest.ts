@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   defaultProviderConfig,
-  hostedProviderIds,
   providerIds,
   type ProviderReply
 } from '../../../src/shared/providers.ts'
@@ -47,7 +46,7 @@ test('rejected provider commands say why', async () => {
   const configured = await request({
     action: 'configure',
     id: 'codex',
-    config: { ...defaultProviderConfig('codex'), executable }
+    config: { ...defaultProviderConfig(), executable }
   })
   expect(configured.error).toContain('Executable was not found.')
   expect(configured.statuses.find(({ id }) => id === 'codex')?.config.executable).not.toBe(
@@ -88,9 +87,9 @@ test('CLI updates are looked up after startup and then twice a day, never by a c
     expect(manager.findUpdate).not.toHaveBeenCalled()
     finished.forEach((finish) => finish())
     await connected
-    expect(manager.findUpdate.mock.calls).toEqual(hostedProviderIds.map((id) => [id]))
+    expect(manager.findUpdate.mock.calls).toEqual(providerIds.map((id) => [id]))
     await jest.advanceTimersByTimeAsync(12 * 60 * 60 * 1000)
-    expect(manager.findUpdate).toHaveBeenCalledTimes(2 * hostedProviderIds.length)
+    expect(manager.findUpdate).toHaveBeenCalledTimes(2 * providerIds.length)
     expect(manager.check).toHaveBeenCalledTimes(providerIds.length)
   } finally {
     jest.useRealTimers()
