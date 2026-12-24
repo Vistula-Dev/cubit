@@ -122,6 +122,11 @@ function MessageInput({
         disabled={locked}
         onPreview={onPreviewAttachment}
       />
+      {files.storageError && (
+        <Text role="alert" size="sm">
+          Could not save or restore attachments. Keep this view open and reload to retry.
+        </Text>
+      )}
     </>
   )
 }
@@ -257,11 +262,6 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
         </Group>
       </div>
       {!advisory && <WorktreeBar git={git} active={active} writable={writable} />}
-      {files.storageError && (
-        <Text role="alert" size="sm">
-          Could not save or restore attachments. Keep this view open and reload to retry.
-        </Text>
-      )}
       {message.error && (
         <Text role="alert" size="sm">
           {message.error}
