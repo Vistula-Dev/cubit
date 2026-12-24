@@ -175,7 +175,7 @@ export class GitHubPullRequests {
   }
 
   /** Finds the pull requests of a Project that were merged, closed or reopened, in one request. */
-  async syncProject(projectId: string): Promise<GitHubReply<'syncProject'>> {
+  async syncProject(projectId: string, changed: () => void): Promise<GitHubReply<'syncProject'>> {
     const links = await this.links.unmerged(projectId)
     if (!links.length) return { ok: true }
     const binding = await this.connection.binding(projectId)
@@ -189,14 +189,18 @@ export class GitHubPullRequests {
 }`,
       variables: { owner: binding.owner, name: binding.repository }
     })
+    const outdated = links.filter(({ number, state }) => {
+      const current = data.repository[`pr${number}`]
+      return current && current.state.toLowerCase() !== state
+    })
     const replies = await Promise.all(
-      links
-        .filter(({ number, state }) => {
-          const current = data.repository[`pr${number}`]
-          return current && current.state.toLowerCase() !== state
-        })
-        .map(({ workItemId }) => this.sync({ action: 'syncWorkItem', projectId, workItemId }))
+      outdated.map(({ workItemId }) => this.sync({ action: 'syncWorkItem', projectId, workItemId }))
     )
+    // Views check again when told, so an answer that is still out of date must not tell them.
+    if (
+      replies.some((reply, index) => reply.ok && reply.pullRequest?.state !== outdated[index].state)
+    )
+      changed()
     const failed = replies.find((reply) => !reply.ok)
     return failed ? { ok: false, error: failed.error } : { ok: true }
   }
