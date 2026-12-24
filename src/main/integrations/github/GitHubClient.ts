@@ -52,7 +52,8 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
                 : 'GitHub CLI request failed. Check network, repository access, and rate limits, then retry.',
               error.killed || /error connecting to|no such host|dial tcp/i.test(stderr)
                 ? 'offline'
-                : 'failed'
+                : 'failed',
+              { output: stdout }
             )
           )
         }
@@ -233,6 +234,20 @@ export class GitHubClient {
     if (body !== undefined) args.push('--input', '-')
     const output = await this.execute(args, body === undefined ? undefined : JSON.stringify(body))
     return this.parse(output, schema)
+  }
+
+  /** Runs a GraphQL query and accepts a partial answer, which GitHub CLI reports as a failure. */
+  async query<T>(schema: z.ZodType<T>, body: unknown): Promise<T> {
+    try {
+      return await this.api('graphql', schema, body)
+    } catch (error) {
+      if (!(error instanceof GitHubError) || !error.output) throw error
+      try {
+        return this.parse(error.output, schema)
+      } catch {
+        throw error
+      }
+    }
   }
 
   private parse<T>(output: string, schema: z.ZodType<T>): T {

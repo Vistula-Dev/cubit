@@ -78,6 +78,8 @@ export class GitHubService {
           return await connection.bind(request)
         case 'unbind':
           return await connection.unbind(request.projectId)
+        case 'syncProject':
+          return await pullRequests.syncProject(request.projectId)
         case 'syncWorkItem':
           return await pullRequests.sync(request)
         case 'pullRequests':

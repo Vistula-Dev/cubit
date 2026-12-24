@@ -15,6 +15,7 @@ const api: AppApi = {
     onState: (listener) => listen('app-updates:state', listener)
   },
   diagnostics: {
+    onChanged: (listener) => listen('diagnostics:changed', listener),
     request: (request) => ipcRenderer.invoke('diagnostics:request', request)
   },
   editing: {
@@ -61,6 +62,7 @@ const api: AppApi = {
     onChanged: (listener) => listen('projects:changed', listener)
   },
   providers: {
+    onChanged: (listener) => listen('providers:changed', listener),
     request: (request) => ipcRenderer.invoke('providers:request', request)
   },
   conversations: {

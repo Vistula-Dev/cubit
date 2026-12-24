@@ -19,6 +19,35 @@ test('app windows are granted only the web permissions the interface uses', asyn
   expect(outcome).toEqual({ copied: true, geolocation: 'denied', notifications: 'denied' })
 })
 
+test('settings mounts selected controls and caps font results after filtering', async () => {
+  await page.evaluate(() =>
+    Object.defineProperty(window, 'queryLocalFonts', {
+      configurable: true,
+      value: async () => Array.from({ length: 100 }, (_, i) => ({ family: 'Test Font ' + i }))
+    })
+  )
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const font = modal.getByRole('combobox', {
+    name: 'Interface font',
+    exact: true,
+    includeHidden: true
+  })
+  await expect(font).toHaveCount(0)
+  await modal.getByRole('tab', { name: 'Appearance', exact: true }).click()
+  await font.click()
+  await expect(page.getByRole('option')).toHaveCount(50)
+  await expect(page.locator('[role="option"] [style*="font-family"]')).toHaveCount(0)
+  await font.fill('Test Font 99')
+  await expect(page.getByRole('option')).toHaveText(['Test Font 99'])
+  await modal.getByRole('textbox', { name: 'Search settings' }).fill('UI font size')
+  await expect(modal.locator('[aria-label="UI font size"]')).toHaveCount(1)
+  await expect(
+    modal.getByRole('button', { name: 'Save', exact: true, includeHidden: true })
+  ).toHaveCount(1)
+  await expect(font).toHaveCount(0)
+})
+
 test('font selectors group built-ins before system fonts and apply independent preferences', async () => {
   const nativeFonts = await page.evaluate(async () => {
     const source = window as Window & { queryLocalFonts?: () => Promise<{ family: string }[]> }
@@ -179,7 +208,7 @@ test('settings UI and JSON share a local file, recover from invalid external edi
   await expect(modal.getByRole('button', { name: 'Save JSON', exact: true })).toBeDisabled()
   await modal.getByRole('button', { name: 'Reload JSON', exact: true }).click()
   await expect(json).toHaveValue(JSON.stringify(document))
-  await modal.getByRole('tab', { name: 'General', exact: true }).click()
+  await modal.getByRole('textbox', { name: 'Search settings' }).fill('UI font size')
   await modal.getByRole('button', { name: 'Reset to default', exact: true }).click()
   await modal.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
@@ -279,6 +308,26 @@ test('provider settings show remaining quota, keep drafts between providers, and
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'provider-settings.png')
   })
+})
+
+test('unsaved provider edits survive a search that leaves every category reachable', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const search = modal.getByRole('textbox', { name: 'Search settings' })
+  const executable = modal
+    .getByRole('tabpanel', { name: 'Codex', exact: true })
+    .getByLabel('Executable path')
+  await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
+  await modal.getByText('Connection settings', { exact: true }).click()
+  await executable.fill('unsaved-codex')
+  await search.fill('UI font size')
+  await expect(executable).toHaveCount(0)
+  await search.press('Tab')
+  await expect(modal.getByRole('tab', { name: 'General', exact: true })).toBeFocused()
+  await modal.getByRole('tab', { name: 'Agents', exact: true }).click()
+  await expect(search).toHaveValue('')
+  await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
+  await expect(executable).toHaveValue('unsaved-codex')
 })
 
 test('recommended models are offered once for connected providers and fill only empty steps', async () => {

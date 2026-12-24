@@ -1,3 +1,5 @@
+import { snapshotPublisher } from '../../../src/main/snapshotPublisher.ts'
+import { diagnosticReplySchema, type DiagnosticReply } from '../../../src/shared/diagnostics.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import syncFs from 'node:fs'
@@ -34,6 +36,24 @@ async function fixture(): Promise<Fixture> {
     cleanup: () => rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 }
+
+test('captures and deletions publish changed diagnostic summaries only', async (t) => {
+  const { service, cleanup } = await fixture()
+  t.after(cleanup)
+  const events: DiagnosticReply[] = []
+  service.onChanged = snapshotPublisher(
+    () => service.snapshot(),
+    diagnosticReplySchema,
+    (reply) => events.push(reply)
+  )
+  await service.capture('app-error', 'test')
+  service.onChanged()
+  await service.remove(events[0].reports[0].id)
+  assert.deepEqual(
+    events.map((event) => event.reports.length),
+    [1, 0]
+  )
+})
 
 test('retains 10 local groups and groups identical errors without saving secrets', async () => {
   const f = await fixture()

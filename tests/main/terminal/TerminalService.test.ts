@@ -107,6 +107,7 @@ test('interactive terminals pass raw input and output, preserve startup output, 
       }
     } as unknown as IPty
   }
+  const refreshes: unknown[] = []
   const service = new TerminalService(
     async (scope) => {
       openedScopes.push(scope)
@@ -114,12 +115,16 @@ test('interactive terminals pass raw input and output, preserve startup output, 
     },
     (event) => events.push(event),
     spawnTerminal,
-    async () => profiles
+    async (options) => {
+      refreshes.push(options?.refresh)
+      return profiles
+    }
   )
   const scope: TerminalScope = { projectId: randomUUID(), workItemId: null }
   try {
     const shells = await service.request({ action: 'shells' })
     assert.deepEqual(shells, { ok: true, shells: profiles.map(({ id, name }) => ({ id, name })) })
+    assert.deepEqual(refreshes, [true])
     const first = await service.request({ action: 'open', scope, columns: 83, rows: 19 })
     assert.ok(first.ok)
     assert.equal(first.workingDirectory, await realpath(directory))

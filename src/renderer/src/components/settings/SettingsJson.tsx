@@ -5,7 +5,7 @@ import { useSettings } from '../workbench/useSettings'
 export const settingsButtonClass =
   '!bg-background-secondary !text-foreground !border-foreground-secondary/30'
 
-interface JsonDraft {
+export interface JsonDraft {
   text: string
   expectedText: string
 }
@@ -84,9 +84,14 @@ function JsonEditor({
   )
 }
 
-export function SettingsJson(): React.JSX.Element {
+export function SettingsJson({
+  edit,
+  setEdit
+}: {
+  edit: JsonDraft | null
+  setEdit: (draft: JsonDraft | null) => void
+}): React.JSX.Element {
   const { reply, request } = useSettings()
-  const [edit, setEdit] = useState<JsonDraft | null>(null)
   const draft =
     edit && edit.text !== edit.expectedText ? edit : { text: reply.text, expectedText: reply.text }
   const [saving, setSaving] = useState(false)

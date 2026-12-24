@@ -34,6 +34,12 @@ interface MergeTarget extends WorkItemContext {
   options: GitHubMergeOptions
 }
 
+interface MergeOutcome {
+  message: string
+  /** The pull request, if it was merged right away. */
+  merged?: RemotePullRequest
+}
+
 const mergeMessageQuery = `query($owner: String!, $name: String!, $number: Int!, $method: PullRequestMergeMethod!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -91,8 +97,8 @@ export class GitHubMerging {
       )
     const blocker = mergeBlocker(describePullRequest(target.pr))
     if (blocker) throw new GitHubError(blocker)
-    await this.mergeNow(target.binding, target.pr, request.method)
-    return this.reply(request, target, 'Pull request merged.')
+    const merged = await this.mergeNow(target.binding, target.pr, request.method)
+    return this.reply(request, target, { message: 'Pull request merged.', merged })
   }
 
   async setAutoMerge(request: MergeRequest<'setAutoMerge'>): Promise<GitHubReply<'setAutoMerge'>> {
@@ -103,7 +109,7 @@ export class GitHubMerging {
         query: disableAutoMergeMutation,
         variables: { id: pr.node_id }
       })
-      return this.reply(request, target, 'Auto-merge cancelled.')
+      return this.reply(request, target, { message: 'Auto-merge cancelled.' })
     }
     const { reviewedCommit } = reviewEvidence(item, state.conversations)
     const blocker = autoMergeBlocker(describePullRequest(pr), options, reviewedCommit)
@@ -120,20 +126,24 @@ export class GitHubMerging {
     binding: GitHubBinding,
     branch: string,
     pr: RemotePullRequest
-  ): Promise<string> {
+  ): Promise<MergeOutcome> {
     try {
       await this.client.api('graphql', mutationResultSchema, {
         query: enableAutoMergeMutation,
         variables: { id: pr.node_id, method: binding.mergeMethod.toUpperCase(), head: pr.head.sha }
       })
-      return 'Auto-merge enabled. GitHub merges the pull request once its requirements pass.'
+      return {
+        message: 'Auto-merge enabled. GitHub merges the pull request once its requirements pass.'
+      }
     } catch (error) {
       // GitHub refuses auto-merge for a pull request that can already merge.
       const current = await this.links.read(binding, branch, pr.number)
       if (current.head.sha !== pr.head.sha || mergeBlocker(describePullRequest(current)))
         throw error
-      await this.mergeNow(binding, current, binding.mergeMethod)
-      return 'GitHub reported nothing left to wait for, so the pull request was merged.'
+      return {
+        message: 'GitHub reported nothing left to wait for, so the pull request was merged.',
+        merged: await this.mergeNow(binding, current, binding.mergeMethod)
+      }
     }
   }
 
@@ -154,17 +164,18 @@ export class GitHubMerging {
   private async reply(
     request: MergeRequest,
     { binding, branch, pr }: MergeTarget,
-    message: string
+    { message, merged }: MergeOutcome
   ): Promise<GitHubReply<MergeAction>> {
-    const current = await this.links.read(binding, branch, pr.number)
+    const current = merged ?? (await this.links.read(binding, branch, pr.number))
     return { ok: true, pullRequest: await this.links.save(request, binding, current), message }
   }
 
+  /** Merges a pull request and describes it from that answer, because a read may still say open. */
   private async mergeNow(
     binding: GitHubBinding,
     pr: RemotePullRequest,
     method: GitHubMergeMethod
-  ): Promise<void> {
+  ): Promise<RemotePullRequest> {
     const message =
       method !== 'rebase' && this.removeCredits()
         ? await this.messageWithoutCredits(binding, pr.number, method)
@@ -175,6 +186,7 @@ export class GitHubMerging {
       { merge_method: method, sha: pr.head.sha, ...message },
       'PUT'
     )
+    return { ...pr, state: 'closed', merged_at: new Date().toISOString(), auto_merge: null }
   }
 
   /** GitHub's default merge message without agent credits, or null if it has none. */

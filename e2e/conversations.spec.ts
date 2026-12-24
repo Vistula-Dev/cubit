@@ -1433,7 +1433,32 @@ test('an accepted plan is implemented, reviewed with its checks and corrected in
   await expect(
     page.getByRole('button', { name: 'Accept implementation', exact: true })
   ).toBeVisible()
-  await expect(page.getByRole('button', { name: 'View all changes', exact: true })).toBeEnabled()
+  const viewChanges = page.getByRole('button', { name: 'View all changes', exact: true })
+  await expect(viewChanges).toBeEnabled()
+  const counts = (): Promise<{ status: number; diff: number; providers: number }> =>
+    page.evaluate(async () => {
+      const reply = await window.api.performance.request({ action: 'snapshot' })
+      if (!reply.ok) throw new Error(reply.error)
+      const { counters } = reply.snapshot.main
+      return {
+        status: counters['ipc.request.conversations:request.implementationStatus'] ?? 0,
+        diff: counters['ipc.request.conversations:request.implementationChanges'] ?? 0,
+        providers: counters['ipc.request.providers:request.state'] ?? 0
+      }
+    })
+  await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
+  await expect(viewChanges).toBeHidden()
+  const hidden = await counts()
+  expect(hidden.status).toBeGreaterThan(0)
+  expect(hidden.diff).toBe(0)
+  await page.waitForTimeout(3300)
+  expect(await counts()).toEqual(hidden)
+  await implementationTab().click()
+  await expect.poll(async () => (await counts()).status).toBeGreaterThan(hidden.status)
+  expect((await counts()).diff).toBe(0)
+  await viewChanges.click()
+  await expect.poll(async () => (await counts()).diff).toBe(1)
+  await expect(page.getByRole('tab', { name: 'Worktree changes', exact: true })).toBeVisible()
   const permissions = page.getByRole('combobox', { name: 'Permission level', exact: true })
   await permissions.click()
   await expect(page.getByRole('option', { name: 'Restricted', exact: true })).toHaveCount(0)
@@ -1756,4 +1781,110 @@ test('an unavailable provider shows one error until a Turn starts', async () => 
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
   await expect(conversationAlerts()).toHaveCount(0)
+})
+
+const agentStatus = (text: string): Locator => page.getByRole('status').getByText(text)
+const sentMessage = (text: string): Locator =>
+  page
+    .getByRole('region', { name: 'Conversation messages' })
+    .getByRole('paragraph')
+    .getByText(text, { exact: true })
+
+test('a sent message leaves the composer at once and shows that the agent is starting', async () => {
+  test.setTimeout(60_000)
+  await createAndOpenProject()
+  await restoreProjectConversation(page)
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('SLOW_START 13000')
+  await message.press('Enter')
+  await expect(sentMessage('SLOW_START 13000')).toHaveCount(1)
+  await expect(message).toHaveText('')
+  await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
+  await expect(agentStatus('The agent is starting.')).toBeAttached()
+  await message.fill('Next message')
+  await expect(
+    page.getByText('Still starting. This can take a while.', { exact: true })
+  ).toBeVisible({ timeout: 13_000 })
+  await expect(page.getByText(/^0min 1\ds$/)).toBeVisible()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible({
+    timeout: 15_000
+  })
+  await expect(page.getByText(/^(Starting agent|Still starting)/)).toHaveCount(0)
+  await expect(sentMessage('SLOW_START 13000')).toHaveCount(1)
+  await expect(message).toHaveText('Next message')
+  await expect(agentStatus('The agent is not streaming.')).toBeAttached()
+
+  // The Turn of an existing Conversation arrives while the agent is still starting.
+  await message.fill('SLOW_START 3000')
+  await message.press('Enter')
+  await expect(message).toHaveText('')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
+  await expect(page.getByText('Retained response', { exact: true })).toHaveCount(2)
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
+})
+
+test('a message that could not be sent returns to the composer before newer text', async () => {
+  await createProject(await createRepository())
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await restoreProjectConversation(page)
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  const attachment = page.locator('.conversation-composer').getByText('note.txt')
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'note.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('note')
+  })
+  await expect(attachment).toBeVisible()
+
+  const repair = await breakRepository()
+  await message.fill('Before the Turn')
+  await message.press('Enter')
+  await expect(composerAlert()).toHaveCount(1)
+  await expect(message).toHaveText('Before the Turn')
+  await expect(attachment).toBeVisible()
+  await expect(sentMessage('Before the Turn')).toHaveCount(0)
+  await repair()
+
+  // The attached file paths end the prompt, so this start fails only without them.
+  await page.getByRole('button', { name: 'Remove note.txt', exact: true }).click()
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'pixel.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('image')
+  })
+  const image = page.locator('.conversation-composer').getByText('pixel.png')
+  await expect(image).toBeVisible()
+  await message.fill('SLOW_START 3000 THEN_FAIL')
+  await message.press('Enter')
+  await expect(message).toHaveText('')
+  await expect(image).toHaveCount(0)
+  await message.pressSequentially('Newer text')
+  await expect(composerAlert()).toHaveCount(1, { timeout: 10_000 })
+  await expect(message.locator('p')).toHaveText(['SLOW_START 3000 THEN_FAIL', 'Newer text'])
+  await expect(image).toBeVisible()
+  await message.pressSequentially(' continues')
+  await expect(message.locator('p')).toHaveText([
+    'SLOW_START 3000 THEN_FAIL',
+    'Newer text continues'
+  ])
+})
+
+test('an Idea discussion shows that the agent is starting', async () => {
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Slow idea')
+  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Check slow starts')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('SLOW_START 3000')
+  await message.press('Enter')
+  await expect(message).toHaveText('')
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
+  await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
+  await expect(sentMessage('Retained response')).toBeVisible({ timeout: 10_000 })
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
 })

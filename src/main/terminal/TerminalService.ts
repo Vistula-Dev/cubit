@@ -12,7 +12,7 @@ import {
   type TerminalRequest,
   type TerminalScope
 } from '../../shared/terminal.ts'
-import { discoverShells, type ShellProfile } from './shells.ts'
+import { discoverShells, type DiscoverShellsOptions, type ShellProfile } from './shells.ts'
 
 const MAX_PENDING_LENGTH = 1_000_000
 const MAX_EVENT_LENGTH = 1_000_000
@@ -55,7 +55,7 @@ export class TerminalService {
   private readonly openDirectory: (scope: TerminalScope) => Promise<string>
   private readonly defaultTarget?: TerminalTarget
   private readonly spawnTerminal: typeof spawn
-  private readonly shells: () => Promise<ShellProfile[]>
+  private readonly shells: (options?: DiscoverShellsOptions) => Promise<ShellProfile[]>
   private readonly flushIntervalMs: number
   private readonly flushByteLimit: number
 
@@ -63,7 +63,7 @@ export class TerminalService {
     openDirectory: (scope: TerminalScope) => Promise<string>,
     emit?: (event: TerminalEvent) => void,
     spawnTerminal: typeof spawn = spawn,
-    shells: () => Promise<ShellProfile[]> = discoverShells,
+    shells: (options?: DiscoverShellsOptions) => Promise<ShellProfile[]> = discoverShells,
     options: TerminalServiceOptions = {}
   ) {
     this.openDirectory = openDirectory
@@ -91,7 +91,10 @@ export class TerminalService {
   private async execute(request: TerminalRequest, target?: TerminalTarget): Promise<TerminalReply> {
     switch (request.action) {
       case 'shells':
-        return { ok: true, shells: (await this.shells()).map(({ id, name }) => ({ id, name })) }
+        return {
+          ok: true,
+          shells: (await this.shells({ refresh: true })).map(({ id, name }) => ({ id, name }))
+        }
       case 'githubSignIn':
         return this.start(this.generation, githubSignIn, homedir(), { cols: 100, rows: 24 })
       case 'open': {
