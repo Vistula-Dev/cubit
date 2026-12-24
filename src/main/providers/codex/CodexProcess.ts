@@ -25,6 +25,7 @@ import {
   type RuntimeSkill
 } from '../runtimeMessages.ts'
 import { listCodexModels } from './codexModels.ts'
+import { packageCacheEnvironment, preparePackageCaches } from './packageCaches.ts'
 
 const requestTimeoutMs = 15_000
 const shortTimeoutMs = 5000
@@ -125,7 +126,9 @@ export class CodexProcess implements AgentRuntimeProcess {
               personality: 'none',
               threadSource: temporary.source
             }
-          : {})
+          : {
+              config: { shell_environment_policy: { set: packageCacheEnvironment(options.cwd) } }
+            })
       },
       threadStartSchema,
       requestTimeoutMs,
@@ -138,6 +141,7 @@ export class CodexProcess implements AgentRuntimeProcess {
     { cwd, sandbox, metadata, ...options }: StartTurnRequest,
     signal?: AbortSignal
   ): Promise<StartedTurn> {
+    if (sandbox === 'workspace-write') await preparePackageCaches(cwd)
     const { turn } = await this.rpc.request(
       'turn/start',
       {
@@ -150,7 +154,9 @@ export class CodexProcess implements AgentRuntimeProcess {
               sandboxPolicy: {
                 type: 'workspaceWrite',
                 writableRoots: [cwd],
-                networkAccess: false,
+                // With `on-request` Codex would go online without asking.
+                networkAccess:
+                  options.approvalPolicy === 'never' || options.approvalPolicy === 'untrusted',
                 excludeTmpdirEnvVar: true,
                 excludeSlashTmp: true
               }
