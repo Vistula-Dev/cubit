@@ -202,7 +202,8 @@ interface GitHubFixture {
 
 function createService(
   parts: Pick<GitHubFixture, 'store' | 'client' | 'projects' | 'persistence'>,
-  pullRequestOptions: PullRequestOptions
+  pullRequestOptions: PullRequestOptions,
+  changed?: () => void
 ): GitHubService {
   const { store, client, projects, persistence } = parts
   const connection = new GitHubConnection(store, client, projects)
@@ -212,7 +213,8 @@ function createService(
     client,
     connection,
     new GitHubPullRequests(store, client, connection, links, merging, projects, pullRequestOptions),
-    merging
+    merging,
+    changed
   )
 }
 
@@ -1295,6 +1297,27 @@ test('a Project check uses a partial answer and says when recording a merge fail
   f.setPr({ ...f.remotePr(), ...merged })
   expect(await f.service.request(request)).toEqual({ ok: true })
   expect(await timelineTypes(f, 2)).toEqual(['pull_request_merged', 'task_completed'])
+})
+
+test('a Project check tells the views only when the state of a pull request changed', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const changed = jest.fn()
+  const service = createService(f, options, changed)
+  const request = { action: 'syncProject', projectId: f.projectId } as const
+  f.setPr({ ...f.remotePr(), draft: false })
+  await f.service.request({ action: 'linkPullRequest', number: 42, ...context })
+  expect(await service.request(request)).toEqual({ ok: true })
+  // GraphQL already knows about the merge, but reading the pull request still says open.
+  jest
+    .spyOn(f.client, 'query')
+    .mockResolvedValueOnce({ data: { repository: { pr42: { number: 42, state: 'MERGED' } } } })
+  expect(await service.request(request)).toEqual({ ok: true })
+  expect(changed).not.toHaveBeenCalled()
+  f.setPr({ ...f.remotePr(), state: 'closed', merged_at: new Date().toISOString() })
+  await service.request(request)
+  await service.request(request)
+  expect(changed).toHaveBeenCalledTimes(1)
 })
 
 test('Merge keeps GitHub’s message when credit removal is off and rejects disallowed methods', async () => {
