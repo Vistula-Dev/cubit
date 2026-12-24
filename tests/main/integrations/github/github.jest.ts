@@ -1249,6 +1249,11 @@ test('a Project check finds merges with one request for all open PRs and records
   expect(await f.service.request(request)).toEqual({ ok: true })
   expect(api.mock.calls.map(([path]) => path)).toEqual(['graphql'])
 
+  // Closing and reopening does not end the checks.
+  f.setPr({ ...f.remotePr(), draft: false, state: 'closed' })
+  expect(await f.service.request(request)).toEqual({ ok: true })
+  expect((await f.store.read()).workItems[f.workItemId].cached?.state).toBe('closed')
+
   f.setPr({ ...f.remotePr(), draft: false, state: 'closed', merged_at: new Date().toISOString() })
   await Promise.all([f.service.request(request), f.service.request(request)])
   await f.service.request(request)
@@ -1257,6 +1262,39 @@ test('a Project check finds merges with one request for all open PRs and records
   const { timeline } = state.value.workItems.find(({ id }) => id === f.workItemId)!
   expect(getWorkItemLifecycle(timeline)).toBe('completed')
   expect(timeline.filter(({ type }) => type === 'task_completed')).toHaveLength(1)
+})
+
+test('a Project check uses a partial answer and says when recording a merge failed', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  const request = { action: 'syncProject', projectId: f.projectId } as const
+  f.setPr({ ...f.remotePr(), draft: false })
+  await f.service.request({ action: 'linkPullRequest', number: 42, ...context })
+  const merged = { state: 'closed', merged_at: new Date().toISOString() }
+  // GitHub CLI fails when GitHub cannot resolve one of the pull requests, but prints the others.
+  const api = f.client.api.bind(f.client)
+  const answer = (repository: unknown): void => {
+    jest.spyOn(f.client, 'api').mockImplementation(async (path, schema, body, method) => {
+      if (path !== 'graphql') return api(path, schema, body, method)
+      throw new GitHubError('Could not resolve to a PullRequest', 'failed', {
+        output: JSON.stringify({ data: { repository } })
+      })
+    })
+  }
+  answer(null)
+  expect(await f.service.request(request)).toEqual({
+    ok: false,
+    error: 'Could not resolve to a PullRequest'
+  })
+  answer({ pr42: { number: 42, state: 'MERGED' }, pr43: null })
+  f.setPr({ ...f.remotePr(), ...merged, head: { ref: 'renamed', sha: f.head, repo: { id: 5 } } })
+  expect(await f.service.request(request)).toEqual({
+    ok: false,
+    error: expect.stringContaining('does not belong')
+  })
+  f.setPr({ ...f.remotePr(), ...merged })
+  expect(await f.service.request(request)).toEqual({ ok: true })
+  expect(await timelineTypes(f, 2)).toEqual(['pull_request_merged', 'task_completed'])
 })
 
 test('Merge keeps GitHub’s message when credit removal is off and rejects disallowed methods', async () => {

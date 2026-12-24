@@ -1,10 +1,15 @@
+import { useEffect } from 'react'
 import { useGitHubResource } from './useGitHub'
 
 /** Below a minute, so that a merge on GitHub shows within a minute including the request. */
 const intervalMilliseconds = 45_000
 
 function ProjectSync({ projectId }: { projectId: string }): null {
-  useGitHubResource({ action: 'syncProject', projectId }, intervalMilliseconds)
+  const { reply } = useGitHubResource({ action: 'syncProject', projectId }, intervalMilliseconds)
+  const error = reply && !reply.ok ? reply.error : null
+  useEffect(() => {
+    if (error) console.warn('Could not check the pull requests of a Project:', error)
+  }, [error])
   return null
 }
 

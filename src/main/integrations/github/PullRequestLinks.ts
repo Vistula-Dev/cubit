@@ -92,8 +92,10 @@ export class PullRequestLinks {
     return { item, binding, linked, state }
   }
 
-  /** The Work Items of a connected Project whose pull request was open when last seen. */
-  async open(projectId: string): Promise<{ workItemId: string; number: number }[]> {
+  /** The linked pull requests of a connected Project that may still merge, as last seen. */
+  async unmerged(
+    projectId: string
+  ): Promise<{ workItemId: string; number: number; state: string | undefined }[]> {
     const { projects, workItems } = await this.store.read()
     const binding = projects[projectId]
     if (!binding) return []
@@ -102,8 +104,8 @@ export class PullRequestLinks {
       return item.projectId === projectId &&
         link?.projectId === projectId &&
         link.repositoryId === binding.repositoryId &&
-        link.cached?.state === 'open'
-        ? [{ workItemId: item.id, number: link.number }]
+        link.cached?.state !== 'merged'
+        ? [{ workItemId: item.id, number: link.number, state: link.cached?.state }]
         : []
     })
   }
