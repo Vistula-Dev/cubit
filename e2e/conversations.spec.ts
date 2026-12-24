@@ -720,80 +720,53 @@ test('model changes retain attachments and enforce capabilities in the UI and ba
 })
 
 test('providers without image or filesystem capabilities disable attachments and reject file drops', async () => {
-  const server = createServer((request, response) => {
-    response.setHeader('Content-Type', 'application/json')
-    response.end(
-      JSON.stringify(
-        request.url === '/v1/models'
-          ? { data: [{ id: 'no-files' }] }
-          : {
-              models: [
-                {
-                  key: 'no-files',
-                  display_name: 'No Attachments',
-                  type: 'llm',
-                  capabilities: { vision: false, trained_for_tool_use: false }
-                }
-              ]
-            }
-      )
-    )
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('Missing fixture port')
-  try {
-    await page.evaluate(
-      async ({ port, executable }) => {
-        await window.api.providers.request({
-          action: 'configure',
-          id: 'lmstudio',
-          config: { enabled: true, executable, home: '', port, model: '', effort: '' }
-        })
-        await window.api.providers.request({ action: 'refresh', id: 'lmstudio' })
-      },
-      { port: address.port, executable: process.execPath }
-    )
-    await createProject()
-    await page
-      .getByRole('region', { name: 'Projects', exact: true })
-      .getByRole('button', { name: 'E2E project', exact: true })
-      .click()
-    await restoreProjectConversation(page)
-    await page.getByRole('combobox', { name: 'Model Target' }).click()
-    await page.getByRole('option', { name: /No Attachments/ }).click()
-    await expect(page.getByRole('button', { name: 'Attach files' })).toBeDisabled()
-    const transfer = await page.evaluateHandle(() => {
-      const data = new DataTransfer()
-      data.items.add(new File(['Test file'], 'note.txt', { type: 'text/plain' }))
-      return data
-    })
-    const input = page.getByRole('textbox', { name: 'Message', exact: true })
-    await input.dispatchEvent('dragenter', { dataTransfer: transfer })
-    await expect(page.getByText('Attachments unavailable for this model')).toBeVisible()
-    await input.dispatchEvent('drop', { dataTransfer: transfer })
-    await expect(page.getByRole('alert')).toContainText('filesystem tools')
-    await transfer.dispose()
-    const rejected = await page.evaluate(async () => {
-      const state = await window.api.projects.request({ action: 'state' })
-      if (!state.ok) throw new Error('Missing project')
-      return window.api.conversations.request({
-        action: 'send',
-        projectId: state.projects[0].id,
-        target: { providerId: 'lmstudio', modelId: 'no-files', effort: null },
-        prompt: 'Inspect file',
-        attachments: [{ name: 'note.txt', mimeType: 'text/plain', data: 'YQ==' }]
-      })
-    })
-    expect(rejected).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('filesystem tools')
-    })
-  } finally {
-    server.closeAllConnections()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+  // Every current provider can read files, so this one is described to the renderer by hand.
+  const state = await page.evaluate(() => window.api.providers.request({ action: 'state' }))
+  const model = {
+    id: 'no-files',
+    name: 'No Attachments',
+    efforts: null,
+    defaultEffort: null,
+    thinking: null,
+    capabilities: {
+      images: false,
+      fileReferences: false,
+      maxContextTokens: null,
+      configuredContextTokens: null
+    }
   }
+  const statuses = state.statuses.map((status) =>
+    status.id === 'opencode'
+      ? { ...status, health: 'healthy', available: true, models: [model] }
+      : status
+  )
+  await app!.evaluate(
+    ({ ipcMain }, reply) => {
+      ipcMain.removeHandler('providers:request')
+      ipcMain.handle('providers:request', () => reply)
+    },
+    { ok: true, statuses }
+  )
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  await page.getByRole('combobox', { name: 'Model Target' }).click()
+  await page.getByRole('option', { name: /No Attachments/ }).click()
+  await expect(page.getByRole('button', { name: 'Attach files' })).toBeDisabled()
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['Test file'], 'note.txt', { type: 'text/plain' }))
+    return data
+  })
+  const input = page.getByRole('textbox', { name: 'Message', exact: true })
+  await input.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await expect(page.getByText('Attachments unavailable for this model')).toBeVisible()
+  await input.dispatchEvent('drop', { dataTransfer: transfer })
+  await expect(page.getByRole('alert')).toContainText('filesystem tools')
+  await transfer.dispose()
 })
 
 test('app attachment limits apply without provider limits and accepted files survive restart', async () => {

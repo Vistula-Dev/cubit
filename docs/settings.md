@@ -21,10 +21,9 @@ allowed values, and
 and description, which the Settings screen shows. The `providers` key holds the configuration of each
 provider.
 
-Provider configuration contains `enabled`, `executable`, `home`, `port`, `model`,
+Provider configuration contains `enabled`, `executable`, `home`, `model`,
 and `effort`. The home directory applies to Codex, Claude Code, and
-Antigravity; local server ports apply to
-Ollama and LM Studio. Choose default models and efforts from each provider's
+Antigravity. Choose default models and efforts from each provider's
 reported catalog. Existing conversations retain their selected Model Target.
 
 The **Fonts** section groups interface, chat, code, and terminal font preferences.
@@ -51,7 +50,7 @@ Ideas) from the connected Claude Code and Codex providers. It reads each plan fr
 Codex always uses the model it marks as its default, because its model names do not
 show a size. Only the reasoning effort scales. With both providers, Claude Code takes the
 heavy and Idea steps, while Codex takes review, so a different model checks Claude's work,
-and the light steps, which spares Claude limits. OpenCode and local models are never
+and the light steps, which spares Claude limits. OpenCode models are never
 recommended.
 
 When the set of connected providers or plans changes, a **Recommended models** dialog

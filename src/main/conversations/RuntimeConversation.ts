@@ -8,7 +8,6 @@ import { z } from 'zod'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { runsOnCodex } from '../../shared/providers.ts'
 import { getAttachmentPolicy, attachmentsIssue } from '../../shared/attachmentPolicy.ts'
 import {
   conversationTitleFromPrompt,
@@ -270,7 +269,7 @@ export class RuntimeConversation {
   /** Whether this Conversation works on Codex, whose process is gone. */
   get lostCodex(): boolean {
     const { target } = this.record
-    return (!target || runsOnCodex(target.providerId)) && !this.process?.running
+    return (!target || target.providerId === 'codex') && !this.process?.running
   }
 
   /** Ends the Turn after the Codex process exited. Turns on other runtimes continue. */

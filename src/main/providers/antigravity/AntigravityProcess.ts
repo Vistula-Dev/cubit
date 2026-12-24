@@ -10,7 +10,7 @@ import type {
   StartedTurn,
   StartTurnRequest
 } from '../AgentRuntimeProcess.ts'
-import type { ProviderInspection } from '../HostedProvider.ts'
+import type { ProviderInspection } from '../Provider.ts'
 import { idleThreads } from '../idleThreads.ts'
 import { RuntimeAdapter } from '../RuntimeAdapter.ts'
 import type {
