@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  matchSearch,
-  matchSearchContent,
-  searchSnippet
-} from '../../src/renderer/src/components/sidebar/search.ts'
+import { matchSearch, matchSearchContent, searchSnippet } from '../../src/shared/search.ts'
 
 test('search prefers literal matches and supports ordered, case-insensitive fuzzy characters', () => {
   assert.deepEqual(matchSearch('Hello world', 'hell wld'), [0, 1, 2, 3, 5, 6, 9, 10])

@@ -31,6 +31,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const message = JSON.parse(line)
   if (message.method === 'initialize') write({ id: message.id, result: { agentInfo: { version: '1.19.6' } } })
   if (message.method === 'session/new') write({ id: message.id, result: { sessionId: 's1' } })
+  if (message.method === 'session/resume') write({ id: message.id, result: {} })
   if (message.method === 'session/set_model') write({ id: message.id, result: {} })
   if (message.method === 'session/prompt') {
     prompt = message.id
@@ -109,6 +110,7 @@ async function runTurn(
     assert.equal(runtime.busy, true)
     await completed
     assert.equal(runtime.busy, false)
+    assert.equal(runtime['threads'].get(threadId)?.turn, undefined)
     return messages
   } finally {
     await runtime.stop()
@@ -347,6 +349,35 @@ test('OpenCode forgets a single Turn after it ends and a temporary Thread once i
     await assert.rejects(readFile(deleted))
     await runtime.closeThread(temporary.id)
     assert.equal(await deletedSession(), 'delete s1')
+  } finally {
+    await runtime.stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('OpenCode forgets the longest unused Threads, which it can resume', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-opencode-threads-'))
+  const script = join(directory, 'opencode.cjs')
+  await writeFile(script, fakeAgent)
+  const runtime = new OpenCodeProcess({
+    executable: process.execPath,
+    args: [script, 'allow'],
+    env: process.env
+  })
+  const request = { cwd: directory, sandbox: 'read-only', approvalPolicy: 'never' } as const
+  try {
+    // Its instructions are only sent with the first prompt, so this Thread is not forgotten.
+    await runtime.openThread({ ...request, developerInstructions: 'Answer briefly' })
+    for (let index = 0; index < 50; index++)
+      await runtime.openThread({ ...request, threadId: `thread-${index}` })
+    await runtime.openThread({ ...request, threadId: 'thread-0' })
+    await runtime.openThread({ ...request, threadId: 'latest' })
+    const threads = [...runtime['threads'].keys()]
+    assert.ok(threads.length <= 51)
+    assert.deepEqual(
+      ['s1', 'thread-0', 'thread-1', 'latest'].map((id) => threads.includes(id)),
+      [true, true, false, true]
+    )
   } finally {
     await runtime.stop()
     await rm(directory, { recursive: true, force: true })

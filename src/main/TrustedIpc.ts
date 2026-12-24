@@ -24,9 +24,18 @@ export class TrustedIpc {
     })
   }
 
-  broadcast(channel: string, payload?: unknown): void {
+  send(window: BrowserWindow, channel: string, payload?: unknown): void {
+    if (!window.isDestroyed() && this.trusted(window, window.webContents.getURL()))
+      window.webContents.send(channel, payload)
+  }
+
+  broadcast(
+    channel: string,
+    payload?: unknown,
+    interested?: (window: BrowserWindow) => boolean
+  ): void {
     for (const window of BrowserWindow.getAllWindows())
-      if (!window.isDestroyed() && this.trusted(window, window.webContents.getURL()))
-        window.webContents.send(channel, payload)
+      if (!window.isDestroyed() && (!interested || interested(window)))
+        this.send(window, channel, payload)
   }
 }

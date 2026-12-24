@@ -93,6 +93,7 @@ export class ConversationService {
       this.announceMethods(scopeId)
     )
     const methods: ConversationMethods = new ConversationMethods(
+      dependencies.persistence.captures,
       this.catalog,
       store,
       directories,
@@ -248,12 +249,25 @@ export class ConversationService {
   private async dispatch(request: ConversationRequest): Promise<ConversationReply> {
     const { sessions } = this.context
     switch (request.action) {
+      case 'readCapture':
+        return {
+          ok: true,
+          files: await this.context.dependencies.persistence.captures.read(request.digest)
+        }
       case 'listSkills':
         return this.listSkills(request)
       case 'readPreset':
       case 'selectPreset':
       case 'selectPresetSkill':
         return this.changePreset(request)
+      case 'search':
+        return {
+          ok: true,
+          matches: sessions.all().flatMap((session) => {
+            const match = session.search(request.query, request.fuzzy)
+            return match ? [{ id: session.id, ...match }] : []
+          })
+        }
       case 'list': {
         const conversations = sessions.recent(request.projectId)
         return { ok: true, conversations }
@@ -470,7 +484,7 @@ export class ConversationService {
     const { sessions } = this.context
     const conversation =
       'projectId' in request
-        ? sessions.recent(request.projectId)[0]
+        ? sessions.get(sessions.recent(request.projectId)[0]?.id)?.projection()
         : sessions.get(request.conversationId)?.projection()
     if (!conversation) return { ok: true, conversation: null }
     void this.citations.recover(conversation)

@@ -1,3 +1,4 @@
+import { watchConversation } from './useConversationDetails'
 import {
   type ConversationModelTarget,
   conversationModelTargetSchema
@@ -62,16 +63,12 @@ export function useConversation(
     setOpenId(conversationId)
     if (conversation?.id !== conversationId) setConversation(null)
   }
-  const currentConversation = useRef(conversation)
   const selectionChanged = useRef(onConversationChange)
   useEffect(() => {
-    currentConversation.current = conversation
     selectionChanged.current = onConversationChange
-  }, [conversation, onConversationChange])
+  }, [onConversationChange])
   const [error, setError] = useState<string | null>(null)
   const [draftTarget, setDraftTarget] = useTabValue('conversation-target', savedTargetSchema, null)
-  const creatingRef = useRef(false)
-
   const request = useCallback(async (input: OpenConversationRequest): Promise<string | null> => {
     setError(null)
     try {
@@ -95,14 +92,12 @@ export function useConversation(
   }, [])
 
   useEffect(() => {
-    const unsubscribe = window.api.conversations.onEvent(({ conversation: next }) => {
-      if (next.id === conversationId || (next.projectId === projectId && creatingRef.current))
-        setConversation(next)
+    if (!conversationId) return
+    return watchConversation(conversationId, (reply) => {
+      if (reply.ok) setConversation(reply.conversation)
+      else setError(reply.error)
     })
-    if (conversationId && currentConversation.current?.id !== conversationId)
-      void request({ action: 'read', conversationId })
-    return unsubscribe
-  }, [conversationId, projectId, request])
+  }, [conversationId])
 
   const respondToPermission = useCallback(
     async (activityId: string, decision: PermissionDecision): Promise<void> => {
@@ -132,7 +127,6 @@ export function useConversation(
       if (!projectId && !conversationId)
         return Promise.resolve('Select a Project before sending a message.')
       const selectedId = conversationId ?? conversation?.id
-      creatingRef.current = !selectedId
       return request(
         selectedId
           ? { action: 'send', conversationId: selectedId, prompt, ...options }
@@ -143,9 +137,7 @@ export function useConversation(
               target: draftTarget ?? undefined,
               ...options
             }
-      ).finally(() => {
-        creatingRef.current = false
-      })
+      )
     },
     restartMethod: async () => {
       if (conversation) await request({ action: 'restartMethod', conversationId: conversation.id })

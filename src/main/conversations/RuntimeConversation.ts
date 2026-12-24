@@ -1,3 +1,5 @@
+import { matchSearchContent } from '../../shared/search.ts'
+import { summarizeConversation, type ConversationSummary } from '../../shared/conversations.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { executionInputContext } from '../../shared/ideas/executionInput.ts'
@@ -144,6 +146,17 @@ export class RuntimeConversation {
     await this.changed()
   }
 
+  summary(): ConversationSummary {
+    return summarizeConversation(this.record)
+  }
+  search(query: string, fuzzy: boolean): ReturnType<typeof matchSearchContent> {
+    return matchSearchContent(
+      this.record.title,
+      this.record.turns.flatMap((turn) => turn.messages.map((message) => message.content)),
+      query,
+      fuzzy
+    )
+  }
   projection(): Conversation {
     return {
       ...this.record,

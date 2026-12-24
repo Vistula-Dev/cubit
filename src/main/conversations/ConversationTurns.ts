@@ -149,10 +149,12 @@ export class ConversationTurns {
       if (isKnown && sessions.get(session.id) !== session)
         throw new UserFacingError('Conversation was deleted before the Turn could start.')
       sessions.add(session)
-      const direct = await methods.mentioned(session, request.prompt, cwd)
+      const readSkills = methods.skillsReader(session, cwd)
+      const direct = await methods.mentioned(request.prompt, readSkills)
       const method = await methods.prepare(session, {
         cwd,
         direct,
+        readSkills,
         slot:
           subject.kind === 'planning' ? 'planning' : subject.kind === 'idea' ? 'discovery' : null,
         pinned: pinnedMethod(subject, conversation)
@@ -165,7 +167,7 @@ export class ConversationTurns {
         permission,
         skills: direct,
         ...(run ? { run: { id: run.id, target: run.profile.target } } : {}),
-        ...methods.turnOptions(session, method, cwd),
+        ...methods.turnOptions(session, method, readSkills),
         executionInput: run ? run.executionInput : item?.executionInput,
         developerInstructions: this.instructions(subject, conversation),
         planningIsAbsurd:

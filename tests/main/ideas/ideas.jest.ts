@@ -50,10 +50,16 @@ afterEach(async () => {
   await rm(directory, { recursive: true, force: true })
 })
 
+async function savedIdeas(): Promise<Idea[]> {
+  const reply = await ideas.request({ action: 'state' })
+  if (!reply.ok) throw new Error(reply.error)
+  return reply.ideas
+}
+
 async function command(input: IdeaRequest): Promise<Idea> {
   const reply = await ideas.request(input)
   if (!reply.ok) throw new Error(reply.error)
-  return reply.ideas[0]
+  return (await savedIdeas())[0]
 }
 
 async function waitForTurn(id: string): Promise<string> {
@@ -102,7 +108,7 @@ test('personal Turns stay read-only and Project attachment replaces sessions wit
     repositoryLocation: directory
   })
   if (!projectReply.ok) throw new Error(projectReply.error)
-  const projectId = projectReply.projects[0].id
+  const projectId = projectReply.project.id
   await command({ action: 'attach', ideaId: idea.id, projectId })
   expect(
     await conversations.request({
@@ -157,8 +163,8 @@ test('derived Work Items lock Project association and Project-owned Ideas start 
     repositoryLocation: directory
   })
   if (!first.ok || !second.ok) throw new Error('Could not create Projects')
-  const projectId = first.projects[0].id
-  const otherProjectId = second.projects[1].id
+  const projectId = first.project.id
+  const otherProjectId = second.project.id
   const idea = await command({
     action: 'create',
     title: 'Project discovery',
@@ -234,7 +240,7 @@ test('a new discussion uses the requested Model Target and its ID is returned', 
   const reply = await ideas.request({ action: 'startDiscussion', ideaId: idea.id, target })
   if (!reply.ok) throw new Error(reply.error)
   const { conversationId } = reply
-  expect(reply.ideas[0].conversationIds).toEqual([...idea.conversationIds, conversationId])
+  expect((await savedIdeas())[0].conversationIds).toEqual([...idea.conversationIds, conversationId])
   expect(await conversations.request({ action: 'read', conversationId })).toMatchObject({
     conversation: { target }
   })
@@ -395,7 +401,7 @@ test('review is atomic for an exact revision and cannot bypass blocking or chang
     })
   ])
   expect(review.ok).toBe(true)
-  expect(edit.ok && edit.ideas[0].revisions.at(-1)?.reviewedAt).toBeNull()
+  expect(edit.ok && (await savedIdeas())[0].revisions.at(-1)?.reviewedAt).toBeNull()
 })
 
 test('unchanged specifications cannot create duplicate revisions, including after review', async () => {
@@ -463,8 +469,8 @@ test('a personal Idea and its main Conversation restore without a Git Project', 
   if (!created.ok) throw new Error(created.error)
   expect(created).toMatchObject({ ok: true })
   if (!created.ok) return
-  expect(created.ideas).toHaveLength(1)
-  const idea = created.ideas[0]
+  expect(await savedIdeas()).toHaveLength(1)
+  const idea = (await savedIdeas())[0]
   expect(idea.projectId).toBeNull()
   expect(idea.conversationIds).toHaveLength(1)
   const restored = new IdeaService(
@@ -472,7 +478,7 @@ test('a personal Idea and its main Conversation restore without a Git Project', 
     new ProjectService(persistence),
     conversations
   )
-  expect(await restored.request({ action: 'state' })).toEqual({ ok: true, ideas: created.ideas })
+  expect(await restored.request({ action: 'state' })).toEqual({ ok: true, ideas: [idea] })
   expect(await persistence.load()).toMatchObject({ ok: true, value: { projects: [] } })
   expect(await conversations.load()).toEqual({ ok: true, value: undefined })
   expect(
@@ -543,7 +549,7 @@ test('Project defaults require discussion and only suggest values without creati
   expect(await persistence.load()).toEqual(before)
   const fresh = await ideas.request({ action: 'create', objective: 'No discussion yet' })
   if (!fresh.ok) throw new Error(fresh.error)
-  const untouched = fresh.ideas.at(-1)!
+  const untouched = (await savedIdeas()).at(-1)!
   expect(
     await ideas.request({
       action: 'projectDefaults',
@@ -818,7 +824,7 @@ test('generating from discussion returns an editable sourced draft without savin
       }
     ]
   })
-  expect(reply.ideas[0]).toMatchObject({
+  expect((await savedIdeas())[0]).toMatchObject({
     findings: [],
     revisions: [],
     questions: [{ answer: null }]
@@ -1097,7 +1103,8 @@ test.each(['Valid breakdown', 'Cyclic breakdown'])(
       expect(generated).toMatchObject({ ok: false, error: expect.stringContaining('itself') })
       expect(await persistence.load()).toEqual(before)
     } else {
-      expect(generated).toMatchObject({
+      expect(generated).toEqual({ ok: true })
+      expect(await ideas.request({ action: 'state' })).toMatchObject({
         ok: true,
         ideas: [
           {

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { useConversationDetails } from './components/conversations/useConversationDetails'
 import type { Conversation } from '../../shared/conversations'
 import { ConversationNavigationContext } from './components/conversations/conversationNavigationContext'
 import { useReportDiagnosticContext } from './components/diagnostics/useReportDiagnosticContext'
@@ -38,16 +39,20 @@ function TabLayout({
   onNewProject: () => void
 }): React.JSX.Element {
   const [ideaSections, registerIdeaSections] = useIdeaSections()
-  const { projects, conversations, tabs, ready } = workbench
+  const { projects, tabs, ready } = workbench
   const { tab, viewId, project, workItem } = activeContext(workbench)
+  const [conversation] = useConversationDetails(
+    tab?.content.kind === 'conversation' && tab.content.entityId ? [tab.content.entityId] : []
+  )
   const sections: SupportingPanelSection[] =
     tab?.content.kind === 'idea'
       ? (ideaSections[viewId!] ?? [])
       : workbenchSupportingSections({
           tab,
+          conversation,
           projects: projects.projects,
           workItems: projects.workItems,
-          conversations: conversations.conversations,
+
           onOpenWorkItem: ({ id }) => tabs.open({ kind: 'workItem', entityId: id }, true)
         })
   return (

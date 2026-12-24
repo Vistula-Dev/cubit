@@ -146,6 +146,7 @@ export const projectRequestSchema = z.discriminatedUnion('action', [
       itemOrder: z.object({}).catchall(z.array(z.uuid()).max(10_000))
     })
     .strict(),
+  z.object({ action: z.literal('readRunDiff'), workItemId: z.uuid(), runId: z.uuid() }).strict(),
   z.object({ action: z.literal('state') }).strict()
 ])
 export type CreateProjectRequest = Extract<ProjectRequest, { action: 'create' }>
@@ -154,9 +155,14 @@ export type CreateWorkItemRequest = Extract<ProjectRequest, { action: 'createWor
 export type ProjectRequest = z.infer<typeof projectRequestSchema>
 
 const projectReplies = {
-  success: { projects: z.array(projectSchema), workItems: z.array(workItemSchema) },
+  success: {},
   failure: {},
-  actions: { create: { project: projectSchema }, edit: { project: projectSchema } }
+  actions: {
+    state: { projects: z.array(projectSchema), workItems: z.array(workItemSchema) },
+    readRunDiff: { committedDiff: z.string(), workingTreeDiff: z.string() },
+    create: { project: projectSchema },
+    edit: { project: projectSchema }
+  }
 } satisfies ReplyContract
 export type ProjectReply<Action extends ProjectRequest['action'] = ProjectRequest['action']> =
   ActionReply<typeof projectReplies, Action>

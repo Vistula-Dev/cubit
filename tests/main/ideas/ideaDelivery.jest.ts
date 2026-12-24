@@ -60,7 +60,7 @@ afterEach(async () => {
 async function request(input: IdeaRequest): Promise<Idea> {
   const reply = await ideas.request(input)
   if (!reply.ok) throw Error(reply.error)
-  return reply.ideas[0]
+  return (await state()).ideas[0]
 }
 async function reviewedIdea(): Promise<Idea> {
   let idea = await request({
@@ -358,7 +358,7 @@ async function deliveredBatch(): Promise<Idea> {
   jest.spyOn(conversations.ideaAgents, 'captureExecutionMethods').mockResolvedValue(methods)
   const result = await createBatch(idea)
   if (!result.ok) throw Error(result.error)
-  return result.ideas[0]
+  return (await state()).ideas[0]
 }
 async function revised(idea: Idea): Promise<Idea> {
   const revision = idea.revisions.at(-1)!

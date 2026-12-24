@@ -1,3 +1,4 @@
+import { SkillCaptures } from './SkillCaptures.ts'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -40,6 +41,7 @@ type FlushWaiter = (result: PersistenceResult<void>) => void
 const DEFAULT_COALESCE_MS = 150
 
 export class PersistenceService {
+  readonly captures: SkillCaptures
   private readonly stateFile: AtomicJsonFile<AppStateDocument> | PersistenceWorkerClient
   private readonly userDataPath: string
   private readonly coalesceMs: number
@@ -62,6 +64,7 @@ export class PersistenceService {
   constructor(userDataPath: string, workerPath?: string, options?: PersistenceServiceOptions) {
     this.userDataPath = userDataPath
     this.coalesceMs = options?.coalesceMs ?? DEFAULT_COALESCE_MS
+    this.captures = new SkillCaptures(userDataPath)
     this.stateFile =
       workerPath && existsSync(workerPath)
         ? new PersistenceWorkerClient(workerPath, userDataPath)

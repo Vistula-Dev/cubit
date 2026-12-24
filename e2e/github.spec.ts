@@ -1034,6 +1034,15 @@ test('GitHub hidden task views stop background requests and visible views poll a
   expect((await counts()).branchStatus - visible.branchStatus).toBeLessThanOrEqual(2)
 })
 
+async function saveGitHubPreference(settings: Locator): Promise<void> {
+  const save = settings.getByRole('button', { name: 'Save', exact: true })
+  await save.click()
+  await expect(save).toBeDisabled()
+  await expect(save).not.toHaveAttribute('data-loading')
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+}
+
 test('GitHub automatic branch publication preference is enabled by default and can be disabled', async () => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
@@ -1046,7 +1055,7 @@ test('GitHub automatic branch publication preference is enabled by default and c
   })
   await expect(toggle).toBeChecked()
   await toggle.uncheck()
-  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await saveGitHubPreference(settings)
   const saved = await page.evaluate(
     async () =>
       (await window.api.settings.request({ action: 'state' })).settings[
@@ -1054,7 +1063,6 @@ test('GitHub automatic branch publication preference is enabled by default and c
       ]
   )
   expect(saved).toBe(false)
-  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await settings
     .getByRole('textbox', { name: 'Search settings' })
@@ -1075,7 +1083,7 @@ test('GitHub pull request target preference defaults to Project and persists sou
   await expect(target).toHaveValue('Project default branch')
   await target.click()
   await page.getByRole('option', { name: 'Work Item source branch', exact: true }).click()
-  await settings.getByRole('button', { name: 'Save', exact: true }).click()
+  await saveGitHubPreference(settings)
   expect(
     await page.evaluate(
       async () =>
@@ -1084,7 +1092,6 @@ test('GitHub pull request target preference defaults to Project and persists sou
         ]
     )
   ).toBe('work-item-source')
-  await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await settings
     .getByRole('textbox', { name: 'Search settings' })

@@ -25,9 +25,12 @@ export async function readClaudeCodeStatus(
       })
     ).stdout
   try {
-    const version = await run(['--version'])
+    const [version, authStatus] = await Promise.all([
+      run(['--version']),
+      run(['auth', 'status', '--json'])
+    ])
     const { loggedIn, planTier, subscriptionType } = claudeAuthStatusSchema.parse(
-      JSON.parse(await run(['auth', 'status', '--json']))
+      JSON.parse(authStatus)
     )
     return {
       version: version.trim().split(/\s/)[0]?.slice(0, 200) || null,

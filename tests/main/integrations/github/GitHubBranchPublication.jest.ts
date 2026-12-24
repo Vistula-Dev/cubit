@@ -1,3 +1,4 @@
+import { readWorkItems } from '../../../support/readWorkItems.ts'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -90,7 +91,7 @@ async function fixture(): Promise<BranchPublicationFixture> {
     assistanceMode: true
   })
   if (!item.ok) throw new Error('Work Item creation failed')
-  const workItemId = item.workItems[0].id
+  const workItemId = (await readWorkItems(projects))[0].id
   const cwd = await projects.workspaces.prepare(workItemId)
   const state = await persistence.load()
   if (!state.ok) throw new Error('Project state unavailable')
