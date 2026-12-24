@@ -2,7 +2,7 @@ import { WorkbenchSessionStore } from './WorkbenchSessionStore'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { restoreWorkbench, type WorkbenchSession } from '../../models/workbenchTabs'
 
-import { openWorkbenchDatabase, putSession } from './workbenchStorage'
+import { deleteUnreferencedAttachments, openWorkbenchDatabase } from './workbenchStorage'
 import { SessionPersistence } from './SessionPersistence'
 
 export function workbenchSessionId(): string {
@@ -14,8 +14,8 @@ export async function saveWorkbenchSession(id: string, session: WorkbenchSession
   const database = await openWorkbenchDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
-      const transaction = database.transaction(['session', 'attachments'], 'readwrite')
-      putSession(transaction, id, session)
+      const transaction = database.transaction('session', 'readwrite')
+      transaction.objectStore('session').put(session, id)
       transaction.oncomplete = () => resolve()
       transaction.onerror = () =>
         reject(new Error('Could not save the workspace. Keep the original view open and retry.'))
@@ -32,6 +32,7 @@ export function useWorkbenchSession(): {
   getDraft: WorkbenchSessionStore['getDraft']
   setDraft: WorkbenchSessionStore['setDraft']
   getValue: WorkbenchSessionStore['getValue']
+  getLatestValue: WorkbenchSessionStore['getLatestValue']
   setValue: WorkbenchSessionStore['setValue']
   queueValue: WorkbenchSessionStore['queueValue']
   subscribeValues: WorkbenchSessionStore['subscribeValues']
@@ -53,22 +54,23 @@ export function useWorkbenchSession(): {
           db.close()
           return
         }
-        const transaction = db.transaction(['session', 'attachments'], 'readwrite')
+        const transaction = db.transaction('session', 'readonly')
         const request = transaction.objectStore('session').get(workbenchSessionId())
         let restored: WorkbenchSession
         request.onsuccess = () => {
-          restored = putSession(transaction, workbenchSessionId(), restoreWorkbench(request.result))
+          restored = restoreWorkbench(request.result)
         }
         transaction.oncomplete = () => {
           if (cancelled) {
             db.close()
             return
           }
+          if (workbenchSessionId() === 'current') deleteUnreferencedAttachments(db)
           store.restore(restored)
           setDatabase(db)
           setLoaded(true)
         }
-        transaction.onerror = () => {
+        transaction.onabort = () => {
           db.close()
           setError('Could not restore the workspace. Reload to retry.')
         }
@@ -81,10 +83,11 @@ export function useWorkbenchSession(): {
   useEffect(() => {
     if (!database || !loaded) return
     const persistence = new SessionPersistence(store, () => {
-      const transaction = database.transaction(['session', 'attachments'], 'readwrite')
-      putSession(transaction, workbenchSessionId(), store.getSession())
+      const transaction = database.transaction('session', 'readwrite')
+      transaction.objectStore('session').put(store.getSession(), workbenchSessionId())
       transaction.oncomplete = () => setError(null)
-      transaction.onerror = () =>
+      // A full disk can abort the commit without an error event.
+      transaction.onabort = () =>
         setError(
           'Could not save the workspace. Keep the app open and free disk space before restarting.'
         )
@@ -104,6 +107,7 @@ export function useWorkbenchSession(): {
     getDraft: store.getDraft,
     setDraft: store.setDraft,
     getValue: store.getValue,
+    getLatestValue: store.getLatestValue,
     setValue: store.setValue,
     queueValue: store.queueValue,
     subscribeValues: store.subscribeValues,

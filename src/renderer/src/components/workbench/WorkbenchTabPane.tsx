@@ -41,6 +41,7 @@ function useTabControls(
 ): TabControls {
   const {
     getValue: readValue,
+    getLatestValue: readLatestValue,
     setValue: writeValue,
     queueValue: queueTabValue,
     subscribeValues,
@@ -71,6 +72,7 @@ function useTabControls(
       setDraft,
       queueValue: (key: string, value: unknown) => queueTabValue(tab.id, inner, key, value),
       getValue: (key: string) => readValue(tab.id, inner, key),
+      getLatestValue: (key: string) => readLatestValue(tab.id, inner, key),
       subscribeValues,
       values: inner ? (tab.innerView?.values ?? {}) : tab.values,
       setValue,
@@ -82,6 +84,7 @@ function useTabControls(
       getDraft,
       setDraft,
       readValue,
+      readLatestValue,
       queueTabValue,
       subscribeValues,
       tab.id,

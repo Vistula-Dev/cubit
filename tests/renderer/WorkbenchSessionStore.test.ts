@@ -107,6 +107,7 @@ test('queued values flush before structural close and before the current session
   store.queueValue('tab', false, 'scrollTop', 12)
   store.queueValue('tab', false, 'scrollTop', 24)
   assert.equal(store.getValue('tab', false, 'scrollTop'), undefined)
+  assert.equal(store.getLatestValue('tab', false, 'scrollTop'), 24)
   assert.equal(store.getSession().tabs[0].values.scrollTop, 24)
   store.queueValue('tab', false, 'scrollTop', 48)
   store.setSession((session) => ({ ...session, closedTabs: session.tabs, tabs: [] }))

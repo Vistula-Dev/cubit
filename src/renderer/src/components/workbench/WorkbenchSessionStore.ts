@@ -1,3 +1,4 @@
+import { SettleTimer } from './SettleTimer.ts'
 import { emptyWorkbench, type WorkbenchSession } from '../../models/workbenchTabs.ts'
 
 type SessionChange = WorkbenchSession | ((current: WorkbenchSession) => WorkbenchSession)
@@ -10,7 +11,7 @@ export class WorkbenchSessionStore {
     string,
     { id: string; inner: boolean; key: string; value: unknown }
   >()
-  private valueTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly valueTimer = new SettleTimer(() => this.flushValues())
   private readonly valueListeners = new Set<() => void>()
   private readonly writers = new Set<(structural: boolean) => void>()
 
@@ -31,6 +32,11 @@ export class WorkbenchSessionStore {
   getValue = (id: string, inner: boolean, key: string): unknown => {
     const tab = this.current.tabs.find((item) => item.id === id)
     return (inner ? tab?.innerView?.values : tab?.values)?.[key]
+  }
+  /** Includes a queued value, which subscribers do not see until it is flushed. */
+  getLatestValue = (id: string, inner: boolean, key: string): unknown => {
+    const queued = this.pendingValues.get(JSON.stringify([id, inner, key]))
+    return queued ? queued.value : this.getValue(id, inner, key)
   }
   setValue = (
     id: string,
@@ -63,12 +69,10 @@ export class WorkbenchSessionStore {
   }
   queueValue = (id: string, inner: boolean, key: string, value: unknown): void => {
     this.pendingValues.set(JSON.stringify([id, inner, key]), { id, inner, key, value })
-    clearTimeout(this.valueTimer)
-    this.valueTimer = setTimeout(this.flushValues, 150)
+    this.valueTimer.schedule()
   }
   flushValues = (): void => {
-    clearTimeout(this.valueTimer)
-    this.valueTimer = undefined
+    this.valueTimer.cancel()
     const pending = [...this.pendingValues.values()]
     this.pendingValues.clear()
     for (const { id, inner, key, value } of pending) this.setValue(id, inner, key, value)

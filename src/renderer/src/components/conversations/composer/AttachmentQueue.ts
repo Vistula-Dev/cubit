@@ -4,6 +4,7 @@ import {
   attachmentsIssue,
   type AttachmentPolicy
 } from '../../../../../shared/attachmentPolicy.ts'
+import type { StoredAttachment } from '../../workbench/workbenchStorage.ts'
 
 export interface QueuedAttachment {
   id: string
@@ -18,7 +19,7 @@ export interface QueuedAttachment {
 export class AttachmentQueue {
   private items: QueuedAttachment[] = []
 
-  constructor(attachments: { id: string; attachment: ConversationAttachment }[] = []) {
+  constructor(attachments: StoredAttachment[] = []) {
     this.items = attachments.map(({ id, attachment }) => ({
       id,
       file: new File(
@@ -33,7 +34,7 @@ export class AttachmentQueue {
     }))
   }
 
-  restore(attachments: { id: string; attachment: ConversationAttachment }[]): void {
+  restore(attachments: StoredAttachment[]): void {
     const restored = new AttachmentQueue(attachments)
     this.publish([...restored.getSnapshot(), ...this.items])
   }

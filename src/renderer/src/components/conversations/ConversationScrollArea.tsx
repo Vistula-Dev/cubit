@@ -19,7 +19,7 @@ export function ConversationScrollArea({
   const content = useRef<HTMLDivElement>(null)
   const active = useTabActive()
   const tab = useContext(TabContext)
-  const savedScroll = savedScrollSchema.safeParse(tab?.values['conversation-scroll'])
+  const savedScroll = savedScrollSchema.safeParse(tab?.getLatestValue('conversation-scroll'))
   const scrollPosition = useRef(savedScroll.success ? savedScroll.data : null)
   const [awayFromBottom, setAwayFromBottom] = useTabValue(
     'conversation-away-from-bottom',

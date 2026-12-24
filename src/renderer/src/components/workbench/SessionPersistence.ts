@@ -1,8 +1,9 @@
-﻿import type { WorkbenchSessionStore } from './WorkbenchSessionStore.ts'
+import { SettleTimer } from './SettleTimer.ts'
+import type { WorkbenchSessionStore } from './WorkbenchSessionStore.ts'
 
 /** Debounces quiet edits while saving navigation changes immediately. */
 export class SessionPersistence {
-  private timer: ReturnType<typeof setTimeout> | undefined
+  private readonly timer = new SettleTimer(() => this.save())
   private unsubscribe: (() => void) | undefined
 
   private readonly store: WorkbenchSessionStore
@@ -16,24 +17,20 @@ export class SessionPersistence {
   start(): void {
     this.unsubscribe = this.store.onChange((structural) => {
       if (structural) this.save()
-      else {
-        clearTimeout(this.timer)
-        this.timer = setTimeout(this.save, 150)
-      }
+      else this.timer.schedule()
     })
     this.save()
   }
 
-  private save = (): void => {
+  private save(): void {
     this.store.flushValues()
-    clearTimeout(this.timer)
-    this.timer = undefined
+    this.timer.cancel()
     this.write()
   }
 
   flush = (): void => {
     this.store.flushValues()
-    if (this.timer !== undefined) this.save()
+    if (this.timer.pending) this.save()
   }
 
   stop(): void {

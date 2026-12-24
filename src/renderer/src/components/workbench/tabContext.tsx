@@ -25,6 +25,7 @@ export interface TabControls {
   setDraft: (html: string) => void
   queueValue: (key: string, value: unknown) => void
   getValue: (key: string) => unknown
+  getLatestValue: (key: string) => unknown
   subscribeValues: (listener: () => void) => () => void
   values: Record<string, unknown>
   setValue: (key: string, value: unknown | ((current: unknown) => unknown)) => void

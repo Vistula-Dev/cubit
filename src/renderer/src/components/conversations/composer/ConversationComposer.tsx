@@ -124,7 +124,7 @@ function MessageInput({
       />
       {files.storageError && (
         <Text role="alert" size="sm">
-          Could not save or restore attachments. Keep this view open and reload to retry.
+          {files.storageError}
         </Text>
       )}
     </>

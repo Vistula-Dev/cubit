@@ -8,7 +8,12 @@ import {
 } from '../../../../../shared/attachmentPolicy'
 import type { ConversationAttachment } from '../../../../../shared/conversations'
 import { useTabValue } from '../../workbench/tabContext'
-import { readAttachments, writeAttachments } from '../../workbench/workbenchStorage'
+import {
+  attachmentValueKey,
+  readAttachments,
+  writeAttachments
+} from '../../workbench/workbenchStorage'
+import { AttachmentPersistence, type AttachmentSaveState } from './AttachmentPersistence'
 import { AttachmentQueue, type QueuedAttachment } from './AttachmentQueue'
 
 const savedAttachmentsSchema = z.array(z.string())
@@ -23,7 +28,27 @@ export interface MessageAttachments {
   ready: ConversationAttachment[]
   /** Whether a file still blocks sending. */
   pending: boolean
-  storageError: boolean
+  /** Why the files may not survive a restart. They can still be sent. */
+  storageError: string | null
+  /** Why the message cannot move to another window yet. */
+  transferError: string | undefined
+}
+
+interface AttachmentRestore {
+  restored: string[]
+  unread: string[]
+}
+
+function transferIssue(
+  loading: boolean,
+  items: QueuedAttachment[],
+  saveState: AttachmentSaveState
+): string | undefined {
+  if (loading || saveState === 'saving' || items.some(({ status }) => status !== 'ready'))
+    return 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
+  if (saveState === 'failed')
+    return 'Attachments could not be saved. Remove them before opening a floating window.'
+  return undefined
 }
 
 function toAttachments(items: QueuedAttachment[]): ConversationAttachment[] {
@@ -43,14 +68,12 @@ function acceptsFiles(policy: AttachmentPolicy): boolean {
 export function useMessageAttachments(
   capabilities: AvailableModelTarget['capabilities'] | undefined
 ): MessageAttachments {
-  const [saved, setSaved] = useTabValue('message-attachments', savedAttachmentsSchema, [])
+  const [saved, setSaved] = useTabValue(attachmentValueKey, savedAttachmentsSchema, [])
   const [queue] = useState(() => new AttachmentQueue())
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [storageError, setStorageError] = useState(false)
+  const [restore, setRestore] = useState<AttachmentRestore | null>(null)
+  const [saveState, setSaveState] = useState<AttachmentSaveState>('saved')
   const initial = useRef(saved)
   const save = useRef(setSaved)
-  const revision = useRef(0)
   const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
   useEffect(() => {
     save.current = setSaved
@@ -61,60 +84,46 @@ export function useMessageAttachments(
       .then((records) => {
         if (cancelled) return
         queue.restore(records)
-        setLoading(false)
+        setRestore({ restored: records.map(({ id }) => id), unread: [] })
       })
       .catch(() => {
-        if (!cancelled) setStorageError(true)
+        if (!cancelled) setRestore({ restored: [], unread: initial.current })
       })
     return () => {
       cancelled = true
     }
   }, [queue])
   useEffect(() => {
-    if (loading || storageError) return
-    let cancelled = false
-    let signature = initial.current.join('\0')
-    const persist = (): void => {
-      const records = queue
-        .getSnapshot()
-        .flatMap(({ id, attachment }) => (attachment ? [{ id, attachment }] : []))
-      const ids = records.map(({ id }) => id)
-      const next = ids.join('\0')
-      if (next === signature) return
-      signature = next
-      const version = ++revision.current
-      setSaving(true)
-      void writeAttachments(records)
-        .then(() => {
-          if (version !== revision.current) return
-          save.current(ids)
-          if (!cancelled) setSaving(false)
-        })
-        .catch(() => {
-          if (!cancelled && version === revision.current) setStorageError(true)
-        })
-    }
-    const unsubscribe = queue.subscribe(persist)
-    persist()
-    return () => {
-      cancelled = true
-      unsubscribe()
-    }
-  }, [queue, loading, storageError])
+    if (!restore) return
+    const persistence = new AttachmentPersistence(queue, {
+      ...restore,
+      write: writeAttachments,
+      saveReferences: (ids) => save.current(ids),
+      onState: setSaveState
+    })
+    persistence.start()
+    return () => persistence.stop()
+  }, [queue, restore])
   useEffect(() => () => queue.clear(), [queue])
   const policy = getAttachmentPolicy(capabilities)
   const issue = attachmentsIssue(
     items.map(({ file }) => ({ name: file.name, mimeType: file.type, size: file.size })),
     policy
   )
+  const loading = !restore
   return {
     queue,
     items,
-    storageError,
+    storageError:
+      saveState === 'failed'
+        ? 'Could not save attachments. You can still send them, but they will be lost on restart.'
+        : restore?.unread.length
+          ? 'Could not restore attachments. Reload to retry.'
+          : null,
+    transferError: transferIssue(loading, items, saveState),
     policy,
-    available: !loading && !storageError && acceptsFiles(policy),
+    available: !loading && acceptsFiles(policy),
     ready: toAttachments(items),
-    pending:
-      loading || saving || storageError || !!issue || items.some(({ status }) => status !== 'ready')
+    pending: loading || !!issue || items.some(({ status }) => status !== 'ready')
   }
 }

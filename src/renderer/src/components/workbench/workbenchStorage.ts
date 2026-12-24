@@ -1,49 +1,16 @@
-﻿import {
+import {
   conversationAttachmentSchema,
   type ConversationAttachment
 } from '../../../../shared/conversations.ts'
 import type { WorkbenchSession } from '../../models/workbenchTabs.ts'
 
+/** The tab value that lists the stored attachments of the message being written. */
 export const attachmentValueKey = 'message-attachments'
 
-/** Converts legacy inline records into references, without modifying the input session. */
-export function extractAttachments(
-  session: WorkbenchSession,
-  makeId: () => string = () => crypto.randomUUID()
-): {
-  session: WorkbenchSession
-  attachments: { id: string; attachment: ConversationAttachment }[]
-} {
-  const attachments: { id: string; attachment: ConversationAttachment }[] = []
-  const convert = (values: Record<string, unknown>): Record<string, unknown> => {
-    const saved = values[attachmentValueKey]
-    if (!Array.isArray(saved)) return values
-    let changed = false
-    const references = saved.map((value: unknown) => {
-      const parsed = conversationAttachmentSchema.safeParse(value)
-      if (!parsed.success) return value
-      const id = makeId()
-      attachments.push({ id, attachment: parsed.data })
-      changed = true
-      return id
-    })
-    return changed ? { ...values, [attachmentValueKey]: references } : values
-  }
-  const convertTab = (tab: WorkbenchSession['tabs'][number]): WorkbenchSession['tabs'][number] => ({
-    ...tab,
-    values: convert(tab.values),
-    ...(tab.innerView
-      ? { innerView: { ...tab.innerView, values: convert(tab.innerView.values) } }
-      : {})
-  })
-  const tabs = session.tabs.map(convertTab)
-  const closedTabs = session.closedTabs?.map(convertTab)
-  return {
-    session: attachments.length
-      ? { ...session, tabs, ...(closedTabs ? { closedTabs } : {}) }
-      : session,
-    attachments
-  }
+/** An attachment kept outside the session, which refers to it by id. */
+export interface StoredAttachment {
+  id: string
+  attachment: ConversationAttachment
 }
 
 export function openWorkbenchDatabase(): Promise<IDBDatabase> {
@@ -60,30 +27,38 @@ export function openWorkbenchDatabase(): Promise<IDBDatabase> {
   })
 }
 
-/** Writes legacy records and their references in the same transaction. */
-export function putSession(
-  transaction: IDBTransaction,
-  id: string,
-  session: WorkbenchSession
-): WorkbenchSession {
-  const migrated = extractAttachments(session)
-  const attachments = transaction.objectStore('attachments')
-  for (const record of migrated.attachments) attachments.put(record.attachment, record.id)
-  transaction.objectStore('session').put(migrated.session, id)
-  return migrated.session
+export function referencedAttachments(sessions: WorkbenchSession[]): Set<unknown> {
+  return new Set(
+    sessions
+      .flatMap(({ tabs, closedTabs = [] }) => [...tabs, ...closedTabs])
+      .flatMap(({ values, innerView }) => [values, innerView?.values ?? {}])
+      .flatMap((values) => values[attachmentValueKey] ?? [])
+  )
 }
 
-export async function writeAttachments(
-  records: { id: string; attachment: ConversationAttachment }[]
-): Promise<void> {
-  if (!records.length) return
+/**
+ * Deletes attachments that no saved session of any window refers to.
+ * shortcut: a file attached in a floating window within moments of the main window reloading can
+ * lose its saved copy, lock across windows if the main window ever reloads in normal use.
+ */
+export function deleteUnreferencedAttachments(database: IDBDatabase): void {
+  const transaction = database.transaction(['session', 'attachments'], 'readwrite')
+  const sessions = transaction.objectStore('session').getAll()
+  const attachments = transaction.objectStore('attachments')
+  const ids = attachments.getAllKeys()
+  ids.onsuccess = () => {
+    const referenced = referencedAttachments(sessions.result)
+    for (const id of ids.result) if (!referenced.has(id)) attachments.delete(id)
+  }
+}
+
+export async function writeAttachments(records: StoredAttachment[]): Promise<void> {
   const db = await openWorkbenchDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction('attachments', 'readwrite')
       for (const record of records) tx.objectStore('attachments').put(record.attachment, record.id)
       tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
       tx.onabort = () => reject(tx.error)
     })
   } finally {
@@ -91,25 +66,21 @@ export async function writeAttachments(
   }
 }
 
-export async function readAttachments(
-  ids: string[]
-): Promise<{ id: string; attachment: ConversationAttachment }[]> {
+/** Reads the attachments that are still stored, skipping missing or invalid records. */
+export async function readAttachments(ids: string[]): Promise<StoredAttachment[]> {
   if (!ids.length) return []
   const db = await openWorkbenchDatabase()
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction('attachments', 'readonly')
       const requests = ids.map((id) => tx.objectStore('attachments').get(id))
-      tx.oncomplete = () => {
-        const records = requests.map((request, index) => ({
-          id: ids[index],
-          result: conversationAttachmentSchema.safeParse(request.result)
-        }))
-        if (records.some(({ result }) => !result.success))
-          return reject(new Error('Could not restore attachments.'))
-        resolve(records.map(({ id, result }) => ({ id, attachment: result.data! })))
-      }
-      tx.onerror = () => reject(tx.error)
+      tx.oncomplete = () =>
+        resolve(
+          requests.flatMap((request, index) => {
+            const { data } = conversationAttachmentSchema.safeParse(request.result)
+            return data ? [{ id: ids[index], attachment: data }] : []
+          })
+        )
       tx.onabort = () => reject(tx.error)
     })
   } finally {
