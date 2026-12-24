@@ -6,6 +6,7 @@ import {
   latestTimelineEntry,
   type WorkItemTimelineEntry
 } from '../../../shared/workItems/workItemTimeline.ts'
+import { publicationDescription } from '../taskSources/publicationDescription.ts'
 import type { GitHubWorkspace } from './GitHubWorkspace.ts'
 import type { PullRequestSummaryInput } from './pullRequestDescription.ts'
 
@@ -69,13 +70,13 @@ function transcript(
     .join('\n\n')
 }
 
-export function summaryInput(work: PublishableWork): PullRequestSummaryInput {
+export async function summaryInput(work: PublishableWork): Promise<PullRequestSummaryInput> {
   const { item, accepted, review, implementation } = work
   return {
     projectId: item.projectId,
     target: review.run?.profile.target ?? item.implementationRuns.at(-1)?.profile.target ?? null,
     workItemName: item.name,
-    workItemDescription: item.description,
+    workItemDescription: await publicationDescription(item.description),
     implementation:
       transcript(implementation, accepted.agentRunId) || accepted.payload?.output || '',
     review: transcript(review.conversation, review.run?.id) || review.prepared?.payload.output || ''
