@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { expect, type Page } from '@playwright/test'
-import { activeTabId, openTab, restoreWorkbench } from '../../src/renderer/src/models/workbenchTabs'
+import {
+  activeTabId,
+  openTab,
+  restoreWorkbench,
+  type WorkbenchSession
+} from '../../src/renderer/src/models/workbenchTabs'
 
-export async function restoreProjectConversation(page: Page): Promise<void> {
+async function openConversation(page: Page): Promise<WorkbenchSession> {
   const saved = await page.evaluate(async () => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('workspace', 1)
@@ -23,12 +28,20 @@ export async function restoreProjectConversation(page: Page): Promise<void> {
   const source = session.tabs.find(({ id }) => id === activeTabId(session))
   if (source?.content.kind !== 'project')
     throw new Error('Open a project before restoring its Conversation')
-  const next = openTab(
+  return openTab(
     session,
     { kind: 'conversation', entityId: null, projectId: source.content.entityId },
     randomUUID(),
     { sourceId: source.id }
   )
+}
+
+export async function restoreProjectConversation(page: Page): Promise<void> {
+  let next: WorkbenchSession | undefined
+  // The app saves an opened tab just after showing it.
+  await expect(async () => {
+    next = await openConversation(page)
+  }).toPass({ timeout: 5_000 })
   await page.evaluate(async (session) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {
       const request = indexedDB.open('workspace', 1)
