@@ -2,15 +2,8 @@ import { WorkbenchSessionStore } from './WorkbenchSessionStore'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { restoreWorkbench, type WorkbenchSession } from '../../models/workbenchTabs'
 
-// IndexedDB also accommodates attachment drafts larger than localStorage's quota.
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open('workspace', 1)
-    request.onupgradeneeded = () => request.result.createObjectStore('session')
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
-}
+import { deleteUnreferencedAttachments, openWorkbenchDatabase } from './workbenchStorage'
+import { SessionPersistence } from './SessionPersistence'
 
 export function workbenchSessionId(): string {
   const match = /^#workspace=([0-9a-f-]{36})$/i.exec(window.location.hash)
@@ -18,7 +11,7 @@ export function workbenchSessionId(): string {
 }
 
 export async function saveWorkbenchSession(id: string, session: WorkbenchSession): Promise<void> {
-  const database = await openDatabase()
+  const database = await openWorkbenchDatabase()
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction('session', 'readwrite')
@@ -38,6 +31,11 @@ export function useWorkbenchSession(): {
   getSession: WorkbenchSessionStore['getSession']
   getDraft: WorkbenchSessionStore['getDraft']
   setDraft: WorkbenchSessionStore['setDraft']
+  getValue: WorkbenchSessionStore['getValue']
+  getLatestValue: WorkbenchSessionStore['getLatestValue']
+  setValue: WorkbenchSessionStore['setValue']
+  queueValue: WorkbenchSessionStore['queueValue']
+  subscribeValues: WorkbenchSessionStore['subscribeValues']
   setSession: React.Dispatch<React.SetStateAction<WorkbenchSession>>
   loaded: boolean
   error: string | null
@@ -50,7 +48,7 @@ export function useWorkbenchSession(): {
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     let cancelled = false
-    void openDatabase()
+    void openWorkbenchDatabase()
       .then((db) => {
         if (cancelled) {
           db.close()
@@ -58,16 +56,21 @@ export function useWorkbenchSession(): {
         }
         const transaction = db.transaction('session', 'readonly')
         const request = transaction.objectStore('session').get(workbenchSessionId())
+        let restored: WorkbenchSession
+        request.onsuccess = () => {
+          restored = restoreWorkbench(request.result)
+        }
         transaction.oncomplete = () => {
           if (cancelled) {
             db.close()
             return
           }
-          store.restore(restoreWorkbench(request.result))
+          if (workbenchSessionId() === 'current') deleteUnreferencedAttachments(db)
+          store.restore(restored)
           setDatabase(db)
           setLoaded(true)
         }
-        transaction.onerror = () => {
+        transaction.onabort = () => {
           db.close()
           setError('Could not restore the workspace. Reload to retry.')
         }
@@ -79,32 +82,23 @@ export function useWorkbenchSession(): {
   }, [store])
   useEffect(() => {
     if (!database || !loaded) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const save = (): void => {
-      clearTimeout(timer)
-      timer = undefined
+    const persistence = new SessionPersistence(store, () => {
       const transaction = database.transaction('session', 'readwrite')
       transaction.objectStore('session').put(store.getSession(), workbenchSessionId())
+      // A closing page cannot wait for the write, which is dropped unless it is already committed.
+      transaction.commit()
       transaction.oncomplete = () => setError(null)
-      transaction.onerror = () =>
+      // A full disk can abort the commit without an error event.
+      transaction.onabort = () =>
         setError(
           'Could not save the workspace. Keep the app open and free disk space before restarting.'
         )
-    }
-    const unsubscribe = store.onChange((structural) => {
-      // Navigation must be durable before another view reads the workspace.
-      if (structural) save()
-      else if (timer === undefined) timer = setTimeout(save, 150)
     })
-    const flush = (): void => {
-      if (timer !== undefined) save()
-    }
-    window.addEventListener('pagehide', flush)
-    save()
+    persistence.start()
+    window.addEventListener('pagehide', persistence.flush)
     return () => {
-      unsubscribe()
-      window.removeEventListener('pagehide', flush)
-      flush()
+      window.removeEventListener('pagehide', persistence.flush)
+      persistence.stop()
     }
   }, [database, loaded, store])
   useEffect(() => () => database?.close(), [database])
@@ -114,6 +108,11 @@ export function useWorkbenchSession(): {
     getSession: store.getSession,
     getDraft: store.getDraft,
     setDraft: store.setDraft,
+    getValue: store.getValue,
+    getLatestValue: store.getLatestValue,
+    setValue: store.setValue,
+    queueValue: store.queueValue,
+    subscribeValues: store.subscribeValues,
     loaded,
     error
   }

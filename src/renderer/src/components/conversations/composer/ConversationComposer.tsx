@@ -125,6 +125,11 @@ function MessageInput({
         disabled={locked}
         onPreview={onPreviewAttachment}
       />
+      {files.storageError && (
+        <Text role="alert" size="sm">
+          {files.storageError}
+        </Text>
+      )}
     </>
   )
 }

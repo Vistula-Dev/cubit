@@ -39,6 +39,11 @@ export interface WorkbenchTabs
   getSession: WorkbenchSessionStore['getSession']
   getDraft: WorkbenchSessionStore['getDraft']
   setDraft: WorkbenchSessionStore['setDraft']
+  getValue: WorkbenchSessionStore['getValue']
+  getLatestValue: WorkbenchSessionStore['getLatestValue']
+  setValue: WorkbenchSessionStore['setValue']
+  queueValue: WorkbenchSessionStore['queueValue']
+  subscribeValues: WorkbenchSessionStore['subscribeValues']
   setSession: React.Dispatch<React.SetStateAction<WorkbenchSession>>
   loaded: boolean
   error: string | null

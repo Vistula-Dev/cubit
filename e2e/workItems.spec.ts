@@ -315,4 +315,11 @@ test('project Kanban counts and collapses columns without widening their neighbo
   })
   await planning.getByRole('button', { name: 'Expand Planning column' }).click()
   await expect(planning.getByRole('button', { name: 'Collapse Planning column' })).toBeVisible()
+  // A change right before the page closes is saved too.
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('[aria-label="Collapse Planning column"]')!.click()
+    setTimeout(() => location.reload(), 30)
+  })
+  await page.waitForEvent('load')
+  await expect(planning.getByRole('button', { name: 'Expand Planning column' })).toBeVisible()
 })

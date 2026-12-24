@@ -70,6 +70,8 @@ export class DiagnosticService {
   private readonly sessionId = randomUUID()
   private readonly marker: SessionMarker
   private reports: DiagnosticIndexEntry[] = []
+  /** Full reports of this session that cannot be saved, because the index is unreadable. */
+  private readonly unsaved = new Map<string, DiagnosticReport>()
   private queue: Promise<void> = Promise.resolve()
   private unsubscribe?: () => void
   private failedRuns = new Set<string>()
@@ -306,8 +308,8 @@ export class DiagnosticService {
             ...report.limitations,
             'Persisted state unavailable; Work Item evidence may be incomplete.'
           ]
-        if (!this.writable) return
-        await this.writeReportFile(report)
+        if (this.writable) await this.writeReportFile(report)
+        else this.unsaved.set(report.id, report)
         evicted = this.keepLatest(toIndexEntry(report))
         if (options?.markNotice) this.noticeIds.add(report.id)
       }
@@ -373,8 +375,9 @@ export class DiagnosticService {
     const entry = this.reports.find((report) => report.id === id)
     if (!entry) throw new UserFacingError('Diagnostic report was not found.')
     try {
-      const text = await readFile(this.reportPath(id), 'utf8')
-      const loaded = diagnosticReportSchema.parse(JSON.parse(text))
+      const loaded =
+        this.unsaved.get(id) ??
+        diagnosticReportSchema.parse(JSON.parse(await readFile(this.reportPath(id), 'utf8')))
       return {
         ...loaded,
         occurrences: entry.occurrences,
@@ -417,6 +420,7 @@ export class DiagnosticService {
     this.queue = this.queue
       .then(async () => {
         this.reports = this.reports.filter((report) => report.id !== id)
+        this.unsaved.delete(id)
         if (await this.saveIndex()) await this.deleteReportFiles([id])
       })
       .catch(() => {
@@ -495,7 +499,9 @@ export class DiagnosticService {
       b.lastSeenAt.localeCompare(a.lastSeenAt)
     )
     this.reports = sorted.slice(0, 10)
-    return sorted.slice(10).map(({ id }) => id)
+    const evicted = sorted.slice(10).map(({ id }) => id)
+    for (const id of evicted) this.unsaved.delete(id)
+    return evicted
   }
 }
 

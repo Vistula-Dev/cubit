@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
   SupportingPanelControls,
   SupportingPanelContent,
@@ -72,6 +72,18 @@ export function useSupportingTabs(
       if (selected) update((state) => closeWorkbenchTabs(state, [selected]))
     }
   }
+  const controlsRef = useRef(controls)
+  useLayoutEffect(() => {
+    controlsRef.current = controls
+  })
+  const stableControls = useMemo<SupportingPanelControls>(
+    () => ({
+      show: (content) => controlsRef.current.show(content),
+      replace: (content) => controlsRef.current.replace(content),
+      clear: () => controlsRef.current.clear()
+    }),
+    []
+  )
   const management: TabStripControls = {
     session: current,
     focus: (id) => update((state) => focusTab(state, id)),
@@ -102,7 +114,7 @@ export function useSupportingTabs(
     return panel ? [{ ...panel, id: tab.id }] : []
   })
   return {
-    controls,
+    controls: stableControls,
     tabs: (
       <SupportingPanelTabs
         key={contextKey}

@@ -16,17 +16,16 @@ export interface MessageDraft {
 }
 
 function makeMessageGuard(
-  items: MessageAttachments['items'],
+  transferError: string | undefined,
+  hasFiles: boolean,
   editor: RefObject<DescriptionEditorHandle | null>,
   initialHtml: string,
   queue: MessageAttachments['queue']
 ): TabGuard {
   return {
-    transferError: items.some(({ attachment }) => !attachment)
-      ? 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
-      : undefined,
+    transferError,
     get dirty() {
-      return hasText(editor.current?.getHTML() ?? initialHtml) || !!items.length
+      return hasText(editor.current?.getHTML() ?? initialHtml) || hasFiles
     },
     discard: () => {
       editor.current?.clear()
@@ -36,7 +35,13 @@ function makeMessageGuard(
 }
 
 /** The text of the message being written, kept with its tab and guarded against being lost. */
-export function useMessageDraft({ items, queue, restore }: MessageAttachments): MessageDraft {
+export function useMessageDraft({
+  items,
+  queue,
+  pending,
+  restore,
+  transferError
+}: MessageAttachments): MessageDraft {
   const tab = useContext(TabContext)
   const [initialHtml] = useState(() => tab?.getDraft() ?? '')
   const editor = useRef<DescriptionEditorHandle>(null)
@@ -58,8 +63,12 @@ export function useMessageDraft({ items, queue, restore }: MessageAttachments): 
     }
   }
   useEffect(
-    () => tab?.registerGuard('message-draft', makeMessageGuard(items, editor, initialHtml, queue)),
-    [tab, items, initialHtml, queue]
+    () =>
+      tab?.registerGuard(
+        'message-draft',
+        makeMessageGuard(transferError, pending || !!items.length, editor, initialHtml, queue)
+      ),
+    [tab, transferError, pending, items, initialHtml, queue]
   )
   return { editor, initialHtml, getHtml, save: (html) => tab?.setDraft(html), clear, take }
 }

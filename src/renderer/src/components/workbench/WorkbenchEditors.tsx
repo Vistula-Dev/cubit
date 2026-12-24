@@ -42,13 +42,19 @@ interface SplitHandleProps {
   bounds: WorkbenchBounds
   tabs: WorkbenchTabs
   container: React.RefObject<HTMLDivElement | null>
+  preview: (id: string, ratio: number) => void
+  commit: (id: string) => void
+  cancel: () => void
 }
 
 function splitHandlers({
   split,
   bounds,
   tabs,
-  container
+  container,
+  preview,
+  commit,
+  cancel
 }: SplitHandleProps): React.HTMLAttributes<HTMLDivElement> {
   const horizontal = split.direction === 'horizontal'
   const resize = (ratio: number): void =>
@@ -88,11 +94,22 @@ function splitHandlers({
       const position = horizontal
         ? ((event.clientX - box.left) / box.width) * 100
         : ((event.clientY - box.top) / box.height) * 100
-      resize(
-        (position - (horizontal ? bounds.left : bounds.top)) /
-          (horizontal ? bounds.width : bounds.height)
+      preview(
+        split.id,
+        Math.max(
+          0.1,
+          Math.min(
+            0.9,
+            (position - (horizontal ? bounds.left : bounds.top)) /
+              (horizontal ? bounds.width : bounds.height)
+          )
+        )
       )
-    }
+    },
+    onPointerUp: (event) => {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) commit(split.id)
+    },
+    onPointerCancel: cancel
   }
 }
 
@@ -363,7 +380,14 @@ function EditorContents({
 export function WorkbenchEditors(props: WorkbenchEditorsProps): React.JSX.Element {
   const { tabs } = props
   const container = useRef<HTMLDivElement>(null)
-  const regions = workbenchRegions(tabs.session.layout)
+  const [preview, setPreview] = useState<{ id: string; ratio: number } | null>(null)
+  const previewRef = useRef<{ id: string; ratio: number } | null>(null)
+  const layout = preview
+    ? updateLayout(tabs.session.layout, preview.id, (node) =>
+        node.kind === 'split' ? { ...node, ratio: preview.ratio } : node
+      )
+    : tabs.session.layout
+  const regions = workbenchRegions(layout)
   const groups = regions
     .filter((region) => region.node.kind === 'group')
     .map((region) =>
@@ -391,6 +415,26 @@ export function WorkbenchEditors(props: WorkbenchEditorsProps): React.JSX.Elemen
               bounds={bounds}
               tabs={tabs}
               container={container}
+              preview={(id, ratio) => {
+                previewRef.current = { id, ratio }
+                setPreview({ id, ratio })
+              }}
+              cancel={() => {
+                previewRef.current = null
+                setPreview(null)
+              }}
+              commit={(id) => {
+                const ratio = previewRef.current?.id === id ? previewRef.current.ratio : null
+                previewRef.current = null
+                setPreview(null)
+                if (ratio === null) return
+                tabs.setSession((current) => ({
+                  ...current,
+                  layout: updateLayout(current.layout, id, (item) =>
+                    item.kind === 'split' ? { ...item, ratio } : item
+                  )
+                }))
+              }}
             />
           )
       )}
