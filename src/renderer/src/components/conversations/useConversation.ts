@@ -39,10 +39,14 @@ export type SendMessage = (
   }
 ) => Promise<string | null>
 
+/** Shows why something in the open Conversation failed, or clears the last failure with null. */
+export type ReportError = (message: string | null) => void
+
 export interface ConversationController {
   active: boolean
   conversation: Conversation | null
   error: string | null
+  reportError: ReportError
   target: ConversationModelTarget | null
   respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
@@ -67,35 +71,44 @@ export function useConversation(
   useEffect(() => {
     selectionChanged.current = onConversationChange
   }, [onConversationChange])
-  const [error, setError] = useState<string | null>(null)
+  const latestTurnId = conversation?.turns.at(-1)?.id
+  // An error belongs to the Turn that was the latest when its request began. A newer Turn hides it,
+  // because that Turn either started successfully or shows its own error.
+  const [failure, setFailure] = useState<{ message: string; turnId?: string } | null>(null)
+  const reportError = useCallback<ReportError>(
+    (message) => setFailure(message === null ? null : { message, turnId: latestTurnId }),
+    [latestTurnId]
+  )
   const [draftTarget, setDraftTarget] = useTabValue('conversation-target', savedTargetSchema, null)
-  const request = useCallback(async (input: OpenConversationRequest): Promise<string | null> => {
-    setError(null)
-    try {
-      const reply = await window.api.conversations.request(input)
-      setError(replyError(reply))
-      if (!reply.ok) return reply.error
-      if (reply.conversation) {
-        setConversation(reply.conversation)
-        if (input.action === 'send')
-          selectionChanged.current({
-            conversationId: reply.conversation.id,
-            projectId: reply.conversation.projectId
-          })
+  const request = useCallback(
+    async (input: OpenConversationRequest): Promise<string | null> => {
+      reportError(null)
+      try {
+        const reply = await window.api.conversations.request(input)
+        reportError(replyError(reply))
+        if (!reply.ok) return reply.error
+        if (reply.conversation) {
+          setConversation(reply.conversation)
+          if (input.action === 'send')
+            selectionChanged.current({
+              conversationId: reply.conversation.id,
+              projectId: reply.conversation.projectId
+            })
+        }
+        return null
+      } catch {
+        reportError(unavailableMessage)
+        return unavailableMessage
       }
-      return null
-    } catch {
-      const failure = unavailableMessage
-      setError(failure)
-      return failure
-    }
-  }, [])
+    },
+    [reportError]
+  )
 
   useEffect(() => {
     if (!conversationId) return
     return watchConversation(conversationId, (reply) => {
       if (reply.ok) setConversation(reply.conversation)
-      else setError(reply.error)
+      else setFailure({ message: reply.error })
     })
   }, [conversationId])
 
@@ -115,7 +128,8 @@ export function useConversation(
   return {
     active: isConversationTurnActive(conversation?.turns.at(-1)),
     conversation,
-    error,
+    error: failure && failure.turnId === latestTurnId ? failure.message : null,
+    reportError,
     target: conversation?.target ?? draftTarget,
     respondToPermission,
     selectTarget: async (target) => {
@@ -124,8 +138,11 @@ export function useConversation(
       else setDraftTarget(target)
     },
     send: (prompt, options) => {
-      if (!projectId && !conversationId)
-        return Promise.resolve('Select a Project before sending a message.')
+      if (!projectId && !conversationId) {
+        const message = 'Select a Project before sending a message.'
+        reportError(message)
+        return Promise.resolve(message)
+      }
       const selectedId = conversationId ?? conversation?.id
       return request(
         selectedId

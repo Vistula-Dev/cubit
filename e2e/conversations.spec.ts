@@ -2,7 +2,7 @@ import { planningConversation } from '../tests/support/planningConversation'
 import type { ConversationModelTarget } from '../src/shared/modelTargets'
 import { implementationPlanSections } from '../src/shared/workItems/implementationPlan'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -1616,4 +1616,121 @@ test('switching to an unowned branch and deleting a Conversation ask first', asy
   await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
   await deletion.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(manage).toHaveCount(0)
+})
+
+const conversationAlerts = (): Locator => page.getByRole('main').getByRole('alert')
+const composerAlert = (): Locator => page.locator('.conversation-composer').getByRole('alert')
+
+/** Makes Git fail in the test repository until the returned function repairs it. */
+async function breakRepository(): Promise<() => Promise<void>> {
+  const head = join(userData, 'repository', '.git', 'HEAD')
+  await rename(head, `${head}-moved`)
+  return () => rename(`${head}-moved`, head)
+}
+
+test('a failed Turn shows its error on the Turn and a failed send shows it below the composer', async () => {
+  await createProject(await createRepository())
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await restoreProjectConversation(page)
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await message.fill('Hello')
+  await send.click()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  await expect(page.getByText('The agent is not streaming.', { exact: true })).toBeAttached()
+
+  await message.fill('FAIL_START')
+  await send.click()
+  await expect(send).toBeEnabled()
+  await expect(conversationAlerts()).toHaveCount(1)
+  await expect(composerAlert()).toHaveCount(0)
+  await expect(message).toHaveText('FAIL_START')
+
+  await message.fill('FAIL_TURN')
+  await send.click()
+  await expect(conversationAlerts()).toHaveCount(2)
+  await expect(composerAlert()).toHaveCount(0)
+
+  const repair = await breakRepository()
+  await message.fill('Try again')
+  await send.click()
+  await expect(composerAlert()).toHaveCount(1)
+  await expect(conversationAlerts()).toHaveCount(3)
+  await expect(message).toHaveText('Try again')
+
+  await repair()
+  await send.click()
+  await expect(message).toHaveText('')
+  await expect(composerAlert()).toHaveCount(0)
+  await expect(conversationAlerts()).toHaveCount(2)
+})
+
+test('a failed stage action shows its error below the composer', async () => {
+  test.setTimeout(45_000)
+  const conversationId = await restorePlanning([proposedTurn])
+  const accept = planActions().getByRole('button', {
+    name: 'Accept implementation plan',
+    exact: true
+  })
+  await accept.click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
+  await expect
+    .poll(async () => (await readConversation('implementation'))!.status)
+    .toBe('completed')
+  await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
+  await sendPlanResponse(conversationId, `${planContent}\n\nFollow-up changes.`)
+  await expect(accept).toBeEnabled()
+  const repair = await breakRepository()
+  await accept.click()
+  await expect(composerAlert()).toHaveCount(1)
+  await expect(conversationAlerts()).toHaveCount(1)
+  await repair()
+})
+
+test('a stage button that starts a Turn clears the error below the composer', async () => {
+  await restorePlanning([proposedTurn, { status: 'interrupted', error: null }])
+  await page.locator('input[type="file"]').setInputFiles(
+    Array.from({ length: 9 }, (_, index) => ({
+      name: `note-${index}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('note')
+    }))
+  )
+  await expect(composerAlert()).toHaveText('Attach at most 8 files.')
+  await expect(conversationAlerts()).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'Retry planning', exact: true }).click()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  await expect(conversationAlerts()).toHaveCount(0)
+})
+
+test('an unavailable provider shows one error until a Turn starts', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  const { statuses } = await page.evaluate(() => window.api.providers.request({ action: 'state' }))
+  await app!.evaluate(({ ipcMain }, statuses) => {
+    ipcMain.removeHandler('providers:request')
+    ipcMain.handle('providers:request', (_event, request: { action: string }) =>
+      request.action === 'refresh'
+        ? { ok: false, error: 'Provider unavailable.', statuses }
+        : { ok: true, statuses }
+    )
+  }, statuses)
+  await restoreProjectConversation(page)
+  await expect(composerAlert()).toHaveText('Provider unavailable.')
+  await expect(conversationAlerts()).toHaveCount(1)
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Hello')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  await expect(conversationAlerts()).toHaveCount(0)
 })

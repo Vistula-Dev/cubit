@@ -17,7 +17,7 @@ import { ModelTargetSelect } from '../../modelTargets/ModelTargetSelect'
 import { RichTextEditor } from '../../richTextEditor/RichTextEditor'
 import { useTabValue } from '../../workbench/tabContext'
 import { useWorkbenchCommands } from '../../workbench/useWorkbenchCommands'
-import type { SendMessage } from '../useConversation'
+import type { ReportError, SendMessage } from '../useConversation'
 import { AttachButton } from './AttachButton'
 import { ConversationAttachments } from './ConversationAttachments'
 import { PermissionSelect, ReadOnlyLabel } from './PermissionSelect'
@@ -44,6 +44,9 @@ interface ComposerProps {
   target: ConversationModelTarget | null
   targets: AvailableModelTarget[]
   onTarget: (target: ConversationModelTarget) => Promise<void>
+  /** Why the last action in the Conversation failed. */
+  error: string | null
+  onError: ReportError
   onSend: SendMessage
   onStop: () => Promise<void>
   onPreviewAttachment: (attachment: ConversationAttachment) => void
@@ -193,7 +196,8 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
     files,
     git: advisory ? null : git,
     permission,
-    onSend: props.onSend
+    onSend: props.onSend,
+    onError: props.onError
   })
   const locked = unavailable || message.sending
   const drop = useFileDrop({ locked, available: files.available, onFiles: message.attach })
@@ -257,9 +261,9 @@ export function ConversationComposer(props: ComposerProps): React.JSX.Element {
         </Group>
       </div>
       {!advisory && <WorktreeBar git={git} active={active} writable={writable} />}
-      {message.error && (
+      {props.error && (
         <Text role="alert" size="sm">
-          {message.error}
+          {props.error}
         </Text>
       )}
       {message.confirming && (
