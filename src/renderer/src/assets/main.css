@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400;1,700&family=Inter:ital,wght@0,100..900;1,100..900&family=JetBrains+Mono:ital,wght@0,100..800;1,100..800&family=Joan&display=swap');
+@import './fonts/fonts.css';
 @import 'tailwindcss';
 @import '@mantine/core/styles.css';
 
@@ -409,4 +409,14 @@ body {
     transform: rotate(90deg);
     transform-origin: top left;
   }
+}
+
+[data-turn-id],
+.diff-file {
+  contain-intrinsic-size: auto 240px;
+}
+
+.measured-turns .completed-turn,
+.diff-file {
+  content-visibility: auto;
 }

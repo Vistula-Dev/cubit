@@ -784,6 +784,99 @@ test('workspace restores tab order, selection, work item drafts, scroll and pane
   await expect.poll(() => restoredPane.evaluate((element) => element.scrollTop)).toBe(scroll)
 })
 
+test('workspace restores scroll after work item content becomes tall enough', async () => {
+  await createWorkItem('Delayed scroll item')
+  const description = page.getByRole('textbox', { name: 'Description', exact: true })
+  await description.fill(Array.from({ length: 35 }, (_, index) => `Draft line ${index}`).join('\n'))
+  await description.blur()
+  const pane = page
+    .getByRole('tabpanel')
+    .filter({ has: page.getByRole('region', { name: 'Work item details', exact: true }) })
+  const paneId = await pane.getAttribute('id')
+  await pane.evaluate((element) => {
+    element.scrollTop = 180
+  })
+  await expect.poll(() => pane.evaluate((element) => element.scrollTop)).toBe(180)
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const database = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open('workspace')
+          request.onsuccess = () => resolve(request.result)
+          request.onerror = () => reject(request.error)
+        })
+        try {
+          return await new Promise<boolean>((resolve, reject) => {
+            const request = database.transaction('session').objectStore('session').get('current')
+            request.onsuccess = () =>
+              resolve(
+                request.result?.tabs?.some(
+                  (tab: { values: { scrollTop?: number } }) => tab.values.scrollTop === 180
+                ) ?? false
+              )
+            request.onerror = () => reject(request.error)
+          })
+        } finally {
+          database.close()
+        }
+      })
+    )
+    .toBe(true)
+  await page.addInitScript(() => {
+    const hideContent = (): void => {
+      if (!document.head || document.getElementById('scroll-test-delay')) return
+      const style = document.createElement('style')
+      style.id = 'scroll-test-delay'
+      style.textContent = '[role="tabpanel"] > * { display: none !important; }'
+      document.head.append(style)
+      observer.disconnect()
+    }
+    const observer = new MutationObserver(hideContent)
+    observer.observe(document, { childList: true, subtree: true })
+    hideContent()
+  })
+  await page.reload()
+  const restoredPane = page.locator(`[id="${paneId}"]`)
+  await expect(restoredPane.locator('[aria-label="Work item details"]')).toBeAttached()
+  await expect.poll(() => restoredPane.evaluate((element) => element.scrollTop)).toBe(0)
+  const saved = await page.evaluate(async (id) => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('workspace')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    try {
+      return await new Promise<number | undefined>((resolve, reject) => {
+        const request = database.transaction('session').objectStore('session').get('current')
+        request.onsuccess = () =>
+          resolve(
+            request.result?.tabs?.find((tab: { id: string }) => `panel-${tab.id}` === id)?.values
+              ?.scrollTop
+          )
+        request.onerror = () => reject(request.error)
+      })
+    } finally {
+      database.close()
+    }
+  }, paneId)
+  expect(saved).toBe(180)
+  await page.locator('#scroll-test-delay').evaluate((style) => style.remove())
+  await expect.poll(() => restoredPane.evaluate((element) => element.scrollTop)).toBe(180)
+
+  await page.reload()
+  await expect(restoredPane.locator('[aria-label="Work item details"]')).toBeAttached()
+  await restoredPane.hover()
+  await page.mouse.wheel(0, -100)
+  await page.locator('#scroll-test-delay').evaluate((style) => style.remove())
+  await expect
+    .poll(() => restoredPane.evaluate((element) => element.scrollHeight > element.clientHeight))
+    .toBe(true)
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  )
+  await expect.poll(() => restoredPane.evaluate((element) => element.scrollTop)).toBe(0)
+})
+
 test('conversation drafts and attachments survive restart and offer discard without sending on Save', async () => {
   await createProject()
   await page

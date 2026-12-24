@@ -7,6 +7,11 @@ files:
   - out/**
   - resources/**
   - package.json
+extraResources:
+  - from: src/renderer/src/assets/fonts
+    to: licenses/fonts
+    filter:
+      - '*-OFL.txt'
 asarUnpack:
   - resources/**
 win:

@@ -22,12 +22,12 @@ export function RenameConversationModal({
           event.preventDefault()
           if (saving || !title.trim()) return
           setSaving(true)
-          try {
+          return await (async () => {
             await onRename(conversation, title.trim())
             onClose()
-          } finally {
+          })().finally(() => {
             setSaving(false)
-          }
+          })
         }}
       >
         <Stack>

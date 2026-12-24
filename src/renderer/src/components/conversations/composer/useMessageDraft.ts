@@ -1,7 +1,7 @@
-import { useContext, useRef, useState, type RefObject } from 'react'
+import { useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { hasText } from '../../../utils/hasText'
 import type { DescriptionEditorHandle } from '../../richTextEditor/useDescriptionEditor'
-import { TabContext, useTabGuard } from '../../workbench/tabContext'
+import { TabContext, type TabGuard } from '../../workbench/tabContext'
 import type { MessageAttachments } from './useMessageAttachments'
 
 export interface MessageDraft {
@@ -13,6 +13,25 @@ export interface MessageDraft {
   clear: () => void
   /** Empties the message to send it. The returned function puts it back before any newer text. */
   take: () => () => void
+}
+
+function makeMessageGuard(
+  transferError: string | undefined,
+  hasFiles: boolean,
+  editor: RefObject<DescriptionEditorHandle | null>,
+  initialHtml: string,
+  queue: MessageAttachments['queue']
+): TabGuard {
+  return {
+    transferError,
+    get dirty() {
+      return hasText(editor.current?.getHTML() ?? initialHtml) || hasFiles
+    },
+    discard: () => {
+      editor.current?.clear()
+      queue.clear()
+    }
+  }
 }
 
 /** The text of the message being written, kept with its tab and guarded against being lost. */
@@ -43,12 +62,13 @@ export function useMessageDraft({
       if (files.length) restore(files)
     }
   }
-  useTabGuard('message-draft', {
-    transferError,
-    get dirty() {
-      return hasText(getHtml()) || !!items.length || pending
-    },
-    discard: clear
-  })
+  useEffect(
+    () =>
+      tab?.registerGuard(
+        'message-draft',
+        makeMessageGuard(transferError, pending || !!items.length, editor, initialHtml, queue)
+      ),
+    [tab, transferError, pending, items, initialHtml, queue]
+  )
   return { editor, initialHtml, getHtml, save: (html) => tab?.setDraft(html), clear, take }
 }

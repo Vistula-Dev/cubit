@@ -106,7 +106,7 @@ function useProjectCreation({
     const newRepositoryName = data.get('newRepositoryName')
     setCreating(true)
     setError(null)
-    try {
+    return await (async () => {
       const failure = await onCreateProject({
         action: 'create',
         name,
@@ -117,9 +117,9 @@ function useProjectCreation({
       })
       if (failure) setError(failure)
       else onCreated()
-    } finally {
+    })().finally(() => {
       setCreating(false)
-    }
+    })
   }
   return {
     name,

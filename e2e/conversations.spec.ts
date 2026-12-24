@@ -655,6 +655,112 @@ test('chat composer stays at the panel bottom while messages scroll and the term
     .toBeLessThanOrEqual(1)
 })
 
+test('a long conversation keeps its reading position across a restart', async () => {
+  await closeApp()
+  const projectId = randomUUID()
+  const now = new Date().toISOString()
+  const persistence = join(userData, 'persistence')
+  await mkdir(persistence, { recursive: true })
+  await writeFile(
+    join(persistence, 'app-state.json'),
+    JSON.stringify({
+      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      ideas: [],
+      projects: [
+        {
+          id: projectId,
+          name: 'Long project',
+          description: '',
+          color: 'var(--color-foreground)',
+          repositoryLocation: process.cwd()
+        }
+      ],
+      workItems: [],
+      conversations: [
+        {
+          id: randomUUID(),
+          projectId,
+          title: 'Long history',
+          titleIsCustom: false,
+          turns: Array.from({ length: 10 }, (_, index) => {
+            const id = randomUUID()
+            return {
+              id,
+              messages: [
+                { id: randomUUID(), role: 'user', content: `Question ${index}`, createdAt: now },
+                {
+                  id: randomUUID(),
+                  role: 'assistant',
+                  content: `Answer ${index}\n\n`.repeat(60),
+                  createdAt: now
+                }
+              ],
+              activities: [],
+              attachmentNames: [],
+              attachmentMimeTypes: [],
+              status: 'completed',
+              error: null,
+              createdAt: now,
+              updatedAt: now
+            }
+          }),
+          selectedTurnId: null,
+          status: 'completed',
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          provider: { threadId: 'thread', turnId: 'turn' }
+        }
+      ]
+    })
+  )
+  await launchApp()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'Long project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  await page.getByRole('button', { name: 'Recent conversations' }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Long history' }).click()
+  const messages = (): Locator =>
+    page.getByRole('region', { name: 'Conversation messages', exact: true })
+  const top = (): Promise<number> => messages().evaluate((element) => element.scrollTop)
+  await expect(messages().locator('.measured-turns')).toBeAttached()
+  const offset = await messages().evaluate(
+    (element) => (element.scrollTop = Math.round(element.scrollHeight * 0.7))
+  )
+  expect(offset).toBeGreaterThan(5000)
+  await expect(page.getByRole('button', { name: 'Scroll to latest message' })).toBeVisible()
+  await expect.poll(top).toBe(offset)
+  await app!.close()
+  await launchApp()
+  await expect(messages().locator('.measured-turns')).toBeAttached()
+  await expect.poll(async () => Math.abs((await top()) - offset)).toBeLessThanOrEqual(1)
+})
+
+test('pasted Markdown is in the composer before the next key press', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await composer.click()
+  const paste = (): Promise<string> =>
+    composer.evaluate((element) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', '# Plan\n\n- step')
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })
+      )
+      return element.innerHTML
+    })
+  // A paste before the converter has loaded stays plain text, but is never delayed.
+  expect(await paste()).toContain('step')
+  await expect.poll(paste).toMatch(/<h1>Plan<\/h1>.*<li>/s)
+})
+
 test('file drag overlays only the composer input without shifting controls or reaching the editor', async () => {
   await createProject()
   await page

@@ -473,6 +473,7 @@ for (const shellName of ['cmd', 'pwsh', 'powershell']) {
       )
     const cursorRow = (): Promise<number> =>
       input.evaluate((element) => parseFloat(element.style.top) / parseFloat(element.style.height))
+    const visibleRows = panel.locator('.xterm:visible .xterm-rows > div')
     for (const method of ['keyboard', 'menu']) {
       for (let index = 0; index < 6; index++) {
         const token = `BEFORE_${method}_${index}`
@@ -496,7 +497,13 @@ for (const shellName of ['cmd', 'pwsh', 'powershell']) {
       await expect.poll(cursorRow).toBeLessThanOrEqual(1)
       await input.press('Enter')
       await expect.poll(() => occurrences(token)).toBeGreaterThanOrEqual(1)
-      await expect.poll(cursorRow).toBeLessThanOrEqual(3)
+      const outputRow = async (): Promise<number> =>
+        (await visibleRows.allTextContents()).findIndex((row) => row.includes(token))
+      await expect.poll(outputRow).toBeGreaterThanOrEqual(0)
+      await expect.poll(outputRow).toBeLessThanOrEqual(2)
+      await expect(panel.locator('.xterm:visible .xterm-rows')).not.toContainText(
+        `BEFORE_${method}_`
+      )
     }
   })
 }

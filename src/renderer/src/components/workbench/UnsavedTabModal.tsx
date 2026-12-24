@@ -57,7 +57,7 @@ function useUnsavedTabSave(tabs: WorkbenchTabs): {
     if (!pending) return
     setBusy(true)
     setFailure(null)
-    try {
+    return await (async () => {
       for (const guard of pending.guards) {
         const issue = await guard.save?.()
         if (issue) {
@@ -67,11 +67,13 @@ function useUnsavedTabSave(tabs: WorkbenchTabs): {
       }
       pending.proceed()
       tabs.resolve()
-    } catch {
-      setFailure({ pending, error: 'Could not save changes.' })
-    } finally {
-      setBusy(false)
-    }
+    })()
+      .catch(() => {
+        setFailure({ pending, error: 'Could not save changes.' })
+      })
+      .finally(() => {
+        setBusy(false)
+      })
   }
   return { busy, error: error ?? null, save }
 }

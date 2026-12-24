@@ -41,11 +41,11 @@ function useBreakdownRequest(props: BreakdownProps): {
   const [pending, setPending] = useState(false)
   const request = async (input: IdeaRequest): Promise<boolean> => {
     setPending(true)
-    try {
+    return await (async () => {
       return Boolean(await props.state.request(input))
-    } finally {
+    })().finally(() => {
       setPending(false)
-    }
+    })
   }
   return { pending, request }
 }

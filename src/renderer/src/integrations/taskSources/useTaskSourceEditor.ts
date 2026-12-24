@@ -126,7 +126,7 @@ export function useTaskSourceEditor(
     const submitted = latest.current
     setUploading(true)
     const submit = async (): Promise<string | null> => {
-      try {
+      return await (async () => {
         if (!submitted.content.name.trim()) return 'Work item name is required'
         const { baseline, metadata, initialMetadata } = submitted
         const initialContent = taskEditorContent(baseline)
@@ -162,9 +162,9 @@ export function useTaskSourceEditor(
             : { ...next, content: latest.current.content, metadata: latest.current.metadata }
         )
         return null
-      } catch {
+      })().catch(() => {
         return 'Changes could not be uploaded.'
-      }
+      })
     }
     const result = submit().then((failure) => {
       pending.current = null

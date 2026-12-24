@@ -3,9 +3,7 @@ import { IssueBrowser } from '../integrations/github/IssueBrowser'
 import { WorkItemSource } from '../components/workItems/WorkItemSource'
 import { DiagnosticExport } from '../components/diagnostics/DiagnosticExport'
 import { StartPlanningModal } from '../components/conversations/stages/StartPlanningModal'
-import { ClickUpWorkItem } from '../integrations/clickup/ClickUpWorkItem'
 import { ClickUpLinkForm } from '../integrations/clickup/ClickUpLinkForm'
-import { TaskSourceWorkItem } from '../integrations/taskSources/TaskSourceWorkItem'
 import { PublicationControls } from '../integrations/taskSources/PublicationControls'
 import { GitHubWorkItemSummary } from '../integrations/github/GitHubWorkItemSummary'
 import { WorkItemContentFields } from '../components/workItems/WorkItemContentFields'
@@ -18,12 +16,23 @@ import {
   type WorkItemConversationIds
 } from '../components/workItems/WorkItemConversations'
 import type { WorkItem } from '../models/WorkItem'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import {
   useWorkItemEditor,
   type WorkItemDraft,
   type WorkItemEditor
 } from '../components/workItems/useWorkItemEditor'
+
+const ClickUpWorkItem = lazy(() =>
+  import('../integrations/clickup/ClickUpWorkItem').then(({ ClickUpWorkItem }) => ({
+    default: ClickUpWorkItem
+  }))
+)
+const TaskSourceWorkItem = lazy(() =>
+  import('../integrations/taskSources/TaskSourceWorkItem').then(({ TaskSourceWorkItem }) => ({
+    default: TaskSourceWorkItem
+  }))
+)
 
 interface WorkItemViewProps {
   onOpenIdea: (ideaId: string) => void
@@ -104,7 +113,9 @@ function WorkItemDetailsFields({
     const LinkedWorkItem = vendor === 'clickup' ? ClickUpWorkItem : TaskSourceWorkItem
     return (
       <TaskSourceContext.Provider value={vendor}>
-        <LinkedWorkItem workItem={workItem}>{assistance}</LinkedWorkItem>
+        <Suspense fallback={<Text>Loading task...</Text>}>
+          <LinkedWorkItem workItem={workItem}>{assistance}</LinkedWorkItem>
+        </Suspense>
       </TaskSourceContext.Provider>
     )
   }

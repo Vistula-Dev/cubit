@@ -1,18 +1,19 @@
 import { Stack, Text, Title } from '@mantine/core'
-import { useCallback } from 'react'
+import { lazy, Suspense, useCallback } from 'react'
 import type { ConversationSummary } from '../../../shared/conversations'
 import type { TabContent, WorkbenchTab } from '../models/workbenchTabs'
 import type { WorkItem } from '../models/WorkItem'
 import ConversationView from '../views/ConversationView'
 import IdeasView from '../views/IdeasView'
-import IdeaView from '../views/IdeaView'
-import KanbanView from '../views/KanbanView'
-import ProjectEditorView from '../views/ProjectEditorView'
-import WorkItemView from '../views/WorkItemView'
 import type { ConversationSelection } from '../components/conversations/useConversation'
 import type { SupportingPanelSection } from '../components/workbench/supportingPanelContext'
 import type { RegisterIdeaSections, Workbench } from './useWorkbench'
 import type { WorkItemConversationIds } from '../components/workItems/WorkItemConversations'
+
+const IdeaView = lazy(() => import('../views/IdeaView'))
+const KanbanView = lazy(() => import('../views/KanbanView'))
+const ProjectEditorView = lazy(() => import('../views/ProjectEditorView'))
+const WorkItemView = lazy(() => import('../views/WorkItemView'))
 
 interface TabProps {
   tab: WorkbenchTab
@@ -163,7 +164,7 @@ function WorkItemTab(props: EntityTabProps): React.JSX.Element | null {
   )
 }
 
-export function WorkbenchTabContent({
+function TabContentView({
   inner,
   onIdeaSections,
   ...props
@@ -210,4 +211,14 @@ export function WorkbenchTabContent({
     case 'workItem':
       return <WorkItemTab {...props} entityId={content.entityId} />
   }
+}
+
+export function WorkbenchTabContent(
+  props: Parameters<typeof TabContentView>[0]
+): React.JSX.Element {
+  return (
+    <Suspense fallback={<Text p="md">Loading view...</Text>}>
+      <TabContentView {...props} />
+    </Suspense>
+  )
 }

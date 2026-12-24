@@ -73,7 +73,7 @@ export function useSpecificationGeneration({
     attempted.current = discussionKey
     setPending(true)
     setError(null)
-    try {
+    return await (async () => {
       const reply = await window.api.ideas.request({
         action: 'generateSpecification',
         ideaId: idea.id,
@@ -84,11 +84,13 @@ export function useSpecificationGeneration({
       if (reply.ok)
         setGenerated({ id: crypto.randomUUID(), content: reply.generatedContent, discussionKey })
       else setError(reply.error)
-    } catch {
-      setError('Specification generation failed.')
-    } finally {
-      setPending(false)
-    }
+    })()
+      .catch(() => {
+        setError('Specification generation failed.')
+      })
+      .finally(() => {
+        setPending(false)
+      })
   }, [blocked, idea.id, conversationId, baseRevisionId, discussionKey, target])
   const wanted = active && !discussing && !!discussionKey && (!revision || !!generated)
   useEffect(() => {

@@ -1,9 +1,4 @@
 import type { Editor } from '@tiptap/react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import ReactMarkdown from 'react-markdown'
-import rehypeRaw from 'rehype-raw'
-import rehypeSanitize from 'rehype-sanitize'
-import remarkGfm from 'remark-gfm'
 
 const markdownSyntax =
   /(^\s{0,3}(?:#{1,6} |[-*+] |\d+\. |> |```|\|.+\|)|\*\*|__|~~|\[[^\]]+\]\([^)]+\))/m
@@ -34,17 +29,23 @@ export function handleSendKey(
   return true
 }
 
+let markdownToHtml: ((markdown: string) => string) | null = null
+
+/** Loads the converter ahead of a paste, which must be inserted before the next key press. */
+export async function loadMarkdownPaste(): Promise<void> {
+  try {
+    ;({ markdownToHtml } = await import('./markdownToHtml'))
+  } catch {
+    // Pastes stay plain text.
+  }
+}
+
 /** Inserts pasted Markdown as formatted text. Answers whether the paste was used. */
 export function pasteMarkdown(editor: Editor | null, clipboard: DataTransfer | null): boolean {
   if (clipboard?.files.length) return false
   const value = clipboard?.getData('text/plain')
   if (!value || !markdownSyntax.test(value)) return false
-  editor?.commands.insertContent(
-    renderToStaticMarkup(
-      <ReactMarkdown rehypePlugins={[rehypeRaw, rehypeSanitize]} remarkPlugins={[remarkGfm]}>
-        {value}
-      </ReactMarkdown>
-    )
-  )
-  return true
+  // Until the converter has loaded, the editor pastes the plain text itself.
+  if (!editor || !markdownToHtml) return false
+  return editor.commands.insertContent(markdownToHtml(value))
 }

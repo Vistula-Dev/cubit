@@ -1,8 +1,9 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
 import { activeTabId, workbenchGroups, type WorkbenchTab } from '../../models/workbenchTabs'
 import { SupportingPanelContext, type SupportingPanelControls } from './supportingPanelContext'
 import { TabContext, type TabControls } from './tabContext'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
+import { usePaneScrollRestoration } from './usePaneScrollRestoration'
 
 function useTabSupportingPanel(active: boolean): SupportingPanelControls | null {
   const parent = useContext(SupportingPanelContext)
@@ -119,16 +120,10 @@ export function WorkbenchTabPane({
     (inner ? tabs.session.innerFocusedId === tab.id : tabs.session.innerFocusedId !== tab.id)
   const supportingPanel = useTabSupportingPanel(focused)
   const controls = useTabControls(tab, tabs, active, focused, inner)
-  const pane = useRef<HTMLDivElement>(null)
-  const restored = useRef(false)
-  const scrollPosition = useRef(0)
-  useEffect(() => {
-    if (!active || !pane.current || restored.current) return
-    pane.current.scrollTop =
-      typeof controls.values.scrollTop === 'number' ? controls.values.scrollTop : 0
-    scrollPosition.current = pane.current.scrollTop
-    restored.current = true
-  }, [active, controls.values.scrollTop])
+  const { pane, userControlled, takeControl } = usePaneScrollRestoration(
+    active,
+    controls.values.scrollTop
+  )
   return (
     <TabContext.Provider value={controls}>
       <SupportingPanelContext.Provider value={supportingPanel}>
@@ -141,7 +136,17 @@ export function WorkbenchTabPane({
             if (!focused) tabs.focusView(tab.id, inner)
           }}
           onPointerDownCapture={() => {
+            takeControl()
             if (!focused) tabs.focusView(tab.id, inner)
+          }}
+          onWheelCapture={takeControl}
+          onTouchMoveCapture={takeControl}
+          onKeyDownCapture={takeControl}
+          onKeyUpCapture={(event) => {
+            // Tab pressed outside the pane may have scrolled it to the field it focused.
+            if (event.key !== 'Tab') return
+            takeControl()
+            controls.queueValue('scrollTop', event.currentTarget.scrollTop)
           }}
           hidden={!active}
           id={`panel-${tab.id}${inner ? '-inner' : ''}`}
@@ -149,10 +154,8 @@ export function WorkbenchTabPane({
           role="tabpanel"
           tabIndex={0}
           onScroll={(event) => {
-            if (event.target === event.currentTarget) {
-              scrollPosition.current = event.currentTarget.scrollTop
-              controls.queueValue('scrollTop', scrollPosition.current)
-            }
+            if (active && userControlled.current && event.target === event.currentTarget)
+              controls.queueValue('scrollTop', event.currentTarget.scrollTop)
           }}
         >
           {children}

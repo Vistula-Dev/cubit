@@ -27,15 +27,17 @@ export function useDiagnostics(): DiagnosticControls {
   const request = useCallback(async (input: DiagnosticRequest): Promise<void> => {
     const fail = (error: string): void => setFailure({ error, state: store.getSnapshot() })
     setBusy(true)
-    try {
+    return await (async () => {
       const result = await window.api.diagnostics.request(input)
       if (result.ok) setFailure(null)
       else fail(result.error)
-    } catch {
-      fail('Diagnostic controls are unavailable.')
-    } finally {
-      setBusy(false)
-    }
+    })()
+      .catch(() => {
+        fail('Diagnostic controls are unavailable.')
+      })
+      .finally(() => {
+        setBusy(false)
+      })
   }, [])
   // A newer snapshot reports whether the service still has a problem.
   const error = failure?.state === state ? failure.error : null

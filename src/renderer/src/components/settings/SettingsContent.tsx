@@ -297,12 +297,12 @@ function ResetSavedData(): React.JSX.Element {
   const reset = async (): Promise<void> => {
     setResetting(true)
     setError(null)
-    try {
+    return await (async () => {
       const reply = await request({ action: 'resetAll' })
       setError(replyError(reply))
-    } finally {
+    })().finally(() => {
       setResetting(false)
-    }
+    })
   }
   return (
     <Box component="fieldset" disabled={resetting} className="m-0 border-0 p-0">

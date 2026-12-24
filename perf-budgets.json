@@ -2,10 +2,16 @@
   "$comment": "Single authoritative source for Cubit performance budgets. Tighten ceilings as linked optimization issues (#95-#106) land.",
   "bundles": {
     "rendererEntryJs": {
-      "maxBytes": 6750000,
-      "targetBytes": 1600000,
+      "maxBytes": 1500000,
+      "targetBytes": 1500000,
       "targetIssue": "#106",
-      "description": "Initial renderer JS bundle (currently unminified single chunk on dev)"
+      "description": "Initial minified renderer JS entry bundle"
+    },
+    "rendererStartupJs": {
+      "maxBytes": 2600000,
+      "targetBytes": 2600000,
+      "targetIssue": "#106",
+      "description": "Renderer entry and every chunk it imports statically"
     },
     "rendererEntryCss": {
       "maxBytes": 380000,
@@ -33,7 +39,7 @@
     }
   },
   "reactCompiler": {
-    "maxBailouts": 29,
+    "maxBailouts": 0,
     "targetBailouts": 0,
     "targetIssue": "#106",
     "description": "Maximum allowed babel-plugin-react-compiler CompileError bailouts across src/renderer/src"

@@ -91,8 +91,9 @@ function ArrangeActions({
 }): React.JSX.Element {
   const siblings = tabs.session.tabs.filter(({ groupId }) => groupId === group.id)
   const groups = workbenchGroups(tabs.session.layout)
-  const move = (beforeId?: string, side?: SplitSide, groupId = group.id): void => {
-    if (group.activeId) tabs.drop({ tabId: group.activeId }, { groupId, beforeId, side })
+  const move = (beforeId?: string, side?: SplitSide, groupId?: string): void => {
+    if (group.activeId)
+      tabs.drop({ tabId: group.activeId }, { groupId: groupId ?? group.id, beforeId, side })
   }
   return (
     <>

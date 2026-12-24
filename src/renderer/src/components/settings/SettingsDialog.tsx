@@ -1,43 +1,9 @@
 import { GearIcon } from '@phosphor-icons/react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { IconButton } from '../IconButton'
-import { useProviderStatuses } from '../modelTargets/useProviderStatuses'
 import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
-import { ProviderCards } from './ProviderSettings'
-import { SettingsContent } from './SettingsContent'
-import { UpdatesContent } from './UpdatesContent'
-import { useProviderDrafts } from './useProviderDrafts'
 
-function SettingsDialogContent({
-  onClose,
-  initialTab
-}: {
-  onClose: () => void
-  initialTab: 'general' | 'diagnostics'
-}): React.JSX.Element {
-  const [search, setSearch] = useState('')
-  const { statuses, error, send } = useProviderStatuses()
-  const drafts = useProviderDrafts(statuses)
-  return (
-    <SettingsContent
-      initialTab={initialTab}
-      onClose={onClose}
-      search={search}
-      onSearch={setSearch}
-      statuses={statuses}
-      providers={
-        <ProviderCards
-          statuses={statuses}
-          drafts={drafts}
-          error={error}
-          search={search}
-          send={send}
-        />
-      }
-      updates={<UpdatesContent statuses={statuses} send={send} />}
-    />
-  )
-}
+const SettingsDialogContent = lazy(() => import('./SettingsDialogContent'))
 
 interface SettingsDialogState {
   opened: boolean
@@ -106,7 +72,9 @@ export function SettingsDialog(): React.JSX.Element {
         onClick={dialog.open}
       />
       {dialog.opened && (
-        <SettingsDialogContent initialTab={dialog.section} onClose={dialog.close} />
+        <Suspense fallback={<div role="status">Loading settings...</div>}>
+          <SettingsDialogContent initialTab={dialog.section} onClose={dialog.close} />
+        </Suspense>
       )}
     </>
   )

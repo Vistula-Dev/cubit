@@ -2,7 +2,7 @@ import { useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import { registerRichEditor } from '../workbench/useWorkbenchEditing'
-import { handleSendKey, pasteMarkdown } from './editorEvents'
+import { handleSendKey, loadMarkdownPaste, pasteMarkdown } from './editorEvents'
 import { handleMarkdownTextInput } from './MarkdownTextInput'
 import { SkillMention } from './SkillMention'
 import type { SkillContext } from './useConversationSkills'
@@ -74,6 +74,10 @@ export function useDescriptionEditor({
     },
     shouldRerenderOnTransaction: !hideToolbar
   })
+
+  useEffect(() => {
+    if (parseMarkdownPaste) void loadMarkdownPaste()
+  }, [parseMarkdownPaste])
 
   useEffect(() => (editor ? registerRichEditor(editor) : undefined), [editor])
 
