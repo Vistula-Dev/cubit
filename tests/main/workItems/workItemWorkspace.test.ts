@@ -345,3 +345,59 @@ test('a fast-forward never replaces ignored files', async (t) => {
   await assertRefused(await workItem('Ignored'), /Could not fast-forward/)
   assert.equal(await readFile(join(local.cwd, 'secret.txt'), 'utf8'), 'mine')
 })
+
+test('a feature branch that tracks another branch keeps its own commits as the base', async (t) => {
+  const { projects, local, remote, workItem } = await upstreamFixture(t)
+  await local.git('checkout', '-b', 'feature', '--track', 'origin/main')
+  const latest = await remote.commit('latest')
+  assert.equal(await headCommit(await projects.workspaces.prepare(await workItem('New'))), latest)
+  const own = await local.commit('own')
+  await remote.commit('newer')
+  assert.equal(await headCommit(await projects.workspaces.prepare(await workItem('Own'))), own)
+})
+
+test('a repository that changes during the fetch is not updated', async (t) => {
+  const { local, remote, workItem, assertRefused } = await upstreamFixture(t)
+  await local.git('branch', '--no-track', 'release')
+  await remote.commit('latest')
+  // Git runs this hook when the fetch updates its remote-tracking branch.
+  const hook = join(local.cwd, '.git/hooks/reference-transaction')
+  const during = async (command: string): Promise<void> =>
+    writeFile(hook, `#!/bin/sh\n[ "$1" = committed ] || exit 0\nrm -f "$0"\n${command}\n`, {
+      mode: 0o755
+    })
+  const id = await workItem('Changed')
+  await during('git symbolic-ref HEAD refs/heads/release')
+  await assertRefused(id, /changed while/)
+  await local.git('checkout', 'main')
+  await remote.commit('newer')
+  await during('echo dirty > tracked.txt')
+  await assertRefused(id, /changed while/)
+})
+
+test('a fast-forward updates submodules and runs no hooks', async (t) => {
+  const allowed = process.env.GIT_ALLOW_PROTOCOL
+  process.env.GIT_ALLOW_PROTOCOL = 'file'
+  t.after(() => {
+    if (allowed === undefined) delete process.env.GIT_ALLOW_PROTOCOL
+    else process.env.GIT_ALLOW_PROTOCOL = allowed
+  })
+  const { projects, local, remote, workItem } = await upstreamFixture(t)
+  const library = await temporaryRepository(t)
+  await library.commit('library')
+  await remote.git('submodule', 'add', library.cwd, 'library')
+  await remote.commit('add the submodule')
+  await local.git('pull', '--ff-only')
+  await local.git('submodule', 'update', '--init')
+  const newer = await library.commit('newer')
+  await remote.git('-C', 'library', 'pull', '--ff-only')
+  const latest = await remote.commit('update the submodule')
+  await writeFile(join(local.cwd, '.git/hooks/post-merge'), '#!/bin/sh\necho ran > hook.txt\n', {
+    mode: 0o755
+  })
+
+  const workspace = await projects.workspaces.prepare(await workItem('Submodule'))
+  assert.equal(await headCommit(workspace), latest)
+  assert.equal(await headCommit(join(local.cwd, 'library')), newer)
+  assert.equal(await local.git('status', '--porcelain'), '')
+})

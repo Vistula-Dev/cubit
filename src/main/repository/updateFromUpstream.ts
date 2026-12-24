@@ -1,5 +1,6 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import { currentBranch, descendsFrom, git, remoteOptions } from './git.ts'
+import { hasUncommittedChanges } from './workspaceChanges.ts'
 import { WorkspaceGitError } from './WorkspaceGitError.ts'
 
 interface Upstream {
@@ -18,7 +19,8 @@ async function findUpstream(cwd: string, branch: string): Promise<Upstream | nul
 
 /**
  * Fetches the upstream of the checked-out branch and fast-forwards the branch if it is only behind.
- * Without an upstream, or with only unpushed commits, the branch stays as it is.
+ * Without an upstream, or with only unpushed commits, the branch stays as it is. So does a branch
+ * with commits of its own that tracks another branch, such as a feature branch made from `main`.
  */
 export async function updateFromUpstream(cwd: string): Promise<void> {
   try {
@@ -29,23 +31,42 @@ export async function updateFromUpstream(cwd: string): Promise<void> {
     await git(cwd, ['fetch', '--', upstream.remote, upstream.remoteRef], remoteOptions()).catch(
       (cause) => {
         throw new UserFacingError(
-          `Could not fetch the latest commits of "${branch}". Check your network, Git credentials, and that its upstream branch still exists, then retry.`,
+          `Could not fetch the latest commits of "${branch}". Check your network, Git credentials, that its upstream branch still exists, and that no other Git command is running, then retry.`,
           { cause }
         )
       }
     )
+    // A fetch can take long enough for the user to go on working in the repository.
+    if ((await currentBranch(cwd)) !== branch || (await hasUncommittedChanges(cwd)))
+      throw new UserFacingError(
+        'The Project repository changed while its latest commits were fetched. Inspect it and retry.'
+      )
     if (await descendsFrom(cwd, upstream.ref, 'HEAD')) return
-    if (!(await descendsFrom(cwd, 'HEAD', upstream.ref)))
+    if (!(await descendsFrom(cwd, 'HEAD', upstream.ref))) {
+      if (upstream.remoteRef !== `refs/heads/${branch}`) return
       throw new UserFacingError(
         `The branch "${branch}" and its upstream have diverged. Merge or rebase it in the Project repository, then retry.`
       )
+    }
     // By default, Git would silently replace ignored files that the upstream now tracks.
-    // No timeout: stopping Git here could leave a half-updated checkout.
-    await git(cwd, ['merge', '--ff-only', '--no-overwrite-ignore', upstream.ref], {
-      env: remoteOptions().env
-    }).catch((cause) => {
+    // No timeout, as stopping Git here could leave a half-updated checkout, so no hooks that may hang.
+    await git(
+      cwd,
+      [
+        ...['-c', 'core.hooksPath=/dev/null'],
+        ...['merge', '--quiet', '--ff-only', '--no-overwrite-ignore', upstream.ref]
+      ],
+      { env: remoteOptions().env }
+    ).catch((cause) => {
       throw new UserFacingError(
         `Could not fast-forward "${branch}" to its upstream. Update it in the Project repository, then retry.`,
+        { cause }
+      )
+    })
+    // A merge leaves submodules at their old commits, which Git reports as uncommitted changes.
+    await git(cwd, ['submodule', 'update', '--recursive'], remoteOptions()).catch((cause) => {
+      throw new UserFacingError(
+        `"${branch}" was updated, but its submodules were not. Run "git submodule update --recursive" in the Project repository, then retry.`,
         { cause }
       )
     })
