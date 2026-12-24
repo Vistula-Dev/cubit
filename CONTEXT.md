@@ -67,7 +67,8 @@ _Avoid_: Stage, Work Item lifecycle
 
 **Work Item Workspace**:
 The dedicated Git branch and worktree in which a Work Item's Runs modify the Project. It begins
-from an explicit committed base ref.
+from an explicit committed base ref: the checked-out branch of the Project, first fast-forwarded to
+its upstream if it is only behind.
 _Avoid_: Project's primary checkout, dirty implicit baseline
 
 **Stage**:

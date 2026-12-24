@@ -5,16 +5,8 @@ import type {
   GitHubBinding
 } from '../../../shared/integrations/github/contracts.ts'
 import { parseGitNumstat } from './parseGitNumstat.ts'
-import { git, parseGitHubRemote } from '../../repository/git.ts'
+import { git, parseGitHubRemote, remoteOptions } from '../../repository/git.ts'
 import { GitHubError } from './GitHubError.ts'
-
-/** Remote commands fail rather than wait for credentials that nobody can type. */
-function remoteOptions(timeout = 120_000): { timeout: number; env: NodeJS.ProcessEnv } {
-  return {
-    timeout,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
-  }
-}
 
 export class GitHubWorkspace {
   async pushTarget(cwd: string, binding: GitHubBinding): Promise<string> {
