@@ -380,10 +380,12 @@ function TerminalGroups({
   )
 }
 
-export function TerminalPanel(props: TerminalPanelProps): React.JSX.Element {
+export function TerminalPanel(
+  props: TerminalPanelProps & { initialShellMenuOpen?: boolean }
+): React.JSX.Element {
   const terminals = useTerminals(props.scope, props.open, props.onClose)
   const root = useRef<HTMLElement>(null)
-  const [shellMenuOpen, setShellMenuOpen] = useState(false)
+  const [shellMenuOpen, setShellMenuOpen] = useState(props.initialShellMenuOpen ?? false)
   useTerminalMenuCommands(terminals, {
     ...props,
     available: !!props.scope,

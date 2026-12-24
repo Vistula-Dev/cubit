@@ -336,7 +336,7 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
     if (researchPending.current) return
     researchPending.current = true
     setResearchError(null)
-    try {
+    return await (async () => {
       const reply = await props.state.request({
         action: 'startDiscussion',
         ideaId: props.idea.id,
@@ -357,11 +357,13 @@ function useIdeaWorkspace(props: IdeaViewProps): IdeaWorkspace {
         permission: 'restricted'
       })
       setResearchError(replyError(sent))
-    } catch {
-      setResearchError('Could not start research.')
-    } finally {
-      researchPending.current = false
-    }
+    })()
+      .catch(() => {
+        setResearchError('Could not start research.')
+      })
+      .finally(() => {
+        researchPending.current = false
+      })
   }
   const onFinding = (turn: ConversationTurn): void => {
     const message = turn.messages.findLast((message) => message.role === 'assistant')

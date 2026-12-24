@@ -1,5 +1,8 @@
-import { useCallback, useRef } from 'react'
-import { TerminalPanel } from '../components/terminal/TerminalPanel'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { useTerminalShells } from '../components/terminal/useTerminalShells'
+import { useWorkbenchCommands } from '../components/workbench/useWorkbenchCommands'
+import { workbenchCommands } from '../components/workbench/WorkbenchCommands'
+import { isMac } from '../utils/platform'
 import type { TerminalScope } from '../../../shared/terminal'
 import {
   SupportingPanelContext,
@@ -9,6 +12,46 @@ import { PanelResizeHandles } from './PanelResizeHandles'
 import { TitleBar } from './TitleBar'
 import { useSupportingTabs } from './useSupportingTabs'
 import { useWorkbenchPanels, type WorkbenchPanels } from './useWorkbenchPanels'
+
+const TerminalPanel = lazy(() =>
+  import('../components/terminal/TerminalPanel').then(({ TerminalPanel }) => ({
+    default: TerminalPanel
+  }))
+)
+
+function TerminalBootstrap({
+  scope,
+  onStart
+}: {
+  scope?: TerminalScope
+  onStart: (selectShell: boolean) => void
+}): null {
+  const { shells } = useTerminalShells()
+  useWorkbenchCommands([
+    { id: 'terminal.new', enabled: !!scope && !!shells.length, run: () => onStart(false) },
+    { id: 'terminal.shell', enabled: !!scope && !!shells.length, run: () => onStart(true) }
+  ])
+  useEffect(() => {
+    const handle = (event: KeyboardEvent): void => {
+      if (!scope || event.altKey) return
+      const toggle =
+        !event.shiftKey &&
+        ((event.code === 'Backquote' && event.ctrlKey && !event.metaKey) ||
+          (event.code === 'KeyJ' &&
+            (isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)))
+      const create =
+        event.shiftKey && event.code === 'Backquote' && (event.ctrlKey || event.metaKey)
+      if (!toggle && !create) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (!(event.repeat && toggle))
+        workbenchCommands.execute(toggle ? 'view.terminal' : 'terminal.new')
+    }
+    window.addEventListener('keydown', handle, true)
+    return () => window.removeEventListener('keydown', handle, true)
+  }, [scope])
+  return null
+}
 
 interface WorkbenchLayoutProps {
   children: React.ReactNode
@@ -51,19 +94,33 @@ function TerminalRow({
 }): React.JSX.Element {
   const { setOpen, maximized, setMaximized } = terminal
   const close = useCallback(() => setOpen(false), [setOpen])
+  const [started, setStarted] = useState(terminal.open)
+  const [selectShell, setSelectShell] = useState(false)
+  if (terminal.open && !started) setStarted(true)
+  const start = (shell: boolean): void => {
+    setSelectShell(shell)
+    setStarted(true)
+    setOpen(true)
+  }
   return (
     <div
       className="min-h-0 overflow-hidden"
       style={{ gridColumn: column, gridRow: 2, display: terminal.open ? undefined : 'none' }}
     >
-      <TerminalPanel
-        scope={scope}
-        open={terminal.open}
-        maximized={maximized}
-        onClose={close}
-        onOpen={() => setOpen(true)}
-        onMaximize={() => setMaximized(!maximized)}
-      />
+      {!started && <TerminalBootstrap scope={scope} onStart={start} />}
+      {(started || terminal.open) && (
+        <Suspense fallback={<div role="status">Loading terminal...</div>}>
+          <TerminalPanel
+            initialShellMenuOpen={selectShell}
+            scope={scope}
+            open={terminal.open}
+            maximized={maximized}
+            onClose={close}
+            onOpen={() => setOpen(true)}
+            onMaximize={() => setMaximized(!maximized)}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

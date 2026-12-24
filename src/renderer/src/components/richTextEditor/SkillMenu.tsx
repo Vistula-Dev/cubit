@@ -39,10 +39,8 @@ function useSkillAutocomplete(
     }
   }, [editor])
   const options = searchSkills(skills, trigger?.query ?? '')
-  const index = Math.max(
-    0,
-    options.findIndex(({ id }) => id === activeName)
-  )
+  const foundIndex = options.findIndex(({ id }) => id === activeName)
+  const index = foundIndex < 0 ? 0 : foundIndex
   const opened = !!trigger && !dismissed && !disabled
   const select = (skill: ConversationSkill): void => {
     if (!trigger) return

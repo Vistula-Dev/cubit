@@ -46,7 +46,7 @@ export function useMessageSending({
     if (unavailable || files.pending || inFlight.current) return
     inFlight.current = true
     setSending(true)
-    try {
+    return await (async () => {
       const prompt = await convertHtmlToMarkdown(draft.getHtml())
       if (!prompt.trim() && !files.ready.length) return
       if (unowned && unowned !== confirmedBranch) return setConfirming(unowned)
@@ -57,12 +57,14 @@ export function useMessageSending({
         attachments: files.ready
       })
       if (!failure) draft.clear()
-    } catch {
-      onError('Message could not be sent.')
-    } finally {
-      inFlight.current = false
-      setSending(false)
-    }
+    })()
+      .catch(() => {
+        onError('Message could not be sent.')
+      })
+      .finally(() => {
+        inFlight.current = false
+        setSending(false)
+      })
   }
   const attach = (added: Iterable<File>): void => {
     if (unavailable || inFlight.current) return

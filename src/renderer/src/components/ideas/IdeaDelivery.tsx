@@ -104,7 +104,7 @@ function WorkItemImpact({
   const started = Boolean(item.workspace || item.implementationRuns.length)
   const adopt = async (): Promise<void> => {
     setPending(true)
-    try {
+    return await (async () => {
       await props.state.request({
         action: 'adoptSpecification',
         ideaId: props.idea.id,
@@ -114,9 +114,9 @@ function WorkItemImpact({
         mode: started ? 'followUp' : 'adopt',
         conversationId: props.conversationId
       })
-    } finally {
+    })().finally(() => {
       setPending(false)
-    }
+    })
   }
   return (
     <Stack

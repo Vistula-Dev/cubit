@@ -1,9 +1,4 @@
 import type { Editor } from '@tiptap/react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import ReactMarkdown from 'react-markdown'
-import rehypeRaw from 'rehype-raw'
-import rehypeSanitize from 'rehype-sanitize'
-import remarkGfm from 'remark-gfm'
 
 const markdownSyntax =
   /(^\s{0,3}(?:#{1,6} |[-*+] |\d+\. |> |```|\|.+\|)|\*\*|__|~~|\[[^\]]+\]\([^)]+\))/m
@@ -39,12 +34,27 @@ export function pasteMarkdown(editor: Editor | null, clipboard: DataTransfer | n
   if (clipboard?.files.length) return false
   const value = clipboard?.getData('text/plain')
   if (!value || !markdownSyntax.test(value)) return false
-  editor?.commands.insertContent(
-    renderToStaticMarkup(
-      <ReactMarkdown rehypePlugins={[rehypeRaw, rehypeSanitize]} remarkPlugins={[remarkGfm]}>
-        {value}
-      </ReactMarkdown>
-    )
-  )
+  if (!editor) return false
+  let bookmark = editor.state.selection.getBookmark()
+  const update = ({
+    transaction
+  }: {
+    transaction: import('@tiptap/pm/state').Transaction
+  }): void => {
+    bookmark = bookmark.map(transaction.mapping)
+  }
+  editor.on('transaction', update)
+  void import('./markdownToHtml')
+    .then(({ markdownToHtml }) => markdownToHtml(value))
+    .catch(() => null)
+    .then((html) => {
+      editor.off('transaction', update)
+      if (editor.isDestroyed) return
+      const selection = bookmark.resolve(editor.state.doc)
+      editor.commands.insertContentAt(
+        { from: selection.from, to: selection.to },
+        html ?? { type: 'text', text: value }
+      )
+    })
   return true
 }

@@ -22,13 +22,15 @@ export function useDiagnostics(): DiagnosticControls {
   const [busy, setBusy] = useState(false)
   const request = useCallback(async (input: DiagnosticRequest): Promise<void> => {
     setBusy(true)
-    try {
+    return await (async () => {
       setReply(await window.api.diagnostics.request(input))
-    } catch {
-      setReply(unavailable)
-    } finally {
-      setBusy(false)
-    }
+    })()
+      .catch(() => {
+        setReply(unavailable)
+      })
+      .finally(() => {
+        setBusy(false)
+      })
   }, [])
   useEffect(() => {
     let active = true

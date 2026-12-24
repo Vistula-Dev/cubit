@@ -221,6 +221,17 @@ function BrowserContent({
   )
 }
 
+function browserTarget(address: string): string | null {
+  try {
+    const target = new URL(address.includes('://') ? address : `http://${address}`)
+    return ['http:', 'https:'].includes(target.protocol) && !target.username && !target.password
+      ? target.href
+      : null
+  } catch {
+    return null
+  }
+}
+
 export function WorkspaceBrowser({ initialUrl = '' }: { initialUrl?: string }): React.JSX.Element {
   const [address, setAddress] = useState(initialUrl)
   const [url, setUrl] = useState(initialUrl)
@@ -233,15 +244,11 @@ export function WorkspaceBrowser({ initialUrl = '' }: { initialUrl?: string }): 
   const view = useRef<WebviewTag>(null)
   const navigate = (event: React.FormEvent): void => {
     event.preventDefault()
-    try {
-      const target = new URL(address.includes('://') ? address : `http://${address}`)
-      if (!['http:', 'https:'].includes(target.protocol) || target.username || target.password)
-        throw new Error()
+    const target = browserTarget(address)
+    if (target) {
       setError(null)
-      setUrl(target.href)
-    } catch {
-      setError('Enter an HTTP or HTTPS address.')
-    }
+      setUrl(target)
+    } else setError('Enter an HTTP or HTTPS address.')
   }
   return (
     <Stack gap="xs">

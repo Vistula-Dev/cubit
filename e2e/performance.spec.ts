@@ -91,7 +91,18 @@ test('runtime performance telemetry and core user interactions stay within budge
   await restoreProjectConversation(page)
   await openIdeas()
   await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toBeVisible()
-  await page.evaluate(() => document.fonts.ready)
+  const fontResults = await page.evaluate(async () => {
+    const families = ['Atkinson Hyperlegible', 'Inter', 'JetBrains Mono', 'Joan']
+    const loaded = await Promise.all(
+      families.map(async (family) => (await document.fonts.load(`16px "${family}"`)).length > 0)
+    )
+    const remoteFonts = window.performance
+      .getEntriesByType('resource')
+      .some(({ name }) => /fonts\.(googleapis|gstatic)\.com/.test(name))
+    return { loaded, remoteFonts }
+  })
+  expect(fontResults.loaded).toEqual([true, true, true, true])
+  expect(fontResults.remoteFonts).toBe(false)
 
   // 2. Tab switching latency (warm up once after reload so steady-state switching is measured)
   const conversationTab = page.getByRole('tab', { name: /^New conversation/i })

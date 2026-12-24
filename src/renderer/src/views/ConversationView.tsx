@@ -1,5 +1,5 @@
 import { Stack, Text } from '@mantine/core'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   isConversationTurnActive,
   type Conversation,
@@ -18,7 +18,6 @@ import {
 import { ConversationScrollArea } from '../components/conversations/ConversationScrollArea'
 import { SavedAttachmentPreview } from '../components/conversations/ConversationSidePanels'
 import { ConversationStageActions } from '../components/conversations/stages/ConversationStageActions'
-import { DiffPreview } from '../components/conversations/DiffPreview'
 import { PlanningEstimate } from '../components/conversations/stages/PlanningEstimate'
 import { ReviewChecks } from '../components/conversations/stages/ReviewChecks'
 import { TurnView } from '../components/conversations/TurnView'
@@ -31,6 +30,12 @@ import { useLiveConversation } from '../components/conversations/useLiveConversa
 import { useProviderStatuses } from '../components/modelTargets/useProviderStatuses'
 import { useSupportingPanel } from '../components/workbench/supportingPanelContext'
 import type { WorkItem } from '../models/WorkItem'
+
+const DiffPreview = lazy(() =>
+  import('../components/conversations/DiffPreview').then(({ DiffPreview }) => ({
+    default: DiffPreview
+  }))
+)
 
 interface MessageSource {
   turnId: string
@@ -101,14 +106,22 @@ function ConversationTurns({
     (diff: string, file?: string): void =>
       show({
         title: 'Git diff',
-        content: <DiffPreview key={crypto.randomUUID()} diff={diff} file={file} />
+        content: (
+          <Suspense fallback={<Text>Loading diff...</Text>}>
+            <DiffPreview key={crypto.randomUUID()} diff={diff} file={file} />
+          </Suspense>
+        )
       }),
     [show]
   )
   return (
     <Stack aria-live="polite" ref={container}>
       {conversation?.turns.map((turn) => (
-        <div key={turn.id} data-turn-id={turn.id}>
+        <div
+          key={turn.id}
+          data-turn-id={turn.id}
+          className={isConversationTurnActive(turn) ? undefined : 'completed-turn'}
+        >
           <TurnView
             conversation={workItem ? conversation : undefined}
             conversationId={conversation.id}

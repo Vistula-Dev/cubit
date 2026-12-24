@@ -37,6 +37,19 @@ export default defineConfig({
     ]
   },
   renderer: {
+    build: {
+      minify: 'esbuild',
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (/[/\\]node_modules[/\\]@(?:mantine|phosphor-icons)[/\\]/.test(id))
+              return 'shared-ui'
+            if (/[/\\]node_modules[/\\]@tiptap[/\\]/.test(id)) return 'shared-editor'
+            return undefined
+          }
+        }
+      }
+    },
     plugins: [react({ babel: { plugins: ['babel-plugin-react-compiler'] } }), tailwindcss()]
   }
 })

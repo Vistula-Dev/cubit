@@ -25,16 +25,17 @@ export function useTrackedRequest(): TrackedRequest {
     async <Reply extends { ok: true } | Failure>(request: () => Promise<Reply>) => {
       setBusy(true)
       setError(null)
-      try {
+      return await (async () => {
         const reply = await request()
         if (reply.ok) return reply as Extract<Reply, { ok: true }>
         setError(reply.error)
-      } catch {
-        setError(unavailableMessage)
-      } finally {
-        setBusy(false)
-      }
-      return null
+        return null
+      })()
+        .catch(() => {
+          setError(unavailableMessage)
+          return null
+        })
+        .finally(() => setBusy(false))
     },
     []
   )

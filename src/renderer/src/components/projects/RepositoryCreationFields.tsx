@@ -34,16 +34,16 @@ function RepositoryDirectoryInput({
   const [location, setLocation] = useState(initialLocation)
   const [error, setError] = useState<string | null>(null)
   const browse = async (): Promise<void> => {
-    try {
+    return await (async () => {
       const selected = await window.api.projects.selectRepository()
       if (selected) {
         setLocation(selected)
         onLocationChange?.(selected)
       }
       setError(null)
-    } catch {
+    })().catch(() => {
       setError('The folder picker could not be opened. Enter the location manually.')
-    }
+    })
   }
   return (
     <TextInput

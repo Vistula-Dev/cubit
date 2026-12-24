@@ -102,7 +102,7 @@ export function GitDiff({
   return (
     <details
       aria-label={`Git diff for ${fileName}`}
-      className="min-w-0 overflow-hidden rounded-md bg-background text-xs"
+      className="diff-file min-w-0 overflow-hidden rounded-md bg-background text-xs"
       open={expanded}
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >

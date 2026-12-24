@@ -94,12 +94,14 @@ export function useTerminals(
 
   const create = async (
     split = false,
-    profileId = shells.shellId,
+    profileId?: string | null,
     target?: TerminalInstance
   ): Promise<void> => {
     const targetGroup = target ? layout.groups.find((item) => item.panes.includes(target)) : group
     const targetScope = target?.scope ?? scope
-    const shell = shells.shells.find(({ id }) => id === profileId)
+    const shell = shells.shells.find(
+      ({ id }) => id === (profileId === undefined ? shells.shellId : profileId)
+    )
     if (!targetScope || !shell || pending.current) return
     pending.current = true
     setBusy(true)

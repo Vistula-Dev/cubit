@@ -63,11 +63,11 @@ function SuggestionAction({
       loading={pending}
       onClick={async () => {
         setPending(true)
-        try {
+        return await (async () => {
           await onConfirm()
-        } finally {
+        })().finally(() => {
           setPending(false)
-        }
+        })
       }}
     >
       {children}
@@ -100,11 +100,11 @@ function SuggestedFinding({
           disabled={idea.archived || pending}
           onClick={async () => {
             setPending(true)
-            try {
+            return await (async () => {
               await state.request({ action: 'propose', ideaId: idea.id, ...finding })
-            } finally {
+            })().finally(() => {
               setPending(false)
-            }
+            })
           }}
         />
       </Group>
@@ -194,15 +194,15 @@ function SuggestedQuestion({
   const [pending, setPending] = useState(false)
   const act = async (action: 'addQuestion' | 'dismissQuestion'): Promise<void> => {
     setPending(true)
-    try {
+    return await (async () => {
       await state.request(
         action === 'addQuestion'
           ? { action, ideaId: idea.id, text: question.text, blocking: question.blocking }
           : { action, ideaId: idea.id, text: question.text }
       )
-    } finally {
+    })().finally(() => {
       setPending(false)
-    }
+    })
   }
   return (
     <Stack

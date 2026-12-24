@@ -37,17 +37,19 @@ export function useTaskSourceControls(named?: TaskSourceVendor): TaskSourceContr
   const track = useCallback<TaskSourceControls['track']>(async (request) => {
     const current = ++sequence.current
     setBusy(true)
-    try {
+    return await (async () => {
       const reply = await request()
       if (reply.ok && current === sequence.current) setSnapshot(reply)
       setError(replyError(reply))
       return reply
-    } catch {
-      setError(unavailableMessage)
-      return { ok: false, error: unavailableMessage }
-    } finally {
-      setBusy(false)
-    }
+    })()
+      .catch(() => {
+        setError(unavailableMessage)
+        return { ok: false, error: unavailableMessage } as const
+      })
+      .finally(() => {
+        setBusy(false)
+      })
   }, [])
   const run = useCallback<TaskSourceAPI['request']>(
     (request) => track(() => api.request(request)),

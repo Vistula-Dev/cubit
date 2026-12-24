@@ -1,7 +1,7 @@
-import { useContext, useRef, useState, type RefObject } from 'react'
+import { useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { hasText } from '../../../utils/hasText'
 import type { DescriptionEditorHandle } from '../../richTextEditor/useDescriptionEditor'
-import { TabContext, useTabGuard } from '../../workbench/tabContext'
+import { TabContext, type TabGuard } from '../../workbench/tabContext'
 import type { MessageAttachments } from './useMessageAttachments'
 
 export interface MessageDraft {
@@ -11,6 +11,26 @@ export interface MessageDraft {
   save: (html: string) => void
   /** Empties the message after it was sent or discarded. */
   clear: () => void
+}
+
+function makeMessageGuard(
+  items: MessageAttachments['items'],
+  editor: RefObject<DescriptionEditorHandle | null>,
+  initialHtml: string,
+  queue: MessageAttachments['queue']
+): TabGuard {
+  return {
+    transferError: items.some(({ attachment }) => !attachment)
+      ? 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
+      : undefined,
+    get dirty() {
+      return hasText(editor.current?.getHTML() ?? initialHtml) || !!items.length
+    },
+    discard: () => {
+      editor.current?.clear()
+      queue.clear()
+    }
+  }
 }
 
 /** The text of the message being written, kept with its tab and guarded against being lost. */
@@ -23,14 +43,9 @@ export function useMessageDraft({ items, queue }: MessageAttachments): MessageDr
     editor.current?.clear()
     queue.clear()
   }
-  useTabGuard('message-draft', {
-    transferError: items.some(({ attachment }) => !attachment)
-      ? 'Wait for attachments to finish reading, or remove failed attachments before opening a floating window.'
-      : undefined,
-    get dirty() {
-      return hasText(getHtml()) || !!items.length
-    },
-    discard: clear
-  })
+  useEffect(
+    () => tab?.registerGuard('message-draft', makeMessageGuard(items, editor, initialHtml, queue)),
+    [tab, items, initialHtml, queue]
+  )
   return { editor, initialHtml, getHtml, save: (html) => tab?.setDraft(html), clear }
 }

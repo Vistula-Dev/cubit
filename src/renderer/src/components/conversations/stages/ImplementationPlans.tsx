@@ -180,11 +180,11 @@ export function RetryConversationButton({
   const [busy, setBusy] = useState(false)
   const run = async (): Promise<void> => {
     setBusy(true)
-    try {
+    return await (async () => {
       await retry().catch(() => undefined)
-    } finally {
+    })().finally(() => {
       setBusy(false)
-    }
+    })
   }
   useWorkbenchCommands([
     {

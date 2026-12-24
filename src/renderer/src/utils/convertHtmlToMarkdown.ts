@@ -1,6 +1,4 @@
-import { toMarkdown } from '@mdgate/html'
-
-export function convertHtmlToMarkdown(html: string): Promise<string> {
+export async function convertHtmlToMarkdown(html: string): Promise<string> {
   if (html.includes('data-skill-id=')) {
     const document = new DOMParser().parseFromString(html, 'text/html')
     for (const mention of document.querySelectorAll<HTMLElement>('span[data-skill-id]')) {
@@ -10,5 +8,6 @@ export function convertHtmlToMarkdown(html: string): Promise<string> {
     }
     html = document.body.innerHTML
   }
+  const { toMarkdown } = await import('@mdgate/html')
   return toMarkdown(new TextEncoder().encode(html), { path: 'content.html' })
 }

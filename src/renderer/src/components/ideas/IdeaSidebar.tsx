@@ -68,7 +68,7 @@ function AnswerFields({
         event.preventDefault()
         const answer = String(new FormData(event.currentTarget).get('answer'))
         setPending(true)
-        try {
+        return await (async () => {
           if (
             await state.request({
               action: 'answer',
@@ -78,9 +78,9 @@ function AnswerFields({
             })
           )
             onSaved()
-        } finally {
+        })().finally(() => {
           setPending(false)
-        }
+        })
       }}
     >
       <Stack gap="xs" mt="xs">
