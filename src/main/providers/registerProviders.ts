@@ -11,6 +11,7 @@ import {
   type ProviderRequest
 } from '../../shared/providers.ts'
 import type { AgentRunSlot } from '../AgentRunSlot.ts'
+import type { PerformanceTracker } from '../performance/PerformanceTracker.ts'
 import type { SettingsStore } from '../settings/SettingsStore.ts'
 import type { TrustedIpc } from '../TrustedIpc.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
@@ -27,10 +28,11 @@ export async function registerProviders(
   ipc: TrustedIpc,
   directory: string,
   settings: SettingsStore,
-  runs: AgentRunSlot
+  runs: AgentRunSlot,
+  performance?: PerformanceTracker
 ): Promise<ProviderManager> {
   const store = new ProviderStore(directory, safeStorage, settings)
-  const manager = new ProviderManager(store, runs)
+  const manager = new ProviderManager(store, runs, performance)
   let loadFailure: string | null = null
   try {
     await store.load()

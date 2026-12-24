@@ -15,8 +15,11 @@ import { registerIntegrations } from './integrations/registerIntegrations.ts'
 import { broadcastSavedState } from './persistence/broadcastSavedState.ts'
 import { PersistenceService } from './persistence/PersistenceService.ts'
 import { resetPersistentState } from './persistence/resetPersistentState.ts'
+import { PerformanceTracker } from './performance/PerformanceTracker.ts'
+import { registerPerformance } from './performance/registerPerformance.ts'
 import { ProjectService, type ProjectHooks } from './projects/ProjectService.ts'
 import { connectProviders, registerProviders } from './providers/registerProviders.ts'
+import { setGitObserver } from './repository/git.ts'
 import { executeContextMenu } from './windows/registerSpellchecking.ts'
 import { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
 import { registerSettings } from './settings/registerSettings.ts'
@@ -67,13 +70,20 @@ function restrictPermissions(target: Session): void {
 async function startDiagnostics(
   directory: string,
   persistence: PersistenceService,
-  workspaceDirectory: (projectId: string, workItemId: string | null) => Promise<string>
+  workspaceDirectory: (projectId: string, workItemId: string | null) => Promise<string>,
+  performance: PerformanceTracker
 ): Promise<DiagnosticService> {
-  const service = new DiagnosticService(directory, persistence, workspaceDirectory, {
-    version: app.getVersion(),
-    electron: process.versions.electron,
-    platform: `${process.platform} ${release()} ${process.arch}`
-  })
+  const service = new DiagnosticService(
+    directory,
+    persistence,
+    workspaceDirectory,
+    {
+      version: app.getVersion(),
+      electron: process.versions.electron,
+      platform: `${process.platform} ${release()} ${process.arch}`
+    },
+    () => performance.snapshot()
+  )
   await service.initialize({ deferUnexpectedShutdown: true })
   process.on('uncaughtExceptionMonitor', (error) => service.captureFatal(error))
   const capture = (error: unknown): void => {
@@ -89,22 +99,37 @@ async function startDiagnostics(
 }
 
 async function start(): Promise<void> {
+  const performanceTracker = new PerformanceTracker()
+  performanceTracker.markStartup('appReady')
+  setGitObserver((subcommand, durationMs) => {
+    performanceTracker.increment('git.spawn')
+    performanceTracker.recordMain('git', `git.${subcommand}`, durationMs)
+  })
   nativeTheme.themeSource = 'dark'
   electronApp.setAppUserModelId('com.cubit.app')
   restrictPermissions(session.defaultSession)
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
 
   const directory = app.getPath('userData')
-  const persistence = new PersistenceService(directory, join(__dirname, 'persistence-worker.js'))
+  const persistence = new PersistenceService(directory, join(__dirname, 'persistence-worker.js'), {
+    performance: performanceTracker
+  })
   const projects = new ProjectService(persistence)
   const workspaceDirectory = async (
     projectId: string,
     workItemId: string | null
   ): Promise<string> => (await projects.supportingDirectory(projectId, workItemId)).path
-  diagnostics = await startDiagnostics(directory, persistence, workspaceDirectory)
+  diagnostics = await startDiagnostics(
+    directory,
+    persistence,
+    workspaceDirectory,
+    performanceTracker
+  )
+  performanceTracker.markStartup('diagnosticsInitialized')
 
   const windows = new AppWindows({
     onMainClose: (event, window) => lifecycle?.beforeMainWindowClose(event, window),
+    onMainWindowReadyToShow: () => performanceTracker.markStartup('windowReadyToShow'),
     onRendererGone: (details, floating) => {
       if (!lifecycle?.closing && details.reason !== 'clean-exit')
         void diagnostics?.capture(
@@ -116,15 +141,18 @@ async function start(): Promise<void> {
       terminals.closeAll()
     }
   })
-  const ipc = new TrustedIpc(windows.trusted)
+  const ipc = new TrustedIpc(windows.trusted, performanceTracker)
   broadcastSavedState(ipc, persistence)
 
   const settings = new SettingsStore(directory)
   await settings.load()
+  performanceTracker.markStartup('settingsLoaded')
   const runs = new AgentRunSlot()
-  const providers = await registerProviders(ipc, directory, settings, runs)
+  const providers = await registerProviders(ipc, directory, settings, runs, performanceTracker)
+  performanceTracker.markStartup('providersRegistered')
   const services = { ipc, directory, persistence, projects, settings, providers, runs }
   const conversations = await registerConversations(services)
+  performanceTracker.markStartup('conversationsRegistered')
   const ideas = registerIdeas(services, conversations)
   const integrations = registerIntegrations(services)
   providers.connect({
@@ -176,12 +204,14 @@ async function start(): Promise<void> {
   app.on('will-quit', () => settings.close())
 
   registerDiagnostics(ipc, diagnostics)
+  registerPerformance(ipc, performanceTracker)
   registerSettings(ipc, settings, () => lifecycle!.reset())
   registerWorkspaceRequests(ipc, projects, terminals, updater)
   await diagnostics.watch()
   settings.watch()
 
   const mainWindow = windows.create()
+  performanceTracker.markStartup('windowCreated')
   windows.reopenOnActivate()
   let deferredStarted = false
   const startDeferredWork = (): void => {
