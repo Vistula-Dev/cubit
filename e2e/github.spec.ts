@@ -357,12 +357,16 @@ for (const { needsPush, skipReview } of [
     const summary = page
       .getByRole('main')
       .getByRole('region', { name: 'Work Item GitHub', exact: true })
-    await expect(
-      summary.getByRole('button', {
-        name: skipReview ? 'Open PR without review' : 'Open Pull Request',
-        exact: true
-      })
-    ).toBeEnabled()
+    // The section stops updating while it is off screen, where the loading page may push it.
+    await expect(async () => {
+      await summary.scrollIntoViewIfNeeded()
+      await expect(
+        summary.getByRole('button', {
+          name: skipReview ? 'Open PR without review' : 'Open Pull Request',
+          exact: true
+        })
+      ).toBeEnabled({ timeout: 500 })
+    }).toPass({ timeout: 10_000 })
     expect(
       await app!.evaluate(
         () =>
