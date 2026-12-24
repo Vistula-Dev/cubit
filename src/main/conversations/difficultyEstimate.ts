@@ -7,7 +7,7 @@ import {
 } from '../../shared/workItems/difficultyEstimate.ts'
 import type { ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from '../providers/AgentRuntimeProcess.ts'
-import { runReadOnly, type ReadOnlyConnection } from '../providers/readOnlyRun.ts'
+import { runReadOnly } from '../providers/readOnlyRun.ts'
 import {
   buildDifficultyEstimateResultPrompt,
   buildDifficultyEstimateInspectionPrompt,
@@ -17,7 +17,6 @@ import {
 export interface DifficultyEstimateInput {
   cwd: string
   model: string
-  port?: number
   effort?: string
   provider: ProviderId
   runId: string
@@ -40,7 +39,6 @@ export async function runDifficultyEstimate(
       model: input.model,
       effort: input.effort,
       outputSchema: z.toJSONSchema(difficultyEstimateSchema),
-      port: input.port,
       provider: input.provider,
       resultPrompt: buildDifficultyEstimateResultPrompt(input),
       runId: input.runId,
@@ -59,13 +57,13 @@ export async function runDifficultyEstimate(
   }
 }
 
-/** Connects the chosen model for one difficulty estimate and disconnects it afterwards. */
+/** Connects the chosen model for one difficulty estimate. */
 export async function estimateDifficulty(
   connect: (
     target: ConversationModelTarget,
     cwd: string,
     signal: AbortSignal
-  ) => Promise<ReadOnlyConnection>,
+  ) => Promise<AgentRuntimeProcess>,
   {
     target,
     ...input
@@ -75,20 +73,14 @@ export async function estimateDifficulty(
   > & { target: ConversationModelTarget },
   signal: AbortSignal
 ): Promise<DifficultyEstimate> {
-  const connection = await connect(target, input.cwd, signal)
-  try {
-    return await runDifficultyEstimate(
-      connection.process,
-      {
-        ...input,
-        model: target.modelId,
-        effort: target.effort ?? undefined,
-        provider: target.providerId,
-        port: connection.port
-      },
-      signal
-    )
-  } finally {
-    await connection.close()
-  }
+  return runDifficultyEstimate(
+    await connect(target, input.cwd, signal),
+    {
+      ...input,
+      model: target.modelId,
+      effort: target.effort ?? undefined,
+      provider: target.providerId
+    },
+    signal
+  )
 }

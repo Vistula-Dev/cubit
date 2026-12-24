@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type {
   GitHubApproval,
   GitHubCommit,
@@ -84,9 +85,9 @@ export class GitHubWorkspace {
     }
   }
 
-  async git(cwd: string, args: string[]): Promise<string> {
+  async git(cwd: string, args: string[], maxBuffer = 2_000_000): Promise<string> {
     try {
-      return (await git(cwd, args, { timeout: 20_000, maxBuffer: 2_000_000 })).trim()
+      return (await git(cwd, args, { timeout: 20_000, maxBuffer })).trim()
     } catch (cause) {
       throw new GitHubError(
         'Git operation failed. Check the workspace, branch, and repository configuration.',
@@ -124,29 +125,32 @@ export class GitHubWorkspace {
     commits: GitHubCommit[]
   }> {
     const inspected = await this.inspectBranch(cwd, baseCommit)
-    const hashes = (
-      await this.git(cwd, ['log', '--format=%H', `${baseCommit}..${inspected.headCommit}`, '--'])
+    // File names can contain anything, so a value that nobody can know separates the commits.
+    const separator = randomUUID()
+    const log = await this.git(
+      cwd,
+      [
+        'log',
+        `--format=${separator}%H%x00%s`,
+        '--numstat',
+        '-z',
+        // Compares a merge with its first parent, but unlike --first-parent also lists what it merged.
+        '--diff-merges=first-parent',
+        '--no-ext-diff',
+        '--no-textconv',
+        `${baseCommit}..${inspected.headCommit}`,
+        '--'
+      ],
+      10_000_000
     )
-      .split(/\r?\n/)
-      .filter(Boolean)
-    const commits: GitHubCommit[] = []
-    for (const hash of hashes) {
-      const [title, statistics] = await Promise.all([
-        this.git(cwd, ['show', '-s', '--format=%s', hash, '--']),
-        this.git(cwd, [
-          'show',
-          '--format=',
-          '--numstat',
-          '-z',
-          '--first-parent',
-          '--no-ext-diff',
-          '--no-textconv',
-          hash,
-          '--'
-        ])
-      ])
-      commits.push({ hash, title, files: parseGitNumstat(statistics) })
-    }
+    const commits = log
+      .split(separator)
+      .slice(1)
+      .map((commit): GitHubCommit => {
+        const [hash, title] = commit.split('\0', 2)
+        const statistics = commit.slice(hash.length + title.length + 2).replace(/^\n/, '')
+        return { hash, title, files: parseGitNumstat(statistics) }
+      })
     return { ...inspected, commits }
   }
 

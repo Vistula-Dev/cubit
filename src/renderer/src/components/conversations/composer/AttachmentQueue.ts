@@ -34,10 +34,6 @@ export class AttachmentQueue {
     }))
   }
 
-  restore(attachments: StoredAttachment[]): void {
-    const restored = new AttachmentQueue(attachments)
-    this.publish([...restored.getSnapshot(), ...this.items])
-  }
   private readers = new Map<string, FileReader>()
   private listeners = new Set<() => void>()
 
@@ -139,6 +135,11 @@ export class AttachmentQueue {
       this.readers.delete(id)
     }
     this.publish(this.items.filter((item) => item.id !== id))
+  }
+
+  /** Puts files before the queued ones, when read from storage or not sent after all. */
+  restore(items: QueuedAttachment[]): void {
+    this.publish([...items, ...this.items])
   }
 
   clear(): void {

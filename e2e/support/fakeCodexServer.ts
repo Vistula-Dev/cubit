@@ -52,7 +52,11 @@ function skillReference(name: string): string {
 }
 
 /** A Turn that starts with a skill must name each skill natively and in its text. */
-function requireNativeSkills({ prompt, params }: FakeTurn): void {
+function acceptTurn({ prompt, params }: FakeTurn): void {
+  const slowStart = /^SLOW_START (\d+)/.exec(prompt)
+  // Blocking keeps the client waiting for the answer to its request.
+  if (slowStart) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(slowStart[1]))
+  if (prompt === 'FAIL_START' || prompt.endsWith('THEN_FAIL')) throw new FakeRefusal('Turn refused')
   if (!prompt.startsWith('$review')) return
   const names = prompt.includes('$docs') ? ['review', 'docs'] : ['review']
   const [review, ...others] = names.map(skillReference)
@@ -108,12 +112,17 @@ function ideaReply(prompt: string): string | null {
   )
 }
 
+const codeBlockSource = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80)}')\n}`
+
 let workspace = ''
 let reviewing = false
 const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
 
 function reply(prompt: string): string {
   if (prompt === 'WEB_CITATIONS') return citationAnswer
+  // The fence stays open, as it does while a code block is still streaming.
+  if (prompt === 'CODE_BLOCK MENU_WAIT')
+    return `Run \`npm test\`:\n\n\`\`\`ts\n${codeBlockSource}\n`
   if (prompt.startsWith('PLAN_RESPONSE:')) return prompt.slice('PLAN_RESPONSE:'.length)
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
   const generated = ideaReply(prompt)
@@ -172,7 +181,7 @@ function runTurn(turn: FakeTurn): void {
     setTimeout(() => turn.delta(text), answer),
     setTimeout(() => {
       running.delete(turn.id)
-      turn.finish()
+      turn.finish(prompt === 'FAIL_TURN' ? 'failed' : 'completed')
     }, end)
   ]
   if (prompt === 'WEB_CITATIONS')
@@ -234,7 +243,7 @@ serveFakeCodex({
     })),
   startThread: openThread,
   resumeThread: openThread,
-  acceptTurn: requireNativeSkills,
+  acceptTurn,
   runTurn,
   interruptTurn({ turnId }) {
     const interrupted = running.get(turnId)

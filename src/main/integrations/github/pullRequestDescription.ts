@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { WorkItemData } from '../../../shared/projects.ts'
 import type { WorkItemTimelineEntry } from '../../../shared/workItems/workItemTimeline.ts'
 import { taskPRReference } from '../../../shared/integrations/taskSources/externalTask.ts'
+import { publicationDescription } from '../taskSources/publicationDescription.ts'
 import { GitHubError } from './GitHubError.ts'
 
 export const pullRequestSummariesSchema = z
@@ -76,14 +77,14 @@ function verificationFailures(timeline: readonly WorkItemTimelineEntry[], runId?
   )
 }
 
-export function buildPullRequestDescription(
+export async function buildPullRequestDescription(
   item: Pick<WorkItemData, 'description' | 'externalTask' | 'timeline'>,
   summaries: PullRequestSummaries,
   runId?: string
-): string {
+): Promise<string> {
   const body = taskPRReference(
     item.externalTask,
-    `## Work Item\n\n${item.description}\n\n## Implementation\n\n${nestSummaryHeadings(summaries.implementation)}\n\n## Review\n\n${nestSummaryHeadings(summaries.review)}\n\n## Verification\n\n${verificationFailures(item.timeline, runId)}`
+    `## Work Item\n\n${await publicationDescription(item.description)}\n\n## Implementation\n\n${nestSummaryHeadings(summaries.implementation)}\n\n## Review\n\n${nestSummaryHeadings(summaries.review)}\n\n## Verification\n\n${verificationFailures(item.timeline, runId)}`
   )
   if (body.length > 65000)
     throw new GitHubError(

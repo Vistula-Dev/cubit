@@ -11,6 +11,7 @@ export function registerDiagnostics(ipc: TrustedIpc, service: DiagnosticService)
     if (!request) return { ...service.snapshot(), ok: false, error: 'Invalid diagnostic request.' }
     try {
       service.rendererResponsive()
+      if (request.action !== 'context') await service.collectUnexpectedShutdown()
       switch (request.action) {
         case 'context':
           if (window.isFocused()) service.setContext(request.workItemId)
@@ -39,7 +40,7 @@ export function registerDiagnostics(ipc: TrustedIpc, service: DiagnosticService)
           const report =
             request.action === 'export'
               ? await service.exportWorkItem(request.workItemId)
-              : service.report(request.id)
+              : await service.report(request.id)
           const result = await dialog.showSaveDialog(window, {
             title: 'Save diagnostic report',
             defaultPath: `cubit-report-${report.capturedAt.slice(0, 10)}-${report.id}.json`,

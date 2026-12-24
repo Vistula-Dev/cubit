@@ -9,10 +9,11 @@ import {
 } from '../../../shared/integrations/github/issues.ts'
 import type { PersistenceService } from '../../persistence/PersistenceService.ts'
 import { githubIssuesSource } from '../taskSources/TaskSourceDescriptor.ts'
+import { isLinkedTo } from '../taskSources/externalTask.ts'
 import { TaskSourceService } from '../taskSources/TaskSourceService.ts'
 import { GitHubIssuesCredentials } from './GitHubIssuesCredentials.ts'
 import { GitHubIssuesClient } from './GitHubIssuesClient.ts'
-import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
+import type { GitHubClient } from './GitHubClient.ts'
 import { gitHubRemotes } from '../../repository/git.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import { mappedTaskStatus } from '../../../shared/integrations/taskSources/externalTask.ts'
@@ -71,10 +72,7 @@ export class GitHubIssuesService {
     const remotes = await this.repositoryRemotes(project.repositoryLocation, false)
     const repositories: IssueRemote[] = []
     for (const remote of remotes) {
-      const repository = await this.github.api(
-        `/repos/${remote.owner}/${remote.repository}`,
-        remoteRepositorySchema
-      )
+      const repository = await this.github.repository(`/repos/${remote.owner}/${remote.repository}`)
       repositories.push({
         id: String(repository.id),
         name: `${repository.owner.login}/${repository.name}`,
@@ -110,8 +108,14 @@ export class GitHubIssuesService {
         throw new UserFacingError('Select a connected Issue repository first.')
       if (binding.accountId !== (await this.client.account()).id)
         throw new UserFacingError('Reconnect the original GitHub account.')
-      const browser = await this.client.browse(command)
-      return { ...(await this.tracking.snapshot()), browser }
+      const page = await this.client.browse(command)
+      const linked = new Set(
+        (await this.tracking.state()).workItems
+          .filter((item) => isLinkedTo(item, 'github'))
+          .map((item) => item.externalTask.id)
+      )
+      const issues = page.issues.map((issue) => ({ ...issue, imported: linked.has(issue.id) }))
+      return { ...(await this.tracking.snapshot()), browser: { ...page, issues } }
     }
     if (command.action === 'bind' && command.binding) {
       const remotes = await this.remotes(command.projectId)

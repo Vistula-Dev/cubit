@@ -3,6 +3,7 @@ import type { IdeaAPI } from './ideas/ideas.ts'
 import type { DiagnosticAPI } from './diagnostics.ts'
 import type { EditingAPI } from './editing.ts'
 import type { IntegrationsAPI } from './integrations/contracts.ts'
+import type { PerformanceAPI } from './performance.ts'
 import type { SettingsAPI } from './settings.ts'
 import type { ProviderAPI } from './providers.ts'
 import type { ConversationAPI } from './conversations.ts'
@@ -19,6 +20,7 @@ export interface AppApi {
   ideas: IdeaAPI
   integrations: IntegrationsAPI
   settings: SettingsAPI
+  performance: PerformanceAPI
   providers: ProviderAPI
   projects: ProjectAPI
   conversations: ConversationAPI

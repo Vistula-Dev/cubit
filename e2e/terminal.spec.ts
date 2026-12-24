@@ -1,7 +1,9 @@
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { expectTerminalRetained, rememberTerminal } from './support/terminalRetention'
-import { app, page, test } from './support/app'
+import { app, page, test, userData } from './support/app'
 import { createAndOpenProject, openProjectCreation, topMenuAction } from './support/steps'
 
 test('Edit Select All selects terminal output rather than the helper textarea', async () => {
@@ -156,6 +158,99 @@ test('terminal sessions support raw input, shell selection, splits, keyboard nav
   await input().pressSequentially('exit')
   await input().press('Enter')
   await expect(panel).toBeHidden()
+})
+
+test('terminal links open in the system browser only with the modifier key', async () => {
+  await app!.evaluate(({ BrowserWindow, shell }) => {
+    BrowserWindow.getAllWindows()[0].setSize(1400, 800)
+    const state = globalThis as unknown as { openedLinks: string[] }
+    state.openedLinks = []
+    shell.openExternal = async (url) => void state.openedLinks.push(url)
+  })
+  const openedLinks = (): Promise<string[]> =>
+    app!.evaluate(() => (globalThis as unknown as { openedLinks: string[] }).openedLinks)
+  const plain = 'http://localhost:4173/plain'
+  const wrapped = `http://localhost:4173/${'a'.repeat(500)}/end`
+  const labelled = 'https://example.com/labelled'
+  const osc8 = (url: string, label: string): string =>
+    `\u001b]8;;${url}\u0007${label}\u001b]8;;\u0007`
+  const script = join(userData, 'links.cjs')
+  const lines = [
+    `${plain}.`,
+    wrapped,
+    'file:///tmp/plain-file',
+    osc8(labelled, 'labelled-web'),
+    osc8('file:///tmp/labelled', 'labelled-file'),
+    'links-printed'
+  ]
+  await writeFile(script, `console.log(${JSON.stringify(lines.join('\n'))})`)
+
+  await createAndOpenProject()
+  await page.keyboard.press('Control+Backquote')
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  await expect(
+    panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
+  ).toBeEnabled()
+  // Every link has to stay on screen.
+  await page.keyboard.press('Control+Shift+j')
+  const input = panel.locator('.xterm:visible .xterm-helper-textarea')
+  await input.pressSequentially(`node "${script}"`)
+  await input.press('Enter')
+  const rows = panel.locator('.xterm-rows > div')
+  await expect(rows.filter({ hasText: 'links-printed' })).toBeVisible()
+
+  const hint = page.getByText(`${process.platform === 'darwin' ? 'Cmd' : 'Ctrl'}+click to open`, {
+    exact: false
+  })
+  const point = async (text: string | RegExp): Promise<{ x: number; y: number }> => {
+    const box = (await rows.filter({ hasText: text }).first().boundingBox())!
+    return { x: box.x + 30, y: box.y + box.height / 2 }
+  }
+  const modifierClick = async (): Promise<void> => {
+    await page.keyboard.down('ControlOrMeta')
+    await page.mouse.down()
+    await page.mouse.up()
+    await page.keyboard.up('ControlOrMeta')
+  }
+  const unlinked = await point('links-printed')
+  const opened: string[] = []
+  for (const [text, url] of [
+    [plain, plain],
+    [/^a+$/, wrapped],
+    ['labelled-web', labelled]
+  ] as const) {
+    const { x, y } = await point(text)
+    await page.mouse.move(x, y)
+    await expect(hint).toBeVisible()
+    await page.mouse.down()
+    await page.mouse.up()
+    expect(await openedLinks()).toEqual(opened)
+    await modifierClick()
+    opened.push(url)
+    await expect.poll(openedLinks).toEqual(opened)
+    await page.mouse.move(unlinked.x, unlinked.y)
+    await expect(hint).toBeHidden()
+  }
+  for (const text of ['file:///tmp/plain-file', 'labelled-file']) {
+    const { x, y } = await point(text)
+    await page.mouse.move(x, y)
+    await modifierClick()
+    await expect(hint).toBeHidden()
+  }
+
+  const { x, y } = await point(plain)
+  await page.mouse.move(x, y)
+  await expect(hint).toBeVisible()
+  await page.mouse.down()
+  await page.mouse.move(x + 100, y, { steps: 5 })
+  await page.mouse.up()
+  await expect(panel.locator('.xterm-selection > div').first()).toBeAttached()
+  await page.mouse.move(x, y)
+  await expect(hint).toBeVisible()
+  await page.keyboard.press('Control+Backquote')
+  await expect(panel).toBeHidden()
+  await expect(hint).toBeHidden()
+  expect(await openedLinks()).toEqual(opened)
 })
 
 test('terminal close shortcut targets the focused pane before focus state commits', async () => {

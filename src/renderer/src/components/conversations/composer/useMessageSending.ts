@@ -1,14 +1,14 @@
 import { useRef, useState } from 'react'
 import type { ConversationPermission } from '../../../../../shared/conversations'
 import { convertHtmlToMarkdown } from '../../../utils/convertHtmlToMarkdown'
-import type { SendMessage } from '../useConversation'
+import { useTabGuard } from '../../workbench/tabContext'
+import type { ReportError, SendMessage } from '../useConversation'
 import type { MessageAttachments } from './useMessageAttachments'
 import type { MessageBranch } from './useMessageBranch'
 import type { MessageDraft } from './useMessageDraft'
 
 export interface MessageSending {
   sending: boolean
-  error: string | null
   /** The branch the user must agree to before the message is sent. */
   confirming: string | null
   send: () => Promise<void>
@@ -24,7 +24,8 @@ export function useMessageSending({
   files,
   git,
   permission,
-  onSend
+  onSend,
+  onError
 }: {
   /** The Conversation does not accept a message now. */
   unavailable: boolean
@@ -32,14 +33,24 @@ export function useMessageSending({
   files: MessageAttachments
   git: MessageBranch | null
   permission: ConversationPermission
+  /** Reports its own failures, so only the failures before it are reported here. */
   onSend: SendMessage
+  onError: ReportError
 }): MessageSending {
   // A second shortcut press can arrive before the sending state is drawn.
   const inFlight = useRef(false)
   const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const unowned = git?.unowned ?? null
+
+  // Closing the tab now would lose the message if it cannot be sent.
+  useTabGuard('message-sending', {
+    dirty: sending,
+    transferError: sending
+      ? 'Wait for the agent to start before opening a floating window.'
+      : undefined,
+    discard: () => {}
+  })
 
   const submit = async (confirmedBranch: string | null): Promise<void> => {
     if (unavailable || files.pending || inFlight.current) return
@@ -49,16 +60,17 @@ export function useMessageSending({
       const prompt = await convertHtmlToMarkdown(draft.getHtml())
       if (!prompt.trim() && !files.ready.length) return
       if (unowned && unowned !== confirmedBranch) return setConfirming(unowned)
+      const attachments = files.ready
+      const restore = draft.take()
       const failure = await onSend(prompt.trim() || 'Please inspect the attached files.', {
         permission,
         branch: git?.branch ?? undefined,
         confirmUnownedBranch: !!unowned,
-        attachments: files.ready
+        attachments
       })
-      setError(failure)
-      if (!failure) draft.clear()
+      if (failure) restore()
     } catch {
-      setError('Message could not be sent.')
+      onError('Message could not be sent.')
     } finally {
       inFlight.current = false
       setSending(false)
@@ -68,14 +80,13 @@ export function useMessageSending({
     if (unavailable || inFlight.current) return
     try {
       files.queue.add(Array.from(added), files.policy)
-      setError(null)
+      onError(null)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not attach file.')
+      onError(cause instanceof Error ? cause.message : 'Could not attach file.')
     }
   }
   return {
     sending,
-    error,
     confirming,
     send: () => submit(null),
     confirm: () => {

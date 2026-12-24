@@ -28,6 +28,8 @@ export interface MessageAttachments {
   ready: ConversationAttachment[]
   /** Whether a file still blocks sending. */
   pending: boolean
+  /** Puts back files that could not be sent. */
+  restore: (items: QueuedAttachment[]) => void
   /** Why the files may not survive a restart. They can still be sent. */
   storageError: string | null
   /** Why the message cannot move to another window yet. */
@@ -74,6 +76,7 @@ export function useMessageAttachments(
   const [saveState, setSaveState] = useState<AttachmentSaveState>('saved')
   const initial = useRef(saved)
   const save = useRef(setSaved)
+  const persistence = useRef<AttachmentPersistence>(null)
   const items = useSyncExternalStore(queue.subscribe, queue.getSnapshot)
   useEffect(() => {
     save.current = setSaved
@@ -83,7 +86,7 @@ export function useMessageAttachments(
     void readAttachments(initial.current)
       .then((records) => {
         if (cancelled) return
-        queue.restore(records)
+        queue.restore(new AttachmentQueue(records).getSnapshot())
         setRestore({ restored: records.map(({ id }) => id), unread: [] })
       })
       .catch(() => {
@@ -95,14 +98,15 @@ export function useMessageAttachments(
   }, [queue])
   useEffect(() => {
     if (!restore) return
-    const persistence = new AttachmentPersistence(queue, {
+    const current = new AttachmentPersistence(queue, {
       ...restore,
       write: writeAttachments,
       saveReferences: (ids) => save.current(ids),
       onState: setSaveState
     })
-    persistence.start()
-    return () => persistence.stop()
+    persistence.current = current
+    current.start()
+    return () => current.stop()
   }, [queue, restore])
   useEffect(() => () => queue.clear(), [queue])
   const policy = getAttachmentPolicy(capabilities)
@@ -124,6 +128,11 @@ export function useMessageAttachments(
     policy,
     available: !loading && acceptsFiles(policy),
     ready: toAttachments(items),
-    pending: loading || !!issue || items.some(({ status }) => status !== 'ready')
+    pending: loading || !!issue || items.some(({ status }) => status !== 'ready'),
+    restore: (restored) => {
+      queue.restore(restored)
+      // The queue is no longer followed if the composer closed while the message was sent.
+      persistence.current?.persist()
+    }
   }
 }

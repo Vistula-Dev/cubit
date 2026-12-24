@@ -2,6 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { buildPullRequestDescription } from '../../../../src/main/integrations/github/pullRequestDescription.ts'
+import {
+  summaryInput,
+  type PublishableWork
+} from '../../../../src/main/integrations/github/publishableWork.ts'
 import { externalTaskSchema } from '../../../../src/shared/integrations/taskSources/externalTask.ts'
 import {
   createWorkItemTimelineEntry,
@@ -14,7 +18,7 @@ const summaries = {
   review: 'Reviewed requirements and standards.'
 }
 
-test('PR descriptions preserve the Work Item verbatim and nest generated summary headings', () => {
+test('PR descriptions preserve a Markdown Work Item verbatim and nest generated summary headings', async () => {
   const description = '  Original wording.\n\n# Original heading\n\n- Keep **this** exactly.  \n'
   const externalTask = externalTaskSchema.parse({
     vendor: 'clickup',
@@ -38,7 +42,7 @@ test('PR descriptions preserve the Work Item verbatim and nest generated summary
     postedPRs: [],
     writeError: null
   })
-  const body = buildPullRequestDescription(
+  const body = await buildPullRequestDescription(
     { description, externalTask, timeline: [] },
     {
       implementation:
@@ -52,14 +56,14 @@ test('PR descriptions preserve the Work Item verbatim and nest generated summary
   assert.ok(body.includes('```md\n# Literal example\n```'))
   assert.ok(body.includes('## Review\n\n### Conclusions\n'))
   assert.ok(body.endsWith('ClickUp: CU-abc123'))
-  const referenced = buildPullRequestDescription(
+  const referenced = await buildPullRequestDescription(
     { description: 'Task CU-abc123', externalTask, timeline: [] },
     summaries
   )
   assert.equal(referenced.match(/CU-abc123/g)?.length, 1)
 })
 
-test('verification reports only the latest failures, once per check, from the current batch and Run', () => {
+test('verification reports only the latest failures, once per check, from the current batch and Run', async () => {
   const runId = randomUUID()
   const checkId = randomUUID()
   const recoveredId = randomUUID()
@@ -106,18 +110,57 @@ test('verification reports only the latest failures, once per check, from the cu
     event(result(checkId, 'Typecheck', 'fail', 2)),
     event(result(randomUUID(), 'Other Run', 'fail', 1), randomUUID())
   ]
-  const body = buildPullRequestDescription({ description: 'Task', timeline }, summaries, runId)
+  const body = await buildPullRequestDescription(
+    { description: 'Task', timeline },
+    summaries,
+    runId
+  )
   const verification = body.split('## Verification\n\n')[1]
   assert.equal(verification, '- Typecheck: fail (exit code 2).')
 })
 
-test('the verification section remains when checks pass and oversized Work Items are never truncated', () => {
+test('the verification section remains when checks pass and oversized Work Items are never truncated', async () => {
   const description = `${'x'.repeat(64000)}END`
-  const body = buildPullRequestDescription({ description, timeline: [] }, summaries)
+  const body = await buildPullRequestDescription({ description, timeline: [] }, summaries)
   assert.ok(body.includes(description))
   assert.ok(body.endsWith('## Verification\n\nNo failed automated checks.'))
-  assert.throws(
+  await assert.rejects(
     () => buildPullRequestDescription({ description: 'x'.repeat(66000), timeline: [] }, summaries),
     /will not be truncated/
   )
+})
+
+test('PR descriptions render rich-text Work Items as Markdown and keep HTML shown as code', async () => {
+  const description =
+    '<hr><p>First <strong>bold</strong> text.</p><p>See <a target="_blank" href="https://example.com">the docs</a>.</p><ul><li><p>One</p></li><li><p>Two</p></li></ul><pre spellcheck="false"><code class="language-html">&lt;p&gt;Shown&lt;/p&gt;</code></pre>'
+  const body = await buildPullRequestDescription({ description, timeline: [] }, summaries)
+  const workItem = body.split('\n\n## Implementation')[0]
+  for (const markdown of [
+    'First **bold** text.\n\nSee [the docs](https://example.com).',
+    '- One\n- Two',
+    '```html\n<p>Shown</p>\n```'
+  ])
+    assert.ok(workItem.includes(markdown), markdown)
+  assert.doesNotMatch(workItem.replace(/```[\s\S]*?```/g, ''), /<[^>]+>/)
+})
+
+test('the PR description limit applies to the converted Work Item', async () => {
+  const description = '<p><strong>x</strong></p>'.repeat(3000)
+  assert.ok(description.length > 65000)
+  const body = await buildPullRequestDescription({ description, timeline: [] }, summaries)
+  assert.ok(body.length < 65000)
+})
+
+test('PR summary evidence contains the Work Item as Markdown', async () => {
+  const work = {
+    item: {
+      projectId: randomUUID(),
+      name: 'Due dates',
+      description: '<p>Show <strong>due dates</strong></p>',
+      implementationRuns: []
+    },
+    accepted: { agentRunId: randomUUID() },
+    review: {}
+  } as unknown as PublishableWork
+  assert.equal((await summaryInput(work)).workItemDescription.trim(), 'Show **due dates**')
 })

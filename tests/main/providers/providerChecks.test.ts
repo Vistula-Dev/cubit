@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { ConversationModelTarget } from '../../../src/shared/modelTargets.ts'
 import { defaultProviderConfig, type ProviderStatus } from '../../../src/shared/providers.ts'
 import { AgentRunSlot } from '../../../src/main/AgentRunSlot.ts'
@@ -13,6 +10,7 @@ import { claudeCodeModels } from '../../../src/main/providers/claudeCode/ClaudeC
 import { ClaudeCodeProvider } from '../../../src/main/providers/claudeCode/ClaudeCodeProvider.ts'
 import { ProviderManager } from '../../../src/main/providers/ProviderManager.ts'
 import { openProviderStore } from '../../support/providerStore.ts'
+import { waitFor } from '../../support/waitFor.ts'
 
 const storage = {
   isEncryptionAvailable: () => true,
@@ -54,7 +52,7 @@ async function claudeFixture(t: TestContext): Promise<ClaudeFixture> {
   const lookup = t.mock.method(globalThis, 'fetch', async () => new Response('2.0.0'))
   const store = await openProviderStore(directory, storage)
   await store.configure('claude', {
-    ...defaultProviderConfig('claude'),
+    ...defaultProviderConfig(),
     executable,
     home: directory
   })
@@ -75,7 +73,7 @@ async function claudeFixture(t: TestContext): Promise<ClaudeFixture> {
 
 test('a healthy provider connects Conversations without another check or update lookup', async (t) => {
   const { manager, inspections, allowanceReads, lookups } = await claudeFixture(t)
-  await manager.check('claude', true)
+  await manager.check('claude')
   for (let connection = 0; connection < 4; connection++) {
     const { process, model, effort } = await manager.connectConversation(opus, signal)
     assert.equal(process.running, true)
@@ -105,7 +103,7 @@ test('a provider is checked again once its process stopped or its last check is 
 
 test('an unknown model or effort is checked again and then refused', async (t) => {
   const { manager, inspections } = await claudeFixture(t)
-  await manager.check('claude', true)
+  await manager.check('claude')
   await assert.rejects(
     manager.connectConversation({ ...opus, modelId: 'missing' }, signal),
     /Model Target is unavailable/
@@ -120,25 +118,25 @@ test('an unknown model or effort is checked again and then refused', async (t) =
 test('a check reuses account limits that were read moments ago', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const { manager, status, allowanceReads } = await claudeFixture(t)
-  await manager.check('claude', false)
-  await manager.check('claude', false)
+  await manager.check('claude')
+  await manager.check('claude')
   assert.equal(allowanceReads(), 1)
   assert.equal(status().allowance?.rateLimits?.primary?.usedPercent, 10)
   t.mock.timers.tick(15_000)
-  await manager.check('claude', false)
+  await manager.check('claude')
   assert.equal(allowanceReads(), 2)
 })
 
 test('an update is offered by its own lookup and withdrawn once the CLI is current', async (t) => {
   const { manager, status, cli, lookups } = await claudeFixture(t)
-  await manager.check('claude', false)
+  await manager.check('claude')
   assert.equal(lookups(), 0)
   assert.equal(status().update, null)
   await manager.findUpdate('claude')
   assert.equal(lookups(), 1)
   assert.deepEqual(status().update, { latest: '2.0.0', command: 'claude update' })
   cli.version = '2.0.0'
-  await manager.check('claude', false)
+  await manager.check('claude')
   assert.equal(status().update, null)
   assert.equal(lookups(), 1)
 })
@@ -158,76 +156,36 @@ test('status without secrets is returned without a copy', async () => {
   }
 })
 
-test('Ollama models are inspected concurrently, and a healthy server is not inspected again', async (t) => {
-  const names = Array.from({ length: 20 }, (_, index) => `model-${index}`)
-  let catalogs = 0
-  let inspecting = 0
-  let mostInspecting = 0
-  let offered = names
-  const server = createServer(async (request, response) => {
-    request.resume()
-    const reply = (value: object): void => void response.end(JSON.stringify(value))
-    switch (request.url) {
-      case '/api/version':
-        return reply({ version: '1.0.0' })
-      case '/api/tags':
-        catalogs++
-        return reply({ models: names.map((name) => ({ name })) })
-      case '/v1/models':
-        return reply({ data: offered.map((id) => ({ id })) })
-      default:
-        mostInspecting = Math.max(mostInspecting, ++inspecting)
-        await delay(10)
-        inspecting--
-        return reply({ capabilities: ['completion', 'tools'] })
-    }
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const address = server.address()
-  assert.ok(address && typeof address !== 'string')
-  const directory = await mkdtemp(join(tmpdir(), 'cubit-ollama-checks-'))
-  const store = await openProviderStore(directory, storage)
-  await store.configure('ollama', {
-    ...defaultProviderConfig('ollama'),
-    port: address.port,
-    // Keeps a check from starting an Ollama that is installed on this computer.
-    executable: join(directory, 'missing')
-  })
-  await store.configure('codex', { ...defaultProviderConfig('codex'), enabled: false })
-  const manager = new ProviderManager(store, new AgentRunSlot())
-  t.after(async () => {
-    await manager.shutdown()
-    server.closeAllConnections()
-    server.close()
-    await rm(directory, { recursive: true, force: true })
-  })
-  // Local models run through Codex, so a connection that found its model stops at disabled Codex.
-  const connect = (): Promise<unknown> =>
-    manager.connectReadOnly(
-      { providerId: 'ollama', modelId: 'model-3', effort: null },
-      directory,
-      signal
-    )
-
-  await manager.check('ollama', false)
-  const status = manager.statuses().find(({ id }) => id === 'ollama')!
-  assert.deepEqual(
-    status.models.map(({ id }) => id),
-    names
+test('concurrent checks share one inspection, and stopping the provider ends them', async (t) => {
+  const { manager, status } = await claudeFixture(t)
+  const inspect = t.mock.method(
+    ClaudeCodeProvider.prototype,
+    'inspect',
+    (stopped: AbortSignal) =>
+      new Promise<never>((_resolve, reject) =>
+        stopped.addEventListener('abort', () => reject(stopped.reason), { once: true })
+      )
   )
-  assert.ok(mostInspecting > 1 && mostInspecting <= 6, `${mostInspecting} concurrent requests`)
+  const check = manager.check('claude')
+  const joined = manager.check('claude')
+  const abandoned = assert.rejects(manager.check('claude', AbortSignal.abort()), {
+    name: 'AbortError'
+  })
+  await waitFor(() => inspect.mock.callCount() > 0)
+  assert.equal(status().busy, true)
+  await manager.stop('claude')
+  await Promise.all([check, joined, abandoned])
+  assert.equal(inspect.mock.callCount(), 1)
+  assert.equal(status().busy, false)
+  assert.equal(status().running, false)
+  await manager.shutdown()
+  await assert.rejects(manager.check('claude'), /shutting down/)
+})
 
-  await assert.rejects(connect(), /Enable Codex before planning/)
-  assert.equal(catalogs, 1)
-
-  // Nothing reports that an external server changed or stopped, so each connection asks it.
-  offered = names.slice(0, 3)
-  await assert.rejects(connect(), /Model Target is unavailable/)
-  assert.equal(catalogs, 2)
-  offered = names
-  await manager.check('ollama', false)
-  server.closeAllConnections()
-  server.close()
-  await assert.rejects(connect(), /Model Target is unavailable/)
+test('a read-only run uses the runtime that the provider already started', async (t) => {
+  const { manager, inspections } = await claudeFixture(t)
+  await manager.check('claude')
+  const { process } = await manager.connectConversation(opus, signal)
+  assert.equal(await manager.connectReadOnly(opus, tmpdir(), signal), process)
+  assert.equal(inspections(), 1)
 })

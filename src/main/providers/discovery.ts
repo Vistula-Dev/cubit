@@ -61,22 +61,17 @@ export async function discoverExecutable(
 ): Promise<string | null> {
   const windows = process.platform === 'win32'
   const candidate = expandPath(configured)
-  const executable = id === 'lmstudio' ? 'lms' : id === 'antigravity' ? 'agy' : id
+  const executable = id === 'antigravity' ? 'agy' : id
   const directories = (process.env.PATH ?? '').split(delimiter).filter((path) => isAbsolute(path))
   if (windows) {
     if (process.env.APPDATA) directories.push(join(process.env.APPDATA, 'npm'))
-    if (process.env.LOCALAPPDATA) {
-      directories.push(join(process.env.LOCALAPPDATA, 'Programs', 'Ollama'))
-      // The native Antigravity CLI installer on Windows.
-      directories.push(join(process.env.LOCALAPPDATA, 'agy', 'bin'))
-    }
-    directories.push(join(homedir(), '.lmstudio', 'bin'))
+    // The native Antigravity CLI installer on Windows.
+    if (process.env.LOCALAPPDATA) directories.push(join(process.env.LOCALAPPDATA, 'agy', 'bin'))
     // The native Claude Code installer.
     directories.push(join(homedir(), '.local', 'bin'))
   } else
     directories.push(
       join(homedir(), '.local', 'bin'),
-      join(homedir(), '.lmstudio', 'bin'),
       // The OpenCode install script.
       join(homedir(), '.opencode', 'bin'),
       '/usr/local/bin',

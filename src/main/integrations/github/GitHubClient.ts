@@ -1,4 +1,5 @@
 import { errorCode } from '../../errorCode.ts'
+import { ExpiringCache } from '../../ExpiringCache.ts'
 import { z } from 'zod'
 import { GitHubError } from './GitHubError.ts'
 import { execFile } from 'node:child_process'
@@ -18,7 +19,7 @@ export function executeGitHub(args: string[], input?: string): Promise<string> {
     const child = execFile(
       'gh',
       args,
-      { windowsHide: true, timeout: 30000, maxBuffer: 4_000_000 },
+      { windowsHide: true, timeout: 30000, maxBuffer: 16_000_000 },
       (error, stdout, stderr) => {
         if (!error) {
           resolve(stdout)
@@ -137,8 +138,13 @@ export function assertPullRequest(
     )
 }
 
+/** How long views that refresh by themselves reuse the account and repository details. */
+const recentMilliseconds = 30_000
+
 export class GitHubClient {
   private readonly execute: GitHubCommand
+  private readonly accounts = new ExpiringCache<GitHubAccount>(recentMilliseconds)
+  private readonly repositories = new ExpiringCache<RemoteRepository>(recentMilliseconds)
 
   constructor(execute: GitHubCommand = executeGitHub) {
     this.execute = execute
@@ -162,7 +168,32 @@ export class GitHubClient {
     }
   }
 
-  async account(): Promise<GitHubAccount> {
+  /** The account that is signed in now. */
+  account(): Promise<GitHubAccount> {
+    this.accounts.delete('')
+    return this.recentAccount()
+  }
+
+  /** The account that was signed in moments ago, for reads that a changed account does not harm. */
+  recentAccount(): Promise<GitHubAccount> {
+    return this.accounts.get('', () => this.readAccount())
+  }
+
+  /** The details of a repository as they were moments ago. `read` replaces how they are requested. */
+  repository(
+    path: string,
+    read = () => this.api(path, remoteRepositorySchema)
+  ): Promise<RemoteRepository> {
+    return this.repositories.get(path, read)
+  }
+
+  /** Makes the next reads ask GitHub again, before an action that relies on them. */
+  forget(): void {
+    this.accounts.clear()
+    this.repositories.clear()
+  }
+
+  private async readAccount(): Promise<GitHubAccount> {
     const user = await this.api(
       '/user',
       z.object({ id: z.number().int().positive(), login: z.string(), avatar_url: z.url() })

@@ -12,6 +12,7 @@ import {
   type ConversationAttachment,
   type ConversationPermission,
   type ConversationRequest,
+  type ConversationTurn,
   type PermissionDecision
 } from '../../../../shared/conversations'
 import { useTabValue } from '../workbench/tabContext'
@@ -39,16 +40,49 @@ export type SendMessage = (
   }
 ) => Promise<string | null>
 
+/** Shows why something in the open Conversation failed, or clears the last failure with null. */
+export type ReportError = (message: string | null) => void
+
+/** A message that was sent but has no answer yet, shown as a Turn until the real one arrives. */
+interface StartingMessage {
+  turn: ConversationTurn
+  previousTurnId: string | undefined
+}
+
 export interface ConversationController {
   active: boolean
   conversation: Conversation | null
+  /** The Turns to show, including a message whose Turn does not exist yet. */
+  turns: ConversationTurn[]
+  /** When the message that is still being sent left the composer. */
+  sentAt: string | undefined
   error: string | null
+  reportError: ReportError
   target: ConversationModelTarget | null
   respondToPermission: (activityId: string, decision: PermissionDecision) => Promise<void>
   selectTarget: (target: ConversationModelTarget) => Promise<void>
   send: SendMessage
   stop: () => Promise<void>
   restartMethod: () => Promise<void>
+}
+
+function startingTurn(prompt: string, attachments: ConversationAttachment[]): ConversationTurn {
+  const now = new Date().toISOString()
+  return {
+    id: crypto.randomUUID(),
+    messages: [],
+    activities: [],
+    promptOrigin: 'user',
+    attachmentNames: attachments.map(({ name }) => name),
+    attachmentMimeTypes: attachments.map(({ mimeType }) => mimeType),
+    status: 'starting',
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+    runId: null,
+    prompt,
+    assistantText: ''
+  }
 }
 
 /** The open Conversation, the requests it accepts, and why the last of them failed. */
@@ -58,44 +92,57 @@ export function useConversation(
   onConversationChange: (selection: ConversationSelection) => void
 ): ConversationController {
   const [conversation, setConversation] = useState<Conversation | null>(null)
+  const [starting, setStarting] = useState<StartingMessage | null>(null)
   const [openId, setOpenId] = useState(conversationId)
   if (openId !== conversationId) {
     setOpenId(conversationId)
-    if (conversation?.id !== conversationId) setConversation(null)
+    if (conversation?.id !== conversationId) {
+      setConversation(null)
+      setStarting(null)
+    }
   }
   const selectionChanged = useRef(onConversationChange)
   useEffect(() => {
     selectionChanged.current = onConversationChange
   }, [onConversationChange])
-  const [error, setError] = useState<string | null>(null)
+  const latestTurnId = conversation?.turns.at(-1)?.id
+  // An error belongs to the Turn that was the latest when its request began. A newer Turn hides it,
+  // because that Turn either started successfully or shows its own error.
+  const [failure, setFailure] = useState<{ message: string; turnId?: string } | null>(null)
+  const reportError = useCallback<ReportError>(
+    (message) => setFailure(message === null ? null : { message, turnId: latestTurnId }),
+    [latestTurnId]
+  )
   const [draftTarget, setDraftTarget] = useTabValue('conversation-target', savedTargetSchema, null)
-  const request = useCallback(async (input: OpenConversationRequest): Promise<string | null> => {
-    setError(null)
-    try {
-      const reply = await window.api.conversations.request(input)
-      setError(replyError(reply))
-      if (!reply.ok) return reply.error
-      if (reply.conversation) {
-        setConversation(reply.conversation)
-        if (input.action === 'send')
-          selectionChanged.current({
-            conversationId: reply.conversation.id,
-            projectId: reply.conversation.projectId
-          })
+  const request = useCallback(
+    async (input: OpenConversationRequest): Promise<string | null> => {
+      reportError(null)
+      try {
+        const reply = await window.api.conversations.request(input)
+        reportError(replyError(reply))
+        if (!reply.ok) return reply.error
+        if (reply.conversation) {
+          setConversation(reply.conversation)
+          if (input.action === 'send')
+            selectionChanged.current({
+              conversationId: reply.conversation.id,
+              projectId: reply.conversation.projectId
+            })
+        }
+        return null
+      } catch {
+        reportError(unavailableMessage)
+        return unavailableMessage
       }
-      return null
-    } catch {
-      const failure = unavailableMessage
-      setError(failure)
-      return failure
-    }
-  }, [])
+    },
+    [reportError]
+  )
 
   useEffect(() => {
     if (!conversationId) return
     return watchConversation(conversationId, (reply) => {
       if (reply.ok) setConversation(reply.conversation)
-      else setError(reply.error)
+      else setFailure({ message: reply.error })
     })
   }, [conversationId])
 
@@ -112,10 +159,15 @@ export function useConversation(
     [conversation, request]
   )
 
+  const turns = conversation?.turns ?? []
+
   return {
     active: isConversationTurnActive(conversation?.turns.at(-1)),
     conversation,
-    error,
+    turns: starting && starting.previousTurnId === latestTurnId ? [...turns, starting.turn] : turns,
+    sentAt: starting?.turn.createdAt,
+    error: failure && failure.turnId === latestTurnId ? failure.message : null,
+    reportError,
     target: conversation?.target ?? draftTarget,
     respondToPermission,
     selectTarget: async (target) => {
@@ -124,9 +176,16 @@ export function useConversation(
       else setDraftTarget(target)
     },
     send: (prompt, options) => {
-      if (!projectId && !conversationId)
-        return Promise.resolve('Select a Project before sending a message.')
+      if (!projectId && !conversationId) {
+        const message = 'Select a Project before sending a message.'
+        reportError(message)
+        return Promise.resolve(message)
+      }
       const selectedId = conversationId ?? conversation?.id
+      setStarting({
+        turn: startingTurn(prompt, options.attachments),
+        previousTurnId: latestTurnId
+      })
       return request(
         selectedId
           ? { action: 'send', conversationId: selectedId, prompt, ...options }
@@ -137,7 +196,7 @@ export function useConversation(
               target: draftTarget ?? undefined,
               ...options
             }
-      )
+      ).finally(() => setStarting(null))
     },
     restartMethod: async () => {
       if (conversation) await request({ action: 'restartMethod', conversationId: conversation.id })

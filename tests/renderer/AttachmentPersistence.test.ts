@@ -5,13 +5,18 @@ import {
   AttachmentPersistence,
   type AttachmentSaveState
 } from '../../src/renderer/src/components/conversations/composer/AttachmentPersistence.ts'
-import { AttachmentQueue } from '../../src/renderer/src/components/conversations/composer/AttachmentQueue.ts'
+import {
+  AttachmentQueue,
+  type QueuedAttachment
+} from '../../src/renderer/src/components/conversations/composer/AttachmentQueue.ts'
 import type { StoredAttachment } from '../../src/renderer/src/components/workbench/workbenchStorage.ts'
 
 const record = (id: string): StoredAttachment => ({
   id,
   attachment: { name: `${id}.txt`, mimeType: 'text/plain', data: 'YWJj' }
 })
+
+const queued = (id: string): QueuedAttachment[] => new AttachmentQueue([record(id)]).getSnapshot()
 
 interface Harness {
   queue: AttachmentQueue
@@ -42,8 +47,8 @@ function start(restored: string[] = [], unread: string[] = []): Harness {
 
 test('each attachment is written once and referenced only after it is stored', async () => {
   const { queue, writes, references, states } = start(['a'])
-  queue.restore([record('b')])
-  queue.restore([record('c')])
+  queue.restore(queued('b'))
+  queue.restore(queued('c'))
   assert.deepEqual(
     writes.map(({ ids }) => ids),
     [['b'], ['c']]
@@ -64,7 +69,7 @@ test('each attachment is written once and referenced only after it is stored', a
 
 test('discarded attachments leave the tab at once, even when their write finishes later', async () => {
   const { queue, writes, references } = start(['a'])
-  queue.restore([record('b')])
+  queue.restore(queued('b'))
   queue.clear()
   assert.deepEqual(references.at(-1), [])
   writes[0].resolve()
@@ -74,11 +79,11 @@ test('discarded attachments leave the tab at once, even when their write finishe
 
 test('a failed write recovers when its file is removed and is retried on the next change', async () => {
   const { queue, writes, references, states } = start()
-  queue.restore([record('a')])
+  queue.restore(queued('a'))
   writes[0].reject(new Error('Quota exceeded'))
   await setImmediate()
   assert.equal(states.at(-1), 'failed')
-  queue.restore([record('b')])
+  queue.restore(queued('b'))
   assert.deepEqual(writes[1].ids, ['b', 'a'])
   writes[1].reject(new Error('Quota exceeded'))
   await setImmediate()
@@ -89,10 +94,21 @@ test('a failed write recovers when its file is removed and is retried on the nex
 
 test('a write that finishes after the view closes still saves its reference', async () => {
   const { queue, persistence, writes, references } = start([], ['unread'])
-  queue.restore([record('a')])
+  queue.restore(queued('a'))
   persistence.stop()
   queue.clear()
   writes[0].resolve()
   await setImmediate()
   assert.deepEqual(references, [['unread', 'a']])
+})
+
+test('files that could not be sent are referenced again after the view closes', () => {
+  const { queue, persistence, writes, references } = start(['a'])
+  const taken = queue.getSnapshot()
+  queue.clear()
+  persistence.stop()
+  queue.restore(taken)
+  persistence.persist()
+  assert.deepEqual(references, [[], ['a']])
+  assert.equal(writes.length, 0)
 })

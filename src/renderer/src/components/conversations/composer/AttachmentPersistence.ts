@@ -42,7 +42,8 @@ export class AttachmentPersistence {
     this.unsubscribe = undefined
   }
 
-  private persist = (): void => {
+  /** Saves the queue as it is now, also after following it has stopped. */
+  persist = (): void => {
     const records = this.queue
       .getSnapshot()
       .flatMap(({ id, attachment }) => (attachment ? [{ id, attachment }] : []))

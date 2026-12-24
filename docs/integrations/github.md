@@ -23,6 +23,10 @@ Project bindings record the account identity and reject publication through a di
 account until the repository is reconnected. Organization access and SSO policies still apply.
 Cubit never signs out the shared CLI or changes its authentication configuration automatically.
 
+Views that refresh by themselves reuse the account and repository details for up to 30 seconds, so
+they can show the previous account for that long after a switch. Refreshing the account in Settings,
+and every action that publishes, merges, or changes a connection, asks GitHub CLI again.
+
 ## Work Item publication
 
 Implementation creates a dedicated Work Item branch and worktree. **Automatically publish new task
@@ -51,9 +55,9 @@ Work Items without a recorded source branch fall back to the Project default. Wh
 a PR target does not change the Project binding. Existing PRs retain **Review and push changes** for
 later accepted changes. Initial branch publication never creates a PR. Implementation acceptance,
 branch publication, and code review/PR approval remain separate. Existing PRs
-can be found through **Link existing pull request**, which searches the current Project repository's
-open, closed, and merged PRs by number, title, or branch. Discovery reads every API page on
-demand and provides refresh/retry. Any listed PR can be opened on GitHub; linking requires
+can be found through **Link existing pull request**, which searches the 100 most recently updated
+open, closed, and merged PRs of the current Project repository by number, title, or branch. The PR
+of the task branch is always included, however old it is. Refresh and retry are available. Any listed PR can be opened on GitHub; linking requires
 its source repository and branch to match the Work Item. An empty list is valid: publish the
 task branch and create a new PR instead. Searching never creates a PR or changes a branch.
 

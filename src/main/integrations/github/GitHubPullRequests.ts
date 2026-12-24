@@ -75,15 +75,23 @@ export class GitHubPullRequests {
 
   async list(request: ItemRequest): Promise<GitHubReply<'pullRequests'>> {
     const { item, binding } = await this.links.context(request)
-    const pullRequests = await this.client.paginate(
+    const recent = await this.client.api(
       `${repositoryPath(binding)}/pulls?state=all&sort=updated&direction=desc&per_page=100`,
-      remotePullRequestSchema
+      z.array(remotePullRequestSchema)
     )
+    const linkable = (pr: RemotePullRequest): boolean =>
+      pr.head.ref === item.workspace?.branch &&
+      pr.head.repo?.id === binding.repositoryId &&
+      pr.base.repo.id === binding.repositoryId
+    const older =
+      item.workspace && !recent.some(linkable)
+        ? await this.links.find(binding, item.workspace.branch)
+        : null
     if ((await this.client.account()).id !== binding.accountId)
       throw new GitHubError('GitHub account changed. Refresh before searching pull requests again.')
     return {
       ok: true,
-      pullRequests: pullRequests.map((pr) => ({
+      pullRequests: [...(older ? [older] : []), ...recent].map((pr) => ({
         number: pr.number,
         title: pr.title,
         url: pr.html_url,
@@ -91,12 +99,7 @@ export class GitHubPullRequests {
         draft: pr.draft,
         headBranch: pr.head.ref,
         baseBranch: pr.base.ref,
-        linkable: Boolean(
-          item.workspace &&
-          pr.head.ref === item.workspace.branch &&
-          pr.head.repo?.id === binding.repositoryId &&
-          pr.base.repo.id === binding.repositoryId
-        )
+        linkable: linkable(pr)
       }))
     }
   }
@@ -261,7 +264,7 @@ export class GitHubPullRequests {
 
   private async description(work: PublishableWork, skipReview: boolean): Promise<string> {
     const { item, review, accepted } = work
-    const summaries = await this.pullRequestSummaries(item.id, summaryInput(work))
+    const summaries = await this.pullRequestSummaries(item.id, await summaryInput(work))
     return buildPullRequestDescription(
       item,
       skipReview
