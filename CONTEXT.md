@@ -110,7 +110,7 @@ Codex is one Agent Runtime.
 _Avoid_: Provider, model provider
 
 **Model Provider**:
-The service that hosts and samples models used by an Agent Runtime; Ollama and LM Studio are Model
+The service that hosts and samples models used by an Agent Runtime; OpenAI and Anthropic are Model
 Providers.
 _Avoid_: Agent runtime, harness
 

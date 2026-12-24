@@ -1,12 +1,14 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type UrlTransform } from 'react-markdown'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 import rehypeRaw from 'rehype-raw'
+import { CopyIcon } from '@phosphor-icons/react'
 import type { ConversationCitation } from '../../../shared/conversations'
 import { remarkSearchCitations } from './remarkSearchCitations'
 import { SearchCitation } from './SearchCitation'
 import { fadeStreamingText } from './fadeStreamingText'
+import { IconButton } from './IconButton'
 
 const safeUrl: UrlTransform = (url) => (/^(https?:|mailto:)/i.test(url) ? url : '')
 const sanitizeSchema = {
@@ -47,6 +49,25 @@ function useStreamingFadePlugin(
   return fade && fadedContent !== content ? fadePlugin : null
 }
 
+function CodeBlock({ children }: { children?: ReactNode }): React.JSX.Element {
+  const code = useRef<HTMLPreElement>(null)
+  return (
+    <div className="code-block group/code">
+      <pre ref={code}>{children}</pre>
+      <IconButton
+        label="Copy code"
+        icon={<CopyIcon />}
+        className="sidebar-button m-2 opacity-0 group-focus-within/code:opacity-100 group-hover/code:opacity-100"
+        onClick={() => {
+          // Markdown rendering ends every block with a newline that is not part of the code.
+          const text = code.current?.textContent?.replace(/\n$/, '') ?? ''
+          void navigator.clipboard.writeText(text)
+        }}
+      />
+    </div>
+  )
+}
+
 export const AssistantMarkdown = memo(function AssistantMarkdown({
   content,
   citations = [],
@@ -63,6 +84,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
     <div className={`assistant-markdown ${className}`}>
       <ReactMarkdown
         components={{
+          pre: CodeBlock,
           span: ({ node, ...props }) => (
             <span key={node?.properties?.['data-streaming-fade']?.toString()} {...props} />
           ),

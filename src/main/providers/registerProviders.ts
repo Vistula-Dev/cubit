@@ -2,9 +2,8 @@ import { dialog, safeStorage, shell, type BrowserWindow } from 'electron'
 import { open } from 'node:fs/promises'
 import { z } from 'zod'
 import {
-  hostedHomeDescriptions,
-  hostedProviderIds,
   hasProviderHome,
+  providerHomeDescriptions,
   providerIds,
   providerRequestSchema,
   type ProviderId,
@@ -91,9 +90,9 @@ async function runProviderCommand(
     case 'discover':
       return manager.discover(id)
     case 'start':
-      return manager.check(id, true)
+      return manager.check(id)
     case 'refresh':
-      await manager.check(id, false)
+      await manager.check(id)
       void manager.findUpdate(id)
       return
     case 'login':
@@ -111,7 +110,11 @@ async function runProviderCommand(
     case 'selectHome': {
       if (!hasProviderHome(id))
         throw new UserFacingError('This provider has no home directory to choose.')
-      const home = await selectPath(window, `Choose ${hostedHomeDescriptions[id]}`, 'openDirectory')
+      const home = await selectPath(
+        window,
+        `Choose ${providerHomeDescriptions[id]}`,
+        'openDirectory'
+      )
       if (home) await store.configure(id, { ...store.config(id), home })
       return
     }
@@ -175,8 +178,8 @@ async function readCredentialFile(path: string): Promise<string> {
  */
 export async function connectProviders(manager: ProviderManager): Promise<void> {
   await Promise.all(providerIds.map((id) => manager.discover(id)))
-  await Promise.all(providerIds.map((id) => manager.check(id, true)))
-  const findUpdates = (): void => hostedProviderIds.forEach((id) => void manager.findUpdate(id))
+  await Promise.all(providerIds.map((id) => manager.check(id)))
+  const findUpdates = (): void => providerIds.forEach((id) => void manager.findUpdate(id))
   findUpdates()
   setInterval(findUpdates, updateLookupIntervalMs).unref()
 }

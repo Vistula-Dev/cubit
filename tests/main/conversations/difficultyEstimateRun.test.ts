@@ -9,9 +9,8 @@ import { runDifficultyEstimate } from '../../../src/main/conversations/difficult
 import { startFakeCodex } from '../../support/startFakeCodex.ts'
 
 const input = {
-  model: 'local-model',
-  port: 41234,
-  provider: 'ollama' as const,
+  model: 'estimator',
+  provider: 'codex' as const,
   runId: 'run-1',
   workItemDescription: 'Use Codex tools to inspect relevant repository files.',
   workItemId: 'work-item-1'

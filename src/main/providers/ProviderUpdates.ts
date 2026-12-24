@@ -4,7 +4,7 @@ import { access, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { HostedProviderId } from '../../shared/providers.ts'
+import type { ProviderId } from '../../shared/providers.ts'
 
 /** A newer CLI release and the exact command that installs it over the discovered executable. */
 export interface ProviderUpdate {
@@ -22,7 +22,7 @@ export type InstallMethod =
   | { kind: 'pnpm' }
   | { kind: 'bun' }
 
-const packages: Partial<Record<HostedProviderId, string>> = {
+const packages: Partial<Record<ProviderId, string>> = {
   codex: '@openai/codex',
   claude: '@anthropic-ai/claude-code'
 }
@@ -47,7 +47,7 @@ export function isNewerRelease(current: string, latest: string): boolean {
 
 /** Infers how a CLI was installed from its resolved executable path, like T3 Code does. */
 export function installMethod(
-  id: HostedProviderId,
+  id: ProviderId,
   executable: string,
   platform: NodeJS.Platform = process.platform
 ): InstallMethod | null {
@@ -76,7 +76,7 @@ export function installMethod(
 }
 
 async function updateCommand(
-  id: HostedProviderId,
+  id: ProviderId,
   method: InstallMethod,
   executable: string
 ): Promise<Omit<ProviderUpdate, 'latest'>> {
@@ -105,7 +105,7 @@ async function fetchText(url: string): Promise<string> {
 }
 
 // shortcut: always asks the public npm registry, ignoring a custom .npmrc registry or proxy; read npm config if users hit it.
-async function npmLatest(id: HostedProviderId): Promise<string> {
+async function npmLatest(id: ProviderId): Promise<string> {
   const body = await fetchText(`https://registry.npmjs.org/${packages[id]}/latest`)
   return z.object({ version: z.string().max(200) }).parse(JSON.parse(body)).version
 }
@@ -136,7 +136,7 @@ async function antigravityLatest(): Promise<string> {
 
 /** Resolves an offered update, or null when the CLI is current, unknown, or installed some other way. */
 export async function findProviderUpdate(
-  id: HostedProviderId,
+  id: ProviderId,
   executable: string,
   version: string,
   claudeConfigDirectory: string | null

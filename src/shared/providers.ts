@@ -2,37 +2,24 @@ import { z } from 'zod'
 import { replySchemaFor, type ActionReply, type ReplyContract } from './actionReply.ts'
 import { modelCapabilitiesSchema } from './attachmentPolicy.ts'
 
-export const hostedProviderIds = ['codex', 'claude', 'antigravity', 'opencode'] as const
-export type HostedProviderId = (typeof hostedProviderIds)[number]
-/** The hosted providers whose home directory can be chosen. */
-export const hostedHomeDescriptions = {
+export const providerIds = ['codex', 'claude', 'antigravity', 'opencode'] as const
+export const providerIdSchema = z.enum(providerIds)
+export type ProviderId = z.infer<typeof providerIdSchema>
+/** The providers whose home directory can be chosen. */
+export const providerHomeDescriptions = {
   codex: 'Codex home',
   claude: 'Claude Code configuration directory',
   antigravity: 'Antigravity home directory'
-} satisfies Partial<Record<HostedProviderId, string>>
-export type ProviderWithHome = keyof typeof hostedHomeDescriptions
-export const localProviderIds = ['ollama', 'lmstudio'] as const
-export type LocalProviderId = (typeof localProviderIds)[number]
-export const providerIds = [...hostedProviderIds, ...localProviderIds] as const
-export const providerIdSchema = z.enum(providerIds)
-export type ProviderId = z.infer<typeof providerIdSchema>
-export function isHostedProvider(id: ProviderId): id is HostedProviderId {
-  return (hostedProviderIds as readonly string[]).includes(id)
-}
+} satisfies Partial<Record<ProviderId, string>>
+export type ProviderWithHome = keyof typeof providerHomeDescriptions
 export function hasProviderHome(id: ProviderId): id is ProviderWithHome {
-  return id in hostedHomeDescriptions
-}
-/** Local models run through Codex, so only the other hosted providers have a runtime of their own. */
-export function runsOnCodex(id: ProviderId): boolean {
-  return id === 'codex' || !isHostedProvider(id)
+  return id in providerHomeDescriptions
 }
 export const providerNames: Record<ProviderId, string> = {
   codex: 'Codex',
   claude: 'Claude Code',
   antigravity: 'Antigravity',
-  opencode: 'OpenCode',
-  ollama: 'Ollama',
-  lmstudio: 'LM Studio'
+  opencode: 'OpenCode'
 }
 const label = z.string().min(1).max(200)
 const path = z
@@ -44,22 +31,20 @@ export const providerConfigSchema = z
     enabled: z.boolean(),
     executable: path,
     home: path,
-    port: z.number().int().min(1024).max(65535),
     model: z.string().max(200),
     effort: z.string().max(100)
   })
   .strict()
 export type ProviderConfig = z.infer<typeof providerConfigSchema>
-export const defaultProviderConfig = (id: ProviderId): ProviderConfig => ({
+export const defaultProviderConfig = (): ProviderConfig => ({
   enabled: true,
   executable: '',
   home: '',
-  port: id === 'lmstudio' ? 1234 : 11434,
   model: '',
   effort: ''
 })
 const providerDefaults = Object.fromEntries(
-  providerIds.map((id) => [id, providerConfigSchema.default(() => defaultProviderConfig(id))])
+  providerIds.map((id) => [id, providerConfigSchema.default(defaultProviderConfig)])
 ) as Record<ProviderId, z.ZodDefault<typeof providerConfigSchema>>
 export const providerDefaultsSchema = z.strictObject(providerDefaults)
 export const providerModelSchema = z
@@ -96,7 +81,7 @@ export const providerStatusSchema = z
     running: z.boolean(),
     busy: z.boolean(),
     available: z.boolean(),
-    connection: z.enum(['stopped', 'owned', 'external']),
+    connection: z.enum(['stopped', 'owned']),
     version: z.string().max(200).nullable(),
     authenticated: z.boolean().nullable(),
     /** The subscription plan the CLI reports, such as `pro` or `plus`. */

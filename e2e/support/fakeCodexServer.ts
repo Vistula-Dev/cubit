@@ -108,12 +108,17 @@ function ideaReply(prompt: string): string | null {
   )
 }
 
+const codeBlockSource = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80)}')\n}`
+
 let workspace = ''
 let reviewing = false
 const running = new Map<string, { turn: FakeTurn; timers: NodeJS.Timeout[] }>()
 
 function reply(prompt: string): string {
   if (prompt === 'WEB_CITATIONS') return citationAnswer
+  // The fence stays open, as it does while a code block is still streaming.
+  if (prompt === 'CODE_BLOCK MENU_WAIT')
+    return `Run \`npm test\`:\n\n\`\`\`ts\n${codeBlockSource}\n`
   if (prompt.startsWith('PLAN_RESPONSE:')) return prompt.slice('PLAN_RESPONSE:'.length)
   if (prompt.startsWith(promptTasks.commitMessage)) return 'Implement the scoped change'
   const generated = ideaReply(prompt)

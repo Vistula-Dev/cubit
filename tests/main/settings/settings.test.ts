@@ -62,14 +62,14 @@ test('settings validate known keys, use defaults, and patch without resetting ot
     await Promise.all([
       store.patch({ 'appearance.fontSize': 18 }),
       store.patch({ 'terminal.fontSize': 20 }),
-      store.patch({ providers: { ollama: { ...defaultProviderConfig('ollama'), port: 11435 } } })
+      store.patch({ providers: { claude: { ...defaultProviderConfig(), enabled: false } } })
     ])
     assert.equal(store.snapshot().settings['search.fuzzy'], false)
     assert.equal(store.snapshot().settings['workItem.richTextControls'], false)
     assert.equal(store.snapshot().settings['appearance.fontSize'], 18)
     assert.equal(store.snapshot().settings['terminal.fontSize'], 20)
-    assert.equal(store.snapshot().settings.providers.ollama.port, 11435)
-    assert.equal(store.snapshot().settings.providers.codex.port, 11434)
+    assert.equal(store.snapshot().settings.providers.claude.enabled, false)
+    assert.equal(store.snapshot().settings.providers.codex.enabled, true)
     await assert.rejects(store.patch({ 'appearance.fontSize': 0 }))
     assert.equal(
       settingsRequestSchema.safeParse({ action: 'openFile', path: 'arbitrary' }).success,
@@ -77,7 +77,7 @@ test('settings validate known keys, use defaults, and patch without resetting ot
     )
     assert.equal(settingsSchema.safeParse({ credential: 'secret' }).success, false)
     assert.equal(settingsSchema.safeParse({ 'terminal.scrollback': 1.5 }).success, false)
-    const estimateTarget = { providerId: 'ollama', modelId: 'estimate', effort: null } as const
+    const estimateTarget = { providerId: 'opencode', modelId: 'estimate', effort: null } as const
     const planningTarget = { providerId: 'codex', modelId: 'planner', effort: 'high' } as const
     await store.patch({
       'planning.estimateTarget': estimateTarget,
@@ -161,10 +161,10 @@ test('provider choices stay in settings and the encrypted credential stays out o
       ['credential']
     )
     assert.equal(settings.snapshot().text.includes('test-secret'), false)
-    await providers.configure('ollama', { ...providers.config('ollama'), port: 11437 })
-    assert.equal(settings.snapshot().settings.providers.ollama.port, 11437)
+    await providers.configure('claude', { ...providers.config('claude'), enabled: false })
+    assert.equal(settings.snapshot().settings.providers.claude.enabled, false)
     const restored = await openSettings(directory)
-    assert.equal(restored.snapshot().settings.providers.ollama.port, 11437)
+    assert.equal(restored.snapshot().settings.providers.claude.enabled, false)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -181,7 +181,7 @@ test('rejected runtime changes preserve accepted settings and malformed startup 
     })
     const original = store.snapshot().text
     await assert.rejects(
-      store.patch({ providers: { codex: { ...defaultProviderConfig('codex'), enabled: false } } }),
+      store.patch({ providers: { codex: { ...defaultProviderConfig(), enabled: false } } }),
       /busy/
     )
     assert.equal(await readFile(store.path, 'utf8'), original)
