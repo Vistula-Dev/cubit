@@ -14,6 +14,7 @@ import type {
   StartTurnRequest
 } from '../AgentRuntimeProcess.ts'
 import { listClaudeSkills } from '../claudeCode/claudeCodeSkills.ts'
+import { idleThreads } from '../idleThreads.ts'
 import { RuntimeAdapter } from '../RuntimeAdapter.ts'
 import type { RuntimeSkill } from '../runtimeMessages.ts'
 import { OpenCodeTurn } from './OpenCodeTurn.ts'
@@ -88,11 +89,11 @@ export class OpenCodeProcess extends RuntimeAdapter {
       throw new UserFacingError('OpenCode Thread already has an active Turn.')
     // A session this process already opened needs no resume.
     if (existing) {
-      Object.assign(existing, { cwd, sandbox })
+      this.keepThread(Object.assign(existing, { cwd, sandbox }))
       return { id: existing.id, cwd }
     }
     const id = await this.openSession(threadId, cwd, signal)
-    this.threads.set(id, {
+    this.keepThread({
       id,
       cwd,
       sandbox,
@@ -100,6 +101,17 @@ export class OpenCodeProcess extends RuntimeAdapter {
       deleteAfter: singleTurn ? 'turn' : temporary ? 'close' : undefined
     })
     return { id, cwd }
+  }
+
+  /** Makes a Thread the last used one, and forgets the longest unused ones that can be resumed. */
+  private keepThread(thread: OpenCodeThread): void {
+    this.threads.delete(thread.id)
+    this.threads.set(thread.id, thread)
+    for (const idle of idleThreads(
+      this.threads,
+      ({ turn, instructions, deleteAfter }) => !turn && !instructions && !deleteAfter
+    ))
+      this.threads.delete(idle)
   }
 
   async startTurn(request: StartTurnRequest, signal?: AbortSignal): Promise<StartedTurn> {
@@ -135,9 +147,10 @@ export class OpenCodeProcess extends RuntimeAdapter {
       prompt,
       structuredOutput: Boolean(request.outputSchema),
       emit: (message) => {
+        const completed = message.method === 'turn/completed'
+        if (completed) thread.turn = undefined
         const handled = this.emit(message)
-        if (thread.deleteAfter === 'turn' && message.method === 'turn/completed')
-          this.deleteSession(thread.id)
+        if (completed && thread.deleteAfter === 'turn') this.deleteSession(thread.id)
         return handled
       }
     })

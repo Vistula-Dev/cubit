@@ -24,15 +24,16 @@ export type InstalledSkill = z.infer<typeof installedSkillSchema>
 
 export const capturedSkillSchema = installedSkillSchema
   .extend({
-    digest: z.string().regex(/^[a-f0-9]{64}$/),
-    files: z
-      .array(z.object({ path: z.string().max(4096), content: z.string().max(262144) }).strict())
-      .min(1)
-      .max(32)
+    digest: z.string().regex(/^[a-f0-9]{64}$/)
   })
   .strict()
 export type CapturedSkill = z.infer<typeof capturedSkillSchema>
 
+export const skillFilesSchema = z
+  .array(z.object({ path: z.string().max(4096), content: z.string().max(262144) }).strict())
+  .min(1)
+  .max(32)
+export type SkillFiles = z.infer<typeof skillFilesSchema>
 export const skillMethodSchema = z
   .object({
     presetRevision: z.number().int().positive().nullable(),

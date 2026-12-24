@@ -340,7 +340,8 @@ export class PlanningWorkflow {
       }),
       cwd,
       connect: dependencies.connect,
-      ...methods.turnOptions(session, method, cwd),
+      // The estimate took a while, so the installed skills are read again.
+      ...methods.turnOptions(session, method, methods.skillsReader(session, cwd)),
       permission: 'restricted',
       newAttempt: true,
       executionInput: item.executionInput,

@@ -1,3 +1,5 @@
+import { matchSearchContent } from '../../shared/search.ts'
+import { summarizeConversation, type ConversationSummary } from '../../shared/conversations.ts'
 import type { ConversationModelTarget } from '../../shared/modelTargets.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../UserFacingError.ts'
 import { executionInputContext } from '../../shared/ideas/executionInput.ts'
@@ -34,7 +36,8 @@ import { stringifyDetail } from './describeActivityItem.ts'
 import type { TurnRequest } from './TurnRequest.ts'
 import { cubitMethodInstructions, requestedSkills } from '../../shared/skillMethods.ts'
 
-type ChangeListener = (conversation: Conversation) => Promise<void> | void
+type Change = 'activity' | 'checkpoint' | 'both'
+type ChangeListener = (conversation: Conversation, change: Change) => Promise<void> | void
 
 type ApprovalRequest = Extract<
   z.infer<typeof runtimeMessageSchema>,
@@ -85,7 +88,10 @@ export class RuntimeConversation {
   private unsubscribe?: () => void
   private changeQueue: Promise<void> = Promise.resolve()
   private checkpointTimer?: ReturnType<typeof setTimeout>
-  private checkpointInFlight = false
+  private pendingChange?: { kind: Change; done: Promise<void> }
+  private activityTimer?: ReturnType<typeof setTimeout>
+  private streamTimer?: ReturnType<typeof setTimeout>
+  private pendingStream?: ConversationStreamEvent
   private checkpointDirty = false
   private streamRevision = 0
   private pendingProcessStop?: Promise<void>
@@ -141,7 +147,20 @@ export class RuntimeConversation {
     await this.changed()
   }
 
+  summary(): ConversationSummary {
+    return summarizeConversation(this.record)
+  }
+  search(query: string, fuzzy: boolean): ReturnType<typeof matchSearchContent> {
+    return matchSearchContent(
+      this.record.title,
+      this.record.turns.flatMap((turn) => turn.messages.map((message) => message.content)),
+      query,
+      fuzzy
+    )
+  }
   projection(): Conversation {
+    // A snapshot must never include text that a later revision will append again.
+    this.flushStream()
     return {
       ...this.record,
       streamRevision: this.streamRevision,
@@ -264,11 +283,16 @@ export class RuntimeConversation {
   async flush(): Promise<void> {
     await this.pendingProcessStop
     await this.turn?.finishing?.catch(() => undefined)
-    if (this.checkpointDirty) await this.changed()
+    if (this.checkpointDirty || this.activityTimer) await this.changed()
     await this.changeQueue
   }
 
   dispose(): void {
+    clearTimeout(this.activityTimer)
+    this.activityTimer = undefined
+    clearTimeout(this.streamTimer)
+    this.streamTimer = undefined
+    this.pendingStream = undefined
     if (this.checkpointTimer) clearTimeout(this.checkpointTimer)
     this.checkpointTimer = undefined
     this.unsubscribe?.()
@@ -421,6 +445,16 @@ export class RuntimeConversation {
   }
 
   private receive(value: unknown): boolean {
+    if (typeof value === 'object' && value && 'params' in value) {
+      const { params } = value
+      if (
+        typeof params === 'object' &&
+        params &&
+        'threadId' in params &&
+        params.threadId !== this.record.provider.threadId
+      )
+        return false
+    }
     const parsed = runtimeMessageSchema.safeParse(value)
     if (!parsed.success) {
       // Losing part of the answer would leave a Turn that looks complete but is not.
@@ -456,9 +490,7 @@ export class RuntimeConversation {
       case 'item/commandExecution/outputDelta':
       case 'item/mcpToolCall/progress':
       case 'item/reasoning/summaryTextDelta':
-        turn.appendActivity(message)
-        this.touch()
-        this.checkpoint()
+        if (turn.appendActivity(message)) this.scheduleActivity()
         break
       case 'error':
         turn.addActivity({
@@ -502,7 +534,7 @@ export class RuntimeConversation {
     } else if (item.type === 'webSearch') {
       if (!completed || !item.results || !mergeCitations(turn.record, item.results)) return
     } else turn.recordItem(item, completed)
-    this.saveProgress()
+    this.scheduleActivity()
   }
 
   private completeTurn(
@@ -568,19 +600,42 @@ export class RuntimeConversation {
 
   private writeAssistantText(turn: ActiveTurn, itemId: string, text: string, append = false): void {
     if (turn.outputLimitExceeded) return
+    const firstMessage = !turn.hasAssistantMessage
     const update = turn.writeAssistantText(itemId, text, append)
     if (!update) {
       void this.stop('Assistant output exceeded the maximum length.').catch(() => {})
       return
     }
-    this.touch()
-    this.emitStream({
+    // Announce the first assistant message so a mounted Turn can show the stream.
+    if (firstMessage) this.scheduleActivity()
+    else {
+      this.touch()
+      this.checkpoint()
+    }
+    if (update.append && this.pendingStream) {
+      this.pendingStream.text += update.text
+      return
+    }
+    this.flushStream()
+    const event = {
       conversationId: this.id,
       turnId: turn.record.id,
       revision: ++this.streamRevision,
       ...update
-    })
-    this.checkpoint()
+    }
+    if (!update.append) return this.emitStream(event)
+    this.pendingStream = event
+    this.streamTimer = setTimeout(() => this.flushStream(), 24)
+    this.streamTimer.unref()
+  }
+
+  private flushStream(): void {
+    if (!this.pendingStream) return
+    clearTimeout(this.streamTimer)
+    this.streamTimer = undefined
+    const event = this.pendingStream
+    this.pendingStream = undefined
+    this.emitStream(event)
   }
 
   private finish(status: FinishedTurnStatus, error?: unknown): Promise<void> {
@@ -595,7 +650,11 @@ export class RuntimeConversation {
   ): Promise<void> {
     try {
       await turn.ready.promise
+      this.flushStream()
       this.closePendingActivity(turn, reported)
+      this.unsubscribe?.()
+      this.unsubscribe = undefined
+      this.process = undefined
       await this.changeQueue
       const planError =
         reported === 'completed' && this.expectsPlan(turn) ? turn.resolvePlan() : undefined
@@ -639,28 +698,46 @@ export class RuntimeConversation {
     if (this.active) void this.stop(error).catch(() => {})
   }
 
-  private async changed(): Promise<void> {
-    if (this.checkpointTimer) clearTimeout(this.checkpointTimer)
-    this.checkpointTimer = undefined
-    this.checkpointDirty = false
-    const projection = this.projection()
-    const change = this.changeQueue.then(() => this.emit(projection))
-    this.changeQueue = change.catch(() => undefined)
-    await change
+  /** Keep at most one waiting write behind the one in progress. Snapshot only when it runs. */
+  private changed(kind: Change = 'both'): Promise<void> {
+    if (kind !== 'activity') {
+      clearTimeout(this.checkpointTimer)
+      this.checkpointTimer = undefined
+      this.checkpointDirty = false
+    }
+    if (kind !== 'checkpoint') {
+      clearTimeout(this.activityTimer)
+      this.activityTimer = undefined
+    }
+    if (this.pendingChange) {
+      if (this.pendingChange.kind !== kind) this.pendingChange.kind = 'both'
+      return this.pendingChange.done
+    }
+    const done = this.changeQueue.then(() => {
+      const change = this.pendingChange!
+      this.pendingChange = undefined
+      return this.emit(this.projection(), change.kind)
+    })
+    this.pendingChange = { kind, done }
+    this.changeQueue = done.catch(() => undefined)
+    return done
+  }
+
+  private scheduleActivity(): void {
+    this.touch()
+    this.checkpoint()
+    if (this.activityTimer) return
+    this.activityTimer = setTimeout(() => {
+      void this.changed('activity').catch((error: unknown) => this.stopOnSaveError(error))
+    }, 200)
+    this.activityTimer.unref()
   }
 
   private checkpoint(): void {
     this.checkpointDirty = true
-    if (this.checkpointTimer || this.checkpointInFlight) return
+    if (this.checkpointTimer) return
     this.checkpointTimer = setTimeout(() => {
-      this.checkpointTimer = undefined
-      this.checkpointInFlight = true
-      void this.changed()
-        .catch((error: unknown) => this.stopOnSaveError(error))
-        .finally(() => {
-          this.checkpointInFlight = false
-          if (this.checkpointDirty) this.checkpoint()
-        })
+      void this.changed('checkpoint').catch((error: unknown) => this.stopOnSaveError(error))
     }, 1000)
     this.checkpointTimer.unref()
   }

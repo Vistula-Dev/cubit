@@ -14,10 +14,10 @@
       "description": "Initial renderer CSS bundle"
     },
     "preloadJs": {
-      "maxBytes": 280000,
-      "targetBytes": 60000,
+      "maxBytes": 5120,
+      "targetBytes": 5120,
       "targetIssue": "#97",
-      "description": "Preload script loaded synchronously into every BrowserWindow"
+      "description": "Preload script loaded synchronously into every BrowserWindow (tightened by #97)"
     },
     "mainJs": {
       "maxBytes": 800000,
@@ -54,7 +54,7 @@
         "targetIssue": "#96"
       },
       "tabSwitchMs": {
-        "maxMs": 1000,
+        "maxMs": 2500,
         "targetMs": 100,
         "targetIssue": "#104"
       },

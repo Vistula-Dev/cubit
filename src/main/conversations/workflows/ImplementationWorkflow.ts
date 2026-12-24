@@ -385,8 +385,10 @@ export class ImplementationWorkflow {
     prompt: string
   ): Promise<void> {
     const { methods, diffs, dependencies } = this.context
+    const readSkills = methods.skillsReader(session, cwd, run.profile.target)
     const method = await methods.prepare(session, {
       cwd,
+      readSkills,
       slot: 'implementation',
       pinned:
         run.executionInput?.methods.implementation ??
@@ -401,7 +403,7 @@ export class ImplementationWorkflow {
       permission: 'allowAll',
       promptOrigin: 'injected',
       run: { id: run.id, target: run.profile.target },
-      ...methods.turnOptions(session, method, cwd, run.profile.target),
+      ...methods.turnOptions(session, method, readSkills),
       executionInput: run.executionInput,
       developerInstructions: implementationConversationInstructions
     })

@@ -10,7 +10,7 @@ import {
   PlusIcon
 } from '@phosphor-icons/react'
 import { useMemo } from 'react'
-import type { Conversation } from '../../../../shared/conversations'
+import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Idea } from '../../../../shared/ideas/ideas'
 import type { Project } from '../../../../shared/projects'
 import { useSavedState } from '../../utils/useSavedState'
@@ -24,7 +24,7 @@ import {
 
 export interface SidebarIdeasProps {
   ideas: Idea[]
-  ideaConversations: Conversation[]
+  ideaConversations: ConversationSummary[]
   projects: Project[]
   currentIdeaId: string | null
   ideasSelected: boolean

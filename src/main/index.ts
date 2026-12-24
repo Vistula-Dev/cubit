@@ -24,7 +24,7 @@ import { executeContextMenu } from './windows/registerSpellchecking.ts'
 import { WorkspaceToolsService } from './repository/WorkspaceToolsService.ts'
 import { registerSettings } from './settings/registerSettings.ts'
 import { SettingsStore } from './settings/SettingsStore.ts'
-import { TerminalService } from './terminal/TerminalService.ts'
+import { TerminalService, type TerminalTarget } from './terminal/TerminalService.ts'
 import { TrustedIpc } from './TrustedIpc.ts'
 import { AppUpdater } from './updates/AppUpdater.ts'
 import { reportUnexpectedErrors, userMessage } from './UserFacingError.ts'
@@ -172,9 +172,8 @@ async function start(): Promise<void> {
   } satisfies ProjectHooks)
   settings.connect(providers.settingsHooks)
 
-  const terminals = new TerminalService(
-    ({ projectId, workItemId }) => workspaceDirectory(projectId, workItemId),
-    (event) => ipc.broadcast('terminal:event', event)
+  const terminals = new TerminalService(({ projectId, workItemId }) =>
+    workspaceDirectory(projectId, workItemId)
   )
   const updater = new AppUpdater((state) => ipc.broadcast('app-updates:state', state))
   const workbenchWindows = new WorkbenchWindows(directory, ipc, windows.create)
@@ -244,7 +243,30 @@ function registerWorkspaceRequests(
     })
     return result.canceled ? null : result.filePaths[0]
   })
-  ipc.handle('terminal:request', (input) => terminals.request(input))
+  const terminalTargets = new WeakMap<BrowserWindow, TerminalTarget>()
+  const terminalTarget = (window: BrowserWindow): TerminalTarget => {
+    let target = terminalTargets.get(window)
+    if (!target) {
+      target = {
+        send: (event) => ipc.send(window, 'terminal:event', event),
+        isDestroyed: () => window.isDestroyed() || window.webContents.isDestroyed(),
+        onDestroyed: (listener) => {
+          const { webContents } = window
+          if (window.isDestroyed() || webContents.isDestroyed()) {
+            listener()
+            return () => undefined
+          }
+          webContents.once('destroyed', listener)
+          return () => webContents.removeListener('destroyed', listener)
+        }
+      }
+      terminalTargets.set(window, target)
+    }
+    return target
+  }
+  ipc.handle('terminal:request', (input, window) =>
+    terminals.request(input, terminalTarget(window))
+  )
   ipc.handle('editing:execute', (input, { webContents }) => {
     const request = editingRequestSchema.parse(input)
     if (request.action === 'command') return webContents[request.command]()

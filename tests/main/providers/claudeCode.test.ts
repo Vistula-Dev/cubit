@@ -3,7 +3,9 @@ import type { RuntimeSandbox } from '../../../src/main/providers/AgentRuntimePro
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { ClaudeCodeProcess } from '../../../src/main/providers/claudeCode/ClaudeCodeProcess.ts'
 import { ClaudeCodeTurn } from '../../../src/main/providers/claudeCode/ClaudeCodeTurn.ts'
 import { commandActions, toolItem } from '../../../src/main/providers/claudeCode/claudeCodeItems.ts'
@@ -85,7 +87,8 @@ async function runTurn(
           if (recorded.method === 'turn/completed') resolve()
           return true
         },
-        onSessionStarted: () => {}
+        onSessionStarted: () => {},
+        onExit: () => {}
       })
     })
     await turn.stop()
@@ -390,4 +393,102 @@ lines.on('close', () => process.exit(0))`
     await runtime.stop()
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('a finished Claude Code Turn is released, but its process still stops with the runtime', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-claude-release-'))
+  const script = join(directory, 'claude.cjs')
+  // Reports its result and then keeps running, as a CLI does that waits for background work.
+  await writeFile(
+    script,
+    `process.stdin.once('data', () => {
+  require('node:fs').writeFileSync('pid', String(process.pid))
+  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Done' }) + '\\n')
+})
+setInterval(() => {}, 1000)`
+  )
+  const runtime = new ClaudeCodeProcess({
+    executable: process.execPath,
+    args: [script],
+    env: process.env,
+    configDirectory: directory,
+    removeAgentCredits: () => false
+  })
+  const alive = (pid: number): boolean => {
+    try {
+      return process.kill(pid, 0)
+    } catch {
+      return false
+    }
+  }
+  try {
+    const { id: threadId } = await runtime.openThread({
+      cwd: directory,
+      approvalPolicy: 'never',
+      sandbox: 'read-only'
+    })
+    const finished = new Promise<void>((resolve) => {
+      runtime.onMessage((message) => {
+        if ((message as Recorded).method === 'turn/completed') resolve()
+      })
+    })
+    await runtime.startTurn({ threadId, cwd: directory, input: [{ type: 'text', text: 'Go' }] })
+    assert.equal(runtime.busy, true)
+    await finished
+    assert.equal(runtime.busy, false)
+    assert.equal(runtime['threads'].get(threadId)?.turn, undefined)
+    const pid = Number(await readFile(join(directory, 'pid'), 'utf8'))
+    assert.equal(alive(pid), true)
+    await runtime.stop()
+    assert.equal(alive(pid), false)
+  } finally {
+    await runtime.stop()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('Claude Code forgets the longest unused Threads that it can resume', async () => {
+  const runtime = new ClaudeCodeProcess({
+    executable: process.execPath,
+    env: process.env,
+    configDirectory: tmpdir(),
+    removeAgentCredits: () => false
+  })
+  const request = { cwd: tmpdir(), approvalPolicy: 'never', sandbox: 'read-only' } as const
+  // A new Thread has no session to resume before its first Turn, so it is not forgotten.
+  const { id: unstarted } = await runtime.openThread(request)
+  const ids = Array.from({ length: 50 }, () => randomUUID())
+  for (const threadId of ids) await runtime.openThread({ ...request, threadId })
+  await runtime.openThread({ ...request, threadId: ids[0] })
+  const latest = randomUUID()
+  await runtime.openThread({ ...request, threadId: latest })
+  const threads = [...runtime['threads'].keys()]
+  assert.ok(threads.length <= 51)
+  assert.deepEqual(
+    [unstarted, ids[0], ids[1], latest].map((id) => threads.includes(id)),
+    [true, true, false, true]
+  )
+  await runtime.stop()
+})
+
+test('a Claude Code executable that cannot launch only fails its own Turn', async () => {
+  const runtime = new ClaudeCodeProcess({
+    executable: join(tmpdir(), 'missing-cubit-claude'),
+    env: process.env,
+    configDirectory: tmpdir(),
+    removeAgentCredits: () => false
+  })
+  const { id: threadId } = await runtime.openThread({
+    cwd: tmpdir(),
+    approvalPolicy: 'never',
+    sandbox: 'read-only'
+  })
+  await assert.rejects(
+    runtime.startTurn({ threadId, cwd: tmpdir(), input: [{ type: 'text', text: 'Go' }] }),
+    /stopped/
+  )
+  // An error thrown by the exit of the process would now fail this test as an uncaught one.
+  await delay(100)
+  assert.equal(runtime.busy, false)
+  await runtime.stop()
 })

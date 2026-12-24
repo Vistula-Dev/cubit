@@ -1,3 +1,4 @@
+import { SkillCaptures } from './SkillCaptures.ts'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -18,6 +19,7 @@ export type { PersistedAppState } from './schemas.ts'
 type SavedStateListener = (state: PersistedAppState, previous: PersistedAppState) => void
 
 export class PersistenceService {
+  readonly captures: SkillCaptures
   private readonly stateFile: AtomicJsonFile<AppStateDocument> | PersistenceWorkerClient
   private readonly userDataPath: string
   private readonly performance?: PerformanceTracker
@@ -32,6 +34,7 @@ export class PersistenceService {
   constructor(userDataPath: string, workerPath?: string, performance?: PerformanceTracker) {
     this.userDataPath = userDataPath
     this.performance = performance
+    this.captures = new SkillCaptures(userDataPath)
     this.stateFile =
       workerPath && existsSync(workerPath)
         ? new PersistenceWorkerClient(workerPath, userDataPath)

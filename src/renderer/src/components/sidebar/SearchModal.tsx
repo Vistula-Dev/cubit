@@ -9,11 +9,11 @@ import {
   SquaresFourIcon
 } from '@phosphor-icons/react'
 import { useEffect, useRef, useState } from 'react'
-import type { Conversation } from '../../../../shared/conversations'
+import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
 import { useSettings } from '../workbench/useSettings'
 import type { WorkItem } from '../../models/WorkItem'
-import { matchSearchContent, type SearchFragment } from './search'
+import { matchSearchContent, type SearchFragment } from '../../../../shared/search'
 
 type SearchKind = 'Project' | 'Work Item' | 'Conversation'
 type SearchScope = 'All' | SearchKind
@@ -25,12 +25,12 @@ interface SearchResult {
   open: (permanent?: boolean) => void
 }
 interface SearchModalProps {
-  conversations: Conversation[]
+  conversations: ConversationSummary[]
   projects: Project[]
   workItems: WorkItem[]
   opened: boolean
   onClose: () => void
-  onOpenConversation: (item: Conversation, permanent?: boolean) => void
+  onOpenConversation: (item: ConversationSummary, permanent?: boolean) => void
   onOpenProject: (item: Project, permanent?: boolean) => void
   onOpenWorkItem: (item: WorkItem, permanent?: boolean) => void
 }
@@ -112,7 +112,8 @@ function getResults(
   props: SearchModalProps,
   query: string,
   scope: SearchScope,
-  fuzzy: boolean
+  fuzzy: boolean,
+  matches: Map<string, { snippet?: SearchFragment[] }>
 ): SearchResult[] {
   const candidates = [
     ...props.projects.map((item) => ({
@@ -133,13 +134,16 @@ function getResults(
       id: item.id,
       name: item.title,
       kind: 'Conversation' as const,
-      contents: item.turns.flatMap(({ messages }) => messages.map(({ content }) => content)),
+      contents: [],
       open: (permanent?: boolean) => props.onOpenConversation(item, permanent)
     }))
   ]
   return candidates.flatMap(({ contents, ...candidate }) => {
     if (scope !== 'All' && candidate.kind !== scope) return []
-    const match = matchSearchContent(candidate.name, contents, query, fuzzy)
+    const match =
+      candidate.kind === 'Conversation'
+        ? matches.get(candidate.id)
+        : matchSearchContent(candidate.name, contents, query, fuzzy)
     return match ? [{ ...candidate, ...match }] : []
   })
 }
@@ -206,6 +210,39 @@ interface SearchMatchingState {
   override: boolean | null
 }
 
+function useConversationMatches(
+  query: string,
+  fuzzy: boolean
+): Map<string, { snippet?: SearchFragment[] }> {
+  const [result, setResult] = useState<{
+    query: string
+    fuzzy: boolean
+    matches: Map<string, { snippet?: SearchFragment[] }>
+  } | null>(null)
+  useEffect(() => {
+    let current = true
+    if (!query.trim()) return
+    const timer = setTimeout(() => {
+      void window.api.conversations
+        .request({ action: 'search', query, fuzzy })
+        .then((reply) => {
+          if (current && reply.ok)
+            setResult({
+              query,
+              fuzzy,
+              matches: new Map(reply.matches.map(({ id, snippet }) => [id, { snippet }]))
+            })
+        })
+        .catch(() => {})
+    }, 100)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [query, fuzzy])
+  return result?.query === query && result.fuzzy === fuzzy ? result.matches : new Map()
+}
+
 export function SearchModal(props: SearchModalProps): React.JSX.Element {
   const { reply } = useSettings()
   const [matching, setMatching] = useState<SearchMatchingState>({
@@ -220,7 +257,11 @@ export function SearchModal(props: SearchModalProps): React.JSX.Element {
   const [scope, setScope] = useState<SearchScope>('All')
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(closeTimer.current), [])
-  const results = getResults(props, query, scope, fuzzy)
+  const matches = useConversationMatches(
+    props.opened && (scope === 'All' || scope === 'Conversation') ? query : '',
+    fuzzy
+  )
+  const results = getResults(props, query, scope, fuzzy, matches)
   const open = (result: SearchResult, permanent: boolean): void => {
     clearTimeout(closeTimer.current)
     result.open(permanent)

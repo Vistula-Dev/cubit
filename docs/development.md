@@ -27,3 +27,5 @@ Place tests under `tests/main`, `tests/renderer`, `tests/preload`, or `tests/sha
 Playwright launches the built Electron app. Put feature specs in `e2e/` and shared steps in `e2e/support/`. The fake Codex app-server protocol in `tests/support/fakeCodex.ts` serves both Playwright and Jest. Run `pnpm test:e2e` to build and run the Electron suite, or use `pnpm exec playwright test e2e/<feature>.spec.ts` to run a single spec against a current build. Failed runs retain output under `output/playwright/`.
 
 The [quality workflow](../.github/workflows/quality.yml) runs on pull requests and pushes to `dev`. The `required` job runs the full check, production build, and Electron tests, and uploads Playwright artifacts on failure. The Windows job runs the Node and Jest suites, builds the app, and runs the terminal and Work Item Electron specs. Both jobs exclude local-model Playwright tests.
+
+The [main source workflow](../.github/workflows/main-source.yml) fails every pull request to `main` unless it comes from this repository's `dev` branch.

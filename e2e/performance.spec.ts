@@ -90,10 +90,17 @@ test('runtime performance telemetry and core user interactions stay within budge
     .click()
   await restoreProjectConversation(page)
   await openIdeas()
+  await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
 
-  // 2. Tab switching latency
+  // 2. Tab switching latency (warm up once after reload so steady-state switching is measured)
   const conversationTab = page.getByRole('tab', { name: /^New conversation/i })
   const ideasTab = page.getByRole('tab', { name: 'Ideas', exact: true })
+  await conversationTab.click()
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
+  await ideasTab.click()
+  await expect(page.getByRole('textbox', { name: 'Idea title', exact: true })).toBeVisible()
+
   const switchTimes: number[] = []
   for (let iteration = 0; iteration < 4; iteration++) {
     const startToConversation = performance.now()

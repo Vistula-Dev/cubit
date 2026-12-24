@@ -27,9 +27,18 @@ usage. Ollama reports whether a model supports thinking, but its local API does 
 publish a catalog of effort levels, so the UI leaves reasoning efforts unavailable.
 Provider diagnostics retain bounded failure messages and exclude raw subprocess output and secrets.
 
+## When a provider is checked
+
+A full check searches for the executable and probes the version, sign-in and models. It runs at
+startup, when the user refreshes or starts a provider, and when a Turn needs a provider that is not
+known to be ready. A Turn starts without a check when the last one succeeded within 15 minutes, it
+listed the requested model and effort, and the provider process still runs. Local servers can stop
+without Cubit noticing, so for Ollama and LM Studio one `/v1/models` request confirms the model
+instead. A check reuses account limits that were read within the last 15 seconds.
+
 ## CLI updates
 
-Codex, Claude Code, and Antigravity CLIs can be updated from their provider card or from **Settings → Updates** (**Update all**). This follows T3 Code's approach: after each health check, Cubit works out how the discovered executable was installed from its resolved path. It looks up the newest release, then offers the command that updates that same installation:
+Codex, Claude Code, and Antigravity CLIs can be updated from their provider card or from **Settings → Updates** (**Update all**). This follows T3 Code's approach: Cubit works out how the discovered executable was installed from its resolved path. In the background, after startup, every 12 hours, and after the user refreshes a provider, it looks up the newest release and offers the command that updates that same installation:
 
 | Installed with               | Latest version from                                  | Update command                                  |
 | ---------------------------- | ---------------------------------------------------- | ----------------------------------------------- |

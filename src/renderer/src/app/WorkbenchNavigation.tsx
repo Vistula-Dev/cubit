@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Conversation } from '../../../shared/conversations'
+import type { ConversationSummary } from '../../../shared/conversations'
 import { ConfirmationModal } from '../components/ConfirmationModal'
 import { RenameConversationModal } from '../components/conversations/RenameConversationModal'
 import { Sidebar } from '../components/sidebar/Sidebar'
@@ -18,7 +18,7 @@ export function WorkbenchNavigation({
   onNewProject
 }: WorkbenchNavigationProps): React.JSX.Element {
   const [renamingId, setRenamingId] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState<Conversation | null>(null)
+  const [deleting, setDeleting] = useState<ConversationSummary | null>(null)
   const { projects, ideas, tabs } = workbench
   const { conversations, rename, remove } = workbench.conversations
   const renaming = conversations.find(({ id }) => id === renamingId)
