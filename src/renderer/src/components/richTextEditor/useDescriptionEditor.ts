@@ -10,6 +10,8 @@ import type { SkillContext } from './useConversationSkills'
 export interface DescriptionEditorHandle {
   getHTML: () => string
   clear: () => void
+  /** Puts content before what was written, without moving the cursor. */
+  prepend: (html: string) => void
 }
 
 export interface DescriptionEditorOptions {
@@ -81,6 +83,10 @@ export function useDescriptionEditor({
       getHTML: () => editor?.getHTML() ?? editorContent.current,
       clear: () => {
         editor?.commands.clearContent()
+      },
+      prepend: (html) => {
+        if (editor?.isEmpty) editor.commands.setContent(html, { emitUpdate: true })
+        else editor?.commands.insertContentAt(0, html, { updateSelection: false })
       }
     }),
     [editor]

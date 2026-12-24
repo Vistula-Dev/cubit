@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
+import { GitHubClient, remoteRepositorySchema, type RemoteRepository } from './GitHubClient.ts'
 import { TaskSourceError } from '../taskSources/TaskSourceError.ts'
 import type {
   NewTask,
@@ -38,9 +38,13 @@ export class GitHubIssuesClient implements TaskSourceClient {
     this.github = github
   }
 
-  /** Spends one request of the budget, and reports a GitHub failure as a task source failure. */
+  /** Spends one request of the budget. */
   private async spend<T>(request: () => Promise<T>): Promise<T> {
     this.spendRequestBudget()
+    return this.reported(request)
+  }
+  /** Reports a GitHub failure as a task source failure. */
+  private async reported<T>(request: () => Promise<T>): Promise<T> {
     try {
       return await request()
     } catch (error) {
@@ -104,9 +108,19 @@ export class GitHubIssuesClient implements TaskSourceClient {
     const account = await this.spend(() => this.github.account())
     return { id: account.id, name: account.login }
   }
+  /** The account to show. Changes and execution ask GitHub CLI for the current one instead. */
+  async recentAccount(): Promise<TaskSourceAccount> {
+    const account = await this.reported(() => this.github.recentAccount())
+    return { id: account.id, name: account.login }
+  }
+  /** Repository details, which only cost a request if they were not read moments ago. */
+  private repository(id: string): Promise<RemoteRepository> {
+    const path = `/repositories/${id}`
+    return this.github.repository(path, () => this.api(path, remoteRepositorySchema))
+  }
   async list(id: string): Promise<RemoteList> {
     if (!/^\d+$/.test(id)) throw new TaskSourceError('Invalid GitHub repository identity.')
-    const repository = await this.api(`/repositories/${id}`, remoteRepositorySchema)
+    const repository = await this.repository(id)
     if (String(repository.id) !== id)
       throw new TaskSourceError('GitHub repository identity changed.')
     const labels = await this.paginate(
@@ -124,7 +138,7 @@ export class GitHubIssuesClient implements TaskSourceClient {
     const issue = await this.api(`/repositories/${repositoryId}/issues/${number}`, issueSchema)
     if (String(issue.number) !== number) throw new TaskSourceError('GitHub Issue identity changed.')
     // Transfers redirect to a different repository; never silently retarget an association.
-    const repository = await this.api(`/repositories/${repositoryId}`, remoteRepositorySchema)
+    const repository = await this.repository(repositoryId)
     const expected = `https://github.com/${repository.owner.login}/${repository.name}/issues/${number}`
     if (issue.html_url.toLowerCase() !== expected.toLowerCase())
       throw new TaskSourceError(
@@ -196,10 +210,7 @@ export class GitHubIssuesClient implements TaskSourceClient {
   }
 
   async browse(request: IssueBrowserRequest): Promise<RemoteIssuePage> {
-    const repository = await this.api(
-      `/repositories/${request.repositoryId}`,
-      remoteRepositorySchema
-    )
+    const repository = await this.repository(request.repositoryId)
     const account = request.mine ? await this.account() : null
     const query = [
       `repo:${repository.owner.login}/${repository.name}`,

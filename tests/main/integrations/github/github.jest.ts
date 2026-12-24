@@ -468,6 +468,61 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
   }
 }
 
+test('the account and repository are read again only when asked, after 30 seconds, or after a failure', async () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1_000_000)
+  const paths: string[] = []
+  let offline = false
+  const client = new GitHubClient(async (args) => {
+    paths.push(args[5])
+    if (offline) throw new GitHubError('network failed', 'offline')
+    return JSON.stringify(
+      args[5] === '/user'
+        ? { id: account.id, login: account.login, avatar_url: account.avatarUrl }
+        : { id: 5, name: 'repo', owner: { login: 'octocat' }, default_branch: 'main' }
+    )
+  })
+  const read = async (): Promise<void> => {
+    expect(await client.recentAccount()).toEqual(account)
+    expect(await client.repository('/repositories/5')).toMatchObject({ id: 5 })
+  }
+  await read()
+  await read()
+  expect(paths).toEqual(['/user', '/repositories/5'])
+  await client.account()
+  expect(paths).toHaveLength(3)
+  now.mockReturnValue(1_030_000)
+  await read()
+  expect(paths).toHaveLength(5)
+  client.forget()
+  offline = true
+  await expect(client.recentAccount()).rejects.toThrow('network failed')
+  offline = false
+  await read()
+  expect(paths).toHaveLength(8)
+})
+
+test('polling a pull request reuses the account and repository, but publishing checks them again', async () => {
+  const f = await fixture()
+  const context = { projectId: f.projectId, workItemId: f.workItemId }
+  f.setPr(f.remotePr())
+  const api = jest.spyOn(f.client, 'api')
+  const paths = (): string[] => api.mock.calls.map(([path]) => path)
+  await f.service.request({ action: 'syncWorkItem', ...context })
+  api.mockClear()
+  expect(await f.service.request({ action: 'syncWorkItem', ...context })).toMatchObject({
+    ok: true
+  })
+  expect(paths()).toEqual(['/repos/octocat/repo/pulls/42'])
+
+  const preview = await f.service.request({ action: 'preview', ...context })
+  if (!preview.ok || !preview.preview) throw new Error('Missing preview')
+  f.switchAccount(2)
+  expect(
+    await f.service.request({ action: 'publish', ...context, approval: preview.preview.approval })
+  ).toMatchObject({ ok: false, error: expect.stringContaining('another GitHub account') })
+  expect(f.push).not.toHaveBeenCalled()
+})
+
 test('repository setup discovers its actual default branch without saving a binding', async () => {
   const f = await fixture('dev')
   await f.service.request({ action: 'unbind', projectId: f.projectId })
@@ -629,6 +684,7 @@ test('publication rejects dirty changes, unaccepted commits, wrong accounts, and
   )
   expect(await f.service.request({ action: 'preview', ...context })).toMatchObject({ ok: false })
   f.switchAccount(2)
+  await f.service.request({ action: 'account' })
   expect(await f.service.request({ action: 'syncWorkItem', ...context })).toMatchObject({
     ok: false,
     error: expect.stringContaining('another GitHub account')
@@ -653,7 +709,7 @@ test('explicit linking rejects PRs for another repository or branch', async () =
   expect((await f.store.read()).workItems[f.workItemId]).toBeUndefined()
 })
 
-test('PR discovery scans the configured repository without linking and marks only matching task branches linkable', async () => {
+test('PR discovery reads the latest pull requests without linking and marks only matching task branches linkable', async () => {
   const f = await fixture()
   const matching = f.remotePr()
   const options = [
@@ -667,7 +723,13 @@ test('PR discovery scans the configured repository without linking and marks onl
       head: { ref: 'cubit/feature', sha: f.head, repo: { id: 9 } }
     }
   ]
-  const list = jest.spyOn(f.client, 'paginate').mockResolvedValue(options)
+  const read = f.client.api.bind(f.client)
+  const list = jest
+    .spyOn(f.client, 'api')
+    .mockImplementation(async (path, ...rest) =>
+      path.includes('/pulls?') ? options : read(path, ...rest)
+    )
+  const paginate = jest.spyOn(f.client, 'paginate')
   const context = { projectId: f.projectId, workItemId: f.workItemId }
   const before = await f.store.read()
   expect(await f.service.request({ action: 'pullRequests', ...context })).toMatchObject({
@@ -682,14 +744,46 @@ test('PR discovery scans the configured repository without linking and marks onl
     '/repos/octocat/repo/pulls?state=all&sort=updated&direction=desc&per_page=100',
     expect.anything()
   )
+  expect(paginate).not.toHaveBeenCalled()
   expect(await f.store.read()).toEqual(before)
   expect(f.push).not.toHaveBeenCalled()
-  list.mockClear()
+  list.mockRestore()
   f.switchAccount(2)
+  await f.service.request({ action: 'account' })
+  const denied = jest.spyOn(f.client, 'api')
   expect(await f.service.request({ action: 'pullRequests', ...context })).toMatchObject({
     ok: false
   })
-  expect(list).not.toHaveBeenCalled()
+  expect(denied).not.toHaveBeenCalled()
+})
+
+test('PR discovery finds the pull request of the task branch behind many newer ones', async () => {
+  const f = await fixture()
+  const matching = f.remotePr()
+  const newer = Array.from({ length: 100 }, (_, index) => ({
+    ...matching,
+    number: 100 + index,
+    head: { ref: `other-${index}`, sha: f.head, repo: { id: 5 } }
+  }))
+  const read = f.client.api.bind(f.client)
+  const api = jest
+    .spyOn(f.client, 'api')
+    .mockImplementation(async (path, ...rest) =>
+      path.includes('/pulls?')
+        ? path.includes('head=octocat%3Acubit%2Ffeature')
+          ? [matching]
+          : newer
+        : read(path, ...rest)
+    )
+  const reply = await f.service.request({
+    action: 'pullRequests',
+    projectId: f.projectId,
+    workItemId: f.workItemId
+  })
+  if (!reply.ok) throw new Error(reply.error)
+  expect(reply.pullRequests).toHaveLength(101)
+  expect(reply.pullRequests.filter(({ linkable }) => linkable)).toMatchObject([{ number: 42 }])
+  expect(api.mock.calls.filter(([path]) => path.includes('/pulls?'))).toHaveLength(2)
 })
 
 test('PR discovery reports an empty repository and preserves failures for retry', async () => {

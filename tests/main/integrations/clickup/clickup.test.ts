@@ -4,7 +4,7 @@ const cleanup: (() => void | Promise<void>)[] = []
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close()
 })
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -192,7 +192,8 @@ test('confirmed unassignment preserves reviewed imported tasks and their accepte
   assert.equal((await savedState(f.persistence)).workItems[0].description, '**Markdown**')
 })
 
-test('progress survives reassignment and requires a decision before execution', async () => {
+test('progress survives reassignment and requires a decision before execution', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   const f = await fixture()
   await refreshTasks(f.service)
   const id = (await savedState(f.persistence)).workItems[0].id
@@ -207,8 +208,32 @@ test('progress survives reassignment and requires a decision before execution', 
     true
   )
   await f.service.prepareTaskForExecution(id)
+  t.mock.timers.tick(30_000)
   f.remote.task.assignees = [{ id: 10 }]
   await assert.rejects(f.service.prepareTaskForExecution(id), /Resolve/)
+})
+
+test('follow-up Turns reuse a recent check, but never one that failed or a local warning', async (t) => {
+  const f = await fixture()
+  await refreshTasks(f.service)
+  const id = (await savedState(f.persistence)).workItems[0].id
+  const read = t.mock.method(f.client, 'task')
+  const calls = (): number => read.mock.callCount()
+  f.remote.fail = true
+  await assert.rejects(f.service.prepareTaskForExecution(id))
+  f.remote.fail = false
+  await refreshTasks(f.service)
+  const before = calls()
+  await Promise.all([f.service.prepareTaskForExecution(id), f.service.prepareTaskForExecution(id)])
+  await f.service.prepareTaskForExecution(id)
+  assert.equal(calls(), before + 1)
+
+  f.remote.assigned = false
+  f.remote.task.assignees = [{ id: 9, username: 'Other' }]
+  await refreshTasks(f.service)
+  await assert.rejects(f.service.prepareTaskForExecution(id), /Resolve/)
+  assert.equal((await f.service.request({ action: 'disconnect' })).ok, true)
+  await assert.rejects(f.service.prepareTaskForExecution(id), /Reconnect/)
 })
 
 test('execution rechecks assignment before the next explicit refresh', async () => {
@@ -480,6 +505,37 @@ test('credentials are encrypted and absent from renderer replies; plaintext back
     getSelectedStorageBackend: () => 'basic_text'
   })
   await assert.rejects(insecure.save('secret', { id: 7, name: 'Me' }), /encryption/)
+})
+
+test('the token is decrypted once until the credentials are saved again', async () => {
+  const f = await fixture()
+  let decrypted = 0
+  const credentials = new ClickUpCredentials(f.directory, {
+    ...encryption,
+    decryptString: (value) => {
+      decrypted++
+      return encryption.decryptString(value)
+    }
+  })
+  assert.deepEqual(await Promise.all([credentials.token(), credentials.token()]), [
+    'pk_secret_test',
+    'pk_secret_test'
+  ])
+  // The file is not read again either.
+  const file = join(f.directory, 'integrations', 'clickup', 'credentials.json')
+  const saved = await readFile(file, 'utf8')
+  await writeFile(file, '{broken')
+  assert.equal(await credentials.token(), 'pk_secret_test')
+  assert.equal((await credentials.read()).account?.id, 7)
+  assert.equal(decrypted, 1)
+
+  await writeFile(file, saved)
+  await credentials.save('replacement', { id: 9, name: 'Other' })
+  assert.equal(await credentials.token(), 'replacement')
+  assert.equal((await credentials.read()).account?.id, 9)
+  assert.equal(decrypted, 2)
+  await credentials.save(null, null)
+  await assert.rejects(credentials.token(), /Connect ClickUp/)
 })
 
 test('content with the connected credential is never sent', async () => {
