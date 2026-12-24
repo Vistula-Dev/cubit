@@ -10,6 +10,7 @@ import {
   getPlanningProposal,
   getAcceptedPlans
 } from '../../../../../shared/workItems/planning'
+import type { ReportError } from '../useConversation'
 import { useConversationAction } from '../useConversationAction'
 import { useLiveConversation } from '../useLiveConversation'
 import { AssistantMarkdown } from '../../AssistantMarkdown'
@@ -33,11 +34,12 @@ function useOpenPlan(
 
 function usePlanAcceptance(
   conversationId: string,
-  proposalId: string
+  proposalId: string,
+  onError?: ReportError
 ): { accept: () => void; busy: boolean; feedback: React.ReactNode } {
   const openConversation = useOpenConversation()
   const [opened, setOpened] = useState(false)
-  const { busy, error, run } = useConversationAction()
+  const { busy, error, run } = useConversationAction(onError)
   const accept = async (): Promise<void> => {
     if (busy) return
     const reply = await run({ action: 'acceptPlan', conversationId, proposalId })
@@ -56,7 +58,7 @@ function usePlanAcceptance(
             onClose={() => setOpened(false)}
           />
         )}
-        {error && (
+        {error && !onError && (
           <Text role="alert" className="text-danger">
             {error}
           </Text>
@@ -149,13 +151,15 @@ function PlanActionButtons({
 
 export function PlanActionGroup({
   conversation,
-  proposalId
+  proposalId,
+  onError
 }: {
   conversation: Conversation
   proposalId: string
+  onError: ReportError
 }): React.JSX.Element {
   const open = useOpenPlan(conversation, proposalId)
-  const { accept, busy, feedback } = usePlanAcceptance(conversation.id, proposalId)
+  const { accept, busy, feedback } = usePlanAcceptance(conversation.id, proposalId, onError)
   return (
     <Stack align="center" gap="xs" className="py-2">
       {feedback}

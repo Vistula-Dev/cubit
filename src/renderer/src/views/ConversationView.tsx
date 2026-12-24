@@ -131,13 +131,19 @@ const stages: Partial<Record<Conversation['purpose'], ConversationStage>> = {
   review: 'review'
 }
 
-/** Provider statuses, checked again when a Conversation opens so its models are current. */
-function useCheckedProviders(): ReturnType<typeof useProviderStatuses> {
+/**
+ * Provider statuses, checked again when a Conversation opens so its models are current. A Turn that
+ * starts clears why that check failed.
+ */
+function useCheckedProviders(active: boolean): ReturnType<typeof useProviderStatuses> {
   const providers = useProviderStatuses()
-  const { send } = providers
+  const { send, clearError } = providers
   useEffect(() => {
     for (const id of providerIds) void send({ action: 'refresh', id })
   }, [send])
+  useEffect(() => {
+    if (active) clearError()
+  }, [active, clearError])
   return providers
 }
 
@@ -155,7 +161,7 @@ export default function ConversationView({
   const controller = useConversation(project?.id, conversationId, onConversationChange)
   const { active, conversation, target, send } = controller
   const { show } = useSupportingPanel()
-  const { statuses, error: providerError } = useCheckedProviders()
+  const { statuses, error: providerError } = useCheckedProviders(active)
   const { workItem } = useLiveConversation(conversation)
   const targets = useMemo(() => availableModelTargets(statuses), [statuses])
   const stage = (conversation && stages[conversation.purpose]) ?? 'planning'
@@ -170,7 +176,6 @@ export default function ConversationView({
     active ||
     Boolean(workItem && isPlanningEstimatePending(workItem)) ||
     (stage === 'review' && run?.status === 'starting')
-  const error = controller.error ?? providerError
 
   return (
     <main className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col">
@@ -198,7 +203,6 @@ export default function ConversationView({
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
           {active ? 'The agent is streaming a response.' : 'The agent is not streaming.'}
         </Text>
-        {error && <Text role="alert">{error}</Text>}
       </ConversationScrollArea>
       <section
         aria-label="Message composer"
@@ -212,6 +216,7 @@ export default function ConversationView({
             modelBlocked={modelBlocked}
             planningBlocked={planningBlocked}
             send={send}
+            onError={controller.reportError}
             onRestartMethod={() => void controller.restartMethod()}
           />
         )}
@@ -229,6 +234,8 @@ export default function ConversationView({
           target={target}
           targets={targets}
           onTarget={controller.selectTarget}
+          error={controller.error ?? providerError}
+          onError={controller.reportError}
           onSend={send}
           onStop={controller.stop}
           onPreviewAttachment={(attachment) =>

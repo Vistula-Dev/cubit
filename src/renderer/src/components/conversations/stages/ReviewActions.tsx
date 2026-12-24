@@ -5,6 +5,7 @@ import { ArrowRightIcon, GitPullRequestIcon } from '@phosphor-icons/react'
 import type { Conversation } from '../../../../../shared/conversations'
 import type { WorkItemData } from '../../../../../shared/projects'
 import { getWorkItemLifecycle } from '../../../../../shared/workItems/workItemLifecycle'
+import type { ReportError } from '../useConversation'
 import { useConversationAction, type ConversationActionState } from '../useConversationAction'
 import { ConversationActionGroup } from './ConversationActionGroup'
 import { GitHubPullRequestPanel } from '../../../integrations/github/GitHubWorkItem'
@@ -114,13 +115,15 @@ function ReviewCompletion({
 export function ReviewActions({
   conversation,
   workItem,
-  active
+  active,
+  onError
 }: {
   conversation: Conversation
   workItem: WorkItemData
   active: boolean
+  onError: ReportError
 }): React.JSX.Element | null {
-  const action = useConversationAction()
+  const action = useConversationAction(onError)
   if (getWorkItemLifecycle(workItem.timeline, workItem.implementationRuns) !== 'review') return null
   return (
     <Stack align="center" gap="xs" className="py-2">
@@ -130,11 +133,6 @@ export function ReviewActions({
         active={active}
         action={action}
       />
-      {action.error && (
-        <Text role="alert" className="text-danger">
-          {action.error}
-        </Text>
-      )}
     </Stack>
   )
 }

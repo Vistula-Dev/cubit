@@ -1,6 +1,7 @@
 import type { ConversationModelTarget } from '../../../../../shared/modelTargets'
 import { replyError } from '../../../../../shared/actionReply'
 import { useWorkbenchRecords } from '../../workbench/workbenchRecordsContext'
+import type { ReportError } from '../useConversation'
 import { useConversationAction } from '../useConversationAction'
 import { StartReviewModal } from './StartReviewModal'
 import { useOpenConversation } from '../conversationNavigationContext'
@@ -21,6 +22,7 @@ interface ImplementationActionsProps {
   conversation: Conversation
   onOpenDiff: (diff: string) => void
   modelBlocked: boolean
+  onError: ReportError
 }
 
 interface ImplementationChanges {
@@ -56,10 +58,15 @@ function useImplementationChanges({ id, turns }: Conversation): {
   return { changes, error, clear: () => setChanges(null) }
 }
 
-function useImplementationActions(conversation: Conversation): {
+function useImplementationActions(
+  conversation: Conversation,
+  onError: ReportError
+): {
   active: boolean
   busy: boolean
-  error: string | null
+  changesError: string | null
+  /** Shown in the dialog that starts the Review. */
+  reviewError: string | null
   changes: ImplementationChanges | null
   finish: (target?: ConversationModelTarget) => Promise<boolean>
   resume: () => Promise<void>
@@ -68,14 +75,17 @@ function useImplementationActions(conversation: Conversation): {
   const openConversation = useOpenConversation()
   const { conversations } = useWorkbenchRecords()
   const { changes, error: changesError, clear } = useImplementationChanges(conversation)
-  const { busy, error, run } = useConversationAction()
+  const action = useConversationAction(onError)
+  const reviewStart = useConversationAction()
   const conversationId = conversation.id
   return {
     active: isConversationTurnActive(conversation.turns.at(-1)),
-    busy,
-    error: error ?? changesError,
+    busy: action.busy || reviewStart.busy,
+    changesError,
+    reviewError: reviewStart.error,
     changes,
     finish: async (target) => {
+      const { run } = target ? reviewStart : action
       const reply = await run({ action: 'finishImplementation', conversationId, target })
       if (!reply) return false
       clear()
@@ -83,7 +93,7 @@ function useImplementationActions(conversation: Conversation): {
       return true
     },
     resume: async () => {
-      if (await run({ action: 'retryImplementation', conversationId })) clear()
+      if (await action.run({ action: 'retryImplementation', conversationId })) clear()
     },
     review: conversations.find(
       ({ purpose, workItemId }) => purpose === 'review' && workItemId === conversation.workItemId
@@ -132,7 +142,7 @@ function ImplementationButtons({
         <StartReviewModal
           initialTarget={conversation.target}
           busy={busy}
-          error={controls.error}
+          error={controls.reviewError}
           onClose={() => setModal(false)}
           onConfirm={async (target) => {
             if (await finish(target)) setModal(false)
@@ -144,7 +154,7 @@ function ImplementationButtons({
 }
 
 export function ImplementationActions(props: ImplementationActionsProps): React.JSX.Element {
-  const controls = useImplementationActions(props.conversation)
+  const controls = useImplementationActions(props.conversation, props.onError)
   return (
     <Stack align="center" gap="xs" className="py-2">
       <ImplementationButtons {...props} controls={controls} />
@@ -154,9 +164,9 @@ export function ImplementationActions(props: ImplementationActionsProps): React.
         ['failed', 'interrupted'].includes(props.conversation.turns.at(-1)?.status ?? '') && (
           <RetryConversationButton label="Retry" disabled={controls.busy} retry={controls.resume} />
         )}
-      {controls.error && (
+      {controls.changesError && (
         <Text role="alert" className="text-danger">
-          {controls.error}
+          {controls.changesError}
         </Text>
       )}
     </Stack>
