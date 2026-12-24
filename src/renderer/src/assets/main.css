@@ -304,7 +304,7 @@ body {
   list-style-type: decimal;
 }
 
-.assistant-markdown pre,
+.assistant-markdown .code-block,
 .assistant-markdown code {
   background: var(--color-background-secondary);
   border-radius: var(--mantine-radius-sm);
@@ -314,7 +314,12 @@ body {
   padding: 0 var(--mantine-spacing-xs);
 }
 
+.assistant-markdown .code-block {
+  @apply flex items-start;
+}
+
 .assistant-markdown pre {
+  @apply min-w-0 flex-1;
   overflow-x: auto;
   padding: var(--mantine-spacing-sm);
 }

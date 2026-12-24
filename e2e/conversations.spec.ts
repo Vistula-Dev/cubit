@@ -224,6 +224,56 @@ test('Conversation displays streamed text before completion and formats the fina
   expect(reducedMotionAnimation).toBe('none')
 })
 
+test('code blocks copy their exact code while a response streams', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 1200))
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await composer.fill('CODE_BLOCK MENU_WAIT')
+  await composer.press('Enter')
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  const code = messages.locator('pre')
+  // One button for the block and none for the inline code.
+  const copy = messages.getByRole('button', { name: 'Copy code', exact: true })
+  await expect(messages.locator('code')).toHaveCount(2)
+  await expect(copy).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+
+  await expect(copy).toHaveCSS('opacity', '0')
+  await code.hover()
+  await expect(copy).toHaveCSS('opacity', '1')
+  const before = (await copy.boundingBox())!
+  const codeBox = (await code.boundingBox())!
+  expect(before.x).toBeGreaterThanOrEqual(codeBox.x + codeBox.width)
+  expect(
+    await code.evaluate((element) => {
+      element.scrollLeft = 200
+      return element.scrollLeft
+    })
+  ).toBe(200)
+  expect(await copy.boundingBox()).toEqual(before)
+
+  const source = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80)}')\n}`
+  const clipboard = (): Promise<string> =>
+    app!.evaluate(({ clipboard }) => clipboard.readText().replaceAll('\r\n', '\n'))
+  await copy.click()
+  await expect.poll(clipboard).toBe(source)
+
+  await app!.evaluate(({ clipboard }) => clipboard.clear())
+  await composer.focus()
+  await page.mouse.move(0, 0)
+  await expect(copy).toHaveCSS('opacity', '0')
+  await copy.focus()
+  await expect(copy).toHaveCSS('opacity', '1')
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/copy-code.png') })
+  await copy.press('Enter')
+  await expect.poll(clipboard).toBe(source)
+})
+
 test('Conversation sends with the keyboard', async () => {
   await createProject()
   await page
