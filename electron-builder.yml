@@ -32,10 +32,9 @@ linux:
     - AppImage
     - deb
   category: Utility
-# The source repository is private, so installed apps read updates from a public releases-only repository.
 publish:
   provider: github
   owner: Vistula-Dev
-  repo: cubit-releases
+  repo: cubit
 electronDownload:
   mirror: https://npmmirror.com/mirrors/electron/
