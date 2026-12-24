@@ -77,15 +77,17 @@ function useScrollToSource(
 
 function ConversationTurns({
   conversation,
+  turns,
+  sentAt,
   workItem,
   source,
   onSaveFinding,
   onPermission
-}: Pick<ConversationViewProps, 'source' | 'onSaveFinding'> & {
-  conversation: Conversation | null
-  workItem: WorkItem | null
-  onPermission: ConversationController['respondToPermission']
-}): React.JSX.Element {
+}: Pick<ConversationViewProps, 'source' | 'onSaveFinding'> &
+  Pick<ConversationController, 'conversation' | 'turns' | 'sentAt'> & {
+    workItem: WorkItem | null
+    onPermission: ConversationController['respondToPermission']
+  }): React.JSX.Element {
   const { show } = useSupportingPanel()
   const container = useScrollToSource(source, conversation)
   const conversationId = conversation?.id
@@ -116,19 +118,22 @@ function ConversationTurns({
   )
   return (
     <Stack aria-live="polite" ref={container}>
-      {conversation?.turns.map((turn) => (
+      {turns.map((turn, index) => (
         <div
           key={turn.id}
           data-turn-id={turn.id}
           className={isConversationTurnActive(turn) ? undefined : 'completed-turn'}
         >
           <TurnView
-            conversation={workItem ? conversation : undefined}
-            conversationId={conversation.id}
-            streamRevision={isConversationTurnActive(turn) ? (conversation.streamRevision ?? 0) : 0}
+            conversation={(workItem && conversation) || undefined}
+            conversationId={conversationId ?? ''}
+            streamRevision={
+              isConversationTurnActive(turn) ? (conversation?.streamRevision ?? 0) : 0
+            }
             onPermission={onPermission}
             onOpenDiff={openDiff}
-            onOpenAttachment={openAttachment}
+            onOpenAttachment={conversation?.turns.includes(turn) ? openAttachment : undefined}
+            sentAt={index === turns.length - 1 ? sentAt : undefined}
             turn={turn}
             onSaveFinding={onSaveFinding}
             sourceMessageId={source?.turnId === turn.id ? source.messageId : undefined}
@@ -172,7 +177,8 @@ export default function ConversationView({
   source
 }: ConversationViewProps): React.JSX.Element {
   const controller = useConversation(project?.id, conversationId, onConversationChange)
-  const { active, conversation, target, send } = controller
+  const { active, conversation, turns, target, send } = controller
+  const starting = turns.at(-1)?.status === 'starting'
   const { show } = useSupportingPanel()
   const { statuses, error: providerError } = useCheckedProviders(active)
   const { workItem } = useLiveConversation(conversation)
@@ -208,13 +214,19 @@ export default function ConversationView({
         {workItem && stage === 'review' && <ReviewChecks timeline={workItem.timeline} />}
         <ConversationTurns
           conversation={conversation}
+          turns={turns}
+          sentAt={controller.sentAt}
           workItem={workItem}
           source={source}
           onSaveFinding={onSaveFinding}
           onPermission={controller.respondToPermission}
         />
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
-          {active ? 'The agent is streaming a response.' : 'The agent is not streaming.'}
+          {starting
+            ? 'The agent is starting.'
+            : active
+              ? 'The agent is streaming a response.'
+              : 'The agent is not streaming.'}
         </Text>
       </ConversationScrollArea>
       <section

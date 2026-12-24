@@ -7,6 +7,12 @@
       "targetIssue": "#106",
       "description": "Initial minified renderer JS entry bundle"
     },
+    "rendererStartupJs": {
+      "maxBytes": 2600000,
+      "targetBytes": 2600000,
+      "targetIssue": "#106",
+      "description": "Renderer entry and every chunk it imports statically"
+    },
     "rendererEntryCss": {
       "maxBytes": 380000,
       "targetBytes": 300000,

@@ -145,6 +145,12 @@ export function WorkbenchTabPane({
           onWheelCapture={takeControl}
           onTouchMoveCapture={takeControl}
           onKeyDownCapture={takeControl}
+          onKeyUpCapture={(event) => {
+            // Tab pressed outside the pane may have scrolled it to the field it focused.
+            if (event.key !== 'Tab') return
+            takeControl()
+            controls.setValue('scrollTop', event.currentTarget.scrollTop)
+          }}
           hidden={!active}
           id={`panel-${tab.id}${inner ? '-inner' : ''}`}
           ref={pane}

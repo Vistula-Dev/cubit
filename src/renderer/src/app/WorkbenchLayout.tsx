@@ -1,8 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { globalTerminalCommand } from '../components/terminal/terminalShortcuts'
 import { useTerminalShells } from '../components/terminal/useTerminalShells'
 import { useWorkbenchCommands } from '../components/workbench/useWorkbenchCommands'
 import { workbenchCommands } from '../components/workbench/WorkbenchCommands'
-import { isMac } from '../utils/platform'
 import type { TerminalScope } from '../../../shared/terminal'
 import {
   SupportingPanelContext,
@@ -34,18 +34,11 @@ function TerminalBootstrap({
   useEffect(() => {
     const handle = (event: KeyboardEvent): void => {
       if (!scope || event.altKey) return
-      const toggle =
-        !event.shiftKey &&
-        ((event.code === 'Backquote' && event.ctrlKey && !event.metaKey) ||
-          (event.code === 'KeyJ' &&
-            (isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)))
-      const create =
-        event.shiftKey && event.code === 'Backquote' && (event.ctrlKey || event.metaKey)
-      if (!toggle && !create) return
+      const command = globalTerminalCommand(event)
+      if (!command) return
       event.preventDefault()
       event.stopImmediatePropagation()
-      if (!(event.repeat && toggle))
-        workbenchCommands.execute(toggle ? 'view.terminal' : 'terminal.new')
+      if (!(event.repeat && command === 'view.terminal')) workbenchCommands.execute(command)
     }
     window.addEventListener('keydown', handle, true)
     return () => window.removeEventListener('keydown', handle, true)

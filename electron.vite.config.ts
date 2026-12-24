@@ -40,6 +40,8 @@ export default defineConfig({
   renderer: {
     build: {
       minify: 'esbuild',
+      // The content security policy blocks fonts inlined as data URLs.
+      assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined),
       rollupOptions: {
         output: {
           manualChunks(id) {

@@ -4,7 +4,7 @@ import rehypeRaw from 'rehype-raw'
 import rehypeSanitize from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 
-/** Loaded on demand by the paste handler and the lazy task-source view. */
+/** Loaded on demand by editors that format pasted Markdown and the lazy task-source view. */
 export function markdownToHtml(markdown: string): string {
   return renderToStaticMarkup(
     <ReactMarkdown rehypePlugins={[rehypeRaw, rehypeSanitize]} remarkPlugins={[remarkGfm]}>

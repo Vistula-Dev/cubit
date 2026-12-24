@@ -1,6 +1,6 @@
 import { ActionIcon, Stack } from '@mantine/core'
 import { ArrowDownIcon } from '@phosphor-icons/react'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 import { savedFlag } from '../../utils/savedValues'
 import { useTabActive, useTabValue } from '../workbench/tabContext'
@@ -34,6 +34,16 @@ export function ConversationScrollArea({
     if (active && scroll.current && !awayFromBottom)
       scroll.current.scrollTop = scroll.current.scrollHeight
   }, [active, awayFromBottom, followKey])
+  const [measured, setMeasured] = useState(false)
+  const loaded = !!followKey
+  // Off-screen turns may skip rendering only once the browser has remembered their real heights.
+  useEffect(() => {
+    if (!active || !loaded) return
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setMeasured(true))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [active, loaded])
   useEffect(() => {
     if (!active || !scroll.current || !content.current) return
     const viewport = scroll.current
@@ -58,7 +68,7 @@ export function ConversationScrollArea({
         ref={scroll}
         role="region"
       >
-        <Stack className="shrink-0" ref={content}>
+        <Stack className={`shrink-0 ${measured ? 'measured-turns' : ''}`} ref={content}>
           {children}
         </Stack>
       </Stack>

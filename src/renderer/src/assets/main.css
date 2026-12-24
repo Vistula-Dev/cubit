@@ -411,8 +411,12 @@ body {
   }
 }
 
-.completed-turn,
+[data-turn-id],
+.diff-file {
+  contain-intrinsic-size: auto 240px;
+}
+
+.measured-turns .completed-turn,
 .diff-file {
   content-visibility: auto;
-  contain-intrinsic-size: auto 240px;
 }

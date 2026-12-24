@@ -11,6 +11,8 @@ export interface MessageDraft {
   save: (html: string) => void
   /** Empties the message after it was sent or discarded. */
   clear: () => void
+  /** Empties the message to send it. The returned function puts it back before any newer text. */
+  take: () => () => void
 }
 
 function makeMessageGuard(
@@ -34,7 +36,7 @@ function makeMessageGuard(
 }
 
 /** The text of the message being written, kept with its tab and guarded against being lost. */
-export function useMessageDraft({ items, queue }: MessageAttachments): MessageDraft {
+export function useMessageDraft({ items, queue, restore }: MessageAttachments): MessageDraft {
   const tab = useContext(TabContext)
   const [initialHtml] = useState(() => tab?.getDraft() ?? '')
   const editor = useRef<DescriptionEditorHandle>(null)
@@ -43,9 +45,21 @@ export function useMessageDraft({ items, queue }: MessageAttachments): MessageDr
     editor.current?.clear()
     queue.clear()
   }
+  const take = (): (() => void) => {
+    const html = getHtml()
+    const files = queue.getSnapshot()
+    clear()
+    return () => {
+      if (hasText(html)) {
+        if (editor.current) editor.current.prepend(html)
+        else tab?.setDraft(html + tab.getDraft())
+      }
+      if (files.length) restore(files)
+    }
+  }
   useEffect(
     () => tab?.registerGuard('message-draft', makeMessageGuard(items, editor, initialHtml, queue)),
     [tab, items, initialHtml, queue]
   )
-  return { editor, initialHtml, getHtml, save: (html) => tab?.setDraft(html), clear }
+  return { editor, initialHtml, getHtml, save: (html) => tab?.setDraft(html), clear, take }
 }

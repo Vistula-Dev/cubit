@@ -655,6 +655,112 @@ test('chat composer stays at the panel bottom while messages scroll and the term
     .toBeLessThanOrEqual(1)
 })
 
+test('a long conversation keeps its reading position across a restart', async () => {
+  await closeApp()
+  const projectId = randomUUID()
+  const now = new Date().toISOString()
+  const persistence = join(userData, 'persistence')
+  await mkdir(persistence, { recursive: true })
+  await writeFile(
+    join(persistence, 'app-state.json'),
+    JSON.stringify({
+      schemaVersion: PERSISTENCE_SCHEMA_VERSION,
+      ideas: [],
+      projects: [
+        {
+          id: projectId,
+          name: 'Long project',
+          description: '',
+          color: 'var(--color-foreground)',
+          repositoryLocation: process.cwd()
+        }
+      ],
+      workItems: [],
+      conversations: [
+        {
+          id: randomUUID(),
+          projectId,
+          title: 'Long history',
+          titleIsCustom: false,
+          turns: Array.from({ length: 10 }, (_, index) => {
+            const id = randomUUID()
+            return {
+              id,
+              messages: [
+                { id: randomUUID(), role: 'user', content: `Question ${index}`, createdAt: now },
+                {
+                  id: randomUUID(),
+                  role: 'assistant',
+                  content: `Answer ${index}\n\n`.repeat(60),
+                  createdAt: now
+                }
+              ],
+              activities: [],
+              attachmentNames: [],
+              attachmentMimeTypes: [],
+              status: 'completed',
+              error: null,
+              createdAt: now,
+              updatedAt: now
+            }
+          }),
+          selectedTurnId: null,
+          status: 'completed',
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          provider: { threadId: 'thread', turnId: 'turn' }
+        }
+      ]
+    })
+  )
+  await launchApp()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'Long project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  await page.getByRole('button', { name: 'Recent conversations' }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Long history' }).click()
+  const messages = (): Locator =>
+    page.getByRole('region', { name: 'Conversation messages', exact: true })
+  const top = (): Promise<number> => messages().evaluate((element) => element.scrollTop)
+  await expect(messages().locator('.measured-turns')).toBeAttached()
+  const offset = await messages().evaluate(
+    (element) => (element.scrollTop = Math.round(element.scrollHeight * 0.7))
+  )
+  expect(offset).toBeGreaterThan(5000)
+  await expect(page.getByRole('button', { name: 'Scroll to latest message' })).toBeVisible()
+  await expect.poll(top).toBe(offset)
+  await app!.close()
+  await launchApp()
+  await expect(messages().locator('.measured-turns')).toBeAttached()
+  await expect.poll(async () => Math.abs((await top()) - offset)).toBeLessThanOrEqual(1)
+})
+
+test('pasted Markdown is in the composer before the next key press', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await composer.click()
+  const paste = (): Promise<string> =>
+    composer.evaluate((element) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', '# Plan\n\n- step')
+      element.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })
+      )
+      return element.innerHTML
+    })
+  // A paste before the converter has loaded stays plain text, but is never delayed.
+  expect(await paste()).toContain('step')
+  await expect.poll(paste).toMatch(/<h1>Plan<\/h1>.*<li>/s)
+})
+
 test('file drag overlays only the composer input without shifting controls or reaching the editor', async () => {
   await createProject()
   await page
@@ -1756,4 +1862,110 @@ test('an unavailable provider shows one error until a Turn starts', async () => 
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
   await expect(conversationAlerts()).toHaveCount(0)
+})
+
+const agentStatus = (text: string): Locator => page.getByRole('status').getByText(text)
+const sentMessage = (text: string): Locator =>
+  page
+    .getByRole('region', { name: 'Conversation messages' })
+    .getByRole('paragraph')
+    .getByText(text, { exact: true })
+
+test('a sent message leaves the composer at once and shows that the agent is starting', async () => {
+  test.setTimeout(60_000)
+  await createAndOpenProject()
+  await restoreProjectConversation(page)
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('SLOW_START 13000')
+  await message.press('Enter')
+  await expect(sentMessage('SLOW_START 13000')).toHaveCount(1)
+  await expect(message).toHaveText('')
+  await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
+  await expect(agentStatus('The agent is starting.')).toBeAttached()
+  await message.fill('Next message')
+  await expect(
+    page.getByText('Still starting. This can take a while.', { exact: true })
+  ).toBeVisible({ timeout: 13_000 })
+  await expect(page.getByText(/^0min 1\ds$/)).toBeVisible()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible({
+    timeout: 15_000
+  })
+  await expect(page.getByText(/^(Starting agent|Still starting)/)).toHaveCount(0)
+  await expect(sentMessage('SLOW_START 13000')).toHaveCount(1)
+  await expect(message).toHaveText('Next message')
+  await expect(agentStatus('The agent is not streaming.')).toBeAttached()
+
+  // The Turn of an existing Conversation arrives while the agent is still starting.
+  await message.fill('SLOW_START 3000')
+  await message.press('Enter')
+  await expect(message).toHaveText('')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
+  await expect(page.getByText('Retained response', { exact: true })).toHaveCount(2)
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
+})
+
+test('a message that could not be sent returns to the composer before newer text', async () => {
+  await createProject(await createRepository())
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await restoreProjectConversation(page)
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  const attachment = page.locator('.conversation-composer').getByText('note.txt')
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'note.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('note')
+  })
+  await expect(attachment).toBeVisible()
+
+  const repair = await breakRepository()
+  await message.fill('Before the Turn')
+  await message.press('Enter')
+  await expect(composerAlert()).toHaveCount(1)
+  await expect(message).toHaveText('Before the Turn')
+  await expect(attachment).toBeVisible()
+  await expect(sentMessage('Before the Turn')).toHaveCount(0)
+  await repair()
+
+  // The attached file paths end the prompt, so this start fails only without them.
+  await page.getByRole('button', { name: 'Remove note.txt', exact: true }).click()
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'pixel.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('image')
+  })
+  const image = page.locator('.conversation-composer').getByText('pixel.png')
+  await expect(image).toBeVisible()
+  await message.fill('SLOW_START 3000 THEN_FAIL')
+  await message.press('Enter')
+  await expect(message).toHaveText('')
+  await expect(image).toHaveCount(0)
+  await message.pressSequentially('Newer text')
+  await expect(composerAlert()).toHaveCount(1, { timeout: 10_000 })
+  await expect(message.locator('p')).toHaveText(['SLOW_START 3000 THEN_FAIL', 'Newer text'])
+  await expect(image).toBeVisible()
+  await message.pressSequentially(' continues')
+  await expect(message.locator('p')).toHaveText([
+    'SLOW_START 3000 THEN_FAIL',
+    'Newer text continues'
+  ])
+})
+
+test('an Idea discussion shows that the agent is starting', async () => {
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Slow idea')
+  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Check slow starts')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('SLOW_START 3000')
+  await message.press('Enter')
+  await expect(message).toHaveText('')
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
+  await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
+  await expect(sentMessage('Retained response')).toBeVisible({ timeout: 10_000 })
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
 })

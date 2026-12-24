@@ -2,7 +2,7 @@ import { useEditor, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
 import { registerRichEditor } from '../workbench/useWorkbenchEditing'
-import { handleSendKey, pasteMarkdown } from './editorEvents'
+import { handleSendKey, loadMarkdownPaste, pasteMarkdown } from './editorEvents'
 import { handleMarkdownTextInput } from './MarkdownTextInput'
 import { SkillMention } from './SkillMention'
 import type { SkillContext } from './useConversationSkills'
@@ -10,6 +10,8 @@ import type { SkillContext } from './useConversationSkills'
 export interface DescriptionEditorHandle {
   getHTML: () => string
   clear: () => void
+  /** Puts content before what was written, without moving the cursor. */
+  prepend: (html: string) => void
 }
 
 export interface DescriptionEditorOptions {
@@ -73,6 +75,10 @@ export function useDescriptionEditor({
     shouldRerenderOnTransaction: !hideToolbar
   })
 
+  useEffect(() => {
+    if (parseMarkdownPaste) void loadMarkdownPaste()
+  }, [parseMarkdownPaste])
+
   useEffect(() => (editor ? registerRichEditor(editor) : undefined), [editor])
 
   useImperativeHandle(
@@ -81,6 +87,10 @@ export function useDescriptionEditor({
       getHTML: () => editor?.getHTML() ?? editorContent.current,
       clear: () => {
         editor?.commands.clearContent()
+      },
+      prepend: (html) => {
+        if (editor?.isEmpty) editor.commands.setContent(html, { emitUpdate: true })
+        else editor?.commands.insertContentAt(0, html, { updateSelection: false })
       }
     }),
     [editor]

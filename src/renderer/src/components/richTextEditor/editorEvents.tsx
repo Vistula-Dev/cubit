@@ -29,32 +29,23 @@ export function handleSendKey(
   return true
 }
 
+let markdownToHtml: ((markdown: string) => string) | null = null
+
+/** Loads the converter ahead of a paste, which must be inserted before the next key press. */
+export async function loadMarkdownPaste(): Promise<void> {
+  try {
+    ;({ markdownToHtml } = await import('./markdownToHtml'))
+  } catch {
+    // Pastes stay plain text.
+  }
+}
+
 /** Inserts pasted Markdown as formatted text. Answers whether the paste was used. */
 export function pasteMarkdown(editor: Editor | null, clipboard: DataTransfer | null): boolean {
   if (clipboard?.files.length) return false
   const value = clipboard?.getData('text/plain')
   if (!value || !markdownSyntax.test(value)) return false
-  if (!editor) return false
-  let bookmark = editor.state.selection.getBookmark()
-  const update = ({
-    transaction
-  }: {
-    transaction: import('@tiptap/pm/state').Transaction
-  }): void => {
-    bookmark = bookmark.map(transaction.mapping)
-  }
-  editor.on('transaction', update)
-  void import('./markdownToHtml')
-    .then(({ markdownToHtml }) => markdownToHtml(value))
-    .catch(() => null)
-    .then((html) => {
-      editor.off('transaction', update)
-      if (editor.isDestroyed) return
-      const selection = bookmark.resolve(editor.state.doc)
-      editor.commands.insertContentAt(
-        { from: selection.from, to: selection.to },
-        html ?? { type: 'text', text: value }
-      )
-    })
-  return true
+  // Until the converter has loaded, the editor pastes the plain text itself.
+  if (!editor || !markdownToHtml) return false
+  return editor.commands.insertContent(markdownToHtml(value))
 }

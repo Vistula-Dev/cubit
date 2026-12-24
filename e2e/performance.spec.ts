@@ -96,12 +96,15 @@ test('runtime performance telemetry and core user interactions stay within budge
     const loaded = await Promise.all(
       families.map(async (family) => (await document.fonts.load(`16px "${family}"`)).length > 0)
     )
+    const faces = await Promise.allSettled([...document.fonts].map((face) => face.load()))
+    const blocked = faces.filter(({ status }) => status === 'rejected').length
     const remoteFonts = window.performance
       .getEntriesByType('resource')
       .some(({ name }) => /fonts\.(googleapis|gstatic)\.com/.test(name))
-    return { loaded, remoteFonts }
+    return { loaded, blocked, remoteFonts }
   })
   expect(fontResults.loaded).toEqual([true, true, true, true])
+  expect(fontResults.blocked).toBe(0)
   expect(fontResults.remoteFonts).toBe(false)
 
   // 2. Tab switching latency (warm up once after reload so steady-state switching is measured)

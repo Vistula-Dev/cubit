@@ -44,8 +44,18 @@ const budgets = (
 ).bundles
 const assetsDir = join(outDir, 'renderer', 'assets')
 
-const artifacts: Record<string, string | null> = {
+/** The entry script and its static imports, which Vite lists as module preloads. */
+function findStartupScripts(): string[] {
+  const page = join(outDir, 'renderer', 'index.html')
+  if (!existsSync(page)) return []
+  return [...readFileSync(page, 'utf8').matchAll(/(?:src|href)="\.\/assets\/([^"]+\.js)"/g)].map(
+    ([, name]) => join(assetsDir, name)
+  )
+}
+
+const artifacts: Record<string, string | string[] | null> = {
   rendererEntryJs: findMatchingFile(assetsDir, 'index-', '.js'),
+  rendererStartupJs: findStartupScripts(),
   rendererEntryCss: findMatchingFile(assetsDir, 'index-', '.css'),
   preloadJs: join(outDir, 'preload', 'index.js'),
   mainJs: join(outDir, 'main', 'index.js'),
@@ -56,8 +66,8 @@ const results: BundleResult[] = []
 let failed = false
 
 for (const [key, budget] of Object.entries(budgets)) {
-  const filePath = artifacts[key]
-  if (!filePath || !existsSync(filePath)) {
+  const files = [artifacts[key] ?? []].flat()
+  if (!files.length || !files.every((file) => existsSync(file))) {
     failed = true
     results.push({
       artifact: key,
@@ -69,7 +79,7 @@ for (const [key, budget] of Object.entries(budgets)) {
     })
     continue
   }
-  const actualBytes = statSync(filePath).size
+  const actualBytes = files.reduce((sum, file) => sum + statSync(file).size, 0)
   const ok = actualBytes <= budget.maxBytes
   if (!ok) failed = true
   results.push({
