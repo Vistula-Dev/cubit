@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +13,12 @@ import {
   loginStartSchema,
   modelsPageSchema
 } from '../../../src/main/providers/runtimeMessages.ts'
+import { RuntimeConversation } from '../../../src/main/conversations/RuntimeConversation.ts'
 import { OwnedProcess } from '../../../src/main/providers/OwnedProcess.ts'
+import { git } from '../../../src/main/repository/git.ts'
+import { isInsideWorkspace } from '../../../src/main/repository/isInsideWorkspace.ts'
+import { waitFor } from '../../support/waitFor.ts'
+import { startFakeCodex } from '../../support/startFakeCodex.ts'
 import { openProviderStore } from '../../support/providerStore.ts'
 import { AgentRunSlot } from '../../../src/main/AgentRunSlot.ts'
 import { ProviderManager } from '../../../src/main/providers/ProviderManager.ts'
@@ -263,6 +269,41 @@ test('stopping a runtime also terminates its child processes', async () => {
         /* Already stopped. */
       }
     }
+  }
+})
+
+test('Codex reaches the network only in writing Turns that ask first or never ask', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'cubit-codex-network-'))
+  const process = startFakeCodex('sandboxPolicy', cwd)
+  try {
+    await process.initialize(AbortSignal.timeout(10_000))
+    for (const [permission, type, networkAccess] of [
+      ['restricted', 'readOnly', false],
+      ['alwaysAsk', 'workspaceWrite', true],
+      ['allowSafe', 'workspaceWrite', false],
+      ['allowAll', 'workspaceWrite', true]
+    ] as const) {
+      const conversation = new RuntimeConversation(null, () => {})
+      await conversation.send({
+        prompt: 'Work',
+        cwd,
+        connect: async () => ({ process }),
+        permission
+      })
+      await waitFor(() => conversation.projection().turns.at(-1)?.status === 'completed')
+      const { policy, config } = JSON.parse(conversation.projection().turns.at(-1)!.assistantText)
+      assert.equal(policy.type, type, permission)
+      assert.equal(policy.networkAccess, networkAccess, permission)
+      const caches: string[] = Object.values(config.shell_environment_policy.set)
+      assert.ok(caches.every((path) => isInsideWorkspace(cwd, path)))
+      if (type === 'readOnly') assert.equal(existsSync(join(cwd, '.cubit-cache')), false)
+      else await writeFile(join(config.shell_environment_policy.set.TEMP, 'package.json'), '{}')
+    }
+    await git(cwd, ['init'])
+    assert.equal(await git(cwd, ['status', '--porcelain', '--untracked-files=all']), '')
+  } finally {
+    await process.stop()
+    await rm(cwd, { recursive: true, force: true })
   }
 })
 
