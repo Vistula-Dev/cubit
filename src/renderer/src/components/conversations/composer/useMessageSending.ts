@@ -1,14 +1,13 @@
 import { useRef, useState } from 'react'
 import type { ConversationPermission } from '../../../../../shared/conversations'
 import { convertHtmlToMarkdown } from '../../../utils/convertHtmlToMarkdown'
-import type { SendMessage } from '../useConversation'
+import type { ReportError, SendMessage } from '../useConversation'
 import type { MessageAttachments } from './useMessageAttachments'
 import type { MessageBranch } from './useMessageBranch'
 import type { MessageDraft } from './useMessageDraft'
 
 export interface MessageSending {
   sending: boolean
-  error: string | null
   /** The branch the user must agree to before the message is sent. */
   confirming: string | null
   send: () => Promise<void>
@@ -24,7 +23,8 @@ export function useMessageSending({
   files,
   git,
   permission,
-  onSend
+  onSend,
+  onError
 }: {
   /** The Conversation does not accept a message now. */
   unavailable: boolean
@@ -32,12 +32,13 @@ export function useMessageSending({
   files: MessageAttachments
   git: MessageBranch | null
   permission: ConversationPermission
+  /** Reports its own failures, so only the failures before it are reported here. */
   onSend: SendMessage
+  onError: ReportError
 }): MessageSending {
   // A second shortcut press can arrive before the sending state is drawn.
   const inFlight = useRef(false)
   const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
   const unowned = git?.unowned ?? null
 
@@ -55,10 +56,9 @@ export function useMessageSending({
         confirmUnownedBranch: !!unowned,
         attachments: files.ready
       })
-      setError(failure)
       if (!failure) draft.clear()
     } catch {
-      setError('Message could not be sent.')
+      onError('Message could not be sent.')
     } finally {
       inFlight.current = false
       setSending(false)
@@ -68,14 +68,13 @@ export function useMessageSending({
     if (unavailable || inFlight.current) return
     try {
       files.queue.add(Array.from(added), files.policy)
-      setError(null)
+      onError(null)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not attach file.')
+      onError(cause instanceof Error ? cause.message : 'Could not attach file.')
     }
   }
   return {
     sending,
-    error,
     confirming,
     send: () => submit(null),
     confirm: () => {

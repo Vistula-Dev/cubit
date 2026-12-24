@@ -52,7 +52,8 @@ function skillReference(name: string): string {
 }
 
 /** A Turn that starts with a skill must name each skill natively and in its text. */
-function requireNativeSkills({ prompt, params }: FakeTurn): void {
+function acceptTurn({ prompt, params }: FakeTurn): void {
+  if (prompt === 'FAIL_START') throw new FakeRefusal('Turn refused')
   if (!prompt.startsWith('$review')) return
   const names = prompt.includes('$docs') ? ['review', 'docs'] : ['review']
   const [review, ...others] = names.map(skillReference)
@@ -177,7 +178,7 @@ function runTurn(turn: FakeTurn): void {
     setTimeout(() => turn.delta(text), answer),
     setTimeout(() => {
       running.delete(turn.id)
-      turn.finish()
+      turn.finish(prompt === 'FAIL_TURN' ? 'failed' : 'completed')
     }, end)
   ]
   if (prompt === 'WEB_CITATIONS')
@@ -239,7 +240,7 @@ serveFakeCodex({
     })),
   startThread: openThread,
   resumeThread: openThread,
-  acceptTurn: requireNativeSkills,
+  acceptTurn,
   runTurn,
   interruptTurn({ turnId }) {
     const interrupted = running.get(turnId)

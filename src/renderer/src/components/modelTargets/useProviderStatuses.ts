@@ -8,6 +8,8 @@ export interface ProviderStatuses {
   error: string | null
   /** Sends a provider request and shows the statuses and error it returns. */
   send: (request: ProviderRequest) => Promise<void>
+  /** Forgets the error of the last command. */
+  clearError: () => void
 }
 
 /** Polls provider status while enabled. The main process does not announce its changes. */
@@ -28,6 +30,7 @@ export function useProviderStatuses(enabled = true, pollMs = 1000): ProviderStat
     async (input: ProviderRequest): Promise<void> => setError(await request(input)),
     [request]
   )
+  const clearError = useCallback(() => setError(null), [])
   useEffect(() => {
     if (!enabled) return
     // A poll must not clear the error of the last command.
@@ -36,5 +39,5 @@ export function useProviderStatuses(enabled = true, pollMs = 1000): ProviderStat
     const timer = setInterval(poll, pollMs)
     return () => clearInterval(timer)
   }, [enabled, pollMs, request])
-  return { statuses, error: error ?? pollError, send }
+  return { statuses, error: error ?? pollError, send, clearError }
 }
