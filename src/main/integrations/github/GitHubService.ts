@@ -55,6 +55,7 @@ export class GitHubService {
         error: 'Another GitHub action is running. Wait for it to finish and retry.'
       }
     this.changing = true
+    this.client.forget()
     try {
       return await this.answer(request)
     } finally {

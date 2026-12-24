@@ -13,7 +13,7 @@ import { isLinkedTo } from '../taskSources/externalTask.ts'
 import { TaskSourceService } from '../taskSources/TaskSourceService.ts'
 import { GitHubIssuesCredentials } from './GitHubIssuesCredentials.ts'
 import { GitHubIssuesClient } from './GitHubIssuesClient.ts'
-import { GitHubClient, remoteRepositorySchema } from './GitHubClient.ts'
+import type { GitHubClient } from './GitHubClient.ts'
 import { gitHubRemotes } from '../../repository/git.ts'
 import { getWorkItemLifecycle } from '../../../shared/workItems/workItemLifecycle.ts'
 import { mappedTaskStatus } from '../../../shared/integrations/taskSources/externalTask.ts'
@@ -72,10 +72,7 @@ export class GitHubIssuesService {
     const remotes = await this.repositoryRemotes(project.repositoryLocation, false)
     const repositories: IssueRemote[] = []
     for (const remote of remotes) {
-      const repository = await this.github.api(
-        `/repos/${remote.owner}/${remote.repository}`,
-        remoteRepositorySchema
-      )
+      const repository = await this.github.repository(`/repos/${remote.owner}/${remote.repository}`)
       repositories.push({
         id: String(repository.id),
         name: `${repository.owner.login}/${repository.name}`,

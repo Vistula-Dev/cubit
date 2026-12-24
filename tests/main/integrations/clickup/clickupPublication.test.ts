@@ -270,6 +270,58 @@ test('preview publishes local Work Items once under repeated concurrent requests
   assert.equal(item.clickUpPublication?.state, 'published')
 })
 
+test('a batch checks its account, List and parent once and still refuses items that changed', async (t) => {
+  const f = await fixture()
+  const parent = await f.client.create('100', { name: 'Parent', description: '', parentId: null })
+  await f.persistence.update((state) => ({
+    ok: true,
+    value: {
+      ...state,
+      workItems: ['A', 'B', 'C'].map((name) => ({ ...state.workItems[0], id: randomUUID(), name }))
+    }
+  }))
+  const workItemIds = (await savedState(f.persistence)).workItems.map(({ id }) => id)
+  const preview = await f.service.request({
+    action: 'previewPublish',
+    projectId: f.projectId,
+    listId: '100',
+    workItemIds,
+    parentId: parent.id
+  })
+  assert.ok(preview.ok)
+  const checks = [
+    t.mock.method(f.client, 'account'),
+    t.mock.method(f.client, 'list'),
+    t.mock.method(f.client, 'task')
+  ]
+  const create = f.client.create.bind(f.client)
+  t.mock.method(f.client, 'create', async (...input: Parameters<typeof create>) => {
+    if (input[1].name === 'B')
+      await f.persistence.update((state) => ({
+        ok: true,
+        value: {
+          ...state,
+          workItems: state.workItems.map((item) =>
+            item.name === 'C' ? { ...item, description: 'Edited meanwhile' } : item
+          )
+        }
+      }))
+    return create(...input)
+  })
+  refused(
+    await f.service.request({ action: 'publish', previews: preview.publicationPreviews! }),
+    /Work Item or destination changed/
+  )
+  assert.deepEqual(
+    checks.map((check) => check.mock.callCount()),
+    [1, 1, 1]
+  )
+  assert.deepEqual(
+    (await savedState(f.persistence)).workItems.map((item) => item.clickUpPublication?.state),
+    ['published', 'published', undefined]
+  )
+})
+
 test('timeout after create reconciles across restart and ambiguous matches never create replacements', async () => {
   const f = await fixture()
   const reply = await f.service.request({

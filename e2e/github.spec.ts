@@ -911,11 +911,13 @@ test('GitHub branch status follows the remote branch in the main window and side
     if (!bound.ok) throw new Error(bound.error)
   })
   const { main, sidebar } = await branchViews()
-  const expectStatus = async (label: string): Promise<void> => {
-    await sidebar.getByRole('button', { name: 'Refresh branch status', exact: true }).click()
-    for (const view of [main, sidebar])
-      await expect(view.getByText(label, { exact: true })).toBeVisible()
-  }
+  // A refresh joins a check that is already running, which may have read the branch before it changed.
+  const expectStatus = (label: string): Promise<void> =>
+    expect(async () => {
+      await sidebar.getByRole('button', { name: 'Refresh branch status', exact: true }).click()
+      for (const view of [main, sidebar])
+        await expect(view.getByText(label, { exact: true })).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout: 10_000 })
   await expectStatus('Unpublished')
   for (const view of [main, sidebar])
     await expect(view.getByRole('button', { name: 'Publish branch', exact: true })).toBeDisabled()

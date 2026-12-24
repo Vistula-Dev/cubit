@@ -28,7 +28,7 @@ Edit the title, description, status, priority, assignees, and due date in one dr
 
 Edit approval is bound to the exact task/account/List association, so a stale editor cannot update a replacement link. A task/Project refresh only applies mappings in that scope. Mapped writes use the previously confirmed status as their baseline, retain conflicting/offline commands, and never run over another pending edit. Discarding a mapped command keeps the remote status for that lifecycle event.
 
-Reassignment retains local work and asks whether to keep working or archive locally; execution still revalidates assignment. Movement, inaccessible/deleted tasks, destination changes, and account disconnect preserve local records. Unlink requires confirmation, retains the old association and pending commands as history, and leaves local work available. Original account/destination identities cannot silently retarget.
+Reassignment retains local work and asks whether to keep working or archive locally; execution still revalidates assignment, at most once every 30 seconds for follow-up Turns on the same Work Item. Movement, inaccessible/deleted tasks, destination changes, and account disconnect preserve local records. Unlink requires confirmation, retains the old association and pending commands as history, and leaves local work available. Original account/destination identities cannot silently retarget.
 
 ## Publish, link, or import
 

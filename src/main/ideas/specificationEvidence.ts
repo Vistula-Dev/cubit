@@ -2,8 +2,8 @@ import { UserFacingError } from '../UserFacingError.ts'
 import { z } from 'zod'
 import {
   discussionMessages,
-  ideaPrompt,
   ideaPromptRetryReserveBytes,
+  ideaPromptStart,
   InvalidIdeaResponse,
   runIdeaPrompt,
   type DiscussionMessage,
@@ -121,11 +121,19 @@ function fragments(messages: DiscussionMessage[]): DiscussionMessage[] {
   })
 }
 
+function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value))
+}
+
 /** Fits items in the additional bytes available beyond an empty JSON array. */
-export function fitPromptItems<T>(items: readonly T[], availableBytes: number): T[] {
+export function fitPromptItems<T>(
+  items: readonly T[],
+  availableBytes: number,
+  measure: (item: T) => number = jsonBytes
+): T[] {
   const chosen: T[] = []
   for (const item of items) {
-    const bytes = Buffer.byteLength(JSON.stringify(item)) + (chosen.length ? 1 : 0)
+    const bytes = measure(item) + (chosen.length ? 1 : 0)
     if (bytes > availableBytes) continue
     chosen.push(item)
     availableBytes -= bytes
@@ -135,26 +143,36 @@ export function fitPromptItems<T>(items: readonly T[], availableBytes: number): 
 
 /** Fits a text prefix without splitting a Unicode code point or undercounting JSON escapes. */
 export function fitPromptText(text: string, availableBytes: number): string {
-  if (Buffer.byteLength(JSON.stringify(text)) - 2 <= availableBytes) return text
-  const prefix: string[] = []
+  let end = 0
   for (const character of text) {
-    const bytes = Buffer.byteLength(JSON.stringify(character)) - 2
-    if (bytes > availableBytes) break
-    prefix.push(character)
-    availableBytes -= bytes
+    availableBytes -= jsonCharacterBytes(character.codePointAt(0)!)
+    if (availableBytes < 0) break
+    end += character.length
   }
-  return prefix.join('')
+  return text.slice(0, end)
+}
+
+/** The UTF-8 bytes of a code point inside a JSON string. */
+function jsonCharacterBytes(code: number): number {
+  // Quotes, backslashes and \b \t \n \f \r have short escapes; other controls and lone surrogates are \uXXXX.
+  if (code === 0x22 || code === 0x5c) return 2
+  if (code < 0x20) return code >= 0x08 && code <= 0x0d && code !== 0x0b ? 2 : 6
+  if (code < 0x80) return 1
+  if (code < 0x800) return 2
+  if (code >= 0xd800 && code <= 0xdfff) return 6
+  return code < 0x10000 ? 3 : 4
 }
 
 /** Selects the ledger entries shown to a chunk: decisions before rejections, newest first. */
-function ledgerView(ledger: SpecificationEvidenceEntry[], limit: number): LedgerViewEntry[] {
-  const indexed = ledger.map((entry, index) => ({ id: index + 1, ...entry })).reverse()
+function ledgerView(ledger: Map<LedgerViewEntry, number>, limit: number): LedgerViewEntry[] {
+  const indexed = [...ledger.keys()].reverse()
   return fitPromptItems(
     [
       ...indexed.filter((entry) => entry.status !== 'rejected'),
       ...indexed.filter((entry) => entry.status === 'rejected')
     ],
-    limit
+    limit,
+    (entry) => ledger.get(entry)!
   ).sort((a, b) => a.id - b.id)
 }
 
@@ -184,32 +202,38 @@ export async function extractSpecificationEvidence(
   const originals = discussionMessages(input.conversations)
   if (!originals.length)
     throw new UserFacingError('Discuss your Idea before drafting a specification.')
-  const labels = new Map(
-    originals.map((message, index) => [JSON.stringify(message.source), `S${index + 1}`])
-  )
-  const label = (message: DiscussionMessage): string => labels.get(JSON.stringify(message.source))!
+  // Fragments share the source object of their message.
+  const labels = new Map(originals.map(({ source }, index) => [source, `S${index + 1}`]))
+  const label = (message: DiscussionMessage): string => labels.get(message.source)!
+  const labelled = (message: DiscussionMessage): object => ({ ...message, source: label(message) })
+  const start = ideaPromptStart(ledgerSchema, 'Update decision evidence', extractionInstructions)
+  const build = (view: LedgerViewEntry[], messages: DiscussionMessage[]): string =>
+    `${start}${JSON.stringify({ ledger: view, messages: messages.map(labelled) })}`
+  const emptyBytes = Buffer.byteLength(build([], []))
   const parts = fragments(originals)
-  let ledger: SpecificationEvidenceEntry[] = []
+  const ledger: SpecificationEvidenceEntry[] = []
+  /** The ledger as shown to the provider, with the size of each entry. */
+  const shownLedger = new Map<LedgerViewEntry, number>()
   const conflicts: Conflict[] = []
   let next = 0
   for (let chunk = 1; next < parts.length; chunk++) {
     const stage = `Evidence extraction, chunk ${chunk}`
-    const build = (view: LedgerViewEntry[], messages: DiscussionMessage[]): string =>
-      ideaPrompt(ledgerSchema, 'Update decision evidence', extractionInstructions, {
-        ledger: view,
-        messages: messages.map((message) => ({ ...message, source: label(message) }))
-      })
-    const view = ledgerView(ledger, Math.floor((budget - Buffer.byteLength(build([], []))) / 2))
-    const fits = (messages: DiscussionMessage[]): boolean =>
-      Buffer.byteLength(build(view, messages)) <= budget
-    const previous = parts[next - 1]
-    let messages: DiscussionMessage[] =
-      previous?.role === 'assistant' && parts[next].role === 'user'
-        ? [{ ...previous, contextOnly: true }]
-        : []
-    if (!fits([...messages, parts[next]])) messages = []
+    const view = ledgerView(shownLedger, Math.floor((budget - emptyBytes) / 2))
     requireBudget(build(view, [parts[next]]), budget, stage)
-    while (next < parts.length && fits([...messages, parts[next]])) messages.push(parts[next++])
+    const messages: DiscussionMessage[] = []
+    let remaining = budget - Buffer.byteLength(build(view, []))
+    const add = (message: DiscussionMessage, reserved = 0): boolean => {
+      const bytes = jsonBytes(labelled(message)) + (messages.length ? 1 : 0)
+      if (bytes + reserved > remaining) return false
+      messages.push(message)
+      remaining -= bytes
+      return true
+    }
+    const previous = parts[next - 1]
+    // The repeated message is left out if the next one would not fit after it and a comma.
+    if (previous?.role === 'assistant' && parts[next].role === 'user')
+      add({ ...previous, contextOnly: true }, jsonBytes(labelled(parts[next])) + 1)
+    while (next < parts.length && add(parts[next])) next++
     const shown = new Set(view.map((entry) => entry.id))
     const chunkSources = new Set(messages.filter((m) => !m.contextOnly).map(label))
     const allowed = new Set([...view.flatMap((entry) => entry.sources), ...messages.map(label)])
@@ -230,7 +254,11 @@ export async function extractSpecificationEvidence(
       }
     })
     conflicts.push(...result.conflicts)
-    ledger = [...ledger, ...qualifyEntries(result.entries, originals)]
+    for (const entry of qualifyEntries(result.entries, originals)) {
+      ledger.push(entry)
+      const shownEntry = { id: ledger.length, ...entry }
+      shownLedger.set(shownEntry, jsonBytes(shownEntry))
+    }
   }
   const all = [
     ...ledger,

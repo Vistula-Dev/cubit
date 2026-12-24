@@ -369,7 +369,7 @@ export class IdeaDeliveryService {
     await this.store.update((state) => {
       const current = activeIdea(state, idea.id)
       if (current.breakdowns?.find(({ id }) => id === proposal.id)?.batch) return state
-      if (JSON.stringify(current) !== JSON.stringify(idea))
+      if (current.updatedAt !== idea.updatedAt)
         throw new UserFacingError('The Idea changed. Review the current breakdown before creation.')
       if (!state.projects.some(({ id }) => id === projectId))
         throw new UserFacingError('Attach an available Project before creating Work Items.')
