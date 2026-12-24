@@ -1,8 +1,9 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
 import { activeTabId, workbenchGroups, type WorkbenchTab } from '../../models/workbenchTabs'
 import { SupportingPanelContext, type SupportingPanelControls } from './supportingPanelContext'
 import { TabContext, type TabControls } from './tabContext'
 import type { WorkbenchTabs } from './useWorkbenchTabs'
+import { usePaneScrollRestoration } from './usePaneScrollRestoration'
 
 function useTabSupportingPanel(active: boolean): SupportingPanelControls | null {
   const parent = useContext(SupportingPanelContext)
@@ -122,14 +123,10 @@ export function WorkbenchTabPane({
     (inner ? tabs.session.innerFocusedId === tab.id : tabs.session.innerFocusedId !== tab.id)
   const supportingPanel = useTabSupportingPanel(focused)
   const controls = useTabControls(tab, tabs, active, focused, inner)
-  const pane = useRef<HTMLDivElement>(null)
-  const restored = useRef(false)
-  useEffect(() => {
-    if (!active || !pane.current || restored.current) return
-    pane.current.scrollTop =
-      typeof controls.values.scrollTop === 'number' ? controls.values.scrollTop : 0
-    restored.current = true
-  }, [active, controls.values.scrollTop])
+  const { pane, userControlled, takeControl } = usePaneScrollRestoration(
+    active,
+    controls.values.scrollTop
+  )
   return (
     <TabContext.Provider value={controls}>
       <SupportingPanelContext.Provider value={supportingPanel}>
@@ -142,15 +139,19 @@ export function WorkbenchTabPane({
             if (!focused) tabs.focusView(tab.id, inner)
           }}
           onPointerDownCapture={() => {
+            takeControl()
             if (!focused) tabs.focusView(tab.id, inner)
           }}
+          onWheelCapture={takeControl}
+          onTouchMoveCapture={takeControl}
+          onKeyDownCapture={takeControl}
           hidden={!active}
           id={`panel-${tab.id}${inner ? '-inner' : ''}`}
           ref={pane}
           role="tabpanel"
           tabIndex={0}
           onScroll={(event) => {
-            if (event.target === event.currentTarget)
+            if (active && userControlled.current && event.target === event.currentTarget)
               controls.setValue('scrollTop', event.currentTarget.scrollTop)
           }}
         >
