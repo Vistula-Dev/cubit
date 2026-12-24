@@ -127,7 +127,8 @@ if (isGitHubCli) {
       process.stderr.write(`gh: Not Found: ${method} ${path} (HTTP 404)\n`)
       process.exit(1)
     }
-    if (method !== 'GET') writeFileSync(statePath, JSON.stringify(state))
+    // A query changes nothing, and writing its state back could undo a newer change.
+    if (method !== 'GET' && path !== 'graphql') writeFileSync(statePath, JSON.stringify(state))
     writeFileSync(1, JSON.stringify(args.includes('--slurp') ? [result] : result))
   }
   process.exit(0)
