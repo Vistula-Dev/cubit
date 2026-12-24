@@ -209,13 +209,15 @@ function SettingsPanels({
   draft,
   statuses
 }: SettingsContentProps & { draft: PreferenceDraft }): React.JSX.Element {
+  // Inactive panels unmount, so their unsaved edits are kept here.
   const [edit, setEdit] = useState<JsonDraft | null>(null)
+  const [clickUpToken, setClickUpToken] = useState('')
   const tab = useSelectedTab(initialTab, onSearch)
   return (
     <Tabs
       orientation="vertical"
       keepMounted={false}
-      value={search ? 'search' : tab.value}
+      value={search ? null : tab.value}
       onChange={tab.onChange}
       classNames={{
         tab: '!justify-start !text-foreground data-[active]:!border-foreground-secondary',
@@ -224,10 +226,12 @@ function SettingsPanels({
       }}
     >
       <SettingsTabList />
-      <Tabs.Panel value="search">
-        <PreferencePanel search={search} draft={draft} statuses={statuses} />
-        {providers}
-      </Tabs.Panel>
+      {search && (
+        <Box role="region" aria-label="Search results" className="min-w-0 grow pl-4">
+          <PreferencePanel search={search} draft={draft} statuses={statuses} />
+          {providers}
+        </Box>
+      )}
       {preferenceCategories.map(({ value }) => (
         <Tabs.Panel key={value} value={value}>
           <PreferencePanel category={value} search={search} draft={draft} statuses={statuses} />
@@ -236,7 +240,7 @@ function SettingsPanels({
       <Tabs.Panel value="providers">{providers}</Tabs.Panel>
       <Tabs.Panel value="updates">{updates}</Tabs.Panel>
       <Tabs.Panel value="integrations">
-        <IntegrationSettings />
+        <IntegrationSettings clickUpToken={clickUpToken} setClickUpToken={setClickUpToken} />
       </Tabs.Panel>
       <Tabs.Panel value="json">
         <SettingsJson edit={edit} setEdit={setEdit} />

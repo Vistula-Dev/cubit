@@ -17,7 +17,9 @@ export function providerRequests(request: (input: ProviderRequest) => Promise<Pr
       if (refreshes.get(id) === entry) refreshes.delete(id)
     }
     void entry.reply.then((reply) => {
-      if (reply.ok) entry.expires = Date.now() + refreshLifetimeMs
+      // A failed check also replies ok, and must be retried once the user has fixed its cause.
+      if (reply.ok && reply.statuses.some((status) => status.id === id && status.available))
+        entry.expires = Date.now() + refreshLifetimeMs
       else forget()
     }, forget)
     return entry.reply

@@ -6,6 +6,7 @@ import { useWorkbenchCommands } from '../workbench/useWorkbenchCommands'
 import { ProviderCards } from './ProviderSettings'
 import { SettingsContent } from './SettingsContent'
 import { UpdatesContent } from './UpdatesContent'
+import { useProviderDrafts } from './useProviderDrafts'
 
 function SettingsDialogContent({
   onClose,
@@ -16,6 +17,7 @@ function SettingsDialogContent({
 }): React.JSX.Element {
   const [search, setSearch] = useState('')
   const { statuses, error, send } = useProviderStatuses()
+  const drafts = useProviderDrafts(statuses)
   return (
     <SettingsContent
       initialTab={initialTab}
@@ -23,7 +25,15 @@ function SettingsDialogContent({
       search={search}
       onSearch={setSearch}
       statuses={statuses}
-      providers={<ProviderCards statuses={statuses} error={error} search={search} send={send} />}
+      providers={
+        <ProviderCards
+          statuses={statuses}
+          drafts={drafts}
+          error={error}
+          search={search}
+          send={send}
+        />
+      }
       updates={<UpdatesContent statuses={statuses} send={send} />}
     />
   )

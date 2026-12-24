@@ -6,26 +6,33 @@ import type { DiffScope } from '../../../../shared/workspaceTools'
 import { useWorkspaceQuery, type WorkspaceScope } from './useWorkspaceQuery'
 import { GitDiff } from '../GitDiff'
 
+interface DiffSection {
+  key: string
+  fileName: string
+  diff: string
+}
+
+/** Git repeats a path when a file changes type, so keys also count its occurrences. */
+function diffSections(diff: string): DiffSection[] {
+  const occurrences = new Map<string, number>()
+  return diff
+    .split(/(?=^diff --git )/m)
+    .filter(Boolean)
+    .map((section) => {
+      const path = section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? section.split('\n', 1)[0]
+      const occurrence = occurrences.get(path) ?? 0
+      occurrences.set(path, occurrence + 1)
+      return { key: `${occurrence}:${path}`, fileName: path || 'File', diff: section }
+    })
+}
+
 function RepositoryDiff({ diff }: { diff: string }): React.JSX.Element {
   if (!diff.trim()) return <Text size="sm">No changes in this scope.</Text>
   return (
     <>
-      {diff
-        .split(/(?=^diff --git )/m)
-        .filter(Boolean)
-        .map((section) => {
-          const path =
-            section.match(/^diff --git a\/.+ b\/(.+)$/m)?.[1] ?? section.split('\n', 1)[0]
-          return (
-            <GitDiff
-              key={path}
-              diff={section}
-              empty="No changes."
-              fileName={path || 'File'}
-              initiallyOpen={false}
-            />
-          )
-        })}
+      {diffSections(diff).map(({ key, ...section }) => (
+        <GitDiff key={key} {...section} empty="No changes." initiallyOpen={false} />
+      ))}
     </>
   )
 }

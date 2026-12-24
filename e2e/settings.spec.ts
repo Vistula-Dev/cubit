@@ -208,7 +208,7 @@ test('settings UI and JSON share a local file, recover from invalid external edi
   await expect(modal.getByRole('button', { name: 'Save JSON', exact: true })).toBeDisabled()
   await modal.getByRole('button', { name: 'Reload JSON', exact: true }).click()
   await expect(json).toHaveValue(JSON.stringify(document))
-  await modal.getByRole('tab', { name: 'General', exact: true }).click()
+  await modal.getByRole('textbox', { name: 'Search settings' }).fill('UI font size')
   await modal.getByRole('button', { name: 'Reset to default', exact: true }).click()
   await modal.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => page.evaluate(() => document.documentElement.style.fontSize)).toBe('16px')
@@ -308,6 +308,26 @@ test('provider settings show remaining quota, keep drafts between providers, and
   await page.screenshot({
     path: join(process.cwd(), 'output', 'playwright', 'provider-settings.png')
   })
+})
+
+test('unsaved provider edits survive a search that leaves every category reachable', async () => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings', exact: true })
+  const search = modal.getByRole('textbox', { name: 'Search settings' })
+  const executable = modal
+    .getByRole('tabpanel', { name: 'Codex', exact: true })
+    .getByLabel('Executable path')
+  await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
+  await modal.getByText('Connection settings', { exact: true }).click()
+  await executable.fill('unsaved-codex')
+  await search.fill('UI font size')
+  await expect(executable).toHaveCount(0)
+  await search.press('Tab')
+  await expect(modal.getByRole('tab', { name: 'General', exact: true })).toBeFocused()
+  await modal.getByRole('tab', { name: 'Agents', exact: true }).click()
+  await expect(search).toHaveValue('')
+  await modal.getByRole('tab', { name: 'Providers', exact: true }).click()
+  await expect(executable).toHaveValue('unsaved-codex')
 })
 
 test('recommended models are offered once for connected providers and fill only empty steps', async () => {

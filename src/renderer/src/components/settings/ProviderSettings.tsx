@@ -27,10 +27,14 @@ import {
 } from '../../../../shared/providers'
 import { buttonClass } from '../controlClasses'
 import { type ProviderStatuses } from '../modelTargets/useProviderStatuses'
+import type { ProviderDrafts } from './useProviderDrafts'
 
 interface StatusProps {
   status: ProviderStatus
   send: ProviderStatuses['send']
+}
+interface DraftProps extends StatusProps {
+  drafts: ProviderDrafts
 }
 interface ConfigProps extends StatusProps {
   draft: ProviderConfig
@@ -277,8 +281,9 @@ function ModelConfig({ status, draft, setDraft }: Omit<ConfigProps, 'send'>): Re
   )
 }
 
-function ProviderConfigForm({ status, send }: StatusProps): React.JSX.Element {
-  const [draft, setDraft] = useState(status.config)
+function ProviderConfigForm({ status, drafts, send }: DraftProps): React.JSX.Element {
+  const draft = drafts.get(status)
+  const setDraft = (config: ProviderConfig): void => drafts.set(status, config)
   return (
     <form
       onSubmit={(event) => {
@@ -414,7 +419,7 @@ function ProviderDetails({ status, send }: StatusProps): React.JSX.Element {
   )
 }
 
-function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
+function ProviderCard({ status, drafts, send }: DraftProps): React.JSX.Element {
   return (
     <Card
       withBorder
@@ -434,7 +439,7 @@ function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
           </Text>
         )}
         <ProviderActions status={status} send={send} />
-        <ProviderConfigForm key={JSON.stringify(status.config)} status={status} send={send} />
+        <ProviderConfigForm status={status} drafts={drafts} send={send} />
         <ProviderDetails status={status} send={send} />
       </Stack>
     </Card>
@@ -443,9 +448,11 @@ function ProviderCard({ status, send }: StatusProps): React.JSX.Element {
 
 function ProviderTabs({
   statuses,
+  drafts,
   send
 }: {
   statuses: ProviderStatus[]
+  drafts: ProviderDrafts
   send: ProviderStatuses['send']
 }): React.JSX.Element {
   const [selected, setSelected] = useState<string | null>('codex')
@@ -472,7 +479,7 @@ function ProviderTabs({
       </Tabs.List>
       {statuses.map((status) => (
         <Tabs.Panel key={status.id} value={status.id}>
-          <ProviderCard status={status} send={send} />
+          <ProviderCard status={status} drafts={drafts} send={send} />
         </Tabs.Panel>
       ))}
     </Tabs>
@@ -482,11 +489,13 @@ function ProviderTabs({
 /** The connection, models and allowance of every provider that matches the search. */
 export function ProviderCards({
   statuses,
+  drafts,
   error,
   search,
   send
 }: {
   statuses: ProviderStatus[]
+  drafts: ProviderDrafts
   error: string | null
   search: string
   send: ProviderStatuses['send']
@@ -505,7 +514,7 @@ export function ProviderCards({
         Configure each runtime independently. Refresh connects to inspect models and health.
       </Text>
       {error && <Text role="alert">{error}</Text>}
-      <ProviderTabs statuses={matches} send={send} />
+      <ProviderTabs statuses={matches} drafts={drafts} send={send} />
     </Stack>
   )
 }

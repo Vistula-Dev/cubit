@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { snapshotStore, sameSnapshot } from '../../src/renderer/src/utils/snapshotStore.ts'
 import { providerRequests } from '../../src/renderer/src/components/modelTargets/providerRequests.ts'
-import type { ProviderReply } from '../../src/shared/providers.ts'
+import type { ProviderReply, ProviderStatus } from '../../src/shared/providers.ts'
 
 test('subscribers share one read and events win over stale replies', async () => {
   const initial = { reports: [], noticeCount: 0 }
@@ -96,11 +96,14 @@ test('refresh shares per provider results, expires and retries failures', async 
   assert.equal(refresh(), first)
   void send({ action: 'refresh', id: 'claude' })
   assert.equal(calls, 2)
-  next.resolve({ ok: true, statuses: [] })
+  next.resolve({ ok: true, statuses: [{ id: 'codex', available: true } as ProviderStatus] })
   await first
   assert.equal(refresh(), first)
   t.mock.timers.tick(5000)
   assert.equal((await refresh()).ok, false)
   await refresh()
   assert.equal(calls, 4)
+  // The shared reply shows no available Claude, so its next refresh checks again.
+  await send({ action: 'refresh', id: 'claude' })
+  assert.equal(calls, 5)
 })

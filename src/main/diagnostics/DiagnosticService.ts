@@ -76,8 +76,8 @@ export class DiagnosticService {
   private noticeIds = new Set<string>()
   private writable = true
   private failure: string | null = null
-  /** Cleared by the next successful save, unlike `failure`. */
   onChanged: () => void = () => {}
+  /** Cleared by the next successful save, unlike `failure`. */
   private lastFailure: string | null = null
   private closing = false
   private pending = 0

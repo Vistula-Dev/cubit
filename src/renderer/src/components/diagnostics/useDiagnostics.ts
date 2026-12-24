@@ -22,18 +22,22 @@ const store = snapshotStore<DiagnosticReply>(
 )
 export function useDiagnostics(): DiagnosticControls {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const [error, setError] = useState<string | null>(null)
+  const [failure, setFailure] = useState<{ error: string; state: DiagnosticReply } | null>(null)
   const [busy, setBusy] = useState(false)
   const request = useCallback(async (input: DiagnosticRequest): Promise<void> => {
+    const fail = (error: string): void => setFailure({ error, state: store.getSnapshot() })
     setBusy(true)
     try {
       const result = await window.api.diagnostics.request(input)
-      setError(result.ok ? null : result.error)
+      if (result.ok) setFailure(null)
+      else fail(result.error)
     } catch {
-      setError('Diagnostic controls are unavailable.')
+      fail('Diagnostic controls are unavailable.')
     } finally {
       setBusy(false)
     }
   }, [])
+  // A newer snapshot reports whether the service still has a problem.
+  const error = failure?.state === state ? failure.error : null
   return { reply: error ? { ...state, ok: false, error } : state, busy, request }
 }
