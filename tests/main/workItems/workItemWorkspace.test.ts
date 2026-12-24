@@ -1,5 +1,5 @@
 import { readWorkItems } from '../../support/readWorkItems.ts'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -8,9 +8,10 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { PersistenceService } from '../../../src/main/persistence/PersistenceService.ts'
 import { ProjectService } from '../../../src/main/projects/ProjectService.ts'
+import { headCommit } from '../../../src/main/repository/git.ts'
 import { WorkspaceToolsService } from '../../../src/main/repository/WorkspaceToolsService.ts'
 import { gitCommands } from '../../support/gitCommands.ts'
-import { temporaryRepository } from '../../support/temporaryRepository.ts'
+import { temporaryRepository, type TemporaryRepository } from '../../support/temporaryRepository.ts'
 
 const execute = promisify(execFile)
 
@@ -209,4 +210,138 @@ test('browsing a Workspace verifies it once until its record changes or some tim
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   t.mock.timers.tick(10_000)
   await assert.rejects(projects.supportingDirectory(projectId, workItemId), /no longer matches/)
+})
+
+interface UpstreamFixture {
+  projects: ProjectService
+  local: TemporaryRepository
+  remote: TemporaryRepository
+  /** Creates a Work Item and returns its ID. */
+  workItem: (name: string) => Promise<string>
+  /** Asserts that no Workspace is created, and that the checkout stays at the same commit. */
+  assertRefused: (workItemId: string, reason: RegExp) => Promise<void>
+}
+
+/** A Project repository whose `main` tracks the `main` of a real remote repository. */
+async function upstreamFixture(t: TestContext): Promise<UpstreamFixture> {
+  const remote = await temporaryRepository(t)
+  await remote.write('tracked.txt', 'base')
+  await remote.commit('base')
+  const local = await temporaryRepository(t)
+  await local.git('remote', 'add', 'origin', remote.cwd)
+  await local.git('fetch', 'origin')
+  await local.git('checkout', '-B', 'main', '--track', 'origin/main')
+  const directory = await mkdtemp(join(tmpdir(), 'cubit-upstream-'))
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }))
+  const projects = new ProjectService(new PersistenceService(directory))
+  const project = await projects.request({
+    action: 'create',
+    name: 'Project',
+    description: '',
+    color: 'var(--color-project-1)',
+    repositoryLocation: local.cwd
+  })
+  assert.ok(project.ok)
+  const projectId = project.project!.id
+  return {
+    projects,
+    local,
+    remote,
+    workItem: async (name) => {
+      const created = await projects.request({
+        action: 'createWorkItem',
+        projectId,
+        name,
+        description: '',
+        assistanceMode: true
+      })
+      assert.ok(created.ok)
+      return (await readWorkItems(projects)).find((item) => item.name === name)!.id
+    },
+    assertRefused: async (workItemId, reason) => {
+      const head = await headCommit(local.cwd)
+      await assert.rejects(projects.workspaces.prepare(workItemId), reason)
+      assert.equal(await headCommit(local.cwd), head)
+      assert.equal(await local.git('branch', '--list', 'cubit/*'), '')
+      assert.equal((await local.git('worktree', 'list')).trim().split('\n').length, 1)
+      const item = (await readWorkItems(projects)).find(({ id }) => id === workItemId)!
+      assert.equal(item.workspace, null)
+    }
+  }
+}
+
+test('new Workspaces start from the latest upstream commit and existing ones stay', async (t) => {
+  const { projects, local, remote, workItem } = await upstreamFixture(t)
+  const first = await workItem('First')
+  const second = await workItem('Second')
+  const third = await workItem('Third')
+  const latest = await remote.commit('latest')
+  // Work Items that start together do not compete for the repository.
+  const workspaces = await Promise.all([first, second].map((id) => projects.workspaces.prepare(id)))
+  for (const workspace of workspaces) assert.equal(await headCommit(workspace), latest)
+  assert.equal(await headCommit(local.cwd), latest)
+  const items = await readWorkItems(projects)
+  assert.equal(items.find(({ id }) => id === first)!.workspace!.baseCommit, latest)
+
+  const newer = await remote.commit('newer')
+  assert.equal(await headCommit(await projects.workspaces.prepare(first)), latest)
+  assert.equal(await headCommit(local.cwd), latest)
+  assert.equal(await headCommit(await projects.workspaces.prepare(third)), newer)
+})
+
+test('a Workspace starts from unpushed commits when the upstream has nothing new', async (t) => {
+  const { projects, local, workItem } = await upstreamFixture(t)
+  const unpushed = await local.commit('unpushed')
+  const workspace = await projects.workspaces.prepare(await workItem('Ahead'))
+  assert.equal(await headCommit(workspace), unpushed)
+})
+
+test('a Workspace starts from the local commit without an upstream', async (t) => {
+  const { projects, local, remote, workItem } = await upstreamFixture(t)
+  const base = await headCommit(local.cwd)
+  await remote.commit('latest')
+  await local.git('checkout', '--no-track', '-b', 'local-only')
+  assert.equal(await headCommit(await projects.workspaces.prepare(await workItem('Local'))), base)
+  await local.git('checkout', '--detach')
+  assert.equal(
+    await headCommit(await projects.workspaces.prepare(await workItem('Detached'))),
+    base
+  )
+})
+
+test('no Workspace is created from a branch that diverged from its upstream', async (t) => {
+  const { local, remote, workItem, assertRefused } = await upstreamFixture(t)
+  await local.commit('unpushed')
+  await remote.commit('latest')
+  await assertRefused(await workItem('Diverged'), /have diverged/)
+})
+
+test('no Workspace is created when the upstream cannot be fetched', async (t) => {
+  const { local, remote, workItem, assertRefused } = await upstreamFixture(t)
+  const id = await workItem('Unreachable')
+  await local.git('remote', 'set-url', 'origin', join(remote.cwd, 'missing'))
+  await assertRefused(id, /Could not fetch/)
+  await local.git('remote', 'set-url', 'origin', remote.cwd)
+  await remote.git('branch', '-m', 'main', 'renamed')
+  await assertRefused(id, /Could not fetch/)
+})
+
+test('uncommitted changes are refused before the upstream is fetched', async (t) => {
+  const { local, remote, workItem, assertRefused } = await upstreamFixture(t)
+  await remote.commit('latest')
+  await local.write('tracked.txt', 'dirty')
+  const fetched = await local.git('rev-parse', 'origin/main')
+  await assertRefused(await workItem('Dirty'), /uncommitted changes/)
+  assert.equal(await local.git('rev-parse', 'origin/main'), fetched)
+  assert.equal(await readFile(join(local.cwd, 'tracked.txt'), 'utf8'), 'dirty')
+})
+
+test('a fast-forward never replaces ignored files', async (t) => {
+  const { local, remote, workItem, assertRefused } = await upstreamFixture(t)
+  await local.write('.git/info/exclude', 'secret.txt\n')
+  await local.write('secret.txt', 'mine')
+  await remote.write('secret.txt', 'theirs')
+  await remote.commit('track the file')
+  await assertRefused(await workItem('Ignored'), /Could not fast-forward/)
+  assert.equal(await readFile(join(local.cwd, 'secret.txt'), 'utf8'), 'mine')
 })

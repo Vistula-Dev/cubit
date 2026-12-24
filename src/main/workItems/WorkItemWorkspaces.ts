@@ -17,6 +17,7 @@ import {
   headCommit,
   localBranches
 } from '../repository/git.ts'
+import { updateFromUpstream } from '../repository/updateFromUpstream.ts'
 import { hasUncommittedChanges } from '../repository/workspaceChanges.ts'
 import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { WorkspaceGitError } from '../repository/WorkspaceGitError.ts'
@@ -57,6 +58,8 @@ export class WorkItemWorkspaces {
   private readonly hooks: () => WorkspaceHooks
   /** Delivery evidence that let a Work Item go on, which rapid follow-up Turns share. */
   private readonly evidence = new ExpiringCache<CodeDependencyEvidence>(30_000)
+  /** Work Items that start together share one update of their Project repository. */
+  private readonly updates = new Map<string, Promise<void>>()
 
   constructor(
     persistence: PersistenceService,
@@ -110,10 +113,7 @@ export class WorkItemWorkspaces {
     const item = await this.store.item(workItemId)
     if (item.workspace) return this.directory(workItemId)
     const cwd = await this.projectDirectory(item.projectId)
-    if (await hasUncommittedChanges(cwd))
-      throw new UserFacingError(
-        'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.'
-      )
+    await this.updateRepository(cwd)
 
     const baseCommit = await headCommit(cwd).catch((error) => {
       throw new WorkspaceGitError('find the starting commit', error)
@@ -139,6 +139,22 @@ export class WorkItemWorkspaces {
     }
     this.hooks().workspaceCreated(workItemId)
     return this.directory(workItemId)
+  }
+
+  private updateRepository(cwd: string): Promise<void> {
+    const current = this.updates.get(cwd)
+    if (current) return current
+    const update = this.updateCleanRepository(cwd).finally(() => this.updates.delete(cwd))
+    this.updates.set(cwd, update)
+    return update
+  }
+
+  private async updateCleanRepository(cwd: string): Promise<void> {
+    if (await hasUncommittedChanges(cwd))
+      throw new UserFacingError(
+        'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.'
+      )
+    await updateFromUpstream(cwd)
   }
 
   private location(workItemId: string, branch: string): string {

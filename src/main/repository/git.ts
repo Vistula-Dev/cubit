@@ -47,6 +47,14 @@ export async function git(
   }
 }
 
+/** Remote commands fail rather than wait for credentials that nobody can type. */
+export function remoteOptions(timeout = 120_000): { timeout: number; env: NodeJS.ProcessEnv } {
+  return {
+    timeout,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }
+  }
+}
+
 export async function currentBranch(cwd: string): Promise<string> {
   return (await git(cwd, ['branch', '--show-current'])).trim()
 }
