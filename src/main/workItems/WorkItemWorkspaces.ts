@@ -114,6 +114,8 @@ export class WorkItemWorkspaces {
     if (item.workspace) return this.directory(workItemId)
     const cwd = await this.projectDirectory(item.projectId)
     await this.updateRepository(cwd)
+    // The update can take long enough for the Work Item to be removed.
+    await this.store.item(workItemId)
 
     const baseCommit = await headCommit(cwd).catch((error) => {
       throw new WorkspaceGitError('find the starting commit', error)

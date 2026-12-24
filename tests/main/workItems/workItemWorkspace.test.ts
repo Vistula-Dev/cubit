@@ -375,7 +375,7 @@ test('a repository that changes during the fetch is not updated', async (t) => {
   await assertRefused(id, /changed while/)
 })
 
-test('a fast-forward updates submodules and runs no hooks', async (t) => {
+test('an update that changes a checked-out submodule is left to the user', async (t) => {
   const allowed = process.env.GIT_ALLOW_PROTOCOL
   process.env.GIT_ALLOW_PROTOCOL = 'file'
   t.after(() => {
@@ -389,15 +389,39 @@ test('a fast-forward updates submodules and runs no hooks', async (t) => {
   await remote.commit('add the submodule')
   await local.git('pull', '--ff-only')
   await local.git('submodule', 'update', '--init')
-  const newer = await library.commit('newer')
+  // Other changes are still pulled in.
+  const latest = await remote.commit('latest')
+  assert.equal(await headCommit(await projects.workspaces.prepare(await workItem('New'))), latest)
+
+  await library.commit('newer')
   await remote.git('-C', 'library', 'pull', '--ff-only')
-  const latest = await remote.commit('update the submodule')
+  await remote.commit('update the submodule')
+  await local.git('config', 'submodule.library.ignore', 'all')
+  await assert.rejects(
+    projects.workspaces.prepare(await workItem('Submodule')),
+    /change a submodule/
+  )
+  assert.equal(await headCommit(local.cwd), latest)
+  assert.equal(await local.git('status', '--porcelain', '--ignore-submodules=none'), '')
+})
+
+test('a fast-forward runs no hooks', async (t) => {
+  const { projects, local, remote, workItem } = await upstreamFixture(t)
+  const latest = await remote.commit('latest')
   await writeFile(join(local.cwd, '.git/hooks/post-merge'), '#!/bin/sh\necho ran > hook.txt\n', {
     mode: 0o755
   })
-
-  const workspace = await projects.workspaces.prepare(await workItem('Submodule'))
-  assert.equal(await headCommit(workspace), latest)
-  assert.equal(await headCommit(join(local.cwd, 'library')), newer)
+  assert.equal(await headCommit(await projects.workspaces.prepare(await workItem('Hook'))), latest)
   assert.equal(await local.git('status', '--porcelain'), '')
+})
+
+test('a Work Item that is removed during the fetch leaves no branch or worktree', async (t) => {
+  const { projects, local, remote, workItem } = await upstreamFixture(t)
+  const latest = await remote.commit('latest')
+  const id = await workItem('Removed')
+  const preparing = assert.rejects(projects.workspaces.prepare(id), /was not found/)
+  assert.ok((await projects.request({ action: 'deleteWorkItem', workItemId: id })).ok)
+  await preparing
+  assert.equal(await headCommit(local.cwd), latest)
+  assert.equal(await local.git('branch', '--list', 'cubit/*'), '')
 })
