@@ -638,7 +638,7 @@ describe('public Conversation contract', () => {
     let available = true
     let connections = 0
     const target = {
-      providerId: 'ollama' as const,
+      providerId: 'opencode' as const,
       modelId: 'qwen',
       name: 'Qwen',
       efforts: null,
@@ -663,7 +663,7 @@ describe('public Conversation contract', () => {
       if (!created.ok || !created.conversation) return
       await waitFor(() => events.at(-1)?.conversation.status === 'completed')
       expect(created.conversation.target).toEqual({
-        providerId: 'ollama',
+        providerId: 'opencode',
         modelId: 'qwen',
         effort: null
       })

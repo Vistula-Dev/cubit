@@ -70,7 +70,7 @@ describe('Conversation preload boundary', () => {
     const request = {
       action: 'startPlanning',
       workItemId: crypto.randomUUID(),
-      estimateTarget: { providerId: 'ollama', modelId: 'estimator', effort: null },
+      estimateTarget: { providerId: 'opencode', modelId: 'estimator', effort: null },
       planningTarget: { providerId: 'codex', modelId: 'planner', effort: 'high' }
     } as const
     const now = new Date().toISOString()

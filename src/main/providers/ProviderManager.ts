@@ -6,46 +6,29 @@ import { isAbsolute } from 'node:path'
 import type { AppSettings } from '../../shared/settings.ts'
 import type { SettingsHooks } from '../settings/SettingsStore.ts'
 import {
-  hostedProviderIds,
   hasProviderHome,
-  hostedHomeDescriptions,
-  isHostedProvider,
+  providerHomeDescriptions,
   providerIds,
-  type HostedProviderId,
-  type LocalProviderId,
   type ProviderConfig,
   type ProviderId,
   type ProviderStatus
 } from '../../shared/providers.ts'
 import type { AgentRunSlot } from '../AgentRunSlot.ts'
-import type { ProviderProcess } from './AgentRuntimeProcess.ts'
+import type { AgentRuntimeProcess, ProviderProcess } from './AgentRuntimeProcess.ts'
 import { AntigravityProvider } from './antigravity/AntigravityProvider.ts'
 import { ClaudeCodeProvider } from './claudeCode/ClaudeCodeProvider.ts'
 import { CodexProvider } from './codex/CodexProvider.ts'
-import { startCodexReadOnlyProcess } from './codex/CodexReadOnlyProcess.ts'
-import { discoverExecutable, expandPath, providerEnvironment } from './discovery.ts'
-import type { HostedProvider, ProviderHost } from './HostedProvider.ts'
-import { localProviders } from './local/LocalProvider.ts'
-import { offersLocalModel } from './local/localServer.ts'
+import { discoverExecutable, expandPath } from './discovery.ts'
 import { OpenCodeProvider } from './openCode/OpenCodeProvider.ts'
+import type { Provider, ProviderHost } from './Provider.ts'
 import { readAllowance, trackAllowance, wasAllowanceReadRecently } from './providerAllowances.ts'
-import {
-  clearAllowance,
-  newProviderRuntime,
-  requireExecutable,
-  type ProviderRuntime
-} from './ProviderRuntime.ts'
+import { clearAllowance, newProviderRuntime, type ProviderRuntime } from './ProviderRuntime.ts'
 import { ProviderStore } from './ProviderStore.ts'
 import { findProviderUpdate, installProviderUpdate, isNewerRelease } from './ProviderUpdates.ts'
-import type { ReadOnlyConnection } from './readOnlyRun.ts'
 import type { RuntimeConnection } from './RuntimeConnection.ts'
 
 /** How long a successful check vouches for the version, sign-in and models of a provider. */
 const checkLifetimeMs = 15 * 60 * 1000
-
-function isLocalProvider(id: ProviderId): id is LocalProviderId {
-  return !isHostedProvider(id)
-}
 
 function changedProviders(previous: AppSettings, next: AppSettings): ProviderId[] {
   return providerIds.filter(
@@ -71,14 +54,14 @@ export class ProviderManager {
     codexExited: () => {}
   }
   private shuttingDown = false
-  private readonly hosted: Record<Exclude<HostedProviderId, 'codex'>, HostedProvider> & {
+  private readonly providers: Record<Exclude<ProviderId, 'codex'>, Provider> & {
     codex: CodexProvider
   }
 
   constructor(store: ProviderStore, runs: AgentRunSlot) {
     this.store = store
     this.runs = runs
-    this.hosted = {
+    this.providers = {
       codex: new CodexProvider(this.host('codex'), () => store.credential()),
       claude: new ClaudeCodeProvider(this.host('claude')),
       antigravity: new AntigravityProvider(this.host('antigravity')),
@@ -161,7 +144,7 @@ export class ProviderManager {
       config.home &&
       (!isAbsolute(expandPath(config.home)) || !(await stat(expandPath(config.home))).isDirectory())
     )
-      throw new UserFacingError(`Choose an existing absolute ${hostedHomeDescriptions[id]}.`)
+      throw new UserFacingError(`Choose an existing absolute ${providerHomeDescriptions[id]}.`)
     if (config.executable && !(await discoverExecutable(id, config.executable)))
       throw new UserFacingError(
         'Executable was not found. Choose a native executable or the Codex npm launcher.'
@@ -187,13 +170,10 @@ export class ProviderManager {
     const reconnect =
       config.enabled !== previous.enabled ||
       config.executable !== previous.executable ||
-      config.home !== previous.home ||
-      config.port !== previous.port
+      config.home !== previous.home
     if (reconnect && this.hooks.conversationActive())
       throw new UserFacingError('Provider is busy while a Conversation Turn is active.')
     if (reconnect) await this.stop(id)
-    // Local models run through Codex, so Codex reconnects to their new location.
-    if (reconnect && isLocalProvider(id)) await this.stop('codex')
     if (!reconnect) return
     runtime.status.models = []
     // The offered command updates the previous executable.
@@ -207,23 +187,22 @@ export class ProviderManager {
     if (!target) throw new UserFacingError('Select an available Model Target.')
     await this.requireModel(target, signal)
     return {
-      process: await this.runtimeProvider(target.providerId).connect(signal),
+      process: await this.providers[target.providerId].connect(signal),
       model: target.modelId,
       ...(target.effort ? { effort: target.effort } : {}),
-      ...(target.providerId === 'codex' ? { modelProvider: 'openai' } : {}),
-      ...(isLocalProvider(target.providerId) ? { modelProvider: target.providerId } : {})
+      ...(target.providerId === 'codex' ? { modelProvider: 'openai' } : {})
     }
   }
 
   /**
-   * Connects the runtime of a read-only run, which the caller closes. The restriction itself comes
-   * from `runReadOnly`: hosted providers share the process that also serves writing Turns.
+   * Connects the runtime of a read-only run. The restriction itself comes from `runReadOnly`:
+   * the process also serves writing Turns.
    */
   async connectReadOnly(
     target: ConversationModelTarget,
     cwd: string,
     signal: AbortSignal
-  ): Promise<ReadOnlyConnection> {
+  ): Promise<AgentRuntimeProcess> {
     const isDirectory =
       isAbsolute(cwd) &&
       (await stat(cwd).then(
@@ -232,29 +211,13 @@ export class ProviderManager {
       ))
     if (!isDirectory) throw new UserFacingError('Choose an existing absolute project directory.')
     await this.requireModel(target, signal)
-    const provider = target.providerId
-    if (!isLocalProvider(provider)) {
-      signal.throwIfAborted()
-      return { process: await this.hosted[provider].connect(signal), close: async () => {} }
-    }
-    const { port } = this.store.config(provider)
-    const metadata = await localProviders[provider].readModel(port, target.modelId)
     signal.throwIfAborted()
-    if (!this.store.config('codex').enabled)
-      throw new UserFacingError('Enable Codex before planning.')
-    await this.discover('codex')
-    const session = await startCodexReadOnlyProcess(
-      requireExecutable(this.runtimes.codex),
-      target.modelId,
-      metadata,
-      signal
-    )
-    return { ...session, port }
+    return this.providers[target.providerId].connect(signal)
   }
 
   private async requireModel(target: ConversationModelTarget, signal: AbortSignal): Promise<void> {
-    if (await this.isReady(target, signal)) return
-    await this.check(target.providerId, true, signal)
+    if (this.isReady(target)) return
+    await this.check(target.providerId, signal)
     const status = this.statuses().find(({ id }) => id === target.providerId)
     const model = status?.models.find(({ id }) => id === target.modelId)
     if (!status?.available || !model)
@@ -264,12 +227,9 @@ export class ProviderManager {
   }
 
   /** Whether a recent check still vouches for a Model Target, so that a Turn needs no other one. */
-  private async isReady(
-    { providerId, modelId, effort }: ConversationModelTarget,
-    signal: AbortSignal
-  ): Promise<boolean> {
+  private isReady({ providerId, modelId, effort }: ConversationModelTarget): boolean {
     const { status, process } = this.runtimes[providerId]
-    const { enabled, port } = this.store.config(providerId)
+    const { enabled } = this.store.config(providerId)
     const model = status.models.find(({ id }) => id === modelId)
     if (
       this.shuttingDown ||
@@ -281,13 +241,11 @@ export class ProviderManager {
       (effort && !model.efforts?.includes(effort))
     )
       return false
-    // Nothing reports the exit of a local server that Cubit does not own.
-    if (isLocalProvider(providerId)) return offersLocalModel(port, modelId, signal)
     return process?.running ?? false
   }
 
   async login(signal = new AbortController().signal): Promise<string> {
-    return (await this.hosted.codex.connect(signal)).startLogin(signal)
+    return (await this.providers.codex.connect(signal)).startLogin(signal)
   }
 
   async discover(id: ProviderId): Promise<void> {
@@ -300,37 +258,36 @@ export class ProviderManager {
   }
 
   /**
-   * Checks a provider, or joins the operation it is busy with. With `start`, a local server that
-   * does not run is started. Rejects when `externalSignal` aborts before the check is complete.
+   * Checks a provider, or joins the operation it is busy with. Rejects when `externalSignal`
+   * aborts before the check is complete.
    */
-  async check(id: ProviderId, start: boolean, externalSignal?: AbortSignal): Promise<void> {
+  async check(id: ProviderId, externalSignal?: AbortSignal): Promise<void> {
     const runtime = this.runtimes[id]
-    while (runtime.operation) {
-      const { operation, starting } = runtime
-      await operation
-      externalSignal?.throwIfAborted()
-      if (!start || starting || runtime.status.health === 'healthy') return
+    if (runtime.operation) {
+      // An update is followed by a check, which is joined as well.
+      while (runtime.operation) {
+        await runtime.operation
+        externalSignal?.throwIfAborted()
+      }
+      return
     }
     if (this.shuttingDown) throw new UserFacingError('Application is shutting down.')
     if (!this.store.config(id).enabled) return
     const controller = new AbortController()
     runtime.controller = controller
-    const operation = this.performCheck(id, start, controller.signal, externalSignal)
+    const operation = this.performCheck(id, controller.signal, externalSignal)
     runtime.operation = operation
-    runtime.starting = start
     try {
       await operation
       externalSignal?.throwIfAborted()
     } finally {
       runtime.operation = undefined
-      runtime.starting = undefined
       runtime.controller = undefined
     }
   }
 
   private async performCheck(
     id: ProviderId,
-    start: boolean,
     stopSignal: AbortSignal,
     externalSignal: AbortSignal | undefined
   ): Promise<void> {
@@ -339,15 +296,7 @@ export class ProviderManager {
     try {
       await this.discover(id)
       signal.throwIfAborted()
-      if (isLocalProvider(id))
-        await localProviders[id].check({
-          runtime,
-          port: this.store.config(id).port,
-          signal,
-          start,
-          exited: (process) => this.processExited(runtime, process)
-        })
-      else await this.checkHosted(id, signal)
+      await this.inspect(id, signal)
       signal.throwIfAborted()
       runtime.status.health = 'healthy'
     } catch (error) {
@@ -372,9 +321,9 @@ export class ProviderManager {
     }
   }
 
-  private async checkHosted(id: HostedProviderId, signal: AbortSignal): Promise<void> {
+  private async inspect(id: ProviderId, signal: AbortSignal): Promise<void> {
     const runtime = this.runtimes[id]
-    const provider = this.hosted[id]
+    const provider = this.providers[id]
     const { version, authenticated, plan, models } = await provider.inspect(signal)
     runtime.status.version = version
     runtime.status.authenticated = authenticated
@@ -398,7 +347,7 @@ export class ProviderManager {
   async refreshAllowances(): Promise<void> {
     const signal = AbortSignal.timeout(20000)
     await Promise.all(
-      hostedProviderIds.map((id) => {
+      providerIds.map((id) => {
         const runtime = this.runtimes[id]
         if (
           runtime.operation ||
@@ -407,13 +356,13 @@ export class ProviderManager {
           wasAllowanceReadRecently(runtime)
         )
           return undefined
-        return readAllowance(id, this.hosted[id], runtime, signal).catch(() => undefined)
+        return readAllowance(id, this.providers[id], runtime, signal).catch(() => undefined)
       })
     )
   }
 
   /** Connects a provider to the state that the manager keeps for it. */
-  private host(id: HostedProviderId): ProviderHost {
+  private host(id: ProviderId): ProviderHost {
     const runtime = this.runtimes[id]
     return {
       runtime,
@@ -434,11 +383,6 @@ export class ProviderManager {
     }
   }
 
-  /** The provider whose runtime the Turns of another provider use; local models run through Codex. */
-  private runtimeProvider(id: ProviderId): HostedProvider {
-    return this.hosted[isLocalProvider(id) ? 'codex' : id]
-  }
-
   private async stopProcess(runtime: ProviderRuntime): Promise<void> {
     const { process } = runtime
     runtime.process = undefined
@@ -449,7 +393,7 @@ export class ProviderManager {
   async findUpdate(id: ProviderId): Promise<void> {
     const runtime = this.runtimes[id]
     const { executable, version } = runtime.status
-    if (!isHostedProvider(id) || !this.store.config(id).enabled || !executable || !version) return
+    if (!this.store.config(id).enabled || !executable || !version) return
     const update = await findProviderUpdate(id, executable, version, this.host('claude').home())
     if (runtime.status.executable === executable) runtime.update = update ?? undefined
   }
@@ -465,8 +409,7 @@ export class ProviderManager {
     }
     // Windows locks a running executable, so the CLI must not be in use while it is replaced.
     await this.stop(id)
-    const env = isLocalProvider(id) ? providerEnvironment() : this.hosted[id].environment()
-    const operation = installProviderUpdate(update, env).then(
+    const operation = installProviderUpdate(update, this.providers[id].environment()).then(
       () => {
         runtime.update = undefined
       },
@@ -481,7 +424,7 @@ export class ProviderManager {
     } finally {
       runtime.operation = undefined
     }
-    await this.check(id, false)
+    await this.check(id)
   }
 
   async stop(id: ProviderId): Promise<void> {

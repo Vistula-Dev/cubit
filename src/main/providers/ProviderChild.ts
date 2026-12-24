@@ -15,7 +15,7 @@ export interface ProviderChildOptions {
   envelope?: object
   maxLineLength?: number
   /** Receives every line of output that is not empty. Throwing stops the process. */
-  onLine?: (line: string) => void
+  onLine: (line: string) => void
   onExit?: () => void
 }
 
@@ -29,7 +29,6 @@ export class ProviderChild {
   private buffer = ''
   private stopping: Promise<void> | undefined
   private ended = false
-  private exitCode: number | null | undefined
 
   constructor(options: ProviderChildOptions) {
     const { name, executable, args, env, cwd, envelope } = options
@@ -39,9 +38,8 @@ export class ProviderChild {
     )
     this.child = spawnProviderProcess(executable, args, env, cwd)
     this.closed = new Promise((resolve) => {
-      this.child.once('close', (code) => {
+      this.child.once('close', () => {
         this.ended = true
-        this.exitCode = code
         this.pending.rejectAll(`${name} process exited. Refresh to reconnect.`)
         options.onExit?.()
         resolve()
@@ -56,12 +54,6 @@ export class ProviderChild {
 
   get running(): boolean {
     return !this.ended && this.child.pid !== undefined
-  }
-
-  /** Waits until the process exits by itself. */
-  async wait(): Promise<void> {
-    await this.closed
-    if (this.exitCode !== 0) throw new UserFacingError(`${this.options.name} command failed.`)
   }
 
   write(value: unknown): void {
@@ -86,7 +78,6 @@ export class ProviderChild {
 
   private read(chunk: Buffer): void {
     const { name, onLine, maxLineLength = 4 * 1024 * 1024 } = this.options
-    if (!onLine) return
     try {
       this.buffer += this.decoder.write(chunk)
       if (this.buffer.length > maxLineLength) throw new Error('Oversized line.')
