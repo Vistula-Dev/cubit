@@ -2,13 +2,13 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Allowance } from '../../../shared/providers.ts'
 import { claudeCodeEnvironment } from '../discovery.ts'
-import type { HostedProvider, ProviderHost, ProviderInspection } from '../HostedProvider.ts'
+import type { Provider, ProviderHost, ProviderInspection } from '../Provider.ts'
 import { requireExecutable } from '../ProviderRuntime.ts'
 import { ClaudeCodeProcess, claudeCodeModels } from './ClaudeCodeProcess.ts'
 import { readClaudeCodeStatus } from './claudeCodeStatus.ts'
 import { readClaudeCodeUsage } from './claudeCodeUsage.ts'
 
-export class ClaudeCodeProvider implements HostedProvider {
+export class ClaudeCodeProvider implements Provider {
   readonly signInMessage = 'Claude Code is not signed in. Run claude auth login, then refresh.'
   private readonly host: ProviderHost
 

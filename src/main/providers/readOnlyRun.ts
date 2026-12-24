@@ -1,17 +1,10 @@
 import { UserFacingError } from '../UserFacingError.ts'
 import { resolve } from 'node:path'
-import { isHostedProvider, providerNames, type ProviderId } from '../../shared/providers.ts'
+import { providerNames, type ProviderId } from '../../shared/providers.ts'
 import type { AgentRuntimeProcess } from './AgentRuntimeProcess.ts'
 import { git } from '../repository/git.ts'
 import { isInsideWorkspace } from '../repository/isInsideWorkspace.ts'
 import { readOnlyRunMessageSchema, type RuntimeCommandExecution } from './runtimeMessages.ts'
-
-/** A runtime for one read-only run; `port` is set when a local server hosts its model. */
-export interface ReadOnlyConnection {
-  process: AgentRuntimeProcess
-  port?: number
-  close: () => Promise<void>
-}
 
 export interface ReadOnlyRunInput {
   cwd: string
@@ -20,7 +13,6 @@ export interface ReadOnlyRunInput {
   inspectionPrompt: string
   model: string
   outputSchema?: object
-  port?: number
   provider: ProviderId
   resultPrompt: string
   runId: string
@@ -135,16 +127,10 @@ async function assertRepositoryInspected(
 async function startReadOnlyThread(
   process: AgentRuntimeProcess,
   input: ReadOnlyRunInput,
-  local: boolean,
   agent: string,
   signal: AbortSignal
 ): Promise<string> {
-  if (local && input.port === undefined) throw new UserFacingError('Local model port is required.')
-  const modelProvider = local
-    ? `cubit_${input.provider}`
-    : input.provider === 'claude'
-      ? 'anthropic'
-      : 'openai'
+  const modelProvider = input.provider === 'claude' ? 'anthropic' : 'openai'
   const thread = await process.openThread(
     {
       approvalPolicy: 'on-request',
@@ -155,26 +141,13 @@ async function startReadOnlyThread(
       sandbox: 'read-only',
       temporary: {
         source: 'cubit-difficulty-estimate',
-        config: {
-          ...(local
-            ? {
-                model_providers: {
-                  [modelProvider]: {
-                    name: providerNames[input.provider],
-                    base_url: `http://127.0.0.1:${input.port}/v1`,
-                    wire_api: 'responses'
-                  }
-                }
-              }
-            : {}),
-          project_doc_max_bytes: 0
-        }
+        config: { project_doc_max_bytes: 0 }
       }
     },
     signal
   )
   const matches = (actual: string | null | undefined, expected: string): boolean =>
-    actual === expected || (actual === undefined && !local)
+    actual === undefined || actual === expected
   if (
     !matches(thread.cwd, input.cwd) ||
     !matches(thread.model, input.model) ||
@@ -190,10 +163,8 @@ export async function runReadOnly(
   input: ReadOnlyRunInput,
   signal: AbortSignal
 ): Promise<string> {
-  // Local models run through Codex, so its name is the one to report for them.
-  const local = !isHostedProvider(input.provider)
-  const agent = providerNames[local ? 'codex' : input.provider]
-  const threadId = await startReadOnlyThread(process, input, local, agent, signal)
+  const agent = providerNames[input.provider]
+  const threadId = await startReadOnlyThread(process, input, agent, signal)
   const toolCalls: RuntimeCommandExecution[] = []
   let active: ActiveTurn | undefined
   let terminalError: Error | undefined

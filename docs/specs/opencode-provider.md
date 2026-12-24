@@ -1,6 +1,6 @@
 # OpenCode provider
 
-Adds OpenCode as a fifth provider, alongside Codex, Claude Code, Ollama and LM Studio. With it,
+Adds OpenCode as a provider, alongside Codex, Claude Code and Antigravity. With it,
 Conversations, implementation runs, difficulty estimates, implementation plans and generated
 text (commit messages, PR summaries) work on any model that the user's OpenCode installation
 can reach.
@@ -62,7 +62,7 @@ src/main/providers/acp/
   acpPrompt.ts           Prompt blocks and structured replies.
   acpPermissionOutcome.ts  Answers a permission request once.
 src/main/providers/openCode/
-  OpenCodeProvider.ts    implements HostedProvider: environment, health check and models.
+  OpenCodeProvider.ts    implements Provider: environment, health check and models.
   OpenCodeProcess.ts     extends RuntimeAdapter. Owns one `opencode acp` process and its sessions.
   OpenCodeTurn.ts        one session/prompt. Translates its updates and permission requests into
                          the notifications that Cubit reads from every runtime.
@@ -108,7 +108,7 @@ work.
 Renderer: `opencode` is added to `providerIds` and `providerNames` and gets a settings default.
 Its icon is `OpenCodeIcon`, which draws OpenCode's square logo mark (`assets/opencode-logo.svg`,
 from opencode.ai/brand) as a CSS mask in the current text colour, so it follows the theme. It
-is a hosted provider without a home directory setting (`hasProviderHome`).
+is a provider without a home directory setting (`hasProviderHome`).
 
 ## Out of scope (v1)
 

@@ -72,15 +72,17 @@ function useScrollToSource(
 
 function ConversationTurns({
   conversation,
+  turns,
+  sentAt,
   workItem,
   source,
   onSaveFinding,
   onPermission
-}: Pick<ConversationViewProps, 'source' | 'onSaveFinding'> & {
-  conversation: Conversation | null
-  workItem: WorkItem | null
-  onPermission: ConversationController['respondToPermission']
-}): React.JSX.Element {
+}: Pick<ConversationViewProps, 'source' | 'onSaveFinding'> &
+  Pick<ConversationController, 'conversation' | 'turns' | 'sentAt'> & {
+    workItem: WorkItem | null
+    onPermission: ConversationController['respondToPermission']
+  }): React.JSX.Element {
   const { show } = useSupportingPanel()
   const container = useScrollToSource(source, conversation)
   const conversationId = conversation?.id
@@ -107,15 +109,18 @@ function ConversationTurns({
   )
   return (
     <Stack aria-live="polite" ref={container}>
-      {conversation?.turns.map((turn) => (
+      {turns.map((turn, index) => (
         <div key={turn.id} data-turn-id={turn.id}>
           <TurnView
-            conversation={workItem ? conversation : undefined}
-            conversationId={conversation.id}
-            streamRevision={isConversationTurnActive(turn) ? (conversation.streamRevision ?? 0) : 0}
+            conversation={(workItem && conversation) || undefined}
+            conversationId={conversationId ?? ''}
+            streamRevision={
+              isConversationTurnActive(turn) ? (conversation?.streamRevision ?? 0) : 0
+            }
             onPermission={onPermission}
             onOpenDiff={openDiff}
-            onOpenAttachment={openAttachment}
+            onOpenAttachment={conversation?.turns.includes(turn) ? openAttachment : undefined}
+            sentAt={index === turns.length - 1 ? sentAt : undefined}
             turn={turn}
             onSaveFinding={onSaveFinding}
             sourceMessageId={source?.turnId === turn.id ? source.messageId : undefined}
@@ -131,13 +136,19 @@ const stages: Partial<Record<Conversation['purpose'], ConversationStage>> = {
   review: 'review'
 }
 
-/** Provider statuses, checked again when a Conversation opens so its models are current. */
-function useCheckedProviders(): ReturnType<typeof useProviderStatuses> {
+/**
+ * Provider statuses, checked again when a Conversation opens so its models are current. A Turn that
+ * starts clears why that check failed.
+ */
+function useCheckedProviders(active: boolean): ReturnType<typeof useProviderStatuses> {
   const providers = useProviderStatuses()
-  const { send } = providers
+  const { send, clearError } = providers
   useEffect(() => {
     for (const id of providerIds) void send({ action: 'refresh', id })
   }, [send])
+  useEffect(() => {
+    if (active) clearError()
+  }, [active, clearError])
   return providers
 }
 
@@ -153,9 +164,10 @@ export default function ConversationView({
   source
 }: ConversationViewProps): React.JSX.Element {
   const controller = useConversation(project?.id, conversationId, onConversationChange)
-  const { active, conversation, target, send } = controller
+  const { active, conversation, turns, target, send } = controller
+  const starting = turns.at(-1)?.status === 'starting'
   const { show } = useSupportingPanel()
-  const { statuses, error: providerError } = useCheckedProviders()
+  const { statuses, error: providerError } = useCheckedProviders(active)
   const { workItem } = useLiveConversation(conversation)
   const targets = useMemo(() => availableModelTargets(statuses), [statuses])
   const stage = (conversation && stages[conversation.purpose]) ?? 'planning'
@@ -170,7 +182,6 @@ export default function ConversationView({
     active ||
     Boolean(workItem && isPlanningEstimatePending(workItem)) ||
     (stage === 'review' && run?.status === 'starting')
-  const error = controller.error ?? providerError
 
   return (
     <main className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col">
@@ -190,15 +201,20 @@ export default function ConversationView({
         {workItem && stage === 'review' && <ReviewChecks timeline={workItem.timeline} />}
         <ConversationTurns
           conversation={conversation}
+          turns={turns}
+          sentAt={controller.sentAt}
           workItem={workItem}
           source={source}
           onSaveFinding={onSaveFinding}
           onPermission={controller.respondToPermission}
         />
         <Text aria-atomic="true" aria-live="polite" className="sr-only" role="status">
-          {active ? 'The agent is streaming a response.' : 'The agent is not streaming.'}
+          {starting
+            ? 'The agent is starting.'
+            : active
+              ? 'The agent is streaming a response.'
+              : 'The agent is not streaming.'}
         </Text>
-        {error && <Text role="alert">{error}</Text>}
       </ConversationScrollArea>
       <section
         aria-label="Message composer"
@@ -212,6 +228,7 @@ export default function ConversationView({
             modelBlocked={modelBlocked}
             planningBlocked={planningBlocked}
             send={send}
+            onError={controller.reportError}
             onRestartMethod={() => void controller.restartMethod()}
           />
         )}
@@ -229,6 +246,8 @@ export default function ConversationView({
           target={target}
           targets={targets}
           onTarget={controller.selectTarget}
+          error={controller.error ?? providerError}
+          onError={controller.reportError}
           onSend={send}
           onStop={controller.stop}
           onPreviewAttachment={(attachment) =>

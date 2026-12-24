@@ -683,23 +683,23 @@ test('Project scaffolding from an Idea retains dismissed edits and creates only 
   await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
   const right = page.getByRole('complementary', { name: 'Supporting panel', exact: true })
   const scaffold = right.getByRole('button', { name: 'Create project from Idea', exact: true })
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  // Discovery shares the generation slot, and its suggestions only show once every reply is read.
+  const discussionRead = async (replies: number): Promise<void> => {
+    await expect(messages.getByText('Retained response', { exact: true })).toHaveCount(replies)
+    await expect(right.getByRole('group', { name: 'Which format?', exact: true })).toBeVisible()
+  }
   await expect(scaffold).toBeDisabled()
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill('FAIL_PROJECT')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
-  await expect(scaffold).toBeEnabled()
-  // Discovery and Project defaults share the existing generation slot.
-  await expect(
-    right.getByRole('button', { name: 'Refresh from discussion', exact: true })
-  ).toBeEnabled()
+  await discussionRead(1)
   await scaffold.click()
   await expect(right.getByRole('alert')).toContainText('invalid JSON')
   await page
     .getByRole('textbox', { name: 'Message', exact: true })
     .fill('Use TypeScript for Action Tracker')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect(scaffold).toBeEnabled()
-  await expect(right.getByText('Reading discussion…', { exact: true })).toHaveCount(0)
+  await discussionRead(2)
   await scaffold.click()
   const dialog = page.getByRole('dialog', { name: 'New Project', exact: true })
   await expect(dialog.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue(

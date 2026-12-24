@@ -266,7 +266,23 @@ test('a dependent starts and resumes only on a base that contains the merged pre
   await execute('git', ['reset', '--hard', original], { cwd: workspace })
   await expect(resume()).rejects.toThrow('committed base')
   await execute('git', ['reset', '--hard', prerequisite], { cwd: workspace })
+  const provider = jest.fn(async () => evidence)
+  projects.connect({ codeDependencyEvidence: provider })
+  const now = Date.now()
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now)
   await resume()
+  await resume()
+  expect(provider).toHaveBeenCalledTimes(1)
+  // Reused evidence does not replace the check of the local branch.
+  await execute('git', ['reset', '--hard', original], { cwd: workspace })
+  await expect(resume()).rejects.toThrow('committed base')
+  await execute('git', ['reset', '--hard', prerequisite], { cwd: workspace })
+  await resume()
+  expect(provider).toHaveBeenCalledTimes(2)
+  clock.mockReturnValue(now + 30_000)
+  await resume()
+  expect(provider).toHaveBeenCalledTimes(3)
+  clock.mockRestore()
 })
 
 test('a prerequisite completed locally counts by its recorded commit unless GitHub must confirm it', async () => {

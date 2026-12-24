@@ -8,7 +8,7 @@ import type {
   StartedTurn,
   StartTurnRequest
 } from '../AgentRuntimeProcess.ts'
-import type { ProviderInspection } from '../HostedProvider.ts'
+import type { ProviderInspection } from '../Provider.ts'
 import { OwnedProcess, type OwnedProcessOptions } from '../OwnedProcess.ts'
 import {
   accountSchema,

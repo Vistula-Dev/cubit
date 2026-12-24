@@ -6,6 +6,7 @@ import {
   createWorkItemTimelineEntry,
   getCompletedWorkItemCommit
 } from '../../shared/workItems/workItemTimeline.ts'
+import { ExpiringCache } from '../ExpiringCache.ts'
 import type { PersistenceService } from '../persistence/PersistenceService.ts'
 import { SavedState } from '../persistence/SavedState.ts'
 import {
@@ -21,6 +22,7 @@ import { UserFacingError, userMessage } from '../UserFacingError.ts'
 import { WorkspaceGitError } from '../repository/WorkspaceGitError.ts'
 import {
   assertCodeDependencyBase,
+  type CodeDependencyEvidence,
   type CodeDependencyEvidenceProvider
 } from './codeDependencyReadiness.ts'
 
@@ -53,6 +55,8 @@ export class WorkItemWorkspaces {
   private readonly store: SavedState
   private readonly projectDirectory: (projectId: string) => Promise<string>
   private readonly hooks: () => WorkspaceHooks
+  /** Delivery evidence that let a Work Item go on, which rapid follow-up Turns share. */
+  private readonly evidence = new ExpiringCache<CodeDependencyEvidence>(30_000)
 
   constructor(
     persistence: PersistenceService,
@@ -111,7 +115,9 @@ export class WorkItemWorkspaces {
         'The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.'
       )
 
-    const baseCommit = await headCommit(cwd)
+    const baseCommit = await headCommit(cwd).catch((error) => {
+      throw new WorkspaceGitError('find the starting commit', error)
+    })
     await this.assertCodeDependencies(item, cwd, baseCommit, true)
     const sourceBranch = (await currentBranch(cwd)) || undefined
     const branches = await localBranches(cwd)
@@ -200,8 +206,18 @@ export class WorkItemWorkspaces {
         'A code prerequisite is missing or belongs to another Project. Review the breakdown.'
       )
     if ((await gitHubRemotes(cwd)).length) {
-      const evidence = await this.hooks().codeDependencyEvidence(item.projectId, blockerIds)
-      await assertCodeDependencyBase(cwd, baseCommit, blockerIds, evidence, requireCurrentTarget)
+      const key = JSON.stringify([item.projectId, blockerIds])
+      if (requireCurrentTarget) this.evidence.delete(key)
+      const evidence = await this.evidence.get(key, () =>
+        this.hooks().codeDependencyEvidence(item.projectId, blockerIds)
+      )
+      try {
+        await assertCodeDependencyBase(cwd, baseCommit, blockerIds, evidence, requireCurrentTarget)
+      } catch (error) {
+        // The user may deliver what is missing and retry at once.
+        this.evidence.delete(key)
+        throw error
+      }
       return
     }
     if (!(await descendsFrom(cwd, baseCommit, 'HEAD')))

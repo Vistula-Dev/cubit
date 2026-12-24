@@ -31,25 +31,19 @@ function completeCommand(command: string): void {
 }
 
 function isEstimateThread(params: FakeThreadParams): boolean {
-  const config = params.config as {
-    project_doc_max_bytes: number
-    model_providers?: { cubit_ollama?: { base_url: string; wire_api: string } }
-  }
-  const provider = config.model_providers?.cubit_ollama
+  const config = params.config as { project_doc_max_bytes: number }
   return (
     params.cwd === process.cwd() &&
     params.sandbox === 'read-only' &&
     params.approvalPolicy === 'on-request' &&
     params.ephemeral === true &&
-    params.model === 'local-model' &&
-    params.modelProvider === 'cubit_ollama' &&
+    params.model === 'estimator' &&
+    params.modelProvider === 'openai' &&
     params.personality === 'none' &&
     params.threadSource === 'cubit-difficulty-estimate' &&
     params.baseInstructions === undefined &&
     params.developerInstructions.includes('The task has two turns') &&
-    config.project_doc_max_bytes === 0 &&
-    provider?.base_url === 'http://127.0.0.1:41234/v1' &&
-    provider.wire_api === 'responses'
+    config.project_doc_max_bytes === 0
   )
 }
 

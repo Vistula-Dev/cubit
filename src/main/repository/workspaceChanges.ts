@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { rm } from 'node:fs/promises'
+import { lstat, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mapConcurrently } from '../mapConcurrently.ts'
 import { git } from './git.ts'
 import { WorkspaceGitError } from './WorkspaceGitError.ts'
 
 const maxBuffer = 10_000_000
+/** Limits for the content of new files, each of which takes a Git process to show. */
+const newFileLimits = { bytes: 1_000_000, totalBytes: 5_000_000, files: 200, concurrency: 6 }
 
 export interface WorkspaceChanges {
   changedFiles: string[]
@@ -57,7 +60,7 @@ export async function repositoryChanges(
       git(cwd, ['diff', '--no-ext-diff', '--cached', 'HEAD'], { maxBuffer })
     ])
     const untrackedFiles = untracked.split('\0').filter(Boolean)
-    const untrackedDiffs = await Promise.all(untrackedFiles.map((file) => newFileDiff(cwd, file)))
+    const untrackedDiffs = await newFileDiffs(cwd, untrackedFiles)
     return {
       changedFiles: [...new Set([...changed.split('\0').filter(Boolean), ...untrackedFiles])],
       committedDiff,
@@ -69,7 +72,40 @@ export async function repositoryChanges(
 }
 
 export async function hasUncommittedChanges(cwd: string): Promise<boolean> {
-  return (await repositoryChanges(cwd, 'HEAD')).changedFiles.length > 0
+  try {
+    return (await git(cwd, ['status', '--porcelain=v1', '--untracked-files=normal'])) !== ''
+  } catch (error) {
+    throw new WorkspaceGitError('inspect repository status', error)
+  }
+}
+
+/** The diffs of new files. Those beyond the limits are named without their content. */
+async function newFileDiffs(cwd: string, files: string[]): Promise<string[]> {
+  const sizes = await mapConcurrently(files, newFileLimits.concurrency, (file) =>
+    lstat(join(cwd, file)).then(
+      ({ size }) => size,
+      // Git reports what is wrong with a file that cannot be read.
+      () => 0
+    )
+  )
+  let shown = 0
+  let total = 0
+  const included = sizes.map((size) => {
+    if (
+      shown === newFileLimits.files ||
+      size > newFileLimits.bytes ||
+      total + size > newFileLimits.totalBytes
+    )
+      return false
+    shown++
+    total += size
+    return true
+  })
+  return mapConcurrently([...files.keys()], newFileLimits.concurrency, async (index) =>
+    included[index]
+      ? newFileDiff(cwd, files[index])
+      : `diff --git a/${files[index]} b/${files[index]}\nnew file: ${files[index]} (${sizes[index]} bytes, content not shown)\n`
+  )
 }
 
 async function newFileDiff(cwd: string, file: string): Promise<string> {

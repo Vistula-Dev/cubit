@@ -23,8 +23,8 @@ export interface ProviderInspection {
   models: ProviderModel[]
 }
 
-/** The steps that differ between the providers with an account of their own. */
-export interface HostedProvider {
+/** The steps that differ between the providers. */
+export interface Provider {
   /** Tells a user who is not signed in what to do. */
   readonly signInMessage: string
   environment: () => NodeJS.ProcessEnv

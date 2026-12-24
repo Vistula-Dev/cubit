@@ -44,6 +44,9 @@ const api: AppApi = {
     request: (request) => ipcRenderer.invoke('settings:request', request),
     onChanged: (listener) => listen('settings:changed', listener)
   },
+  performance: {
+    request: (request) => ipcRenderer.invoke('performance:request', request)
+  },
   workspaceTools: {
     request: (request) => ipcRenderer.invoke('workspace-tools:request', request)
   },

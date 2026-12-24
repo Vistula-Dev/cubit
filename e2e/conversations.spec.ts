@@ -2,7 +2,7 @@ import { planningConversation } from '../tests/support/planningConversation'
 import type { ConversationModelTarget } from '../src/shared/modelTargets'
 import { implementationPlanSections } from '../src/shared/workItems/implementationPlan'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -222,6 +222,56 @@ test('Conversation displays streamed text before completion and formats the fina
     return animation
   })
   expect(reducedMotionAnimation).toBe('none')
+})
+
+test('code blocks copy their exact code while a response streams', async () => {
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 1200))
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await composer.fill('CODE_BLOCK MENU_WAIT')
+  await composer.press('Enter')
+  const messages = page.getByRole('region', { name: 'Conversation messages' })
+  const code = messages.locator('pre')
+  // One button for the block and none for the inline code.
+  const copy = messages.getByRole('button', { name: 'Copy code', exact: true })
+  await expect(messages.locator('code')).toHaveCount(2)
+  await expect(copy).toHaveCount(1)
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+
+  await expect(copy).toHaveCSS('opacity', '0')
+  await code.hover()
+  await expect(copy).toHaveCSS('opacity', '1')
+  const before = (await copy.boundingBox())!
+  const codeBox = (await code.boundingBox())!
+  expect(before.x).toBeGreaterThanOrEqual(codeBox.x + codeBox.width)
+  expect(
+    await code.evaluate((element) => {
+      element.scrollLeft = 200
+      return element.scrollLeft
+    })
+  ).toBe(200)
+  expect(await copy.boundingBox()).toEqual(before)
+
+  const source = `if (ready) {\n    start()\n\n\tlog('${'long '.repeat(80)}')\n}`
+  const clipboard = (): Promise<string> =>
+    app!.evaluate(({ clipboard }) => clipboard.readText().replaceAll('\r\n', '\n'))
+  await copy.click()
+  await expect.poll(clipboard).toBe(source)
+
+  await app!.evaluate(({ clipboard }) => clipboard.clear())
+  await composer.focus()
+  await page.mouse.move(0, 0)
+  await expect(copy).toHaveCSS('opacity', '0')
+  await copy.focus()
+  await expect(copy).toHaveCSS('opacity', '1')
+  await page.screenshot({ path: join(process.cwd(), 'output/playwright/copy-code.png') })
+  await copy.press('Enter')
+  await expect.poll(clipboard).toBe(source)
 })
 
 test('Conversation sends with the keyboard', async () => {
@@ -720,80 +770,53 @@ test('model changes retain attachments and enforce capabilities in the UI and ba
 })
 
 test('providers without image or filesystem capabilities disable attachments and reject file drops', async () => {
-  const server = createServer((request, response) => {
-    response.setHeader('Content-Type', 'application/json')
-    response.end(
-      JSON.stringify(
-        request.url === '/v1/models'
-          ? { data: [{ id: 'no-files' }] }
-          : {
-              models: [
-                {
-                  key: 'no-files',
-                  display_name: 'No Attachments',
-                  type: 'llm',
-                  capabilities: { vision: false, trained_for_tool_use: false }
-                }
-              ]
-            }
-      )
-    )
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('Missing fixture port')
-  try {
-    await page.evaluate(
-      async ({ port, executable }) => {
-        await window.api.providers.request({
-          action: 'configure',
-          id: 'lmstudio',
-          config: { enabled: true, executable, home: '', port, model: '', effort: '' }
-        })
-        await window.api.providers.request({ action: 'refresh', id: 'lmstudio' })
-      },
-      { port: address.port, executable: process.execPath }
-    )
-    await createProject()
-    await page
-      .getByRole('region', { name: 'Projects', exact: true })
-      .getByRole('button', { name: 'E2E project', exact: true })
-      .click()
-    await restoreProjectConversation(page)
-    await page.getByRole('combobox', { name: 'Model Target' }).click()
-    await page.getByRole('option', { name: /No Attachments/ }).click()
-    await expect(page.getByRole('button', { name: 'Attach files' })).toBeDisabled()
-    const transfer = await page.evaluateHandle(() => {
-      const data = new DataTransfer()
-      data.items.add(new File(['Test file'], 'note.txt', { type: 'text/plain' }))
-      return data
-    })
-    const input = page.getByRole('textbox', { name: 'Message', exact: true })
-    await input.dispatchEvent('dragenter', { dataTransfer: transfer })
-    await expect(page.getByText('Attachments unavailable for this model')).toBeVisible()
-    await input.dispatchEvent('drop', { dataTransfer: transfer })
-    await expect(page.getByRole('alert')).toContainText('filesystem tools')
-    await transfer.dispose()
-    const rejected = await page.evaluate(async () => {
-      const state = await window.api.projects.request({ action: 'state' })
-      if (!state.ok) throw new Error('Missing project')
-      return window.api.conversations.request({
-        action: 'send',
-        projectId: state.projects[0].id,
-        target: { providerId: 'lmstudio', modelId: 'no-files', effort: null },
-        prompt: 'Inspect file',
-        attachments: [{ name: 'note.txt', mimeType: 'text/plain', data: 'YQ==' }]
-      })
-    })
-    expect(rejected).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('filesystem tools')
-    })
-  } finally {
-    server.closeAllConnections()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
+  // Every current provider can read files, so this one is described to the renderer by hand.
+  const state = await page.evaluate(() => window.api.providers.request({ action: 'state' }))
+  const model = {
+    id: 'no-files',
+    name: 'No Attachments',
+    efforts: null,
+    defaultEffort: null,
+    thinking: null,
+    capabilities: {
+      images: false,
+      fileReferences: false,
+      maxContextTokens: null,
+      configuredContextTokens: null
+    }
   }
+  const statuses = state.statuses.map((status) =>
+    status.id === 'opencode'
+      ? { ...status, health: 'healthy', available: true, models: [model] }
+      : status
+  )
+  await app!.evaluate(
+    ({ ipcMain }, reply) => {
+      ipcMain.removeHandler('providers:request')
+      ipcMain.handle('providers:request', () => reply)
+    },
+    { ok: true, statuses }
+  )
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  await restoreProjectConversation(page)
+  await page.getByRole('combobox', { name: 'Model Target' }).click()
+  await page.getByRole('option', { name: /No Attachments/ }).click()
+  await expect(page.getByRole('button', { name: 'Attach files' })).toBeDisabled()
+  const transfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer()
+    data.items.add(new File(['Test file'], 'note.txt', { type: 'text/plain' }))
+    return data
+  })
+  const input = page.getByRole('textbox', { name: 'Message', exact: true })
+  await input.dispatchEvent('dragenter', { dataTransfer: transfer })
+  await expect(page.getByText('Attachments unavailable for this model')).toBeVisible()
+  await input.dispatchEvent('drop', { dataTransfer: transfer })
+  await expect(page.getByRole('alert')).toContainText('filesystem tools')
+  await transfer.dispose()
 })
 
 test('app attachment limits apply without provider limits and accepted files survive restart', async () => {
@@ -1616,4 +1639,227 @@ test('switching to an unowned branch and deleting a Conversation ask first', asy
   await page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
   await deletion.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(manage).toHaveCount(0)
+})
+
+const conversationAlerts = (): Locator => page.getByRole('main').getByRole('alert')
+const composerAlert = (): Locator => page.locator('.conversation-composer').getByRole('alert')
+
+/** Makes Git fail in the test repository until the returned function repairs it. */
+async function breakRepository(): Promise<() => Promise<void>> {
+  const head = join(userData, 'repository', '.git', 'HEAD')
+  await rename(head, `${head}-moved`)
+  return () => rename(`${head}-moved`, head)
+}
+
+test('a failed Turn shows its error on the Turn and a failed send shows it below the composer', async () => {
+  await createProject(await createRepository())
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await restoreProjectConversation(page)
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await message.fill('Hello')
+  await send.click()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  await expect(page.getByText('The agent is not streaming.', { exact: true })).toBeAttached()
+
+  await message.fill('FAIL_START')
+  await send.click()
+  await expect(send).toBeEnabled()
+  await expect(conversationAlerts()).toHaveCount(1)
+  await expect(composerAlert()).toHaveCount(0)
+  await expect(message).toHaveText('FAIL_START')
+
+  await message.fill('FAIL_TURN')
+  await send.click()
+  await expect(conversationAlerts()).toHaveCount(2)
+  await expect(composerAlert()).toHaveCount(0)
+
+  const repair = await breakRepository()
+  await message.fill('Try again')
+  await send.click()
+  await expect(composerAlert()).toHaveCount(1)
+  await expect(conversationAlerts()).toHaveCount(3)
+  await expect(message).toHaveText('Try again')
+
+  await repair()
+  await send.click()
+  await expect(message).toHaveText('')
+  await expect(composerAlert()).toHaveCount(0)
+  await expect(conversationAlerts()).toHaveCount(2)
+})
+
+test('a failed stage action shows its error below the composer', async () => {
+  test.setTimeout(45_000)
+  const conversationId = await restorePlanning([proposedTurn])
+  const accept = planActions().getByRole('button', {
+    name: 'Accept implementation plan',
+    exact: true
+  })
+  await accept.click()
+  await page
+    .getByRole('dialog', { name: 'Start implementation', exact: true })
+    .getByRole('button', { name: 'Accept plan and implement', exact: true })
+    .click()
+  await expect(implementationTab()).toHaveAttribute('aria-selected', 'true')
+  await expect
+    .poll(async () => (await readConversation('implementation'))!.status)
+    .toBe('completed')
+  await page.getByRole('tab', { name: 'Planning sidebar', exact: true }).click()
+  await sendPlanResponse(conversationId, `${planContent}\n\nFollow-up changes.`)
+  await expect(accept).toBeEnabled()
+  const repair = await breakRepository()
+  await accept.click()
+  await expect(composerAlert()).toHaveCount(1)
+  await expect(conversationAlerts()).toHaveCount(1)
+  await repair()
+})
+
+test('a stage button that starts a Turn clears the error below the composer', async () => {
+  await restorePlanning([proposedTurn, { status: 'interrupted', error: null }])
+  await page.locator('input[type="file"]').setInputFiles(
+    Array.from({ length: 9 }, (_, index) => ({
+      name: `note-${index}.txt`,
+      mimeType: 'text/plain',
+      buffer: Buffer.from('note')
+    }))
+  )
+  await expect(composerAlert()).toHaveText('Attach at most 8 files.')
+  await expect(conversationAlerts()).toHaveCount(1)
+
+  await page.getByRole('button', { name: 'Retry planning', exact: true }).click()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  await expect(conversationAlerts()).toHaveCount(0)
+})
+
+test('an unavailable provider shows one error until a Turn starts', async () => {
+  await createProject()
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .click()
+  const { statuses } = await page.evaluate(() => window.api.providers.request({ action: 'state' }))
+  await app!.evaluate(({ ipcMain }, statuses) => {
+    ipcMain.removeHandler('providers:request')
+    ipcMain.handle('providers:request', (_event, request: { action: string }) =>
+      request.action === 'refresh'
+        ? { ok: false, error: 'Provider unavailable.', statuses }
+        : { ok: true, statuses }
+    )
+  }, statuses)
+  await restoreProjectConversation(page)
+  await expect(composerAlert()).toHaveText('Provider unavailable.')
+  await expect(conversationAlerts()).toHaveCount(1)
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Hello')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  await expect(conversationAlerts()).toHaveCount(0)
+})
+
+const agentStatus = (text: string): Locator => page.getByRole('status').getByText(text)
+const sentMessage = (text: string): Locator =>
+  page
+    .getByRole('region', { name: 'Conversation messages' })
+    .getByRole('paragraph')
+    .getByText(text, { exact: true })
+
+test('a sent message leaves the composer at once and shows that the agent is starting', async () => {
+  test.setTimeout(60_000)
+  await createAndOpenProject()
+  await restoreProjectConversation(page)
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('SLOW_START 13000')
+  await message.press('Enter')
+  await expect(sentMessage('SLOW_START 13000')).toHaveCount(1)
+  await expect(message).toHaveText('')
+  await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
+  await expect(agentStatus('The agent is starting.')).toBeAttached()
+  await message.fill('Next message')
+  await expect(
+    page.getByText('Still starting. This can take a while.', { exact: true })
+  ).toBeVisible({ timeout: 13_000 })
+  await expect(page.getByText(/^0min 1\ds$/)).toBeVisible()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible({
+    timeout: 15_000
+  })
+  await expect(page.getByText(/^(Starting agent|Still starting)/)).toHaveCount(0)
+  await expect(sentMessage('SLOW_START 13000')).toHaveCount(1)
+  await expect(message).toHaveText('Next message')
+  await expect(agentStatus('The agent is not streaming.')).toBeAttached()
+
+  // The Turn of an existing Conversation arrives while the agent is still starting.
+  await message.fill('SLOW_START 3000')
+  await message.press('Enter')
+  await expect(message).toHaveText('')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
+  await expect(page.getByText('Retained response', { exact: true })).toHaveCount(2)
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
+})
+
+test('a message that could not be sent returns to the composer before newer text', async () => {
+  await createProject(await createRepository())
+  await page
+    .getByRole('region', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'E2E project', exact: true })
+    .dblclick()
+  await restoreProjectConversation(page)
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  const attachment = page.locator('.conversation-composer').getByText('note.txt')
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'note.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('note')
+  })
+  await expect(attachment).toBeVisible()
+
+  const repair = await breakRepository()
+  await message.fill('Before the Turn')
+  await message.press('Enter')
+  await expect(composerAlert()).toHaveCount(1)
+  await expect(message).toHaveText('Before the Turn')
+  await expect(attachment).toBeVisible()
+  await expect(sentMessage('Before the Turn')).toHaveCount(0)
+  await repair()
+
+  // The attached file paths end the prompt, so this start fails only without them.
+  await page.getByRole('button', { name: 'Remove note.txt', exact: true }).click()
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'pixel.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from('image')
+  })
+  const image = page.locator('.conversation-composer').getByText('pixel.png')
+  await expect(image).toBeVisible()
+  await message.fill('SLOW_START 3000 THEN_FAIL')
+  await message.press('Enter')
+  await expect(message).toHaveText('')
+  await expect(image).toHaveCount(0)
+  await message.pressSequentially('Newer text')
+  await expect(composerAlert()).toHaveCount(1, { timeout: 10_000 })
+  await expect(message.locator('p')).toHaveText(['SLOW_START 3000 THEN_FAIL', 'Newer text'])
+  await expect(image).toBeVisible()
+  await message.pressSequentially(' continues')
+  await expect(message.locator('p')).toHaveText([
+    'SLOW_START 3000 THEN_FAIL',
+    'Newer text continues'
+  ])
+})
+
+test('an Idea discussion shows that the agent is starting', async () => {
+  await openIdeas()
+  await page.getByRole('textbox', { name: 'Idea title', exact: true }).fill('Slow idea')
+  await page.getByRole('textbox', { name: 'Objective', exact: true }).fill('Check slow starts')
+  await page.getByRole('button', { name: 'Create Idea', exact: true }).click()
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  await message.fill('SLOW_START 3000')
+  await message.press('Enter')
+  await expect(message).toHaveText('')
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
+  await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
+  await expect(sentMessage('Retained response')).toBeVisible({ timeout: 10_000 })
+  await expect(sentMessage('SLOW_START 3000')).toHaveCount(1)
 })

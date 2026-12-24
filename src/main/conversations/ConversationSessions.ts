@@ -1,3 +1,4 @@
+import { isConversationTurnActive } from '../../shared/conversations.ts'
 import type {
   Conversation,
   ConversationRecord,
@@ -6,10 +7,16 @@ import type {
 } from '../../shared/conversations.ts'
 import type { Project, WorkItemData } from '../../shared/projects.ts'
 import { UserFacingError, reportUnexpectedError } from '../UserFacingError.ts'
+import type { PersistenceUpdateOptions } from '../persistence/PersistenceService.ts'
 import { type SavedState } from '../persistence/SavedState.ts'
 import type { ConversationDependencies } from './ConversationDependencies.ts'
 import { replaceRecord, toRecord } from './conversationRecords.ts'
 import { RuntimeConversation } from './RuntimeConversation.ts'
+
+type SessionDependencies = Pick<
+  ConversationDependencies,
+  'defaultTarget' | 'emit' | 'emitStream' | 'persistence'
+>
 
 export interface SessionHooks {
   /** Runs after a changed Conversation is saved and before it is announced. */
@@ -25,11 +32,11 @@ export interface SessionHooks {
 export class ConversationSessions {
   private readonly sessions = new Map<string, RuntimeConversation>()
   private readonly changing = new Set<string>()
-  private readonly dependencies: ConversationDependencies
+  private readonly dependencies: SessionDependencies
   private readonly store: SavedState
   private readonly hooks: SessionHooks
 
-  constructor(dependencies: ConversationDependencies, store: SavedState, hooks: SessionHooks) {
+  constructor(dependencies: SessionDependencies, store: SavedState, hooks: SessionHooks) {
     this.dependencies = dependencies
     this.store = store
     this.hooks = hooks
@@ -78,9 +85,13 @@ export class ConversationSessions {
   ): RuntimeConversation {
     return new RuntimeConversation(
       projectId,
-      async (conversation) => {
-        await this.save(conversation)
-        await this.hooks.changed(conversation)
+      async (conversation, change) => {
+        if (change !== 'activity') {
+          if (change === 'checkpoint') await this.save(conversation, { coalesce: true })
+          else await this.save(conversation)
+        }
+        if (change === 'checkpoint') return
+        if (change !== 'activity') await this.hooks.changed(conversation)
         await this.emit(conversation)
       },
       saved,
@@ -132,7 +143,7 @@ export class ConversationSessions {
     await this.dependencies.persistence.deleteAttachments(id)
   }
 
-  async save(conversation: Conversation): Promise<void> {
+  async save(conversation: Conversation, options?: PersistenceUpdateOptions): Promise<void> {
     const { id, workItemId, projectId } = conversation
     await this.store.update((state) => {
       if (workItemId && !state.workItems.some((item) => item.id === workItemId)) {
@@ -147,7 +158,7 @@ export class ConversationSessions {
         ...state,
         conversations: replaceRecord(state.conversations, toRecord(conversation))
       }
-    })
+    }, options)
   }
 
   /** Adds the current Run and method state, which are stored with the Work Item. */
@@ -163,11 +174,13 @@ export class ConversationSessions {
         : conversation
     return {
       ...described,
-      methodRestartAvailable: await this.hooks.methodRestartAvailable(
-        described,
-        item,
-        state.projects.find(({ id }) => id === item?.projectId)
-      )
+      methodRestartAvailable:
+        !isConversationTurnActive(conversation.turns.at(-1)) &&
+        (await this.hooks.methodRestartAvailable(
+          described,
+          item,
+          state.projects.find(({ id }) => id === item?.projectId)
+        ))
     }
   }
 

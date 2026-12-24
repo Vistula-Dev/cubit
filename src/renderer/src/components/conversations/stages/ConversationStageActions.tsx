@@ -9,7 +9,7 @@ import { DiffPreview } from '../DiffPreview'
 import { ImplementationActions } from './ImplementationActions'
 import { PlanActionGroup, RetryConversationButton } from './ImplementationPlans'
 import { ReviewActions } from './ReviewActions'
-import type { SendMessage } from '../useConversation'
+import type { ReportError, SendMessage } from '../useConversation'
 
 function MethodRestartButton({
   disabled,
@@ -41,6 +41,7 @@ interface StageActionsProps {
   /** A Turn, difficulty estimate or Review start is in progress. */
   busy: boolean
   modelBlocked: boolean
+  onError: ReportError
 }
 
 function PlanningActions({
@@ -49,7 +50,8 @@ function PlanningActions({
   busy,
   modelBlocked,
   planningBlocked,
-  send
+  send,
+  onError
 }: StageActionsProps & {
   workItem: WorkItem
   planningBlocked: boolean
@@ -59,7 +61,9 @@ function PlanningActions({
   const interrupted = ['failed', 'interrupted'].includes(conversation.turns.at(-1)?.status ?? '')
   return (
     <>
-      {proposal && <PlanActionGroup conversation={conversation} proposalId={proposal.id} />}
+      {proposal && (
+        <PlanActionGroup conversation={conversation} proposalId={proposal.id} onError={onError} />
+      )}
       {interrupted && !planningBlocked && (
         <RetryConversationButton
           disabled={busy || modelBlocked}
@@ -86,7 +90,7 @@ export function ConversationStageActions({
   send: SendMessage
   onRestartMethod: () => void
 }): React.JSX.Element {
-  const { conversation, workItem, busy, modelBlocked } = props
+  const { conversation, workItem, busy, modelBlocked, onError } = props
   const { show } = useSupportingPanel()
   const { purpose } = conversation
   const governed = purpose === 'implementation' || purpose === 'review'
@@ -105,6 +109,7 @@ export function ConversationStageActions({
         <ImplementationActions
           modelBlocked={modelBlocked}
           conversation={conversation}
+          onError={onError}
           onOpenDiff={(diff) =>
             show({
               title: 'Worktree changes',
@@ -114,7 +119,12 @@ export function ConversationStageActions({
         />
       )}
       {purpose === 'review' && workItem && (
-        <ReviewActions conversation={conversation} workItem={workItem} active={busy} />
+        <ReviewActions
+          conversation={conversation}
+          workItem={workItem}
+          active={busy}
+          onError={onError}
+        />
       )}
       {conversation.methodRestartAvailable && (
         <MethodRestartButton

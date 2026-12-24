@@ -694,6 +694,18 @@ test('GitHub Issues journey connects upstream, browses and imports reviewed work
   await importButton.click()
   await expect(browser).toHaveCount(0)
   await page.getByRole('tab', { name: 'E2E project', exact: true }).click()
+  await board.getByRole('button', { name: 'Work Item options', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'From GitHub', exact: true }).click()
+  await expect(
+    browser.getByText('#12 \u00b7 Incoming GitHub work \u00b7 open \u00b7 Imported', {
+      exact: true
+    })
+  ).toBeVisible()
+  await expect(
+    browser.getByRole('button', { name: 'Issue #12 is already imported', exact: true })
+  ).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(browser).toHaveCount(0)
   await page.getByRole('main').getByText('Incoming GitHub work', { exact: true }).click()
   const details = page.getByRole('region', { name: 'Work item details', exact: true })
   await expect(details.getByText('\u00b7 GitHub Issues', { exact: true })).toBeVisible()

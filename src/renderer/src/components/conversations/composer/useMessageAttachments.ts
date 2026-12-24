@@ -25,6 +25,8 @@ export interface MessageAttachments {
   ready: ConversationAttachment[]
   /** Whether a file still blocks sending. */
   pending: boolean
+  /** Puts back files that could not be sent. */
+  restore: (items: QueuedAttachment[]) => void
 }
 
 function toAttachments(items: QueuedAttachment[]): ConversationAttachment[] {
@@ -64,6 +66,11 @@ export function useMessageAttachments(
     policy,
     available: acceptsFiles(policy),
     ready: toAttachments(items),
-    pending: !!issue || items.some(({ status }) => status !== 'ready')
+    pending: !!issue || items.some(({ status }) => status !== 'ready'),
+    restore: (restored) => {
+      queue.restore(restored)
+      // The queue no longer saves itself if the composer closed while the message was sent.
+      save.current(toAttachments(queue.getSnapshot()))
+    }
   }
 }

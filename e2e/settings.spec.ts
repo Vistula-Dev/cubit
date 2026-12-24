@@ -258,7 +258,7 @@ test('provider settings show remaining quota, keep drafts between providers, and
     .click()
   const home = modal.getByRole('textbox', { name: 'Codex home', exact: true })
   await home.fill('unsaved-home')
-  await modal.getByRole('tab', { name: 'Ollama', exact: true }).click()
+  await modal.getByRole('tab', { name: 'OpenCode', exact: true }).click()
   await expect(modal.getByRole('progressbar')).toHaveCount(0)
   await expect(modal.getByRole('button', { name: 'Start / connect', exact: true })).toBeDisabled()
   await modal.getByRole('tab', { name: 'Codex', exact: true }).click()

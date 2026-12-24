@@ -1,14 +1,16 @@
 # Provider Settings
 
-Provider Settings configures and inspects local Codex, Claude Code, Antigravity, OpenCode, Ollama, and
-LM Studio installations. It also owns the runtime processes it starts and connects Agent Runtimes
+Provider Settings configures and inspects local Codex, Claude Code, Antigravity, and OpenCode
+installations. It also owns the runtime processes it starts and connects Agent Runtimes
 to Project Conversations and Agent Runs.
 
 ## What is implemented
 
-Codex, Claude Code, Antigravity, OpenCode, Ollama, and LM Studio have independent executable paths, enabled
-states, and provider options. Leaving an executable blank lets the main process search `PATH`
-and common installation locations; the executable picker returns only the selected path.
+Codex, Claude Code, Antigravity, and OpenCode have independent executable paths, enabled
+states, and provider options. Local models run through OpenCode: configure Ollama, LM Studio, or
+another local server in OpenCode, and Cubit lists the models that `opencode models` reports.
+
+Leaving an executable blank lets the main process search `PATH` and common installation locations; the executable picker returns only the selected path.
 On Windows, Cubit resolves Codex npm launchers to the native executable and launches it directly.
 After saving changes, select **Refresh status and models** or **Start / connect**. See
 [Local application settings](settings.md) for provider defaults and configuration storage.
@@ -23,8 +25,7 @@ Each provider reports:
 - the most recent retained diagnostic failure.
 
 An absent allowance means unavailable information. It never means zero remaining
-usage. Ollama reports whether a model supports thinking, but its local API does not
-publish a catalog of effort levels, so the UI leaves reasoning efforts unavailable.
+usage. OpenCode does not report effort levels, so the UI leaves reasoning efforts unavailable.
 Provider diagnostics retain bounded failure messages and exclude raw subprocess output and secrets.
 
 ## When a provider is checked
@@ -32,9 +33,8 @@ Provider diagnostics retain bounded failure messages and exclude raw subprocess 
 A full check searches for the executable and probes the version, sign-in and models. It runs at
 startup, when the user refreshes or starts a provider, and when a Turn needs a provider that is not
 known to be ready. A Turn starts without a check when the last one succeeded within 15 minutes, it
-listed the requested model and effort, and the provider process still runs. Local servers can stop
-without Cubit noticing, so for Ollama and LM Studio one `/v1/models` request confirms the model
-instead. A check reuses account limits that were read within the last 15 seconds.
+listed the requested model and effort, and the provider process still runs. A check
+reuses account limits that were read within the last 15 seconds.
 
 ## CLI updates
 
@@ -62,19 +62,15 @@ flowchart LR
   Main --> Store[ProviderStore]
   Main --> Manager[ProviderManager]
   Manager -->|JSON lines over stdio| Codex[Codex app-server]
-  Manager -->|localhost HTTP| Ollama[Ollama API]
-  Manager -->|localhost HTTP| LM[LM Studio API]
+  Manager -->|print-mode subprocess per Turn| Claude[Claude Code]
+  Manager -->|ACP over stdio| Acp[Antigravity and OpenCode]
   Manager -->|spawn and terminate| Owned[Owned process trees]
   Store -->|encrypted value| Safe[Electron safeStorage]
 ```
 
 The main process owns process creation, stdin, stdout, stderr, timeouts,
 cancellation, process-tree cleanup, and application-shutdown cleanup. Codex uses
-JSON-lines JSON-RPC over stdio. Ollama and LM Studio use HTTP bound to `127.0.0.1`.
-If no server is listening, the main process can start `ollama serve` or
-`lms server start`. Ollama's owned process can be stopped; LM Studio is treated as
-external after startup because the CLI does not provide a verifiable instance
-identity, so Cubit never stops it without proof of ownership.
+JSON-lines JSON-RPC over stdio. Cubit never connects to a model server itself.
 
 Imported Codex API keys are encrypted by Electron `safeStorage` before they are
 written to `providers.json`. A key is decrypted only in the main process for the
@@ -152,49 +148,20 @@ shell commands, web fetches and access outside the directory all ask first, and 
 requests through the same sandbox and approval rules as the other runtimes. See
 `docs/specs/opencode-provider.md` for the full mapping.
 
-## Ollama flow
-
-The main process checks `http://127.0.0.1:<port>/api/tags`. If that fails and Start
-was requested, it launches `ollama serve` with local-only settings and retries the
-health check. It fetches details for the returned models to detect thinking
-capability. No cloud Ollama endpoint or renderer-selected URL is accepted.
-**Stop / Cancel** and application shutdown stop app-owned Ollama process trees. An
-existing server is reused and keeps running when disconnected. See the [Ollama local API](https://docs.ollama.com/api/introduction).
-
-## LM Studio flow
-
-The main process checks `http://127.0.0.1:<port>/api/v1/models`, using port `1234` by
-default. If that fails and Start was requested, it runs
-`lms server start --port <port> --bind 127.0.0.1`, then retries the validated model
-request. The adapter does not send a renderer-selected URL and does not expose reasoning-effort
-or allowance values that this endpoint does not report. LM Studio servers configured
-to require an API token are not supported by this adapter yet. Embedding-only models
-are excluded from both local provider model pickers because Codex needs a completion model.
-
 ## Difficulty estimate flow
 
-Difficulty estimates route Ollama and LM Studio models through an isolated Codex
-app-server. Each run gets a temporary Codex home and an exact model-catalog entry built from the
-provider's context-window metadata. Apps, plugins, skills, web search, image viewing, user-input,
-and multi-agent tools are disabled, leaving only Codex's shell execution pair. Ollama or LM Studio
-still loads and samples the model; it no longer receives a proposal request directly from Cubit.
+A difficulty estimate runs two Turns in a temporary read-only Thread of the selected provider's
+runtime.
 
 The first Turn requires the model to list tracked files and read the source, tests, configuration,
-or documentation relevant to the Work Item. Codex runs in its read-only sandbox; on every host, the
-app automatically accepts only commands that Codex classifies as repository listing, reading, or
+or documentation relevant to the Work Item. The Thread uses the read-only sandbox; on every host, the
+app automatically accepts only commands that the runtime classifies as repository listing, reading, or
 searching (plus a narrow fallback for `git ls-files`, `Get-Content`, `cat`, and `rg`) and declines every
 other approval. The second Turn requests the strict estimate JSON. The main process records the
 `commandExecution` items and rejects the result unless a completed file listing and at least one
 completed read inside the repository occurred. A model that only describes commands or returns
 JSON without inspecting the repository therefore fails the Agent Run. The renderer can leave and
 revisit the Work Item without owning or interrupting the run.
-
-Codex has built-in `ollama` and `lmstudio` model providers. A direct CLI smoke test is:
-
-```powershell
-codex --oss --local-provider ollama -m qwen3:8b -s read-only -a never exec "Reply with OK"
-codex --oss --local-provider lmstudio -m qwen/qwen3-vl-8b -s read-only -a never exec "Reply with OK"
-```
 
 For the Electron integration, one Codex app-server subprocess lives in the main process.
 Project Conversations start with `thread/start`, continue with `thread/resume`, and send prompts
@@ -203,32 +170,21 @@ Planning Turns to read-only with no approvals; other Project Conversations use t
 for each Turn, in the Project checkout. `turn/interrupt` stops a turn, and app shutdown terminates the
 app-server process tree through `OwnedProcess`.
 
-The provider servers and the Codex app-server have different jobs: Ollama or LM Studio loads and
-samples the model, while Codex owns the agent loop, repository context, tool calls, approvals,
-and turn lifecycle. No translation proxy is required for these two built-in providers.
-
-Open a Project to use its Conversation. The Conversation header lists verified hosted and local
+Open a Project to use its Conversation. The Conversation header lists verified
 Model Targets, retains the selected target and advertised effort per Conversation, and keeps Send
 blocked when that retained target is unavailable.
 
-Model discovery cannot guarantee that a model works with Codex. A completion model must also accept
-Codex's tool definitions and message sequence. On this development machine, Codex 0.153.4
-completed a read-only smoke turn with Ollama `qwen3:8b` and LM Studio
-`qwen/qwen3-vl-8b`; LM Studio `mistralai/ministral-3-3b` rejected the message sequence in its
-Jinja chat template. Treat that as a model/template compatibility failure rather than a failed
-provider connection.
-
 ## Where the code lives
 
-| Path                                                                              | Responsibility                                               |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `src/shared/providers.ts`, `src/preload/index.ts`                                 | Validated IPC contract and the narrow renderer bridge        |
-| `src/main/providers/`                                                             | Provider settings, discovery, health, updates, and processes |
-| `src/main/providers/codex/`, `claudeCode/`, `antigravity/`, `openCode/`, `local/` | What is specific to one provider                             |
-| `src/main/conversations/`                                                         | Conversations, Turns, permissions, and difficulty estimates  |
-| `src/renderer/src/components/settings/ProviderSettings.tsx`                       | Provider settings and diagnostics                            |
-| `src/renderer/src/components/conversations/`                                      | Timeline, composer, and the actions of each stage            |
-| `tests/main/providers/`                                                           | Security-boundary, protocol, and process-lifecycle tests     |
+| Path                                                                    | Responsibility                                               |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `src/shared/providers.ts`, `src/preload/index.ts`                       | Validated IPC contract and the narrow renderer bridge        |
+| `src/main/providers/`                                                   | Provider settings, discovery, health, updates, and processes |
+| `src/main/providers/codex/`, `claudeCode/`, `antigravity/`, `openCode/` | What is specific to one provider                             |
+| `src/main/conversations/`                                               | Conversations, Turns, permissions, and difficulty estimates  |
+| `src/renderer/src/components/settings/ProviderSettings.tsx`             | Provider settings and diagnostics                            |
+| `src/renderer/src/components/conversations/`                            | Timeline, composer, and the actions of each stage            |
+| `tests/main/providers/`                                                 | Security-boundary, protocol, and process-lifecycle tests     |
 
 ## How to test it
 
@@ -241,12 +197,9 @@ pnpm check
 The provider tests verify that IPC rejects arbitrary commands and secret fields,
 configuration for each provider persists independently, unsafe credential storage fails closed,
 JSON-lines handles fragmented UTF-8 and invalid or oversized messages, timeouts and
-cancellation work, child processes are terminated, external Ollama servers remain
-running, models stay dynamic, and missing usage is not presented as zero. The difficulty-estimate
-test validates the complete app-server request and JSON result, asserts that relevant list/read
+cancellation work, child processes are terminated, models stay dynamic, and missing
+usage is not presented as zero. The difficulty-estimate test validates the complete app-server request and JSON result, asserts that relevant list/read
 tool calls are retained, and rejects a model response that skipped repository inspection.
-The LM Studio test also validates dynamic `/v1/models` results and verifies that
-disconnecting leaves an existing server running.
 
 For a manual test:
 
@@ -255,24 +208,21 @@ For a manual test:
    is the expected installation.
 3. Select **Refresh status and models** for Codex. Confirm authentication, models,
    effort options, and allowance or the explicit unavailable state.
-4. With Ollama installed, select **Start / connect**. Confirm installed models load.
-5. Select **Stop / Cancel**. Confirm an app-owned server exits. Confirm a server that
-   was running before the app stays running.
-6. With LM Studio installed, repeat discovery and status checks. Its default port is
-   `1234` and its executable is the `lms` CLI; confirm Stop leaves its server running.
-7. Import a disposable test API key file only when testing credentials. Confirm the
+4. Select **Start / connect**, then **Stop**. Confirm the provider's process exits.
+5. With a local model server configured in OpenCode, refresh OpenCode. Confirm its models load
+   and that one completes a Conversation Turn.
+6. Import a disposable test API key file only when testing credentials. Confirm the
    UI shows that a key exists without displaying it, then clear it.
-8. Quit the app while an owned provider is running and confirm its process tree exits.
-9. Add a repository to a project, enable assistance on a Work Item, and generate an
-   difficulty estimate with a Codex-compatible Ollama or LM Studio model. Confirm the result
-   completes; a model that cannot issue Codex tool calls should fail rather than produce an
+7. Quit the app while an owned provider is running and confirm its process tree exits.
+8. Add a repository to a project, enable assistance on a Work Item, and generate a
+   difficulty estimate with a local model through OpenCode. Confirm the result
+   completes; a model that cannot issue tool calls should fail rather than produce an
    ungrounded estimate.
 
 An earlier Electron smoke test also confirmed that the sandboxed renderer has the
 provider API while raw Electron IPC and Node `require` are unavailable. It exercised
-native credential encryption, Codex model/allowance loading, saved selection, and an
-app-owned Ollama server. A fresh smoke attempt on 12 September 2026 stopped before
-application code ran because Chromium's GPU subprocess could not start on the test
+native credential encryption, Codex model/allowance loading, and saved selection. A
+fresh smoke attempt on 12 September 2026 stopped before application code ran because Chromium's GPU subprocess could not start on the test
 host; the automated checks and production build still passed.
 
 ## Known gaps and review findings

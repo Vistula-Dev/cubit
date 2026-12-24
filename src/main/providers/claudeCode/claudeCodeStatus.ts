@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { UserFacingError } from '../../UserFacingError.ts'
-import type { ProviderInspection } from '../HostedProvider.ts'
+import type { ProviderInspection } from '../Provider.ts'
 import { claudeAuthStatusSchema } from './claudeCodeProtocol.ts'
 
 const executeFile = promisify(execFile)
