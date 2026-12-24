@@ -199,7 +199,12 @@ test('corrupt diagnostic storage stays visible without overwriting it or recursi
     const next = f.create()
     await next.initialize()
     await next.capture('app-error', 'unexpected')
-    assert.equal(next.snapshot().ok, false)
+    const { ok, reports } = next.snapshot()
+    assert.equal(ok, false)
+    assert.equal(reports.length, 1)
+    assert.equal((await next.report(reports[0].id)).error, 'unexpected')
+    await next.remove(reports[0].id)
+    await assert.rejects(next.report(reports[0].id), /not found/)
     assert.equal(
       await readFile(join(f.path, 'diagnostics', 'reports-index.json'), 'utf8'),
       'corrupt'

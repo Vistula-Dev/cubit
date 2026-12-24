@@ -97,7 +97,8 @@ export class AtomicJsonFile<T extends VersionedDocument> {
         ok: false,
         error: {
           code: 'invalid',
-          message: 'Persisted data has an invalid shape.',
+          message:
+            'This version of Cubit cannot read the saved data. It is damaged or from another version. Return to the version that saved it, or reset all saved data in Settings.',
           cause: result.error
         }
       }

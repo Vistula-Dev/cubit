@@ -85,6 +85,8 @@ export function useWorkbenchSession(): {
     const persistence = new SessionPersistence(store, () => {
       const transaction = database.transaction('session', 'readwrite')
       transaction.objectStore('session').put(store.getSession(), workbenchSessionId())
+      // A closing page cannot wait for the write, which is dropped unless it is already committed.
+      transaction.commit()
       transaction.oncomplete = () => setError(null)
       // A full disk can abort the commit without an error event.
       transaction.onabort = () =>
