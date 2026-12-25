@@ -1,4 +1,4 @@
-import { projectStore, workItemStore } from '../workbench/entityStores'
+import { conversationStore, projectStore, workItemStore } from '../workbench/entityStores'
 import { useEntityList } from '../workbench/useEntityStore'
 import { unavailableMessage } from '../../utils/useTrackedRequest'
 import { useEffect, useState } from 'react'
@@ -10,6 +10,7 @@ import type {
   ProjectRequest
 } from '../../../../shared/projects'
 import { kanbanColumns, type KanbanColumnId, type KanbanItemOrder } from '../../models/kanban'
+import { ownedConversations } from '../conversations/ownedConversations'
 import { toWorkItem, type WorkItem } from '../../models/WorkItem'
 import type { ProjectDraft } from './useProjectEditor'
 import type { WorkItemDraft } from '../workItems/useWorkItemEditor'
@@ -45,6 +46,10 @@ export function useProjects(): ProjectsState {
     projectStore.replace(reply.projects)
     workItemStore.replace(
       reply.workItems.filter((item) => !item.externalTask?.archived).map(toWorkItem)
+    )
+    // Archived Work Items are hidden but still own their Conversations.
+    conversationStore.update((current) =>
+      ownedConversations(current, reply.projects, reply.workItems)
     )
     setLoaded(true)
   }

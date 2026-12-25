@@ -12,7 +12,6 @@ import {
   WarningCircleIcon
 } from '@phosphor-icons/react'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { sameConversationRow, type ConversationRowProps } from './sameConversationRow'
 import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
@@ -84,6 +83,61 @@ function ConversationStatus({
   )
 }
 
+interface ConversationMenuProps {
+  conversation: ConversationSummary
+  onDelete: (conversation: ConversationSummary) => void
+  onRename: (conversation: ConversationSummary) => void
+}
+
+/** Mounts its menu on first use, because the sidebar can list many Conversations. */
+function ConversationMenu({
+  conversation,
+  onDelete,
+  onRename
+}: ConversationMenuProps): React.JSX.Element {
+  const [mounted, setMounted] = useState(false)
+  const button = (
+    <ActionIcon
+      aria-expanded={false}
+      aria-haspopup="menu"
+      aria-label={`Manage ${conversation.title}`}
+      className="sidebar-button opacity-0 group-hover:opacity-100 focus:opacity-100"
+      size="xs"
+      variant="subtle"
+      onClick={() => setMounted(true)}
+    >
+      <DotsThreeIcon aria-hidden size={15} />
+    </ActionIcon>
+  )
+  if (!mounted) return button
+  return (
+    <Menu position="right-start" withinPortal defaultOpened>
+      <Menu.Target>{button}</Menu.Target>
+      <Menu.Dropdown className="!bg-background-secondary">
+        <Menu.Item className="sidebar-button" onClick={() => onRename(conversation)}>
+          Rename
+        </Menu.Item>
+        <Menu.Item
+          className="sidebar-button"
+          disabled={conversation.status === 'active' || conversation.status === 'starting'}
+          onClick={() => onDelete(conversation)}
+        >
+          Delete
+        </Menu.Item>
+      </Menu.Dropdown>
+    </Menu>
+  )
+}
+
+interface ConversationRowProps extends ConversationMenuProps {
+  grouped: boolean
+  onOpen: (conversation: ConversationSummary, permanent?: boolean) => void
+  project?: Project
+  selected: boolean
+  seen?: string
+  workItem?: WorkItem
+}
+
 const ConversationRow = memo(function ConversationRow({
   conversation,
   grouped,
@@ -96,7 +150,6 @@ const ConversationRow = memo(function ConversationRow({
   workItem
 }: ConversationRowProps): React.JSX.Element {
   const state = getConversationState(conversation, seen)
-  const [menuMounted, setMenuMounted] = useState(false)
   return (
     <NavigationRow
       content={{
@@ -117,42 +170,7 @@ const ConversationRow = memo(function ConversationRow({
       onClick={(permanent) => onOpen(conversation, permanent)}
       selected={selected}
       trailing={
-        !menuMounted ? (
-          <ActionIcon
-            aria-label={`Manage ${conversation.title}`}
-            className="sidebar-button opacity-0 group-hover:opacity-100 focus:opacity-100"
-            size="xs"
-            variant="subtle"
-            onClick={() => setMenuMounted(true)}
-          >
-            <DotsThreeIcon aria-hidden size={15} />
-          </ActionIcon>
-        ) : (
-          <Menu position="right-start" withinPortal defaultOpened>
-            <Menu.Target>
-              <ActionIcon
-                aria-label={`Manage ${conversation.title}`}
-                className="sidebar-button opacity-0 group-hover:opacity-100 focus:opacity-100"
-                size="xs"
-                variant="subtle"
-              >
-                <DotsThreeIcon aria-hidden size={15} />
-              </ActionIcon>
-            </Menu.Target>
-            <Menu.Dropdown className="!bg-background-secondary">
-              <Menu.Item className="sidebar-button" onClick={() => onRename(conversation)}>
-                Rename
-              </Menu.Item>
-              <Menu.Item
-                className="sidebar-button"
-                disabled={conversation.status === 'active' || conversation.status === 'starting'}
-                onClick={() => onDelete(conversation)}
-              >
-                Delete
-              </Menu.Item>
-            </Menu.Dropdown>
-          </Menu>
-        )
+        <ConversationMenu conversation={conversation} onDelete={onDelete} onRename={onRename} />
       }
     >
       {!grouped && project && (
@@ -167,7 +185,7 @@ const ConversationRow = memo(function ConversationRow({
       {!grouped && !project && <ChatCircleTextIcon aria-hidden className="shrink-0" size={14} />}
     </NavigationRow>
   )
-}, sameConversationRow)
+})
 
 interface ConversationGroupProps {
   project: Project

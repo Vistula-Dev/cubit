@@ -166,6 +166,35 @@ test('work item edits autosave, reserve controls, stack in narrow panes and conf
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible()
 })
 
+test('deleting a Work Item removes its Conversation from the sidebar and its open tab', async () => {
+  await createWorkItem('Delete with conversation')
+  await closeApp()
+  const path = join(userData, 'persistence', 'app-state.json')
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  const conversation = {
+    ...planningConversation(document.workItems[0]),
+    title: 'Orphaned conversation'
+  }
+  document.conversations = [conversation]
+  await writeFile(path, JSON.stringify(document))
+  await launchApp()
+  const sidebar = page
+    .getByRole('complementary', { name: 'Main navigation' })
+    .getByRole('region', { name: 'Conversations', exact: true })
+  await sidebar.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  const row = sidebar.locator('[data-sidebar-row]', { hasText: conversation.title })
+  const tab = page.getByRole('tab', { name: conversation.title, exact: true })
+  await row.dblclick()
+  await expect(tab).toBeVisible()
+  const reply = await page.evaluate(
+    (workItemId) => window.api.projects.request({ action: 'deleteWorkItem', workItemId }),
+    document.workItems[0].id
+  )
+  expect(reply.ok).toBe(true)
+  await expect(row).toHaveCount(0)
+  await expect(tab).toHaveCount(0)
+})
+
 test('work item timeline filters levels and keeps details collapsed', async () => {
   await createWorkItem('Timeline levels')
   await closeApp()

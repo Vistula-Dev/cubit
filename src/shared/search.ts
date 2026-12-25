@@ -84,18 +84,18 @@ export function matchSearchContent(
   return null
 }
 
-/** Stops matching once enough results can be displayed. */
+/** Stops matching once it finds more results than can be displayed. */
 export function collectSearchResults<Candidate, Result>(
   candidates: Iterable<Candidate>,
   match: (candidate: Candidate) => Result | null,
   limit = 50
-): Result[] {
+): { results: Result[]; truncated: boolean } {
   const results: Result[] = []
-  if (limit <= 0) return results
   for (const candidate of candidates) {
     const result = match(candidate)
-    if (result !== null) results.push(result)
-    if (results.length >= limit) break
+    if (result === null) continue
+    if (results.length >= limit) return { results, truncated: true }
+    results.push(result)
   }
-  return results
+  return { results, truncated: false }
 }

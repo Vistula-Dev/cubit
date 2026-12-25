@@ -71,9 +71,9 @@ test('snippet context remains bounded for very long words', () => {
   assert.ok(text.endsWith('...'))
 })
 
-test('search results stop at fifty matches without scanning the rest', () => {
+test('search results stop after fifty matches and report that more exist', () => {
   let visited = 0
-  const results = collectSearchResults(
+  const { results, truncated } = collectSearchResults(
     Array.from({ length: 200 }, (_, index) => index),
     (value) => {
       visited++
@@ -82,5 +82,10 @@ test('search results stop at fifty matches without scanning the rest', () => {
   )
   assert.equal(results.length, 50)
   assert.equal(results[49], 98)
-  assert.equal(visited, 99)
+  assert.equal(truncated, true)
+  assert.equal(visited, 101)
+  assert.deepEqual(
+    collectSearchResults([1, 2], (value) => value, 2),
+    { results: [1, 2], truncated: false }
+  )
 })
