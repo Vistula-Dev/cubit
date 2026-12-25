@@ -138,7 +138,7 @@ function PushTimeoutField({ form }: { form: RepositoryForm }): React.JSX.Element
       <FieldHeader
         id={id}
         label="Push timeout"
-        description="Maximum time for a GitHub push, including push hooks (1?15 minutes)."
+        description="Maximum time for a GitHub push, including push hooks (1–15 minutes)."
         onReset={() => form.setPushTimeoutMinutes(DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES)}
         resetDisabled={form.busy || form.pushTimeoutMinutes === DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES}
       />
