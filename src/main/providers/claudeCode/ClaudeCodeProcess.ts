@@ -193,7 +193,10 @@ export class ClaudeCodeProcess extends RuntimeAdapter {
       ...(model ? ['--model', model] : []),
       ...(params.effort ? ['--effort', params.effort] : []),
       ...(thread.instructions ? ['--append-system-prompt', thread.instructions] : []),
-      ...(params.outputSchema ? ['--json-schema', JSON.stringify(params.outputSchema)] : [])
+      // Claude Code exits at startup when `$schema` names a draft it cannot resolve, such as 2020-12.
+      ...(params.outputSchema
+        ? ['--json-schema', JSON.stringify({ ...params.outputSchema, $schema: undefined })]
+        : [])
     ]
     const turn = new ClaudeCodeTurn({
       executable: this.options.executable,
