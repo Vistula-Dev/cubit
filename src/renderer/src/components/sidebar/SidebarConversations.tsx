@@ -11,7 +11,8 @@ import {
   GearSixIcon,
   WarningCircleIcon
 } from '@phosphor-icons/react'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { sameConversationRow, type ConversationRowProps } from './sameConversationRow'
 import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
@@ -37,18 +38,6 @@ export interface SidebarConversationsProps {
   onRenameConversation: (conversation: ConversationSummary) => void
   projects: Project[]
   workItems: WorkItem[]
-}
-
-interface ConversationRowProps {
-  conversation: ConversationSummary
-  grouped: boolean
-  onDelete: () => void
-  onOpen: (permanent?: boolean) => void
-  onRename: () => void
-  project?: Project
-  selected: boolean
-  seen?: string
-  workItem?: WorkItem
 }
 
 function initials(name: string): string {
@@ -95,7 +84,7 @@ function ConversationStatus({
   )
 }
 
-function ConversationRow({
+const ConversationRow = memo(function ConversationRow({
   conversation,
   grouped,
   onDelete,
@@ -125,7 +114,7 @@ function ConversationRow({
         ) : undefined
       }
       label={conversation.title}
-      onClick={onOpen}
+      onClick={(permanent) => onOpen(conversation, permanent)}
       selected={selected}
       trailing={
         !menuMounted ? (
@@ -151,13 +140,13 @@ function ConversationRow({
               </ActionIcon>
             </Menu.Target>
             <Menu.Dropdown className="!bg-background-secondary">
-              <Menu.Item className="sidebar-button" onClick={onRename}>
+              <Menu.Item className="sidebar-button" onClick={() => onRename(conversation)}>
                 Rename
               </Menu.Item>
               <Menu.Item
                 className="sidebar-button"
                 disabled={conversation.status === 'active' || conversation.status === 'starting'}
-                onClick={onDelete}
+                onClick={() => onDelete(conversation)}
               >
                 Delete
               </Menu.Item>
@@ -178,7 +167,7 @@ function ConversationRow({
       {!grouped && !project && <ChatCircleTextIcon aria-hidden className="shrink-0" size={14} />}
     </NavigationRow>
   )
-}
+}, sameConversationRow)
 
 interface ConversationGroupProps {
   project: Project
@@ -264,6 +253,21 @@ export function SidebarConversations({
   projects,
   workItems
 }: SidebarConversationsProps): React.JSX.Element {
+  const callbacks = useRef({ onDeleteConversation, onOpenConversation, onRenameConversation })
+  useLayoutEffect(() => {
+    callbacks.current = { onDeleteConversation, onOpenConversation, onRenameConversation }
+  }, [onDeleteConversation, onOpenConversation, onRenameConversation])
+  const actions = useMemo(
+    () => ({
+      onDelete: (conversation: ConversationSummary) =>
+        callbacks.current.onDeleteConversation(conversation),
+      onOpen: (conversation: ConversationSummary, permanent?: boolean) =>
+        callbacks.current.onOpenConversation(conversation, permanent),
+      onRename: (conversation: ConversationSummary) =>
+        callbacks.current.onRenameConversation(conversation)
+    }),
+    []
+  )
   const { reply, request } = useSettings()
   const grouped = reply.settings['sidebar.groupByProject']
   const groups = useExpandedRows('sidebar-conversation-groups')
@@ -285,9 +289,7 @@ export function SidebarConversations({
       conversation={conversation}
       grouped={grouped}
       key={conversation.id}
-      onDelete={() => onDeleteConversation(conversation)}
-      onOpen={(permanent) => onOpenConversation(conversation, permanent)}
-      onRename={() => onRenameConversation(conversation)}
+      {...actions}
       project={projectsById.get(conversation.projectId ?? '')}
       selected={currentConversationId === conversation.id}
       seen={seen[conversation.id]}
