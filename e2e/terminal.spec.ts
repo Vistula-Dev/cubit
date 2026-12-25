@@ -428,6 +428,59 @@ test('Project terminals survive navigation and start other installed shell profi
   await page.screenshot({ path: 'output/playwright/terminal-panel.png' })
 })
 
+test('every terminal commands menu item leaves the keyboard in the terminal', async () => {
+  await createAndOpenProject()
+  await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 900))
+  // Paste must not depend on, or run, what the system clipboard holds.
+  await page.evaluate(() => {
+    navigator.clipboard.readText = async () => ''
+  })
+  const panel = page.getByRole('region', { name: 'Terminal panel' })
+  const ready = panel.getByRole('button', { name: 'New terminal (Ctrl+Shift+`)', exact: true })
+  await page.keyboard.press('Control+Backquote')
+  await expect(ready).toBeEnabled()
+  await page.keyboard.press('Control+Shift+Backquote')
+  await expect(panel.getByRole('navigation', { name: 'Terminal sessions' })).toBeVisible()
+  await expect(ready).toBeEnabled()
+  await page.keyboard.press('Control+Shift+5')
+  await expect(panel.locator('.xterm:visible')).toHaveCount(2)
+  await expect(ready).toBeEnabled()
+  const menuButton = panel.getByRole('button', { name: 'Terminal commands and keyboard shortcuts' })
+  const items = page.getByRole('menuitem')
+  await menuButton.click()
+  await expect(items).toHaveCount(14)
+  await page.keyboard.press('Escape')
+  await expect(menuButton).toBeFocused()
+  await page.evaluate(() => {
+    const state = window as unknown as { terminalKeys: string }
+    state.terminalKeys = ''
+    document.addEventListener(
+      'keydown',
+      ({ key, target }) => {
+        if ((target as Element).matches('.xterm-helper-textarea')) state.terminalKeys += key
+      },
+      true
+    )
+  })
+  let expected = ''
+  for (let index = 0; index < 14; index++) {
+    await menuButton.click()
+    await items.nth(index).click()
+    const typed = `typed_after_menu_item_number_${index}_`
+    await page.keyboard.type(typed)
+    expected += typed
+    expect
+      .soft(
+        await page.evaluate(() => (window as unknown as { terminalKeys: string }).terminalKeys),
+        `menu item ${index}`
+      )
+      .toContain(typed)
+  }
+  expect(
+    await page.evaluate(() => (window as unknown as { terminalKeys: string }).terminalKeys)
+  ).toBe(expected)
+})
+
 for (const shellName of ['cmd', 'pwsh', 'powershell']) {
   test(`clearing ${shellName} keeps the next command near the top for keyboard and menu actions`, async () => {
     test.skip(process.platform !== 'win32', 'Regression for the Windows ConPTY screen buffer.')
@@ -493,7 +546,8 @@ for (const shellName of ['cmd', 'pwsh', 'powershell']) {
           .click()
         await page.getByRole('menuitem', { name: 'Clear terminal', exact: false }).click()
       }
-      await input.pressSequentially(nextCommand.slice(prefix.length))
+      // Locator typing would focus the terminal again and hide a lost focus.
+      await page.keyboard.type(nextCommand.slice(prefix.length))
       await expect.poll(cursorRow).toBeLessThanOrEqual(1)
       await input.press('Enter')
       await expect.poll(() => occurrences(token)).toBeGreaterThanOrEqual(1)
