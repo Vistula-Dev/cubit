@@ -1,0 +1,103 @@
+81b3ae5c8b807f26af94ee267bc2d77d
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.extractImplementationPlan = extractImplementationPlan;
+exports.getAcceptedPlans = getAcceptedPlans;
+exports.getPlanningProposal = getPlanningProposal;
+exports.getPlanningMessage = getPlanningMessage;
+exports.isPlanningEstimatePending = isPlanningEstimatePending;
+exports.isPlanningTargetAvailable = isPlanningTargetAvailable;
+exports.canContinuePlanning = canContinuePlanning;
+exports.getCurrentAcceptedPlan = getCurrentAcceptedPlan;
+const implementationPlan_ts_1 = require("./implementationPlan.ts");
+const workItemTimeline_ts_1 = require("./workItemTimeline.ts");
+function extractImplementationPlan(text, absurd = false) {
+    const start = text.search(/^## Scope\s*$/m);
+    if (start < 0)
+        return null;
+    if (/^\s*(?:```|~~~)/m.test(text.slice(0, start)))
+        return null;
+    const content = text.slice(start).trim();
+    if (content.length > implementationPlan_ts_1.implementationPlanMaxLength)
+        return null;
+    const sections = absurd ? ['Scope'] : implementationPlan_ts_1.implementationPlanSections;
+    const matches = [...content.matchAll(/^## (.+?)\s*$/gm)];
+    const parsed = matches.map((match, index) => ({
+        heading: match[1],
+        body: content.slice(match.index + match[0].length, matches[index + 1]?.index).trim()
+    }));
+    const headings = parsed.map(({ heading }) => heading);
+    const complete = headings.join('\n') === sections.join('\n');
+    const missingTrailingAssumptions = !absurd && headings.join('\n') === implementationPlan_ts_1.implementationPlanSections.slice(0, -1).join('\n');
+    if ((!complete && !missingTrailingAssumptions) || !parsed[0]?.body)
+        return null;
+    const normalized = sections
+        .map((heading) => `## ${heading}\n\n${parsed.find((section) => section.heading === heading)?.body ?? ''}`)
+        .join('\n\n')
+        .trimEnd();
+    return normalized.length <= implementationPlan_ts_1.implementationPlanMaxLength ? normalized : null;
+}
+function getAcceptedPlans(workItem) {
+    return workItem.timeline.flatMap((entry) => entry.type === 'implementation_plan_accepted' && entry.payload
+        ? [{ id: entry.id, timestamp: entry.timestamp, ...entry.payload }]
+        : []);
+}
+function getPlanningProposal(conversation, workItem) {
+    const current = (0, workItemTimeline_ts_1.getCurrentWorkItemTimeline)(workItem.timeline);
+    const requestedAt = current.findLast(({ type }) => type === 'planning_requested' || type === 'moved_to_draft')?.timestamp;
+    let proposal = null;
+    for (const turn of conversation?.turns.toReversed() ?? []) {
+        if (workItem.executionInput && turn.executionInput?.id !== workItem.executionInput.id)
+            continue;
+        if (turn.status !== 'completed' || (requestedAt && turn.createdAt < requestedAt))
+            continue;
+        const readyEntry = current.findLast((entry) => entry.type === 'implementation_plan_ready' && entry.conversationTurnId === turn.id);
+        const content = readyEntry?.payload ??
+            turn.implementationPlan ??
+            extractImplementationPlan(turn.assistantText, (0, workItemTimeline_ts_1.latestTimelineEntry)(current, 'planning_started')?.payload.difficulty === 'absurd');
+        if (content) {
+            proposal = { id: turn.id, content };
+            break;
+        }
+    }
+    if (!proposal && !requestedAt && workItem.promotion)
+        proposal = {
+            id: workItem.promotion.sourceDesignMessageId,
+            content: workItem.promotion.planningResult.content
+        };
+    const accepted = getAcceptedPlans({ timeline: current }).at(-1);
+    return proposal && accepted?.content !== proposal.content ? proposal : null;
+}
+function getPlanningMessage(turn) {
+    const start = turn.assistantText.search(/^## Scope\s*$/m);
+    if (start < 0 ||
+        (turn.status !== 'active' &&
+            turn.status !== 'starting' &&
+            !turn.implementationPlan &&
+            !extractImplementationPlan(turn.assistantText)))
+        return turn.assistantText;
+    return (turn.assistantText.slice(0, start).trim() ||
+        (turn.status === 'completed' &&
+            (turn.implementationPlan || extractImplementationPlan(turn.assistantText))
+            ? 'Implementation plan created.'
+            : ''));
+}
+function isPlanningEstimatePending(workItem) {
+    return ((0, workItemTimeline_ts_1.getCurrentWorkItemTimeline)(workItem.timeline).findLast(({ type }) => type === 'planning_requested' || type === 'planning_started' || type === 'planning_failed')?.type === 'planning_requested');
+}
+function isPlanningTargetAvailable(target, targets) {
+    return Boolean(target &&
+        targets.some((model) => model.providerId === target.providerId &&
+            model.modelId === target.modelId &&
+            (!target.effort || model.efforts?.includes(target.effort))));
+}
+function canContinuePlanning(workItem) {
+    const event = (0, workItemTimeline_ts_1.getCurrentWorkItemTimeline)(workItem.timeline).findLast(({ type }) => type === 'planning_requested' || type === 'planning_started');
+    return event?.type === 'planning_started' || (!event && Boolean(workItem.promotion));
+}
+function getCurrentAcceptedPlan(workItem) {
+    if (!workItem)
+        return null;
+    return (getAcceptedPlans({ timeline: (0, workItemTimeline_ts_1.getCurrentWorkItemTimeline)(workItem.timeline) }).at(-1)?.content ??
+        null);
+}

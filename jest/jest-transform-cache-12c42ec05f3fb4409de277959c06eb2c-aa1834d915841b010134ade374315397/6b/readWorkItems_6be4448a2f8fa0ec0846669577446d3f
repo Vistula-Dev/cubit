@@ -1,0 +1,10 @@
+feb5de49a51cddb03256cef7963aa1b3
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.readWorkItems = readWorkItems;
+async function readWorkItems(projects) {
+    const reply = await projects.request({ action: 'state' });
+    if (!reply.ok)
+        throw new Error(reply.error);
+    return reply.workItems;
+}

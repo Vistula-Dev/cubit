@@ -1,0 +1,16 @@
+9c5ce79e87f397726a125bfe6f46ff26
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.ideaRequirementSchema = exports.ideaSourceSchema = exports.ideaText = void 0;
+const zod_1 = require("zod");
+const id = zod_1.z.uuid();
+exports.ideaText = zod_1.z.string().trim().min(1).max(100_000);
+exports.ideaSourceSchema = zod_1.z.object({ conversationId: id, turnId: id, messageId: id }).strict();
+exports.ideaRequirementSchema = zod_1.z
+    .object({
+    id,
+    text: exports.ideaText,
+    acceptanceCriteria: zod_1.z.array(exports.ideaText).min(1).max(100),
+    sources: zod_1.z.array(exports.ideaSourceSchema).max(1000)
+})
+    .strict();

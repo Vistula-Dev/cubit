@@ -1,0 +1,52 @@
+22bb4eaecc448c063bc56a8064f9e6aa
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.GitHubStore = void 0;
+const zod_1 = require("zod");
+const contracts_ts_1 = require("../../../shared/integrations/github/contracts.ts");
+const AtomicJsonFile_ts_1 = require("../../persistence/AtomicJsonFile.ts");
+const schemas_ts_1 = require("../../persistence/schemas.ts");
+const node_path_1 = require("node:path");
+const GitHubError_ts_1 = require("./GitHubError.ts");
+const documentSchema = zod_1.z
+    .object({
+    schemaVersion: schemas_ts_1.persistenceSchemaVersionSchema,
+    savedAt: zod_1.z.string().optional(),
+    projects: zod_1.z.record(zod_1.z.uuid(), contracts_ts_1.githubBindingSchema),
+    workItems: zod_1.z.record(zod_1.z.uuid(), zod_1.z
+        .object({
+        projectId: zod_1.z.uuid(),
+        repositoryId: zod_1.z.number(),
+        number: zod_1.z.number(),
+        cached: contracts_ts_1.githubPullRequestSchema.nullable()
+    })
+        .strict())
+})
+    .strict();
+class GitHubStore {
+    file;
+    queue = Promise.resolve();
+    constructor(directory) {
+        this.file = new AtomicJsonFile_ts_1.AtomicJsonFile((0, node_path_1.join)(directory, 'integrations', 'github'), 'links.json', documentSchema, { major: 1, minor: 0 });
+    }
+    async read() {
+        const result = await this.file.read({
+            schemaVersion: { major: 1, minor: 0 },
+            projects: {},
+            workItems: {}
+        });
+        if (!result.ok)
+            throw new GitHubError_ts_1.GitHubError('GitHub integration data could not be read. Restore the integration data before retrying.', 'failed', { cause: result.error });
+        return result.value;
+    }
+    update(change) {
+        const operation = this.queue.then(async () => {
+            const result = await this.file.write(change(await this.read()));
+            if (!result.ok)
+                throw new GitHubError_ts_1.GitHubError('GitHub integration data could not be saved. Retry before publishing again.', 'failed', { cause: result.error });
+        });
+        this.queue = operation.catch(() => undefined);
+        return operation;
+    }
+}
+exports.GitHubStore = GitHubStore;

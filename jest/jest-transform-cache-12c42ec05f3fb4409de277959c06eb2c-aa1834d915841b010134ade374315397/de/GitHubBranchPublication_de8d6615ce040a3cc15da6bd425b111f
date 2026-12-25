@@ -1,0 +1,175 @@
+f77807dbfd4a2450e9c2b56d3150befa
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.GitHubBranchPublication = void 0;
+const UserFacingError_ts_1 = require("../../UserFacingError.ts");
+const SavedState_ts_1 = require("../../persistence/SavedState.ts");
+const GitHubError_ts_1 = require("./GitHubError.ts");
+/** Publishes the branch of a Work Item without a pull request and reports its state. */
+class GitHubBranchPublication {
+    store;
+    client;
+    connection;
+    projects;
+    workspace;
+    autoPublishEnabled;
+    changed;
+    operations = new Map();
+    failures = new Map();
+    saved;
+    constructor(store, client, connection, projects, persistence, { workspace, autoPublishEnabled, changed }) {
+        this.store = store;
+        this.client = client;
+        this.connection = connection;
+        this.projects = projects;
+        this.workspace = workspace;
+        this.autoPublishEnabled = autoPublishEnabled;
+        this.changed = changed;
+        this.saved = new SavedState_ts_1.SavedState(persistence);
+    }
+    async reply(request) {
+        return { ok: true, publication: await this.status(request) };
+    }
+    /** Publishes the starting commit of the branch, once for all concurrent callers. */
+    publish(request) {
+        const key = this.key(request);
+        const running = this.operations.get(key);
+        if (running)
+            return running;
+        const operation = this.push(request).finally(() => {
+            this.operations.delete(key);
+            this.changed();
+        });
+        this.operations.set(key, operation);
+        return operation;
+    }
+    workspaceCreated(workItemId) {
+        if (!this.autoPublishEnabled())
+            return;
+        void this.saved
+            .item(workItemId)
+            .then(async (item) => {
+            if (item.workspace && this.autoPublishEnabled())
+                await this.publish({ projectId: item.projectId, workItemId });
+        })
+            .catch(UserFacingError_ts_1.reportUnexpectedError);
+    }
+    key(request) {
+        return `${request.projectId}/${request.workItemId}`;
+    }
+    async local(request) {
+        const item = await this.saved.item(request.workItemId);
+        if (item.projectId !== request.projectId)
+            throw new GitHubError_ts_1.GitHubError('Work Item was not found in this Project.');
+        if (!item.workspace)
+            return null;
+        const cwd = await this.projects.workspaces.directory(item.id);
+        const inspected = await this.workspace.inspectBranch(cwd, item.workspace.baseCommit);
+        if (inspected.branch !== item.workspace.branch)
+            throw new GitHubError_ts_1.GitHubError('Switch back to this Work Item’s recorded branch before publishing.');
+        return {
+            item,
+            workspace: item.workspace,
+            cwd,
+            headCommit: inspected.headCommit,
+            clean: inspected.clean
+        };
+    }
+    async remote(local) {
+        const binding = await this.connection.writableBinding(local.item.projectId);
+        return { binding, target: await this.workspace.pushTarget(local.cwd, binding) };
+    }
+    async status(request, ignorePublishing = false) {
+        const publication = {
+            state: 'unknown',
+            branch: null,
+            localCommit: null,
+            remoteCommit: null
+        };
+        try {
+            const local = await this.local(request);
+            if (!local)
+                return {
+                    ...publication,
+                    state: 'unpublished',
+                    message: 'A branch is created when implementation starts.'
+                };
+            publication.branch = local.workspace.branch;
+            publication.localCommit = local.headCommit;
+            if (!ignorePublishing && this.operations.has(this.key(request)))
+                return {
+                    ...publication,
+                    state: 'publishing',
+                    message: 'Publishing the branch’s starting commit. Implementation can continue.'
+                };
+            const remote = await this.remote(local);
+            publication.remoteCommit = await this.workspace.remoteHead(local.cwd, remote.target, publication.branch);
+            if ((await this.client.account()).id !== remote.binding.accountId)
+                throw new GitHubError_ts_1.GitHubError('GitHub account changed. Refresh the branch status.');
+            if (!publication.remoteCommit) {
+                const error = this.failures.get(this.key(request));
+                return {
+                    ...publication,
+                    state: error ? 'failed' : 'unpublished',
+                    ...(error
+                        ? { error }
+                        : { message: 'This branch exists locally and has not been published.' })
+                };
+            }
+            this.failures.delete(this.key(request));
+            return publication.remoteCommit === local.headCommit && local.clean
+                ? { ...publication, state: 'published', message: 'The branch is published and up to date.' }
+                : {
+                    ...publication,
+                    state: 'unpushed',
+                    message: 'The branch is published. Local changes still need acceptance and pushing.'
+                };
+        }
+        catch (error) {
+            const failed = this.failures.get(this.key(request));
+            return failed
+                ? {
+                    ...publication,
+                    state: 'failed',
+                    error: failed,
+                    message: `${this.error(error)} The remote outcome is unverified; refresh before retrying.`
+                }
+                : { ...publication, state: 'unknown', error: this.error(error) };
+        }
+    }
+    async push(request) {
+        const key = this.key(request);
+        this.client.forget();
+        try {
+            const local = await this.local(request);
+            if (!local)
+                throw new GitHubError_ts_1.GitHubError('Start implementation to create this Work Item’s branch first.');
+            const remote = await this.remote(local);
+            const branch = local.workspace.branch;
+            const existing = await this.workspace.remoteHead(local.cwd, remote.target, branch);
+            if (existing)
+                return { ok: true, publication: await this.status(request, true) };
+            const currentBinding = (await this.store.read()).projects[request.projectId];
+            if (JSON.stringify(currentBinding) !== JSON.stringify(remote.binding) ||
+                (await this.client.account()).id !== remote.binding.accountId)
+                throw new GitHubError_ts_1.GitHubError('GitHub configuration changed. Refresh before publishing the branch.');
+            if ((await this.workspace.pushTarget(local.cwd, remote.binding)) !== remote.target)
+                throw new GitHubError_ts_1.GitHubError('The push destination changed. Refresh before publishing the branch.');
+            await this.workspace.createBranch(local.cwd, remote.target, branch, local.workspace.baseCommit, remote.binding.pushTimeoutMinutes);
+            this.failures.delete(key);
+            return { ok: true, publication: await this.status(request, true) };
+        }
+        catch (error) {
+            const message = this.error(error);
+            this.failures.set(key, message);
+            const publication = await this.status(request, true);
+            if (publication.state === 'published')
+                return { ok: true, publication };
+            return { ok: false, error: message, publication };
+        }
+    }
+    error(error) {
+        return (0, UserFacingError_ts_1.userMessage)(error, 'Branch publication could not be verified. Refresh and retry. Local work is preserved.');
+    }
+}
+exports.GitHubBranchPublication = GitHubBranchPublication;

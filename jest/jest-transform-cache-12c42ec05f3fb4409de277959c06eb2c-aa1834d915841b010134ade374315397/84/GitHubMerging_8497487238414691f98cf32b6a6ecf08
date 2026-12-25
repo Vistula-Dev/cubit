@@ -1,0 +1,144 @@
+05ead1c97f3562aca909206a20fc5af0
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.GitHubMerging = void 0;
+const zod_1 = require("zod");
+const mergeReadiness_ts_1 = require("../../../shared/integrations/github/mergeReadiness.ts");
+const removeAgentCredits_ts_1 = require("../../repository/removeAgentCredits.ts");
+const GitHubClient_ts_1 = require("./GitHubClient.ts");
+const GitHubError_ts_1 = require("./GitHubError.ts");
+const publishableWork_ts_1 = require("./publishableWork.ts");
+const PullRequestLinks_ts_1 = require("./PullRequestLinks.ts");
+const mergeMessageQuery = `query($owner: String!, $name: String!, $number: Int!, $method: PullRequestMergeMethod!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      viewerMergeHeadlineText(mergeType: $method)
+      viewerMergeBodyText(mergeType: $method)
+    }
+  }
+}`;
+const mergeMessageSchema = zod_1.z.object({
+    data: zod_1.z.object({
+        repository: zod_1.z.object({
+            pullRequest: zod_1.z.object({
+                viewerMergeHeadlineText: zod_1.z.string(),
+                viewerMergeBodyText: zod_1.z.string()
+            })
+        })
+    })
+});
+const enableAutoMergeMutation = `mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) {
+  enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head }) {
+    clientMutationId
+  }
+}`;
+const disableAutoMergeMutation = `mutation($id: ID!) {
+  disablePullRequestAutoMerge(input: { pullRequestId: $id }) {
+    clientMutationId
+  }
+}`;
+const mutationResultSchema = zod_1.z.object({ data: zod_1.z.unknown() });
+/** Merges the pull requests of Work Items, or lets GitHub merge them once their requirements pass. */
+class GitHubMerging {
+    client;
+    connection;
+    links;
+    removeCredits;
+    constructor(client, connection, links, removeCredits) {
+        this.client = client;
+        this.connection = connection;
+        this.links = links;
+        this.removeCredits = removeCredits;
+    }
+    async merge(request) {
+        const target = await this.target(request);
+        if (!target.options.methods.includes(request.method))
+            throw new GitHubError_ts_1.GitHubError(`This repository does not allow “${mergeReadiness_ts_1.githubMergeMethodLabels[request.method]}”.`);
+        const blocker = (0, mergeReadiness_ts_1.mergeBlocker)((0, PullRequestLinks_ts_1.describePullRequest)(target.pr));
+        if (blocker)
+            throw new GitHubError_ts_1.GitHubError(blocker);
+        const merged = await this.mergeNow(target.binding, target.pr, request.method);
+        return this.reply(request, target, { message: 'Pull request merged.', merged });
+    }
+    async setAutoMerge(request) {
+        const target = await this.target(request);
+        const { item, state, binding, branch, pr, options } = target;
+        if (!request.enabled) {
+            await this.client.api('graphql', mutationResultSchema, {
+                query: disableAutoMergeMutation,
+                variables: { id: pr.node_id }
+            });
+            return this.reply(request, target, { message: 'Auto-merge cancelled.' });
+        }
+        const { reviewedCommit } = (0, publishableWork_ts_1.reviewEvidence)(item, state.conversations);
+        const blocker = (0, mergeReadiness_ts_1.autoMergeBlocker)((0, PullRequestLinks_ts_1.describePullRequest)(pr), options, reviewedCommit);
+        if (blocker)
+            throw new GitHubError_ts_1.GitHubError(blocker);
+        if (!options.methods.includes(binding.mergeMethod))
+            throw new GitHubError_ts_1.GitHubError('This repository does not allow the Project’s default merge method. Change it in Project settings.');
+        return this.reply(request, target, await this.enableAutoMerge(binding, branch, pr));
+    }
+    /** Lets GitHub merge the reviewed commit, or merges it now if there is nothing to wait for. */
+    async enableAutoMerge(binding, branch, pr) {
+        try {
+            await this.client.api('graphql', mutationResultSchema, {
+                query: enableAutoMergeMutation,
+                variables: { id: pr.node_id, method: binding.mergeMethod.toUpperCase(), head: pr.head.sha }
+            });
+            return {
+                message: 'Auto-merge enabled. GitHub merges the pull request once its requirements pass.'
+            };
+        }
+        catch (error) {
+            // GitHub refuses auto-merge for a pull request that can already merge.
+            const current = await this.links.read(binding, branch, pr.number);
+            if (current.head.sha !== pr.head.sha || (0, mergeReadiness_ts_1.mergeBlocker)((0, PullRequestLinks_ts_1.describePullRequest)(current)))
+                throw error;
+            return {
+                message: 'GitHub reported nothing left to wait for, so the pull request was merged.',
+                merged: await this.mergeNow(binding, current, binding.mergeMethod)
+            };
+        }
+    }
+    /** The pull request that the user saw, if it still has the same commits. */
+    async target(request) {
+        const context = await this.links.context(request);
+        const { item, binding, linked } = context;
+        if (!item.workspace || !linked)
+            throw new GitHubError_ts_1.GitHubError('Link this Work Item’s pull request before merging.');
+        const { branch } = item.workspace;
+        const options = await this.connection.mergeOptions(binding);
+        const pr = await this.links.read(binding, branch, linked.number);
+        if (pr.head.sha !== request.headCommit)
+            throw new GitHubError_ts_1.GitHubError('The pull request changed. Refresh and check it before merging.');
+        return { ...context, branch, pr, options };
+    }
+    async reply(request, { binding, branch, pr }, { message, merged }) {
+        const current = merged ?? (await this.links.read(binding, branch, pr.number));
+        return { ok: true, pullRequest: await this.links.save(request, binding, current), message };
+    }
+    /** Merges a pull request and describes it from that answer, because a read may still say open. */
+    async mergeNow(binding, pr, method) {
+        const message = method !== 'rebase' && this.removeCredits()
+            ? await this.messageWithoutCredits(binding, pr.number, method)
+            : null;
+        await this.client.api(`${(0, GitHubClient_ts_1.repositoryPath)(binding)}/pulls/${pr.number}/merge`, zod_1.z.object({ merged: zod_1.z.literal(true) }), { merge_method: method, sha: pr.head.sha, ...message }, 'PUT');
+        return { ...pr, state: 'closed', merged_at: new Date().toISOString(), auto_merge: null };
+    }
+    /** GitHub's default merge message without agent credits, or null if it has none. */
+    async messageWithoutCredits(binding, number, method) {
+        const { data } = await this.client.api('graphql', mergeMessageSchema, {
+            query: mergeMessageQuery,
+            variables: {
+                owner: binding.owner,
+                name: binding.repository,
+                number,
+                method: method.toUpperCase()
+            }
+        });
+        const { viewerMergeHeadlineText: title, viewerMergeBodyText: body } = data.repository.pullRequest;
+        const cleaned = (0, removeAgentCredits_ts_1.removeAgentCredits)(body);
+        return cleaned === body ? null : { commit_title: title, commit_message: cleaned };
+    }
+}
+exports.GitHubMerging = GitHubMerging;

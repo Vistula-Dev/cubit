@@ -1,0 +1,104 @@
+31530d1dd781755f496f29edad0171cb
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.breakdownRevisionSchema = exports.executionMethodsSchema = exports.breakdownContentSchema = exports.ticketProposalSchema = void 0;
+exports.breakdownIssues = breakdownIssues;
+const zod_1 = require("zod");
+const skillMethods_ts_1 = require("../skillMethods.ts");
+const text = zod_1.z.string().trim().min(1).max(20_000);
+exports.ticketProposalSchema = zod_1.z
+    .object({
+    id: zod_1.z.uuid(),
+    title: zod_1.z.string().trim().min(1).max(200),
+    objective: text,
+    exclusions: zod_1.z.string().max(20_000),
+    acceptanceCriteria: zod_1.z.array(text).min(1).max(100),
+    requirementIds: zod_1.z.array(zod_1.z.uuid()).min(1).max(1000),
+    decisionIds: zod_1.z.array(zod_1.z.uuid()).max(1000),
+    blockers: zod_1.z.array(zod_1.z.object({ ticketId: zod_1.z.uuid(), kind: zod_1.z.literal('code') }).strict()).max(1000)
+})
+    .strict();
+exports.breakdownContentSchema = zod_1.z
+    .object({
+    tickets: zod_1.z.array(exports.ticketProposalSchema).min(1).max(100),
+    deferrals: zod_1.z
+        .array(zod_1.z
+        .object({
+        requirementId: zod_1.z.uuid(),
+        kind: zod_1.z.enum(['deferred', 'gap']),
+        reason: text
+    })
+        .strict())
+        .max(1000)
+})
+    .strict();
+exports.executionMethodsSchema = zod_1.z
+    .object({
+    planning: skillMethods_ts_1.skillMethodSchema,
+    implementation: skillMethods_ts_1.skillMethodSchema
+})
+    .strict();
+exports.breakdownRevisionSchema = zod_1.z
+    .object({
+    id: zod_1.z.uuid(),
+    number: zod_1.z.number().int().positive(),
+    specificationRevisionId: zod_1.z.uuid(),
+    content: exports.breakdownContentSchema,
+    method: skillMethods_ts_1.skillMethodSchema.optional(),
+    createdAt: zod_1.z.iso.datetime(),
+    reviewedAt: zod_1.z.iso.datetime().nullable(),
+    batch: zod_1.z.array(zod_1.z.object({ ticketId: zod_1.z.uuid(), workItemId: zod_1.z.uuid() }).strict()).optional()
+})
+    .strict();
+function breakdownIssues(content, requirementIds, decisionIds, ready) {
+    const errors = [];
+    const tickets = new Map(content.tickets.map((ticket) => [ticket.id, ticket]));
+    if (tickets.size !== content.tickets.length)
+        errors.push('Ticket identities must be unique.');
+    const covered = new Set();
+    for (const ticket of content.tickets) {
+        if (!ticket.acceptanceCriteria.length)
+            errors.push('Every ticket needs acceptance criteria.');
+        for (const id of ticket.requirementIds) {
+            if (!requirementIds.includes(id))
+                errors.push('Unknown requirement reference.');
+            covered.add(id);
+        }
+        if (ticket.decisionIds.some((id) => !decisionIds.includes(id)))
+            errors.push('Unknown decision reference.');
+        for (const edge of ticket.blockers) {
+            if (!tickets.has(edge.ticketId))
+                errors.push('Unknown blocker reference.');
+            if (edge.ticketId === ticket.id)
+                errors.push('A ticket cannot block itself.');
+        }
+    }
+    const visited = new Set();
+    const visiting = new Set();
+    const visit = (id) => {
+        if (visiting.has(id)) {
+            errors.push('Code blockers contain a cycle.');
+            return;
+        }
+        if (visited.has(id))
+            return;
+        visiting.add(id);
+        tickets.get(id)?.blockers.forEach((edge) => visit(edge.ticketId));
+        visiting.delete(id);
+        visited.add(id);
+    };
+    tickets.forEach((ticket) => visit(ticket.id));
+    const deferred = new Set();
+    for (const deferral of content.deferrals) {
+        if (!requirementIds.includes(deferral.requirementId))
+            errors.push('Unknown deferred requirement.');
+        if (deferred.has(deferral.requirementId) || covered.has(deferral.requirementId))
+            errors.push('A requirement cannot have conflicting coverage and deferrals.');
+        deferred.add(deferral.requirementId);
+        if (ready && deferral.kind === 'gap')
+            errors.push('Resolve all coverage gaps before review and creation.');
+    }
+    if (ready && requirementIds.some((id) => !covered.has(id) && !deferred.has(id)))
+        errors.push('Requirement coverage is incomplete.');
+    return [...new Set(errors)];
+}

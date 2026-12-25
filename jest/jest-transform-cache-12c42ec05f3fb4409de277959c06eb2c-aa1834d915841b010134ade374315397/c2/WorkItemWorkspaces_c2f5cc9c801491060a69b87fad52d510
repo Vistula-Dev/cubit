@@ -1,0 +1,193 @@
+7dad118d624d670ea4da69174d1672ff
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.WorkItemWorkspaces = void 0;
+const promises_1 = require("node:fs/promises");
+const node_path_1 = require("node:path");
+const workItemLifecycle_ts_1 = require("../../shared/workItems/workItemLifecycle.ts");
+const workItemTimeline_ts_1 = require("../../shared/workItems/workItemTimeline.ts");
+const ExpiringCache_ts_1 = require("../ExpiringCache.ts");
+const SavedState_ts_1 = require("../persistence/SavedState.ts");
+const git_ts_1 = require("../repository/git.ts");
+const updateFromUpstream_ts_1 = require("../repository/updateFromUpstream.ts");
+const workspaceChanges_ts_1 = require("../repository/workspaceChanges.ts");
+const UserFacingError_ts_1 = require("../UserFacingError.ts");
+const WorkspaceGitError_ts_1 = require("../repository/WorkspaceGitError.ts");
+const codeDependencyReadiness_ts_1 = require("./codeDependencyReadiness.ts");
+function branchSlug(name) {
+    return (name
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 48)
+        .replace(/-$/g, '') || 'implementation');
+}
+async function sharedGitDirectory(cwd) {
+    return (0, promises_1.realpath)((0, node_path_1.resolve)(cwd, (await (0, git_ts_1.git)(cwd, ['rev-parse', '--git-common-dir'])).trim()));
+}
+/** The Git Worktrees in which Work Items are implemented and reviewed. */
+class WorkItemWorkspaces {
+    persistence;
+    store;
+    projectDirectory;
+    hooks;
+    /** Delivery evidence that let a Work Item go on, which rapid follow-up Turns share. */
+    evidence = new ExpiringCache_ts_1.ExpiringCache(30_000);
+    /** Work Items that start together share one update of their Project repository. */
+    updates = new Map();
+    constructor(persistence, projectDirectory, hooks) {
+        this.persistence = persistence;
+        this.store = new SavedState_ts_1.SavedState(persistence);
+        this.projectDirectory = projectDirectory;
+        this.hooks = hooks;
+    }
+    /**
+     * Brings linked tasks up to date and, once the Work Item has a Workspace, refuses if a code
+     * prerequisite is missing from it. `prepare` checks them when it creates the Workspace.
+     */
+    async prepareForExecution(workItemId) {
+        await this.hooks().prepareLinkedTasks(workItemId);
+        const item = await this.store.item(workItemId);
+        if (item.workspace && item.executionInput?.blockerWorkItemIds.length)
+            await this.assertCodeDependencies(item, await this.directory(workItemId), item.workspace.baseCommit, false);
+    }
+    /** The directory of an existing Workspace, once it is known to be the recorded one. */
+    async directory(workItemId) {
+        const { workspace, projectId } = await this.store.item(workItemId);
+        if (!workspace)
+            throw new UserFacingError_ts_1.UserFacingError('Create a Work Item Workspace before execution.');
+        const main = await this.projectDirectory(projectId);
+        let path;
+        try {
+            path = await (0, promises_1.realpath)(this.location(workItemId, workspace.branch));
+            const topLevel = await (0, git_ts_1.git)(path, ['rev-parse', '--show-toplevel']);
+            if ((await (0, promises_1.realpath)(topLevel.trim())) !== path)
+                throw new Error('Not a Worktree root.');
+        }
+        catch (cause) {
+            throw new UserFacingError_ts_1.UserFacingError('Work Item Workspace is unavailable.', { cause });
+        }
+        if (!(await this.matchesRecord(path, main, workspace)))
+            throw new UserFacingError_ts_1.UserFacingError('Work Item Workspace no longer matches its recorded branch and base.');
+        return path;
+    }
+    /** The directory of the Workspace, which is created on first use. */
+    async prepare(workItemId) {
+        const item = await this.store.item(workItemId);
+        if (item.workspace)
+            return this.directory(workItemId);
+        const cwd = await this.projectDirectory(item.projectId);
+        await this.updateRepository(cwd);
+        // The update can take long enough for the Work Item to be removed.
+        await this.store.item(workItemId);
+        const baseCommit = await (0, git_ts_1.headCommit)(cwd).catch((error) => {
+            throw new WorkspaceGitError_ts_1.WorkspaceGitError('find the starting commit', error);
+        });
+        await this.assertCodeDependencies(item, cwd, baseCommit, true);
+        const sourceBranch = (await (0, git_ts_1.currentBranch)(cwd)) || undefined;
+        const branches = await (0, git_ts_1.localBranches)(cwd);
+        const name = `cubit/${branchSlug(item.name)}`;
+        let branch = name;
+        for (let suffix = 2; branches.includes(branch); suffix++)
+            branch = `${name}-${suffix}`;
+        const path = this.location(workItemId, branch);
+        await (0, promises_1.mkdir)((0, node_path_1.dirname)(path), { recursive: true });
+        await (0, git_ts_1.git)(cwd, ['worktree', 'add', '-b', branch, path, baseCommit]).catch((error) => {
+            throw new WorkspaceGitError_ts_1.WorkspaceGitError('create the Workspace', error);
+        });
+        try {
+            await this.record(workItemId, path, { baseCommit, sourceBranch, branch });
+        }
+        catch (cause) {
+            throw new UserFacingError_ts_1.UserFacingError(`Workspace was created but could not be recorded: ${(0, UserFacingError_ts_1.userMessage)(cause, 'The state could not be saved.')}`, { cause });
+        }
+        this.hooks().workspaceCreated(workItemId);
+        return this.directory(workItemId);
+    }
+    updateRepository(cwd) {
+        const current = this.updates.get(cwd);
+        if (current)
+            return current;
+        const update = this.updateCleanRepository(cwd).finally(() => this.updates.delete(cwd));
+        this.updates.set(cwd, update);
+        return update;
+    }
+    async updateCleanRepository(cwd) {
+        if (await (0, workspaceChanges_ts_1.hasUncommittedChanges)(cwd))
+            throw new UserFacingError_ts_1.UserFacingError('The Project repository has uncommitted changes. Commit or discard them before starting an Implementation Run.');
+        await (0, updateFromUpstream_ts_1.updateFromUpstream)(cwd);
+    }
+    location(workItemId, branch) {
+        return this.persistence.workspaceDirectory(workItemId, branch.split('/').at(-1));
+    }
+    async matchesRecord(path, main, workspace) {
+        const [worktreeGit, mainGit, branch] = await Promise.all([
+            sharedGitDirectory(path),
+            sharedGitDirectory(main),
+            (0, git_ts_1.currentBranch)(path)
+        ]);
+        if (!branch || worktreeGit !== mainGit)
+            return false;
+        return (branch === workspace.branch ||
+            workspace.approvedBranches?.includes(branch) ||
+            (0, git_ts_1.descendsFrom)(path, workspace.baseCommit, 'HEAD'));
+    }
+    async record(workItemId, path, workspace) {
+        const { branch, baseCommit } = workspace;
+        await this.store.update((state) => {
+            if (!state.workItems.some(({ id }) => id === workItemId))
+                throw new UserFacingError_ts_1.UserFacingError('Work Item was removed during Workspace creation.');
+            const entry = (0, workItemTimeline_ts_1.createWorkItemTimelineEntry)({
+                type: 'git_worktree_created',
+                description: 'Git Worktree created.',
+                payload: { repositoryPath: path, branch, baseCommit }
+            });
+            return {
+                ...state,
+                workItems: state.workItems.map((item) => item.id === workItemId
+                    ? { ...item, workspace, timeline: [...item.timeline, entry] }
+                    : item)
+            };
+        });
+    }
+    async assertCodeDependencies(item, cwd, baseCommit, requireCurrentTarget) {
+        const blockerIds = item.executionInput?.blockerWorkItemIds ?? [];
+        if (!blockerIds.length)
+            return;
+        const { workItems } = await this.store.state();
+        const blockers = workItems.filter(({ id, projectId }) => blockerIds.includes(id) && id !== item.id && projectId === item.projectId);
+        if (blockers.length !== new Set(blockerIds).size)
+            throw new UserFacingError_ts_1.UserFacingError('A code prerequisite is missing or belongs to another Project. Review the breakdown.');
+        if ((await (0, git_ts_1.gitHubRemotes)(cwd)).length) {
+            const key = JSON.stringify([item.projectId, blockerIds]);
+            if (requireCurrentTarget)
+                this.evidence.delete(key);
+            const evidence = await this.evidence.get(key, () => this.hooks().codeDependencyEvidence(item.projectId, blockerIds));
+            try {
+                await (0, codeDependencyReadiness_ts_1.assertCodeDependencyBase)(cwd, baseCommit, blockerIds, evidence, requireCurrentTarget);
+            }
+            catch (error) {
+                // The user may deliver what is missing and retry at once.
+                this.evidence.delete(key);
+                throw error;
+            }
+            return;
+        }
+        if (!(await (0, git_ts_1.descendsFrom)(cwd, baseCommit, 'HEAD')))
+            throw new UserFacingError_ts_1.UserFacingError('The Work Item Workspace no longer contains its recorded base commit.');
+        for (const blocker of blockers)
+            await this.assertDeliveredLocally(blocker, cwd, baseCommit);
+    }
+    async assertDeliveredLocally(blocker, cwd, baseCommit) {
+        if ((0, workItemLifecycle_ts_1.getWorkItemLifecycle)(blocker.timeline, blocker.implementationRuns) !== 'completed')
+            throw new UserFacingError_ts_1.UserFacingError('A code prerequisite is not completed. Complete it before implementation.');
+        const commit = (0, workItemTimeline_ts_1.getCompletedWorkItemCommit)(blocker.timeline);
+        if (!commit)
+            throw new UserFacingError_ts_1.UserFacingError('A code prerequisite has no recorded delivery commit. Complete its Review locally or connect GitHub in Project settings.');
+        if (!(await (0, git_ts_1.descendsFrom)(cwd, commit, baseCommit)))
+            throw new UserFacingError_ts_1.UserFacingError("The committed base does not contain a prerequisite's recorded commit. Merge or update the Project repository, then retry.");
+    }
+}
+exports.WorkItemWorkspaces = WorkItemWorkspaces;

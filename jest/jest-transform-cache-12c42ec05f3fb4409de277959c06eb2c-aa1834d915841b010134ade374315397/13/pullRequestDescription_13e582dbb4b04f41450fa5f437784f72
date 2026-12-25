@@ -1,0 +1,65 @@
+322f78d6f4ec085be8af871ca08dbafd
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.pullRequestSummariesSchema = void 0;
+exports.buildPullRequestDescription = buildPullRequestDescription;
+const zod_1 = require("zod");
+const externalTask_ts_1 = require("../../../shared/integrations/taskSources/externalTask.ts");
+const publicationDescription_ts_1 = require("../taskSources/publicationDescription.ts");
+const GitHubError_ts_1 = require("./GitHubError.ts");
+exports.pullRequestSummariesSchema = zod_1.z
+    .object({
+    implementation: zod_1.z.string().trim().min(1).max(2000),
+    review: zod_1.z.string().trim().min(1).max(2000)
+})
+    .strict();
+function nestSummaryHeadings(summary) {
+    const lines = summary.split('\n');
+    const headings = [];
+    let fence;
+    for (const [index, line] of lines.entries()) {
+        const delimiter = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+        if (delimiter) {
+            if (!fence)
+                fence = delimiter;
+            else if (delimiter[0] === fence[0] && delimiter.length >= fence.length)
+                fence = undefined;
+            continue;
+        }
+        if (fence)
+            continue;
+        const heading = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|\s*)$/.exec(line);
+        if (heading)
+            headings.push({ index, level: heading[1].length, text: heading[2] ?? '' });
+        else if (index > 0 && lines[index - 1].trim() && /^ {0,3}(?:=+|-+)\s*$/.test(line)) {
+            headings.push({
+                index: index - 1,
+                level: line.trim()[0] === '=' ? 1 : 2,
+                text: lines[index - 1].trim()
+            });
+            lines[index] = '';
+        }
+    }
+    const firstLevel = Math.min(...headings.map(({ level }) => level));
+    for (const { index, level, text } of headings)
+        lines[index] = `${'#'.repeat(Math.min(6, level - firstLevel + 3))} ${text}`;
+    return lines.join('\n');
+}
+function verificationFailures(timeline, runId) {
+    const start = timeline.findLastIndex((entry) => entry.type === 'checks_started' && entry.agentRunId === runId);
+    const results = new Map();
+    for (const entry of timeline.slice(start + 1))
+        if ((entry.type === 'check_successful' || entry.type === 'check_failed') &&
+            entry.agentRunId === runId)
+            results.set(entry.payload.checkId, entry.payload);
+    return ([...results.values()]
+        .filter(({ outcome }) => outcome !== 'pass')
+        .map(({ name, outcome, exitCode }) => `- ${name.replace(/[\\`*_[\]<>]/g, '\\$&')}: ${outcome}${exitCode === null ? '' : ` (exit code ${exitCode})`}.`)
+        .join('\n') || 'No failed automated checks.');
+}
+async function buildPullRequestDescription(item, summaries, runId) {
+    const body = (0, externalTask_ts_1.taskPRReference)(item.externalTask, `## Work Item\n\n${await (0, publicationDescription_ts_1.publicationDescription)(item.description)}\n\n## Implementation\n\n${nestSummaryHeadings(summaries.implementation)}\n\n## Review\n\n${nestSummaryHeadings(summaries.review)}\n\n## Verification\n\n${verificationFailures(item.timeline, runId)}`);
+    if (body.length > 65000)
+        throw new GitHubError_ts_1.GitHubError('The PR description exceeds GitHub’s limit. Shorten the Work Item description; it will not be truncated.');
+    return body;
+}

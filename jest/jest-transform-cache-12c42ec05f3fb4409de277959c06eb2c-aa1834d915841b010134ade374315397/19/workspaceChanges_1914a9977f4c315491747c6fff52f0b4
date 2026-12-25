@@ -1,0 +1,124 @@
+f130b21561d4cdef43c84b16ff7d9a33
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.snapshotTree = snapshotTree;
+exports.changesSince = changesSince;
+exports.repositoryStatus = repositoryStatus;
+exports.repositoryChanges = repositoryChanges;
+exports.hasUncommittedChanges = hasUncommittedChanges;
+const node_crypto_1 = require("node:crypto");
+const promises_1 = require("node:fs/promises");
+const node_os_1 = require("node:os");
+const node_path_1 = require("node:path");
+const mapConcurrently_ts_1 = require("../mapConcurrently.ts");
+const git_ts_1 = require("./git.ts");
+const WorkspaceGitError_ts_1 = require("./WorkspaceGitError.ts");
+const maxBuffer = 10_000_000;
+/** Limits for the content of new files, each of which takes a Git process to show. */
+const newFileLimits = { bytes: 1_000_000, totalBytes: 5_000_000, files: 200, concurrency: 6 };
+/** Writes the working tree, including untracked files, to a Git tree without touching the index. */
+async function snapshotTree(cwd) {
+    const index = (0, node_path_1.join)((0, node_os_1.tmpdir)(), `cubit-index-${(0, node_crypto_1.randomUUID)()}`);
+    const options = { env: { ...process.env, GIT_INDEX_FILE: index } };
+    try {
+        await (0, git_ts_1.git)(cwd, ['read-tree', 'HEAD'], options);
+        await (0, git_ts_1.git)(cwd, ['add', '-A', '--', '.'], options);
+        return (await (0, git_ts_1.git)(cwd, ['write-tree'], options)).trim();
+    }
+    catch (error) {
+        throw new WorkspaceGitError_ts_1.WorkspaceGitError('prepare the Work Item Workspace', error);
+    }
+    finally {
+        await (0, promises_1.rm)(index, { force: true });
+    }
+}
+/** The changes made to the working tree since a snapshot. */
+async function changesSince(cwd, tree) {
+    return (0, git_ts_1.git)(cwd, ['diff', '--no-ext-diff', tree, await snapshotTree(cwd)], { maxBuffer });
+}
+async function repositoryStatus(cwd) {
+    try {
+        return (await (0, git_ts_1.git)(cwd, ['status', '--short']))
+            .split(/\r?\n/)
+            .map((line) => line.trimEnd())
+            .filter(Boolean);
+    }
+    catch (error) {
+        throw new WorkspaceGitError_ts_1.WorkspaceGitError('inspect repository status', error);
+    }
+}
+async function repositoryChanges(cwd, baseCommit) {
+    try {
+        const [changed, untracked, committedDiff, unstagedDiff, stagedDiff] = await Promise.all([
+            (0, git_ts_1.git)(cwd, ['diff', '--name-only', '-z', baseCommit]),
+            (0, git_ts_1.git)(cwd, ['ls-files', '--others', '--exclude-standard', '-z']),
+            (0, git_ts_1.git)(cwd, ['diff', '--no-ext-diff', `${baseCommit}..HEAD`], { maxBuffer }),
+            (0, git_ts_1.git)(cwd, ['diff', '--no-ext-diff'], { maxBuffer }),
+            (0, git_ts_1.git)(cwd, ['diff', '--no-ext-diff', '--cached', 'HEAD'], { maxBuffer })
+        ]);
+        const untrackedFiles = untracked.split('\0').filter(Boolean);
+        const untrackedDiffs = await newFileDiffs(cwd, untrackedFiles);
+        return {
+            changedFiles: [...new Set([...changed.split('\0').filter(Boolean), ...untrackedFiles])],
+            committedDiff,
+            workingTreeDiff: [stagedDiff, unstagedDiff, ...untrackedDiffs].filter(Boolean).join('\n')
+        };
+    }
+    catch (error) {
+        throw new WorkspaceGitError_ts_1.WorkspaceGitError('collect workspace changes', error);
+    }
+}
+async function hasUncommittedChanges(cwd) {
+    try {
+        // Polled while an agent works here, so it must not take the index lock from the agent's own Git.
+        return ((await (0, git_ts_1.git)(cwd, [
+            '--no-optional-locks',
+            'status',
+            '--porcelain=v1',
+            '--untracked-files=normal',
+            // A commit cannot include new files inside a submodule.
+            '--ignore-submodules=untracked'
+        ])) !== '');
+    }
+    catch (error) {
+        throw new WorkspaceGitError_ts_1.WorkspaceGitError('inspect repository status', error);
+    }
+}
+/** The diffs of new files. Those beyond the limits are named without their content. */
+async function newFileDiffs(cwd, files) {
+    const sizes = await (0, mapConcurrently_ts_1.mapConcurrently)(files, newFileLimits.concurrency, (file) => (0, promises_1.lstat)((0, node_path_1.join)(cwd, file)).then(({ size }) => size, 
+    // Git reports what is wrong with a file that cannot be read.
+    () => 0));
+    let shown = 0;
+    let total = 0;
+    const included = sizes.map((size) => {
+        if (shown === newFileLimits.files ||
+            size > newFileLimits.bytes ||
+            total + size > newFileLimits.totalBytes)
+            return false;
+        shown++;
+        total += size;
+        return true;
+    });
+    return (0, mapConcurrently_ts_1.mapConcurrently)([...files.keys()], newFileLimits.concurrency, async (index) => included[index]
+        ? newFileDiff(cwd, files[index])
+        : `diff --git a/${files[index]} b/${files[index]}\nnew file: ${files[index]} (${sizes[index]} bytes, content not shown)\n`);
+}
+async function newFileDiff(cwd, file) {
+    try {
+        return await (0, git_ts_1.git)(cwd, ['diff', '--no-index', '--no-ext-diff', '--', '/dev/null', file], {
+            maxBuffer
+        });
+    }
+    catch (error) {
+        // Exit code 1 only means that the files differ.
+        if (typeof error === 'object' &&
+            error !== null &&
+            'code' in error &&
+            error.code === 1 &&
+            'stdout' in error &&
+            typeof error.stdout === 'string')
+            return error.stdout;
+        throw error;
+    }
+}

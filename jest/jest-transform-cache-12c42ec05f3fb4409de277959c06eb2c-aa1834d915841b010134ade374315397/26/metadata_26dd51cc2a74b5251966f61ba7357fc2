@@ -1,0 +1,56 @@
+7af77c9306476fe1a9b10ea997045959
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.taskOptionsSchema = exports.taskPriorities = exports.pendingEditSchema = exports.taskEditSchema = void 0;
+exports.taskPriorityNumber = taskPriorityNumber;
+const zod_1 = require("zod");
+exports.taskEditSchema = zod_1.z
+    .object({
+    action: zod_1.z.literal('edit'),
+    workItemId: zod_1.z.uuid(),
+    association: zod_1.z
+        .object({
+        taskId: zod_1.z.string().regex(/^[a-zA-Z0-9_-]+$/),
+        accountId: zod_1.z.number().int().positive(),
+        listId: zod_1.z.string()
+    })
+        .strict(),
+    baseline: zod_1.z
+        .object({
+        name: zod_1.z.string(),
+        description: zod_1.z.string(),
+        status: zod_1.z.string(),
+        priority: zod_1.z.string().nullable().optional(),
+        dueDate: zod_1.z.string().nullable().optional(),
+        assigneeIds: zod_1.z.array(zod_1.z.number().int().positive()).optional(),
+        labels: zod_1.z.array(zod_1.z.string()).optional()
+    })
+        .strict(),
+    name: zod_1.z.string().trim().min(1).max(200),
+    description: zod_1.z.string().max(100_000),
+    status: zod_1.z.string().min(1).max(200).optional(),
+    priority: zod_1.z.number().int().min(1).max(4).nullable().optional(),
+    dueDate: zod_1.z.number().int().nonnegative().max(8_640_000_000_000_000).nullable().optional(),
+    assigneeIds: zod_1.z.array(zod_1.z.number().int().positive()).max(100).optional(),
+    labels: zod_1.z.array(zod_1.z.string().min(1).max(100)).max(100).optional()
+})
+    .strict();
+exports.pendingEditSchema = zod_1.z
+    .object({
+    command: exports.taskEditSchema,
+    mappingEvent: zod_1.z.string().optional(),
+    createdAt: zod_1.z.iso.datetime(),
+    state: zod_1.z.enum(['pending', 'conflict', 'failed']),
+    error: zod_1.z.string().max(500).nullable()
+})
+    .strict();
+exports.taskPriorities = ['urgent', 'high', 'normal', 'low'];
+/** The number a priority has in an edit, or null for none and for names Cubit does not know. */
+function taskPriorityNumber(name) {
+    return exports.taskPriorities.findIndex((priority) => priority === name) + 1 || null;
+}
+exports.taskOptionsSchema = zod_1.z.object({
+    statuses: zod_1.z.array(zod_1.z.string()),
+    members: zod_1.z.array(zod_1.z.object({ id: zod_1.z.number().int().positive(), name: zod_1.z.string() })),
+    multipleAssignees: zod_1.z.boolean()
+});

@@ -1,0 +1,331 @@
+9a94b13c92eab8f23eeb67681de0ec72
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.workItemTimelineEntryCatalog = exports.workItemTimelineEntrySchema = exports.timelineEntryLevels = void 0;
+exports.createWorkItemTimelineEntry = createWorkItemTimelineEntry;
+exports.getCurrentWorkItemTimeline = getCurrentWorkItemTimeline;
+exports.getCompletedWorkItemCommit = getCompletedWorkItemCommit;
+exports.latestTimelineEntry = latestTimelineEntry;
+const modelTargets_ts_1 = require("../modelTargets.ts");
+const zod_1 = require("zod");
+const checks_ts_1 = require("./checks.ts");
+const difficultyEstimate_ts_1 = require("./difficultyEstimate.ts");
+const difficultyEstimate_ts_2 = require("./difficultyEstimate.ts");
+const implementationPlan_ts_1 = require("./implementationPlan.ts");
+exports.timelineEntryLevels = [
+    'fate',
+    'decision',
+    'error',
+    'warning',
+    'info',
+    'debug'
+];
+const baseEntry = {
+    id: zod_1.z.uuid(),
+    timestamp: zod_1.z.iso.datetime(),
+    agentRunId: zod_1.z.uuid().optional(),
+    description: zod_1.z
+        .string()
+        .min(1)
+        .max(300)
+        .refine((value) => !/[\r\n]/.test(value))
+};
+const entryWithoutPayloadSchema = zod_1.z
+    .object({
+    ...baseEntry,
+    type: zod_1.z.enum([
+        'work_item_created',
+        'execution_proposal_requested',
+        'review_requested',
+        'review_started',
+        'task_completed',
+        'moved_to_draft',
+        'moved_to_planning',
+        'moved_to_implementing',
+        'moved_to_review',
+        'moved_to_complete'
+    ])
+})
+    .strict();
+exports.workItemTimelineEntrySchema = zod_1.z.discriminatedUnion('type', [
+    entryWithoutPayloadSchema,
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('checks_started'),
+        payload: zod_1.z.array(checks_ts_1.projectCheckSchema).optional()
+    })
+        .strict(),
+    zod_1.z
+        .object({ ...baseEntry, type: zod_1.z.literal('check_started'), payload: checks_ts_1.projectCheckSchema })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('review_prepared'),
+        payload: zod_1.z
+            .object({
+            commit: zod_1.z.string().regex(/^[0-9a-f]{40,64}$/),
+            output: zod_1.z.string().max(1_000_000)
+        })
+            .strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('changes_pushed_to_github'),
+        payload: zod_1.z
+            .object({
+            repositoryId: zod_1.z.number().int().positive(),
+            branch: zod_1.z.string().min(1),
+            commit: zod_1.z.string().regex(/^[0-9a-f]{40,64}$/)
+        })
+            .strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.enum([
+            'pull_request_created',
+            'pull_request_moved_to_draft',
+            'pull_request_ready_for_review',
+            'pull_request_merged',
+            'pull_request_closed',
+            'pull_request_auto_merge_enabled',
+            'pull_request_auto_merge_disabled'
+        ]),
+        payload: zod_1.z
+            .object({
+            repositoryId: zod_1.z.number().int().positive(),
+            number: zod_1.z.number().int().positive(),
+            state: zod_1.z.enum(['open', 'closed', 'merged']),
+            draft: zod_1.z.boolean()
+        })
+            .strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('planning_requested'),
+        payload: zod_1.z
+            .object({
+            estimateTarget: modelTargets_ts_1.conversationModelTargetSchema,
+            planningTarget: modelTargets_ts_1.conversationModelTargetSchema
+        })
+            .strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('planning_started'),
+        payload: difficultyEstimate_ts_1.difficultyEstimateSchema
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.enum(['planning_failed', 'planning_warning']),
+        payload: zod_1.z
+            .object({
+            message: zod_1.z.string().min(1).max(300),
+            methodError: zod_1.z.boolean().optional()
+        })
+            .strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('implementation_plan_accepted'),
+        payload: zod_1.z
+            .object({
+            content: implementationPlan_ts_1.implementationPlanSchema,
+            proposalId: zod_1.z.string().min(1),
+            version: zod_1.z.number().int().positive()
+        })
+            .strict()
+            .optional()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('implementation_plan_requested'),
+        payload: zod_1.z.object({ target: modelTargets_ts_1.conversationModelTargetSchema }).strict().optional()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('execution_proposal_ready'),
+        payload: difficultyEstimate_ts_1.difficultyEstimateSchema
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('execution_proposal_failed'),
+        payload: zod_1.z.object({ message: zod_1.z.string().min(1).max(300) }).strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('implementation_plan_ready'),
+        conversationTurnId: zod_1.z.uuid().optional(),
+        payload: implementationPlan_ts_1.implementationPlanSchema
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('implementation_plan_failed'),
+        payload: zod_1.z.object({ message: zod_1.z.string().min(1).max(300) }).strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('implementation_plan_rejected'),
+        payload: zod_1.z.object({ comment: zod_1.z.string().trim().min(1).max(100_000) }).strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('git_worktree_created'),
+        payload: zod_1.z
+            .object({
+            repositoryPath: zod_1.z.string().min(1).max(4096),
+            branch: zod_1.z.string().min(1).max(4096),
+            baseCommit: zod_1.z.string().regex(/^[0-9a-f]{40,64}$/)
+        })
+            .strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('implementation_started'),
+        payload: zod_1.z
+            .object({ target: modelTargets_ts_1.conversationModelTargetSchema, executionLimits: difficultyEstimate_ts_2.executionLimitsSchema })
+            .strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('implementation_accepted'),
+        payload: zod_1.z
+            .object({
+            output: zod_1.z.string().max(1_000_000),
+            commit: zod_1.z.string().regex(/^[0-9a-f]{40,64}$/),
+            message: zod_1.z.string().min(1).max(10_000)
+        })
+            .strict()
+            .optional()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.enum(['check_successful', 'check_failed']),
+        payload: checks_ts_1.checkResultSchema
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.literal('checks_complete'),
+        payload: zod_1.z
+            .object({
+            successful: zod_1.z.number().int().nonnegative(),
+            failed: zod_1.z.number().int().nonnegative(),
+            cancelled: zod_1.z.number().int().nonnegative()
+        })
+            .strict()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        ...baseEntry,
+        type: zod_1.z.enum(['implementation_warning', 'implementation_error']),
+        payload: zod_1.z
+            .object({
+            message: zod_1.z.string().min(1).max(1_000_000),
+            terminal: zod_1.z.boolean().default(false)
+        })
+            .strict()
+    })
+        .strict()
+]);
+exports.workItemTimelineEntryCatalog = {
+    planning_requested: { label: 'Planning Requested', level: 'decision' },
+    planning_started: { label: 'Planning Started', level: 'info' },
+    planning_failed: { label: 'Planning Failed', level: 'error' },
+    planning_warning: { label: 'Planning Warning', level: 'warning' },
+    work_item_created: { label: 'Work Item Created', level: 'fate' },
+    execution_proposal_requested: { label: 'Difficulty Estimate Requested', level: 'decision' },
+    execution_proposal_ready: { label: 'Difficulty Estimate Ready', level: 'info' },
+    execution_proposal_failed: { label: 'Difficulty Estimate Failed', level: 'error' },
+    implementation_plan_requested: { label: 'Implementation Plan Requested', level: 'decision' },
+    implementation_plan_ready: { label: 'Implementation Plan Ready', level: 'info' },
+    implementation_plan_failed: { label: 'Implementation Plan Failed', level: 'error' },
+    implementation_plan_accepted: { label: 'Implementation Plan Accepted', level: 'decision' },
+    implementation_plan_rejected: { label: 'Implementation Plan Rejected', level: 'decision' },
+    git_worktree_created: { label: 'Git Worktree Created', level: 'info' },
+    implementation_started: { label: 'Implementation Started', level: 'decision' },
+    implementation_accepted: { label: 'Implementation Accepted', level: 'decision' },
+    changes_pushed_to_github: { label: 'Changes Pushed to GitHub', level: 'decision' },
+    pull_request_created: { label: 'Pull Request Created', level: 'decision' },
+    pull_request_moved_to_draft: { label: 'Pull Request Moved to Draft', level: 'info' },
+    pull_request_ready_for_review: { label: 'Pull Request Ready for Review', level: 'info' },
+    pull_request_merged: { label: 'Pull Request Merged', level: 'decision' },
+    pull_request_closed: { label: 'Pull Request Closed', level: 'decision' },
+    pull_request_auto_merge_enabled: { label: 'Auto-merge Enabled', level: 'decision' },
+    pull_request_auto_merge_disabled: { label: 'Auto-merge Cancelled', level: 'decision' },
+    task_completed: { label: 'Task Completed', level: 'fate' },
+    review_requested: { label: 'Review Requested', level: 'decision' },
+    review_started: { label: 'Review Started', level: 'info' },
+    check_started: { label: 'Check Started', level: 'debug' },
+    review_prepared: { label: 'Review Prepared', level: 'decision' },
+    checks_started: { label: 'Checks Started', level: 'info' },
+    check_successful: { label: 'Check Successful', level: 'debug' },
+    check_failed: { label: 'Check Failed', level: 'debug' },
+    checks_complete: { label: 'Checks Complete', level: 'info' },
+    implementation_warning: { label: 'Run Warning', level: 'warning' },
+    implementation_error: { label: 'Run Error', level: 'error' },
+    moved_to_draft: { label: 'Moved to Draft', level: 'decision' },
+    moved_to_planning: { label: 'Moved to Planning', level: 'decision' },
+    moved_to_implementing: { label: 'Moved to Implementing', level: 'decision' },
+    moved_to_review: { label: 'Moved to Review', level: 'decision' },
+    moved_to_complete: { label: 'Moved to Complete', level: 'decision' }
+};
+function createWorkItemTimelineEntry(input, timestamp = new Date().toISOString()) {
+    return exports.workItemTimelineEntrySchema.parse({
+        ...input,
+        id: crypto.randomUUID(),
+        timestamp
+    });
+}
+function getCurrentWorkItemTimeline(timeline) {
+    const resetIndex = timeline.findLastIndex(({ type }) => type === 'moved_to_draft');
+    return resetIndex < 0 ? timeline : timeline.slice(resetIndex);
+}
+function getCompletedWorkItemCommit(timeline) {
+    const current = getCurrentWorkItemTimeline(timeline);
+    const completion = current.findLastIndex((entry) => entry.type === 'task_completed');
+    if (completion < 0)
+        return undefined;
+    const recorded = current
+        .slice(0, completion)
+        .findLast((entry) => entry.type === 'review_prepared' || entry.type === 'implementation_accepted');
+    return recorded?.payload?.commit;
+}
+function latestTimelineEntry(timeline, type) {
+    return timeline.findLast((entry) => entry.type === type);
+}

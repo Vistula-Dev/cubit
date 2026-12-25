@@ -1,0 +1,387 @@
+5dcd28350c872af94fa869fa9ce349ea
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.conversationSkillsEventSchema = exports.conversationStreamEventSchema = exports.conversationEventSchema = exports.conversationGitContextSchema = exports.conversationRequestSchema = exports.conversationSummarySchema = exports.conversationSchema = exports.conversationRecordSchema = exports.conversationSkillSchema = exports.conversationProviderStateSchema = exports.conversationTurnSchema = exports.conversationTurnRecordSchema = exports.conversationCitationSchema = exports.conversationAttachmentSchema = exports.conversationPermissionSchema = exports.permissionDecisionSchema = exports.conversationActivitySchema = exports.conversationActivityTitleMax = exports.conversationMessageSchema = exports.conversationTextMax = void 0;
+exports.isConversationTurnActive = isConversationTurnActive;
+exports.conversationTitleFromPrompt = conversationTitleFromPrompt;
+exports.summarizeConversation = summarizeConversation;
+exports.conversationReplySchema = conversationReplySchema;
+const modelTargets_ts_1 = require("./modelTargets.ts");
+const actionReply_ts_1 = require("./actionReply.ts");
+const zod_1 = require("zod");
+const executionInput_ts_1 = require("./ideas/executionInput.ts");
+const attachmentPolicy_ts_1 = require("./attachmentPolicy.ts");
+const runs_ts_1 = require("./workItems/runs.ts");
+const implementationPlan_ts_1 = require("./workItems/implementationPlan.ts");
+const skillMethods_ts_1 = require("./skillMethods.ts");
+const id = zod_1.z.uuid();
+const prompt = zod_1.z.string().trim().min(1).max(100_000);
+const timestamp = zod_1.z.iso.datetime();
+exports.conversationTextMax = 1_000_000;
+exports.conversationMessageSchema = zod_1.z
+    .object({
+    id,
+    role: zod_1.z.enum(['user', 'assistant']),
+    content: zod_1.z.string().max(exports.conversationTextMax),
+    createdAt: timestamp
+})
+    .strict();
+exports.conversationActivityTitleMax = 500;
+exports.conversationActivitySchema = zod_1.z
+    .object({
+    id,
+    providerItemId: zod_1.z.string().max(200).nullable(),
+    type: zod_1.z.enum([
+        'command',
+        'fileChange',
+        'tool',
+        'permission',
+        'userInput',
+        'failure',
+        'reasoning'
+    ]),
+    status: runs_ts_1.activityStatusSchema,
+    title: zod_1.z.string().min(1).max(exports.conversationActivityTitleMax),
+    detail: zod_1.z.string().max(exports.conversationTextMax),
+    exitCode: zod_1.z.number().int().nullable().optional(),
+    createdAt: timestamp,
+    updatedAt: timestamp
+})
+    .strict();
+exports.permissionDecisionSchema = zod_1.z.enum(['allowOnce', 'allowForRun', 'deny']);
+exports.conversationPermissionSchema = zod_1.z.enum([
+    'restricted',
+    'alwaysAsk',
+    'allowSafe',
+    'allowAll'
+]);
+exports.conversationAttachmentSchema = zod_1.z
+    .object({
+    name: zod_1.z.string().min(1).max(255),
+    mimeType: zod_1.z.string().max(100),
+    data: zod_1.z
+        .base64()
+        .min(1)
+        .max(4 * Math.ceil(attachmentPolicy_ts_1.attachmentMaxFileBytes / 3))
+})
+    .strict()
+    .refine(({ mimeType, data }) => (data.length / 4) * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) <=
+    (mimeType.startsWith('image/') ? attachmentPolicy_ts_1.attachmentMaxImageBytes : attachmentPolicy_ts_1.attachmentMaxFileBytes), { message: 'Attachment exceeds the file size limit.', path: ['data'] });
+exports.conversationCitationSchema = zod_1.z
+    .object({
+    refId: zod_1.z.string().min(1).max(200),
+    title: zod_1.z.string().min(1).max(1000),
+    url: zod_1.z
+        .url()
+        .max(4096)
+        .refine((value) => /^https?:\/\//i.test(value))
+})
+    .strict();
+const sendOptions = {
+    permission: exports.conversationPermissionSchema.optional(),
+    branch: zod_1.z.string().min(1).max(4096).optional(),
+    confirmUnownedBranch: zod_1.z.boolean().optional(),
+    attachments: zod_1.z.array(exports.conversationAttachmentSchema).max(attachmentPolicy_ts_1.attachmentMaxFiles).optional()
+};
+exports.conversationTurnRecordSchema = zod_1.z
+    .object({
+    id,
+    messages: zod_1.z.array(exports.conversationMessageSchema).max(10_000),
+    citations: zod_1.z.array(exports.conversationCitationSchema).max(1000).optional(),
+    activities: zod_1.z.array(exports.conversationActivitySchema).max(10_000).default([]),
+    promptOrigin: zod_1.z.enum(['user', 'injected']).default('user'),
+    attachmentNames: zod_1.z.array(zod_1.z.string().min(1).max(255)).default([]),
+    attachmentMimeTypes: zod_1.z.array(zod_1.z.string().max(100)).default([]),
+    status: zod_1.z.enum(['starting', 'active', 'completed', 'interrupted', 'failed']),
+    error: zod_1.z.string().max(300).nullable(),
+    diff: zod_1.z.string().max(10_000_000).optional(),
+    implementationPlan: implementationPlan_ts_1.implementationPlanSchema.optional(),
+    method: skillMethods_ts_1.skillMethodSchema.optional(),
+    executionInput: executionInput_ts_1.executionInputSchema.optional(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    runId: id.nullable().default(null)
+})
+    .strict();
+exports.conversationTurnSchema = exports.conversationTurnRecordSchema
+    .extend({
+    prompt: zod_1.z.string().max(exports.conversationTextMax),
+    assistantText: zod_1.z.string().max(exports.conversationTextMax)
+})
+    .strict();
+function isConversationTurnActive(turn) {
+    return turn?.status === 'starting' || turn?.status === 'active';
+}
+function conversationTitleFromPrompt(value) {
+    const title = value.trim().replace(/\s+/g, ' ');
+    return title.length > 80 ? `${title.slice(0, 77)}…` : title;
+}
+exports.conversationProviderStateSchema = zod_1.z
+    .object({ threadId: zod_1.z.string().max(200).nullable(), turnId: zod_1.z.string().max(200).nullable() })
+    .strict();
+exports.conversationSkillSchema = skillMethods_ts_1.installedSkillSchema;
+exports.conversationRecordSchema = zod_1.z
+    .object({
+    id,
+    projectId: id.nullable(),
+    sourceIdeaId: id.optional(),
+    title: zod_1.z.string().min(1).max(200),
+    titleIsCustom: zod_1.z.boolean(),
+    turns: zod_1.z.array(exports.conversationTurnRecordSchema).max(10_000),
+    selectedTurnId: id.nullable(),
+    status: zod_1.z.enum(['idle', 'starting', 'active', 'completed', 'interrupted', 'failed']),
+    error: zod_1.z.string().max(300).nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    provider: exports.conversationProviderStateSchema,
+    target: modelTargets_ts_1.conversationModelTargetSchema.nullable().default(null),
+    workItemId: id.nullable().default(null),
+    purpose: zod_1.z.enum(['general', 'planning', 'implementation', 'review']).default('general')
+})
+    .strict();
+exports.conversationSchema = exports.conversationRecordSchema
+    .extend({
+    turns: zod_1.z.array(exports.conversationTurnSchema).max(10_000),
+    streamRevision: zod_1.z.number().int().nonnegative().optional(),
+    implementationRun: runs_ts_1.runSchema.nullable().optional(),
+    reviewRun: runs_ts_1.runSchema.nullable().optional(),
+    methodRestartAvailable: zod_1.z.boolean().optional()
+})
+    .strict();
+exports.conversationSummarySchema = exports.conversationRecordSchema
+    .pick({
+    id: true,
+    projectId: true,
+    sourceIdeaId: true,
+    title: true,
+    titleIsCustom: true,
+    status: true,
+    createdAt: true,
+    updatedAt: true,
+    target: true,
+    workItemId: true,
+    purpose: true
+})
+    .extend({ latestMessageId: id.nullable(), pendingPermission: zod_1.z.boolean() });
+function summarizeConversation(record) {
+    const { id, projectId, sourceIdeaId, title, titleIsCustom, status, createdAt, updatedAt, target, workItemId, purpose, turns } = record;
+    return {
+        id,
+        projectId,
+        sourceIdeaId,
+        title,
+        titleIsCustom,
+        status,
+        createdAt,
+        updatedAt,
+        target,
+        workItemId,
+        purpose,
+        latestMessageId: turns.findLast((turn) => turn.messages.length)?.messages.at(-1)?.id ?? null,
+        pendingPermission: turns.some((turn) => turn.activities.some((activity) => activity.type === 'permission' && activity.status === 'pending'))
+    };
+}
+exports.conversationRequestSchema = zod_1.z.union([
+    zod_1.z
+        .object({ action: zod_1.z.literal('search'), query: zod_1.z.string().min(1).max(1000), fuzzy: zod_1.z.boolean() })
+        .strict(),
+    zod_1.z.object({ action: zod_1.z.literal('readCapture'), digest: skillMethods_ts_1.capturedSkillSchema.shape.digest }).strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('selectPreset'),
+        projectId: id,
+        target: modelTargets_ts_1.conversationModelTargetSchema.optional(),
+        name: skillMethods_ts_1.skillPresetNameSchema,
+        revision: zod_1.z.number().int().nonnegative()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('readPreset'),
+        projectId: id,
+        target: modelTargets_ts_1.conversationModelTargetSchema.optional()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('selectPresetSkill'),
+        projectId: id,
+        target: modelTargets_ts_1.conversationModelTargetSchema.optional(),
+        slot: skillMethods_ts_1.skillSlotSchema,
+        skillId: zod_1.z.string().regex(/^[a-f0-9]{64}$/),
+        revision: zod_1.z.number().int().nonnegative()
+    })
+        .strict(),
+    zod_1.z
+        .object({ action: zod_1.z.literal('listSkills') })
+        .strict()
+        .and(zod_1.z.union([
+        zod_1.z.object({ projectId: id, target: modelTargets_ts_1.conversationModelTargetSchema.optional() }).strict(),
+        zod_1.z.object({ conversationId: id }).strict()
+    ])),
+    zod_1.z
+        .object({ action: zod_1.z.literal('read') })
+        .strict()
+        .and(zod_1.z.union([zod_1.z.object({ projectId: id }).strict(), zod_1.z.object({ conversationId: id }).strict()])),
+    zod_1.z.object({ action: zod_1.z.literal('list'), projectId: id.optional() }).strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('rename'),
+        conversationId: id,
+        title: zod_1.z.string().trim().min(1).max(200)
+    })
+        .strict(),
+    zod_1.z.object({ action: zod_1.z.literal('delete'), conversationId: id }).strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('readAttachment'),
+        conversationId: id,
+        turnId: id,
+        index: zod_1.z.number().int().min(0)
+    })
+        .strict(),
+    zod_1.z
+        .object({ action: zod_1.z.literal('send') })
+        .strict()
+        .and(zod_1.z.union([
+        zod_1.z
+            .object({
+            projectId: id,
+            prompt,
+            target: modelTargets_ts_1.conversationModelTargetSchema.optional(),
+            ...sendOptions
+        })
+            .strict(),
+        zod_1.z
+            .object({
+            conversationId: id,
+            prompt,
+            ...sendOptions
+        })
+            .strict()
+    ])),
+    zod_1.z.object({ action: zod_1.z.literal('stop'), conversationId: id }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('gitContext'), projectId: id, workItemId: id.nullable() }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('retryImplementation'), conversationId: id }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('restartMethod'), conversationId: id }).strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('finishImplementation'),
+        conversationId: id,
+        target: modelTargets_ts_1.conversationModelTargetSchema.optional()
+    })
+        .strict(),
+    zod_1.z.object({ action: zod_1.z.literal('finalizeReview'), conversationId: id }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('completeReview'), conversationId: id }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('retryReview'), conversationId: id }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('generateReviewChanges'), conversationId: id }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('applyReviewChanges'), conversationId: id, prompt }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('implementationChanges'), conversationId: id }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('implementationStatus'), conversationId: id }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('promote'), conversationId: id, turnId: id }).strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('acceptPlan'),
+        conversationId: id,
+        proposalId: zod_1.z.string().min(1).max(200),
+        target: modelTargets_ts_1.conversationModelTargetSchema.optional()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('startPlanning'),
+        workItemId: id,
+        estimateTarget: modelTargets_ts_1.conversationModelTargetSchema,
+        planningTarget: modelTargets_ts_1.conversationModelTargetSchema
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('respondToPermission'),
+        conversationId: id,
+        activityId: id,
+        decision: exports.permissionDecisionSchema
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('selectTarget'),
+        conversationId: id,
+        target: modelTargets_ts_1.conversationModelTargetSchema
+    })
+        .strict()
+]);
+exports.conversationGitContextSchema = zod_1.z.object({
+    worktree: zod_1.z.string(),
+    worktreeLabel: zod_1.z.string(),
+    currentBranch: zod_1.z.string(),
+    primaryBranch: zod_1.z.string(),
+    branches: zod_1.z.array(zod_1.z.object({ name: zod_1.z.string(), owned: zod_1.z.boolean() }))
+});
+const skillPresetReply = {
+    preset: skillMethods_ts_1.skillPresetSchema,
+    /** Whether the Project saved this preset, rather than being offered the default one. */
+    presetConfigured: zod_1.z.boolean(),
+    compatibility: zod_1.z.array(skillMethods_ts_1.skillCompatibilitySchema)
+};
+const openConversation = { conversation: exports.conversationSchema };
+const conversationReplies = {
+    success: {},
+    failure: {},
+    actions: {
+        list: { conversations: zod_1.z.array(exports.conversationSummarySchema) },
+        search: {
+            matches: zod_1.z.array(zod_1.z.object({
+                id,
+                snippet: zod_1.z.array(zod_1.z.object({ text: zod_1.z.string(), highlighted: zod_1.z.boolean() })).optional()
+            }))
+        },
+        readCapture: { files: skillMethods_ts_1.skillFilesSchema },
+        listSkills: { skills: zod_1.z.array(exports.conversationSkillSchema) },
+        readPreset: skillPresetReply,
+        selectPreset: skillPresetReply,
+        selectPresetSkill: skillPresetReply,
+        readAttachment: { attachment: exports.conversationAttachmentSchema },
+        gitContext: { gitContext: exports.conversationGitContextSchema },
+        acceptPlan: { ...openConversation, implementationTargetRequired: zod_1.z.boolean() },
+        implementationChanges: { diff: zod_1.z.string().max(10_000_000), hasChanges: zod_1.z.boolean() },
+        implementationStatus: { hasChanges: zod_1.z.boolean(), hasDiff: zod_1.z.boolean() },
+        generateReviewChanges: { implementationChangePrompt: prompt },
+        read: { conversation: exports.conversationSchema.nullable() },
+        startPlanning: openConversation,
+        promote: openConversation,
+        retryImplementation: openConversation,
+        finishImplementation: openConversation,
+        applyReviewChanges: openConversation,
+        finalizeReview: openConversation,
+        completeReview: openConversation,
+        retryReview: openConversation,
+        restartMethod: openConversation,
+        send: openConversation,
+        rename: openConversation,
+        respondToPermission: openConversation,
+        selectTarget: openConversation,
+        stop: openConversation
+    }
+};
+function conversationReplySchema(request) {
+    return (0, actionReply_ts_1.replySchemaFor)(conversationReplies, request);
+}
+exports.conversationEventSchema = zod_1.z.object({ conversation: exports.conversationSchema }).strict();
+exports.conversationStreamEventSchema = zod_1.z
+    .object({
+    conversationId: id,
+    turnId: id,
+    revision: zod_1.z.number().int().positive(),
+    append: zod_1.z.boolean(),
+    text: zod_1.z.string().max(exports.conversationTextMax)
+})
+    .strict();
+exports.conversationSkillsEventSchema = zod_1.z
+    .object({
+    /** The Project or Conversation that uses these skills. */
+    scopeId: id,
+    skills: zod_1.z.array(exports.conversationSkillSchema),
+    target: modelTargets_ts_1.conversationModelTargetSchema.nullable()
+})
+    .strict();

@@ -442,9 +442,11 @@ async function fixture(defaultBranch = 'main'): Promise<GitHubFixture> {
     remote: 'origin',
     baseBranch: 'main',
     mergeMethod: 'squash',
-    autoMerge: false
+    autoMerge: false,
+    pushTimeoutMinutes: 5
   })
   expect(binding.ok).toBe(true)
+  expect((await store.read()).projects[projectId].pushTimeoutMinutes).toBe(5)
   return {
     service,
     client,
@@ -1440,7 +1442,8 @@ test('a PR that cannot be merged automatically is created with an explanation', 
     remote: 'origin',
     baseBranch: 'main',
     mergeMethod: 'squash',
-    autoMerge: true
+    autoMerge: true,
+    pushTimeoutMinutes: 2
   })
   f.refuseAutoMerge()
   const preview = await f.service.request({ action: 'preview', ...context })

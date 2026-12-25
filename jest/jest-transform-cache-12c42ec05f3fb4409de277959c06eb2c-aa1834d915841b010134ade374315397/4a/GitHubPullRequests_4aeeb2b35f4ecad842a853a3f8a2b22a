@@ -1,0 +1,329 @@
+194bc1048a22344889e382502e9a897c
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.GitHubPullRequests = void 0;
+const zod_1 = require("zod");
+const conversations_ts_1 = require("../../../shared/conversations.ts");
+const workItemLifecycle_ts_1 = require("../../../shared/workItems/workItemLifecycle.ts");
+const workItemTimeline_ts_1 = require("../../../shared/workItems/workItemTimeline.ts");
+const git_ts_1 = require("../../repository/git.ts");
+const removeAgentCredits_ts_1 = require("../../repository/removeAgentCredits.ts");
+const UserFacingError_ts_1 = require("../../UserFacingError.ts");
+const GitHubClient_ts_1 = require("./GitHubClient.ts");
+const GitHubError_ts_1 = require("./GitHubError.ts");
+const publishableWork_ts_1 = require("./publishableWork.ts");
+const pullRequestDescription_ts_1 = require("./pullRequestDescription.ts");
+const pullRequestStatesSchema = zod_1.z.object({
+    data: zod_1.z.object({
+        repository: zod_1.z.record(zod_1.z.string(), 
+        // Null when GitHub no longer has the pull request.
+        zod_1.z.object({ number: zod_1.z.number(), state: zod_1.z.enum(['OPEN', 'CLOSED', 'MERGED']) }).nullable())
+    })
+});
+/** Publishes the accepted work of Work Items and follows their pull requests. */
+class GitHubPullRequests {
+    store;
+    client;
+    connection;
+    links;
+    merging;
+    projects;
+    options;
+    summaryCache = new Map();
+    constructor(store, client, connection, links, merging, projects, options) {
+        this.store = store;
+        this.client = client;
+        this.connection = connection;
+        this.links = links;
+        this.merging = merging;
+        this.projects = projects;
+        this.options = options;
+    }
+    async list(request) {
+        const { item, binding } = await this.links.context(request);
+        const recent = await this.client.api(`${(0, GitHubClient_ts_1.repositoryPath)(binding)}/pulls?state=all&sort=updated&direction=desc&per_page=100`, zod_1.z.array(GitHubClient_ts_1.remotePullRequestSchema));
+        const linkable = (pr) => pr.head.ref === item.workspace?.branch &&
+            pr.head.repo?.id === binding.repositoryId &&
+            pr.base.repo.id === binding.repositoryId;
+        const older = item.workspace && !recent.some(linkable)
+            ? await this.links.find(binding, item.workspace.branch)
+            : null;
+        if ((await this.client.account()).id !== binding.accountId)
+            throw new GitHubError_ts_1.GitHubError('GitHub account changed. Refresh before searching pull requests again.');
+        return {
+            ok: true,
+            pullRequests: [...(older ? [older] : []), ...recent].map((pr) => ({
+                number: pr.number,
+                title: pr.title,
+                url: pr.html_url,
+                state: pr.merged_at ? 'merged' : pr.state,
+                draft: pr.draft,
+                headBranch: pr.head.ref,
+                baseBranch: pr.base.ref,
+                linkable: linkable(pr)
+            }))
+        };
+    }
+    async link(request) {
+        const { item, binding } = await this.links.context(request);
+        if (!item.workspace)
+            throw new GitHubError_ts_1.GitHubError('Start implementation to create this Work Item’s branch first.');
+        const pr = await this.links.read(binding, item.workspace.branch, request.number);
+        return { ok: true, pullRequest: await this.links.save(request, binding, pr) };
+    }
+    async sync(request) {
+        const connection = await this.store.read();
+        if (!connection.projects[request.projectId]) {
+            const item = await this.links.workItem(request);
+            return {
+                ok: true,
+                connected: false,
+                branch: item.workspace?.branch ?? null,
+                pullRequest: null,
+                message: 'Set up pull requests below, or in Project settings, to choose this Project’s repository and target branch.'
+            };
+        }
+        let linked;
+        try {
+            const context = await this.links.context(request);
+            const { item, binding, state } = context;
+            linked = context.linked;
+            if (!item.workspace)
+                return { ok: true, connected: true, branch: null, pullRequest: null };
+            const { branch } = item.workspace;
+            const number = linked?.number ?? (await this.links.find(binding, branch))?.number;
+            if (!number)
+                return { ok: true, connected: true, branch, pullRequest: null };
+            const pr = await this.links.read(binding, branch, number);
+            const pullRequest = await this.links.save(request, binding, pr);
+            return {
+                ok: true,
+                connected: true,
+                branch,
+                pullRequest,
+                ...(pullRequest.state === 'open'
+                    ? {
+                        merge: {
+                            ...(await this.connection.mergeOptions(binding)),
+                            defaultMethod: binding.mergeMethod,
+                            reviewedCommit: (0, publishableWork_ts_1.reviewEvidence)(item, state.conversations).reviewedCommit
+                        }
+                    }
+                    : {})
+            };
+        }
+        catch (error) {
+            return {
+                ok: false,
+                error: (0, UserFacingError_ts_1.userMessage)(error, 'Could not synchronize pull request.'),
+                pullRequest: linked?.cached ?? null
+            };
+        }
+    }
+    /** Finds the pull requests of a Project that were merged, closed or reopened, in one request. */
+    async syncProject(projectId, changed) {
+        const links = await this.links.unmerged(projectId);
+        if (!links.length)
+            return { ok: true };
+        const binding = await this.connection.binding(projectId);
+        const numbers = new Set(links.map(({ number }) => number));
+        const fields = [...numbers].map((number) => `pr${number}: pullRequest(number: ${number}) { number state }`);
+        const { data } = await this.client.query(pullRequestStatesSchema, {
+            query: `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { ${fields.join(' ')} }
+}`,
+            variables: { owner: binding.owner, name: binding.repository }
+        });
+        const outdated = links.filter(({ number, state }) => {
+            const current = data.repository[`pr${number}`];
+            return current && current.state.toLowerCase() !== state;
+        });
+        const replies = await Promise.all(outdated.map(({ workItemId }) => this.sync({ action: 'syncWorkItem', projectId, workItemId })));
+        // Views check again when told, so an answer that is still out of date must not tell them.
+        if (replies.some((reply, index) => reply.ok && reply.pullRequest?.state !== outdated[index].state))
+            changed();
+        const failed = replies.find((reply) => !reply.ok);
+        return failed ? { ok: false, error: failed.error } : { ok: true };
+    }
+    /** Refuses to publish anything but the clean, accepted and reviewed state of a branch. */
+    async assertPublishable(request, skipReview) {
+        const { item, binding, state } = await this.links.context(request);
+        const { workspace } = item;
+        if (!workspace)
+            throw new GitHubError_ts_1.GitHubError('Start implementation to create this Work Item’s branch first.');
+        const conversations = state.conversations.filter(({ workItemId }) => workItemId === item.id);
+        if (this.options.runActive() ||
+            conversations.some(({ turns }) => (0, conversations_ts_1.isConversationTurnActive)(turns.at(-1))))
+            throw new GitHubError_ts_1.GitHubError('Wait for active implementation and verification to finish before publishing.');
+        const stage = (0, workItemLifecycle_ts_1.getWorkItemLifecycle)(item.timeline, item.implementationRuns);
+        const accepted = (0, workItemTimeline_ts_1.latestTimelineEntry)(item.timeline, 'implementation_accepted');
+        if (!accepted || !['review', 'completed'].includes(stage))
+            throw new GitHubError_ts_1.GitHubError('Accept the implementation before publishing its changes.');
+        const cwd = await this.projects.workspaces.directory(item.id);
+        const branch = await this.options.workspace.inspect(cwd, workspace.baseCommit);
+        const review = (0, publishableWork_ts_1.reviewEvidence)(item, conversations);
+        const approved = (!review.required && review.prepared) || accepted;
+        if (approved.payload?.commit !== branch.headCommit ||
+            !branch.clean ||
+            branch.branch !== workspace.branch)
+            throw new GitHubError_ts_1.GitHubError('The branch has changed since acceptance. Accept the current implementation before publishing.');
+        await this.assertRemote(cwd, binding);
+        if (review.required && !skipReview)
+            throw new GitHubError_ts_1.GitHubError('Prepare the completed Review before publishing. Open PR details from the Review conversation.', 'failed', { reviewRequired: true });
+        if (skipReview)
+            await this.assertBranchPublished(binding, workspace.branch);
+        const implementation = conversations.find(({ purpose }) => purpose === 'implementation');
+        return { item, workspace, binding, accepted, review, implementation, branch };
+    }
+    async assertRemote(cwd, binding) {
+        const remotes = await (0, git_ts_1.gitHubRemotes)(cwd);
+        if (!remotes.some((remote) => remote.name === binding.remote &&
+            remote.owner.toLowerCase() === binding.owner.toLowerCase() &&
+            remote.repository.toLowerCase() === binding.repository.toLowerCase()))
+            throw new GitHubError_ts_1.GitHubError('The GitHub push remote changed. Reconnect this Project repository before publishing.');
+    }
+    async assertBranchPublished(binding, branch) {
+        try {
+            await this.client.api(`${(0, GitHubClient_ts_1.repositoryPath)(binding)}/git/ref/heads/${encodeURIComponent(branch)}`, zod_1.z.object({ object: zod_1.z.object({ sha: zod_1.z.string().regex(/^[0-9a-f]{40,64}$/) }) }));
+        }
+        catch (cause) {
+            throw new GitHubError_ts_1.GitHubError('Publish the Work Item branch before opening a PR without review.', 'failed', { cause });
+        }
+    }
+    async preview(request, { skipReview = false, metadataOnly = false }) {
+        const work = await this.assertPublishable(request, skipReview);
+        const { item, workspace, binding, branch } = work;
+        return {
+            approval: {
+                headCommit: branch.headCommit,
+                branch: branch.branch,
+                binding,
+                ...(skipReview ? { skipReview } : {})
+            },
+            title: item.name,
+            body: metadataOnly ? '' : await this.description(work, skipReview),
+            commits: branch.commits,
+            defaultTargetBranch: this.options.pullRequestTarget() === 'work-item-source'
+                ? (workspace.sourceBranch ?? binding.baseBranch)
+                : binding.baseBranch
+        };
+    }
+    async description(work, skipReview) {
+        const { item, review, accepted } = work;
+        const summaries = await this.pullRequestSummaries(item.id, await (0, publishableWork_ts_1.summaryInput)(work));
+        return (0, pullRequestDescription_ts_1.buildPullRequestDescription)(item, skipReview
+            ? {
+                ...summaries,
+                review: `Opened without a successful review by explicit user confirmation.\n\n${summaries.review}`
+            }
+            : summaries, review.run?.id ?? accepted.agentRunId);
+    }
+    async pullRequestSummaries(workItemId, input) {
+        const source = JSON.stringify(input);
+        const current = this.summaryCache.get(workItemId);
+        if (current?.source === source)
+            return current.summaries;
+        const summaries = this.options.summarize(input);
+        const entry = { source, summaries };
+        this.summaryCache.set(workItemId, entry);
+        try {
+            return await summaries;
+        }
+        catch (error) {
+            if (this.summaryCache.get(workItemId) === entry)
+                this.summaryCache.delete(workItemId);
+            throw error;
+        }
+    }
+    async validateApproval(request, approval) {
+        // The approval does not contain the description, so none is generated for the comparison.
+        const { approval: current } = await this.preview(request, {
+            skipReview: approval.skipReview,
+            metadataOnly: true
+        });
+        if (JSON.stringify(current) !== JSON.stringify(approval))
+            throw new GitHubError_ts_1.GitHubError('Publication details changed. Open a new preview before publishing.');
+    }
+    async publish(request) {
+        return this.pushBranch(request, await this.approvedBinding(request));
+    }
+    async create(request) {
+        const binding = await this.approvedBinding(request);
+        const { branch } = request.approval;
+        const existing = await this.links.find(binding, branch);
+        if (existing)
+            return { ok: true, pullRequest: await this.links.save(request, binding, existing) };
+        const autoMerge = await this.mergesAutomatically(request, binding);
+        const created = await this.createPullRequest(request, binding);
+        const pullRequest = await this.links.save(request, binding, created);
+        if (!autoMerge)
+            return { ok: true, pullRequest };
+        let merged;
+        try {
+            ;
+            ({ merged } = await this.merging.enableAutoMerge(binding, branch, created));
+        }
+        catch (error) {
+            const reason = (0, UserFacingError_ts_1.userMessage)(error, 'Enable it from the pull request.');
+            return { ok: true, pullRequest, message: `Created without auto-merge. ${reason}` };
+        }
+        const current = merged ?? (await this.links.read(binding, branch, created.number));
+        return { ok: true, pullRequest: await this.links.save(request, binding, current) };
+    }
+    /** Whether the Project merges what would be published without asking again. */
+    async mergesAutomatically(request, binding) {
+        const { approval, draft } = request;
+        if (!binding.autoMerge || draft || approval.skipReview)
+            return false;
+        const { item, state } = await this.links.context(request);
+        return (0, publishableWork_ts_1.reviewEvidence)(item, state.conversations).reviewedCommit === approval.headCommit;
+    }
+    /** The connection to publish to, once the approval still describes what would be published. */
+    async approvedBinding(request) {
+        await this.validateApproval(request, request.approval);
+        return this.connection.writableBinding(request.projectId);
+    }
+    async pushBranch(request, binding) {
+        const { branch, headCommit } = request.approval;
+        await this.options.workspace.push(await this.projects.workspaces.directory(request.workItemId), request.approval);
+        const payload = { repositoryId: binding.repositoryId, branch, commit: headCommit };
+        await this.links.record(request, (item) => item.timeline.some((entry) => entry.type === 'changes_pushed_to_github' &&
+            entry.payload.repositoryId === payload.repositoryId &&
+            entry.payload.branch === branch &&
+            entry.payload.commit === headCommit)
+            ? []
+            : [
+                {
+                    type: 'changes_pushed_to_github',
+                    description: 'Changes pushed to GitHub.',
+                    payload
+                }
+            ]);
+        return { ok: true };
+    }
+    async createPullRequest(request, binding) {
+        const { branch, headCommit } = request.approval;
+        const remote = await this.client.api(`${(0, GitHubClient_ts_1.repositoryPath)(binding)}/git/ref/heads/${encodeURIComponent(branch)}`, zod_1.z.object({ object: zod_1.z.object({ sha: zod_1.z.string() }) }));
+        if (remote.object.sha !== headCommit)
+            throw new GitHubError_ts_1.GitHubError('Publish the accepted commits before creating the pull request.');
+        if (request.baseBranch === branch)
+            throw new GitHubError_ts_1.GitHubError('Choose a target branch different from the Work Item branch.');
+        await this.client.api(`${(0, GitHubClient_ts_1.repositoryPath)(binding)}/branches/${encodeURIComponent(request.baseBranch)}`, zod_1.z.object({ name: zod_1.z.string() }));
+        return this.client
+            .api(`${(0, GitHubClient_ts_1.repositoryPath)(binding)}/pulls`, GitHubClient_ts_1.remotePullRequestSchema, {
+            title: request.title,
+            body: this.options.removeCredits() ? (0, removeAgentCredits_ts_1.removeAgentCredits)(request.body) : request.body,
+            head: branch,
+            base: request.baseBranch,
+            draft: request.draft
+        })
+            .catch(async (error) => {
+            // A timed-out creation may have succeeded on GitHub; reconcile before allowing a retry.
+            const recovered = await this.links.find(binding, branch).catch(() => null);
+            if (!recovered)
+                throw error;
+            return recovered;
+        });
+    }
+}
+exports.GitHubPullRequests = GitHubPullRequests;

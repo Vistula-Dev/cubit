@@ -1,0 +1,20 @@
+fcf0d6910900ee6f38a4a5ffa37fee45
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.implementationPlanSchema = exports.implementationPlanMaxLength = exports.implementationPlanSections = void 0;
+const zod_1 = require("zod");
+exports.implementationPlanSections = [
+    'Scope',
+    'Relevant code',
+    'Implementation steps',
+    'Validation strategy',
+    'Risks',
+    'Unresolved questions',
+    'Limitations',
+    'Assumptions'
+];
+exports.implementationPlanMaxLength = 100_000;
+exports.implementationPlanSchema = zod_1.z
+    .string()
+    .max(exports.implementationPlanMaxLength)
+    .refine((value) => value.trim().length > 0, 'Implementation Plan Markdown is required.');

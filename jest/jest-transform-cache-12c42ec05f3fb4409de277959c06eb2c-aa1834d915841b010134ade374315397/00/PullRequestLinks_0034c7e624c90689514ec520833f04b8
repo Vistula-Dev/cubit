@@ -1,0 +1,135 @@
+679f7ba6baec795325b7cb8f44f9a451
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.PullRequestLinks = void 0;
+exports.describePullRequest = describePullRequest;
+const zod_1 = require("zod");
+const workItemTimeline_ts_1 = require("../../../shared/workItems/workItemTimeline.ts");
+const SavedState_ts_1 = require("../../persistence/SavedState.ts");
+const GitHubClient_ts_1 = require("./GitHubClient.ts");
+const GitHubError_ts_1 = require("./GitHubError.ts");
+const pullRequestTimeline_ts_1 = require("./pullRequestTimeline.ts");
+function projectWorkItem(state, request) {
+    const item = state.workItems.find(({ id, projectId }) => id === request.workItemId && projectId === request.projectId);
+    if (!item)
+        throw new GitHubError_ts_1.GitHubError('Work Item was not found in this Project.');
+    return item;
+}
+function describePullRequest(pr) {
+    return {
+        number: pr.number,
+        title: pr.title,
+        body: pr.body ?? '',
+        url: pr.html_url,
+        state: pr.merged_at ? 'merged' : pr.state,
+        draft: pr.draft,
+        headBranch: pr.head.ref,
+        baseBranch: pr.base.ref,
+        headCommit: pr.head.sha,
+        mergeState: pr.mergeable_state ?? null,
+        autoMerge: Boolean(pr.auto_merge),
+        syncedAt: new Date().toISOString()
+    };
+}
+/** Finds the pull request of a Work Item and records what GitHub says about it. */
+class PullRequestLinks {
+    store;
+    client;
+    connection;
+    saved;
+    constructor(store, client, connection, persistence) {
+        this.store = store;
+        this.client = client;
+        this.connection = connection;
+        this.saved = new SavedState_ts_1.SavedState(persistence);
+    }
+    async workItem(request) {
+        return projectWorkItem(await this.saved.state(), request);
+    }
+    async context(request) {
+        const state = await this.saved.state();
+        const item = projectWorkItem(state, request);
+        const binding = await this.connection.binding(request.projectId);
+        const record = (await this.store.read()).workItems[item.id];
+        const linked = record?.projectId === item.projectId && record.repositoryId === binding.repositoryId
+            ? record
+            : undefined;
+        return { item, binding, linked, state };
+    }
+    /** The linked pull requests of a connected Project that may still merge, as last seen. */
+    async unmerged(projectId) {
+        const { projects, workItems } = await this.store.read();
+        const binding = projects[projectId];
+        if (!binding)
+            return [];
+        return (await this.saved.state()).workItems.flatMap((item) => {
+            const link = workItems[item.id];
+            return item.projectId === projectId &&
+                link?.projectId === projectId &&
+                link.repositoryId === binding.repositoryId &&
+                link.cached?.state !== 'merged'
+                ? [{ workItemId: item.id, number: link.number, state: link.cached?.state }]
+                : [];
+        });
+    }
+    /** Reads one pull request, which also says whether it can merge. Lists leave that out. */
+    async read(binding, branch, number) {
+        const pr = await this.client.api(`${(0, GitHubClient_ts_1.repositoryPath)(binding)}/pulls/${number}`, GitHubClient_ts_1.remotePullRequestSchema);
+        (0, GitHubClient_ts_1.assertPullRequest)(pr, binding, branch);
+        return pr;
+    }
+    async find(binding, branch) {
+        const query = new URLSearchParams({
+            state: 'all',
+            head: `${binding.owner}:${branch}`,
+            per_page: '100',
+            sort: 'created',
+            direction: 'desc'
+        });
+        const prs = await this.client.api(`${(0, GitHubClient_ts_1.repositoryPath)(binding)}/pulls?${query}`, zod_1.z.array(GitHubClient_ts_1.remotePullRequestSchema));
+        return (prs.find((pr) => pr.head.ref === branch &&
+            pr.head.repo?.id === binding.repositoryId &&
+            pr.base.repo.id === binding.repositoryId) ?? null);
+    }
+    async save(request, binding, pr) {
+        let cached = describePullRequest(pr);
+        await this.record(request, ({ timeline }) => (0, pullRequestTimeline_ts_1.pullRequestTimelineEntries)(timeline, binding.repositoryId, cached));
+        await this.store.update((state) => {
+            const previous = state.workItems[request.workItemId];
+            // A merge is final, so a later answer that says otherwise is out of date.
+            if (previous?.cached?.state === 'merged' &&
+                previous.repositoryId === binding.repositoryId &&
+                previous.number === pr.number &&
+                cached.state !== 'merged')
+                cached = previous.cached;
+            return {
+                ...state,
+                workItems: {
+                    ...state.workItems,
+                    [request.workItemId]: {
+                        projectId: request.projectId,
+                        repositoryId: binding.repositoryId,
+                        number: pr.number,
+                        cached
+                    }
+                }
+            };
+        });
+        return cached;
+    }
+    async record(request, entries) {
+        await this.saved.update((state) => {
+            const item = projectWorkItem(state, request);
+            const added = entries(item).map((entry) => (0, workItemTimeline_ts_1.createWorkItemTimelineEntry)(entry));
+            if (!added.length)
+                return state;
+            return {
+                ...state,
+                workItems: state.workItems.map((current) => current.id === item.id
+                    ? { ...current, timeline: [...current.timeline, ...added] }
+                    : current)
+            };
+        });
+    }
+}
+exports.PullRequestLinks = PullRequestLinks;

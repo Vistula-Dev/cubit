@@ -1,0 +1,72 @@
+33bbf4afb3a1163696e6bb8632f7c959
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.modelCapabilitiesSchema = exports.attachmentLimitsSchema = exports.attachmentMaxFileBytes = exports.attachmentMaxImageBytes = exports.attachmentMaxFiles = void 0;
+exports.getAttachmentPolicy = getAttachmentPolicy;
+exports.attachmentIssue = attachmentIssue;
+exports.attachmentsIssue = attachmentsIssue;
+const zod_1 = require("zod");
+exports.attachmentMaxFiles = 8;
+exports.attachmentMaxImageBytes = 10 * 1024 * 1024;
+exports.attachmentMaxFileBytes = 50 * 1024 * 1024;
+const supportedImageMimeTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const reportedLimit = zod_1.z.number().int().nonnegative().nullable();
+exports.attachmentLimitsSchema = zod_1.z
+    .object({
+    maxFiles: reportedLimit,
+    maxFileBytes: reportedLimit,
+    maxTotalBytes: reportedLimit
+})
+    .strict();
+exports.modelCapabilitiesSchema = zod_1.z
+    .object({
+    images: zod_1.z.boolean().nullable(),
+    fileReferences: zod_1.z.boolean().nullable().optional(),
+    imageMimeTypes: zod_1.z.array(zod_1.z.string().min(1).max(100)).nullable().optional(),
+    attachmentLimits: exports.attachmentLimitsSchema.optional(),
+    // shortcut: Expose reported context sizes; calculate remaining budgets when thread usage and response reserves are available.
+    maxContextTokens: zod_1.z.number().int().positive().nullable(),
+    configuredContextTokens: zod_1.z.number().int().positive().nullable()
+})
+    .strict();
+function getAttachmentPolicy(capabilities) {
+    // All conversation providers currently use the Codex app-server input transport.
+    return {
+        maxFiles: Math.min(exports.attachmentMaxFiles, capabilities?.attachmentLimits?.maxFiles ?? Infinity),
+        maxImageBytes: Math.min(exports.attachmentMaxImageBytes, capabilities?.attachmentLimits?.maxFileBytes ?? Infinity),
+        maxFileBytes: Math.min(exports.attachmentMaxFileBytes, capabilities?.attachmentLimits?.maxFileBytes ?? Infinity),
+        maxTotalBytes: capabilities?.attachmentLimits?.maxTotalBytes ?? null,
+        images: capabilities?.images ?? null,
+        fileReferences: capabilities?.fileReferences ?? null,
+        imageMimeTypes: supportedImageMimeTypes.filter((mimeType) => !capabilities?.imageMimeTypes || capabilities.imageMimeTypes.includes(mimeType))
+    };
+}
+function attachmentIssue(file, policy) {
+    if (file.size === 0)
+        return 'The file is empty.';
+    const maxBytes = file.mimeType.startsWith('image/') ? policy.maxImageBytes : policy.maxFileBytes;
+    if (file.size > maxBytes)
+        return `File exceeds ${maxBytes / (1024 * 1024)} MiB.`;
+    if (file.mimeType.startsWith('image/') && policy.images === false)
+        return 'This model does not support images. Choose an image-capable model or remove this file.';
+    if (file.mimeType.startsWith('image/') && !policy.imageMimeTypes.includes(file.mimeType))
+        return `This provider does not support ${file.mimeType} images. Supported types: ${policy.imageMimeTypes.join(', ')}.`;
+    if (file.mimeType.startsWith('audio/'))
+        return 'Audio attachments are not supported by this provider. Remove this file or attach a transcript.';
+    if (!file.mimeType.startsWith('image/') && policy.fileReferences === false)
+        return 'This model does not support filesystem tools to read attached files. Choose a tool-capable model or paste text into your message.';
+    return null;
+}
+function attachmentsIssue(files, policy) {
+    if (files.length > policy.maxFiles)
+        return `Attach at most ${policy.maxFiles} files.`;
+    if (policy.maxTotalBytes !== null &&
+        files.reduce((size, file) => size + file.size, 0) > policy.maxTotalBytes)
+        return `Attachments exceed ${policy.maxTotalBytes / (1024 * 1024)} MiB in total.`;
+    for (const file of files) {
+        const issue = attachmentIssue(file, policy);
+        if (issue)
+            return `${file.name}: ${issue}`;
+    }
+    return null;
+}

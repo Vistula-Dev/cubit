@@ -1,0 +1,246 @@
+37279bdcc3da1a89fee5793066f94426
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.githubRequestSchema = exports.githubPullRequestRequestSchema = exports.githubBranchPublicationStatusSchema = exports.githubPreviewSchema = exports.githubCommitSchema = exports.githubCommitFileSchema = exports.githubPullRequestOptionSchema = exports.githubApprovalSchema = exports.githubPullRequestSchema = exports.githubBindingSchema = exports.githubAccountSchema = exports.githubMergeOptionsSchema = exports.githubMergeMethodSchema = exports.githubMergeMethods = exports.githubPushTimeoutMinutesSchema = void 0;
+exports.githubReplySchema = githubReplySchema;
+const zod_1 = require("zod");
+const actionReply_ts_1 = require("../../actionReply.ts");
+const name = zod_1.z
+    .string()
+    .regex(/^[a-zA-Z0-9_.-]+$/)
+    .max(100);
+const commit = zod_1.z.string().regex(/^[0-9a-f]{40,64}$/);
+const branch = zod_1.z
+    .string()
+    .min(1)
+    .max(255)
+    .refine((value) => !value.startsWith('-') && !/[\s~^:?*[\\]/.test(value));
+exports.githubPushTimeoutMinutesSchema = zod_1.z.number().int().min(1).max(15).default(2);
+exports.githubMergeMethods = ['squash', 'merge', 'rebase'];
+exports.githubMergeMethodSchema = zod_1.z.enum(exports.githubMergeMethods);
+exports.githubMergeOptionsSchema = zod_1.z
+    .object({ methods: zod_1.z.array(exports.githubMergeMethodSchema), autoMergeAllowed: zod_1.z.boolean() })
+    .strict();
+exports.githubAccountSchema = zod_1.z
+    .object({ id: zod_1.z.number().int().positive(), login: zod_1.z.string(), avatarUrl: zod_1.z.url() })
+    .strict();
+exports.githubBindingSchema = zod_1.z
+    .object({
+    accountId: zod_1.z.number().int().positive(),
+    repositoryId: zod_1.z.number().int().positive(),
+    owner: name,
+    repository: name,
+    remote: name,
+    baseBranch: branch,
+    mergeMethod: exports.githubMergeMethodSchema.default('squash'),
+    autoMerge: zod_1.z.boolean().default(false),
+    pushTimeoutMinutes: exports.githubPushTimeoutMinutesSchema
+})
+    .strict();
+exports.githubPullRequestSchema = zod_1.z
+    .object({
+    number: zod_1.z.number().int().positive(),
+    title: zod_1.z.string(),
+    body: zod_1.z.string(),
+    url: zod_1.z.url(),
+    state: zod_1.z.enum(['open', 'closed', 'merged']),
+    draft: zod_1.z.boolean(),
+    headBranch: zod_1.z.string(),
+    baseBranch: zod_1.z.string(),
+    headCommit: zod_1.z.string(),
+    /** What GitHub says about merging it now, or null while that is unknown. */
+    mergeState: zod_1.z.string().nullable().default(null),
+    autoMerge: zod_1.z.boolean().default(false),
+    syncedAt: zod_1.z.iso.datetime()
+})
+    .strict();
+exports.githubApprovalSchema = zod_1.z
+    .object({
+    headCommit: commit,
+    branch,
+    binding: exports.githubBindingSchema,
+    skipReview: zod_1.z.literal(true).optional()
+})
+    .strict();
+exports.githubPullRequestOptionSchema = exports.githubPullRequestSchema
+    .pick({
+    number: true,
+    title: true,
+    url: true,
+    state: true,
+    draft: true,
+    headBranch: true,
+    baseBranch: true
+})
+    .extend({ linkable: zod_1.z.boolean() });
+exports.githubCommitFileSchema = zod_1.z
+    .object({
+    path: zod_1.z.string().min(1),
+    added: zod_1.z.number().int().nonnegative().nullable(),
+    removed: zod_1.z.number().int().nonnegative().nullable()
+})
+    .strict();
+exports.githubCommitSchema = zod_1.z
+    .object({
+    hash: commit,
+    title: zod_1.z.string(),
+    files: zod_1.z.array(exports.githubCommitFileSchema)
+})
+    .strict();
+exports.githubPreviewSchema = zod_1.z
+    .object({
+    approval: exports.githubApprovalSchema,
+    title: zod_1.z.string(),
+    body: zod_1.z.string(),
+    commits: zod_1.z.array(exports.githubCommitSchema),
+    defaultTargetBranch: branch
+})
+    .strict();
+exports.githubBranchPublicationStatusSchema = zod_1.z
+    .object({
+    state: zod_1.z.enum(['unpublished', 'publishing', 'published', 'unpushed', 'failed', 'unknown']),
+    branch: zod_1.z.string().nullable(),
+    localCommit: zod_1.z.string().nullable(),
+    remoteCommit: zod_1.z.string().nullable(),
+    message: zod_1.z.string().optional(),
+    error: zod_1.z.string().optional()
+})
+    .strict();
+const githubBranchRequestSchema = zod_1.z
+    .object({ action: zod_1.z.literal('branchStatus'), projectId: zod_1.z.uuid(), workItemId: zod_1.z.uuid() })
+    .strict();
+/** Requests about the account, the connection of a Project and pull requests. */
+exports.githubPullRequestRequestSchema = zod_1.z.discriminatedUnion('action', [
+    zod_1.z.object({ action: zod_1.z.literal('account') }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('project'), projectId: zod_1.z.uuid() }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('repository'), projectId: zod_1.z.uuid(), remote: name }).strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('bind'),
+        projectId: zod_1.z.uuid(),
+        remote: name,
+        baseBranch: branch,
+        mergeMethod: exports.githubMergeMethodSchema,
+        autoMerge: zod_1.z.boolean(),
+        pushTimeoutMinutes: exports.githubPushTimeoutMinutesSchema
+    })
+        .strict(),
+    zod_1.z.object({ action: zod_1.z.literal('unbind'), projectId: zod_1.z.uuid() }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('syncProject'), projectId: zod_1.z.uuid() }).strict(),
+    zod_1.z
+        .object({ action: zod_1.z.literal('syncWorkItem'), projectId: zod_1.z.uuid(), workItemId: zod_1.z.uuid() })
+        .strict(),
+    zod_1.z
+        .object({ action: zod_1.z.literal('pullRequests'), projectId: zod_1.z.uuid(), workItemId: zod_1.z.uuid() })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('preview'),
+        projectId: zod_1.z.uuid(),
+        workItemId: zod_1.z.uuid(),
+        metadataOnly: zod_1.z.literal(true).optional(),
+        skipReview: zod_1.z.literal(true).optional()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('publish'),
+        projectId: zod_1.z.uuid(),
+        workItemId: zod_1.z.uuid(),
+        approval: exports.githubApprovalSchema
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('createPullRequest'),
+        baseBranch: branch,
+        projectId: zod_1.z.uuid(),
+        workItemId: zod_1.z.uuid(),
+        approval: exports.githubApprovalSchema,
+        title: zod_1.z.string().trim().min(1).max(256),
+        body: zod_1.z.string().max(65000),
+        draft: zod_1.z.boolean()
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('mergePullRequest'),
+        projectId: zod_1.z.uuid(),
+        workItemId: zod_1.z.uuid(),
+        method: exports.githubMergeMethodSchema,
+        headCommit: commit
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('setAutoMerge'),
+        projectId: zod_1.z.uuid(),
+        workItemId: zod_1.z.uuid(),
+        enabled: zod_1.z.boolean(),
+        headCommit: commit
+    })
+        .strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.literal('linkPullRequest'),
+        projectId: zod_1.z.uuid(),
+        workItemId: zod_1.z.uuid(),
+        number: zod_1.z.number().int().positive()
+    })
+        .strict()
+]);
+exports.githubRequestSchema = zod_1.z.discriminatedUnion('action', [
+    githubBranchRequestSchema,
+    ...exports.githubPullRequestRequestSchema.options
+]);
+const pullRequestReply = { pullRequest: exports.githubPullRequestSchema };
+const mergeReply = { ...pullRequestReply, message: zod_1.z.string() };
+const githubReplies = {
+    success: {},
+    // What is still known although the request failed.
+    failure: {
+        reviewRequired: zod_1.z.boolean().optional(),
+        pullRequest: exports.githubPullRequestSchema.nullable().optional()
+    },
+    actions: {
+        account: {
+            account: exports.githubAccountSchema.nullable(),
+            cliStatus: zod_1.z.enum(['missing', 'signed-out', 'connected'])
+        },
+        project: {
+            binding: exports.githubBindingSchema.nullable(),
+            remotes: zod_1.z.array(zod_1.z.object({ name: zod_1.z.string(), owner: zod_1.z.string(), repository: zod_1.z.string() }).strict())
+        },
+        repository: {
+            defaultBranch: branch,
+            branches: zod_1.z.array(branch),
+            mergeOptions: exports.githubMergeOptionsSchema
+        },
+        bind: { binding: exports.githubBindingSchema },
+        syncProject: {},
+        syncWorkItem: {
+            connected: zod_1.z.boolean(),
+            branch: zod_1.z.string().nullable(),
+            pullRequest: exports.githubPullRequestSchema.nullable(),
+            message: zod_1.z.string().optional(),
+            /** How the pull request may merge while it is open. */
+            merge: exports.githubMergeOptionsSchema
+                .extend({
+                defaultMethod: exports.githubMergeMethodSchema,
+                reviewedCommit: zod_1.z.string().nullable()
+            })
+                .optional()
+        },
+        branchStatus: { publication: exports.githubBranchPublicationStatusSchema },
+        pullRequests: { pullRequests: zod_1.z.array(exports.githubPullRequestOptionSchema) },
+        preview: { preview: exports.githubPreviewSchema },
+        // The message says why auto-merge, which the Project asks for, is not enabled.
+        createPullRequest: { ...pullRequestReply, message: zod_1.z.string().optional() },
+        linkPullRequest: pullRequestReply,
+        mergePullRequest: mergeReply,
+        setAutoMerge: mergeReply
+    }
+};
+function githubReplySchema(request) {
+    return (0, actionReply_ts_1.replySchemaFor)(githubReplies, request);
+}

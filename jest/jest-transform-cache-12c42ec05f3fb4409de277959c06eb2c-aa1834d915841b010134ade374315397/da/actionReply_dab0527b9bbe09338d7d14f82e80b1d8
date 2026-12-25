@@ -1,0 +1,31 @@
+68a3b00918cf3aa70d32cd2cbde7c21a
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.replyError = replyError;
+exports.replySchemaFor = replySchemaFor;
+const zod_1 = require("zod");
+/** Why a request failed, or null when it did not. */
+function replyError(reply) {
+    return reply.ok ? null : reply.error;
+}
+const schemas = new WeakMap();
+/** Builds the schema that a reply to a request must match. */
+function replySchemaFor(contract, request) {
+    let actions = schemas.get(contract);
+    if (!actions) {
+        actions = new Map();
+        schemas.set(contract, actions);
+    }
+    const key = Object.hasOwn(contract.actions, request.action) ? request.action : '';
+    const cached = actions.get(key);
+    if (cached)
+        return cached;
+    const schema = zod_1.z.discriminatedUnion('ok', [
+        zod_1.z.object({ ok: zod_1.z.literal(true), ...contract.success, ...contract.actions[key] }).strict(),
+        zod_1.z
+            .object({ ok: zod_1.z.literal(false), error: zod_1.z.string().min(1).max(500), ...contract.failure })
+            .strict()
+    ]);
+    actions.set(key, schema);
+    return schema;
+}

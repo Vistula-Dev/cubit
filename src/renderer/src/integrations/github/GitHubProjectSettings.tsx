@@ -4,6 +4,7 @@ import { useId, useRef, useState } from 'react'
 import { FieldAction, FieldHeader } from '../../components/FieldHeader'
 import { GitHubAccountDetails } from './GitHubAccountSettings'
 import {
+  DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES,
   githubMergeMethods,
   type GitHubReply
 } from '../../../../shared/integrations/github/contracts'
@@ -130,6 +131,34 @@ function MergeMethodField({ form }: { form: RepositoryForm }): React.JSX.Element
   )
 }
 
+function PushTimeoutField({ form }: { form: RepositoryForm }): React.JSX.Element {
+  const id = useId()
+  return (
+    <Stack gap="xs">
+      <FieldHeader
+        id={id}
+        label="Push timeout"
+        description="Maximum time for a GitHub push, including push hooks (1?15 minutes)."
+        onReset={() => form.setPushTimeoutMinutes(DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES)}
+        resetDisabled={form.busy || form.pushTimeoutMinutes === DEFAULT_GITHUB_PUSH_TIMEOUT_MINUTES}
+      />
+      <Select
+        id={id}
+        aria-label="Push timeout"
+        classNames={inputClasses}
+        allowDeselect={false}
+        data={Array.from({ length: 15 }, (_, index) => ({
+          value: String(index + 1),
+          label: `${index + 1} ${index === 0 ? 'minute' : 'minutes'}`
+        }))}
+        value={String(form.pushTimeoutMinutes)}
+        onChange={(value) => value && form.setPushTimeoutMinutes(Number(value))}
+        disabled={form.busy}
+      />
+    </Stack>
+  )
+}
+
 function AutoMergeField({ form }: { form: RepositoryForm }): React.JSX.Element {
   const id = useId()
   const label = 'Auto-merge after successful Review'
@@ -249,6 +278,7 @@ function RepositoryFormControls({
           <TargetBranchFields form={form} />
           <MergeMethodField form={form} />
           <AutoMergeField form={form} />
+          <PushTimeoutField form={form} />
         </>
       ) : (
         <Text size="sm">Choose a repository to load its branches.</Text>

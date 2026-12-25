@@ -1,0 +1,23 @@
+69b77a8bcaa6b8f252a518e782722ea5
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.mapConcurrently = mapConcurrently;
+/** Maps every item with at most `limit` running at once. After a failure no further item starts. */
+async function mapConcurrently(items, limit, map) {
+    const results = new Array(items.length);
+    let next = 0;
+    const work = async () => {
+        while (next < items.length) {
+            const index = next++;
+            try {
+                results[index] = await map(items[index]);
+            }
+            catch (error) {
+                next = items.length;
+                throw error;
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: limit }, work));
+    return results;
+}

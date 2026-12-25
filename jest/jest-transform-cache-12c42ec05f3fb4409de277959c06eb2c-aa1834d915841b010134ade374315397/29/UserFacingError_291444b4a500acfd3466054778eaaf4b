@@ -1,0 +1,40 @@
+7b38c9e01d169f063122481c48348aca
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.UserFacingError = void 0;
+exports.reportUnexpectedErrors = reportUnexpectedErrors;
+exports.reportUnexpectedError = reportUnexpectedError;
+exports.userMessage = userMessage;
+/** An error whose message was written for the user. Any other error is replaced in replies. */
+class UserFacingError extends Error {
+}
+exports.UserFacingError = UserFacingError;
+/** Each error counts once, however many times it is rethrown and answered. */
+const reported = new WeakSet();
+let report = (error) => console.error('Unexpected application error:', error);
+/** Sets where errors go when the user sees only a general message instead of them. */
+function reportUnexpectedErrors(reporter) {
+    report = reporter;
+}
+/** Records a failure that no reply will carry, and the cause of one that a reply explains. */
+function reportUnexpectedError(error) {
+    if (error instanceof UserFacingError) {
+        // The user reads what happened; the technical cause is only kept in the log.
+        if (error.cause === undefined || reported.has(error))
+            return;
+        reported.add(error);
+        console.error(error.message, error.cause);
+        return;
+    }
+    if (typeof error === 'object' && error !== null) {
+        if (reported.has(error))
+            return;
+        reported.add(error);
+    }
+    report(error);
+}
+/** The message to show for an error, at most 300 characters long. Reports unexpected errors. */
+function userMessage(error, fallback) {
+    reportUnexpectedError(error);
+    return (error instanceof UserFacingError ? error.message : fallback).slice(0, 300);
+}

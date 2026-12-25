@@ -1,0 +1,142 @@
+b27d603d059d047c900f24eca4d26c70
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.skillCompatibilitySchema = exports.cubitMethodInstructions = exports.skillAdaptations = exports.prescribedSteps = exports.skillPresetSchema = exports.skillPresetNameSchema = exports.skillMethodSchema = exports.skillFilesSchema = exports.capturedSkillSchema = exports.installedSkillSchema = exports.skillSlotSchema = void 0;
+exports.emptySkillMethod = emptySkillMethod;
+exports.requestedSkills = requestedSkills;
+exports.presetSteps = presetSteps;
+const zod_1 = require("zod");
+exports.skillSlotSchema = zod_1.z.enum([
+    'discovery',
+    'specification',
+    'tickets',
+    'planning',
+    'implementation',
+    'review'
+]);
+exports.installedSkillSchema = zod_1.z
+    .object({
+    id: zod_1.z.string().regex(/^[a-f0-9]{64}$/),
+    name: zod_1.z.string().min(1).max(200),
+    description: zod_1.z.string().max(1000),
+    path: zod_1.z.string().min(1).max(4096),
+    scope: zod_1.z.string().min(1).max(200),
+    userInvocable: zod_1.z.boolean().optional()
+})
+    .strict();
+exports.capturedSkillSchema = exports.installedSkillSchema
+    .extend({
+    digest: zod_1.z.string().regex(/^[a-f0-9]{64}$/)
+})
+    .strict();
+exports.skillFilesSchema = zod_1.z
+    .array(zod_1.z.object({ path: zod_1.z.string().max(4096), content: zod_1.z.string().max(262144) }).strict())
+    .min(1)
+    .max(32);
+exports.skillMethodSchema = zod_1.z
+    .object({
+    presetRevision: zod_1.z.number().int().positive().nullable(),
+    slot: exports.skillSlotSchema.nullable(),
+    selected: zod_1.z.array(exports.capturedSkillSchema).max(32),
+    inputs: zod_1.z.array(zod_1.z.string()).max(32),
+    dispatched: zod_1.z.array(zod_1.z.string()).max(32)
+})
+    .strict();
+function emptySkillMethod(slot) {
+    return { slot, presetRevision: null, selected: [], inputs: [], dispatched: [] };
+}
+function requestedSkills(method) {
+    return method?.selected.filter(({ id }) => method.inputs.includes(id)) ?? [];
+}
+exports.skillPresetNameSchema = zod_1.z.enum(['Matt', 'Superpowers']);
+exports.skillPresetSchema = zod_1.z
+    .object({
+    name: exports.skillPresetNameSchema,
+    version: zod_1.z.literal(1),
+    revision: zod_1.z.number().int().positive(),
+    selections: zod_1.z.partialRecord(exports.skillSlotSchema, exports.installedSkillSchema)
+})
+    .strict();
+exports.prescribedSteps = [
+    {
+        slot: 'discovery',
+        purpose: 'Challenge the objective',
+        inputs: 'Discussion and repository evidence',
+        skill: 'grill-me',
+        output: 'Questions and proposed decisions',
+        gate: 'Human confirms decisions'
+    },
+    {
+        slot: 'specification',
+        purpose: 'Synthesize accepted decisions',
+        inputs: 'Accepted decisions and evidence',
+        skill: 'to-spec',
+        output: 'Proposed specification',
+        gate: 'Human reviews before acceptance/publication'
+    },
+    {
+        slot: 'tickets',
+        purpose: 'Slice reviewed scope',
+        inputs: 'Reviewed specification',
+        skill: 'to-tickets',
+        output: 'Proposed tickets, criteria, and blockers',
+        gate: 'Human reviews before creation/publication'
+    },
+    {
+        slot: 'planning',
+        purpose: 'Plan the Work Item',
+        inputs: 'Objective, accepted inputs, and estimate',
+        skill: 'to-spec',
+        output: 'Proposed Implementation Plan',
+        gate: 'Existing Planning acceptance'
+    },
+    {
+        slot: 'implementation',
+        purpose: 'Implement the accepted plan',
+        inputs: 'Accepted Implementation Plan',
+        skill: 'implement',
+        output: 'Workspace changes and verification',
+        gate: 'Human accepts; application creates commit'
+    },
+    {
+        slot: 'review',
+        purpose: 'Review changes and scope',
+        inputs: 'Workspace changes and accepted scope',
+        skill: 'code-review',
+        output: 'Standards and Spec findings',
+        gate: 'Human authorizes publication; merged PR completes delivery'
+    }
+];
+const superpowersDefaults = {
+    discovery: 'superpowers:brainstorming',
+    specification: 'superpowers:brainstorming',
+    tickets: 'superpowers:writing-plans',
+    planning: 'superpowers:writing-plans',
+    implementation: 'superpowers:executing-plans',
+    review: 'superpowers:requesting-code-review'
+};
+function presetSteps(name) {
+    return name === 'Matt'
+        ? exports.prescribedSteps
+        : exports.prescribedSteps.map((step) => ({ ...step, skill: superpowersDefaults[step.slot] }));
+}
+exports.skillAdaptations = [
+    'Discovery and Planning are read-only. Documentation, specifications, and tickets remain proposals.',
+    'Planning adapts to-spec to the existing Implementation Plan contract.',
+    'Superpowers brainstorming produces decisions or a specification proposal for the selected step; writing-plans produces ticket proposals or the existing Implementation Plan. Keep proposals in the conversation, without separate plan or ledger files.',
+    'Superpowers execution uses the accepted Cubit plan and existing workspace. Review the actual workspace diff against that plan; do not require Superpowers plan directories or review-package scripts. Run the repository checks and report findings in the conversation.',
+    'Give builder-check and review agents the proposal text directly. Visual discussions stay in the conversation; do not start companion servers.',
+    'Implementation edits and tests only in its Work Item Workspace. Agents never commit; human acceptance creates the application commit.',
+    'Human Stage acceptance and Publication Approval remain required. A skill cannot advance Stages or publish.',
+    'Missing helpers, undeclared replacement contracts, and unsupported tool/delegation requirements block execution.',
+    'Preset changes apply to future attempts. Selected methods and content are pinned per attempt; changed packages require review/restart.',
+    'Selected and explicitly dispatched skills are recorded separately. Dispatch does not prove runtime activation.'
+];
+exports.cubitMethodInstructions = `Cubit method adaptations (override conflicting skill instructions):\n${exports.skillAdaptations.join('\n')}`;
+exports.skillCompatibilitySchema = zod_1.z
+    .object({
+    skill: exports.installedSkillSchema,
+    slots: zod_1.z.array(exports.skillSlotSchema),
+    errors: zod_1.z.array(zod_1.z.string().max(1000))
+})
+    .strict();

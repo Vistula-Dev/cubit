@@ -1,0 +1,135 @@
+f4fa3bc99e3399e6508b45d1cbdad776
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.providerReplySchema = exports.providerRequestSchema = exports.providerStatusSchema = exports.allowanceSchema = exports.rateLimitSchema = exports.allowanceWindowSchema = exports.providerModelSchema = exports.providerDefaultsSchema = exports.defaultProviderConfig = exports.providerConfigSchema = exports.providerNames = exports.providerHomeDescriptions = exports.providerIdSchema = exports.providerIds = void 0;
+exports.hasProviderHome = hasProviderHome;
+const zod_1 = require("zod");
+const actionReply_ts_1 = require("./actionReply.ts");
+const attachmentPolicy_ts_1 = require("./attachmentPolicy.ts");
+exports.providerIds = ['codex', 'claude', 'antigravity', 'opencode'];
+exports.providerIdSchema = zod_1.z.enum(exports.providerIds);
+/** The providers whose home directory can be chosen. */
+exports.providerHomeDescriptions = {
+    codex: 'Codex home',
+    claude: 'Claude Code configuration directory',
+    antigravity: 'Antigravity home directory'
+};
+function hasProviderHome(id) {
+    return id in exports.providerHomeDescriptions;
+}
+exports.providerNames = {
+    codex: 'Codex',
+    claude: 'Claude Code',
+    antigravity: 'Antigravity',
+    opencode: 'OpenCode'
+};
+const label = zod_1.z.string().min(1).max(200);
+const path = zod_1.z
+    .string()
+    .max(4096)
+    .refine((value) => [...value].every((character) => character.charCodeAt(0) >= 32));
+exports.providerConfigSchema = zod_1.z
+    .object({
+    enabled: zod_1.z.boolean(),
+    executable: path,
+    home: path,
+    model: zod_1.z.string().max(200),
+    effort: zod_1.z.string().max(100)
+})
+    .strict();
+const defaultProviderConfig = () => ({
+    enabled: true,
+    executable: '',
+    home: '',
+    model: '',
+    effort: ''
+});
+exports.defaultProviderConfig = defaultProviderConfig;
+const providerDefaults = Object.fromEntries(exports.providerIds.map((id) => [id, exports.providerConfigSchema.default(exports.defaultProviderConfig)]));
+exports.providerDefaultsSchema = zod_1.z.strictObject(providerDefaults);
+exports.providerModelSchema = zod_1.z
+    .object({
+    id: label,
+    name: label,
+    efforts: zod_1.z.array(label).max(100).nullable(),
+    defaultEffort: label.nullable(),
+    thinking: zod_1.z.boolean().nullable(),
+    capabilities: attachmentPolicy_ts_1.modelCapabilitiesSchema.optional()
+})
+    .strict();
+exports.allowanceWindowSchema = zod_1.z.object({
+    usedPercent: zod_1.z.number().min(0),
+    windowDurationMins: zod_1.z.number().nonnegative().nullable().optional(),
+    resetsAt: zod_1.z.number().nonnegative().max(8640000000000).nullable().optional()
+});
+exports.rateLimitSchema = zod_1.z.object({
+    primary: exports.allowanceWindowSchema.nullable().optional(),
+    secondary: exports.allowanceWindowSchema.nullable().optional()
+});
+exports.allowanceSchema = zod_1.z.object({
+    rateLimits: exports.rateLimitSchema.nullable().optional(),
+    rateLimitsByLimitId: zod_1.z.record(label, exports.rateLimitSchema).nullable().optional()
+});
+exports.providerStatusSchema = zod_1.z
+    .object({
+    id: exports.providerIdSchema,
+    config: exports.providerConfigSchema,
+    executable: path.nullable(),
+    health: zod_1.z.enum(['unchecked', 'healthy', 'unavailable', 'disabled']),
+    running: zod_1.z.boolean(),
+    busy: zod_1.z.boolean(),
+    available: zod_1.z.boolean(),
+    connection: zod_1.z.enum(['stopped', 'owned']),
+    version: zod_1.z.string().max(200).nullable(),
+    authenticated: zod_1.z.boolean().nullable(),
+    /** The subscription plan the CLI reports, such as `pro` or `plus`. */
+    plan: zod_1.z.string().max(100).nullable(),
+    models: zod_1.z.array(exports.providerModelSchema).max(10000),
+    allowance: exports.allowanceSchema.nullable(),
+    allowanceFailure: zod_1.z.string().max(300).nullable(),
+    allowanceCheckedAt: zod_1.z.string().nullable(),
+    lastFailure: zod_1.z
+        .object({ message: zod_1.z.string().max(300), at: zod_1.z.string() })
+        .strict()
+        .nullable(),
+    checkedAt: zod_1.z.string().nullable(),
+    /** A newer CLI release and the command that installs it the same way the current one was. */
+    update: zod_1.z
+        .object({ latest: zod_1.z.string().max(200), command: zod_1.z.string().max(4400) })
+        .strict()
+        .nullable(),
+    hasCredential: zod_1.z.boolean(),
+    secureStorage: zod_1.z.boolean()
+})
+    .strict();
+exports.providerRequestSchema = zod_1.z.discriminatedUnion('action', [
+    zod_1.z.object({ action: zod_1.z.literal('state') }).strict(),
+    zod_1.z.object({ action: zod_1.z.literal('usage') }).strict(),
+    zod_1.z
+        .object({
+        action: zod_1.z.enum([
+            'discover',
+            'login',
+            'start',
+            'refresh',
+            'stop',
+            'selectExecutable',
+            'selectHome',
+            'importCredential',
+            'clearCredential',
+            'update'
+        ]),
+        id: exports.providerIdSchema
+    })
+        .strict(),
+    zod_1.z
+        .object({ action: zod_1.z.literal('configure'), id: exports.providerIdSchema, config: exports.providerConfigSchema })
+        .strict()
+]);
+const providerState = { statuses: zod_1.z.array(exports.providerStatusSchema).length(exports.providerIds.length) };
+const providerReplies = {
+    success: providerState,
+    failure: providerState,
+    actions: {}
+};
+exports.providerReplySchema = (0, actionReply_ts_1.replySchemaFor)(providerReplies, { action: 'state' });

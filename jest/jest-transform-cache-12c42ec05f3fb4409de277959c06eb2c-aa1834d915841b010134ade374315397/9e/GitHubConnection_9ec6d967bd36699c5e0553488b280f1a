@@ -1,0 +1,117 @@
+85cedb2893815cbe4bb6cea4bb4cb694
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.GitHubConnection = void 0;
+const zod_1 = require("zod");
+const git_ts_1 = require("../../repository/git.ts");
+const GitHubClient_ts_1 = require("./GitHubClient.ts");
+const GitHubError_ts_1 = require("./GitHubError.ts");
+/** Connects Projects to GitHub repositories, and confirms that a connection still holds. */
+class GitHubConnection {
+    store;
+    client;
+    projects;
+    constructor(store, client, projects) {
+        this.store = store;
+        this.client = client;
+        this.projects = projects;
+    }
+    async project(projectId) {
+        const { projects } = await this.store.read();
+        const cwd = await this.projects.executionDirectory(projectId);
+        return { ok: true, binding: projects[projectId] ?? null, remotes: await (0, git_ts_1.gitHubRemotes)(cwd) };
+    }
+    async repository(request) {
+        const cwd = await this.projects.executionDirectory(request.projectId);
+        const remotes = await (0, git_ts_1.gitHubRemotes)(cwd);
+        const remote = remotes.find(({ name }) => name === request.remote);
+        if (!remote)
+            throw new GitHubError_ts_1.GitHubError('Choose a detected GitHub repository, then refresh its branches.');
+        const account = await this.client.account();
+        const repository = await this.client.api(`/repos/${remote.owner}/${remote.repository}`, GitHubClient_ts_1.remoteRepositorySchema);
+        (0, GitHubClient_ts_1.assertWritable)(repository);
+        const branches = await this.client.branches(remote.owner, remote.repository);
+        if ((await this.client.account()).id !== account.id)
+            throw new GitHubError_ts_1.GitHubError('GitHub account changed while loading branches. Refresh and choose the repository again.');
+        return {
+            ok: true,
+            defaultBranch: repository.default_branch,
+            branches,
+            mergeOptions: (0, GitHubClient_ts_1.repositoryMergeOptions)(repository)
+        };
+    }
+    async bind(request) {
+        const account = await this.client.account();
+        const remotes = await (0, git_ts_1.gitHubRemotes)(await this.projects.executionDirectory(request.projectId));
+        const remote = remotes.find(({ name }) => name === request.remote);
+        if (!remote)
+            throw new GitHubError_ts_1.GitHubError('Choose a GitHub push remote from this Project repository.');
+        const repository = await this.client.api(`/repos/${remote.owner}/${remote.repository}`, GitHubClient_ts_1.remoteRepositorySchema);
+        (0, GitHubClient_ts_1.assertWritable)(repository);
+        const { methods, autoMergeAllowed } = (0, GitHubClient_ts_1.repositoryMergeOptions)(repository);
+        if (!methods.includes(request.mergeMethod))
+            throw new GitHubError_ts_1.GitHubError('This repository does not allow that merge method. Choose another.');
+        if (request.autoMerge && !autoMergeAllowed)
+            throw new GitHubError_ts_1.GitHubError('Turn on “Allow auto-merge” in the GitHub repository settings before enabling auto-merge.');
+        await this.client.api(`/repos/${remote.owner}/${remote.repository}/branches/${encodeURIComponent(request.baseBranch)}`, zod_1.z.object({ name: zod_1.z.string() }));
+        const binding = {
+            accountId: account.id,
+            repositoryId: repository.id,
+            owner: repository.owner.login,
+            repository: repository.name,
+            remote: request.remote,
+            baseBranch: request.baseBranch,
+            mergeMethod: request.mergeMethod,
+            autoMerge: request.autoMerge,
+            pushTimeoutMinutes: request.pushTimeoutMinutes
+        };
+        if ((await this.client.account()).id !== account.id)
+            throw new GitHubError_ts_1.GitHubError('GitHub CLI account changed. Connect the repository again.');
+        await this.store.update((state) => ({
+            ...state,
+            projects: { ...state.projects, [request.projectId]: binding }
+        }));
+        return { ok: true, binding };
+    }
+    async unbind(projectId) {
+        await this.projects.executionDirectory(projectId);
+        await this.store.update((state) => {
+            const projects = { ...state.projects };
+            delete projects[projectId];
+            return { ...state, projects };
+        });
+        return { ok: true };
+    }
+    /** The connection of a Project whose GitHub account is signed in. */
+    async binding(projectId) {
+        const binding = (await this.store.read()).projects[projectId];
+        if (!binding)
+            throw new GitHubError_ts_1.GitHubError('Connect this Project to GitHub in Project settings.');
+        if (binding.accountId !== (await this.client.recentAccount()).id)
+            throw new GitHubError_ts_1.GitHubError('This Project belongs to another GitHub account. Reconnect its repository in Project settings.');
+        return binding;
+    }
+    /** The connection of a Project whose repository is still the one that was connected. */
+    async verifiedBinding(projectId) {
+        const binding = await this.binding(projectId);
+        await this.repositoryOf(binding);
+        return binding;
+    }
+    /** The verified connection of a Project whose repository accepts pushes. */
+    async writableBinding(projectId) {
+        const binding = await this.binding(projectId);
+        (0, GitHubClient_ts_1.assertWritable)(await this.repositoryOf(binding));
+        return binding;
+    }
+    async mergeOptions(binding) {
+        return (0, GitHubClient_ts_1.repositoryMergeOptions)(await this.repositoryOf(binding));
+    }
+    /** The repository of a connection, if it is still the one that was connected. */
+    async repositoryOf(binding) {
+        const repository = await this.client.repository((0, GitHubClient_ts_1.repositoryPath)(binding));
+        if (repository.id !== binding.repositoryId)
+            throw new GitHubError_ts_1.GitHubError('The GitHub repository changed. Reconnect this Project in Project settings.');
+        return repository;
+    }
+}
+exports.GitHubConnection = GitHubConnection;

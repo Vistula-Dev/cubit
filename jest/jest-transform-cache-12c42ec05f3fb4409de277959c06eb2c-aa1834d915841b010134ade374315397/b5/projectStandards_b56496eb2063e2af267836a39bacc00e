@@ -1,0 +1,38 @@
+7852dd351714159ff555083008edae77
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.discoverProjectStandards = discoverProjectStandards;
+exports.resolveStandardFile = resolveStandardFile;
+const UserFacingError_ts_1 = require("../UserFacingError.ts");
+const promises_1 = require("node:fs/promises");
+const node_path_1 = require("node:path");
+const git_ts_1 = require("../repository/git.ts");
+const isInsideWorkspace_ts_1 = require("../repository/isInsideWorkspace.ts");
+const standardName = /^(?:readme|contributing|agents|claude|coding[_-]?standards|coding[_-]?guidelines|code[_-]?style|styleguide|development)\.(?:md|mdx|rst|txt)$/i;
+async function discoverProjectStandards(cwd) {
+    const files = await (0, git_ts_1.git)(cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+        maxBuffer: 10_000_000
+    });
+    return [
+        ...new Set(files
+            .split('\0')
+            .filter((path) => standardName.test(path.split('/').at(-1) ?? '') ||
+            path === '.cursorrules' ||
+            path === '.github/copilot-instructions.md' ||
+            /^\.github\/instructions\/.+\.instructions\.md$/.test(path) ||
+            /^\.cursor\/rules\/.+\.mdc$/.test(path) ||
+            /^\.claude\/rules\/.+\.md$/.test(path)))
+    ].sort();
+}
+async function resolveStandardFile(cwd, path) {
+    if ((0, node_path_1.isAbsolute)(path) || /^[a-z]:/i.test(path))
+        throw new UserFacingError_ts_1.UserFacingError('Standards must be repository-relative files.');
+    const root = await (0, promises_1.realpath)(cwd);
+    const target = await (0, promises_1.realpath)((0, node_path_1.resolve)(root, path));
+    if (target === root || !(0, isInsideWorkspace_ts_1.isInsideWorkspace)(root, target))
+        throw new UserFacingError_ts_1.UserFacingError('Standards files must stay inside the repository.');
+    const info = await (0, promises_1.stat)(target);
+    if (!info.isFile() || info.size > 2_000_000)
+        throw new UserFacingError_ts_1.UserFacingError('Standards must be text files smaller than 2 MB.');
+    return target;
+}

@@ -1,0 +1,31 @@
+5a598b5d3389b5578bc189592d359541
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.projectWorkItems = projectWorkItems;
+exports.broadcastSavedState = broadcastSavedState;
+function projectRun(run) {
+    if (!run.stageResult)
+        return run;
+    const { content, changedFiles, acceptedAt } = run.stageResult;
+    return { ...run, stageResult: { content, changedFiles, acceptedAt } };
+}
+function projectWorkItems(items) {
+    return items.map((item) => ({
+        ...item,
+        implementationRuns: item.implementationRuns.map(projectRun),
+        reviewRuns: item.reviewRuns.map(projectRun)
+    }));
+}
+/** Sends every window the saved Projects, Work Items, and Ideas whenever a save changes them. */
+function broadcastSavedState(ipc, persistence) {
+    persistence.onSaved(({ ideas, projects, workItems }, previous) => {
+        if (projects !== previous.projects || workItems !== previous.workItems)
+            ipc.broadcast('projects:changed', {
+                ok: true,
+                projects,
+                workItems: projectWorkItems(workItems)
+            });
+        if (ideas !== previous.ideas)
+            ipc.broadcast('ideas:changed', { ok: true, ideas });
+    });
+}
