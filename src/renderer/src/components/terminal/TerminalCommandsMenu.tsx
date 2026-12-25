@@ -63,7 +63,8 @@ function TerminalCommandItem({ id }: { id: WorkbenchCommandId }): React.JSX.Elem
 
 export function TerminalCommandsMenu({ active }: { active?: TerminalInstance }): React.JSX.Element {
   return (
-    <Menu position="bottom-end">
+    // Every item focuses a terminal, and returning focus to the button would take it away again.
+    <Menu position="bottom-end" returnFocus={false}>
       <Menu.Target>
         <ActionIcon
           size="sm"
