@@ -17,15 +17,45 @@ import { TabContext } from './tabContext'
 export function useWorkbenchCommands(commands: WorkbenchCommand[], available = true): void {
   const [owner] = useState(() => Symbol())
   const active = useContext(TabContext)?.focused ?? true
-  const dispose = useRef<(() => void) | undefined>(undefined)
+  const latest = useRef(commands)
+  const registration = useRef<{ key: string; dispose: () => void } | null>(null)
   useLayoutEffect(() => {
-    if (active && available) dispose.current = workbenchCommands.register(owner, commands)
-    else {
-      dispose.current?.()
-      dispose.current = undefined
-    }
+    latest.current = commands
+    const key =
+      active && available
+        ? JSON.stringify(
+            commands.map(({ id, label, checked, shortcut, enabled }) => [
+              id,
+              label,
+              checked,
+              shortcut,
+              enabled
+            ])
+          )
+        : ''
+    if (registration.current?.key === key) return
+    const previous = registration.current
+    registration.current = key
+      ? {
+          key,
+          dispose: workbenchCommands.register(
+            owner,
+            commands.map((command) => ({
+              ...command,
+              run: () => latest.current.find(({ id }) => id === command.id)?.run()
+            }))
+          )
+        }
+      : null
+    previous?.dispose()
   })
-  useLayoutEffect(() => () => dispose.current?.(), [])
+  useLayoutEffect(
+    () => () => {
+      registration.current?.dispose()
+      registration.current = null
+    },
+    []
+  )
 }
 
 export function useWorkbenchCommand(id: WorkbenchCommandId): WorkbenchCommandState | undefined {

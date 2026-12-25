@@ -19,6 +19,7 @@ const stationColors: Record<TimelineEntryLevel, string> = {
 
 function TimelineEntry({ entry }: { entry: WorkItemTimelineEntry }): React.JSX.Element {
   const type = workItemTimelineEntryCatalog[entry.type]
+  const [mounted, setMounted] = useState(false)
   return (
     <li className="relative min-w-0 pb-6 pl-7 last:pb-0 before:absolute before:-bottom-2 before:left-[4.5px] before:top-2 before:w-px before:bg-foreground-secondary/40 last:before:hidden">
       <span
@@ -26,7 +27,12 @@ function TimelineEntry({ entry }: { entry: WorkItemTimelineEntry }): React.JSX.E
         className="absolute left-0 top-[7px] size-2.5 rounded-full"
         style={{ backgroundColor: stationColors[type.level] }}
       />
-      <details className="group text-sm text-foreground-secondary">
+      <details
+        className="group text-sm text-foreground-secondary"
+        onToggle={(event) => {
+          if (event.currentTarget.open) setMounted(true)
+        }}
+      >
         <summary
           className="cursor-pointer list-none [&::-webkit-details-marker]:hidden"
           aria-label={`Event details for ${type.label}`}
@@ -45,18 +51,22 @@ function TimelineEntry({ entry }: { entry: WorkItemTimelineEntry }): React.JSX.E
             <time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString()}</time>
           </Text>
         </summary>
-        <Text size="sm" className="!text-foreground" mt="xs">
-          {entry.description}
-        </Text>
-        {'payload' in entry && (
-          <Text
-            className="overflow-x-auto whitespace-pre-wrap break-words !text-foreground"
-            component="pre"
-            mt="xs"
-            size="xs"
-          >
-            {JSON.stringify(entry.payload, null, 2)}
-          </Text>
+        {mounted && (
+          <>
+            <Text size="sm" className="!text-foreground" mt="xs">
+              {entry.description}
+            </Text>
+            {'payload' in entry && (
+              <Text
+                className="overflow-x-auto whitespace-pre-wrap break-words !text-foreground"
+                component="pre"
+                mt="xs"
+                size="xs"
+              >
+                {JSON.stringify(entry.payload, null, 2)}
+              </Text>
+            )}
+          </>
         )}
       </details>
     </li>

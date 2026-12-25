@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { matchSearch, matchSearchContent, searchSnippet } from '../../src/shared/search.ts'
+import {
+  collectSearchResults,
+  matchSearch,
+  matchSearchContent,
+  searchSnippet
+} from '../../src/shared/search.ts'
 
 test('search prefers literal matches and supports ordered, case-insensitive fuzzy characters', () => {
   assert.deepEqual(matchSearch('Hello world', 'hell wld'), [0, 1, 2, 3, 5, 6, 9, 10])
@@ -55,4 +60,27 @@ test('disabling fuzzy search requires a literal substring in names and content',
   assert.deepEqual(matchSearch('Hello world', 'WORLD', false), [6, 7, 8, 9, 10])
   assert.equal(matchSearchContent('Other', ['Hello world'], 'hell wld', false), null)
   assert.ok(matchSearchContent('Other', ['Hello world'], 'world', false)?.snippet)
+})
+
+test('snippet context remains bounded for very long words', () => {
+  const content = `${'a'.repeat(10000)} MATCH ${'b'.repeat(10000)}`
+  const snippet = searchSnippet(content, matchSearch(content, 'MATCH')!)
+  const text = snippet.map((fragment) => fragment.text).join('')
+  assert.ok(text.length <= 1035)
+  assert.ok(text.startsWith('...'))
+  assert.ok(text.endsWith('...'))
+})
+
+test('search results stop at fifty matches without scanning the rest', () => {
+  let visited = 0
+  const results = collectSearchResults(
+    Array.from({ length: 200 }, (_, index) => index),
+    (value) => {
+      visited++
+      return value % 2 === 0 ? value : null
+    }
+  )
+  assert.equal(results.length, 50)
+  assert.equal(results[49], 98)
+  assert.equal(visited, 99)
 })

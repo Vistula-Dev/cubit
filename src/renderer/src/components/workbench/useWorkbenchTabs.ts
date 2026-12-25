@@ -78,6 +78,7 @@ export function useWorkbenchTabs(): WorkbenchTabs {
   })
   useWindowClose({ session, getSession, protect, isDetaching, onError: setActionError })
   const open = (content: TabContent, permanent = false, sourceId?: string): void => {
+    const session = getSession()
     if (permanent) cancelPreview()
     const existing = session.tabs.find((tab) => contentKey(tab.content) === contentKey(content))
     const groups = workbenchGroups(session.layout)

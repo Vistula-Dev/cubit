@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
 import { activeTabId, workbenchGroups, type WorkbenchTab } from '../../models/workbenchTabs'
 import { SupportingPanelContext, type SupportingPanelControls } from './supportingPanelContext'
 import { TabContext, type TabControls } from './tabContext'
@@ -98,6 +98,13 @@ function useTabControls(
   )
 }
 
+const VisibleContents = memo(
+  function VisibleContents({ children }: { active: boolean; children: React.ReactNode }) {
+    return <>{children}</>
+  },
+  (previous, next) => !previous.active && !next.active
+)
+
 export function WorkbenchTabPane({
   tab,
   tabs,
@@ -158,7 +165,7 @@ export function WorkbenchTabPane({
               controls.queueValue('scrollTop', event.currentTarget.scrollTop)
           }}
         >
-          {children}
+          <VisibleContents active={active}>{children}</VisibleContents>
         </div>
       </SupportingPanelContext.Provider>
     </TabContext.Provider>

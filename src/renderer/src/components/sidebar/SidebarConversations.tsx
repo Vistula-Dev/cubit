@@ -11,7 +11,7 @@ import {
   GearSixIcon,
   WarningCircleIcon
 } from '@phosphor-icons/react'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
 import type { WorkItem } from '../../models/WorkItem'
@@ -107,6 +107,7 @@ function ConversationRow({
   workItem
 }: ConversationRowProps): React.JSX.Element {
   const state = getConversationState(conversation, seen)
+  const [menuMounted, setMenuMounted] = useState(false)
   return (
     <NavigationRow
       content={{
@@ -127,30 +128,42 @@ function ConversationRow({
       onClick={onOpen}
       selected={selected}
       trailing={
-        <Menu position="right-start" withinPortal>
-          <Menu.Target>
-            <ActionIcon
-              aria-label={`Manage ${conversation.title}`}
-              className="sidebar-button opacity-0 group-hover:opacity-100 focus:opacity-100"
-              size="xs"
-              variant="subtle"
-            >
-              <DotsThreeIcon aria-hidden size={15} />
-            </ActionIcon>
-          </Menu.Target>
-          <Menu.Dropdown className="!bg-background-secondary">
-            <Menu.Item className="sidebar-button" onClick={onRename}>
-              Rename
-            </Menu.Item>
-            <Menu.Item
-              className="sidebar-button"
-              disabled={conversation.status === 'active' || conversation.status === 'starting'}
-              onClick={onDelete}
-            >
-              Delete
-            </Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
+        !menuMounted ? (
+          <ActionIcon
+            aria-label={`Manage ${conversation.title}`}
+            className="sidebar-button opacity-0 group-hover:opacity-100 focus:opacity-100"
+            size="xs"
+            variant="subtle"
+            onClick={() => setMenuMounted(true)}
+          >
+            <DotsThreeIcon aria-hidden size={15} />
+          </ActionIcon>
+        ) : (
+          <Menu position="right-start" withinPortal defaultOpened>
+            <Menu.Target>
+              <ActionIcon
+                aria-label={`Manage ${conversation.title}`}
+                className="sidebar-button opacity-0 group-hover:opacity-100 focus:opacity-100"
+                size="xs"
+                variant="subtle"
+              >
+                <DotsThreeIcon aria-hidden size={15} />
+              </ActionIcon>
+            </Menu.Target>
+            <Menu.Dropdown className="!bg-background-secondary">
+              <Menu.Item className="sidebar-button" onClick={onRename}>
+                Rename
+              </Menu.Item>
+              <Menu.Item
+                className="sidebar-button"
+                disabled={conversation.status === 'active' || conversation.status === 'starting'}
+                onClick={onDelete}
+              >
+                Delete
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        )
       }
     >
       {!grouped && project && (
@@ -259,6 +272,14 @@ export function SidebarConversations({
     () => [...conversations].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [conversations]
   )
+  const projectsById = useMemo(
+    () => new Map(projects.map((project) => [project.id, project])),
+    [projects]
+  )
+  const workItemsById = useMemo(
+    () => new Map(workItems.map((item) => [item.id, item])),
+    [workItems]
+  )
   const row = (conversation: ConversationSummary): React.JSX.Element => (
     <ConversationRow
       conversation={conversation}
@@ -267,10 +288,10 @@ export function SidebarConversations({
       onDelete={() => onDeleteConversation(conversation)}
       onOpen={(permanent) => onOpenConversation(conversation, permanent)}
       onRename={() => onRenameConversation(conversation)}
-      project={projects.find(({ id }) => id === conversation.projectId)}
+      project={projectsById.get(conversation.projectId ?? '')}
       selected={currentConversationId === conversation.id}
       seen={seen[conversation.id]}
-      workItem={workItems.find(({ id }) => id === conversation.workItemId)}
+      workItem={workItemsById.get(conversation.workItemId ?? '')}
     />
   )
   return (

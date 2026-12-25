@@ -8,12 +8,16 @@ import {
   SparkleIcon,
   SquaresFourIcon
 } from '@phosphor-icons/react'
-import { useEffect, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useRef, useState } from 'react'
 import type { ConversationSummary } from '../../../../shared/conversations'
 import type { Project } from '../../../../shared/projects'
 import { useSettings } from '../workbench/useSettings'
 import type { WorkItem } from '../../models/WorkItem'
-import { matchSearchContent, type SearchFragment } from '../../../../shared/search'
+import {
+  collectSearchResults,
+  matchSearchContent,
+  type SearchFragment
+} from '../../../../shared/search'
 
 type SearchKind = 'Project' | 'Work Item' | 'Conversation'
 type SearchScope = 'All' | SearchKind
@@ -138,13 +142,13 @@ function getResults(
       open: (permanent?: boolean) => props.onOpenConversation(item, permanent)
     }))
   ]
-  return candidates.flatMap(({ contents, ...candidate }) => {
-    if (scope !== 'All' && candidate.kind !== scope) return []
+  return collectSearchResults(candidates, ({ contents, ...candidate }): SearchResult | null => {
+    if (scope !== 'All' && candidate.kind !== scope) return null
     const match =
       candidate.kind === 'Conversation'
         ? matches.get(candidate.id)
         : matchSearchContent(candidate.name, contents, query, fuzzy)
-    return match ? [{ ...candidate, ...match }] : []
+    return match ? { ...candidate, ...match } : null
   })
 }
 
@@ -214,7 +218,11 @@ function useConversationMatches(
   query: string,
   fuzzy: boolean
 ): Map<string, { snippet?: SearchFragment[] }> {
-  const [matches, setMatches] = useState<Map<string, { snippet?: SearchFragment[] }>>(new Map())
+  const [result, setResult] = useState<{
+    query: string
+    fuzzy: boolean
+    matches: Map<string, { snippet?: SearchFragment[] }>
+  } | null>(null)
   useEffect(() => {
     let current = true
     if (!query.trim()) return
@@ -223,9 +231,13 @@ function useConversationMatches(
         .request({ action: 'search', query, fuzzy })
         .then((reply) => {
           if (current)
-            setMatches(
-              new Map(reply.ok ? reply.matches.map(({ id, snippet }) => [id, { snippet }]) : [])
-            )
+            setResult({
+              query,
+              fuzzy,
+              matches: new Map(
+                reply.ok ? reply.matches.map(({ id, snippet }) => [id, { snippet }]) : []
+              )
+            })
         })
         .catch(() => {})
     }, 100)
@@ -234,8 +246,7 @@ function useConversationMatches(
       clearTimeout(timer)
     }
   }, [query, fuzzy])
-  // The previous matches stay until the reply arrives, so that rows do not move at each key.
-  return query.trim() ? matches : new Map()
+  return result?.query === query && result.fuzzy === fuzzy ? result.matches : new Map()
 }
 
 export function SearchModal(props: SearchModalProps): React.JSX.Element {
@@ -250,13 +261,14 @@ export function SearchModal(props: SearchModalProps): React.JSX.Element {
   const fuzzy = matching.override ?? reply.settings['search.fuzzy']
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<SearchScope>('All')
+  const deferredQuery = useDeferredValue(query)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(closeTimer.current), [])
   const matches = useConversationMatches(
-    props.opened && (scope === 'All' || scope === 'Conversation') ? query : '',
+    props.opened && (scope === 'All' || scope === 'Conversation') ? deferredQuery : '',
     fuzzy
   )
-  const results = getResults(props, query, scope, fuzzy, matches)
+  const results = props.opened ? getResults(props, deferredQuery, scope, fuzzy, matches) : []
   const open = (result: SearchResult, permanent: boolean): void => {
     clearTimeout(closeTimer.current)
     result.open(permanent)
@@ -276,7 +288,7 @@ export function SearchModal(props: SearchModalProps): React.JSX.Element {
             onQueryChange={setQuery}
             onScopeChange={setScope}
           />
-          <SearchResults results={results} query={query} onOpen={open} />
+          <SearchResults results={results} query={deferredQuery} onOpen={open} />
         </Modal.Body>
       </Modal.Content>
     </Modal.Root>
