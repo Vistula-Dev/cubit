@@ -1822,6 +1822,31 @@ test('a failed Turn shows its error on the Turn and a failed send shows it below
   await expect(conversationAlerts()).toHaveCount(2)
 })
 
+test('a first message can be stopped while it starts, and a retry continues the same Conversation', async () => {
+  await createAndOpenProject()
+  await restoreProjectConversation(page)
+  const conversations = (): Promise<number> =>
+    page.evaluate(async () => {
+      const reply = await window.api.conversations.request({ action: 'list' })
+      return reply.ok ? reply.conversations.length : -1
+    })
+  const before = await conversations()
+  const message = page.getByRole('textbox', { name: 'Message', exact: true })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await message.fill('SLOW_START 3000 THEN_FAIL')
+  await send.click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  await expect(page.getByText('Starting agent...', { exact: true })).toBeVisible()
+  await expect(conversationAlerts()).toHaveCount(1)
+  await expect(message).toHaveText('SLOW_START 3000 THEN_FAIL')
+  expect(await conversations()).toBe(before + 1)
+
+  await message.fill('Hello')
+  await send.click()
+  await expect(page.getByText('Retained response', { exact: true })).toBeVisible()
+  expect(await conversations()).toBe(before + 1)
+})
+
 test('a failed stage action shows its error below the composer', async () => {
   test.setTimeout(45_000)
   const conversationId = await restorePlanning([proposedTurn])
@@ -1970,7 +1995,8 @@ test('a message that could not be sent returns to the composer before newer text
   await expect(message).toHaveText('')
   await expect(image).toHaveCount(0)
   await message.pressSequentially('Newer text')
-  await expect(composerAlert()).toHaveCount(1, { timeout: 10_000 })
+  await expect(conversationAlerts()).toHaveCount(1, { timeout: 10_000 })
+  await expect(composerAlert()).toHaveCount(0)
   await expect(message.locator('p')).toHaveText(['SLOW_START 3000 THEN_FAIL', 'Newer text'])
   await expect(image).toBeVisible()
   await message.pressSequentially(' continues')

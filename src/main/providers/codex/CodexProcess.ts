@@ -29,19 +29,41 @@ import { packageCacheEnvironment, preparePackageCaches } from './packageCaches.t
 
 const requestTimeoutMs = 15_000
 const shortTimeoutMs = 5000
+const turnCompletedSchema = z.object({
+  method: z.literal('turn/completed'),
+  params: z.object({ threadId: z.string() })
+})
 
 /** The Codex app-server, whose protocol is the one that Cubit uses for every runtime. */
 export class CodexProcess implements AgentRuntimeProcess {
   /** Known once the connection is initialized. */
   version: string | null = null
+  onBusyChanged?: () => void
   private readonly rpc: OwnedProcess
+  /** The Threads with a Turn that is starting or running. */
+  private readonly busyThreads = new Set<string>()
 
   constructor(options: Omit<OwnedProcessOptions, 'output'>) {
     this.rpc = new OwnedProcess({ ...options, output: 'rpc' })
+    this.rpc.onMessage((message) => {
+      const completed = turnCompletedSchema.safeParse(message)
+      if (completed.success) this.setBusy(completed.data.params.threadId, false)
+    })
+  }
+
+  private setBusy(threadId: string, busy: boolean): void {
+    if (this.busyThreads.has(threadId) === busy) return
+    if (busy) this.busyThreads.add(threadId)
+    else this.busyThreads.delete(threadId)
+    this.onBusyChanged?.()
   }
 
   get running(): boolean {
     return this.rpc.running
+  }
+
+  get busy(): boolean {
+    return this.running && this.busyThreads.size > 0
   }
 
   onMessage(listener: RuntimeMessageListener): () => void {
@@ -142,7 +164,10 @@ export class CodexProcess implements AgentRuntimeProcess {
     signal?: AbortSignal
   ): Promise<StartedTurn> {
     if (sandbox === 'workspace-write') await preparePackageCaches(cwd)
-    const { turn } = await this.rpc.request(
+    const { threadId } = options
+    // Set before the request, because the Turn can complete before its answer is read.
+    this.setBusy(threadId, true)
+    const request = this.rpc.request(
       'turn/start',
       {
         ...options,
@@ -168,7 +193,14 @@ export class CodexProcess implements AgentRuntimeProcess {
       requestTimeoutMs,
       signal
     )
-    return turn
+    try {
+      const { turn } = await request
+      if (turn.status !== 'inProgress') this.setBusy(threadId, false)
+      return turn
+    } catch (error) {
+      this.setBusy(threadId, false)
+      throw error
+    }
   }
 
   async interruptTurn(threadId: string, turnId: string): Promise<void> {

@@ -35,6 +35,8 @@ export interface PersistenceUpdateOptions {
 
 export interface PersistenceServiceOptions {
   coalesceMs?: number
+  /** How long to wait before a failed background save is tried again. */
+  retryMs?: number
   performance?: PerformanceTracker
 }
 
@@ -42,12 +44,14 @@ type SavedStateListener = (state: PersistedAppState, previous: PersistedAppState
 type FlushWaiter = (result: PersistenceResult<void>) => void
 
 const DEFAULT_COALESCE_MS = 150
+const DEFAULT_RETRY_MS = 5_000
 
 export class PersistenceService {
   readonly captures: SkillCaptures
   private readonly stateFile: AtomicJsonFile<AppStateDocument> | PersistenceWorkerClient
   private readonly userDataPath: string
   private readonly coalesceMs: number
+  private readonly retryMs: number
   private readonly performance?: PerformanceTracker
   private readonly savedListeners = new Set<SavedStateListener>()
   private cache?: PersistedAppState
@@ -57,6 +61,8 @@ export class PersistenceService {
   private flushLoop?: Promise<void>
   private coalesceTimer?: ReturnType<typeof setTimeout>
   private dirty = false
+  /** Set while a background save that was already reported as done has not reached the disk. */
+  private backgroundSaveFailed = false
   private pendingWaiters: FlushWaiter[] = []
   private inFlightWaiters: FlushWaiter[] = []
 
@@ -68,6 +74,7 @@ export class PersistenceService {
   constructor(userDataPath: string, workerPath?: string, options?: PersistenceServiceOptions) {
     this.userDataPath = userDataPath
     this.coalesceMs = options?.coalesceMs ?? DEFAULT_COALESCE_MS
+    this.retryMs = options?.retryMs ?? DEFAULT_RETRY_MS
     this.performance = options?.performance
     this.captures = new SkillCaptures(userDataPath)
     this.stateFile =
@@ -160,7 +167,8 @@ export class PersistenceService {
     this.cache = validated.value
     this.dirty = true
 
-    if (options?.coalesce) {
+    // After a failed background save the caller waits, so that it hears about a failure.
+    if (options?.coalesce && !this.backgroundSaveFailed) {
       this.scheduleCoalescedFlush()
       return { ok: true, value: undefined }
     }
@@ -221,10 +229,13 @@ export class PersistenceService {
 
   private scheduleCoalescedFlush(): void {
     if (this.flushLoop || this.coalesceTimer) return
-    this.coalesceTimer = setTimeout(() => {
-      this.coalesceTimer = undefined
-      if (this.dirty) this.startFlushLoop()
-    }, this.coalesceMs)
+    this.coalesceTimer = setTimeout(
+      () => {
+        this.coalesceTimer = undefined
+        if (this.dirty) this.startFlushLoop()
+      },
+      this.backgroundSaveFailed ? this.retryMs : this.coalesceMs
+    )
     this.coalesceTimer.unref()
   }
 
@@ -265,6 +276,7 @@ export class PersistenceService {
       this.inFlightWaiters = []
 
       if (result.ok) {
+        this.backgroundSaveFailed = false
         const previous = this.lastNotified ?? target
         this.lastPersisted = target
         this.lastNotified = target
@@ -282,9 +294,15 @@ export class PersistenceService {
           // Changes made during the write build on the one that failed, so they fail with it.
           this.cache = this.lastPersisted
           this.dirty = false
+          this.backgroundSaveFailed = false
           finishedWaiters.push(...this.pendingWaiters)
           this.pendingWaiters = []
-        } else this.dirty = true
+        } else {
+          this.dirty = true
+          if (!this.backgroundSaveFailed)
+            reportUnexpectedError(new Error(result.error.message, { cause: result.error }))
+          this.backgroundSaveFailed = true
+        }
         for (const resolve of finishedWaiters) resolve(result)
         if (!this.pendingWaiters.length) break
       }

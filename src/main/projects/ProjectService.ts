@@ -75,21 +75,6 @@ export class ProjectService {
       const { projects, workItems } = await this.store.state()
       return { ok: true, projects, workItems: projectWorkItems(workItems) }
     }
-    if (request.action === 'readRunDiff') {
-      const item = (await this.store.state()).workItems.find(
-        (item) => item.id === request.workItemId
-      )
-      const result =
-        item &&
-        [...item.implementationRuns, ...item.reviewRuns].find((run) => run.id === request.runId)
-          ?.stageResult
-      if (!result) throw new UserFacingError('Stage result was not found.')
-      return {
-        ok: true,
-        committedDiff: result.committedDiff ?? '',
-        workingTreeDiff: result.workingTreeDiff ?? ''
-      }
-    }
     return this.execute(request)
   }
 
@@ -123,7 +108,7 @@ export class ProjectService {
 
   /** Carries out a command and returns the Project to report with the reply, if there is one. */
   private async execute(
-    command: Exclude<ProjectRequest, { action: 'state' | 'readRunDiff' }>
+    command: Exclude<ProjectRequest, { action: 'state' }>
   ): Promise<ProjectReply> {
     switch (command.action) {
       case 'create':

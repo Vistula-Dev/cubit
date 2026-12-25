@@ -55,7 +55,9 @@ export class ConversationTurns {
     const session =
       'conversationId' in request
         ? sessions.require(request.conversationId)
-        : sessions.create(request.projectId, undefined, request.target)
+        : sessions.create(request.projectId, undefined, request.target, request.newConversationId)
+    if ('projectId' in request && sessions.get(session.id))
+      throw new UserFacingError('This Conversation already exists.')
     if (session.active) throw new UserFacingError('A Conversation Turn is already active.')
     return sessions.change(
       session.id,
