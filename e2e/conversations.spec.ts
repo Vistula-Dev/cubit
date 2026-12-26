@@ -1717,6 +1717,66 @@ test('method restart appears when planning is blocked by a changed skill', async
   await page.screenshot({ path: join(process.cwd(), 'output', 'playwright', 'method-restart.png') })
 })
 
+test('a failed difficulty estimate can be retried with the same or with other models', async () => {
+  await createWorkItem('Estimate recovery', await createRepository())
+  await closeApp()
+  const path = join(userData, 'persistence', 'app-state.json')
+  const document = JSON.parse(await readFile(path, 'utf8'))
+  const [workItem] = document.workItems
+  workItem.assistanceMode = true
+  workItem.timeline.push(
+    createWorkItemTimelineEntry({
+      type: 'planning_requested',
+      description: 'Planning requested.',
+      payload: { estimateTarget: planTarget, planningTarget: planTarget }
+    }),
+    createWorkItemTimelineEntry({
+      type: 'planning_failed',
+      description: 'Planning could not complete.',
+      payload: { message: 'The estimate failed.' }
+    })
+  )
+  document.conversations = [{ ...planningConversation(workItem), target: planTarget }]
+  await writeFile(path, JSON.stringify(document))
+  await launchApp()
+  await page.getByRole('button', { name: 'Recent conversations', exact: true }).click()
+  await page.locator('[data-sidebar-row]').filter({ hasText: 'Estimate recovery' }).click()
+  const requests = (): Promise<unknown[]> =>
+    page.evaluate(async () => {
+      const state = await window.api.projects.request({ action: 'state' })
+      if (!state.ok) return []
+      return state.workItems[0].timeline.flatMap((entry) =>
+        entry.type === 'planning_requested' ? [entry.payload] : []
+      )
+    })
+  const sameModels = { estimateTarget: planTarget, planningTarget: planTarget }
+
+  // The fake Codex does not answer estimates, so the retry fails as well.
+  await page.getByRole('button', { name: 'Retry difficulty estimate', exact: true }).click()
+  await expect.poll(requests).toEqual([sameModels, sameModels])
+
+  await page.getByRole('button', { name: 'Retry with another model', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Start planning', exact: true })
+  await modal.getByRole('combobox', { name: 'Model Target', exact: true }).first().click()
+  await page.getByRole('option', { name: 'Text Only' }).click()
+  await modal.getByRole('combobox', { name: 'Reasoning effort' }).click()
+  await page.getByRole('option', { name: 'High', exact: true }).click()
+  await modal.getByRole('button', { name: 'Start planning', exact: true }).click()
+  await expect(modal).toHaveCount(0)
+  await expect.poll(requests).toEqual([
+    sameModels,
+    sameModels,
+    {
+      estimateTarget: { providerId: 'codex', modelId: 'text-model', effort: null },
+      planningTarget: { ...planTarget, effort: 'high' }
+    }
+  ])
+  // Closing the app during an estimate asks first.
+  await expect(
+    page.getByRole('button', { name: 'Retry difficulty estimate', exact: true })
+  ).toBeVisible()
+})
+
 test('switching to an unowned branch and deleting a Conversation ask first', async () => {
   const repository = join(userData, 'repository')
   await mkdir(repository)
