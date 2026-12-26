@@ -12,7 +12,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Open the new board permanently and highlight its sidebar row. For creation inside an Idea return to the Idea with the new Project selected. Test both entry points.
 
-**Your decision** —
+**Your decision** — I like the option here
 
 ## PRJ-02 Identity
 
@@ -22,7 +22,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Preview a real sidebar row and title as color changes. Show a short repository path as a second identifier and keep text readable independently of the accent.
 
-**Your decision** —
+**Your decision** — Yes short repo path as secondary indentifier is a good idea I like the option here
 
 ## PRJ-03 Existing repository
 
@@ -32,7 +32,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Validate on folder selection, show the resolved repository root and branch, and explain how to choose an existing clone. Keep the path editable on error.
 
-**Your decision** —
+**Your decision** — If it possible that pasing github repo could also work and point the correct path that is a cool idea, also a picker from github availible repos is a good idea. But besides this I like what option underscores
 
 ## PRJ-04 New repository
 
@@ -42,7 +42,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Show the complete destination continuously, add Reset to generated name and preserve separate values for existing and new modes.
 
-**Your decision** —
+**Your decision** — I like the option
 
 ## PRJ-05 Initialization and retry
 
@@ -52,7 +52,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Separate Project created from Ready to run. Offer recovery for an existing folder and a deliberate first-commit action. Guard dismissal while saving or dirty.
 
-**Your decision** —
+**Your decision** — Yes I like the option
 
 ## PRJ-06 Board to details
 
@@ -62,7 +62,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Label it Project settings and add section links from relevant blockers. Preserve board scroll and column state on return.
 
-**Your decision** —
+**Your decision** — Yes label it project setting with a cog
 
 ## PRJ-07 Save boundaries
 
@@ -72,7 +72,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Show save status per section, identify which changes are live and retain invalid input. Test rapid edits while an earlier save fails.
 
-**Your decision** —
+**Your decision** — Yes but keep those checks visible but sublte if they are passing, the failing ones should grab attention of the user
 
 ## PRJ-08 Standards and commits
 
@@ -82,7 +82,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Resolve paths against the reviewed workspace and preview missing files. Show the effective commit policy and link to global settings.
 
-**Your decision** —
+**Your decision** — I like the option
 
 ## PRJ-09 Automated checks
 
@@ -92,7 +92,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Show working directory and execution timing before save. Give deletion an undo window. Test blank scripts and a failing command through RUN-08.
 
-**Your decision** —
+**Your decision** — Yes I like the option
 
 ## PRJ-10 Prescribed skills
 
@@ -102,7 +102,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Preview affected steps, missing capabilities and which future executions change. Explain excluded skills directly in the catalog.
 
-**Your decision** —
+**Your decision** — Yes I like the option
 
 ## PRJ-11 Destruction
 
@@ -112,7 +112,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — List actual affected records and retained artifacts before confirming. Block on active work with a direct route to it. Verify filesystem and remote outcomes separately.
 
-**Your decision** —
+**Your decision** — Yes I like the option
 
 ## ITEM-01 Create or import
 
@@ -122,7 +122,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Keep import choices discoverable with a setup route. Return from setup to the exact board and reopen the intended chooser.
 
-**Your decision** —
+**Your decision** — Yes import choices should be clearly visible during creation action of a board most definetly
 
 ## ITEM-02 Draft and destination
 
@@ -132,7 +132,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Offer Create and open, show a destination link on success and separate field errors from save errors. Apply the dirty guard to dialog dismissal.
 
-**Your decision** —
+**Your decision** —I like the option
 
 ## ITEM-03 Assistance versus status
 
@@ -142,17 +142,19 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Describe Manual and Agent workflow as distinct modes with a preview of the next action. Explain the draft-only switch before leaving Backlog.
 
-**Your decision** —
+**Your decision** — Yes I like the option
 
 ## ITEM-04 Board movement
 
-**Today** — Backlog, Planning, In progress, Review and Done group by lifecycle and ordering. Collapse a column to a narrow expand control. Cards show name, lifecycle badge and a gear for assistance. Manual cards can cross columns. Assisted cards can only reorder within their current column. [Trace](../../src/renderer/src/models/kanban.ts)
+**Today** — Backlog, Planning, In progress, Review and Done group by lifecycle and ordering. Collapse a column to a narrow expand control. Cards show name, lifecycle badge and a gear for assistance. Manual cards can cross columns. New imports and Idea batches start assisted. The board can preview an assisted reorder within a column and blocks cross-column movement. The [save handler](../../src/renderer/src/components/projects/useProjects.ts) silently skips every assisted move. The [main process](../../src/main/workItems/workItemCommands.ts) also rejects manual moves of assisted items. Neither type of assisted drag persists. [Trace](../../src/renderer/src/models/kanban.ts)
 
-**Possible problem** — Invalid drops can appear broken. The badge uses lifecycle terminology that differs from column headings.
+**Possible problem** — The card responds to the drag but returns to its old position without explaining why. The badge uses lifecycle terminology that differs from column headings.
 
 **Option** — Highlight legal destinations on pickup. Show the next required action for blocked moves. Provide a move menu with the same validation.
 
-**Your decision** —
+**Your decision** — Allow drag-and-drop for assisted cards, including imported tasks. Support both reordering within a column and moving between columns. [Review the individual gestures](interactions.md#imports-and-board-movement). There is one more things the dragging will be less of an issue when you import a task it should evaluate itself where in cycle is this. Cause if you import all is backlong and there can be a task that is already implemented or in progress of implementation the impotrt tool should utilzie both deterministc things such as is there a linked PR to it (review state) or are there pusehs on branch implementation states and then offer that as a defautl stating point for a imported task to the user, shich he could change to other if he wishes to. When picking it should precisely inform what determinic things are done aobut this task. There also should be an option for a LLM via harness to identify that and that should be defualted to cheap models such as haiku or luna on low efforts but that should be configurable in settings and it should both allow for auto passing this via luna, case by case, and inform in case of failrues requireing user interaction and manual classification.
+
+**Still open** — What should a drop into Planning, In progress, Review or Done do to the agent workflow, approval gates and external task status? Which actions require confirmation?
 
 ## ITEM-05 Click or drag
 
@@ -162,7 +164,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Use a dedicated drag handle and base click suppression on actual dragging. Verify slow clicks, keyboard reorder, cancel and failed persistence.
 
-**Your decision** —
+**Your decision** — Yes, agreed
 
 ## ITEM-06 Detail and history
 
@@ -172,7 +174,7 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Place the blocking save message near the attempted action and offer Show all events from errors. Keep the previous filter for return.
 
-**Your decision** —
+**Your decision** — Yes, agreed
 
 ## ITEM-07 Delete Work Item
 
@@ -182,4 +184,4 @@ Trace [creation](../../src/renderer/src/components/projects/NewProjectModal.tsx)
 
 **Option** — Offer Archive alongside Delete and state explicitly which external records and workspace artifacts survive. Test linked, active and completed items.
 
-**Your decision** —
+**Your decision** — Yes this is a great idea

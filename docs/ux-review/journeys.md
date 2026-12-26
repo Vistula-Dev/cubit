@@ -12,7 +12,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Option** — Land on the new board with a dismissible readiness checklist. Separate required Git and model steps from optional external connections. Return from each fix to the pending action.
 
-**Your decision** —
+**Your decision** — First of all those checks are needed, second of all import of project should be availible first from things like t3code, second from the claude app, chat gpt app, clone github repository and make a repository based on that.
 
 ## FLOW-02 Explore before committing to a repository
 
@@ -22,7 +22,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Option** — Keep a visible progress list with the current evidence and next unmet gate. When a Project is attached late, offer a feasibility pass that preserves previous human decisions.
 
-**Your decision** —
+**Your decision** — I like the option
 
 ## FLOW-03 Talk first, then decide what to build
 
@@ -32,7 +32,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Option** — Offer Create draft from this answer on eligible messages. Preview objective, selected plan and destination. Bind on confirmation without launching a Run. Keep Idea approval rules separate.
 
-**Your decision** —
+**Your decision** — I like the option
 
 ## FLOW-04 Pick up assigned work
 
@@ -42,7 +42,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Option** — Show all three states on the Work Item with last success, pending write and retry for each. Let the board favor the one the user relies on most.
 
-**Your decision** —
+**Your decision** — Make all failrue (but just failrue) states visibile via badge, depending on its size maybe just an icon where if you hover you get info about why and possibly a "fix" (with AI) button
 
 ## FLOW-05 Deliver locally or through GitHub
 
@@ -52,7 +52,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Option** — Preview the entire destination path before implementation, including branch publication. Show any missing setup early. Ask again when the target or write scope changes.
 
-**Your decision** —
+**Your decision** — Configure delivery once per Project. In Project settings, choose **Merge locally** to merge reviewed work into its source branch on this computer, or **GitHub pull request** to complete work when the PR merges on GitHub. All Work Items follow the Project setting without a delivery prompt at implementation time. Adding a GitHub remote must leave the saved choice intact.
 
 ## FLOW-06 Recover an interrupted day
 
@@ -62,7 +62,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Option** — Give a retry summary of retained history, attachment handling, model, method, branch and remaining time. Distinguish Resume from Restart with changed inputs.
 
-**Your decision** —
+**Your decision** — I like the option
 
 ## FLOW-07 Work in parallel
 
@@ -72,7 +72,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Option** — Show an explicit owner on shell, diff and Run commands. Test with identical file and branch names. For an unavailable action, link to the actual blocker.
 
-**Your decision** —
+**Your decision** — Yes show the explicit owner on shell and all other commands. I agree with the option
 
 ## FLOW-08 Recover from a partial remote write
 
@@ -82,7 +82,7 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Option** — Maintain separate receipts for local save, outbound request and confirmed remote result. Provide read-only verification first whenever the outcome of a create is unknown.
 
-**Your decision** —
+**Your decision** — Agreed with option
 
 ## FLOW-09 Choose an agent under quota pressure
 
@@ -92,4 +92,4 @@ Run each walkthrough as a single task. Stop wherever you would expect a differen
 
 **Option** — Put quota freshness and blocked capabilities in the picker. Offer an explicit new-attempt preview when switching a pinned target. Never infer permission to switch from low allowance alone.
 
-**Your decision** —
+**Your decision** — I like the option and make it so it works and assess with provider based because the refresh int3 code works and the claude one here is weird sometime the ui jumps (which is an issue beside fetching the claude data on usage)

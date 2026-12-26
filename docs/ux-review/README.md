@@ -1,10 +1,10 @@
 # Cubit interaction review
 
-Start with [nine end-to-end walkthroughs](journeys.md). For the sidebar example, follow [Create Project](projects.md#prj-01-entry-and-exit) through the repository choices, then [open the board and edit settings](projects.md#prj-06-board-to-details). Ordinary creation closes the dialog and leaves the previous view in front. [Creation from an Idea](ideas.md#idea-02-context) uses a different starting state and can retry attachment independently.
+Start with [the interaction walkthrough](interactions.md) to review 185 individual actions without reading proposed changes first. For example, [follow an imported card through a drag](interactions.md#board-22--drag-a-newly-imported-assisted-card-from-backlog-to-in-progress). Use [nine end-to-end walkthroughs](journeys.md) to review how actions fit together. For the sidebar example, follow [Create Project](projects.md#prj-01-entry-and-exit) through the repository choices, then [open the board and edit settings](projects.md#prj-06-board-to-details). Ordinary creation closes the dialog and leaves the previous view in front. [Creation from an Idea](ideas.md#idea-02-context) uses a different starting state and can retry attachment independently.
 
 ## Annotate in place
 
-Each section has a stable ID. **Today** describes the current path. **Possible problem** is a hypothesis you can reject. **Option** is one candidate change. Write after **Your decision** or add as many paragraphs as you need. A blank line means undecided. No option is approved by default.
+The interaction walkthrough has a **Your notes** line for each action. In the design chapters below, each section has a stable ID. **Today** describes the current path. **Possible problem** is a hypothesis you can reject. **Option** is one candidate change. Write after **Your decision** or add as many paragraphs as you need. A blank line means undecided. No option is approved by default.
 
 For example, you could write “Change. Open the board after creation unless I started from an Idea. In that case keep my discussion in front. If attachment fails, let me retry without creating another Project.” That example illustrates the format and carries no decision.
 

@@ -12,7 +12,7 @@ Follow a first visit from the title bar to a saved view. For precise keys see [t
 
 **Option** — Distinguish restoring, missing entity and empty account. Offer New Project and Explore an Idea on a genuinely empty desktop. Test cold launch and deleted records separately.
 
-**Your decision** —
+**Your decision** — Great idea
 
 ## NAV-02 Application menus
 
@@ -22,7 +22,7 @@ Follow a first visit from the title bar to a saved view. For precise keys see [t
 
 **Option** — Put the resolved Project beside contextual commands and explain unavailable actions. Offer a Project chooser for creation from a neutral view.
 
-**Your decision** —
+**Your decision** — I like the option
 
 ## NAV-03 Opening a row
 
@@ -32,7 +32,7 @@ Follow a first visit from the title bar to a saved view. For precise keys see [t
 
 **Option** — Give previews a visible Keep open action and distinct title treatment. Show the group of an already open record before duplicating.
 
-**Your decision** —
+**Your decision** — Valid option
 
 ## NAV-04 Expanding Projects
 
@@ -42,7 +42,7 @@ Follow a first visit from the title bar to a saved view. For precise keys see [t
 
 **Option** — Keep separate buttons with visible focus and announce item count and stage in the accessible name. Decide whether opening should also expand.
 
-**Your decision** —
+**Your decision** — Opening should expand but besides option is correct in its assessment
 
 ## NAV-05 Finding a Conversation
 
@@ -52,7 +52,7 @@ Follow a first visit from the title bar to a saved view. For precise keys see [t
 
 **Option** — Aggregate distinct counts on collapsed Projects. Provide a filter for permission, failure and unread with the same ordering across windows.
 
-**Your decision** —
+**Your decision** — Yes good idea
 
 ## NAV-06 Managing a Conversation
 

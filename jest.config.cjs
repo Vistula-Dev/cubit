@@ -3,7 +3,8 @@ require('./tests/support/canonicalTemp.cjs')
 
 module.exports = {
   testEnvironment: 'node',
-  testMatch: ['<rootDir>/tests/**/*.jest.ts'],
+  // On Windows, <rootDir> globs match nothing when the checkout is under a dot folder.
+  testMatch: ['**/tests/**/*.jest.ts'],
   testTimeout: 15_000,
   transform: { '^.+\\.tsx?$': '<rootDir>/tests/jest-transform.cjs' }
 }
