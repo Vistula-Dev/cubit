@@ -281,6 +281,20 @@ export function appendToTimeline(
   }
 }
 
+export function appendToTimelineAt(
+  item: WorkItemData,
+  timestamp: string,
+  ...entries: WorkItemTimelineEntryInput[]
+): WorkItemData {
+  return {
+    ...item,
+    timeline: [
+      ...item.timeline,
+      ...entries.map((entry) => createWorkItemTimelineEntry(entry, timestamp))
+    ]
+  }
+}
+
 export function changeRun(
   item: WorkItemData,
   runId: string,

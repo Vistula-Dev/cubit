@@ -34,7 +34,12 @@ import {
   snapshotTree
 } from '../../repository/workspaceChanges.ts'
 import { UserFacingError, reportUnexpectedError, userMessage } from '../../UserFacingError.ts'
-import { appendToTimeline, changeRun, newRun } from '../../workItems/WorkItemRuns.ts'
+import {
+  appendToTimeline,
+  appendToTimelineAt,
+  changeRun,
+  newRun
+} from '../../workItems/WorkItemRuns.ts'
 import { generateReviewChanges } from './generateReviewChanges.ts'
 import { mergeLocalReview } from './mergeLocalReview.ts'
 import type { RuntimeConversation } from '../RuntimeConversation.ts'
@@ -264,7 +269,7 @@ export class ReviewWorkflow {
           description: 'Implementation accepted after Review.'
         })
       await this.context.store.updateItem(review.item.id, (item) =>
-        changeRun(appendToTimeline(item, ...entries), review.run.id, (run) => ({
+        changeRun(appendToTimelineAt(item, acceptedAt, ...entries), review.run.id, (run) => ({
           ...run,
           status: 'completed',
           finishedAt: acceptedAt,

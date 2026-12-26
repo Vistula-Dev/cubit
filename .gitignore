@@ -11,6 +11,7 @@ out/
 # Generated test artifacts
 /output/
 .idea/
+.test-tmp/
 
 # Desloppify local state
 .desloppify/
